@@ -475,7 +475,7 @@ pub(crate) fn rename_section_files(
     Ok((result, dirty))
 }
 
-fn rewrite_heading_links(
+pub(crate) fn rewrite_heading_links(
     index: &Index,
     source: &str,
     from: &str,

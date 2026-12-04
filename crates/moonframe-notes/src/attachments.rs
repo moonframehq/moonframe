@@ -90,6 +90,26 @@ impl Vault {
     }
 }
 
+/// Refuses `rel` under `root` when any part of it that exists is a link, or
+/// is not a folder (but the last, which may be a file).
+fn plain_path(root: &Path, rel: &str) -> Result<(), Error> {
+    let parts: Vec<&str> = rel.split('/').collect();
+    let mut at = root.to_path_buf();
+    for (n, part) in parts.iter().enumerate() {
+        at.push(part);
+        let Ok(meta) = fs::symlink_metadata(&at) else {
+            return Ok(());
+        };
+        let last = n + 1 == parts.len();
+        if meta.file_type().is_symlink() || (!last && !meta.is_dir()) || (last && !meta.is_file()) {
+            return Err(Error::Invalid(format!(
+                "{rel} goes through something other than a folder in the vault"
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn store_attachment_at(
     root: &Path,
     bytes: &[u8],
@@ -104,7 +124,10 @@ pub(crate) fn store_attachment_at(
     });
     let rel = format!("attachments/{year:04}/{month:02}/{sha256}.{ext}");
     let disk = root.join(&rel);
-    let reused = if disk.is_file() {
+    // Never through a link: a synced `attachments/` (or a year, a month, the
+    // file itself) pointing elsewhere would take the bytes out of the vault.
+    plain_path(root, &rel)?;
+    let reused = if fs::symlink_metadata(&disk).is_ok_and(|meta| meta.is_file()) {
         let existing = fs::read(&disk)?;
         if sha256_hex(&existing) != sha256 {
             return Err(Error::Invalid(format!(

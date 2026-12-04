@@ -449,20 +449,19 @@ impl VaultSession {
             }
             // Links to the section inside the note itself would be rewritten
             // too, in lines that may be a person's.
-            let linked_within = judged.is_some_and(|(text, _)| {
-                let note = parse(path, &text);
-                let wanted = parse::section_key(old_heading);
-                let this = crate::text::key(&note.title);
-                note.links.iter().any(|link| {
-                    let here = link.target.is_empty()
-                        || crate::text::key(&link.target) == this
-                        || crate::text::key(&link.target) == crate::text::key(path);
-                    here && link
-                        .anchor
-                        .as_deref()
-                        .is_some_and(|anchor| parse::section_key(anchor) == wanted)
-                })
-            });
+            // Judged by the rewrite itself, run without writing: links it
+            // would change here are exactly the ones renaming changes.
+            let index = self
+                .reader
+                .as_ref()
+                .ok_or_else(|| Error::Invalid("vault session closed".to_string()))?;
+            let linked_within = match (judged, index.row_of(path)?) {
+                (Some((text, _)), Some(row)) => {
+                    let key = parse::section_key(old_heading);
+                    ops::rewrite_heading_links(index, &text, path, row, &key, new_heading)?.1 > 0
+                },
+                _ => false,
+            };
             if linked_within {
                 return Err(Error::Locked(format!(
                     "{path} links to its section {old_heading:?}; renaming would rewrite them"

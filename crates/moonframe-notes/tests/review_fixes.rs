@@ -783,3 +783,18 @@ fn a_planted_gitignore_link_is_never_written_through() {
     let _ = Vault::open_with_index(temp.path(), &index);
     assert!(!target.exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn attachments_are_never_written_through_a_link() {
+    let temp = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let vault = vault_in(&temp);
+    std::os::unix::fs::symlink(outside.path(), temp.path().join("attachments")).unwrap();
+    assert!(
+        vault
+            .store_attachment(b"bytes", "a.png", Some((2026, 12)))
+            .is_err()
+    );
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+}
