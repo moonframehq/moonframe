@@ -35,6 +35,9 @@ type Props = {
 	-- Message key (string) or table template sent by each leaf's `accept`,
 	-- with `target = leaf.id` merged in; or a function `(leaf) -> msg`.
 	accept: any,
+	-- Optional scope tag included in each carried payload (`{ pane = leaf.id, scope = scope }`)
+	-- so targets can reject drops from other trees or workspaces.
+	scope: string?,
 	-- Active drop preview: the target leaf id and zone (`left`, `right`, `top`, `bottom`, `center`).
 	drop_target: string?,
 	drop_zone: string?,
@@ -63,7 +66,7 @@ local function find_leaf(node: TreeNode, id: string): TreeNode?
 	return if node.b then find_leaf(node.b, id) else nil
 end
 
-local function accept_for(spec: any, leaf: TreeNode): any
+local function accept_for(spec: any, leaf: TreeNode, scope: string?): any
 	if spec == nil then
 		return nil
 	end
@@ -74,9 +77,12 @@ local function accept_for(spec: any, leaf: TreeNode): any
 	if type(spec) == "table" then
 		local copy = table.clone(spec)
 		copy.target = leaf.id
+		if scope ~= nil and copy.scope == nil then
+			copy.scope = scope
+		end
 		return copy
 	end
-	return { action = spec, target = leaf.id }
+	return { action = spec, target = leaf.id, scope = scope }
 end
 
 return component {
@@ -97,6 +103,7 @@ return component {
 		["carry_on"] = "modifier key gating whole-pane drag (`secondary` default, `cmd`, `alt`, `ctrl`, `shift`, or `false`)",
 		["carry_end"] = "msg sent when a pane drag finishes (`drop`, `outside`, `cancel`)",
 		["accept"] = "string, table template, or `(leaf) -> msg` for each leaf's `accept` drop handler",
+		["scope"] = "optional scope tag added to carried payloads so targets can ignore foreign drags",
 		["drop_target"] = "leaf `id` currently hovered by a carried pane",
 		["drop_zone"] = "highlighted zone on `drop_target`: `left`, `right`, `top`, `bottom`, or `center`",
 		["movable"] = "highlights leaves while the move modifier is held (`app.modifiers.secondary`)",
@@ -163,13 +170,16 @@ split_tree {
 			local classes = if props.movable
 				then { "split-tree-leaf", "split-tree-movable" }
 				else "split-tree-leaf"
-			local accept_msg = accept_for(props.accept, leaf)
+			local accept_msg = accept_for(props.accept, leaf, props.scope)
 			local sends = accept_msg ~= nil or (carry_on ~= nil and props.carry_end ~= nil)
+			local carried_data = if carry_on ~= nil
+				then { pane = leaf.id, scope = props.scope }
+				else nil
 			return ui.column {
 				class = classes,
 				grow = true,
 				gap = "none",
-				carry = if carry_on ~= nil then { pane = leaf.id } else nil,
+				carry = carried_data,
 				carry_on = carry_on :: any,
 				carry_label = if carry_on ~= nil then label else nil,
 				carry_end = if carry_on ~= nil then props.carry_end else nil,

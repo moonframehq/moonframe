@@ -146,3 +146,106 @@ fn cmd_gates_pane_carry_without_blocking_unmodified_inner_drags(cx: &mut TestApp
     window.set_modifiers(Modifiers::none());
     assert!(window.shows("cmd-free"));
 }
+
+const PLAIN_CARRY_GRID: &str = r##"
+return mod {
+	init = function() return { log = "" } end,
+	view = function(state)
+		return shell(state, ui.row { grow = true, gap = "small",
+			ui.column { grow = true, carry = { pane = "p1" }, accept = { kind = "drop", target = "p1" }, ui.text { "pane 1" } },
+			ui.column { grow = true, carry = { pane = "p2" }, accept = { kind = "drop", target = "p2" }, ui.text { "pane 2" } },
+			ui.column { grow = true, carry = { pane = "p3" }, accept = { kind = "drop", target = "p3" }, ui.text { "pane 3" } },
+			ui.column { grow = true, carry = { pane = "p4" }, accept = { kind = "drop", target = "p4" }, ui.text { "pane 4" } },
+		})
+	end,
+}
+"##;
+
+const GATED_CARRY_GRID: &str = r##"
+return mod {
+	init = function() return { log = "" } end,
+	view = function(state, app)
+		local movable = app.modifiers.cmd
+		return shell(state, ui.row { grow = true, gap = "small",
+			ui.column { grow = true, carry = { pane = "p1" }, carry_on = "cmd", carry_label = "zsh 1", carry_end = { kind = "end" }, accept = { kind = "drop", target = "p1" }, ui.text { if movable then "pane 1 (move)" else "pane 1" } },
+			ui.column { grow = true, carry = { pane = "p2" }, carry_on = "cmd", carry_label = "zsh 2", carry_end = { kind = "end" }, accept = { kind = "drop", target = "p2" }, ui.text { if movable then "pane 2 (move)" else "pane 2" } },
+			ui.column { grow = true, carry = { pane = "p3" }, carry_on = "cmd", carry_label = "zsh 3", carry_end = { kind = "end" }, accept = { kind = "drop", target = "p3" }, ui.text { if movable then "pane 3 (move)" else "pane 3" } },
+			ui.column { grow = true, carry = { pane = "p4" }, carry_on = "cmd", carry_label = "zsh 4", carry_end = { kind = "end" }, accept = { kind = "drop", target = "p4" }, ui.text { if movable then "pane 4 (move)" else "pane 4" } },
+		})
+	end,
+}
+"##;
+
+fn time_frames(label: &str, window: &mut Window<'_>, frames: usize, toggle_cmd: bool) {
+    use std::time::{Duration, Instant};
+    for _ in 0..20 {
+        window.cx.update(|w, cx| {
+            w.refresh();
+            w.simulate_next_frame(cx);
+        });
+        window.cx.run_until_parked();
+    }
+    let mut samples: Vec<Duration> = Vec::with_capacity(frames);
+    for i in 0..frames {
+        let t0 = Instant::now();
+        if toggle_cmd {
+            let mods = if i % 2 == 0 {
+                Modifiers::command()
+            } else {
+                Modifiers::none()
+            };
+            window.cx.simulate_event(ModifiersChangedEvent {
+                modifiers: mods,
+                capslock: Default::default(),
+            });
+        }
+        window.cx.update(|w, cx| {
+            w.refresh();
+            w.simulate_next_frame(cx);
+        });
+        window.cx.run_until_parked();
+        samples.push(t0.elapsed());
+    }
+    samples.sort_unstable();
+    let pct = |p: f64| {
+        let idx = (((samples.len() as f64) * p).ceil() as usize).saturating_sub(1);
+        samples[idx.min(samples.len() - 1)].as_secs_f64() * 1_000.0
+    };
+    println!(
+        "{label} (n={frames}): p50={:.3} ms  p95={:.3} ms  p99={:.3} ms  max={:.3} ms",
+        pct(0.50),
+        pct(0.95),
+        pct(0.99),
+        samples[samples.len() - 1].as_secs_f64() * 1_000.0,
+    );
+}
+
+/// Benchmarks GPUI frame rendering for plain `carry`, idle `carry_on`, armed
+/// `carry_on` (capture shields mounted), and Cmd modifier toggling:
+///
+///   cargo test --release --locked -p moonframe --no-default-features --features markdown \
+///     e2e::carry_modifiers::bench_carry_render_frames -- --ignored --nocapture
+#[gpui_kit::test]
+#[ignore]
+fn bench_carry_render_frames(cx: &mut TestAppContext) {
+    let mut plain = open(cx, PLAIN_CARRY_GRID);
+    time_frames("[gpui] 4-pane plain carry", &mut plain, 200, false);
+    drop(plain);
+
+    let mut gated = open(cx, GATED_CARRY_GRID);
+    time_frames("[gpui] 4-pane carry_on idle", &mut gated, 200, false);
+    gated.set_modifiers(Modifiers::command());
+    time_frames(
+        "[gpui] 4-pane carry_on armed (Cmd held)",
+        &mut gated,
+        200,
+        false,
+    );
+    gated.set_modifiers(Modifiers::none());
+    time_frames(
+        "[gpui] 4-pane carry_on + Cmd toggle/frame",
+        &mut gated,
+        200,
+        true,
+    );
+}

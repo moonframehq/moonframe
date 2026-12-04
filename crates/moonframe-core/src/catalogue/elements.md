@@ -205,12 +205,21 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   shape (`crosshair`, `grab`, `grabbing`, `ew-resize`, `ns-resize`,
   `nwse-resize`, `nesw-resize`, `move`, `pointer`, `text`, `not-allowed`).
 - **Drag and drop** (`row`, `column`): `carry = <data>` lets the user drag
-  it (a card, a row, a calendar event); a box of its size, the `carry`
+  it (a card, a row, a pane); a box of its size, the `carry`
   rule, follows the pointer while it dims, and a click still clicks.
+  `carry_on = "cmd" | "secondary" | "alt" | "ctrl" | "shift"` gates
+  dragging behind a modifier key so unmodified drags pass through to
+  inner controls (such as terminals or text inputs); `carry_label = <text>`
+  draws a compact chip beside the pointer instead of a full-sized box;
+  `carry_end = <msg>` fires when the drag finishes (`phase = "drop" | "outside" | "cancel"`
+  with window `x`, `y`, `carry`, and held modifiers). `app.modifiers`
+  exposes live `{ cmd, secondary, alt, ctrl, shift }` booleans (redrawing
+  only views that read it).
   `accept = <msg>` on another row or column is sent as it moves over it
   (`phase = "over"`), off it (`"leave"`) and is dropped on it (`"drop"`),
-  with `carry` (the data), `from` (the mod that drew it), and `x`, `y`
-  (fractions of the target's box: before or after a row's middle) added.
+  with `carry` (the data), `from` (the mod that drew it), `x`, `y`
+  (fractions of the target's box), held modifier booleans, and
+  `other_window = true` when dragged from another window added.
   The innermost target takes the drop; nothing follows a drop, so clear
   what `over` showed then. Other entered targets hear `leave` when the
   drag ends, including cancellation. Not with `pointer` or `drag`.

@@ -158,6 +158,8 @@ local function initial(): State
 	}
 end
 
+local SCOPE = "demo:split-tree"
+
 return mod<<State>> {
 	init = function(previous)
 		return previous or initial()
@@ -169,7 +171,11 @@ return mod<<State>> {
 		end
 		if msg.action == "pane_drop" then
 			local carried = msg.carry
-			local source_id = if type(carried) == "table" then carried.pane else nil
+			local foreign = msg.other_window
+				or (msg.from ~= nil and msg.from ~= SCOPE)
+				or type(carried) ~= "table"
+				or carried.scope ~= SCOPE
+			local source_id = if not foreign then carried.pane else nil
 			local target_id = msg.target
 			if msg.phase == "leave" then
 				if state.drop and state.drop.target == target_id then
@@ -259,7 +265,7 @@ return mod<<State>> {
 				focused = state.focus == leaf.id,
 				zoomed = state.zoom == leaf.id,
 				movable = movable,
-				carry = { pane = leaf.id },
+				carry = { pane = leaf.id, scope = SCOPE },
 				carry_label = leaf.title or leaf.id,
 				carry_end = { action = "carry_end" },
 				focus = { focus = leaf.id },
@@ -286,6 +292,7 @@ return mod<<State>> {
 				carry_on = "secondary",
 				carry_end = { action = "carry_end" },
 				accept = "pane_drop",
+				scope = SCOPE,
 				drop_target = state.drop and state.drop.target,
 				drop_zone = state.drop and state.drop.zone,
 				movable = movable,

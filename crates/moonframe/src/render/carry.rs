@@ -48,6 +48,8 @@ struct Carried {
     data: Data,
     from: String,
     path: String,
+    /// The window the drag was lifted from, so targets can detect cross-window drops.
+    source_window: Rc<Cell<Option<WindowId>>>,
     /// Lives for the drag, rather than for one rendered target.
     visits: Rc<RefCell<Hovers<(WindowId, String), Visit>>>,
     /// Where to report `carry_end`, if the source asked for it.
@@ -85,6 +87,7 @@ impl Carried {
             };
             let at = travel(visit.bounds, visit.at, visit.at);
             let (data, from) = (self.data.clone(), self.from.clone());
+            let other_window = self.source_window.get().is_some_and(|source| source != id);
             cx.defer(move |cx| {
                 let _ = window.update(cx, |_, window, cx| {
                     let modifiers = held(&window.modifiers());
@@ -94,6 +97,7 @@ impl Carried {
                         &from,
                         &at,
                         modifiers,
+                        other_window,
                     ) {
                         visit.sender.send(msg, window, cx);
                     }
@@ -140,6 +144,7 @@ impl Carried {
         };
         let target = end
             .window
+            .or_else(|| self.source_window.get())
             .and_then(|id| cx.windows().into_iter().find(|w| w.window_id() == id))
             .or_else(|| cx.windows().into_iter().next());
         let Some(window) = target else {
@@ -297,6 +302,7 @@ fn carry(
         data: data.clone(),
         from: place.owner.to_owned(),
         path: place.path.clone(),
+        source_window: Rc::new(Cell::new(painter.window)),
         visits: Rc::new(RefCell::new(Hovers::default())),
         end,
     };
@@ -304,6 +310,9 @@ fn carry(
         move |carried: &Carried, offset: Point<Pixels>, window: &mut Window, cx: &mut App| {
             CANCELLED.set(false);
             CARRYING.set(Some(carried.path.clone()));
+            carried
+                .source_window
+                .set(Some(window.window_handle().window_id()));
             cx.set_active_drag_cursor_style(CursorStyle::ClosedHand, window);
             let size = measured
                 .borrow()
@@ -398,8 +407,14 @@ fn accept(
                 return;
             };
             let (data, from) = (carried.data.clone(), carried.from.clone());
+            let other_window = carried
+                .source_window
+                .get()
+                .is_some_and(|source| source != window.window_handle().window_id());
             let at = travel(hitbox.bounds, at, at);
-            if let Some(msg) = moved.accept_message(phase, &data, &from, &at, modifiers) {
+            if let Some(msg) =
+                moved.accept_message(phase, &data, &from, &at, modifiers, other_window)
+            {
                 mover.send(msg, window, cx);
             }
         })
@@ -412,6 +427,10 @@ fn accept(
             CARRYING.set(None);
             let now = window.mouse_position();
             let modifiers = held(&window.modifiers());
+            let other_window = carried
+                .source_window
+                .get()
+                .is_some_and(|source| source != window.window_handle().window_id());
             let at = travel(hitbox.bounds, now, now);
             if let Some(msg) = dropped.accept_message(
                 CarryPhase::Drop,
@@ -419,6 +438,7 @@ fn accept(
                 &carried.from,
                 &at,
                 modifiers,
+                other_window,
             ) {
                 sender.send(msg, window, cx);
             }

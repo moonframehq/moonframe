@@ -4,12 +4,27 @@
 
 use {
     crate::Ui,
-    moonframe_core::{Action, Data, KeyChord, Keys, MenuEntry, Pressed},
-    rune::{Key, KeyEvent, Tx},
+    moonframe_core::{Action, Data, Held, KeyChord, Keys, MenuEntry, Pressed},
+    rune::{Key, KeyEvent, Mods, Tx},
 };
 
 /// `secondary` means ⌘ here, Ctrl elsewhere.
 const MAC: bool = cfg!(target_os = "macos");
+
+/// Rune's modifier flags as core's [`Held`].
+pub(crate) fn held(mods: Mods) -> Held {
+    Held {
+        shift: mods.shift,
+        alt: mods.alt,
+        ctrl: mods.ctrl,
+        cmd: mods.logo,
+        secondary: if MAC {
+            mods.logo
+        } else {
+            mods.ctrl
+        },
+    }
+}
 
 /// An open overlay or popover that takes keys, as last drawn.
 pub(crate) struct Layer {
@@ -97,8 +112,21 @@ pub(crate) fn chord_name(pressed: &Pressed) -> Option<String> {
 }
 
 impl Ui {
+    /// Shares Rune's held modifier keys as `app.modifiers` so views and
+    /// `carry_on` elements arm or disarm immediately.
+    pub(crate) fn sync_modifiers(&mut self, mods: Mods) {
+        self.workspace_mut().set_modifiers(held(mods));
+    }
+
     /// Offers a key no control took, in the order the GPUI app does.
     pub(crate) fn key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        if matches!(event.key, Key::Modifier { .. }) {
+            self.sync_modifiers(event.mods);
+            return false;
+        }
+        if event.key == Key::Escape && self.cancel_carry() {
+            return true;
+        }
         let typing = tx.focused().is_some();
         let taken = pressed(event, |pressed| self.offer_layers(pressed, typing)).unwrap_or(false);
         if taken {

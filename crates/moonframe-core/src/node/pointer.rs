@@ -349,8 +349,8 @@ impl Pointer {
 impl Pointer {
     /// What `accept` sends as `carry`, drawn by the mod `from`, moves over
     /// it, leaves it or is dropped on it: `{ phase, carry, from, x, y,
-    /// width, height, shift?, alt?, ctrl?, cmd?, secondary? }`, `x` and `y`
-    /// where the pointer is in its box.
+    /// width, height, other_window?, shift?, alt?, ctrl?, cmd?, secondary? }`,
+    /// `x` and `y` where the pointer is in its box.
     pub fn accept_message(
         &self,
         phase: CarryPhase,
@@ -358,6 +358,7 @@ impl Pointer {
         from: &str,
         at: &Travel,
         held: Held,
+        other_window: bool,
     ) -> Option<Data> {
         let msg = self.accept.as_ref()?;
         let mut fields = travel_fields(at);
@@ -366,6 +367,9 @@ impl Pointer {
         fields.insert("phase".to_owned(), Data::String(phase.name().to_owned()));
         fields.insert("carry".to_owned(), carry.clone());
         fields.insert("from".to_owned(), Data::String(from.to_owned()));
+        if other_window {
+            fields.insert("other_window".to_owned(), Data::Bool(true));
+        }
         held.fields(&mut fields);
         Some(with_fields(msg, fields))
     }

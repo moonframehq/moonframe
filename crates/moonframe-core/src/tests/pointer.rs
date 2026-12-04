@@ -359,6 +359,7 @@ fn carry_on_label_and_end_are_read_and_validated() {
                 "panes",
                 &travel(0.2, 0.0),
                 held,
+                false,
             )
             .unwrap(),
     );
@@ -366,6 +367,21 @@ fn carry_on_label_and_end_are_read_and_validated() {
     assert_eq!(accept["cmd"], Data::Bool(true));
     assert_eq!(accept["secondary"], Data::Bool(true));
     assert!(!accept.contains_key("shift"));
+    assert!(!accept.contains_key("other_window"));
+
+    let foreign = fields(
+        pointer
+            .accept_message(
+                CarryPhase::Drop,
+                &Data::from("p1"),
+                "panes",
+                &travel(0.2, 0.0),
+                held,
+                true,
+            )
+            .unwrap(),
+    );
+    assert_eq!(foreign["other_window"], Data::Bool(true));
 
     let end = fields(
         pointer

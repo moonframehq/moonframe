@@ -302,6 +302,19 @@ return mod {
 	end,
 
 	update = function(state: State, msg)
+		local function local_pane(drop_msg: any): string?
+			if drop_msg.other_window then
+				return nil
+			end
+			if type(drop_msg.from) == "string" and drop_msg.from ~= "panes" and string.sub(drop_msg.from, 1, 6) ~= "panes#" then
+				return nil
+			end
+			local carried = drop_msg.carry
+			if type(carried) ~= "table" or type(drop_msg.scope) ~= "string" or carried.scope ~= drop_msg.scope then
+				return nil
+			end
+			return if type(carried.pane) == "string" then carried.pane else nil
+		end
 		if msg == "new-tab" then
 			new_tab(state)
 		elseif msg == "close" then
@@ -324,7 +337,7 @@ return mod {
 			elseif msg.focus and tab then
 				tab.focus = msg.focus
 			elseif msg.action == "pane_drop" then
-				local source_id = if type(msg.carry) == "table" then msg.carry.pane else nil
+				local source_id = local_pane(msg)
 				local target_id = msg.target
 				if msg.phase == "leave" then
 					if state.drop and state.drop.target == target_id then
@@ -343,14 +356,18 @@ return mod {
 					end
 				end
 			elseif msg.action == "tab_drop" then
-				local source_id = if type(msg.carry) == "table" then msg.carry.pane else nil
+				local source_id = local_pane(msg)
 				local dest = msg.dest
 				if msg.phase == "leave" then
 					if state.over_tab == (dest or "new") then
 						state.over_tab = nil
 					end
 				elseif msg.phase == "over" then
-					state.over_tab = dest or "new"
+					if source_id then
+						state.over_tab = dest or "new"
+					else
+						state.over_tab = nil
+					end
 				elseif msg.phase == "drop" then
 					state.over_tab = nil
 					if source_id then
@@ -370,6 +387,7 @@ return mod {
 	view = function(state: State, app, given: any)
 		-- Drawn as itself (a check, the gallery) it has no work tree: home.
 		local props: Props = given or { cwd = "~", name = "Home" }
+		local scope = props.cwd or "~"
 		local tab = current(state)
 		local window = app.window
 		local inset = not props.sidebar and window.platform == "macos" and not window.fullscreen
@@ -386,7 +404,7 @@ return mod {
 				align = "center",
 				width = 214,
 				msg = { tab = each.id },
-				accept = { action = "tab_drop", dest = each.id },
+				accept = { action = "tab_drop", dest = each.id, scope = scope },
 				ui.icon { name = "square-terminal", size = "small" },
 				ui.text { each.title, truncate = true },
 				count > 1 and ui.text { tostring(count), class = "panes-count", tooltip = `{count} panes` },
@@ -423,7 +441,7 @@ return mod {
 				state = if state.over_tab == "new" then "drop" else nil,
 				align = "center",
 				msg = "new-tab",
-				accept = { action = "tab_drop" },
+				accept = { action = "tab_drop", scope = scope },
 				tooltip = "New tab (⌘T) — or drop a pane here",
 				ui.icon { name = "plus" },
 			},
@@ -472,7 +490,7 @@ return mod {
 						align = "center",
 						gap = "small",
 						msg = { focus = node.id },
-						carry = { pane = node.id },
+						carry = { pane = node.id, scope = scope },
 						carry_label = chip,
 						carry_end = { action = "carry_end" },
 						cursor = "grab",
@@ -503,6 +521,7 @@ return mod {
 			carry_on = "secondary",
 			carry_end = { action = "carry_end" },
 			accept = "pane_drop",
+			scope = scope,
 			drop_target = state.drop and state.drop.target,
 			drop_zone = state.drop and state.drop.zone,
 			movable = movable,
