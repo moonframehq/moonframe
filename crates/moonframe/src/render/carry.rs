@@ -306,6 +306,7 @@ fn carry(
         visits: Rc::new(RefCell::new(Hovers::default())),
         end,
     };
+    let app = cx.entity().downgrade();
     let start =
         move |carried: &Carried, offset: Point<Pixels>, window: &mut Window, cx: &mut App| {
             CANCELLED.set(false);
@@ -314,6 +315,12 @@ fn carry(
                 .source_window
                 .set(Some(window.window_handle().window_id()));
             cx.set_active_drag_cursor_style(CursorStyle::ClosedHand, window);
+            // Notify the app so even a cached/replayed `MainWindow` drops
+            // `carry-shield` overlays and dims the carried pane on frame 1.
+            let start_app = app.clone();
+            cx.defer(move |cx| {
+                let _ = start_app.update(cx, |_, cx| cx.notify());
+            });
             let size = measured
                 .borrow()
                 .as_ref()
@@ -321,14 +328,19 @@ fn carry(
                 .unwrap_or_default();
             let look = look.clone();
             let label = label.clone();
+            let release_app = app.clone();
             cx.new(|cx| {
                 // Releasing the native drag also covers cancellation and
                 // dropping outside every accepting element.
-                cx.on_release(|ghost: &mut Ghost, cx| {
+                cx.on_release(move |ghost: &mut Ghost, cx| {
                     let cancelled = CANCELLED.replace(false);
                     ghost.carried.finish(None, cx);
                     ghost.carried.report_released(cancelled, cx);
                     CARRYING.set(None);
+                    let app = release_app.clone();
+                    cx.defer(move |cx| {
+                        let _ = app.update(cx, |_, cx| cx.notify());
+                    });
                 })
                 .detach();
                 Ghost {
@@ -447,6 +459,11 @@ fn accept(
                 other_window,
             ) {
                 sender.send(msg, window, cx);
+            } else {
+                let app = sender.app.clone();
+                cx.defer(move |cx| {
+                    let _ = app.update(cx, |_, cx| cx.notify());
+                });
             }
             carried.report_end(CarryEndPhase::Drop, now, modifiers, window, cx);
         })

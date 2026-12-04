@@ -147,6 +147,102 @@ fn cmd_gates_pane_carry_without_blocking_unmodified_inner_drags(cx: &mut TestApp
     assert!(window.shows("cmd-free"));
 }
 
+#[gpui_kit::test]
+fn cmd_modifiers_keep_working_after_window_blur(cx: &mut TestAppContext) {
+    let mut window = open(cx, PANES);
+    assert!(window.shows("cmd-free"));
+
+    // Clicking non-focusable chrome (buttons, headers, tabs, dividers) blurs
+    // the focused element. MainWindow restores its root focus handle so
+    // `on_modifiers_changed` still arms and disarms `carry_on`.
+    window.cx.update(|w, cx| w.blur(cx));
+    window.settle();
+
+    window.set_modifiers(Modifiers::command());
+    assert!(window.shows("cmd-held"));
+
+    let inner = window.bounds("inner-a").center();
+    let pane_b = window.bounds("pane-b").center();
+    window.drag_with(inner, pane_b, Modifiers::command());
+    assert_eq!(window.log(), "|drop:a->b:true|end:drop:a");
+
+    window.set_modifiers(Modifiers::none());
+    assert!(window.shows("cmd-free"));
+}
+
+const INPUT_PANES: &str = r##"
+return mod {
+	init = function() return { log = "", value = "" } end,
+	update = function(state, msg)
+		if type(msg) == "table" and msg.kind == "edit" then
+			state.value = msg.value or ""
+		end
+	end,
+	view = function(state, app)
+		local mod_tag = if app.modifiers.cmd then "cmd-held" else "cmd-free"
+		return shell(state, ui.column { grow = true, gap = "normal",
+			ui.row { class = mod_tag, ui.text { mod_tag } },
+			ui.column {
+				class = "pane-input",
+				width = 240,
+				height = 80,
+				carry = { pane = "a" },
+				carry_on = "cmd",
+				ui.input { id = "field", value = state.value, change = { kind = "edit" } },
+			},
+		})
+	end,
+}
+"##;
+
+#[gpui_kit::test]
+fn bare_modifier_release_is_never_swallowed_by_keystroke_interceptors(cx: &mut TestAppContext) {
+    let mut window = open(cx, INPUT_PANES);
+    assert!(window.shows("cmd-free"));
+
+    // Focus the text input inside a `carry_on` pane.
+    let field = window.bounds("pane-input").center();
+    window
+        .cx
+        .simulate_mouse_move(field, None, Modifiers::none());
+    window
+        .cx
+        .simulate_mouse_down(field, MouseButton::Left, Modifiers::none());
+    window
+        .cx
+        .simulate_mouse_up(field, MouseButton::Left, Modifiers::none());
+    window.settle();
+
+    // Pressing and releasing Cmd alone synthesizes a bare `"platform"`
+    // keystroke before `dispatch_modifiers_changed_event`; interceptors must
+    // let it pass so `app.modifiers.cmd` returns to false.
+    window.set_modifiers(Modifiers::command());
+    assert!(window.shows("cmd-held"));
+    window.set_modifiers(Modifiers::none());
+    assert!(window.shows("cmd-free"));
+
+    // Directly verify `terminal_keystroke` never swallows bare modifier keys.
+    #[cfg(feature = "terminal")]
+    {
+        let app = window.app.clone();
+        window.cx.update(|w, cx| {
+            app.update(cx, |app, cx| {
+                for key in ["platform", "shift", "control", "alt", "function"] {
+                    let ks = gpui_kit::Keystroke {
+                        key: key.to_owned(),
+                        key_char: None,
+                        modifiers: Modifiers::none(),
+                    };
+                    assert!(
+                        !app.terminal_keystroke(&ks, w, cx),
+                        "terminal_keystroke must not swallow bare modifier `{key}`"
+                    );
+                }
+            });
+        });
+    }
+}
+
 const TITLEBAR_TAB: &str = r##"
 return mod {
 	init = function() return { log = "" } end,

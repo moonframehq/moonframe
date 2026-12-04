@@ -724,6 +724,11 @@ impl MoonframeApp {
         if window.is_window_active() {
             let id = self.id;
             self.hub.update(cx, |hub, _| hub.raise(id));
+            if window.focused(cx).is_none() {
+                self.focus.focus(window, cx);
+            }
+            self.workspace
+                .set_modifiers(crate::render::held_modifiers(&window.modifiers()));
         } else {
             // Leaving the window (e.g. Cmd-Tab) clears held modifiers so
             // `app.modifiers` and `carry_on` never stay stuck.

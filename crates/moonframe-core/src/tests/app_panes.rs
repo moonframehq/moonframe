@@ -55,22 +55,19 @@ fn starter_app_splits_rearranges_and_collapses_panes_with_selective_cmd_redraw()
         workspace.problems()
     );
 
-    // Holding Cmd only redraws views that read `app.modifiers` (editor,
-    // terminal/tabbed#bottom, and the split-tree/tabbed demos in this non-window
-    // workspace — never the shell, tab strip, sidebars, or status widgets).
-    let views_before = workspace.views_run();
+    // With only 1 tab and 1 pane, there is nowhere to move it, so holding Cmd
+    // does not flash the move hint in the editor.
     assert!(workspace.set_modifiers(crate::Held {
         cmd: true,
         secondary: true,
         ..crate::Held::default()
     }));
-    let delta = workspace.views_run() - views_before;
+    let single_view = format!("{:?}", workspace.slot("editor").unwrap().view().unwrap());
     assert!(
-        delta <= 4,
-        "only views reading app.modifiers should redraw on Cmd (got {delta})"
+        !single_view.contains("Drag any pane to move"),
+        "{single_view}"
     );
-    let editor_view = format!("{:?}", workspace.slot("editor").unwrap().view().unwrap());
-    assert!(editor_view.contains("Drag to move pane"), "{editor_view}");
+    assert!(workspace.set_modifiers(crate::Held::default()));
 
     // Toolbar split creates a 2-pane row split inside the active tab.
     workspace.send(SHELL, SHELL, map(&[("split", Data::from("row"))]));
@@ -88,6 +85,26 @@ fn starter_app_splits_rearranges_and_collapses_panes_with_selective_cmd_redraw()
         panic!("expected panes map: {tab:?}");
     };
     assert_eq!(panes.len(), 2);
+
+    // Holding Cmd once panes can move redraws only views that read
+    // `app.modifiers` (never the shell, tab strip, sidebars, or status widgets)
+    // and shows the bottom move hint.
+    let views_before = workspace.views_run();
+    assert!(workspace.set_modifiers(crate::Held {
+        cmd: true,
+        secondary: true,
+        ..crate::Held::default()
+    }));
+    let delta = workspace.views_run() - views_before;
+    assert!(
+        delta <= 4,
+        "only views reading app.modifiers should redraw on Cmd (got {delta})"
+    );
+    let editor_view = format!("{:?}", workspace.slot("editor").unwrap().view().unwrap());
+    assert!(
+        editor_view.contains("Drag any pane to move"),
+        "{editor_view}"
+    );
 
     // Re-split main-1 onto the top edge of main-2 via editor's pane_drop.
     let drop_top = map(&[
@@ -158,7 +175,7 @@ fn starter_app_splits_rearranges_and_collapses_panes_with_selective_cmd_redraw()
     );
     let tab = selected_tab(&workspace);
     assert!(
-        tab.get("root").is_none(),
+        !tab.contains_key("root"),
         "collapsed to single pane: {tab:?}"
     );
     assert_eq!(tab.get("id"), Some(&Data::from("main-1")));
@@ -263,7 +280,7 @@ fn starter_app_moves_panes_across_tabs_merges_tabs_and_rejects_foreign_drops() {
     );
     assert_eq!(tab_ids(&memory), ["main-2"]);
     let tab = selected_tab(&workspace);
-    assert!(tab.get("root").is_some(), "merged into split tree: {tab:?}");
+    assert!(tab.contains_key("root"), "merged into split tree: {tab:?}");
 
     // Drop pane main-1 onto `+` (dest omitted) to tear it off into its own tab.
     workspace.send(
@@ -302,5 +319,5 @@ fn starter_app_moves_panes_across_tabs_merges_tabs_and_rejects_foreign_drops() {
     );
     assert_eq!(tab_ids(&memory), ["main-2"]);
     let tab = selected_tab(&workspace);
-    assert!(tab.get("root").is_some(), "moved back into main-2: {tab:?}");
+    assert!(tab.contains_key("root"), "moved back into main-2: {tab:?}");
 }

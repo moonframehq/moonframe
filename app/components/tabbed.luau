@@ -810,7 +810,8 @@ return component {
 					local owner = find_pane(state, carried.pane)
 					valid = owner ~= nil and (if dest then owner.id ~= dest else owner.root ~= nil)
 				end
-				state.over_tab = if valid then (dest or "new") else nil
+				local next_over = if valid then (dest or "new") else nil
+				if state.over_tab ~= next_over then state.over_tab = next_over end
 				return
 			elseif msg.phase == "drop" then
 				state.over_tab = nil
@@ -837,7 +838,14 @@ return component {
 						valid = carried.pane ~= target_id
 					end
 				end
-				state.drop = if valid then { target = target_id, zone = zone_at(msg.x or 0.5, msg.y or 0.5) } else nil
+				if not valid then
+					state.drop = nil
+				else
+					local zone = zone_at(msg.x or 0.5, msg.y or 0.5)
+					if not state.drop or state.drop.target ~= target_id or state.drop.zone ~= zone then
+						state.drop = { target = target_id, zone = zone }
+					end
+				end
 				return
 			elseif msg.phase == "drop" then
 				state.drop = nil

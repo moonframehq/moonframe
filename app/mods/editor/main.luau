@@ -22,6 +22,8 @@ type Drop = {
 type State = {
 	-- The selected tab, as the strip publishes it.
 	tab: any,
+	-- How many tabs are open in the main strip.
+	count: number,
 	-- The shell's layout menu choices: { tabs?, layout? }, on `looks`.
 	looks: any,
 	-- Numbers the tabs it asks the strip for.
@@ -105,6 +107,7 @@ return mod {
 	init = function(previous: State?): State
 		return {
 			tab = previous and previous.tab,
+			count = previous and previous.count or 0,
 			looks = previous and previous.looks,
 			asked = previous and previous.asked or 0,
 			drop = nil,
@@ -117,6 +120,7 @@ return mod {
 		end
 		if msg.topic == "tabs/main" then
 			state.tab = msg.value and msg.value.tab
+			state.count = msg.value and msg.value.count or 0
 			state.drop = nil
 		elseif msg.topic == "looks" then
 			state.looks = msg.value
@@ -139,7 +143,14 @@ return mod {
 						valid = carried.pane ~= target_id
 					end
 				end
-				state.drop = if valid then { target = target_id, zone = zone_at(msg.x or 0.5, msg.y or 0.5) } else nil
+				if not valid then
+					state.drop = nil
+				else
+					local zone = zone_at(msg.x or 0.5, msg.y or 0.5)
+					if not state.drop or state.drop.target ~= target_id or state.drop.zone ~= zone then
+						state.drop = { target = target_id, zone = zone }
+					end
+				end
 			elseif msg.phase == "drop" then
 				state.drop = nil
 				if carried and type(target_id) == "string" then
@@ -197,7 +208,8 @@ return mod {
 		local chosen = state.looks or {}
 		local tabs = chosen.tabs or (app.looks and app.looks.tabs)
 		local joined = tabs == "curved" or chosen.layout == "joined"
-		local movable = app.modifiers.secondary
+		local can_move = state.tab ~= nil and (state.tab.root ~= nil or (state.count or 0) > 1)
+		local movable = can_move and app.modifiers.secondary
 		local files = app.files
 
 		local content = tab_view {
@@ -211,11 +223,19 @@ return mod {
 			wait_cwd = files == nil,
 		}
 
-		local hint = movable and state.tab ~= nil and ui.row {
-			float = { at = "top-right", inset = 10 },
-			ui.badge {
-				if app.window.platform == "macos" then "⌘ Drag to move pane" else "Ctrl Drag to move pane",
-				tone = "accent",
+		local hint = movable and ui.row {
+			float = { at = "bottom", inset = 14 },
+			justify = "center",
+			ui.row {
+				class = "pane-move-hint",
+				hug = true,
+				align = "center",
+				ui.text {
+					if app.window.platform == "macos" then "⌘ Drag any pane to move" else "Ctrl Drag any pane to move",
+					size = "small",
+					weight = "medium",
+					tone = "accent",
+				},
 			},
 		}
 

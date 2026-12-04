@@ -49,6 +49,12 @@ pub(crate) fn intercept(cx: &mut Context<MoonframeApp>) -> Subscription {
                 return;
             }
         }
+        // GPUI synthesizes a bare modifier keystroke when a modifier key is
+        // pressed and released alone; stopping propagation on it skips
+        // `dispatch_modifiers_changed_event` and leaves `app.modifiers` stuck.
+        if event.keystroke.is_modifier_key() {
+            return;
+        }
         let taken = app
             .update(cx, |app, cx| {
                 // Each main window's app hears every keystroke: only the

@@ -180,6 +180,7 @@ tab_view { tab = state.tab, kinds = app.kinds, scope = "tabs:main", movable = ap
 						focused = tab.focus == id,
 						zoomed = tab.zoom == id,
 						movable = props.movable,
+						click_focus = true,
 						carry = if props.scope then { pane = id, scope = props.scope } else nil,
 						carry_label = label,
 						carry_end = if props.scope then { action = "carry_end" } else nil,
@@ -203,7 +204,8 @@ tab_view { tab = state.tab, kinds = app.kinds, scope = "tabs:main", movable = ap
 				scope = props.scope,
 				drop_target = props.drop_target,
 				drop_zone = props.drop_zone,
-				movable = props.movable,
+				-- `pane_frame` already draws `.pane-frame-movable` + grip handle.
+				movable = false,
 			}
 		end
 

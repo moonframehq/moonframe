@@ -121,11 +121,27 @@ impl ModWindow {
         .ok()
     }
 
-    fn sync_window(&self, window: &Window, cx: &mut Context<Self>) {
+    fn sync_window(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.is_window_active() && window.focused(cx).is_none() {
+            self.focus.focus(window, cx);
+        }
+        let modifiers = if window.is_window_active() {
+            window.modifiers()
+        } else {
+            Modifiers::none()
+        };
         let state = window_state(self.titlebar, window, cx);
         self.app.update(cx, |app, cx| {
+            app.sync_modifiers(modifiers, cx);
             app.sync_mod_window(&self.name, Some(state), cx);
         });
+    }
+
+    fn sync_modifiers_if_changed(&self, modifiers: Modifiers, cx: &mut Context<Self>) {
+        if crate::render::held_modifiers(&modifiers) != self.app.read(cx).workspace.modifiers() {
+            self.app
+                .update(cx, |app, cx| app.sync_modifiers(modifiers, cx));
+        }
     }
 }
 
@@ -143,6 +159,9 @@ impl Render for ModWindow {
         if animating {
             window.request_animation_frame();
         }
+        if window.focused(cx).is_none() {
+            self.focus.focus(window, cx);
+        }
         let theme = cx.theme();
         div()
             .key_context("ModWindow")
@@ -151,6 +170,21 @@ impl Render for ModWindow {
                 this.app
                     .update(cx, |app, cx| app.sync_modifiers(event.modifiers, cx));
             }))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                this.sync_modifiers_if_changed(event.modifiers, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    this.sync_modifiers_if_changed(event.modifiers, cx);
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                    this.sync_modifiers_if_changed(event.modifiers, cx);
+                }),
+            )
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
                 // Escape stops picking, or drops a selection shown here,
                 // before it closes the window.
