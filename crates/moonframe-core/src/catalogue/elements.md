@@ -296,6 +296,11 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   - `context = <data>` is sent on a right-click, to open a context menu
     (to `to = "mod"` if given).
   - `copy = "text"` puts the text on the clipboard when clicked.
+  - `accessibility_label = "text"` (`row`, `column`, `button`, `item`) is
+    what VoiceOver and automated UI checks call the control. Without it an
+    icon-only button is named by its `tooltip`, else its icon, and a row or
+    column with `msg`, `command` or `copy` shows as a button named by its
+    `tooltip`, else the words inside it.
 - **`ui.memo(key, deps, build)`** returns what `build()` returned the last
   time this view asked for `key` with the same `deps` (a list, compared with
   `==`), or calls it now: for a costly part of a view that depends on a few
