@@ -28,6 +28,7 @@ mod outside;
 mod overlay_letter_keys;
 mod overlay_scroll_to;
 mod page_text;
+mod page_width;
 mod paste;
 mod pick_block;
 mod regressions;
