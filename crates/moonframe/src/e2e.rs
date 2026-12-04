@@ -11,6 +11,7 @@ mod both_backends;
 mod host_views;
 mod inspect_context;
 mod markdown_scroll;
+mod mod_window_focus;
 mod regressions;
 mod revision_timeline;
 mod scroll_sync;

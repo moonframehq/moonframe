@@ -37,7 +37,7 @@ impl Render for MoonframeApp {
         // Drawn as a cached view, everything in it is drawn again with it.
         self.cached
             .begin(window.viewport_size(), inspecting || layers.replayed());
-        self.inputs.begin_frame();
+        self.inputs.begin_frame(window.window_handle().window_id());
         let docked = self.devtools_docked();
         let last_keyed = self.motion.begin_frame();
         #[cfg(feature = "terminal")]
@@ -88,6 +88,7 @@ impl Render for MoonframeApp {
             .map(AnyWindowHandle::window_id)
             .collect();
         self.key_layers.retain(|id, _| open.contains(id));
+        self.inputs.windows_closed(&open);
         self.after_frame(frame, window, cx);
         // A terminal that just appeared (a new tab, or one selected) takes
         // the keyboard, once it is drawn.
