@@ -29,6 +29,7 @@ mod agent_entries;
 mod agent_files;
 mod alerts;
 mod app;
+mod app_menu;
 mod assets;
 mod awake;
 mod backends;
