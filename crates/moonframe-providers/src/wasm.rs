@@ -21,9 +21,15 @@ use {
 
 mod state;
 
+#[cfg(all(test, any(feature = "tcp", feature = "exec", feature = "files")))]
+#[allow(clippy::unwrap_used)]
+mod capabilities_tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod host_tests;
+#[cfg(all(test, feature = "http"))]
+#[allow(clippy::unwrap_used)]
+mod http_tests;
 
 wasmtime::component::bindgen!({ path: "../../wit/provider.wit", world: "provider" });
 
@@ -123,6 +129,9 @@ fn serve(context: &Context, started: &mut bool) -> Result<(), String> {
         }
     };
     let mut tick_at = std::time::Instant::now() + context.manifest.interval;
+    let guards_http = context.builtin.guards_http;
+    let guards_tcp = context.builtin.guards_tcp;
+    let guards_exec = context.builtin.guards_exec;
     loop {
         if context.stopped() {
             hand_on(&mut store);
@@ -141,9 +150,29 @@ fn serve(context: &Context, started: &mut bool) -> Result<(), String> {
             .saturating_duration_since(std::time::Instant::now())
             .min(std::time::Duration::from_millis(100));
         let call = match context.messages.recv_timeout(wait) {
+            Ok(message) if guards_http && crate::http_access::forged(&message) => {
+                tracing::warn!(provider = %context.name, from = %message.from, "dropped a mod's message shaped as an http answer");
+                continue;
+            },
+            Ok(message) if guards_tcp && crate::tcp_access::forged(&message) => {
+                tracing::warn!(provider = %context.name, from = %message.from, "dropped a mod's message shaped as a tcp answer");
+                continue;
+            },
+            Ok(message) if guards_exec && crate::exec_access::forged(&message) => {
+                tracing::warn!(provider = %context.name, from = %message.from, "dropped a mod's message shaped as an exec answer");
+                continue;
+            },
             Ok(message) => {
+                let text = json::json(&message.data).to_string();
+                if crate::http_access::answer(&message) {
+                    store.data().builtin.taken_http(text.len());
+                } else if crate::tcp_access::answer(&message) {
+                    store.data().builtin.taken_tcp(text.len());
+                } else if crate::exec_access::answer(&message) {
+                    store.data().builtin.taken_exec(text.len());
+                }
                 refuel(&mut store)?;
-                provider.call_receive(&mut store, &json::json(&message.data).to_string())
+                provider.call_receive(&mut store, &text)
             },
             Err(RecvTimeoutError::Timeout) => {
                 if std::time::Instant::now() < tick_at {
@@ -546,6 +575,8 @@ struct State {
     caller: crate::Caller,
     host_busy: std::sync::Arc<std::sync::atomic::AtomicBool>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Moonframe's own capabilities (`http`, `storage`, ...).
+    builtin: crate::builtin::Builtins,
 }
 
 impl State {
@@ -563,6 +594,7 @@ impl State {
             caller: context.caller.clone(),
             host_busy: Default::default(),
             stop: context.stop.clone(),
+            builtin: crate::builtin::Builtins::new(context),
         }
     }
 }
@@ -639,6 +671,9 @@ impl moonframe::provider::host::Host for State {
     ) -> Result<String, String> {
         if self.stop.load(std::sync::atomic::Ordering::Relaxed) {
             return Err("provider is stopping".into());
+        }
+        if let Some(answer) = self.builtin.call(&capability, &method, &args) {
+            return answer;
         }
         self.host
             .call(&self.caller, &self.host_busy, &capability, &method, &args)

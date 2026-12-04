@@ -88,6 +88,19 @@ pilot: (app "pilot")
 test-pilot:
     cargo test --locked -p moonframe-pi -- --include-ignored
 
+# Time switching between ten tabs of live terminals, each frame against
+# 120 Hz (examples/tabbench). The window must be on screen: pass
+# --foreground, or run it in a VM; `-- --help` lists the options.
+tabbench *args:
+    cargo build --quiet --release -p moonframe-app --features profiler
+    python3 -B scripts/tabbench.py {{args}}
+
+# What apps cost while nobody touches them: frames, slow frames and CPU of
+# each idle (`app` for the starter, example names, or --all).
+idlebench *args:
+    cargo build --quiet --release -p moonframe-app --features profiler
+    python3 -B scripts/idlebench.py {{args}}
+
 # Browse reusable patterns in their own app, alongside the app being built.
 patterns:
     python3 scripts/patterns-data.py
@@ -185,12 +198,15 @@ providers-examples:
     just providers "examples/*"
     cargo clippy --quiet --release --target wasm32-wasip2 --manifest-path examples/capability-provider/Cargo.toml --target-dir target/providers -- -D warnings
     cargo build --quiet --release --target wasm32-wasip2 --manifest-path examples/capability-provider/Cargo.toml --target-dir target/providers
+    cargo clippy --quiet --release --target wasm32-wasip2 --manifest-path examples/http-provider/Cargo.toml --target-dir target/providers -- -D warnings
+    cargo build --quiet --release --target wasm32-wasip2 --manifest-path examples/http-provider/Cargo.toml --target-dir target/providers
     cargo check --quiet --target wasm32-wasip2 --manifest-path crates/moonframe-provider/Cargo.toml --features stateful --target-dir target/providers
     # examples/portable's provider, as the wasm build its `focus` folder runs.
     just providers examples/portable/app
     just providers examples/portable/bench
     # The same SDK crates compiled in, as `Portable` links them.
     cargo clippy --quiet --manifest-path examples/capability-provider/Cargo.toml --target-dir target/providers -- -D warnings
+    cargo clippy --quiet --manifest-path examples/http-provider/Cargo.toml --target-dir target/providers -- -D warnings
     cargo clippy --quiet --all-targets --manifest-path examples/portable/app/providers/focus/Cargo.toml --target-dir target/providers -- -D warnings
     cargo test --quiet --manifest-path examples/portable/app/providers/focus/Cargo.toml --target-dir target/providers
     # The help desk's output against its published.json, natively.
@@ -301,6 +317,17 @@ mockup *args:
     # FILE and --out are read from where `just` was run, not from here.
     cd {{quote(invocation_directory())}}
     exec "$bin" mockup {{args}}
+
+# Versions of the whole app side by side: new, check, draw, page (--open in
+# Sheprd), open (a Variants tab), watch, try, apply; `just variants help`.
+variants *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo build --quiet --release -p moonframe-app --features capture
+    bin="$(cd "${CARGO_TARGET_DIR:-target}" && pwd)/release/moonframe"
+    # DIR and --into are read from where `just` was run, not from here.
+    cd {{quote(invocation_directory())}}
+    exec "$bin" variants {{args}}
 
 # Format Rust (nightly rustfmt) and TOML (taplo).
 format:

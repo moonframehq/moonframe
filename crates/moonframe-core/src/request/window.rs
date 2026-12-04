@@ -11,6 +11,7 @@ use {
         Data, Display, Error, SHELL, WindowPlace,
         window::{MOD_WINDOW_HEIGHT, MOD_WINDOW_WIDTH},
     },
+    std::path::{Path, PathBuf},
 };
 
 /// What `app:window` asks.
@@ -27,9 +28,31 @@ pub enum WindowRequest {
         /// key's; an open window grows to it, never shrinks.
         size: Option<(f32, f32)>,
     },
+    /// Opens the mod in a folder outside the app's in a window of its own,
+    /// with scratch state: `{ open = "/abs/folder", state = "scratch" }`.
+    Scratch(ScratchWindow),
     /// Closes the mod `name`'s window, if it is open.
     Close(String),
 }
+
+/// A mod from a folder of its own, read and never written, in a window
+/// whose state is thrown away as it closes: its own state, what it
+/// mounts, its provider's and the topics it publishes are never kept.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScratchWindow {
+    /// An absolute path to a folder holding `main.luau`.
+    pub folder: PathBuf,
+    /// The window's title, marking it apart; else the mod's own.
+    pub title: Option<String>,
+    pub send: Option<Data>,
+    pub place: Option<WindowPlace>,
+    pub size: Option<(f32, f32)>,
+    /// What the asking mod hears when the window closes.
+    pub closed: Option<Data>,
+}
+
+/// Longest title a scratch window takes, in bytes.
+const MAX_TITLE: usize = 200;
 
 /// `name`, when it is a mod a window can show: not the shell, which is the
 /// main window.
@@ -67,11 +90,20 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
     if let Some(key) = fields.keys().find(|key| {
         !matches!(
             key.as_str(),
-            "open" | "send" | "close" | "display" | "fullscreen" | "size"
+            "open"
+                | "send"
+                | "close"
+                | "display"
+                | "fullscreen"
+                | "panel"
+                | "size"
+                | "state"
+                | "title"
+                | "closed"
         )
     }) {
         return Err(fail(&format!(
-            "unknown key `{key}`; it takes open, send, display, fullscreen, size and close"
+            "unknown key `{key}`; it takes open, send, display, fullscreen, panel, size, state, title, closed and close"
         )));
     }
     let size = match fields.get("size") {
@@ -97,18 +129,69 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
         Some(Data::Bool(fullscreen)) => Some(*fullscreen),
         Some(_) => return Err(fail("`fullscreen` is true or false")),
     };
-    let place = (display.is_some() || fullscreen.is_some()).then_some(WindowPlace {
+    let panel = match fields.get("panel") {
+        None | Some(Data::Nil) => false,
+        Some(Data::Bool(panel)) => *panel,
+        Some(_) => return Err(fail("`panel` is true or false")),
+    };
+    if panel && (display.is_some() || fullscreen == Some(true)) {
+        return Err(fail(
+            "a panel opens at the pointer, on its screen: not with `display` or `fullscreen`",
+        ));
+    }
+    let place = (display.is_some() || fullscreen.is_some() || panel).then_some(WindowPlace {
         display,
         fullscreen: fullscreen.unwrap_or(false),
         corner: None,
+        panel,
     });
+    let send = fields
+        .get("send")
+        .cloned()
+        .filter(|send| *send != Data::Nil);
+    // A folder, with scratch state.
+    if let Some(Data::String(folder)) = fields.get("open")
+        && Path::new(folder).is_absolute()
+    {
+        if fields.contains_key("close") {
+            return Err(fail("takes `open` or `close`, not both"));
+        }
+        if fields.get("state") != Some(&Data::from("scratch")) {
+            return Err(fail(
+                "a folder opens with `state = \"scratch\"`: its state is thrown away as the window closes",
+            ));
+        }
+        let title = match fields.get("title") {
+            None | Some(Data::Nil) => None,
+            Some(Data::String(title)) if !title.is_empty() && title.len() <= MAX_TITLE => {
+                Some(title.clone())
+            },
+            Some(_) => return Err(fail(&format!("`title` is text of 1 to {MAX_TITLE} bytes"))),
+        };
+        return Ok(WindowRequest::Scratch(ScratchWindow {
+            folder: PathBuf::from(folder),
+            title,
+            send,
+            place,
+            size,
+            closed: fields
+                .get("closed")
+                .cloned()
+                .filter(|msg| *msg != Data::Nil),
+        }));
+    }
+    if let Some(key) = ["state", "title", "closed"]
+        .into_iter()
+        .find(|key| fields.contains_key(*key))
+    {
+        return Err(fail(&format!(
+            "`{key}` goes with a folder: {{ open = \"/path/to/mod\", state = \"scratch\" }}"
+        )));
+    }
     match (fields.get("open"), fields.get("close")) {
         (Some(open), None) => Ok(WindowRequest::Open {
             name: name(open)?,
-            send: fields
-                .get("send")
-                .cloned()
-                .filter(|send| *send != Data::Nil),
+            send,
             place,
             size,
         }),
@@ -117,9 +200,9 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
         {
             Ok(WindowRequest::Close(name(close)?))
         },
-        (None, Some(_)) if place.is_some() || size.is_some() => {
-            Err(fail("`display`, `fullscreen` and `size` go with `open`"))
-        },
+        (None, Some(_)) if place.is_some() || size.is_some() => Err(fail(
+            "`display`, `fullscreen`, `panel` and `size` go with `open`",
+        )),
         (None, Some(_)) => Err(fail("`send` goes with `open`")),
         (Some(_), Some(_)) => Err(fail("takes `open` or `close`, not both")),
         (None, None) => Err(fail(usage)),
@@ -144,6 +227,10 @@ fn window_size(value: &Data) -> Option<(f32, f32)> {
         .then_some((width, height))
 }
 
+#[cfg(test)]
+mod panel_tests;
+#[cfg(test)]
+mod scratch_tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;

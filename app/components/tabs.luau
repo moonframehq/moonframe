@@ -13,6 +13,11 @@ type Tab = {
 	closable: boolean?,
 	tooltip: string?,
 	msg: any,
+	carry: any,
+	carry_label: string?,
+	carry_end: any,
+	accept: any,
+	drop_over: boolean?,
 }
 
 type Props = {
@@ -22,6 +27,8 @@ type Props = {
 	add: any,
 	-- A menu the + button opens under itself: { open, dismiss, content, width? }.
 	add_menu: any,
+	add_accept: any,
+	add_drop_over: boolean?,
 	event: string?,
 	close: string?,
 	context: string?,
@@ -70,11 +77,13 @@ return component {
 	description = "A tab strip in several looks (pills, underline, outline, cards, compact, classic, square, curved, browser) with icons, agent status, badges, close and add buttons; tabs grow in as they open and shrink away as they close.",
 	when = "Switch between open documents, terminals or agent sessions, or between views of one panel. For 2 to 4 settings choices use `segmented`; for joined action buttons use `button-group`; for onboarding steps use `pager`.",
 	props = {
-		["tabs"] = "list of { id, label, icon?, status? (\"working\" spinner, \"blocked\", \"done\", \"idle\" dot), badge? (count or text), closable? (false: never a ×), tooltip?, msg? (sent instead of the select message) }",
+		["tabs"] = "list of { id, label, icon?, status? (\"working\" spinner, \"blocked\", \"done\", \"idle\" dot), badge? (count or text), closable? (false: never a ×), tooltip?, msg? (sent instead of the select message), carry?, carry_label?, carry_end?, accept?, drop_over? }",
 		["selected"] = "id of the selected tab",
 		["variant"] = "\"pills\" (default), \"underline\", \"outline\", \"cards\", \"compact\", \"classic\", \"square\" \"curved\" (the selected tab joins what is under the strip: put the strip right on top of a card of the same color) or \"browser\" (grey fixed-width tabs, the selected one white and raised: give `width`); or any look a stylesheet defines with `.tabs-<look>` and `.tabs-<look>-tab` rules",
 		["add"] = "message for a + button after the tabs; no button when unset",
 		["add_menu"] = "a menu the + button opens under itself: { open, dismiss (message on a click outside), content, width? }",
+		["add_accept"] = "message sent when a carried item moves over, leaves, or drops on the + button",
+		["add_drop_over"] = "highlights the + button as a live drop target (`.tabs-drop`)",
 		["event"] = "key of the message a click sends, default \"select\": { select = id }",
 		["close"] = "key of the message the × sends, default \"close\": { close = id }",
 		["context"] = "key of the message a right-click sends, default \"tab_menu\": { tab_menu = id }",
@@ -97,6 +106,7 @@ return component {
 		[".tabs-close:hover"] = { background = "muted-foreground/20", color = "foreground" },
 		[".tabs-add"] = { padding = { 5, 7 }, radius = 7, color = "muted-foreground" },
 		[".tabs-add:hover"] = { background = "list-hover", color = "foreground" },
+		[".tabs-drop"] = { background = "accent/18", border = "all", border_color = "accent" },
 		[".tabs-badge"] = { padding = { 0, 5 }, radius = 8, background = "muted-foreground/15", color = "muted-foreground", size = "small" },
 		[".tabs-dot"] = { radius = 3, background = "muted-foreground/50" },
 		[".tabs-dot-blocked"] = { background = "warning" },
@@ -219,6 +229,9 @@ tabs {
 				table.insert(classes, "tabs-idle")
 				table.insert(classes, "tabs-" .. variant .. "-idle")
 			end
+			if tab.drop_over then
+				table.insert(classes, "tabs-drop")
+			end
 			cells[#cells + 1] = ui.row {
 				key = key_of(id),
 				class = classes,
@@ -230,6 +243,10 @@ tabs {
 				selected = selected,
 				msg = if selected then nil else tab.msg or { [event] = id },
 				context = { [context] = id },
+				carry = tab.carry,
+				carry_label = if tab.carry ~= nil then (tab.carry_label or tab.label) else nil,
+				carry_end = if tab.carry ~= nil then tab.carry_end else nil,
+				accept = tab.accept,
 				tooltip = tab.tooltip,
 				to = props.to,
 				status,
@@ -250,12 +267,14 @@ tabs {
 			}
 		end
 		if props.add ~= nil then
+			local add_classes: any = if props.add_drop_over then { "tabs-add", "tabs-drop" } else "tabs-add"
 			local button = ui.row {
-				class = "tabs-add",
+				class = add_classes,
 				align = "center",
 				msg = props.add,
+				accept = props.add_accept,
 				to = props.to,
-				tooltip = "New tab",
+				tooltip = if props.add_accept ~= nil then "New tab — or drop a pane here" else "New tab",
 				ui.icon "plus",
 			}
 			local menu = props.add_menu

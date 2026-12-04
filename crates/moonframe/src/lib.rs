@@ -52,6 +52,8 @@ mod drop_corner;
 #[cfg(all(test, unix, feature = "markdown"))]
 mod e2e;
 mod embed;
+#[cfg(feature = "profiler")]
+mod frame_log;
 mod front_selection;
 mod gallery;
 pub mod gestures;
@@ -93,6 +95,7 @@ mod status_item;
 mod terminal;
 mod theme_picker;
 mod themes;
+mod variants;
 #[cfg(all(feature = "video", target_os = "macos"))]
 mod video;
 #[cfg(not(all(feature = "video", target_os = "macos")))]

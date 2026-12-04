@@ -86,6 +86,9 @@ impl Workspace {
         if shown != self.demos_shown {
             self.demos_shown = shown;
             if shown {
+                if std::mem::take(&mut self.demos_stale) {
+                    self.load_demos();
+                }
                 self.redraw();
             }
         }
@@ -140,7 +143,9 @@ impl Workspace {
                 continue;
             }
             if let Some(topic) = to.strip_prefix(TOPIC) {
-                match self.publish(topic, msg) {
+                // A scratch mod's news is heard, not kept.
+                let kept = !scratch(&from);
+                match self.publish(topic, msg, kept) {
                     Ok(deliveries) => queue.extend(deliveries),
                     Err(error) => {
                         if let Some(slot) = self.slot_mut(&from) {
@@ -203,9 +208,14 @@ impl Workspace {
         }
     }
 
-    /// Keeps `value` as the topic `name`'s, saves it, and returns a message
-    /// for each module that hears it.
-    fn publish(&mut self, name: &str, value: Data) -> Result<Vec<(String, String, Data)>, Error> {
+    /// Delivers `value` to each module that hears the topic `name`, and
+    /// keeps and saves it when `kept`.
+    fn publish(
+        &mut self,
+        name: &str,
+        value: Data,
+        kept: bool,
+    ) -> Result<Vec<(String, String, Data)>, Error> {
         let plain = !name.is_empty()
             && name.len() <= MAX_TOPIC
             && name
@@ -217,10 +227,12 @@ impl Workspace {
             )));
         }
         let deliveries = self.deliveries(name, &value);
-        if let Some(persist) = &self.persist {
-            persist.save_topic(name, &value);
+        if kept {
+            if let Some(persist) = &self.persist {
+                persist.save_topic(name, &value);
+            }
+            self.topics.insert(name.to_owned(), value);
         }
-        self.topics.insert(name.to_owned(), value);
         Ok(deliveries)
     }
 

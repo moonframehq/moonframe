@@ -212,6 +212,16 @@ impl Roots {
         }
     }
 
+    /// These roots with `top` laid over every layer as an app folder: its
+    /// mods, components and providers replace theirs by name, its
+    /// `main.luau` replaces the shell and its `style.luau` merges over
+    /// theirs. What a variant run (`moonframe variants`) shows.
+    #[must_use]
+    pub fn over(mut self, top: PathBuf) -> Self {
+        self.layers.push(Layer::new(top, Role::App));
+        self
+    }
+
     /// These roots with the layer at `from` read from `to` instead: to load
     /// a copy of a folder as it was, without touching the folder.
     pub fn moved(&self, from: &Path, to: &Path) -> Self {
@@ -343,6 +353,9 @@ impl Roots {
         for (name, entry) in &self.entries {
             let path = match dir {
                 "mods" => entry.path.clone(),
+                // A scratch window runs the folder's mod alone: never a
+                // provider it ships, which nothing reviewed.
+                "providers" if entry.namespace == crate::entries::SCRATCH => continue,
                 "providers" => entry.provider_dir(),
                 _ => continue,
             };

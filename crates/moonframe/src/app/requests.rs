@@ -67,6 +67,8 @@ impl MoonframeApp {
             Request::Awake(request) => self.awake_request(from, request, cx),
             Request::Dock(dock) => self.dock_request(from, &dock),
             Request::Restart(name) => self.restart_provider(from, &name, cx),
+            Request::AllowHttp(request) => self.allow_http(from, &request, cx),
+            Request::AllowFiles(request) => self.allow_files(from, &request, cx),
             Request::Devtools(request) => self.devtools_request(from, request, cx),
             Request::Share(request) => self.share_request(from, request, window, cx),
             Request::Selection(request) => self.selection_request(from, request, cx),
@@ -78,6 +80,7 @@ impl MoonframeApp {
             Request::Pdf(request) => self.pdf_request(from, request, cx),
             Request::Text(request) => self.text_request(from, request, cx),
             Request::Zoom(scale) => self.set_zoom(from, scale, cx),
+            Request::Variants(asked) => self.variants_request(from, asked, window, cx),
             Request::Open(url) => {
                 if self.alerts.may_open() {
                     cx.open_url(&url);

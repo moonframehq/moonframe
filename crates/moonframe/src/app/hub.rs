@@ -69,6 +69,9 @@ pub(crate) struct Hub {
     history: Option<Arc<Kept>>,
     /// Rate-limiting and debounced saving for `app:zoom` across every window.
     pub(super) zoom: zooming::Zoom,
+    /// Open scratch windows across all main windows: canonical folder to
+    /// `(entry name, owning window)`.
+    scratch: HashMap<PathBuf, (String, WeakEntity<MoonframeApp>)>,
 }
 
 /// A main window, as the hub knows it.
@@ -105,8 +108,50 @@ pub(super) enum Delivery {
 }
 
 impl Hub {
+    /// The miniapps outside the app's layers, a scratch window's among them.
+    pub(super) fn entries(&self) -> &moonframe_core::entries::Entries {
+        &self.launch.entries
+    }
+
     pub(super) fn entry_roots(&self, roots: Roots) -> Roots {
         self.launch.entries.apply(roots)
+    }
+
+    /// The scratch mod name and owning window for an already-open canonical
+    /// `folder`, across every main window.
+    pub(super) fn scratch_owner(&self, folder: &Path) -> Option<(String, Entity<MoonframeApp>)> {
+        let (name, owner) = self.scratch.get(folder)?;
+        Some((name.clone(), owner.upgrade()?))
+    }
+
+    /// The owning window for an open scratch mod `name`, across every main
+    /// window.
+    pub(super) fn scratch_owner_by_name(&self, name: &str) -> Option<Entity<MoonframeApp>> {
+        self.scratch
+            .values()
+            .find(|(current, _)| current == name)
+            .and_then(|(_, owner)| owner.upgrade())
+    }
+
+    /// Records that `owner` opened `folder` as `name`.
+    pub(super) fn register_scratch(
+        &mut self,
+        folder: PathBuf,
+        name: String,
+        owner: WeakEntity<MoonframeApp>,
+    ) {
+        self.scratch.insert(folder, (name, owner));
+    }
+
+    /// Forgets `folder` when its scratch window `name` closes.
+    pub(super) fn unregister_scratch(&mut self, folder: &Path, name: &str) {
+        if self
+            .scratch
+            .get(folder)
+            .is_some_and(|(current, _)| current == name)
+        {
+            self.scratch.remove(folder);
+        }
     }
 
     /// Makes the app's hub: starts the providers `workspace` wants first
@@ -173,6 +218,7 @@ impl Hub {
                 launch,
                 history,
                 zoom: zooming::Zoom::default(),
+                scratch: HashMap::new(),
             }
         });
         cx.set_global(Installed(hub.clone()));
@@ -285,6 +331,31 @@ impl Hub {
             Vec::new()
         };
         (gone, shared)
+    }
+
+    /// Grants a provider a host for its `http` capability, or takes it
+    /// back (`app:allow-http`), for the mod `from`.
+    pub(super) fn allow_http(
+        &self,
+        from: &str,
+        request: &moonframe_core::AllowHttp,
+    ) -> Result<String, Error> {
+        self.providers
+            .allow_http(from, &request.provider, &request.host, request.allow)
+    }
+
+    /// Hands a provider files for its `files` capability
+    /// (`app:allow-files`), for the mod `from`: only those the user picked
+    /// or dropped for it.
+    pub(super) fn allow_files(
+        &self,
+        from: &str,
+        provider: &str,
+        paths: &[PathBuf],
+    ) -> Result<Vec<PathBuf>, Error> {
+        self.providers.allow_files(from, provider, paths, &|real| {
+            crate::render::images::is_granted(from, real)
+        })
     }
 
     /// Starts the provider `name` again (`app:restart`, or Retry).
@@ -455,7 +526,7 @@ pub fn open_main_window(cx: &mut App) {
         return;
     };
     let launch = hub.read(cx).launch.clone();
-    let mut workspace = crate::capabilities::open(
+    let mut workspace = crate::capabilities::open_for_window(
         launch.entries.apply(launch.folders.roots()),
         cx.theme().is_dark(),
         None,

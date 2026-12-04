@@ -21,7 +21,7 @@ export type Edge = "none" | "all" | "top" | "bottom" | "left" | "right"
 export type Border = boolean | Edge
 export type Direction = "row" | "column"
 export type Variant = "normal" | "primary" | "ghost" | "outline" | "danger"
-export type Command = "quit" | "relaunch" | "reload" | "toggle-theme" | "show-themes" | "inspect" | "minimize" | "maximize" | "close-window" | "check-for-updates" | "new-window" | "activate" | BrowserCommand
+export type Command = "quit" | "relaunch" | "reload" | "toggle-theme" | "show-themes" | "inspect" | "minimize" | "maximize" | "toggle-fullscreen" | "close-window" | "check-for-updates" | "new-window" | "activate" | BrowserCommand
 -- Run on the `ui.browser` the control's `browser` key names.
 export type BrowserCommand = "browser-back" | "browser-forward" | "browser-reload" | "browser-stop" | "browser-open"
 
@@ -331,6 +331,9 @@ export type StackProps = {
 	tooltip: string?,
 	context: Data,
 	copy: string?,
+	-- With `msg`, `command` or `copy`: what a screen reader calls it, over
+	-- its tooltip, else the words inside it.
+	accessibility_label: string?,
 	-- Moves the window when dragged and zooms it on a double click, like a
 	-- title bar; buttons and clickable stacks inside still take clicks.
 	drag: boolean?,
@@ -375,9 +378,20 @@ export type StackProps = {
 	drop: Data,
 	-- Dragging it carries this data to a row or column with `accept`: a
 	-- card to another column, a row to another place in its list. A box of
-	-- its size (the `carry` rule) follows the pointer while it dims.
-	-- Not with `pointer` or `drag`.
+	-- its size (the `carry` rule) follows the pointer while it dims, or a
+	-- compact chip when `carry_label` is given. Not with `pointer` or `drag`.
 	carry: Data,
+	-- Only lift `carry` while this modifier key is held ("cmd", "secondary",
+	-- "alt", "ctrl" or "shift"): lets a whole pane (holding a terminal,
+	-- chat or editor) be moved without fighting text selection.
+	carry_on: CarryModifier?,
+	-- Short text shown on a compact chip under the pointer while carried,
+	-- instead of a box of the element's full size.
+	carry_label: string?,
+	-- Sent to this mod (or `to`) when a drag lifted from this stack ends,
+	-- with a `CarryEndMsg`'s fields added: landed on an `accept` target
+	-- ("drop"), released with none ("outside"), or cancelled ("cancel").
+	carry_end: Data,
 	-- Sent as something carried moves over it, leaves it and is dropped on
 	-- it, with a `CarryMsg`'s fields added. The innermost target under the
 	-- pointer takes the drop. To `to` if given.
@@ -385,6 +399,8 @@ export type StackProps = {
 	cursor: Cursor?,
 	[number]: Child,
 }
+
+export type CarryModifier = "shift" | "alt" | "ctrl" | "cmd" | "secondary"
 
 -- What `accept` adds. `phase` is `"over"` as the carried thing moves over
 -- the target, `"leave"` as it moves off, and `"drop"` when it lands, after
@@ -399,6 +415,27 @@ export type CarryMsg = {
 	y: number,
 	width: number,
 	height: number,
+	-- True when the carried element was lifted from another window.
+	other_window: boolean?,
+	shift: boolean?,
+	alt: boolean?,
+	ctrl: boolean?,
+	cmd: boolean?,
+	secondary: boolean?,
+}
+
+-- What `carry_end` adds when a drag lifted from a stack ends. `x` and `y`
+-- are where the pointer was, in window points.
+export type CarryEndMsg = {
+	phase: "drop" | "outside" | "cancel",
+	carry: Data,
+	x: number,
+	y: number,
+	shift: boolean?,
+	alt: boolean?,
+	ctrl: boolean?,
+	cmd: boolean?,
+	secondary: boolean?,
 }
 
 export type PanelProps = {
@@ -531,6 +568,9 @@ export type ButtonProps = {
 	tooltip: string?,
 	context: Data,
 	copy: string?,
+	-- What a screen reader calls it, over its label, else its tooltip, else
+	-- its icon's name.
+	accessibility_label: string?,
 	[number]: string,
 }
 
@@ -550,6 +590,8 @@ export type ItemProps = {
 	tooltip: string?,
 	context: Data,
 	copy: string?,
+	-- What a screen reader calls it, over its label.
+	accessibility_label: string?,
 	[number]: string,
 }
 
@@ -572,7 +614,7 @@ export type BadgeProps = {
 -- app's own, `app-NAME` (its `icons/app-NAME.svg`), which a mod passes as a
 -- string from its data: `ui.icon(name :: any)`. One the app lacks draws a
 -- dashed circle, a placeholder.
-export type IconName =
+type IconNameA =
 	| "a-arrow-down"
 	| "a-arrow-up"
 	| "a-large-small"
@@ -691,6 +733,8 @@ export type IconName =
 	| "award"
 	| "axe"
 	| "axis-3d"
+
+type IconNameB =
 	| "baby"
 	| "backpack"
 	| "badge"
@@ -853,6 +897,8 @@ export type IconName =
 	| "building-2"
 	| "bus"
 	| "bus-front"
+
+type IconNameC =
 	| "cable"
 	| "cable-car"
 	| "cake"
@@ -1127,6 +1173,8 @@ export type IconName =
 	| "cup-soda"
 	| "currency"
 	| "cylinder"
+
+type IconNameD =
 	| "dam"
 	| "dash"
 	| "database"
@@ -1184,6 +1232,8 @@ export type IconName =
 	| "drum"
 	| "drumstick"
 	| "dumbbell"
+
+type IconNameE =
 	| "ear"
 	| "ear-off"
 	| "earth"
@@ -1211,6 +1261,8 @@ export type IconName =
 	| "eye-closed"
 	| "eye-dashed"
 	| "eye-off"
+
+type IconNameF =
 	| "face-angry"
 	| "face-expressionless"
 	| "face-grinning"
@@ -1349,6 +1401,8 @@ export type IconName =
 	| "funnel"
 	| "funnel-plus"
 	| "funnel-x"
+
+type IconNameG =
 	| "galaxy"
 	| "gallery-horizontal"
 	| "gallery-horizontal-end"
@@ -1409,6 +1463,8 @@ export type IconName =
 	| "grip-vertical"
 	| "group"
 	| "guitar"
+
+type IconNameH =
 	| "ham"
 	| "hamburger"
 	| "hammer"
@@ -1464,6 +1520,8 @@ export type IconName =
 	| "house-plug"
 	| "house-plus"
 	| "house-wifi"
+
+type IconNameI =
 	| "ice-cream-bowl"
 	| "ice-cream-cone"
 	| "id-card"
@@ -1487,8 +1545,12 @@ export type IconName =
 	| "italic"
 	| "iteration-ccw"
 	| "iteration-cw"
+
+type IconNameJ =
 	| "japanese-yen"
 	| "joystick"
+
+type IconNameK =
 	| "kanban"
 	| "kayak"
 	| "key"
@@ -1497,6 +1559,8 @@ export type IconName =
 	| "keyboard"
 	| "keyboard-music"
 	| "keyboard-off"
+
+type IconNameL =
 	| "lamp"
 	| "lamp-ceiling"
 	| "lamp-desk"
@@ -1583,6 +1647,8 @@ export type IconName =
 	| "logs"
 	| "lollipop"
 	| "luggage"
+
+type IconNameM =
 	| "magnet"
 	| "mail"
 	| "mail-badge"
@@ -1724,6 +1790,8 @@ export type IconName =
 	| "music-2"
 	| "music-3"
 	| "music-4"
+
+type IconNameN =
 	| "navigation"
 	| "navigation-2"
 	| "navigation-2-off"
@@ -1740,6 +1808,8 @@ export type IconName =
 	| "notepad-text-dashed"
 	| "nut"
 	| "nut-off"
+
+type IconNameO =
 	| "octagon"
 	| "octagon-alert"
 	| "octagon-minus"
@@ -1749,6 +1819,8 @@ export type IconName =
 	| "option"
 	| "orbit"
 	| "origami"
+
+type IconNameP =
 	| "package"
 	| "package-2"
 	| "package-check"
@@ -1858,8 +1930,12 @@ export type IconName =
 	| "proportions"
 	| "puzzle"
 	| "pyramid"
+
+type IconNameQ =
 	| "qr-code"
 	| "quote"
+
+type IconNameR =
 	| "rabbit"
 	| "radar"
 	| "radiation"
@@ -1934,6 +2010,8 @@ export type IconName =
 	| "ruler"
 	| "ruler-dimension-line"
 	| "russian-ruble"
+
+type IconNameS =
 	| "sailboat"
 	| "salad"
 	| "sandwich"
@@ -2196,6 +2274,8 @@ export type IconName =
 	| "sword"
 	| "swords"
 	| "syringe"
+
+type IconNameT =
 	| "table"
 	| "table-2"
 	| "table-cells-merge"
@@ -2300,6 +2380,8 @@ export type IconName =
 	| "tv-minimal-play"
 	| "type"
 	| "type-outline"
+
+type IconNameU =
 	| "umbrella"
 	| "umbrella-off"
 	| "underline"
@@ -2346,6 +2428,8 @@ export type IconName =
 	| "utensils"
 	| "utensils-crossed"
 	| "utility-pole"
+
+type IconNameV =
 	| "van"
 	| "variable"
 	| "vault"
@@ -2371,6 +2455,8 @@ export type IconName =
 	| "volume-off"
 	| "volume-x"
 	| "vote"
+
+type IconNameW =
 	| "wallet"
 	| "wallet-cards"
 	| "wallet-minimal"
@@ -2416,8 +2502,12 @@ export type IconName =
 	| "worm"
 	| "wrench"
 	| "wrench-off"
+
+type IconNameX =
 	| "x"
 	| "x-line-top"
+
+type IconNameZ =
 	| "zap"
 	| "zap-off"
 	| "zodiac-aquarius"
@@ -2435,6 +2525,33 @@ export type IconName =
 	| "zodiac-virgo"
 	| "zoom-in"
 	| "zoom-out"
+
+export type IconName =
+	| IconNameA
+	| IconNameB
+	| IconNameC
+	| IconNameD
+	| IconNameE
+	| IconNameF
+	| IconNameG
+	| IconNameH
+	| IconNameI
+	| IconNameJ
+	| IconNameK
+	| IconNameL
+	| IconNameM
+	| IconNameN
+	| IconNameO
+	| IconNameP
+	| IconNameQ
+	| IconNameR
+	| IconNameS
+	| IconNameT
+	| IconNameU
+	| IconNameV
+	| IconNameW
+	| IconNameX
+	| IconNameZ
 
 -- Drawn at the size and color of text, so `color` and `size` style it.
 export type IconProps = {
@@ -3068,7 +3185,7 @@ export type VideoProps = {
 	zoom: number?,
 	center: { number }?,
 	filter: ("auto" | "nearest" | "linear")?,
-	color: ("srgb" | "display-p3" | "rec709" | "rec2020" | "linear-srgb" | "linear-p3" | "none")?,
+	color: ("srgb" | "display-p3" | "rec709" | "rec2020" | "rec2100-pq" | "rec2100-hlg" | "linear-srgb" | "linear-p3" | "none")?,
 	extended: boolean?,
 	-- Code values, then what multiplies and encodes them, in this order.
 	black: number?,
@@ -3932,6 +4049,15 @@ export type MountProps = {
 	[number]: string,
 }
 
+-- Modifier keys currently held in the active window, in `app.modifiers`.
+export type Modifiers = {
+	shift: boolean,
+	alt: boolean,
+	ctrl: boolean,
+	cmd: boolean,
+	secondary: boolean,
+}
+
 -- What draws this build; `swiftui` is what MoonSwift reports.
 export type Renderer = "gpui" | "rune" | "swiftui"
 
@@ -3946,6 +4072,9 @@ export type App = {
 	title: string?,
 	appearance: Appearance,
 	window: WindowState,
+	-- Modifier keys currently held in the active window (shift, alt, ctrl,
+	-- cmd, secondary). Only views that read `app.modifiers` redraw on change.
+	modifiers: Modifiers,
 	-- The page zoom of every window, 0.8 to 2 (1 is 100%), kept across
 	-- launches; set with `{ to = "app:zoom", msg = { scale = 1.25 } }`.
 	zoom: number,
@@ -4105,6 +4234,31 @@ export type PickBlockMsg = {
 	reply: Data,
 }
 
+-- What `{ to = "app:allow-files", msg = ... }` hands over: files and
+-- folders the user picked (`app:pick`) or dropped for this mod, which a
+-- provider with the `files` capability may then read until the app quits,
+-- when this mod is one its `[files] grants` names. Any other path is
+-- refused. With `reply`, the mod hears it back with `paths` (as kept) or
+-- `error`. Needs the `files` feature.
+export type AllowFilesMsg = {
+	provider: string,
+	paths: { string },
+	reply: Data?,
+}
+
+-- What `{ to = "app:allow-http", msg = ... }` grants: a provider with the
+-- `http` capability may reach `host` (a name, or an http(s) address whose
+-- host is taken), when this mod is one its `[http] grants` names; kept for
+-- that provider across launches; `allow = false` takes it back. With `reply`, the mod hears it
+-- back with `host` (as kept) or `error`. An entry's provider takes grants
+-- only from mods of its namespace. Needs the `http` feature.
+export type AllowHttpMsg = {
+	provider: string,
+	host: string,
+	allow: boolean?,
+	reply: Data?,
+}
+
 -- What `{ to = "app:zoom", msg = ... }` sets: the page zoom of every
 -- window, 0.8 to 2 (1 is 100%), kept across launches and read back as
 -- `app.zoom`. Text, controls and every length a mod gives grow with it;
@@ -4112,6 +4266,16 @@ export type PickBlockMsg = {
 -- moves, pane sizes, `app.window`'s size) stays in the mod's own pixels.
 export type ZoomMsg = {
 	scale: number,
+}
+
+-- What `{ to = "app:variants", msg = ... }` opens: one version of the app
+-- from a variants folder `moonframe variants` drew, live in a window of
+-- its own that keeps nothing, once the user says yes in a system dialog.
+-- Developer Mode only, and only from the Variants tab's own mod for the
+-- folder it shows.
+export type VariantsMsg = {
+	try: string,
+	variant: string,
 }
 
 -- What `{ to = "app:share", msg = ... }` offers to the system's share menu
@@ -4236,7 +4400,29 @@ export type EditMsg = {
 -- key's, and grows it to that size if it is open (never shrinking it);
 -- `{ close = "<mod>" }` closes it. Any mod may ask for any mod's window;
 -- never the shell's.
-export type WindowMsg = string | { open: string, send: Data?, size: { width: number, height: number }? } | { close: string }
+--
+-- `{ open = "/abs/folder", state = "scratch" }` opens the mod in that folder
+-- (outside the app's, read only) in a window of its own as
+-- `scratch:<folder name>`: nothing it keeps is saved, and no provider the
+-- folder ships runs. `title` marks the window;
+-- `closed` is what the asking mod hears as it closes.
+--
+-- `{ open = "<mod>", panel = true }` opens it as a panel: just below the
+-- pointer and kept on its screen, over every Space and full-screen app,
+-- taking the keyboard without bringing the app forward, and closed once
+-- another window takes the keyboard (a capture card a shortcut brings up).
+export type WindowMsg =
+	string
+	| { open: string, send: Data?, size: { width: number, height: number }?, panel: boolean? }
+	| {
+		open: string,
+		state: "scratch",
+		title: string?,
+		closed: Data?,
+		send: Data?,
+		size: { width: number, height: number }?,
+	}
+	| { close: string }
 
 -- What the Developer tools (mods/devtools, and only it) ask with
 -- `{ to = "app:devtools", msg = ... }`: where they show; a Luau file of the
@@ -4260,10 +4446,10 @@ export type DevtoolsMsg =
 -- in the Dock, changed at once until the app quits; macOS only),
 -- `"app:notify"` (`msg` a `NotifyMsg`), `"app:pick"` (`msg` a `PickMsg`),
 -- `"app:pick-block"` (`msg` a `PickBlockMsg`),
--- `"app:zoom"` (`msg` a `ZoomMsg`),
+-- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
 -- `"app:devtools"` (`msg` a `DevtoolsMsg`), `"app:capture"` (`msg` a `CaptureMsg`), `"app:share"` (`msg` a `ShareMsg`), `"app:selection"` (`msg` a `SelectionMsg`), `"app:accessibility"` (`msg` an `AccessibilityMsg`), `"app:status-item"` (`msg` a
--- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:text"` (`msg` a `TextMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
+-- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:variants"` (`msg` a `VariantsMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
 export type Send = {
 	to: string,
 	msg: Data,
@@ -5700,6 +5886,7 @@ type UseFeedbackProps = {
 	read follow: boolean?,
 	read reply: string?,
 	read actions: { any }?,
+	read variants: any,
 	read inspect: boolean?,
 	read attached: { read element: string, read at: string?, read report: string? }?,
 	read detach: any,
@@ -6553,12 +6740,20 @@ type UsePaneFrameProps = {
 	read status: string?,
 	read focused: boolean?,
 	read zoomed: boolean?,
+	read movable: boolean?,
 	read header: string?,
 	read focus: any,
 	read split_right: any,
 	read split_down: any,
+	read float_pane: any,
 	read zoom: any,
 	read close: any,
+	read carry: any,
+	read carry_on: string?,
+	read carry_label: string?,
+	read carry_end: any,
+	read accept: any,
+	read drop_zone: string?,
 	read actions: { any }?,
 	read leading: { any }?,
 	read menu: any,
@@ -7268,6 +7463,27 @@ type UseSparklineProps = {
 	read height: number?,
 	read hot: number?,
 }
+type UseSplitTreeTreeNode = any
+type UseSplitTreeProps = {
+	read root: UseSplitTreeTreeNode,
+	read panes: { [string]: any }?,
+	read render: ((leaf: UseSplitTreeTreeNode) -> any)?,
+	read labels: { [string]: string }?,
+	read zoomed: string?,
+	read min_width: number?,
+	read min_height: number?,
+	read divider: boolean?,
+	read carry_on: (string | boolean)?,
+	read carry_end: any,
+	read accept: any,
+	read scope: string?,
+	read drop_target: string?,
+	read drop_zone: string?,
+	read drop_area: Area?,
+	read movable: boolean?,
+	read to: string?,
+	read height: number?,
+}
 type UseSplitViewProps = {
 	read id: string?,
 	read sidebar: any,
@@ -7459,12 +7675,24 @@ type UseT3ThreadProps = {
 	read msg: any,
 	read to: string?,
 }
+type UseTabViewPane = any
 type UseTabViewTab = any
 type UseTabViewProps = {
 	read tab: UseTabViewTab?,
 	read kind: TabKind?,
+	read kinds: { TabKind }?,
+	read scope: string?,
+	read drop_target: string?,
+	read drop_zone: string?,
+	read drop_area: Area?,
+	read movable: boolean?,
+	read default_cwd: string?,
+	read wait_cwd: boolean?,
 }
+type UseTabbedPane = any
+type UseTabbedSplitNode = any
 type UseTabbedTab = any
+type UseTabbedDrop = any
 type UseTabbedState = any
 type UseTabbedProps = {
 	read id: string?,
@@ -7472,6 +7700,7 @@ type UseTabbedProps = {
 	read offer: { string }?,
 	read variant: string?,
 	read show: string?,
+	read viewer: string?,
 }
 type UseTabbedReport = any
 type UseTableColumn = any
@@ -7509,6 +7738,8 @@ type UseTabsProps = {
 	read variant: string?,
 	read add: any,
 	read add_menu: any,
+	read add_accept: any,
+	read add_drop_over: boolean?,
 	read event: string?,
 	read close: string?,
 	read context: string?,
@@ -7736,6 +7967,19 @@ type UseUsageBarProps = {
 	read width: number?,
 	read warn: number?,
 	read danger: number?,
+}
+type UseVariantGridVariant = any
+type UseVariantGridProps = {
+	read ask: string?,
+	read dir: string?,
+	read size: { number }?,
+	read variants: { UseVariantGridVariant },
+	read width: number?,
+	read measure: any,
+	read zoomed: number?,
+	read hidden: { [string]: boolean }?,
+	read dark: boolean?,
+	read to: string?,
 }
 type UseVectorscopeProps = {
 	read points: { number },
@@ -8057,6 +8301,7 @@ type UseProps = {
 	["sidebar"]: UseSidebarProps,
 	["slider"]: UseSliderProps,
 	["sparkline"]: UseSparklineProps,
+	["split-tree"]: UseSplitTreeProps,
 	["split-view"]: UseSplitViewProps,
 	["spotlight-bars"]: UseSpotlightBarsProps,
 	["spreadsheet"]: UseSpreadsheetProps,
@@ -8100,6 +8345,7 @@ type UseProps = {
 	["typing-indicator"]: UseTypingIndicatorProps,
 	["update-pill"]: UseUpdatePillProps,
 	["usage-bar"]: UseUsageBarProps,
+	["variant-grid"]: UseVariantGridProps,
 	["vectorscope"]: UseVectorscopeProps,
 	["vertical-bar"]: UseVerticalBarProps,
 	["video-viewer"]: UseVideoViewerProps,

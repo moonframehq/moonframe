@@ -9,7 +9,7 @@ import tomllib
 from sealed_luau import references
 
 NATIVES = {"acp": "acp", "chat": "chat", "docs": "docs", "git": "git",
-           "github": "forge", "gitlab": "forge", "history": "transcripts", "library": "documents", "pi": "pi", "planner": "planner", "procs": "procs", "projects": "projects", "repo": "pi", "shell": "shell", "speech": "speech", "terminals": "terminals", "usage": "usage"}
+           "github": "forge", "gitlab": "forge", "history": "transcripts", "library": "documents", "pi": "pi", "planner": "planner", "procs": "procs", "projects": "projects", "repo": "pi", "shell": "shell", "speech": "speech", "terminals": "terminals", "torrent": "torrent", "usage": "usage"}
 FEATURES = set(NATIVES.values()) | {
     # keep-sorted start
     "alacritty",
@@ -27,27 +27,36 @@ FEATURES = set(NATIVES.values()) | {
     "crash",
     "displays",
     "dock",
+    "exec",
+    "files",
     "ghostty",
     "guard",
     "herdr-core",
     "hotkey",
+    "http",
     "map",
     "markdown",
     "math",
     "messaging",
     "prose",
     "restart",
+    "secrets",
     "share",
     "socket",
     "status-item",
+    "storage",
     "syntax",
+    "tcp",
     "terminal",
     "tokio",
+    "torrent-native",
     "updates",
     "video",
     "wasm",
     # keep-sorted end
 }
+# The capabilities a wasm provider lists that are features of the same name.
+WASM_CAPABILITIES = {"exec", "files", "http", "secrets", "storage", "tcp"}
 SKIP = {".git", ".claude", ".DS_Store", ".moonframe-embedded", "target", "types",
         "__pycache__", ".luaurc"}
 # The URL schemes no app may claim: RESERVED_SCHEMES in
@@ -226,6 +235,10 @@ class Plan:
                 self.chosen["features"].add(NATIVES[name])
             elif kind == "wasm":
                 self.chosen["features"].add("wasm")
+                # Moonframe's own capabilities are features of their name.
+                for capability in provider.get("capabilities", []):
+                    if capability in WASM_CAPABILITIES:
+                        self.chosen["features"].add(capability)
             elif kind not in ("process", "socket", "static"):
                 raise ValueError(f"{folder}: unknown provider kind {kind}")
         features = self.chosen["features"]

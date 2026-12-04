@@ -86,6 +86,13 @@ before a change, use the **moonframe-mockups** skill
 the app's components, checked and shown by `moonframe mockup` (PNGs in a
 Sheprd tab, or live in a Mockups tab), applied only once the user picks one.
 
+**"Give me 10 variations."** For versions of the whole app (its layout,
+several mods, the style, or two branches), use the same skill's
+**variants**: a folder per variant with only the files it changes, each
+opened live as the real app by `moonframe variants show` in a grid of
+windows you can use and zoom (or drawn to pictures in a Sheprd tab and a
+Variants tab), then `variants apply` for the pick.
+
 **"Add X here."** Read `~/.cache/moonframe/selection.md`
 (see "Here: the user's selection"). Open the file at the line it gives,
 use a component if one fits, `just check`, and tell the user what you added
@@ -1244,6 +1251,19 @@ end,
   this as a switch for the user.
 - `app:dock`, `msg` `{ badge = "3", progress = 0.4 }`, either or both, each
   `false` to clear it: the Dock icon, on macOS.
+- `app:allow-http`, `msg` `{ provider = "chat-zulip", host = "chat.example.org",
+  allow = true, reply = <msg>? }`: lets a provider with the `http`
+  capability reach that host (a name, or an address whose host is taken),
+  only from a mod its `[http] grants = ["signin"]` names; kept per provider
+  and folder across launches;
+  `allow = false` takes it back. `reply` comes back with `host` (as kept)
+  or `error`: send the provider its first request after that. An entry's
+  provider takes grants only from mods of its namespace. `http` feature.
+- `app:allow-files`, `msg` `{ provider = "importer", paths = { ... },
+  reply = <msg>? }`: hands a provider with the `files` capability files
+  and folders the user picked (`app:pick`) or dropped for this mod, when
+  this mod is one its `[files] grants = ["importer"]` names; any other path
+  is refused. It reads them until the app quits. `files` feature.
 - `app:restart`, `msg` a provider's name: starts it again, for a Retry
   button. A process provider with `restart = "on-failure"` does this by
   itself, and `app.links.<name>.connected` says whether it is there.
@@ -1264,9 +1284,43 @@ end,
   ordinary message, so nothing new crosses. The shell is the main window
   and is never opened this way. `open` takes `display` (`"primary"`,
   `"external"` or an `id` from `app.displays`) and `fullscreen`, as a
-  mod's `window` key does. Close a mod's own window from its
-  `update` with `{ close = "<mod>" }`: `app:command` `close-window` runs in
-  the main window and would close that.
+  mod's `window` key does. `panel = true` opens it as a panel instead (a
+  capture card a global shortcut brings up): just below the pointer, its
+  left edge at it, kept whole on the pointer's screen (above it when there
+  is no room below); over every Space and full-screen app; taking the
+  keyboard without bringing the app forward (a non-activating panel on
+  macOS, where the pointer is read; elsewhere it opens centred); and
+  closed once another window takes the keyboard, so a click elsewhere puts
+  it away. Not with `display` or `fullscreen`. Only the app's own mods
+  (the built-in app, the user's folder, a profile's app package) may open
+  a panel: never an installed package's, an embedder's entry or a scratch
+  window, since a panel lies over every app and takes the keyboard. Close a mod's own window
+  from its `update` with `{ close = "<mod>" }`: `app:command`
+  `close-window` runs in the main window and would close that.
+- `app:window` with a folder, `{ open = "/abs/path/to/mod", state =
+  "scratch", title?, closed?, send?, size?, display?, fullscreen? }`: the
+  mod in that folder (its `main.luau`, outside the app's folders, read and
+  never written) opens in a window of its own with scratch state, as a
+  "try it first" does: it runs as `scratch:<folder name>` (a number after
+  it when taken), starts with no saved state, and nothing it keeps is
+  saved: its state, what it mounts (under its own name, never the app's
+  instances) and the topics it publishes last as long as its window. A
+  provider the folder ships never runs: nothing reviewed it; the mod may
+  still talk to the app's own providers. `title` titles the window,
+  marking it apart (else the mod's own); `closed` is what the asking mod
+  hears as it closes. Asked again for the same folder, however its path is
+  written, the open window comes forward. A mod may have 4 open at once (8
+  across the app, at most one new window a second), a scratch window cannot
+  open another, and other mods cannot mount a scratch mod. `state =
+  "scratch"` is required with a folder; a folder without `main.luau` is the
+  sender's error. Close it as any mod's window, with `{ close =
+  "scratch:<name>" }`. GPUI only.
+
+```lua
+-- try a new version of notes, its state thrown away after
+return state, { { to = "app:window", msg = { open = "/tmp/snap/notes",
+	state = "scratch", title = "Notes (trying)", closed = "tried" } } }
+```
 
 ```lua
 -- mods/settings/main.luau: Settings as a window, on the page asked for
@@ -1673,9 +1727,12 @@ Text-like elements take their main value positionally:
   `"both"` pick the axes (long code lines that scroll sideways). Give the container
   `grow = true` or a fixed size so it has something to overflow.
 - A column that scrolls keeps what is being read in place: scrolled down,
-  its first child with a `key` showing stays where it is on screen as
-  children arrive, go or move above it (a feed a provider republishes); at
-  the top, arrivals join the top. Give the rows a `key` (`ui.row { key =
+  its first child with a `key` that starts on screen (one cut by the top
+  only when none does) stays where it is as children arrive, go or move
+  above it (a feed a provider republishes). Should that child go itself
+  (a chat dropping the steps between its messages), the next keyed child
+  that showed and is still there stays instead, so the message being read
+  stays put both ways. At the top, arrivals join the top. Give the rows a `key` (`ui.row { key =
   item.id, ... }`); a `table`'s rows take their `id` as one. `ui.list` does
   the same with its keyed rows. The GPUI window's, so far.
 - `follow = true`, with `scroll`, keeps it at its end while it is there:
@@ -1745,7 +1802,11 @@ under the pointer (styled by the `tooltip` rule, whose `transition` eases
 it in and whose delay, `"slide-fade fast ease-out 400ms"`, is how long the
 pointer rests before it shows); `context = <data>` is sent
 on a right-click, to open a context menu (with `to` like `msg`);
-`copy = "text"` puts the text on the clipboard when clicked. `selected =
+`copy = "text"` puts the text on the clipboard when clicked;
+`accessibility_label = "text"` (row, column, button, item) names the
+control for VoiceOver and UI checks, else an icon-only button takes its
+`tooltip` and a clickable row or column its `tooltip` or the words inside
+it. `selected =
 true` on a row or column matches `:selected` rules, for tabs and segments.
 
 **Actions:** `msg = <data>` calls `update(state, msg)` on the mod that drew the
@@ -2448,8 +2509,31 @@ terminal log. There are four kinds:
     reads a mod's view as roles, names and refs; `act { mod, ref, action,
     value }` clicks, fills, presses a key or selects an option through the
     element's own messages; a miniapp's provider reaches only its own
-    namespace's mods) and namespaced APIs the embedding host
+    namespace's mods), `"http"` (web APIs, only at hosts it was given:
+    `[http] hosts = ["api.example.com", "*.example.org"]` in provider.toml,
+    and hosts the mods `grants = ["signin"]` names grant with
+    `app:allow-http`, such as a server the user typed at sign-in. `fetch { method?, url, headers?,
+    body? | body_base64?, timeout? }` answers `{ status, url, headers, body |
+    body_base64 }` within 30 s; `stream` (SSE or lines, up to an hour: each
+    piece arrives at `receive`), `websocket { url, headers?, protocols? }`
+    then `ws_send { id, text | base64 }`, and `cancel { id }`; `send` (same, plus `tag`, up to 5 min for a
+    long poll) answers `{ id }` at once and the response arrives at
+    `receive` as `{ http = { id, tag, status, ... } }` or `{ http = { id,
+    error } }`. https only, certificates always verified; this machine and
+    private networks refused after every redirect unless `local = true`,
+    which also allows plain http to them; 8 requests at once, 1 MiB
+    bodies out, 4 MiB in; no cookie jar; `http` feature, on in the
+    starter; see docs/wasm-providers.md), `"storage"` (its own keys and
+    JSON values, kept across launches: `get`, `set`, `delete`, `keys`,
+    `clear`), `"secrets"` (its own sign-in secrets in the system's keyring:
+    `get`, `set`, `delete`, `names`), `"files"` (reads files the user
+    picked, once a mod its `[files] grants` names hands them over with
+    `app:allow-files`: `read`, `list`), and namespaced APIs the embedding host
     registers with `Moonframe::capability` (or `capability_async`, on `.tokio`).
+    Installing a package asks the user about each capability but `system`,
+    `storage` and `secrets` (again when its reach changes), and `on = false`
+    in the profile's `capabilities.toml` takes it away: its calls answer that
+    it is turned off.
     Both WIT worlds import `host-call(capability, method, args)`; use the serde
     helper `moonframe_provider::host_call` from `crates/moonframe-provider`.
     Unknown manifest names fail; undeclared calls never reach the host.
@@ -2462,7 +2546,7 @@ terminal log. There are four kinds:
     `provider.wasm` alone.
     The host refuses to build a folder with a `build.rs` or a `.cargo/`.
   - `examples/portable` (both builds), `app/providers/system` and
-    `examples/capability-provider` are examples. For a complete walkthrough,
+    `examples/capability-provider` and `examples/http-provider` are examples. For a complete walkthrough,
     read [Building WebAssembly (WASM) providers](https://docs.moonframe.dev/wasm-providers/)
     ([Markdown for agents](https://raw.githubusercontent.com/moonframehq/moonframe/main/docs/wasm-providers.md)):
     crate setup, the WIT interface, JSON messages, a Luau view, checks and packaging.

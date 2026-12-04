@@ -18,14 +18,22 @@ not rebuild or restart the Moonframe executable to add one.
 | Run a CLI, read files, make HTTP requests, or reuse a Python/Node program | `process` |
 | Use the host app's Rust libraries or asynchronous services directly | `native` |
 
-WASM providers cannot read your files, use the network, inherit your
-environment, or spawn processes. The built-in machine-data capability
-is `system` (CPU, memory and network counters); `moonframe.page` renders
-a public web page for it ([below](#rendering-a-web-page)), and `moonframe.view`
-reads a mod's view and acts on it ([below](#reading-and-driving-a-view)). Embedding apps can register
-namespaced capabilities such as `acme.entities`. There are no built-in `http`, `fs`
-or `exec` capabilities. Process and native providers run with the user's
-access instead. See the [library guide](https://github.com/moonframehq/moonframe/blob/main/docs/library.md)
+WASM providers run sandboxed with no implicit access to files, the network,
+environment variables, or child processes. Everything they reach must be
+explicitly declared in `provider.toml` (and approved by the user when
+installing a package). Built-in capabilities:
+
+- `system`: machine CPU, memory and network counters;
+- `moonframe.page`: render a public web page ([below](#rendering-a-web-page));
+- `moonframe.view`: read and drive a mod's view ([below](#reading-and-driving-a-view));
+- `http`: HTTPS requests, streams and WebSockets to allowlisted or granted hosts ([below](#reaching-a-web-api));
+- `tcp`: TLS or plaintext TCP sockets to allowlisted hosts and ports ([below](#opening-tcp-sockets));
+- `exec`: allowlisted external commands and interactive stdio daemons ([below](#running-external-commands));
+- `files`: user-picked files (`grants`) and declared `read`/`write` roots ([below](#reading-and-writing-files));
+- `storage` and `secrets`: per-provider SQLite KV store and system keyring ([below](#keeping-data-and-secrets)).
+
+Embedding apps can also register namespaced capabilities such as `acme.entities`.
+Process and native providers run with the user's access instead. See the [library guide](https://github.com/moonframehq/moonframe/blob/main/docs/library.md)
 for native providers.
 
 Rust is the path Moonframe builds automatically. Other languages work if
@@ -107,8 +115,10 @@ Manifest fields for a WASM provider are:
 | `kind` | Must be `"wasm"`; no `command` or `file` field. |
 | `interval` | Seconds to wait for a message before calling `tick`; defaults to `1.0`, allowed range `0.1`–`3600.0`. |
 | `start` | `"on-demand"` (default), or `"always"` to start with the app. |
-| `capabilities` | An empty list by default; `"system"`, Moonframe's own (`"moonframe.page"`, `"moonframe.view"`), and names registered by the embedding host. Unknown names are manifest errors. |
+| `capabilities` | An empty list by default; `"system"`, `"http"`, `"storage"`, `"secrets"`, `"files"`, Moonframe's own (`"moonframe.page"`, `"moonframe.view"`), and names registered by the embedding host. Unknown names are manifest errors. |
 | `[settings]` | Your configuration, converted to JSON and passed to `start`. |
+| `[http]` | With `"http"`: the hosts it may reach (`hosts`), the mods that may grant it more (`grants`), and whether they may be on this machine or its network (`local`). See [Reaching a web API](#reaching-a-web-api). |
+| `[files]` | With `"files"`: the mods that may hand it files the user picked (`grants`). See [Reading files the user picked](#reading-files-the-user-picked). |
 
 Unknown manifest fields are errors. Keep provider-specific configuration
 under `[settings]`.
@@ -463,8 +473,9 @@ provider manifest. There is no runtime native-library loading.
 and socket providers. Prebuilt-only entries require `provider.wasm` and reject
 `Cargo.toml`, even when both are present. For reviewed development sources use
 `RootPolicy { build: BuildPolicy::Cargo, ..Default::default() }`; Cargo still
-refuses local `build.rs` and `.cargo/` hooks. `allow_process` and `allow_socket`
-are explicit opt-ins. Ordinary app layers retain their existing behavior.
+refuses local `build.rs` and `.cargo/` hooks. `allow_process`, `allow_socket`
+and `allow_http` (the [`http` capability](#reaching-a-web-api)) are explicit
+opt-ins. Ordinary app layers retain their existing behavior.
 
 An entry may also bring `components/<name>.luau` and `style.luau`:
 
@@ -763,6 +774,277 @@ and a quarter, about 8 MiB), not `host_call_limits`. Four render at once.
 It needs the `browser` feature and, so far, macOS; elsewhere the call
 answers why not.
 
+### Reaching a web API
+
+`http` lets a provider make requests to web APIs, but only to hosts it
+was given: the ones its provider.toml names, and the ones a mod grants it
+while the app runs, such as the server a user types into a sign-in form.
+A provider never picks a destination of its own.
+
+```toml
+capabilities = ["http"]
+
+[http]
+hosts = ["api.example.com", "*.example.org"]   # always reachable
+grants = ["signin"]                            # mods that may add hosts
+local = false                                  # see below
+```
+
+`hosts` are host names; `*.example.org` covers every name under
+`example.org`, not `example.org` itself. Any port goes. A provider with
+`http` needs `hosts`, `grants`, or both.
+
+A mod `grants` names (here `signin`, or a component it drew) grants one
+host at a time; any other mod is refused, so no mod can point the
+provider, and the credentials it holds, at a server of its choosing:
+
+```luau
+return state, { {
+	to = "app:allow-http",
+	msg = { provider = "chat-zulip", host = state.server, reply = { granted = true } },
+} }
+```
+
+`host` is a name or an http(s) address (its host is taken). The mod hears
+`reply` back with `host` (as kept: lower case, without a trailing dot) or
+`error`; send the provider its first request once that arrives.
+`allow = false` takes a host back. The app keeps grants per provider and
+its folder across launches (`http-grants.json` in its state folder): a
+provider of the same name from another package starts with none. Each
+counts from the next request on. An entry's provider (`acme:chat`) takes
+grants only from a mod of its namespace, and only where its root's
+`RootPolicy` says `allow_http`. It needs the `http` feature, on in the
+starter app and off in the library.
+
+A new build of a provider hears no answers to the requests its
+predecessor `send`s: after `restore`, send again what was pending.
+
+The provider then calls `http` with `fetch` or `send`:
+
+```rust
+let answer: serde_json::Value = moonframe_provider::host_call(
+    "http",
+    "fetch",
+    &serde_json::json!({
+        "method": "POST",
+        "url": "https://api.example.com/v1/messages",
+        "headers": { "Authorization": "Bearer …", "Content-Type": "application/json" },
+        "body": "{\"text\":\"hi\"}",
+    }),
+)?;
+```
+
+A request takes `url` (https; plain http only to this machine and its
+network, see `local`), `method` (`GET` by default, or `POST`, `PUT`,
+`PATCH`, `DELETE`, `HEAD`, `OPTIONS`), `headers` (an object; `Host`,
+`Content-Length`, `Connection`, `Transfer-Encoding` and the other
+hop-by-hop headers are the host's, and naming one is an error), `body`
+(text) or `body_base64` (bytes), up to 1 MiB, and `timeout` in seconds.
+The answer is `status`, `url` (where it ended up after redirects),
+`headers` (names in lower case, repeats joined with `, `, `set-cookie`'s
+with a line break) and `body`, or `body_base64` when the body is not
+UTF-8, up to 4 MiB (and its headers up to 64 KiB). A status of 404 or 500 is an answer, not an error;
+a refused host, a timeout or a body too large is an error.
+
+- `fetch` holds the provider until the answer comes: 20 seconds by
+  default, 30 at most. Fine for a request in `tick`.
+- `send` answers at once with `{ "id": 1 }` and makes the request
+  meanwhile; the answer comes to `receive` as
+  `{ "http": { "id": 1, "tag": ..., "status": ..., ... } }`, or with
+  `error` in place of the response. `tag` is handed back as given. Its
+  timeout is 30 seconds by default and 5 minutes at most, for a long poll:
+  a chat server's event queue holds its request for a minute or more, and
+  the provider keeps ticking and hearing mods meanwhile.
+- `stream` is `send` for a body that keeps coming, up to an hour (10
+  minutes by default): server-sent events (`format = "sse"`, the default)
+  or lines (`"lines"`, newline-delimited JSON). `receive` hears
+  `{ status, url, headers, streaming = true }` once the head arrives, then
+  `{ data, event?, event_id? }` for each event (or `{ data }` per line),
+  then `{ done = true }`, or `{ error }`; each under `http`, with the `id`
+  and `tag`. A response that is not a success comes whole, with
+  `done = true`. A piece is at most 1 MiB.
+- `websocket { url, headers?, protocols?, tag?, timeout? }` opens a
+  websocket (`wss://`; `ws://` only where plain http may go) to a host the
+  provider may reach, checked as a request is. It answers `{ "id": n }`;
+  `receive` hears `{ websocket = "open", protocol? }`, then `{ text }` or
+  `{ base64 }` for each message, then `{ done = true, code?, reason? }` or
+  `{ error }`. `ws_send { id, text | base64 }` sends one; messages are at
+  most 1 MiB each way, and `ws_send` is refused while 4 MiB still wait to
+  go out.
+- `cancel { id }` stops a `send`, a `stream` or a websocket at once, even
+  one waiting on a quiet server, and answers `{ cancelled }`: nothing more
+  of it reaches the provider, and its place is free again. (On Windows a
+  read waiting on a quiet server runs on to its next byte or its timeout;
+  a provider may have 32 such still ending before new ones are refused.)
+
+A provider has at most 8 requests and websockets going at once, and at
+most 16 MiB of answers waiting for its `receive`: past that, what brings
+the next waits (holding its place) until the provider takes some. A mod's message to it
+with a top-level `http` key is dropped, so only the host answers as a
+server.
+
+What keeps it safe:
+
+- Each connection, the first and after every redirect (5 at most), is
+  checked as it is made: its host must be one the provider may reach, and
+  every address the name has must be on the public internet. This machine,
+  private and shared networks, link-local addresses (cloud metadata among
+  them) and IPv6 forms of them are refused unless `local = true`, which
+  lets an allowed host be on them (a server at home, a test server). The
+  addresses connected to are the ones checked, so a name that changes its
+  answer gains nothing.
+- Certificates are always verified (rustls, with Mozilla's roots); there
+  is no switch to turn that off. A redirect drops `Authorization`.
+- No cookies are kept, and the system's proxy settings are not used. Each
+  provider's requests have their own connections.
+- Logs name the provider, the method and the host: never a path, a query,
+  a header or a body.
+
+`examples/http-provider` fetches a fixed status page every tick, and
+`send`s to one a mod granted, which it keeps in `storage`. A native
+provider has the user's own network access and makes requests with any
+Rust client instead; `http` is for wasm.
+
+### Keeping data and secrets
+
+`storage` keeps a provider's own data across launches: keys (up to 512
+bytes) and JSON values (up to 1 MiB each, 64 MiB in all), in an SQLite
+file of its own in the app's state folder. `secrets` keeps its sign-in
+secrets (a token, a password a mod handed it) in the system's keyring:
+the macOS login Keychain in a signed release, the Linux Secret Service,
+Windows Credential Manager, or a private `0600` file in a macOS
+development build; up to 64 KiB in all. A run that keeps nothing of the
+user's (no data folder, as with `--no-user`) keeps them in memory, for
+that run alone. Neither reaches anything of the
+user's, so installing a package does not ask about them.
+
+```toml
+capabilities = ["http", "storage", "secrets"]
+```
+
+```rust
+host_call("secrets", "set", &json!({ "name": "token", "value": token }))?;
+let token: Value = host_call("secrets", "get", &json!({ "name": "token" }))?; // { value }
+host_call("storage", "set", &json!({ "key": "sync/next", "value": next }))?;
+let next: Value = host_call("storage", "get", &json!({ "key": "sync/next" }))?; // { value }
+```
+
+`storage` has `get { key }` (`{ value }`, null when there is none),
+`set { key, value }`, `delete { key }` (`{ deleted }`), `keys { prefix?,
+after?, limit? }` (`{ keys }`, in order, up to 1000: page on with the last)
+and `clear`. `secrets` has `get { name }`, `set { name, value }` (a
+string), `delete { name }` and `names`. Each provider's are its own, and
+kept with its folder: a provider of the same name from another package
+starts with none. Secrets are never logged, nor carried in an error.
+
+### Reading and writing files
+
+`files` accesses files and folders the user picked or dropped (`[files] grants`,
+handed over with `app:allow-files`), plus any declared `[files] read` (read-only)
+and `[files] write` (read+write) roots.
+
+```toml
+capabilities = ["files"]
+
+[files]
+grants = ["importer"]           # mods that may hand it picked files
+read = ["~/Library/Messages"]   # optional declared read-only roots
+write = ["~/Documents/Exports"] # optional declared read+write roots
+```
+
+For user-picked files, the mod picks with `app:pick` (or takes a drop), then
+hands what it got to the provider; the app refuses any path the user did not
+give that mod:
+
+```luau
+return state, { {
+	to = "app:allow-files",
+	msg = { provider = "importer", paths = msg.paths, reply = { handed = true } },
+} }
+```
+
+`reply` comes back with `paths` (as kept) or `error`. Methods:
+
+- `read { path, offset?, length?, text? }` answers `{ base64, size, eof }`
+  (up to 4 MiB a call; `text` instead of `base64` with `text = true` when UTF-8).
+- `list { path }` answers `{ entries }` (`name`, `folder`, `size`; up to 1000).
+- `stat { path }` answers `{ exists, folder?, file?, size? }` within allowed roots.
+- `write { path, text? | base64?, append?, create_dirs? }` writes up to 4 MiB
+  strictly inside a declared `[files] write` root (atomic temp-file + rename when
+  `append` is false).
+- `mkdir { path }` creates folders strictly inside `[files] write`.
+- `remove { path }` removes a regular file or empty folder strictly inside
+  `[files] write` (never the root itself).
+
+Every path is canonicalized and checked against allowed roots, then opened on
+Unix one component at a time without following symlinks (`O_NOFOLLOW`), so a
+symlink swapped in between check and open fails rather than escaping. Declared
+roots may not be `/` or `~/` alone and may not contain `..`. On Windows `files`
+is currently unsupported. External miniapps need `RootPolicy { allow_files }`.
+Installing a package asks the user about `files`.
+
+### Opening TCP sockets
+
+`tcp` lets a wasm provider open raw or TLS client TCP connections to hosts (and
+optional ports) listed in `[tcp]`. It needs the `tcp` feature (on in the starter,
+off in the library).
+
+```toml
+capabilities = ["tcp"]
+
+[tcp]
+hosts = ["irc.libera.chat", "*.telegram.org"]
+ports = [443, 6697]   # optional; omit to allow any port 1-65535
+local = false         # true: allow loopback and private addresses
+plaintext = false     # true: allow tls = false to public internet addresses
+```
+
+- `connect { host, port, tls?, lines?, tag?, timeout? }` answers `{ id }` at
+  once (`tls` defaults to `true`, verifying certificates with rustls +
+  `webpki-roots`). Events arrive at `receive` as `{ tcp = { id, tag?, ... } }`:
+  `{ event = "open" }`, then `{ event = "data", base64 }` (or `{ event = "line",
+  line }` when `lines = true`), then `{ event = "close" }` or `{ error }`.
+- `send { id, text? | base64? }` sends up to 1 MiB per call (4 MiB outgoing cap).
+- `close { id }` shuts down the socket and stops its reader thread.
+
+Up to 8 connections may be open at once, with a 16 MiB incoming queue cap. Every
+resolved IP is checked before connecting (no DNS rebinding), and mod messages
+with a top-level `tcp` key are dropped. External miniapps need
+`RootPolicy { allow_tcp }`. Installing a package asks the user about `tcp`.
+
+### Running external commands
+
+`exec` lets a wasm provider run allowlisted external programs directly (never
+through a shell), either one-shot or as long-lived interactive stdio daemons
+(such as `signal-cli jsonRpc` or a local bridge). It needs the `exec` feature
+(on in the starter, off in the library).
+
+```toml
+capabilities = ["exec"]
+
+[exec]
+commands = ["signal-cli", "/usr/bin/osascript"]
+env = ["SIGNAL_CLI_CONFIG"]   # optional host env vars to pass through
+```
+
+- `run { command, args?, stdin? | stdin_base64?, env?, timeout?, text? }` runs
+  an allowlisted command directly and returns `{ status, stdout | stdout_base64,
+  stderr | stderr_base64, timed_out?, truncated? }` (15 s default, 60 s max,
+  4 MiB per stream).
+- `spawn { command, args?, env?, tag?, lines? }` starts a long-lived child and
+  answers `{ id }` (`lines` defaults to `true`). Events arrive at `receive` as
+  `{ exec = { id, tag?, ... } }`: `{ event = "stdout" | "stderr", line | base64 }`,
+  then `{ event = "exit", status }` or `{ error }`.
+- `write { id, text? | base64?, eof? }` writes to the child's stdin and
+  optionally closes it.
+- `kill { id }` terminates the child process.
+
+Up to 8 processes may run at once; every spawned child is killed and reaped when
+the provider stops or reloads. Both `[exec] env` and per-call `env` refuse loader
+and path variables (`PATH`, `LD_*`, `DYLD_*`, etc.), and mod messages with a
+top-level `exec` key are dropped. External miniapps need `RootPolicy { allow_exec }`.
+Installing a package asks the user about `exec`.
+
 ### Reading and driving a view
 
 `moonframe.view` lets a provider look at a mod's view in the front main
@@ -855,6 +1137,47 @@ are **source-only**: they reject binary files, including `provider.wasm`.
 Ship source through those commands; prebuilt components belong in bundled
 releases or manually staged app folders. Do not include `target/` or
 compiled components in a source package.
+
+As it installs, each command shows every capability a package's wasm
+providers list, except `system`, `storage` and `secrets` (which reach
+nothing of yours), with what it lets them do, and asks whether to allow
+it:
+
+```text
+chat-zulip asks to use:
+  http: web requests to api.zulip.com, and hosts the mod signin grants it (a server you sign in to)
+  Allow it? [y/N]
+```
+
+The answers are kept in `capabilities.toml` in the folder the package went
+in (the profile's), by provider and its folder, so two packages with a
+provider of the same name never share them:
+
+```toml
+[[provider]]
+name = "chat-zulip"
+folder = "packages/github.com/acme/chat/providers/chat-zulip"
+
+[provider.capabilities.http]
+on = false
+what = "web requests to api.zulip.com, and hosts the mod signin grants it (a server you sign in to)"
+```
+
+A provider an installed package brought may use only what is answered
+`on` about the reach it has now: a capability turned off, never answered,
+or whose reach changed since it was answered (`what` no longer matches,
+as when a linked folder is edited in place) is taken from it before it
+starts, and its calls answer that it is not allowed. Edit the file to
+change an answer; it counts from the provider's next start (a relaunch,
+or `app:restart`). A package newly installed or linked is asked about in
+full; `moonframe mod update` asks again about what is new or wider (for a
+linked folder, its capabilities alone: never its code), and `--yes`
+allows them all. A package whose mod takes the name of one a provider
+trusts to grant hosts is named in the install prompt, as mods trusted by
+the built-in providers are. The user's own providers and the app's have
+no entry, and are never asked about; a provider inside an installed
+package's folder that has none (installed before answers were kept) may
+use nothing it asks for until `moonframe mod update` asks.
 
 ## Troubleshooting
 

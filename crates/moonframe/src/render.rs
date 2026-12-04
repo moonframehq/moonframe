@@ -15,6 +15,7 @@ mod divider;
 mod document;
 mod elements;
 mod ends;
+mod extras;
 mod floating;
 mod focus_keys;
 mod gallery;
@@ -27,6 +28,7 @@ mod list;
 mod map;
 #[cfg_attr(not(feature = "markdown"), path = "render/markdown_left_out.rs")]
 mod markdown;
+mod named;
 #[cfg(feature = "markdown")]
 pub(crate) use markdown::picking as markdown_blocks;
 mod outside;
@@ -82,11 +84,13 @@ pub(crate) use divider::kept as dividers_kept;
 #[cfg(feature = "capture")]
 pub(crate) use viewer::forget_window;
 pub(crate) use {
+    carry::cancel as cancel_carry,
     divider::{
         closed as dividers_closed, frame_drawn as dividers_drawn, keystroke as divider_keystroke,
     },
     focus_keys::{FocusKeys, closed as focus_keys_closed, drawn as focus_keys_drawn},
     list::{sync_closed as list_sync_closed, sync_lists},
+    pointer::held as held_modifiers,
     reveal::Pending,
 };
 

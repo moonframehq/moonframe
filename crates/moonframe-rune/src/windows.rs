@@ -288,7 +288,7 @@ impl Ui {
 pub(crate) fn window_command(command: Command) -> bool {
     matches!(
         command,
-        Command::CloseWindow | Command::Minimize | Command::Maximize
+        Command::CloseWindow | Command::Minimize | Command::Maximize | Command::ToggleFullscreen
     )
 }
 
@@ -372,6 +372,7 @@ pub(crate) fn add(app: &mut App<Ui>, main: &mut Ui) {
         // Made when first opened, not at launch.
         let window = App::new(spec)
             .chrome(chrome)
+            .modifier_keys()
             .windowless()
             .on_close(closed)
             .init(move || ui);

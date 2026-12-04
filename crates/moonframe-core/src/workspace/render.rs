@@ -10,6 +10,7 @@ pub(super) const BUILT: &[&str] = &[
     "dark",
     "kinds",
     "looks",
+    "modifiers",
     "mods",
     "regions",
     "window",
@@ -126,8 +127,9 @@ impl Workspace {
         let mut regions: BTreeMap<String, Vec<Data>> = BTreeMap::new();
         let names: BTreeSet<&str> = self
             .mods
-            .values()
-            .filter_map(|slot| slot.meta()?.region.as_deref())
+            .iter()
+            .filter(|(name, _)| !scratch(name))
+            .filter_map(|(_, slot)| slot.meta()?.region.as_deref())
             .collect();
         for region in names {
             regions.insert(
@@ -167,6 +169,10 @@ impl Workspace {
                 SharedData::new(Data::Map(appearance))
             }),
             ("window".to_owned(), SharedData::new(self.window.data())),
+            (
+                "modifiers".to_owned(),
+                SharedData::new(self.modifiers.data()),
+            ),
             (
                 "zoom".to_owned(),
                 // In hundredths, as a percent reads, not as an f32 holds it.
@@ -209,14 +215,18 @@ impl Workspace {
                 component.tab.as_ref()?,
             ))
         });
-        let mods = self.mods.iter().filter_map(|(name, slot)| {
-            let meta = slot.meta()?;
-            Some((
-                format!("mod:{name}"),
-                meta.title.as_ref().unwrap_or(name),
-                meta.tab.as_ref()?,
-            ))
-        });
+        let mods = self
+            .mods
+            .iter()
+            .filter(|(name, _)| !scratch(name))
+            .filter_map(|(name, slot)| {
+                let meta = slot.meta()?;
+                Some((
+                    format!("mod:{name}"),
+                    meta.title.as_ref().unwrap_or(name),
+                    meta.tab.as_ref()?,
+                ))
+            });
         let mut kinds: Vec<(String, Data)> = components
             .chain(mods)
             .map(|(kind, title, tab)| {
@@ -448,7 +458,7 @@ impl Workspace {
                 homes.insert(key.clone(), home.clone());
             }
             if !self.instances.contains_key(&key) {
-                let restored = if owner.starts_with(DEMO) {
+                let restored = if owner.starts_with(DEMO) || scratch(&owner) || scratch(&key) {
                     None
                 } else {
                     self.restore(&key)

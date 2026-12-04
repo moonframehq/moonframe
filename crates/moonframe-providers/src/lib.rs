@@ -46,11 +46,22 @@
 // keep-sorted start
 #[cfg(feature = "tokio")]
 mod asynchronous;
+mod builtin;
 #[cfg_attr(not(feature = "wasm"), allow(dead_code))]
 mod capability;
+mod consent;
 mod editable;
+#[cfg(feature = "exec")]
+mod exec;
+mod exec_access;
+mod file_access;
+#[cfg(feature = "files")]
+mod files;
 mod fingerprint;
 mod fixed;
+#[cfg(feature = "http")]
+mod http;
+mod http_access;
 mod installed;
 mod json;
 mod kept;
@@ -66,11 +77,18 @@ mod process;
 pub mod program;
 mod run_state;
 mod running;
+#[cfg(feature = "secrets")]
+mod secrets;
 #[cfg(all(unix, feature = "socket"))]
 mod socket;
+#[cfg(feature = "storage")]
+mod storage;
 mod stream;
 #[cfg(feature = "system")]
 mod system;
+#[cfg(feature = "tcp")]
+mod tcp;
+mod tcp_access;
 #[cfg(feature = "wasm")]
 mod wasm;
 #[cfg(not(feature = "wasm"))]
@@ -84,15 +102,21 @@ pub use {
     tokio,
 };
 pub use {
+    builtin::BUILTIN,
     capability::{
         Bounds, Caller, Capabilities, HostCallLimits, HostCapability, MOONFRAME_CAPABILITIES,
     },
+    consent::{CapabilityChoices, Choices, FILE as CAPABILITIES_FILE, asked, place},
+    exec_access::{EXEC, ExecAccess},
+    file_access::{FileAccess, FileGrants},
+    http_access::{HTTP, HttpAccess, HttpGrants, host_name},
     json::{MAX_ENTRIES, from_json, to_json},
     manifest::{Capability, Kind, Manifest, PREBUILT, Publish, Restart, Start},
     mods::{Mods, owner},
     native::{Handle, Native, Natives, Origin},
     options::{ProviderOptions, check_entry},
     portable::Portable,
+    tcp_access::{TCP, TcpAccess},
 };
 
 #[cfg(feature = "tokio")]
@@ -361,6 +385,8 @@ pub struct Providers {
     /// State wasm providers hand to their next build.
     kept: Kept,
     options: ProviderOptions,
+    /// Declared `[files] write` roots across all discovered providers.
+    write_roots: file_access::WriteRoots,
 }
 
 /// Which providers something wants running.
@@ -422,6 +448,9 @@ pub(crate) struct Context {
     /// All older wasm builds of this folder that could still save state.
     #[cfg_attr(not(feature = "wasm"), allow(dead_code))]
     pub(crate) wasm_build: Option<kept::Build>,
+    /// What Moonframe's own capabilities need for it (a wasm provider's).
+    #[cfg_attr(not(feature = "wasm"), allow(dead_code))]
+    pub(crate) builtin: builtin::Setup,
     publisher: Publisher,
 }
 
@@ -514,6 +543,7 @@ impl Providers {
             wanted: wanted.map_or(Wanted::All, Wanted::Names),
             kept: Kept::default(),
             options,
+            write_roots: file_access::WriteRoots::default(),
         };
         providers.reload();
         providers
@@ -549,6 +579,7 @@ impl Providers {
     /// those that went. The others keep running, and keep their state.
     pub fn reload(&mut self) {
         self.found = discover_with(&self.roots, &self.options.capabilities);
+        self.write_roots.refresh(&self.found);
         self.sync();
     }
 
@@ -586,7 +617,7 @@ impl Providers {
             }) {
                 continue;
             }
-            let manifest = match manifest {
+            let mut manifest = match manifest {
                 Ok(manifest) => manifest,
                 Err(problem) => {
                     tracing::warn!(provider = %name, "manifest: {problem}");
@@ -616,6 +647,17 @@ impl Providers {
                     continue;
                 },
             };
+            let (sender, messages) = mpsc::channel();
+            let builtin = builtin::Setup::new(
+                &self.options,
+                &self.roots,
+                &self.build_dir,
+                &self.write_roots,
+                &name,
+                &dir,
+                &mut manifest,
+                &sender,
+            );
             let previous = Running::live(self.running.remove(&name));
             let replaces = previous
                 .as_ref()
@@ -628,7 +670,6 @@ impl Providers {
             }));
             tracing::info!(provider = %name, dir = %dir.display(), "starting");
             let follows_project = matches!(manifest.kind, Kind::Process { .. } | Kind::Native);
-            let (sender, messages) = mpsc::channel();
             let stop = Arc::new(AtomicBool::new(false));
             let ready = Arc::new(AtomicBool::new(false));
             let left = Arc::new(AtomicBool::new(false));
@@ -712,6 +753,7 @@ impl Providers {
                 events: self.events.clone(),
                 replaces,
                 kept: self.kept.clone(),
+                builtin,
                 publisher,
             };
             let native = self.natives.get(name.as_str()).cloned();

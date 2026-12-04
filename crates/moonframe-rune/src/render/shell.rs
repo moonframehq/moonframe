@@ -167,6 +167,9 @@ impl<'w> Painter<'w> {
                 ui.terminal_key(&typed, event, tx)
             })
             .on_drag(move |ui: &mut Ui, drag: &mut Drag, tx: &mut Tx| {
+                if ui.workspace().modifiers().cmd {
+                    return;
+                }
                 let phase = (drag.phase, drag.clicks);
                 let text = ui
                     .terminals

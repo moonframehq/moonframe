@@ -8,6 +8,8 @@
 use crate::{Command, Data, Error};
 
 // keep-sorted start
+mod allow_files;
+mod allow_http;
 mod awake;
 mod capture;
 mod corner;
@@ -25,11 +27,14 @@ mod selection;
 mod share;
 mod status_item;
 mod text;
+mod variants;
 mod window;
 mod zoom;
 // keep-sorted end
 
 pub use {
+    allow_files::AllowFiles,
+    allow_http::AllowHttp,
     awake::Awake,
     capture::{Capture, Captured},
     corner::{CornerAt, CornerRequest},
@@ -46,7 +51,8 @@ pub use {
     share::Share,
     status_item::{StatusEntry, StatusIcon, StatusItem, StatusLook},
     text::{Selected, TextOf, TextRequest},
-    window::WindowRequest,
+    variants::TryVariant,
+    window::{ScratchWindow, WindowRequest},
     zoom::{MAX_ZOOM, MIN_ZOOM},
 };
 
@@ -105,6 +111,12 @@ pub enum Request {
     Dock(Dock),
     /// `app:restart`: starts a provider again, by name.
     Restart(String),
+    /// `app:allow-http`: lets a provider with the `http` capability reach
+    /// a host the user gave, or no longer.
+    AllowHttp(AllowHttp),
+    /// `app:allow-files`: hands a provider with the `files` capability
+    /// files the user picked for the mod.
+    AllowFiles(AllowFiles),
     /// `app:icon`: shows another image as the app's icon in the Dock and
     /// the app switcher, until the app quits or a mod asks again; or the
     /// app's own icon back.
@@ -141,6 +153,9 @@ pub enum Request {
     /// `app:zoom`: the page zoom of every window, 0.8 to 2 (1 is 100%);
     /// kept across launches and shared as `app.zoom`.
     Zoom(f32),
+    /// `app:variants`: opens one version of the app from a variants
+    /// folder live, in a window of its own (Developer Mode only).
+    Variants(TryVariant),
 }
 
 /// What `app:sound` plays.
@@ -254,6 +269,8 @@ requests! {
     "capture" => |msg| capture::capture(msg).map(Request::Capture),
     "dock" => |msg| dock::dock(msg).map(Request::Dock),
     "restart" => |msg| restart(msg).map(Request::Restart),
+    "allow-http" => |msg| allow_http::allow_http(msg).map(Request::AllowHttp),
+    "allow-files" => |msg| allow_files::allow_files(msg).map(Request::AllowFiles),
     "open" => |msg| open(msg).map(Request::Open),
     "selection" => |msg| selection::selection(msg).map(Request::Selection),
     "accessibility" => |msg| selection::accessibility(msg).map(Request::Accessibility),
@@ -266,6 +283,7 @@ requests! {
     "pdf" => |msg| pdf::pdf(msg).map(Request::Pdf),
     "text" => |msg| text::text(msg).map(Request::Text),
     "zoom" => |msg| zoom::zoom(msg).map(Request::Zoom),
+    "variants" => |msg| variants::variants(msg).map(Request::Variants),
 }
 
 /// Longest address `app:open` opens.

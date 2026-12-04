@@ -76,11 +76,13 @@ mod picking;
 mod problems;
 mod quick_inspect;
 mod requests;
+mod scratch_windows;
 mod selecting;
 mod sharing;
 mod text;
 mod toasts;
 mod updates;
+mod variant_tries;
 mod view;
 mod watch;
 mod window_state;
@@ -101,6 +103,7 @@ pub(crate) use {
     listeners::display_number,
     main_window::MainWindow,
     window_state::window_state,
+    zooming::zoom_every,
 };
 // keep-sorted end
 
@@ -156,6 +159,8 @@ pub(crate) struct MoonframeApp {
     themes: Option<WindowHandle<component::Root>>,
     /// Mods open in windows of their own (`window = "<mod>"`), by name.
     mod_windows: HashMap<String, WindowHandle<component::Root>>,
+    /// The scratch windows open (`app:window` with a folder), by mod.
+    pub(crate) scratch: HashMap<String, scratch_windows::Scratch>,
     /// The built-in app, the user's folder, and the profile, from which the
     /// app's layers are found again when the user installs a package.
     folders: Folders,
@@ -322,7 +327,12 @@ impl MoonframeApp {
         flush_on_quit(cx);
         Self::watch_closing(window, cx);
         Self::watch_displays(cx);
-        let settings = folders.settings().into_iter().next();
+        // A variant run saves no choice of the user's.
+        let settings = folders
+            .settings()
+            .into_iter()
+            .next()
+            .filter(|_| !crate::variants::running());
         // Watch before reading, so a swap during startup cannot be missed.
         let omarchy = omarchy::watching(cx);
         themes::omarchy::load();
@@ -356,6 +366,7 @@ impl MoonframeApp {
             system_dark: is_dark(window.appearance()),
             themes: None,
             mod_windows: HashMap::new(),
+            scratch: HashMap::new(),
             folders,
             layers: None,
             settings,
@@ -623,7 +634,7 @@ impl MoonframeApp {
         if let Action::Window(name) = action {
             // A preview opens nothing.
             if !from.starts_with(moonframe_core::DEMO) {
-                self.show_mod_window(name, None, None, cx);
+                self.show_mod_window(name, None, None, None, cx);
             }
             return;
         }
@@ -701,6 +712,7 @@ impl MoonframeApp {
             ),
             Command::Minimize => window.minimize_window(),
             Command::Maximize => window.zoom_window(),
+            Command::ToggleFullscreen => window.toggle_fullscreen(),
             Command::CloseWindow if self.held(guard::Closing::Window, cx) => {},
             Command::CloseWindow => window.remove_window(),
             Command::ShowThemes => self.show_themes(cx),
@@ -719,11 +731,30 @@ impl MoonframeApp {
         if window.is_window_active() {
             let id = self.id;
             self.hub.update(cx, |hub, _| hub.raise(id));
+            if window.focused(cx).is_none() {
+                self.focus.focus(window, cx);
+            }
+            self.workspace
+                .set_modifiers(crate::render::held_modifiers(&window.modifiers()));
+        } else {
+            // Leaving the window (e.g. Cmd-Tab) clears held modifiers so
+            // `app.modifiers` and `carry_on` never stay stuck.
+            self.workspace
+                .set_modifiers(crate::render::held_modifiers(&Modifiers::none()));
         }
         self.workspace
             .set_window(window_state(self.chrome.titlebar, window, cx));
         // What the views mounted for it may want providers, or have sent.
         self.flush("window", cx);
+    }
+
+    /// Shares held modifier keys as `app.modifiers` and wakes the window so
+    /// modifier-gated `carry_on` elements arm or disarm immediately.
+    pub(crate) fn sync_modifiers(&mut self, modifiers: Modifiers, cx: &mut Context<Self>) {
+        let held = crate::render::held_modifiers(&modifiers);
+        if self.workspace.set_modifiers(held) {
+            self.flush("modifiers", cx);
+        }
     }
 
     /// Starts the providers the views now want, and passes on what the mods

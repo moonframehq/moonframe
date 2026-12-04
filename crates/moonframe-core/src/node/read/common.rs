@@ -98,8 +98,8 @@ impl Action {
 }
 
 impl Extras {
-    /// A control's `tooltip`, `context` (a message sent to `to` like `msg`)
-    /// and `copy`.
+    /// A control's `tooltip`, `context` (a message sent to `to` like `msg`),
+    /// `copy` and `accessibility_label`.
     pub(super) fn from_fields(fields: &Fields) -> Result<Self, Error> {
         let context = fields
             .get::<Data>("context")?
@@ -114,6 +114,7 @@ impl Extras {
             tooltip: fields.get("tooltip")?,
             context,
             copy: fields.get("copy")?,
+            accessibility_label: fields.get("accessibility_label")?,
         })
     }
 }

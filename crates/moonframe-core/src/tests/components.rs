@@ -291,6 +291,24 @@ fn a_component_without_a_demo_gets_one_made_from_its_example() {
 }
 
 #[test]
+fn a_window_loads_the_demos_only_once_they_show() {
+    let dir = app(&[]);
+    write(dir.path(), "components/pill.luau", BADGE_COMPONENT);
+    let mut workspace = Workspace::open_for_window(dir.path(), false, None, Default::default());
+    assert!(workspace.demo("pill").is_none(), "loaded with the app");
+    // A reload while hidden leaves them unloaded too.
+    workspace.reload();
+    assert!(workspace.demo("pill").is_none(), "loaded by a reload");
+    workspace.show_demos(true);
+    let (_, slot) = workspace.demo("pill").expect("loaded once shown");
+    assert!(
+        matches!(slot.view(), Some(Node::Stack(_))),
+        "{:?}",
+        slot.error()
+    );
+}
+
+#[test]
 fn component_file_names_are_checked() {
     let dir = app(&[]);
     write(dir.path(), "components/My Card.luau", BADGE_COMPONENT);
@@ -395,4 +413,204 @@ end }
     let slot = workspace.slot("chat/agent-chat#test").unwrap();
     let drawn = format!("{:?}", slot.view().unwrap());
     assert_eq!(drawn.matches("\"card-agent-plan-json\"").count(), 1);
+}
+
+#[test]
+fn split_tree_component_and_demo_load_and_handle_cmd_moves() {
+    let app_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let mut workspace = Workspace::open(app_dir.as_path(), false);
+    assert!(
+        workspace.problems().is_empty(),
+        "app problems: {:?}",
+        workspace.problems()
+    );
+    assert!(
+        workspace
+            .components()
+            .iter()
+            .any(|c| c.name == "split-tree"),
+        "split-tree should be listed in components"
+    );
+    let demo = workspace.slot("demo:split-tree").expect("demo:split-tree");
+    assert!(demo.error().is_none(), "{:?}", demo.error());
+
+    // Holding secondary reveals the Cmd move badge in the demo.
+    assert!(workspace.set_modifiers(crate::Held {
+        cmd: true,
+        secondary: true,
+        ..crate::Held::default()
+    }));
+    let drawn = format!(
+        "{:?}",
+        workspace.slot("demo:split-tree").unwrap().view().unwrap()
+    );
+    assert!(drawn.contains("Move mode"), "{drawn}");
+
+    // Cross-window and foreign-scope drops are ignored.
+    for (from, scope, other_window) in [
+        ("demo:split-tree", "demo:split-tree", true),
+        ("demo:split-tree", "other-scope", false),
+        ("other-mod", "demo:split-tree", false),
+    ] {
+        let mut ignored = std::collections::BTreeMap::new();
+        ignored.insert("action".to_owned(), Data::from("pane_drop"));
+        ignored.insert("phase".to_owned(), Data::from("drop"));
+        ignored.insert("target".to_owned(), Data::from("p3"));
+        ignored.insert("from".to_owned(), Data::from(from));
+        ignored.insert("x".to_owned(), Data::Number(0.1));
+        ignored.insert("y".to_owned(), Data::Number(0.5));
+        if other_window {
+            ignored.insert("other_window".to_owned(), Data::Bool(true));
+        }
+        ignored.insert(
+            "carry".to_owned(),
+            Data::Map(std::collections::BTreeMap::from([
+                ("pane".to_owned(), Data::from("p1")),
+                ("scope".to_owned(), Data::from(scope)),
+            ])),
+        );
+        workspace.send("demo:split-tree", "demo:split-tree", Data::Map(ignored));
+        let drawn = format!(
+            "{:?}",
+            workspace.slot("demo:split-tree").unwrap().view().unwrap()
+        );
+        assert!(!drawn.contains("left of cargo test"), "{drawn}");
+    }
+
+    // Dropping p1 onto the left edge of p3 re-splits without errors.
+    let mut drop_msg = std::collections::BTreeMap::new();
+    drop_msg.insert("action".to_owned(), Data::from("pane_drop"));
+    drop_msg.insert("phase".to_owned(), Data::from("drop"));
+    drop_msg.insert("target".to_owned(), Data::from("p3"));
+    drop_msg.insert("from".to_owned(), Data::from("demo:split-tree"));
+    drop_msg.insert("x".to_owned(), Data::Number(0.1));
+    drop_msg.insert("y".to_owned(), Data::Number(0.5));
+    drop_msg.insert(
+        "carry".to_owned(),
+        Data::Map(std::collections::BTreeMap::from([
+            ("pane".to_owned(), Data::from("p1")),
+            ("scope".to_owned(), Data::from("demo:split-tree")),
+        ])),
+    );
+    workspace.send("demo:split-tree", "demo:split-tree", Data::Map(drop_msg));
+    let demo = workspace.slot("demo:split-tree").unwrap();
+    assert!(demo.error().is_none(), "{:?}", demo.error());
+    let drawn = format!("{:?}", demo.view().unwrap());
+    assert!(drawn.contains("left of cargo test"), "{drawn}");
+}
+
+#[test]
+fn trellis_panes_moves_ghostty_panes_across_splits_and_tabs() {
+    let app_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let trellis_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/trellis");
+    let roots = crate::Roots::new([app_dir, trellis_dir]);
+    let mut workspace = Workspace::open(roots, false);
+    assert!(
+        workspace.problems().is_empty(),
+        "trellis problems: {:?}",
+        workspace.problems()
+    );
+
+    // Split the first pane so we have two Ghostty terminals in tab 1.
+    let split_msg = Data::Map(std::collections::BTreeMap::from([(
+        "split".to_owned(),
+        Data::from("row"),
+    )]));
+    workspace.send("panes", "panes", split_msg);
+    let slot = workspace.slot("panes").unwrap();
+    assert!(slot.error().is_none(), "{:?}", slot.error());
+    let before_drop = format!("{:?}", slot.view().unwrap());
+
+    // Cross-window and cross-worktree drops must leave the layout untouched.
+    for (from, carry_scope, other_window) in [
+        ("panes", "~", true),
+        ("panes#other", "/other/worktree", false),
+        ("notes", "~", false),
+    ] {
+        let mut ignored = std::collections::BTreeMap::from([
+            ("action".to_owned(), Data::from("pane_drop")),
+            ("phase".to_owned(), Data::from("drop")),
+            ("target".to_owned(), Data::from("p3")),
+            ("scope".to_owned(), Data::from("~")),
+            ("from".to_owned(), Data::from(from)),
+            ("x".to_owned(), Data::Number(0.5)),
+            ("y".to_owned(), Data::Number(0.1)),
+            (
+                "carry".to_owned(),
+                Data::Map(std::collections::BTreeMap::from([
+                    ("pane".to_owned(), Data::from("p1")),
+                    ("scope".to_owned(), Data::from(carry_scope)),
+                ])),
+            ),
+        ]);
+        if other_window {
+            ignored.insert("other_window".to_owned(), Data::Bool(true));
+        }
+        workspace.send("panes", "panes", Data::Map(ignored));
+        let after = format!("{:?}", workspace.slot("panes").unwrap().view().unwrap());
+        assert_eq!(after, before_drop, "foreign drop mutated panes");
+    }
+
+    // Move p1 onto the top edge of p3 (vertical re-split) via pane_drop.
+    let drop_msg = Data::Map(std::collections::BTreeMap::from([
+        ("action".to_owned(), Data::from("pane_drop")),
+        ("phase".to_owned(), Data::from("drop")),
+        ("target".to_owned(), Data::from("p3")),
+        ("scope".to_owned(), Data::from("~")),
+        ("from".to_owned(), Data::from("panes")),
+        ("x".to_owned(), Data::Number(0.5)),
+        ("y".to_owned(), Data::Number(0.1)),
+        (
+            "carry".to_owned(),
+            Data::Map(std::collections::BTreeMap::from([
+                ("pane".to_owned(), Data::from("p1")),
+                ("scope".to_owned(), Data::from("~")),
+            ])),
+        ),
+    ]));
+    workspace.send("panes", "panes", drop_msg);
+    assert!(workspace.slot("panes").unwrap().error().is_none());
+    let after_resplit = format!("{:?}", workspace.slot("panes").unwrap().view().unwrap());
+    assert_ne!(
+        after_resplit, before_drop,
+        "same-scope drop should re-split"
+    );
+
+    // Cross-window tab_drop is ignored; same-window tab_drop opens a second tab.
+    let ignored_tab = Data::Map(std::collections::BTreeMap::from([
+        ("action".to_owned(), Data::from("tab_drop")),
+        ("phase".to_owned(), Data::from("drop")),
+        ("scope".to_owned(), Data::from("~")),
+        ("from".to_owned(), Data::from("panes")),
+        ("other_window".to_owned(), Data::Bool(true)),
+        (
+            "carry".to_owned(),
+            Data::Map(std::collections::BTreeMap::from([
+                ("pane".to_owned(), Data::from("p1")),
+                ("scope".to_owned(), Data::from("~")),
+            ])),
+        ),
+    ]));
+    workspace.send("panes", "panes", ignored_tab);
+    let still_one = format!("{:?}", workspace.slot("panes").unwrap().view().unwrap());
+    assert!(!still_one.contains("Terminal 2"), "{still_one}");
+
+    let tab_drop = Data::Map(std::collections::BTreeMap::from([
+        ("action".to_owned(), Data::from("tab_drop")),
+        ("phase".to_owned(), Data::from("drop")),
+        ("scope".to_owned(), Data::from("~")),
+        ("from".to_owned(), Data::from("panes")),
+        (
+            "carry".to_owned(),
+            Data::Map(std::collections::BTreeMap::from([
+                ("pane".to_owned(), Data::from("p1")),
+                ("scope".to_owned(), Data::from("~")),
+            ])),
+        ),
+    ]));
+    workspace.send("panes", "panes", tab_drop);
+    let slot = workspace.slot("panes").unwrap();
+    assert!(slot.error().is_none());
+    let two_tabs = format!("{:?}", slot.view().unwrap());
+    assert!(two_tabs.contains("Terminal 2"), "{two_tabs}");
 }

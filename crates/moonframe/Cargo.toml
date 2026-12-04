@@ -127,6 +127,16 @@ guard = []
 # `app:hotkey`: system-wide shortcuts for mods (macOS). Off by default; the
 # starter turns it on.
 hotkey = []
+# The `exec` capability: wasm providers run allowlisted external commands
+# listed in `[exec] commands`. Off by default.
+exec = ["moonframe-providers/exec"]
+# The `files` capability: wasm providers read files the user picked (`grants`),
+# and read/write any declared `[files] read` / `write` roots. Off by default.
+files = ["moonframe-providers/files"]
+# The `http` capability: wasm providers reach the hosts their provider.toml
+# names, or a mod grants them with `app:allow-http`, over https. Off by
+# default; without it each of their requests is refused.
+http = ["moonframe-providers/http"]
 # State kept by herdr-core (`hc`) when installed; with `terminal`, it also
 # keeps shells across launches. tmux and local PTYs only need `terminal`.
 herdr-core = ["dep:moonframe-mux", "moonframe-mux/herdr-core"]
@@ -167,9 +177,16 @@ procs = ["dep:moonframe-procs"]
 # starter turns it on.
 projects = ["dep:moonframe-projects"]
 prose    = []
+# GPUI's frame statistics, and `MOONFRAME_FRAME_LOG=/abs/file.jsonl` to log
+# them four times a second for benchmarks (`just tabbench`). Off by default, also
+# in the starter: it times every frame.
+profiler = ["dep:hdrhistogram", "gpui-kit/profiler"]
 # `app:restart`, and `restart = "on-failure"` for process providers. Off by
 # default; the starter turns it on.
 restart = ["moonframe-providers/restart"]
+# The `secrets` capability: a wasm provider's own sign-in secrets, in the
+# system's keyring. Off by default.
+secrets = ["moonframe-providers/secrets"]
 # The messaging components (`conversation-list`, `message-thread`,
 # `contact-header`, `safety-number`, `invite-card` and `qr-code`): without
 # it they are left out of `use` and the gallery. Off by default; the
@@ -185,9 +202,19 @@ transcripts = ["dep:moonframe-transcripts"]
 # herdr-core and tmux run, and the coding agents in them, for an agent
 # workspace such as Moonmux. Off by default; the starter turns it on.
 terminals = ["dep:moonframe-terminals"]
+# The `torrent` native provider (`app.torrent`): Riptide's torrents, read
+# from a qBittorrent Web API. Off by default; the starter turns it on.
+torrent = ["dep:moonframe-torrent"]
+# Riptide's own BitTorrent engine besides qBittorrent: libtorrent through
+# moonframe-libtorrent. Off everywhere: it needs libtorrent-rasterbar 2.x
+# installed (`brew install libtorrent-rasterbar`).
+torrent-native = ["moonframe-torrent/native", "torrent"]
 # Socket providers (`kind = "socket"`): a program that runs on its own. Off
 # by default; the starter turns it on.
 socket = ["moonframe-providers/socket"]
+# The `storage` capability: a wasm provider's own data, kept across
+# launches. Off by default.
+storage = ["moonframe-providers/storage"]
 # Developer Mode: development commands, the component gallery and the
 # Developer tools, whose code editor colors Luau with the Lua grammar alone
 # (`syntax` brings every language).
@@ -226,6 +253,9 @@ status-item = []
 # The `system` capability (this machine's load) for providers compiled in
 # with `Portable`; wasm providers have it with `wasm`.
 system = ["moonframe-providers/system"]
+# The `tcp` capability: wasm providers open TLS or plaintext TCP connections to
+# hosts listed in `[tcp]`. Off by default.
+tcp = ["moonframe-providers/tcp"]
 # Terminal rendering and local/tmux sessions. Engines enable this too.
 terminal = ["dep:moonframe-mux", "dep:moonframe-terminal", "moonframe-mux/terminal"]
 # Native providers written with `async fn` (`.native_async`), and a tokio
@@ -250,6 +280,7 @@ gpui-capture                  = { default-features = false, features = ["test-su
 gpui-kit.workspace            = true
 gpui-maps                     = { features = ["sprite_http_fetch"], optional = true, workspace = true }
 gpui-platform-capture         = { default-features = false, features = ["test-support"], optional = true, package = "gpui-pre-platform", version = "=0.3.12" }
+hdrhistogram                  = { default-features = false, optional = true, version = "7" }
 image                         = { optional = true, workspace = true }
 imagesize.workspace           = true
 keepawake                     = { optional = true, workspace = true }
@@ -278,6 +309,7 @@ moonframe-speech              = { optional = true, workspace = true }
 moonframe-store.workspace     = true
 moonframe-terminal            = { optional = true, workspace = true }
 moonframe-terminals           = { optional = true, workspace = true }
+moonframe-torrent             = { optional = true, workspace = true }
 moonframe-transcripts         = { optional = true, workspace = true }
 moonframe-usage               = { optional = true, workspace = true }
 notify.workspace              = true

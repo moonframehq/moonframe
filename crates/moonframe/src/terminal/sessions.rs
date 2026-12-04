@@ -2,7 +2,13 @@
 //! so it outlives reloads and hidden panes. herdr-core or tmux, when this
 //! machine has one, keeps it across launches too; a pty's ends with the
 //! app. Output wakes the window from the session's thread, through a
-//! channel.
+//! channel, while the window shows the terminal; a hidden one wakes it only
+//! for what its shell reports.
+//!
+//! A shell opens on a thread of its own: herdr-core and tmux answer over a
+//! socket or a process, too slow for the frame that first draws the
+//! terminal. It shows empty until its session arrives, and the window is
+//! woken then.
 
 #[path = "selection.rs"]
 mod selection;
@@ -22,7 +28,8 @@ use {
         collections::{HashMap, HashSet},
         path::{Path, PathBuf},
         rc::Rc,
-        sync::Arc,
+        sync::{Arc, OnceLock},
+        thread,
         time::Instant,
     },
 };
@@ -40,13 +47,21 @@ struct Spawn {
     open: Open,
 }
 
+/// A shell, once opened, and the backend that runs it.
+struct Opening {
+    session: Result<Session, String>,
+    backend: &'static str,
+}
+
 /// A shell and what the window keeps for it.
 pub(crate) struct TerminalView {
-    pub(crate) session: Result<Session, String>,
-    /// The backend that runs it, shown as a hint in its corner.
-    pub(crate) backend: &'static str,
+    /// Set once, by the thread that opens the shell.
+    opened: Arc<OnceLock<Opening>>,
     pub(crate) focus: FocusHandle,
     spawn: Spawn,
+    /// Its session has been given the theme's colors since it opened: a
+    /// change while it opened did not reach it.
+    colored: Cell<bool>,
     /// Scrolling not yet worth a whole line.
     pub(crate) scrolled: Cell<f32>,
     /// What its element sends its mod as the shell exits, as last drawn.
@@ -59,6 +74,10 @@ pub(crate) struct TerminalView {
     /// A window other than the main one drew it. Only the main window's
     /// frames are counted, so such a terminal is never taken for gone.
     elsewhere: Cell<bool>,
+    /// A painter that says no window drew it (neither the main window nor
+    /// a mod's): it may be on screen whatever the frames say, so it is
+    /// never taken for hidden.
+    untracked: Cell<bool>,
     /// The text chosen with the pointer, in the visible screen's cells.
     pub(crate) selection: RefCell<Option<Selection>>,
     /// The left button went down on the grid and is still held.
@@ -69,15 +88,10 @@ pub(crate) struct TerminalView {
 }
 
 impl TerminalView {
-    fn new(
-        session: Result<Session, String>,
-        backend: &'static str,
-        focus: FocusHandle,
-        spawn: Spawn,
-    ) -> Self {
+    fn new(focus: FocusHandle, spawn: Spawn) -> Self {
         Self {
-            session,
-            backend,
+            opened: Arc::default(),
+            colored: Cell::new(false),
             focus,
             spawn,
             scrolled: Cell::new(0.),
@@ -85,10 +99,32 @@ impl TerminalView {
             shell: RefCell::new(None),
             told: Cell::new(false),
             elsewhere: Cell::new(false),
+            untracked: Cell::new(false),
             selection: RefCell::new(None),
             selecting: Cell::new(false),
             grid: Cell::new(None),
         }
+    }
+
+    /// The running shell; `None` while it opens, or if it could not.
+    pub(crate) fn session(&self) -> Option<&Session> {
+        self.opened.get()?.session.as_ref().ok()
+    }
+
+    /// Why the shell could not open.
+    pub(crate) fn problem(&self) -> Option<&str> {
+        self.opened
+            .get()?
+            .session
+            .as_ref()
+            .err()
+            .map(String::as_str)
+    }
+
+    /// The backend that runs it, shown as a hint in its corner; empty while
+    /// it opens.
+    pub(crate) fn backend(&self) -> &'static str {
+        self.opened.get().map_or("", |opened| opened.backend)
     }
 
     /// Keeps what the element asks to be sent as the shell exits.
@@ -113,7 +149,7 @@ impl TerminalView {
 
     /// The selected text, when there is any.
     pub(crate) fn selected_text(&self) -> Option<String> {
-        let session = self.session.as_ref().ok()?;
+        let session = self.session()?;
         let selection = (*self.selection.borrow()).filter(|selection| !selection.is_empty())?;
         Some(selection.text(&session.screen())).filter(|text| !text.is_empty())
     }
@@ -163,6 +199,10 @@ pub(crate) struct Terminals {
     /// as drawn, so one in a mod window that missed a frame of the main
     /// window's is not taken to have appeared again.
     in_main_frame: bool,
+    /// The mod window whose frame is being drawn, and what each mod window
+    /// drew in its last frame: a terminal one of them shows is not hidden.
+    window_frame: Option<WindowId>,
+    drawn_in: HashMap<WindowId, HashSet<String>>,
     /// The terminals refused for being over a limit, warned of once: they
     /// are asked for again every frame.
     refused: HashSet<String>,
@@ -193,6 +233,8 @@ impl Terminals {
             drawn: HashSet::new(),
             appeared: None,
             in_main_frame: false,
+            window_frame: None,
+            drawn_in: HashMap::new(),
             refused: HashSet::new(),
             typed: HashMap::new(),
             kept,
@@ -217,38 +259,39 @@ impl Terminals {
         }
         self.palette = palette;
         for view in self.views.values() {
-            if let Ok(session) = &view.session {
+            if let Some(session) = view.session() {
                 session.set_palette(palette);
             }
         }
     }
 
-    /// A shell for `spawn` on the best backend there is, in the theme's
-    /// colors, and the backend's name.
-    fn spawn(&self, spawn: &Spawn) -> (Result<Session, String>, &'static str) {
-        // Check before opening a backend: a missing engine must not start
-        // a shell (especially one kept by tmux or herdr-core).
-        if !spawn.engine.available() {
-            return (
-                Err(format!(
-                    "this build has no `{}` terminal; enable the `{}` feature",
-                    spawn.engine.name(),
-                    spawn.engine.name(),
-                )),
-                "",
-            );
+    /// Opens the shell of `view` on a thread, typing `typed` into it once
+    /// it is ready, and wakes the window when it is there.
+    fn start(&self, key: &str, view: &TerminalView, typed: Option<Vec<u8>>) {
+        let (backends, wake, palette) = (self.backends.clone(), self.wake.clone(), self.palette);
+        let (spawn, opened, key) = (view.spawn.clone(), view.opened.clone(), key.to_owned());
+        let failed = opened.clone();
+        let started = thread::Builder::new()
+            .name("terminal-open".into())
+            .spawn(move || {
+                let (session, backend) = open(&backends, &spawn, palette, wake.clone());
+                match &session {
+                    Ok(session) => {
+                        if let Some(bytes) = typed {
+                            session.type_when_ready(bytes);
+                        }
+                    },
+                    Err(problem) => tracing::warn!("terminal {key}: {problem}"),
+                }
+                let _ = opened.set(Opening { session, backend });
+                wake();
+            });
+        if let Err(error) = started {
+            let _ = failed.set(Opening {
+                session: Err(format!("cannot start a thread: {error}")),
+                backend: "",
+            });
         }
-        let (opened, backend) = match self.backends.open(spawn.preference, &spawn.open) {
-            Ok(opened) => opened,
-            Err(problem) => return (Err(problem), ""),
-        };
-        let session = Session::start(opened, spawn.engine, spawn.open.size, self.wake.clone());
-        if let Ok(session) = &session
-            && self.palette.is_some()
-        {
-            session.set_palette(self.palette);
-        }
-        (session, backend)
     }
 
     /// Types `bytes` into the terminal drawn with the element id `id` once
@@ -329,32 +372,22 @@ impl Terminals {
                 env: self.shell_env().to_vec(),
             },
         };
-        let refused = limit.is_some();
-        let (session, backend) = match limit {
-            Some(limit) => (Err(limit), ""),
-            None => self.spawn(&spawn),
-        };
-        let view = Rc::new(TerminalView::new(
-            session,
-            backend,
-            cx.focus_handle(),
-            spawn,
-        ));
-        if let Err(problem) = &view.session
-            && (!refused || self.refused.insert(key.to_owned()))
-        {
-            tracing::warn!("terminal {key}: {problem}");
-        }
+        let view = Rc::new(TerminalView::new(cx.focus_handle(), spawn));
         // A refused one is asked for again next frame, not kept.
-        if !refused {
-            self.refused.remove(key);
-            self.views.insert(key.to_owned(), view.clone());
-            if let Ok(session) = &view.session
-                && let Some(bytes) = self.take_typed(key, view.spawn.open.cwd.as_deref())
-            {
-                session.type_when_ready(bytes);
+        if let Some(limit) = limit {
+            if self.refused.insert(key.to_owned()) {
+                tracing::warn!("terminal {key}: {limit}");
             }
+            let _ = view.opened.set(Opening {
+                session: Err(limit),
+                backend: "",
+            });
+            return view;
         }
+        self.refused.remove(key);
+        self.views.insert(key.to_owned(), view.clone());
+        let typed = self.take_typed(key, view.spawn.open.cwd.as_deref());
+        self.start(key, &view, typed);
         view
     }
 
@@ -369,8 +402,23 @@ impl Terminals {
     /// not in the last one, it is the one to focus. Other windows' terminals
     /// are not counted, only marked as drawn elsewhere.
     pub(crate) fn drawn(&mut self, key: &str, view: &TerminalView) {
+        if let Some(session) = view.session() {
+            session.set_shown(true);
+            if !view.colored.replace(true) {
+                session.set_palette(self.palette);
+            }
+        }
         if !self.in_main_frame {
             view.elsewhere.set(true);
+            match self
+                .window_frame
+                .and_then(|window| self.drawn_in.get_mut(&window))
+            {
+                Some(drawn) => {
+                    drawn.insert(key.to_owned());
+                },
+                None => view.untracked.set(true),
+            }
         }
         if self.in_main_frame && self.drawn.insert(key.to_owned()) && !self.last_drawn.contains(key)
         {
@@ -379,10 +427,37 @@ impl Terminals {
     }
 
     /// Ends the main window's frame: the terminal that appeared in it, to
-    /// focus.
+    /// focus. Those no window drew in its last frame (a hidden tab) stop
+    /// waking the window for each output.
     pub(crate) fn end_frame(&mut self) -> Option<FocusHandle> {
         self.in_main_frame = false;
+        for (key, view) in &self.views {
+            if let Some(session) = view.session()
+                && !view.untracked.get()
+                && !self.drawn.contains(key)
+                && !self.drawn_in.values().any(|drawn| drawn.contains(key))
+            {
+                session.set_shown(false);
+            }
+        }
         self.appeared.take()
+    }
+
+    /// Starts a frame of the mod window `window`: what it draws replaces
+    /// what it drew last.
+    pub(crate) fn begin_window_frame(&mut self, window: WindowId) {
+        self.window_frame = Some(window);
+        self.drawn_in.insert(window, HashSet::new());
+    }
+
+    /// Ends the mod window's frame begun last.
+    pub(crate) fn end_window_frame(&mut self) {
+        self.window_frame = None;
+    }
+
+    /// Forgets what windows no longer open drew.
+    pub(crate) fn windows_closed(&mut self, open: &[WindowId]) {
+        self.drawn_in.retain(|window, _| open.contains(window));
     }
 
     /// What each shell reported, as `(mod, message)`, oldest first. Nothing
@@ -390,7 +465,7 @@ impl Terminals {
     pub(crate) fn take_shell_events(&self) -> Vec<(String, Data)> {
         let mut events = Vec::new();
         for (key, view) in &self.views {
-            let Ok(session) = &view.session else {
+            let Some(session) = view.session() else {
                 continue;
             };
             let signals = session.take_signals();
@@ -416,7 +491,7 @@ impl Terminals {
     pub(crate) fn take_exits(&mut self) -> Vec<(String, Data)> {
         let mut exits = Vec::new();
         for (key, view) in &self.views {
-            let Ok(session) = &view.session else {
+            let Some(session) = view.session() else {
                 continue;
             };
             if view.told.get() || !session.exited() {
@@ -440,16 +515,11 @@ impl Terminals {
     /// Starts the shell at `key` again, after it exited.
     fn restart(&mut self, key: &str) {
         if let Some(old) = self.views.get(key) {
-            let (session, backend) = self.spawn(&old.spawn);
-            let view = Rc::new(TerminalView::new(
-                session,
-                backend,
-                old.focus.clone(),
-                old.spawn.clone(),
-            ));
+            let view = Rc::new(TerminalView::new(old.focus.clone(), old.spawn.clone()));
             view.on_exit(old.exit.borrow().as_ref());
             view.on_shell(old.shell.borrow().as_ref());
             view.elsewhere.set(old.elsewhere.get());
+            self.start(key, &view, None);
             self.views.insert(key.to_owned(), view);
         }
     }
@@ -460,7 +530,7 @@ impl Terminals {
     /// `window`, if one has it.
     pub(crate) fn focused_folder(&self, window: &Window) -> Option<moonframe_terminal::Folder> {
         let (_, view) = self.focused(window)?;
-        view.session.as_ref().ok().map(Session::folder)
+        view.session().map(Session::folder)
     }
 
     /// Whether a terminal has keyboard focus in `window`.
@@ -488,11 +558,20 @@ impl MoonframeApp {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        // GPUI synthesizes a bare modifier keystroke ("platform", "shift", ...)
+        // when a modifier key is pressed and released alone; never swallow it,
+        // or GPUI stops propagation before `ModifiersChangedEvent` disarms
+        // `app.modifiers` and `carry_on`.
+        if keystroke.is_modifier_key() {
+            return false;
+        }
         let Some((key, view)) = self.terminals.focused(window) else {
             return false;
         };
-        let Ok(session) = &view.session else {
-            return false;
+        let Some(session) = view.session() else {
+            // Still opening: nothing to type into yet. Keys stay its, but
+            // the app's ⌘ shortcuts still work.
+            return !keystroke.modifiers.platform;
         };
         let modifiers = keystroke.modifiers;
         let screen = session.screen();
@@ -538,6 +617,39 @@ impl MoonframeApp {
         }
         true
     }
+}
+
+/// A shell for `spawn` on the best backend there is, in `palette`, and the
+/// backend's name. It blocks while the backend answers.
+fn open(
+    backends: &Backends,
+    spawn: &Spawn,
+    palette: Option<Ansi>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+) -> (Result<Session, String>, &'static str) {
+    // Check before opening a backend: a missing engine must not start
+    // a shell (especially one kept by tmux or herdr-core).
+    if !spawn.engine.available() {
+        return (
+            Err(format!(
+                "this build has no `{}` terminal; enable the `{}` feature",
+                spawn.engine.name(),
+                spawn.engine.name(),
+            )),
+            "",
+        );
+    }
+    let (opened, backend) = match backends.open(spawn.preference, &spawn.open) {
+        Ok(opened) => opened,
+        Err(problem) => return (Err(problem), ""),
+    };
+    let session = Session::start(opened, spawn.engine, spawn.open.size, wake);
+    if let Ok(session) = &session
+        && palette.is_some()
+    {
+        session.set_palette(palette);
+    }
+    (session, backend)
 }
 
 /// `~` and `~/…` are the home folder.

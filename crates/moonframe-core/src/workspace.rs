@@ -26,8 +26,8 @@ pub use {context::ViewContext, diagnose::ViewDiagnostics};
 
 use {
     crate::{
-        Appearance, Chrome, Data, Error, Instance, InstanceOf, ListWindow, Node, Request, Roots,
-        Rules, Stylesheet, WindowState,
+        Appearance, Chrome, Data, Error, Held, Instance, InstanceOf, ListWindow, Node, Request,
+        Roots, Rules, Stylesheet, WindowState,
         component::{Component, Library},
         data::SharedData,
         module::{AppData, Meta, Module, Reads},
@@ -110,6 +110,8 @@ pub struct Workspace {
     appearance: (Appearance, BTreeMap<String, Data>),
     /// The window as views see it, `app.window`.
     window: WindowState,
+    /// Modifier keys held in the active window, `app.modifiers`.
+    modifiers: Held,
     /// The page zoom, `app.zoom`: 1 for 100%.
     zoom: f32,
     /// Open mod windows, whose views see their own state instead of the shell's.
@@ -145,6 +147,9 @@ pub struct Workspace {
     /// Whether the component demos are drawn (the Components window is
     /// open); otherwise they are not run.
     demos_shown: bool,
+    /// The demos were not loaded with the rest, being hidden: they load
+    /// when shown.
+    demos_stale: bool,
 }
 
 /// A count for each key of `app`, raised when its value changes, and one
@@ -263,6 +268,13 @@ pub const PROVIDER: &str = "provider:";
 /// its app commands, go nowhere.
 pub const DEMO: &str = "demo:";
 
+/// Whether `name` is a scratch mod's (`app:window` with `state =
+/// "scratch"`), or something it mounted: what it keeps lasts as long as its
+/// window, and is never saved.
+pub(crate) fn scratch(name: &str) -> bool {
+    crate::entries::is_scratch(name)
+}
+
 /// A module and what it last drew. A module that fails to load keeps
 /// running its previous version, so a broken edit shows its error beside
 /// the last good view instead of blanking the window.
@@ -339,6 +351,28 @@ impl Workspace {
         persist: Option<Box<dyn Persist>>,
         capabilities: BTreeMap<String, bool>,
     ) -> Self {
+        Self::build(roots, dark, persist, capabilities, true)
+    }
+
+    /// The same for a window: the component demos, dozens of states the
+    /// window draws only in its Components window, load when that opens
+    /// ([`Self::show_demos`]) rather than with the app.
+    pub fn open_for_window(
+        roots: impl Into<Roots>,
+        dark: bool,
+        persist: Option<Box<dyn Persist>>,
+        capabilities: BTreeMap<String, bool>,
+    ) -> Self {
+        Self::build(roots, dark, persist, capabilities, false)
+    }
+
+    fn build(
+        roots: impl Into<Roots>,
+        dark: bool,
+        persist: Option<Box<dyn Persist>>,
+        capabilities: BTreeMap<String, bool>,
+        demos_shown: bool,
+    ) -> Self {
         let mut workspace = Self {
             entry_statuses: None,
             view_diagnostics: None,
@@ -362,6 +396,7 @@ impl Workspace {
             dark,
             system_dark: None,
             window: WindowState::default(),
+            modifiers: Held::default(),
             zoom: 1.,
             mod_windows: BTreeMap::new(),
             capabilities,
@@ -379,9 +414,10 @@ impl Workspace {
             versions: Versions::default(),
             style_generation: 0,
             views_run: 0,
-            // Headless checks see every demo; a window turns them off
-            // until its Components window opens.
-            demos_shown: true,
+            // Headless checks see every demo; a window has them off until
+            // its Components window opens.
+            demos_shown,
+            demos_stale: false,
         };
         workspace.shell.restored = workspace.restore(SHELL);
         workspace.reload();
@@ -390,6 +426,9 @@ impl Workspace {
 
     /// The state `module` saved in an earlier run.
     fn restore(&self, module: &str) -> Option<Data> {
+        if scratch(module) {
+            return None;
+        }
         self.persist.as_ref()?.state(&state_key(module))
     }
 
@@ -402,13 +441,19 @@ impl Workspace {
             .chain(
                 self.mods
                     .iter_mut()
+                    .filter(|(name, _)| !scratch(name))
                     .map(|(name, slot)| (name.as_str(), slot)),
             )
-            // A preview's instances are as passing as the preview.
+            // A preview's instances are as passing as the preview, and a
+            // scratch mod's as its window.
             .chain(
                 self.instances
                     .iter_mut()
-                    .filter(|(_, mounted)| !mounted.owner.starts_with(DEMO))
+                    .filter(|(key, mounted)| {
+                        !mounted.owner.starts_with(DEMO)
+                            && !scratch(&mounted.owner)
+                            && !scratch(key)
+                    })
                     .map(|(key, mounted)| (key.as_str(), &mut mounted.slot)),
             );
         for (name, slot) in slots {
@@ -614,6 +659,23 @@ impl Workspace {
         }
     }
 
+    /// Modifier keys currently held in the active window, as views see them
+    /// in `app.modifiers`.
+    pub fn modifiers(&self) -> Held {
+        self.modifiers
+    }
+
+    /// Updates `app.modifiers` and redraws only views that read it. Returns
+    /// whether the held modifiers changed.
+    pub fn set_modifiers(&mut self, modifiers: Held) -> bool {
+        if self.modifiers == modifiers {
+            return false;
+        }
+        self.modifiers = modifiers;
+        self.redraw();
+        true
+    }
+
     /// The menus the shell adds to the menu bar.
     pub fn menus(&self) -> &[crate::AppMenu] {
         self.shell.module.as_ref().map_or(&[], Module::menus)
@@ -717,6 +779,7 @@ impl Workspace {
         let mut members: Vec<(i64, &str)> = self
             .mods
             .iter()
+            .filter(|(name, _)| !scratch(name))
             .filter_map(|(name, slot)| {
                 let meta = slot.meta()?;
                 (meta.region.as_deref() == Some(region)).then_some((meta.order, name.as_str()))
