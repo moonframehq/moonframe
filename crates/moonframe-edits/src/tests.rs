@@ -108,7 +108,8 @@ fn an_agent_edits_through_the_mailbox_with_what_a_click_may() {
     assert_eq!(edits.published()["history"][0]["by"], "claude");
     assert!(!std::path::Path::new("/tmp/x.json").exists() || edits.path.is_none());
     assert_eq!(
-        crate::mailbox::read(&inbox.join("2-b.reply.json")).unwrap()["allowed"],
+        crate::mailbox::read(&inbox.join("2-b.reply.json"), crate::mailbox::MOST_REQUEST).unwrap()
+            ["allowed"],
         false
     );
     // The server reads what the provider shared.
@@ -373,4 +374,25 @@ fn a_saved_edit_is_this_users_alone() {
     let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&path), 0o600);
     assert_eq!(mode(&folder), 0o700);
+}
+
+#[test]
+fn the_shared_edit_reads_past_a_requests_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let big = json!({ "document": { "tracks": [], "notes": "y".repeat(2 << 20) } });
+    crate::mailbox::write(&dir.path().join("current.json"), &big).unwrap();
+    assert!(
+        crate::mailbox::read(
+            &dir.path().join("current.json"),
+            crate::mailbox::MOST_SHARED
+        )
+        .is_some()
+    );
+    assert!(
+        crate::mailbox::read(
+            &dir.path().join("current.json"),
+            crate::mailbox::MOST_REQUEST
+        )
+        .is_none()
+    );
 }

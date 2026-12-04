@@ -3,7 +3,7 @@
 
 use crate::{
     model::Document,
-    ops::{Op, apply, apply_all},
+    ops::{Op, apply_all},
 };
 
 /// One change that can be undone: what it was called, and the edit on the
@@ -90,13 +90,20 @@ impl Editor {
             markers: self.document.markers.clone(),
             media: self.document.media.clone(),
         };
-        if apply(&mut self.document, &step.other).is_err() {
-            // Restoring cannot fail on a document it came from; should it,
-            // keep the step rather than lose it.
+        // The edit's own earlier (or later) state, taken whole: it is no
+        // request to check, so no limit on a step's growth applies to it.
+        let Op::Restore {
+            tracks,
+            markers,
+            media,
+        } = std::mem::replace(&mut step.other, now)
+        else {
             from.push(step);
             return false;
-        }
-        step.other = now;
+        };
+        self.document.tracks = tracks;
+        self.document.markers = markers;
+        self.document.media = media;
         to.push(step);
         self.revision += 1;
         true

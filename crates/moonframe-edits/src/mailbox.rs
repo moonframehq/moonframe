@@ -31,7 +31,10 @@ pub(crate) const ALLOWED: &[&str] = &[
 const MOST: usize = 32;
 /// The largest request read: room for a step of operations (at most
 /// `moonframe_edit::ops::MOST_OPS`) and no more.
-const MOST_BYTES: u64 = 1 << 20;
+pub(crate) const MOST_REQUEST: u64 = 1 << 20;
+/// The largest shared edit read (`current.json`): an edit of the most
+/// clips with room to spare.
+pub(crate) const MOST_SHARED: u64 = 32 << 20;
 
 /// The folder this app's provider listens in, once it has started.
 static CURRENT: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
@@ -121,9 +124,9 @@ pub(crate) fn write(path: &Path, value: &Value) -> std::io::Result<()> {
     std::fs::rename(&temp, path)
 }
 
-pub(crate) fn read(path: &Path) -> Option<Value> {
+pub(crate) fn read(path: &Path, most: u64) -> Option<Value> {
     let meta = std::fs::symlink_metadata(path).ok()?;
-    if !meta.is_file() || meta.len() > MOST_BYTES {
+    if !meta.is_file() || meta.len() > most {
         return None;
     }
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
@@ -146,7 +149,7 @@ pub(crate) fn waiting(dir: &Path) -> Vec<(String, Option<Value>)> {
         .into_iter()
         .map(|name| {
             let path = inbox(dir).join(&name);
-            let request = read(&path);
+            let request = read(&path, MOST_REQUEST);
             let _ = std::fs::remove_file(&path);
             (name, request)
         })

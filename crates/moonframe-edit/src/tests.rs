@@ -477,3 +477,28 @@ fn a_step_has_a_bounded_number_of_operations() {
     assert!(doc.markers.is_empty());
     assert!(crate::apply_all(&mut doc, &ops[..crate::ops::MOST_OPS]).is_ok());
 }
+
+#[test]
+fn undo_works_on_an_edit_past_the_clip_limit() {
+    let mut doc = sample();
+    let mut cc = Track::new("C2", TrackKind::Caption, "Many");
+    cc.clips = (0..crate::ops::MOST_CLIPS)
+        .map(|n| Clip::text(format!("x{n}"), "x", n as f64, 1.0))
+        .collect();
+    doc.tracks.push(cc);
+    let mut editor = Editor::new(doc);
+    editor
+        .apply(
+            &[Op::Remove {
+                clip: "x0".into(),
+                ripple: false,
+            }],
+            None,
+            "you",
+        )
+        .unwrap();
+    assert!(editor.undo());
+    assert!(editor.document.clip("x0").is_some());
+    assert!(editor.redo());
+    assert!(editor.document.clip("x0").is_none());
+}

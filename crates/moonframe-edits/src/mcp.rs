@@ -176,8 +176,9 @@ impl Server {
     fn call(&self, tool: &str, args: &Value) -> Result<String, String> {
         match tool {
             "edit_get" => {
-                let mut current = mailbox::read(&self.dir.join("current.json"))
-                    .ok_or("no edit is open: start the app with an edit")?;
+                let mut current =
+                    mailbox::read(&self.dir.join("current.json"), mailbox::MOST_SHARED)
+                        .ok_or("no edit is open: start the app with an edit")?;
                 as_data(&mut current);
                 let body = if args
                     .get("summary")
@@ -242,7 +243,7 @@ impl Server {
         let reply_path = inbox.join(name.replace(".json", ".reply.json"));
         let start = Instant::now();
         while start.elapsed() < WAIT {
-            if let Some(reply) = mailbox::read(&reply_path) {
+            if let Some(reply) = mailbox::read(&reply_path, mailbox::MOST_REQUEST) {
                 let _ = std::fs::remove_file(&reply_path);
                 return match reply.get("error").and_then(Value::as_str) {
                     Some(why) => Err(why.to_owned()),
