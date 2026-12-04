@@ -583,3 +583,24 @@ fn an_agent_cannot_add_media() {
     edits.handle(&json!({ "apply": [add] }), "bin");
     assert!(edits.editor.document.media.contains_key("m"));
 }
+
+#[test]
+fn the_file_setting_is_checked_as_a_saves_path_is() {
+    let dir = tempfile::tempdir().unwrap();
+    for bad in ["relative/cut.json", "/tmp/state.dat"] {
+        let mut edits = Edits::default();
+        edits.start_with(Some(bad));
+        assert!(edits.path.is_none(), "{bad}");
+        assert!(
+            edits.published()["error"]
+                .as_str()
+                .unwrap()
+                .contains("`file` setting")
+        );
+    }
+    let good = dir.path().join("cut.json");
+    let mut edits = Edits::default();
+    edits.start_with(Some(good.to_str().unwrap()));
+    assert_eq!(edits.path.as_deref(), Some(good.as_path()));
+    assert_eq!(edits.published()["error"], serde_json::Value::Null);
+}

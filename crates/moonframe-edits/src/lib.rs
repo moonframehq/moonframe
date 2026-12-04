@@ -135,22 +135,12 @@ impl Native for Edits {
         self.files = Mods::from_settings(host.settings(), "files");
         // The agents this app starts are offered this folder.
         mailbox::set_dir(&self.mailbox);
-        if let Some(path) = host
+        let file = host
             .settings()
             .get("file")
             .and_then(Data::as_str)
-            .filter(|p| !p.is_empty())
-        {
-            let path = file::expand(path);
-            if path.exists() {
-                self.open(&path);
-            } else {
-                self.editor.replace(blank("Untitled", 25.0, 1920, 1080));
-                self.path = Some(path);
-            }
-        } else {
-            self.editor.replace(blank("Untitled", 25.0, 1920, 1080));
-        }
+            .map(str::to_owned);
+        self.start_with(file.as_deref());
         self.publish(host);
         Ok(())
     }
@@ -255,6 +245,22 @@ impl Drop for Edits {
 }
 
 impl Edits {
+    /// Opens the `file` setting's edit, or starts one there when it does not
+    /// exist yet. The setting goes through the same check as a message's
+    /// path (absolute, `.json`): a path that fails it leaves the edit
+    /// unsaved, saying why, rather than writing anywhere the setting names.
+    pub(crate) fn start_with(&mut self, file: Option<&str>) {
+        self.editor.replace(blank("Untitled", 25.0, 1920, 1080));
+        let Some(path) = file.filter(|p| !p.is_empty()) else {
+            return;
+        };
+        match file::checked(&file::expand(path)) {
+            Ok(path) if path.exists() => self.open(&path),
+            Ok(path) => self.path = Some(path),
+            Err(why) => self.fail(format!("the `file` setting: {why}")),
+        }
+    }
+
     /// Whether the mod `from` may send `message`: a file named to open or
     /// save takes a mod in `files`, anything else one in `editors`.
     pub(crate) fn allowed(&self, from: &str, message: &Value) -> Result<(), String> {
