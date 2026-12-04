@@ -47,6 +47,18 @@ pub(super) fn check_quickly(root: &Path, repo: &Repository) -> Result<(), Error>
             return Err(Error::Invalid(format!("the vault's .git/{top} is a link")));
         }
     }
+    // Where commits write: every ref, and the object folders (not the objects).
+    let refs = WalkDir::new(git_dir.join("refs")).follow_links(false);
+    let objects = WalkDir::new(git_dir.join("objects"))
+        .follow_links(false)
+        .max_depth(1);
+    for entry in refs.into_iter().chain(objects) {
+        if entry.is_ok_and(|entry| entry.path_is_symlink()) {
+            return Err(Error::Invalid(
+                "the vault's .git holds a link out of it".to_string(),
+            ));
+        }
+    }
     for borrowed in [
         "commondir",
         "objects/info/alternates",

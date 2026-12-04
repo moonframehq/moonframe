@@ -55,6 +55,11 @@ pub(super) struct VaultSession {
     /// (see [`VaultSession::acting_as`]).
     #[cfg(feature = "history")]
     actor: std::cell::Cell<crate::Actor>,
+    /// Commits that failed after their files were written, made before
+    /// anything else is recorded, so an agent's text on disk is never taken
+    /// for an edit made elsewhere and credited to a person.
+    #[cfg(feature = "history")]
+    unrecorded: std::sync::Mutex<Vec<Unrecorded>>,
 }
 
 impl VaultSession {
@@ -87,6 +92,8 @@ impl VaultSession {
             history,
             #[cfg(feature = "history")]
             actor: std::cell::Cell::new(crate::Actor::You),
+            #[cfg(feature = "history")]
+            unrecorded: std::sync::Mutex::default(),
         })
     }
 
@@ -224,7 +231,7 @@ impl VaultSession {
         {
             let touched: Vec<&str> = dirty.iter().map(String::as_str).collect();
             let message = format!("Edit {}", stem(path));
-            let _ = history.commit_paths(&touched, self.actor(), &message)?;
+            self.record(history, &touched, self.actor(), &message)?;
         }
         Ok((saved, dirty))
     }
@@ -264,7 +271,7 @@ impl VaultSession {
             && let Some(history) = &self.history
         {
             let touched: Vec<&str> = dirty.iter().map(String::as_str).collect();
-            let _ = history.commit_paths(&touched, actor, message)?;
+            self.record(history, &touched, actor, message)?;
         }
         Ok(saved)
     }
@@ -294,7 +301,7 @@ impl VaultSession {
         self.refresh_paths_high("create_refresh", &[path.to_string()])?;
         if let Some(history) = &self.history {
             let message = format!("Create {}", stem(path));
-            let _ = history.commit_paths(&[path], actor, &message)?;
+            self.record(history, &[path], actor, &message)?;
         }
         Ok(written)
     }
@@ -308,7 +315,7 @@ impl VaultSession {
         #[cfg(feature = "history")]
         if let Some(history) = &self.history {
             let message = format!("Delete {}", stem(path));
-            let _ = history.commit_paths(&[path], self.actor(), &message)?;
+            self.record(history, &[path], self.actor(), &message)?;
         }
         Ok(())
     }
@@ -352,7 +359,7 @@ impl VaultSession {
         if let Some(history) = &self.history {
             let touched: Vec<&str> = dirty.iter().map(String::as_str).collect();
             let message = crate::history::move_message(&renamed.from, &renamed.to);
-            let _ = history.commit_paths(&touched, self.actor(), &message)?;
+            self.record(history, &touched, self.actor(), &message)?;
         }
         #[cfg(not(feature = "history"))]
         let _ = dirty;
@@ -471,14 +478,14 @@ impl VaultSession {
             let touched: Vec<&str> = dirty.iter().map(String::as_str).collect();
             let message =
                 format!("Rename section \"{old_heading}\" to \"{new_heading}\" in {path}");
-            let _ = history.commit_paths(&[path], self.actor(), &message)?;
+            self.record(history, &[path], self.actor(), &message)?;
             // Links elsewhere rewritten to the new heading: a move, which takes
             // no one's text from them.
             let others: Vec<&str> = touched.into_iter().filter(|other| *other != path).collect();
             if !others.is_empty() {
                 let message =
                     crate::history::moved(&format!("Rewrite links to {} sections", stem(path)));
-                let _ = history.commit_paths(&others, self.actor(), &message)?;
+                self.record(history, &others, self.actor(), &message)?;
             }
         }
         #[cfg(not(feature = "history"))]
@@ -517,6 +524,9 @@ impl VaultSession {
         let Some(history) = &self.history else {
             return Ok(None);
         };
+        // Changes this app wrote and could not yet record go in first, as
+        // theirs; until they do, nothing is absorbed as made elsewhere.
+        self.record_waiting(history)?;
         let Some((oid, changes)) = history.absorb_external()? else {
             return Ok(None);
         };
@@ -529,6 +539,59 @@ impl VaultSession {
             self.refresh_paths_high("external_refresh", &dirty)?;
         }
         Ok(Some((oid, changes)))
+    }
+
+    /// Commits `paths` as `actor`'s; on failure (the write lock held by
+    /// another app, say) keeps the commit to make again before anything
+    /// else is recorded.
+    #[cfg(feature = "history")]
+    fn record(
+        &self,
+        history: &crate::History,
+        paths: &[&str],
+        actor: crate::Actor,
+        message: &str,
+    ) -> Result<(), Error> {
+        self.record_waiting(history)?;
+        if let Err(error) = history.commit_paths(paths, actor, message) {
+            let files = paths
+                .iter()
+                .map(|path| (path.to_string(), std::fs::read(self.root.join(path)).ok()))
+                .collect();
+            self.unrecorded
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(Unrecorded {
+                    files,
+                    actor,
+                    message: message.to_string(),
+                });
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// Makes the commits that failed before, oldest first.
+    #[cfg(feature = "history")]
+    fn record_waiting(&self, history: &crate::History) -> Result<(), Error> {
+        let mut waiting = self
+            .unrecorded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while let Some(next) = waiting.first() {
+            // Changed again since (a person's edit, say): no longer only this
+            // actor's, so not credited to it; absorbed as made elsewhere.
+            let unchanged = next
+                .files
+                .iter()
+                .all(|(path, bytes)| std::fs::read(self.root.join(path)).ok() == *bytes);
+            if unchanged {
+                let paths: Vec<&str> = next.files.iter().map(|(path, _)| path.as_str()).collect();
+                history.commit_paths(&paths, next.actor, &next.message)?;
+            }
+            waiting.remove(0);
+        }
+        Ok(())
     }
 
     #[cfg(feature = "history")]
@@ -672,4 +735,13 @@ impl Drop for VaultSession {
             writer.shutdown_fast(WRITER_SHUTDOWN_TIMEOUT);
         }
     }
+}
+
+/// A commit that failed after its files were written: each file as written
+/// (`None`: removed), who wrote it, and the message.
+#[cfg(feature = "history")]
+struct Unrecorded {
+    files: Vec<(String, Option<Vec<u8>>)>,
+    actor: crate::Actor,
+    message: String,
 }

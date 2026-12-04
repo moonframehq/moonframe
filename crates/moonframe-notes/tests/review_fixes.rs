@@ -754,3 +754,19 @@ fn a_git_folder_swapped_while_open_is_refused() {
     std::os::unix::fs::symlink(outside.path().join("objects"), &objects).unwrap();
     assert!(vault.write("a.md", "# A2\n", Some("# A\n"), "t").is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_git_link_that_is_no_repository_is_never_written_into() {
+    let temp = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("config"), "keep me").unwrap();
+    std::os::unix::fs::symlink(outside.path(), temp.path().join(".git")).unwrap();
+    let index = temp.path().with_extension("index.sqlite");
+    assert!(Vault::open_with_index(temp.path(), &index).is_err());
+    assert_eq!(
+        fs::read_to_string(outside.path().join("config")).unwrap(),
+        "keep me"
+    );
+    assert!(!outside.path().join("HEAD").exists());
+}

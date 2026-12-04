@@ -69,6 +69,15 @@ pub(super) fn open_or_init_repo(root: &Path) -> Result<(PathBuf, Option<String>)
         super::trust::check_location(root, &repo)?;
         return Ok((repo.git_dir().to_path_buf(), None));
     }
+    // Before making one: a `.git` already there that is not a repository is
+    // never written into (a link to a folder elsewhere would take the
+    // repository's files there).
+    let dot_git = root.join(".git");
+    if fs::symlink_metadata(&dot_git).is_ok() {
+        return Err(Error::Invalid(
+            "the vault holds a .git that is not a repository".to_string(),
+        ));
+    }
     let repo = gix::init(root).map_err(|e| Error::Invalid(format!("git init: {e}")))?;
     let git_dir = repo.git_dir().to_path_buf();
     // Ensure unborn HEAD points at `refs/heads/main`.
@@ -87,6 +96,7 @@ pub(super) fn open_or_init_repo(root: &Path) -> Result<(PathBuf, Option<String>)
         fs::write(&ignore_path, DEFAULT_GITIGNORE)?;
     }
     // Commit existing non-ignored vault files (and `.gitignore`) as the initial snapshot.
+    super::trust::check_location(root, &repo)?;
     let _lock = WriteLock::acquire(&git_dir)?;
     let initial_paths = collect_trackable_paths(root);
     let path_refs: Vec<&str> = initial_paths.iter().map(String::as_str).collect();
@@ -117,8 +127,29 @@ pub(super) fn blob_at(repo: &Repository, commit_id: ObjectId, rel_path: &str) ->
     if !entry.mode().is_blob() {
         return None;
     }
+    // A `.git` from elsewhere may hold a blob far larger than any note the
+    // app would record: its size is read first, and it is left unread.
+    let size = repo.find_header(entry.object_id()).ok()?.size();
+    if size > scan::MAX_FILE {
+        return None;
+    }
     let blob = repo.find_blob(entry.object_id()).ok()?;
     Some(blob.data.to_vec())
+}
+
+/// Whether `rel_path` at `commit_id` is absent or small enough to read (see
+/// [`blob_at`]), so a blob left unread is never taken for a missing file.
+pub(super) fn blob_fits(repo: &Repository, commit_id: ObjectId, rel_path: &str) -> bool {
+    let Some(entry) = repo
+        .find_commit(commit_id)
+        .ok()
+        .and_then(|commit| commit.tree().ok())
+        .and_then(|tree| tree.lookup_entry_by_path(rel_path).ok().flatten())
+    else {
+        return true;
+    };
+    repo.find_header(entry.object_id())
+        .is_ok_and(|header| header.size() <= scan::MAX_FILE)
 }
 
 /// Every file path in `commit_id`'s tree.

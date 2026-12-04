@@ -603,6 +603,15 @@ impl Provider {
             return;
         }
         if let Some(path) = message.get("open_vault").and_then(Value::as_str) {
+            // Which folder is the vault is a person's choice, never an agent's.
+            if self.automated(from) {
+                send(
+                    host,
+                    from,
+                    json!({ "reply": reply, "action": "open_vault", "ok": false, "error": "only [settings] editors may open a vault" }),
+                );
+                return;
+            }
             self.flush(host, true);
             if !self.pending.is_empty() {
                 send(

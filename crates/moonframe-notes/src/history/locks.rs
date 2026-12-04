@@ -6,7 +6,11 @@
 //! from commit authors so history and locks can never disagree.
 
 use {
-    super::{Authorship, ChangedBy, LinkLocks, Locks, log::log_path, repo::blob_at},
+    super::{
+        Authorship, ChangedBy, LinkLocks, Locks,
+        log::log_path,
+        repo::{blob_at, blob_fits},
+    },
     crate::{Error, parse, text},
     gix::{ObjectId, Repository},
     serde_json::Value,
@@ -39,7 +43,10 @@ pub(super) fn walk_authorship(
         .map_err(|e| Error::Invalid(format!("oid: {e}")))?;
     let head_path = head_entry.path.as_deref().unwrap_or(path);
     let Some(head_bytes) = blob_at(repo, head_oid, head_path) else {
-        return Ok(Authorship::default());
+        return Ok(Authorship {
+            partial: !blob_fits(repo, head_oid, head_path),
+            ..Authorship::default()
+        });
     };
     let head_text = String::from_utf8_lossy(&head_bytes);
     let current = Snapshot::of(&head_text);
@@ -83,9 +90,23 @@ pub(super) fn walk_authorship(
             .and_then(|parent| ObjectId::from_hex(parent.as_bytes()).ok())
             .and_then(|parent| blob_at(repo, parent, commit_path))
             .map(|b| String::from_utf8_lossy(&b).into_owned());
+        // A version too large to read ends the walk, as running out of
+        // budget does: nothing past it is judged.
+        let parent_fits = entry
+            .parent
+            .as_deref()
+            .and_then(|parent| ObjectId::from_hex(parent.as_bytes()).ok())
+            .is_none_or(|parent| blob_fits(repo, parent, commit_path));
+        if !blob_fits(repo, oid, commit_path) || !parent_fits {
+            authorship.partial = true;
+            break;
+        }
         // The oldest commit in view had the note before it: history goes on
         // past the window, where removals may lie unread.
-        if idx + 1 == entries.len() && parent_text.is_some() {
+        // So did a full window whose oldest commit has a parent at all (the
+        // note may have had another name before it).
+        let full = entries.len() >= depth.min(LOCK_HISTORY_DEPTH);
+        if idx + 1 == entries.len() && (parent_text.is_some() || (full && entry.parent.is_some())) {
             authorship.partial = true;
         }
         let before_text = match entries.get(idx + 1) {

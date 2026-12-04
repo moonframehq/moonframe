@@ -612,6 +612,13 @@ fn an_agent_mod_cannot_rewrite_what_a_person_wrote() {
         json!({ "restore": { "path": "wiki/Bot.md", "oid": oid } }),
     );
     assert_eq!(restored["ok"], false, "{restored}");
+    let moved = answer(
+        &mut provider,
+        "agent",
+        "h6",
+        json!({ "open_vault": "/tmp" }),
+    );
+    assert_eq!(moved["ok"], false, "{moved}");
 
     // A save rewriting the person's prose (no `^anchor` on it) is refused
     // once, and not kept to be tried forever.
