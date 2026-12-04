@@ -4411,9 +4411,18 @@ export type EditMsg = {
 -- pointer and kept on its screen, over every Space and full-screen app,
 -- taking the keyboard without bringing the app forward, and closed once
 -- another window takes the keyboard (a capture card a shortcut brings up).
+-- `on_top = true` keeps it above every other app's windows, and
+-- `private = true` leaves it out of screen captures and sharing (macOS).
 export type WindowMsg =
 	string
-	| { open: string, send: Data?, size: { width: number, height: number }?, panel: boolean? }
+	| {
+		open: string,
+		send: Data?,
+		size: { width: number, height: number }?,
+		panel: boolean?,
+		on_top: boolean?,
+		private: boolean?,
+	}
 	| {
 		open: string,
 		state: "scratch",

@@ -25,6 +25,7 @@ mod list_scrollbar;
 mod markdown_scroll;
 mod markdown_tooltips;
 mod menu_checks;
+mod on_top_window;
 mod outside;
 mod overlay_letter_keys;
 mod overlay_scroll_to;

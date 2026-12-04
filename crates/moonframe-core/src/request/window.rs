@@ -95,7 +95,9 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
                 | "close"
                 | "display"
                 | "fullscreen"
+                | "on_top"
                 | "panel"
+                | "private"
                 | "size"
                 | "state"
                 | "title"
@@ -103,7 +105,7 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
         )
     }) {
         return Err(fail(&format!(
-            "unknown key `{key}`; it takes open, send, display, fullscreen, panel, size, state, title, closed and close"
+            "unknown key `{key}`; it takes open, send, display, fullscreen, panel, on_top, private, size, state, title, closed and close"
         )));
     }
     let size = match fields.get("size") {
@@ -134,17 +136,26 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
         Some(Data::Bool(panel)) => *panel,
         Some(_) => return Err(fail("`panel` is true or false")),
     };
+    let flag = |key: &str| match fields.get(key) {
+        None | Some(Data::Nil) => Ok(false),
+        Some(Data::Bool(on)) => Ok(*on),
+        Some(_) => Err(fail(&format!("`{key}` is true or false"))),
+    };
+    let (on_top, private) = (flag("on_top")?, flag("private")?);
     if panel && (display.is_some() || fullscreen == Some(true)) {
         return Err(fail(
             "a panel opens at the pointer, on its screen: not with `display` or `fullscreen`",
         ));
     }
-    let place = (display.is_some() || fullscreen.is_some() || panel).then_some(WindowPlace {
-        display,
-        fullscreen: fullscreen.unwrap_or(false),
-        corner: None,
-        panel,
-    });
+    let place = (display.is_some() || fullscreen.is_some() || panel || on_top || private)
+        .then_some(WindowPlace {
+            display,
+            fullscreen: fullscreen.unwrap_or(false),
+            corner: None,
+            panel,
+            on_top,
+            private,
+        });
     let send = fields
         .get("send")
         .cloned()
@@ -227,6 +238,8 @@ fn window_size(value: &Data) -> Option<(f32, f32)> {
         .then_some((width, height))
 }
 
+#[cfg(test)]
+mod on_top_tests;
 #[cfg(test)]
 mod panel_tests;
 #[cfg(test)]

@@ -1294,7 +1294,13 @@ end,
   it away. Not with `display` or `fullscreen`. Only the app's own mods
   (the built-in app, the user's folder, a profile's app package) may open
   a panel: never an installed package's, an embedder's entry or a scratch
-  window, since a panel lies over every app and takes the keyboard. Close a mod's own window
+  window, since a panel lies over every app and takes the keyboard.
+  `on_top = true` keeps the window above every other app's, there while
+  another app is in front (a meeting's compact window); `private = true`
+  leaves it out of screen captures, recordings and screen sharing. Either
+  or both, with any other key, as the window opens (macOS, so far:
+  elsewhere it opens as any window). The same rule as a panel's: only the
+  app's own mods ask for them. Close a mod's own window
   from its `update` with `{ close = "<mod>" }`: `app:command`
   `close-window` runs in the main window and would close that.
 - `app:window` with a folder, `{ open = "/abs/path/to/mod", state =

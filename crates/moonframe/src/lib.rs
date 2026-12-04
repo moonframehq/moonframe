@@ -103,6 +103,7 @@ mod video;
 mod video;
 mod view_access;
 mod web_page;
+mod window_flags;
 mod zoom;
 
 #[cfg(feature = "tokio")]
