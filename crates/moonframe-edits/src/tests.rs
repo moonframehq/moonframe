@@ -277,3 +277,13 @@ fn only_an_edit_is_opened() {
     assert!(out["error"].as_str().unwrap().contains("not an edit"));
     assert!(!out.to_string().contains("secret"));
 }
+
+#[test]
+fn an_opened_edit_keeps_its_own_empty_lists() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cut.json");
+    std::fs::write(&path, r#"{ "tracks": [], "app": { "props": [] } }"#).unwrap();
+    let mut edits = fresh();
+    edits.handle(&json!({ "open": path.to_str().unwrap() }), "bin");
+    assert_eq!(edits.published()["document"]["app"]["props"], json!([]));
+}

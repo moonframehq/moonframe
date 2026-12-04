@@ -39,7 +39,9 @@ pub(crate) fn read(path: &Path) -> Result<Document, String> {
     if !value.get("tracks").is_some_and(serde_json::Value::is_array) {
         return Err(format!("{} is not an edit", path.display()));
     }
-    Document::from_value(value)
+    // Read from the text, not the value: the empty-list repair Luau tables
+    // need would change an app's own empty lists in what is kept.
+    Document::from_json(&text)
 }
 
 /// Whether the file holds an edit: a JSON object with a list of tracks.
