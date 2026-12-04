@@ -24,6 +24,11 @@ use {
     },
 };
 
+mod own_options;
+
+pub(crate) use own_options::OWN_OPTIONS;
+use own_options::Own;
+
 const USAGE: &str = "\
 moonframe: a window laid out by Luau modules
 
@@ -127,25 +132,6 @@ fn usage() -> &'static str {
     }
 }
 
-/// The options Moonframe reads itself before a command or a folder (those
-/// [`parse_args`] reads), and whether each takes a value: no app may
-/// declare one. A test holds this list and `parse_args` to each other.
-pub(crate) const OWN_OPTIONS: &[(&str, bool)] = &[
-    // keep-sorted start
-    ("background", false),
-    ("catalogue", false),
-    ("check", false),
-    ("component", true),
-    ("dev", false),
-    ("help", false),
-    ("no-user", false),
-    ("preview-only", false),
-    ("profile", true),
-    ("release", false),
-    ("user", true),
-    // keep-sorted end
-];
-
 fn parse_args(
     argv: Vec<String>,
     host: Option<&AppSource>,
@@ -173,28 +159,37 @@ fn parse_args(
     let mut args = argv.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--check" => check = true,
-            "--catalogue" => catalogue = true,
-            "--background" => background = true,
-            "--preview-only" => preview_only = true,
-            "--release" => release = Some(true),
-            "--dev" => release = Some(false),
-            "--component" => component = Some(args.next().ok_or("--component needs a name")?),
-            "--user" => {
-                user = Some(PathBuf::from(args.next().ok_or("--user needs a folder")?));
-            },
-            "--no-user" => user = None,
-            "--profile" => {
-                let name = args.next().ok_or("--profile needs a name")?;
-                if !packages::valid_name(&name) {
-                    return Err(format!(
-                        "`{name}` is not a profile name: use a-z, 0-9, - and _"
-                    ));
+            "-h" => return Ok(None),
+            flag if flag.starts_with('-') => {
+                let own = flag
+                    .strip_prefix("--")
+                    .and_then(Own::named)
+                    .ok_or_else(|| format!("unknown option: {flag}"))?;
+                let value = match own.needs() {
+                    Some(what) => args.next().ok_or_else(|| format!("{flag} needs {what}"))?,
+                    None => String::new(),
+                };
+                match own {
+                    Own::Background => background = true,
+                    Own::Catalogue => catalogue = true,
+                    Own::Check => check = true,
+                    Own::Component => component = Some(value),
+                    Own::Dev => release = Some(false),
+                    Own::Help => return Ok(None),
+                    Own::NoUser => user = None,
+                    Own::PreviewOnly => preview_only = true,
+                    Own::Profile => {
+                        if !packages::valid_name(&value) {
+                            return Err(format!(
+                                "`{value}` is not a profile name: use a-z, 0-9, - and _"
+                            ));
+                        }
+                        profile = Some(value);
+                    },
+                    Own::Release => release = Some(true),
+                    Own::User => user = Some(PathBuf::from(value)),
                 }
-                profile = Some(name);
             },
-            "-h" | "--help" => return Ok(None),
-            flag if flag.starts_with('-') => return Err(format!("unknown option: {flag}")),
             "mod" | "mods" if builtin.is_none() => {
                 packages = Some(args.by_ref().collect());
             },

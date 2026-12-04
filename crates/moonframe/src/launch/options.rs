@@ -262,39 +262,6 @@ mod tests {
         assert_eq!(rest, args(&["acme", "--acme-profile", "work"]));
     }
 
-    /// Moonframe's own options as `parse_args` reads them: each arm's
-    /// `--names`, and whether it reads a value (`args.next()`).
-    fn read_by_parse_args() -> Vec<(String, bool)> {
-        let cli = include_str!("../cli.rs");
-        let body = &cli[cli.find("\nfn parse_args(").unwrap()..];
-        let body = &body[..body.find("\n}\n").unwrap()];
-        let mut read = Vec::new();
-        for arm in body.split("\n            \"").skip(1) {
-            let Some((head, does)) = arm.split_once("=>") else {
-                continue;
-            };
-            let takes = does.contains("args.next()");
-            for word in format!("\"{head}").split('"') {
-                if let Some(name) = word.strip_prefix("--") {
-                    read.push((name.to_owned(), takes));
-                }
-            }
-        }
-        read.sort();
-        read
-    }
-
-    #[test]
-    fn moonframes_own_options_are_those_parse_args_reads() {
-        let mut own: Vec<(String, bool)> = OWN_OPTIONS
-            .iter()
-            .map(|(name, takes)| ((*name).to_owned(), *takes))
-            .collect();
-        own.sort();
-        assert!(own.iter().any(|(name, takes)| name == "user" && *takes));
-        assert_eq!(read_by_parse_args(), own);
-    }
-
     #[test]
     fn moonframes_own_options_and_odd_names_cannot_be_declared() {
         let launch = Moonframe::new("acme")
