@@ -4,8 +4,8 @@
 mod entries;
 mod options;
 
-pub(crate) use options::take as take_options;
 pub use options::{AppOptions, OptionTakes, app_options};
+pub(crate) use options::{first_word, take as take_options, this_run};
 
 pub use entries::EmbeddedEntries;
 

@@ -46,6 +46,18 @@ impl AppOptions {
     pub fn given(&self, name: &str) -> bool {
         self.0.iter().any(|(given, _)| given == name)
     }
+
+    /// As words for another run of the app: `--name`, or `--name=value`,
+    /// so a value is never read as a folder or a command.
+    fn words(&self) -> Vec<String> {
+        self.0
+            .iter()
+            .map(|(name, value)| match value {
+                Some(value) => format!("--{name}={value}"),
+                None => format!("--{name}"),
+            })
+            .collect()
+    }
 }
 
 /// What runs with the app's options before anything else: an error ends
@@ -60,6 +72,46 @@ static GIVEN: OnceLock<AppOptions> = OnceLock::new();
 pub fn app_options() -> &'static AppOptions {
     static NONE: AppOptions = AppOptions(Vec::new());
     GIVEN.get().unwrap_or(&NONE)
+}
+
+/// The arguments Moonframe reads, the app's options taken out, once read.
+static REST: OnceLock<Vec<String>> = OnceLock::new();
+
+/// This run's arguments for another run of the app (a window for `pane`,
+/// a variant): the app's options as words, and Moonframe's own (the
+/// arguments without them, the program's name left out).
+pub(crate) fn this_run() -> (Vec<String>, Vec<String>) {
+    let rest = REST
+        .get()
+        .cloned()
+        .unwrap_or_else(|| std::env::args().skip(1).collect());
+    (app_options().words(), rest)
+}
+
+/// Where in `words` (Moonframe's, the app's options taken out) the first
+/// one that is neither an option nor an option's value is: the app's
+/// folder or a command. `words.len()` when there is none.
+pub(crate) fn first_word(words: &[String]) -> usize {
+    let mut index = 0;
+    while let Some(word) = words.get(index) {
+        if !word.starts_with('-') {
+            return index;
+        }
+        index += if moonframes_with_value(word) {
+            2
+        } else {
+            1
+        };
+    }
+    words.len()
+}
+
+/// Whether `arg` is one of Moonframe's own options that take a value, a
+/// variant run's included.
+fn moonframes_with_value(arg: &str) -> bool {
+    arg.strip_prefix("--")
+        .is_some_and(|option| OWN_OPTIONS.contains(&(option, true)))
+        || crate::variants::Child::owns(arg)
 }
 
 impl Moonframe {
@@ -127,8 +179,7 @@ pub(crate) fn split(
             rest.push(arg);
             continue;
         };
-        // Moonframe's own options with a value, a variant run's included.
-        if OWN_OPTIONS.contains(&(option, true)) || crate::variants::Child::owns(&arg) {
+        if moonframes_with_value(&arg) {
             rest.push(arg);
             rest.extend(args.next());
             continue;
@@ -170,6 +221,7 @@ pub(crate) fn take(launch: &mut Moonframe, argv: Vec<String>) -> Result<Vec<Stri
     );
     let (given, rest) = split(argv, &launch.options)?;
     let given = GIVEN.get_or_init(|| given);
+    let _ = REST.set(rest.clone());
     if let Some(hook) = launch.on_options.take() {
         hook(given)?;
     }
@@ -271,6 +323,31 @@ mod tests {
         let (given, rest) = split(args(&["acme", "--acme-profile", "work"]), &declared).unwrap();
         assert!(!given.given("acme-profile"));
         assert_eq!(rest, args(&["acme", "--acme-profile", "work"]));
+    }
+
+    #[test]
+    fn another_run_gets_the_apps_options_and_finds_the_command_past_values() {
+        let (given, rest) = split(
+            args(&[
+                "--acme-profile",
+                "pane",
+                "--safe-mode",
+                "--profile",
+                "panes",
+                "--variant-title",
+                "x",
+                "pane",
+                "new",
+            ]),
+            &declared(),
+        )
+        .unwrap();
+        assert_eq!(given.words(), args(&["--acme-profile=pane", "--safe-mode"]));
+        assert_eq!(first_word(&rest), 4);
+        assert_eq!(rest[4], "pane");
+        assert_eq!(first_word(&args(&["--check", "--user"])), 2);
+        // Read again, the words give the same options.
+        assert_eq!(split(given.words(), &declared()).unwrap().0, given);
     }
 
     #[test]
