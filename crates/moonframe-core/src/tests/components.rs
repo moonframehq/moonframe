@@ -414,3 +414,110 @@ end }
     let drawn = format!("{:?}", slot.view().unwrap());
     assert_eq!(drawn.matches("\"card-agent-plan-json\"").count(), 1);
 }
+
+#[test]
+fn split_tree_component_and_demo_load_and_handle_cmd_moves() {
+    let app_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let mut workspace = Workspace::open(app_dir.as_path(), false);
+    assert!(
+        workspace.problems().is_empty(),
+        "app problems: {:?}",
+        workspace.problems()
+    );
+    assert!(
+        workspace
+            .components()
+            .iter()
+            .any(|c| c.name == "split-tree"),
+        "split-tree should be listed in components"
+    );
+    let demo = workspace.slot("demo:split-tree").expect("demo:split-tree");
+    assert!(demo.error().is_none(), "{:?}", demo.error());
+
+    // Holding secondary reveals the Cmd move badge in the demo.
+    assert!(workspace.set_modifiers(crate::Held {
+        cmd: true,
+        secondary: true,
+        ..crate::Held::default()
+    }));
+    let drawn = format!(
+        "{:?}",
+        workspace.slot("demo:split-tree").unwrap().view().unwrap()
+    );
+    assert!(drawn.contains("Move mode"), "{drawn}");
+
+    // Dropping p1 onto the left edge of p3 re-splits without errors.
+    let mut drop_msg = std::collections::BTreeMap::new();
+    drop_msg.insert("action".to_owned(), Data::from("pane_drop"));
+    drop_msg.insert("phase".to_owned(), Data::from("drop"));
+    drop_msg.insert("target".to_owned(), Data::from("p3"));
+    drop_msg.insert("x".to_owned(), Data::Number(0.1));
+    drop_msg.insert("y".to_owned(), Data::Number(0.5));
+    drop_msg.insert(
+        "carry".to_owned(),
+        Data::Map(std::collections::BTreeMap::from([(
+            "pane".to_owned(),
+            Data::from("p1"),
+        )])),
+    );
+    workspace.send("demo:split-tree", "demo:split-tree", Data::Map(drop_msg));
+    let demo = workspace.slot("demo:split-tree").unwrap();
+    assert!(demo.error().is_none(), "{:?}", demo.error());
+    let drawn = format!("{:?}", demo.view().unwrap());
+    assert!(drawn.contains("left of cargo test"), "{drawn}");
+}
+
+#[test]
+fn trellis_panes_moves_ghostty_panes_across_splits_and_tabs() {
+    let app_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let trellis_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/trellis");
+    let roots = crate::Roots::new([app_dir, trellis_dir]);
+    let mut workspace = Workspace::open(roots, false);
+    assert!(
+        workspace.problems().is_empty(),
+        "trellis problems: {:?}",
+        workspace.problems()
+    );
+
+    // Split the first pane so we have two Ghostty terminals in tab 1.
+    let split_msg = Data::Map(std::collections::BTreeMap::from([(
+        "split".to_owned(),
+        Data::from("row"),
+    )]));
+    workspace.send("panes", "panes", split_msg);
+    let slot = workspace.slot("panes").unwrap();
+    assert!(slot.error().is_none(), "{:?}", slot.error());
+
+    // Move p1 onto the top edge of p3 (vertical re-split) via pane_drop.
+    let drop_msg = Data::Map(std::collections::BTreeMap::from([
+        ("action".to_owned(), Data::from("pane_drop")),
+        ("phase".to_owned(), Data::from("drop")),
+        ("target".to_owned(), Data::from("p3")),
+        ("x".to_owned(), Data::Number(0.5)),
+        ("y".to_owned(), Data::Number(0.1)),
+        (
+            "carry".to_owned(),
+            Data::Map(std::collections::BTreeMap::from([(
+                "pane".to_owned(),
+                Data::from("p1"),
+            )])),
+        ),
+    ]));
+    workspace.send("panes", "panes", drop_msg);
+    assert!(workspace.slot("panes").unwrap().error().is_none());
+
+    // Drop a pane onto the `+` new-tab button (dest = nil) to move it to a new tab.
+    let tab_drop = Data::Map(std::collections::BTreeMap::from([
+        ("action".to_owned(), Data::from("tab_drop")),
+        ("phase".to_owned(), Data::from("drop")),
+        (
+            "carry".to_owned(),
+            Data::Map(std::collections::BTreeMap::from([(
+                "pane".to_owned(),
+                Data::from("p1"),
+            )])),
+        ),
+    ]));
+    workspace.send("panes", "panes", tab_drop);
+    assert!(workspace.slot("panes").unwrap().error().is_none());
+}

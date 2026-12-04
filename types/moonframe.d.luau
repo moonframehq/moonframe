@@ -378,9 +378,20 @@ export type StackProps = {
 	drop: Data,
 	-- Dragging it carries this data to a row or column with `accept`: a
 	-- card to another column, a row to another place in its list. A box of
-	-- its size (the `carry` rule) follows the pointer while it dims.
-	-- Not with `pointer` or `drag`.
+	-- its size (the `carry` rule) follows the pointer while it dims, or a
+	-- compact chip when `carry_label` is given. Not with `pointer` or `drag`.
 	carry: Data,
+	-- Only lift `carry` while this modifier key is held ("cmd", "secondary",
+	-- "alt", "ctrl" or "shift"): lets a whole pane (holding a terminal,
+	-- chat or editor) be moved without fighting text selection.
+	carry_on: CarryModifier?,
+	-- Short text shown on a compact chip under the pointer while carried,
+	-- instead of a box of the element's full size.
+	carry_label: string?,
+	-- Sent to this mod (or `to`) when a drag lifted from this stack ends,
+	-- with a `CarryEndMsg`'s fields added: landed on an `accept` target
+	-- ("drop"), released with none ("outside"), or cancelled ("cancel").
+	carry_end: Data,
 	-- Sent as something carried moves over it, leaves it and is dropped on
 	-- it, with a `CarryMsg`'s fields added. The innermost target under the
 	-- pointer takes the drop. To `to` if given.
@@ -388,6 +399,8 @@ export type StackProps = {
 	cursor: Cursor?,
 	[number]: Child,
 }
+
+export type CarryModifier = "shift" | "alt" | "ctrl" | "cmd" | "secondary"
 
 -- What `accept` adds. `phase` is `"over"` as the carried thing moves over
 -- the target, `"leave"` as it moves off, and `"drop"` when it lands, after
@@ -402,6 +415,25 @@ export type CarryMsg = {
 	y: number,
 	width: number,
 	height: number,
+	shift: boolean?,
+	alt: boolean?,
+	ctrl: boolean?,
+	cmd: boolean?,
+	secondary: boolean?,
+}
+
+-- What `carry_end` adds when a drag lifted from a stack ends. `x` and `y`
+-- are where the pointer was, in window points.
+export type CarryEndMsg = {
+	phase: "drop" | "outside" | "cancel",
+	carry: Data,
+	x: number,
+	y: number,
+	shift: boolean?,
+	alt: boolean?,
+	ctrl: boolean?,
+	cmd: boolean?,
+	secondary: boolean?,
 }
 
 export type PanelProps = {
@@ -4015,6 +4047,15 @@ export type MountProps = {
 	[number]: string,
 }
 
+-- Modifier keys currently held in the active window, in `app.modifiers`.
+export type Modifiers = {
+	shift: boolean,
+	alt: boolean,
+	ctrl: boolean,
+	cmd: boolean,
+	secondary: boolean,
+}
+
 -- What draws this build; `swiftui` is what MoonSwift reports.
 export type Renderer = "gpui" | "rune" | "swiftui"
 
@@ -4029,6 +4070,9 @@ export type App = {
 	title: string?,
 	appearance: Appearance,
 	window: WindowState,
+	-- Modifier keys currently held in the active window (shift, alt, ctrl,
+	-- cmd, secondary). Only views that read `app.modifiers` redraw on change.
+	modifiers: Modifiers,
 	-- The page zoom of every window, 0.8 to 2 (1 is 100%), kept across
 	-- launches; set with `{ to = "app:zoom", msg = { scale = 1.25 } }`.
 	zoom: number,

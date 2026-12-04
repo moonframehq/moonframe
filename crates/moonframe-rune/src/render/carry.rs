@@ -6,7 +6,7 @@
 use {
     super::{Painter, Place},
     crate::Ui,
-    moonframe_core::{CarryPhase, Data, Pointer, Token, Travel},
+    moonframe_core::{CarryEndPhase, CarryPhase, Data, Held, Pointer, Token, Travel},
     rune::{Drag, El, Phase, Tx, el},
 };
 
@@ -30,6 +30,7 @@ pub(crate) struct Carrying {
     data: Data,
     from: String,
     path: String,
+    pointer: Pointer,
     /// The carried row's size, and where in it the pointer took it.
     size: [f32; 2],
     grip: [f32; 2],
@@ -90,10 +91,13 @@ impl Ui {
                     .to
                     .clone()
                     .unwrap_or_else(|| target.owner.clone());
-                let msg =
-                    target
-                        .pointer
-                        .accept_message(phase, data, from, &within(target.rect, at))?;
+                let msg = target.pointer.accept_message(
+                    phase,
+                    data,
+                    from,
+                    &within(target.rect, at),
+                    Held::default(),
+                )?;
                 Some((target.owner.clone(), to, msg))
             })
         };
@@ -163,6 +167,27 @@ impl Ui {
             };
             self.tell_target(index, phase, &carrying.data, &carrying.from, carrying.at);
         }
+        let end_phase = if cancelled {
+            CarryEndPhase::Cancel
+        } else if target.is_some() {
+            CarryEndPhase::Drop
+        } else {
+            CarryEndPhase::Outside
+        };
+        if let Some(msg) = carrying.pointer.carry_end_message(
+            end_phase,
+            &carrying.data,
+            carrying.at[0],
+            carrying.at[1],
+            Held::default(),
+        ) {
+            let to = carrying
+                .pointer
+                .to
+                .clone()
+                .unwrap_or_else(|| carrying.from.clone());
+            self.send(&carrying.from, &to, msg);
+        }
     }
 }
 
@@ -208,7 +233,7 @@ impl<'w> Painter<'w> {
             element
         };
         drop(carried);
-        let (from, path) = (place.owner.to_owned(), place.path.clone());
+        let (from, path, source) = (place.owner.to_owned(), place.path.clone(), pointer.clone());
         element.on_drag(move |ui: &mut Ui, drag: &mut Drag, _: &mut Tx| {
             let origin = rect.map_or([0., 0.], |[x, y, ..]| [x, y]);
             let at = [origin[0] + drag.x, origin[1] + drag.y];
@@ -218,6 +243,7 @@ impl<'w> Painter<'w> {
                         data: data.clone(),
                         from: from.clone(),
                         path: path.clone(),
+                        pointer: source.clone(),
                         size: [drag.w, drag.h],
                         grip: [drag.x, drag.y],
                         at,

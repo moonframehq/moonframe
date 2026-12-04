@@ -26,8 +26,8 @@ pub use {context::ViewContext, diagnose::ViewDiagnostics};
 
 use {
     crate::{
-        Appearance, Chrome, Data, Error, Instance, InstanceOf, ListWindow, Node, Request, Roots,
-        Rules, Stylesheet, WindowState,
+        Appearance, Chrome, Data, Error, Held, Instance, InstanceOf, ListWindow, Node, Request,
+        Roots, Rules, Stylesheet, WindowState,
         component::{Component, Library},
         data::SharedData,
         module::{AppData, Meta, Module, Reads},
@@ -110,6 +110,8 @@ pub struct Workspace {
     appearance: (Appearance, BTreeMap<String, Data>),
     /// The window as views see it, `app.window`.
     window: WindowState,
+    /// Modifier keys held in the active window, `app.modifiers`.
+    modifiers: Held,
     /// The page zoom, `app.zoom`: 1 for 100%.
     zoom: f32,
     /// Open mod windows, whose views see their own state instead of the shell's.
@@ -394,6 +396,7 @@ impl Workspace {
             dark,
             system_dark: None,
             window: WindowState::default(),
+            modifiers: Held::default(),
             zoom: 1.,
             mod_windows: BTreeMap::new(),
             capabilities,
@@ -654,6 +657,23 @@ impl Workspace {
             self.zoom = zoom;
             self.redraw();
         }
+    }
+
+    /// Modifier keys currently held in the active window, as views see them
+    /// in `app.modifiers`.
+    pub fn modifiers(&self) -> Held {
+        self.modifiers
+    }
+
+    /// Updates `app.modifiers` and redraws only views that read it. Returns
+    /// whether the held modifiers changed.
+    pub fn set_modifiers(&mut self, modifiers: Held) -> bool {
+        if self.modifiers == modifiers {
+            return false;
+        }
+        self.modifiers = modifiers;
+        self.redraw();
+        true
     }
 
     /// The menus the shell adds to the menu bar.

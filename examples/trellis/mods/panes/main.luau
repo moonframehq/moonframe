@@ -10,13 +10,38 @@
 -- its slot, and the next pane in it finds that shell again.
 
 local icon_button = use "icon-button"
+local split_tree = use "split-tree"
 
 type Node = { id: string, kind: string, slot: string?, a: Node?, b: Node? }
 type Tab = { id: string, title: string, root: Node, focus: string, zoom: string? }
-type State = { tabs: { Tab }, selected: string?, made: number, full: boolean }
+type Drop = { target: string, zone: string }
+type State = { tabs: { Tab }, selected: string?, made: number, full: boolean, drop: Drop?, over_tab: string? }
 type Props = { cwd: string, name: string?, sidebar: boolean? }
 
 local SLOTS = 8
+
+local function zone_at(x: number, y: number): string
+	local edge = 0.28
+	local dl, dr, dt, db = x, 1 - x, y, 1 - y
+	local best = math.min(dl, dr, dt, db)
+	if best >= edge then
+		return "center"
+	elseif best == dl then
+		return "left"
+	elseif best == dr then
+		return "right"
+	elseif best == dt then
+		return "top"
+	end
+	return "bottom"
+end
+
+local function find_leaf(node: Node, id: string): Node?
+	if node.kind == "term" then
+		return if node.id == id then node else nil
+	end
+	return find_leaf(node.a :: Node, id) or find_leaf(node.b :: Node, id)
+end
 
 local function leaves(node: Node, into: { Node })
 	if node.kind == "term" then
@@ -152,6 +177,95 @@ local function close_pane(state: State, at: string?)
 	end
 end
 
+local function move_pane(state: State, source_id: string, target_id: string, zone: string)
+	local tab = current(state)
+	if not tab or source_id == target_id then
+		return
+	end
+	local source = find_leaf(tab.root, source_id)
+	local target = find_leaf(tab.root, target_id)
+	if not source or not target then
+		return
+	end
+	if zone == "center" then
+		local function swap_both(node: Node): Node
+			if node.kind == "term" then
+				if node.id == source_id then
+					return target
+				elseif node.id == target_id then
+					return source
+				end
+				return node
+			end
+			return { id = node.id, kind = node.kind, a = swap_both(node.a :: Node), b = swap_both(node.b :: Node) }
+		end
+		tab.root = swap_both(tab.root)
+	else
+		local without = replace(tab.root, source_id, function(): Node?
+			return nil
+		end)
+		if not without then
+			return
+		end
+		local kind = if zone == "left" or zone == "right" then "row" else "column"
+		local first = if zone == "left" or zone == "top" then source else target
+		local second = if zone == "left" or zone == "top" then target else source
+		local next_root = replace(without, target_id, function(): Node?
+			return { id = fresh(state, "s"), kind = kind, a = first, b = second }
+		end)
+		if next_root then
+			tab.root = next_root
+		end
+	end
+	tab.focus = source_id
+	tab.zoom = nil
+end
+
+local function move_pane_to_tab(state: State, source_id: string, dest_tab_id: string?)
+	local tab = current(state)
+	if not tab then
+		return
+	end
+	if dest_tab_id == tab.id then
+		return
+	end
+	local source = find_leaf(tab.root, source_id)
+	if not source then
+		return
+	end
+	-- Don't split a lone pane into another new empty tab.
+	if dest_tab_id == nil and #all_leaves(tab.root) <= 1 then
+		return
+	end
+	local remaining = replace(tab.root, source_id, function(): Node?
+		return nil
+	end)
+	if remaining then
+		tab.root = remaining
+		tab.zoom = nil
+		if tab.focus == source_id then
+			tab.focus = all_leaves(remaining)[1].id
+		end
+	else
+		close_tab(state, tab.id)
+	end
+	if dest_tab_id == nil then
+		local made: Tab = { id = fresh(state, "tab"), title = `Terminal {#state.tabs + 1}`, root = source, focus = source.id }
+		table.insert(state.tabs, made)
+		state.selected = made.id
+		return
+	end
+	for _, dest in state.tabs do
+		if dest.id == dest_tab_id then
+			dest.root = { id = fresh(state, "s"), kind = "row", a = dest.root, b = source }
+			dest.focus = source.id
+			dest.zoom = nil
+			state.selected = dest.id
+			return
+		end
+	end
+end
+
 return mod {
 	title = "Panes",
 
@@ -160,11 +274,13 @@ return mod {
 		[".panes-tab"] = { padding = { 0, 10, 0, 14 }, gap = 8, border = "right", border_color = "border", color = "muted-foreground" },
 		[".panes-tab:hover"] = { background = "list-hover", color = "foreground" },
 		[".panes-tab:selected"] = { background = "card", color = "foreground" },
+		[".panes-tab:drop"] = { background = "accent/20", color = "foreground" },
 		[".panes-tab-close"] = { color = "muted-foreground", radius = 4, padding = 2 },
 		[".panes-tab-close:hover"] = { background = "list-hover", color = "foreground" },
 		[".panes-count"] = { background = "secondary", radius = 5, padding = { 0, 5 }, size = "small", color = "muted-foreground" },
 		[".panes-add"] = { padding = { 0, 12 }, color = "muted-foreground" },
 		[".panes-add:hover"] = { color = "foreground" },
+		[".panes-add:drop"] = { background = "accent/20", color = "accent" },
 		[".panes-leaf"] = { border = "all", border_color = "background", radius = 0 },
 		[".panes-leaf:focused"] = { border_color = "accent/45" },
 		[".panes-head"] = { padding = { 0, 4, 0, 10 }, gap = 6, background = "sidebar", color = "muted-foreground" },
@@ -207,6 +323,43 @@ return mod {
 				close_pane(state, msg.close)
 			elseif msg.focus and tab then
 				tab.focus = msg.focus
+			elseif msg.action == "pane_drop" then
+				local source_id = if type(msg.carry) == "table" then msg.carry.pane else nil
+				local target_id = msg.target
+				if msg.phase == "leave" then
+					if state.drop and state.drop.target == target_id then
+						state.drop = nil
+					end
+				elseif msg.phase == "over" then
+					if source_id and source_id ~= target_id then
+						state.drop = { target = target_id, zone = zone_at(msg.x or 0.5, msg.y or 0.5) }
+					else
+						state.drop = nil
+					end
+				elseif msg.phase == "drop" then
+					state.drop = nil
+					if source_id and target_id then
+						move_pane(state, source_id, target_id, zone_at(msg.x or 0.5, msg.y or 0.5))
+					end
+				end
+			elseif msg.action == "tab_drop" then
+				local source_id = if type(msg.carry) == "table" then msg.carry.pane else nil
+				local dest = msg.dest
+				if msg.phase == "leave" then
+					if state.over_tab == (dest or "new") then
+						state.over_tab = nil
+					end
+				elseif msg.phase == "over" then
+					state.over_tab = dest or "new"
+				elseif msg.phase == "drop" then
+					state.over_tab = nil
+					if source_id then
+						move_pane_to_tab(state, source_id, dest)
+					end
+				end
+			elseif msg.action == "carry_end" then
+				state.drop = nil
+				state.over_tab = nil
 			elseif msg.zoom and tab then
 				tab.focus = msg.zoom
 				tab.zoom = if tab.zoom then nil else msg.zoom
@@ -229,9 +382,11 @@ return mod {
 				class = "panes-tab",
 				key = each.id,
 				selected = selected,
+				state = if state.over_tab == each.id then "drop" else nil,
 				align = "center",
 				width = 214,
 				msg = { tab = each.id },
+				accept = { action = "tab_drop", dest = each.id },
 				ui.icon { name = "square-terminal", size = "small" },
 				ui.text { each.title, truncate = true },
 				count > 1 and ui.text { tostring(count), class = "panes-count", tooltip = `{count} panes` },
@@ -265,9 +420,11 @@ return mod {
 			top,
 			ui.row {
 				class = "panes-add",
+				state = if state.over_tab == "new" then "drop" else nil,
 				align = "center",
 				msg = "new-tab",
-				tooltip = "New tab (⌘T)",
+				accept = { action = "tab_drop" },
+				tooltip = "New tab (⌘T) — or drop a pane here",
 				ui.icon { name = "plus" },
 			},
 			ui.row { grow = true, drag = true },
@@ -291,62 +448,65 @@ return mod {
 		end
 
 		local many = #all_leaves(tab.root) > 1
-		local function draw(node: Node): any
-			if node.kind == "term" then
-				local focused = node.id == tab.focus
-				local state_name = if focused and many then "focused" else nil
-				return ui.column {
-					class = "panes-leaf",
+		local movable = app.modifiers.secondary
+		local panes: { [string]: any } = {}
+		local labels: { [string]: string } = {}
+		for _, node in all_leaves(tab.root) do
+			local focused = node.id == tab.focus
+			local state_name = if focused and many then "focused" else nil
+			local chip = `{props.name or "shell"} · {node.slot or "t1"}`
+			labels[node.id] = chip
+			panes[node.id] = ui.column {
+				class = "panes-leaf",
+				state = state_name,
+				grow = true,
+				gap = "none",
+				many and ui.row {
+					class = "panes-head",
 					state = state_name,
-					grow = true,
-					gap = "none",
-					many and ui.row {
-						class = "panes-head",
-						state = state_name,
-						height = 26,
-						shrink = false,
+					height = 26,
+					shrink = false,
+					align = "center",
+					ui.row {
+						grow = true,
 						align = "center",
-						ui.row {
-							grow = true,
-							align = "center",
-							gap = "small",
-							msg = { focus = node.id },
-							ui.icon { name = "square-terminal", size = "small" },
-							ui.text { props.name or "shell", class = "panes-head-title", truncate = true },
-							ui.text { node.slot or "", class = "panes-head-slot" },
-						},
-						icon_button { icon = "square-split-horizontal", size = "small", tooltip = "Split right", msg = { split = "row", at = node.id } },
-						icon_button { icon = "square-split-vertical", size = "small", tooltip = "Split down", msg = { split = "column", at = node.id } },
-						icon_button {
-							icon = if tab.zoom then "minimize" else "maximize",
-							size = "small",
-							tooltip = if tab.zoom then "Show all panes" else "Zoom",
-							msg = { zoom = node.id },
-						},
-						icon_button { icon = "close", size = "small", tooltip = "Close pane", msg = { close = node.id } },
+						gap = "small",
+						msg = { focus = node.id },
+						carry = { pane = node.id },
+						carry_label = chip,
+						carry_end = { action = "carry_end" },
+						cursor = "grab",
+						movable and ui.icon { name = "grip-vertical", size = "small" },
+						ui.icon { name = "square-terminal", size = "small" },
+						ui.text { props.name or "shell", class = "panes-head-title", truncate = true },
+						ui.text { node.slot or "", class = "panes-head-slot" },
 					},
-					ui.terminal { id = node.slot or "t1", cwd = props.cwd, engine = "ghostty" },
-				}
-			end
-			local a, b = draw(node.a :: Node), draw(node.b :: Node)
-			if node.kind == "row" then
-				return ui.hsplit { id = node.id, ui.pane { min = 160, a }, ui.pane { min = 160, b } }
-			end
-			return ui.vsplit { id = node.id, ui.pane { min = 90, a }, ui.pane { min = 90, b } }
+					icon_button { icon = "square-split-horizontal", size = "small", tooltip = "Split right", msg = { split = "row", at = node.id } },
+					icon_button { icon = "square-split-vertical", size = "small", tooltip = "Split down", msg = { split = "column", at = node.id } },
+					icon_button {
+						icon = if tab.zoom then "minimize" else "maximize",
+						size = "small",
+						tooltip = if tab.zoom then "Show all panes" else "Zoom",
+						msg = { zoom = node.id },
+					},
+					icon_button { icon = "close", size = "small", tooltip = "Close pane", msg = { close = node.id } },
+				},
+				ui.terminal { id = node.slot or "t1", cwd = props.cwd, engine = "ghostty" },
+			}
 		end
 
-		local body
-		if tab.zoom then
-			local zoomed
-			for _, leaf in all_leaves(tab.root) do
-				if leaf.id == tab.zoom then
-					zoomed = leaf
-				end
-			end
-			body = draw(zoomed or tab.root)
-		else
-			body = draw(tab.root)
-		end
+		local body = split_tree {
+			root = tab.root,
+			panes = panes,
+			labels = labels,
+			zoomed = tab.zoom,
+			carry_on = "secondary",
+			carry_end = { action = "carry_end" },
+			accept = "pane_drop",
+			drop_target = state.drop and state.drop.target,
+			drop_zone = state.drop and state.drop.zone,
+			movable = movable,
+		}
 
 		return ui.column {
 			grow = true,
