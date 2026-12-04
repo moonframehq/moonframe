@@ -32,7 +32,7 @@ fn median(mut runs: Vec<Duration>) -> Duration {
 #[gpui_kit::test]
 #[ignore = "a benchmark: run it with --ignored in release"]
 fn frames_of_a_page_held_to_a_width(cx: &mut TestAppContext) {
-    let mut window = open(cx, PAGE);
+    let window = open(cx, PAGE);
     let app = window.app.clone();
     let mut frame = || {
         window.cx.update(|window, cx| {
