@@ -438,10 +438,18 @@ impl Edits {
             return;
         } else if let Some(save) = message.get("save") {
             if let Some(path) = save.as_str() {
-                match file::checked(&file::expand(path)) {
-                    Ok(path) => self.path = Some(path),
-                    Err(why) => return self.fail(why),
+                // Save As: the new file becomes the edit's only once it is
+                // written, so a failed one leaves autosave where it was.
+                let written = file::checked(&file::expand(path))
+                    .and_then(|path| file::write(&path, &self.editor.document).map(|()| path));
+                match written {
+                    Ok(path) => {
+                        self.path = Some(path);
+                        self.dirty = false;
+                    },
+                    Err(why) => self.fail(why),
                 }
+                return;
             }
             self.save();
             return;

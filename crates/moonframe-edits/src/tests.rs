@@ -604,3 +604,31 @@ fn the_file_setting_is_checked_as_a_saves_path_is() {
     assert_eq!(edits.path.as_deref(), Some(good.as_path()));
     assert_eq!(edits.published()["error"], serde_json::Value::Null);
 }
+
+#[test]
+fn a_failed_save_as_keeps_autosave_where_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let mine = dir.path().join("mine.json");
+    let mut edits = fresh();
+    edits.handle(&json!({ "save": mine.to_str().unwrap() }), "bin");
+    // A .json that is no edit: refused, and the edit stays on mine.json.
+    let other = dir.path().join("settings.json");
+    std::fs::write(&other, r#"{ "theme": "dark" }"#).unwrap();
+    edits.handle(&json!({ "save": other.to_str().unwrap() }), "bin");
+    assert!(
+        edits.published()["error"]
+            .as_str()
+            .unwrap()
+            .contains("not an edit")
+    );
+    assert_eq!(edits.path.as_deref(), Some(mine.as_path()));
+    edits.handle(
+        &json!({ "apply": { "op": "mark", "marker": { "id": "k", "at": 1, "label": "kept" } } }),
+        "app",
+    );
+    assert!(std::fs::read_to_string(&mine).unwrap().contains("kept"));
+    assert_eq!(
+        std::fs::read_to_string(&other).unwrap(),
+        r#"{ "theme": "dark" }"#
+    );
+}

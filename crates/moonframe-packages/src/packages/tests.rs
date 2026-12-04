@@ -907,3 +907,29 @@ fn writers_includes_github_gitlab_speech_and_profile_providers() {
     assert!(list.iter().any(|m| m == "feedback-window"), "{list:?}");
     assert!(list.iter().any(|m| m == "notebook"), "{list:?}");
 }
+
+/// The edit, media and words providers trust mods by `editors`, `files` and
+/// `askers`: a mod named there is named in the prompt too.
+#[test]
+fn mods_an_edit_or_words_provider_trusts_are_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let user = dir.path().join("user");
+    let edit = user.join("providers/edit");
+    fs::create_dir_all(&edit).unwrap();
+    fs::write(
+        edit.join("provider.toml"),
+        "kind = \"native\"\n[settings]\neditors = [\"timeline\"]\nfiles = [\"bin\"]\n",
+    )
+    .unwrap();
+    let media = user.join("providers/media");
+    fs::create_dir_all(&media).unwrap();
+    fs::write(
+        media.join("provider.toml"),
+        "kind = \"native\"\n[settings]\naskers = [\"player\"]\n",
+    )
+    .unwrap();
+    let trusted = writers(&user);
+    for name in ["bin", "player", "timeline"] {
+        assert!(trusted.contains(&name.to_owned()), "{name}: {trusted:?}");
+    }
+}
