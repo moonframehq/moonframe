@@ -369,8 +369,8 @@ fn only_mods_among_the_writers_change_torrents() {
         assert!(!crate::gate::open(&message), "{message}");
     }
     assert!(
-        crate::gate::open(&json!({ "stop": "all" })),
-        "stopping never exposes anything"
+        !crate::gate::open(&json!({ "stop": "all" })),
+        "a stopped torrent stops seeding"
     );
     assert_eq!(crate::gate::acted(&json!({ "add": [] })), Some("add"));
     assert_eq!(crate::gate::acted(&json!({ "start": true })), None);

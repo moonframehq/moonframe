@@ -4,8 +4,9 @@
 //! control the user clicks, never from `update`, and only the mods named in
 //! provider.toml's `writers` may send it at all.
 //!
-//! Anyone may send what is [`open`]: what changes only the view, clearing a
-//! finished creation, and stopping torrents (which never exposes anything).
+//! Anyone may send what is [`open`]: what changes only the view, and
+//! clearing a finished creation. Stopping is a writer's: a stopped torrent
+//! stops seeding, which private trackers count against the user.
 //! The provider publishes `acted = { seq, kind }` after an add, a removal,
 //! a feed or a rule, so the mod that showed the dialog can close it.
 
@@ -22,7 +23,6 @@ const OPEN: &[&str] = &[
     "reconnect",
     "select",
     "sort",
-    "stop",
     "tab",
     // keep-sorted end
 ];

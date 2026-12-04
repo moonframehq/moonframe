@@ -26,8 +26,9 @@ kind     = "native"
 [settings]
 url      = "http://localhost:8080"
 username = "admin"
-# The mods that may add, remove, start, create and move torrents and change
-# the VPN guard; any mod may change what is shown and stop torrents. Each
-# sends those straight from the control clicked, never from its update
-# (where another mod could make it send). `shell` is the menus'.
-writers = ["details", "rss", "shell", "statusbar", "toolbar", "trackers"]
+# The mods that may add, remove, start, stop, create and move torrents and
+# change the VPN guard; any mod may change what is shown. Each sends those
+# straight from the control clicked, never from its update (where another
+# mod could make it send), but for `menubar`: menu bar lines reach mods
+# only, so it sends its one fixed "stop all". `shell` is the menus'.
+writers = ["details", "menubar", "rss", "shell", "statusbar", "toolbar", "trackers"]

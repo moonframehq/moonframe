@@ -1,8 +1,8 @@
 -- Riptide in the menu bar: a shield that says whether the VPN guard holds,
 -- the speeds beside it while anything moves, and a menu to stop every
 -- torrent or bring Riptide forward. Menu bar lines reach mods only, so it
--- passes "stop" on to the provider, which takes that from any mod (stopping
--- never exposes anything); it is not among the provider's writers.
+-- passes that one fixed "stop all" on to the provider, as one of its
+-- writers, and never a message it is given.
 -- It follows the torrent provider (`provider/torrent`) and asks the app
 -- again only when what the item shows has changed. Nothing in the window
 -- draws it.
@@ -27,7 +27,7 @@ local WORDS = {
 	off = "VPN guard off",
 }
 
--- What each menu line asks of the provider: only what any mod may ask.
+-- What each menu line asks of the provider, and all it may.
 local ACTIONS: { [any]: any } = {
 	["stop-all"] = { stop = "all" },
 }
