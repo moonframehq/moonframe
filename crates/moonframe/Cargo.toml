@@ -360,6 +360,10 @@ objc2-user-notifications.workspace = true
 objc2-application-services.workspace = true
 objc2-core-foundation.workspace      = true
 objc2-core-graphics.workspace        = true
+# Its helper: the clipboard handed to the app before a copy, and which
+# program started it.
+base64.workspace = true
+libc.workspace   = true
 # `app:capture`'s text: Vision's on-device recognition.
 objc2-vision.workspace = true
 objc2-web-kit          = { features = ["WKContentRuleList", "WKContentRuleListStore", "WKContentWorld", "WKFrameInfo", "WKNavigation", "WKNavigationDelegate", "WKPreferences", "WKSnapshotConfiguration", "WKUserContentController", "WKUserScript", "WKWebViewConfiguration", "WKWebpagePreferences", "WKWebsiteDataStore", "block2"], optional = true, workspace = true }

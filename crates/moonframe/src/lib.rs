@@ -57,6 +57,7 @@ mod frame_log;
 mod front_selection;
 mod gallery;
 pub mod gestures;
+mod helper;
 mod history;
 mod host_menus;
 mod hosted;
