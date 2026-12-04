@@ -184,6 +184,9 @@ pub struct Authorship {
     pub entries: BTreeMap<String, BTreeMap<String, (Option<ChangedBy>, bool)>>,
     pub lists: Vec<String>,
     pub sections: BTreeMap<String, Option<ChangedBy>>,
+    /// Who added each line of the body, by its text.
+    #[serde(skip)]
+    pub lines: BTreeMap<String, Option<ChangedBy>>,
 }
 
 /// Effective locks derived from [`Authorship`].
@@ -193,15 +196,15 @@ pub struct Locks {
     pub properties: Vec<String>,
     pub entries: BTreeMap<String, LinkLocks>,
     pub sections: Vec<String>,
-    /// Whether the text outside every `##` section (a note with none: all of
-    /// it) was last written by a person.
-    pub preamble: bool,
+    /// The body's lines a person wrote, by their text.
+    #[serde(skip)]
+    pub lines: Vec<String>,
 }
 
 impl Locks {
     /// Whether anything in the note is a person's.
     pub fn any(&self) -> bool {
-        self.preamble
+        !self.lines.is_empty()
             || !self.blocks.is_empty()
             || !self.properties.is_empty()
             || !self.entries.is_empty()

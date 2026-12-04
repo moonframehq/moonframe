@@ -116,7 +116,8 @@ pub(super) fn open_or_init_repo(root: &Path) -> Result<PathBuf, Error> {
             &repo,
             root,
             &path_refs,
-            Actor::Seed,
+            // What the vault held before history began is a person's.
+            Actor::External,
             "Initialize vault history",
             now_secs(),
         )?;

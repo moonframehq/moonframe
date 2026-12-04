@@ -264,49 +264,78 @@ fn an_automated_edit_may_not_touch_locked_content() {
 }
 
 #[test]
-fn prose_without_anchors_is_locked_by_section() {
+fn a_persons_lines_stay_locked_whatever_is_added_beside_them() {
     let temp = tempfile::tempdir().unwrap();
     let mut vault = vault_in(&temp);
     vault
-        .create("notes/R.md", "# R\n\nIntro.\n\n## Verdict\n\nShip it.\n")
+        .create(
+            "notes/R.md",
+            "- one\n- two\n\n## Notes\n\nFirst.\n\n## Notes\n\nSecond.\n",
+        )
+        .unwrap();
+    // An agent adds a bullet: allowed, and it owns only that line after.
+    let before = vault.read("notes/R.md").unwrap();
+    let locks = vault.node_locks("notes/R.md").unwrap();
+    let added = before.replace("- one", "- zero\n- one");
+    locks.check_edit("notes/R.md", &before, &added).unwrap();
+    vault
+        .write_as(
+            "notes/R.md",
+            &added,
+            Some(&before),
+            "t",
+            Actor::Assistant,
+            "Capture",
+        )
         .unwrap();
     let locks = vault.node_locks("notes/R.md").unwrap();
-    assert!(
-        locks.is_section_locked("Verdict") && locks.preamble,
-        "{locks:?}"
-    );
-    let before = vault.read("notes/R.md").unwrap();
-    for after in [
-        before.replace("Ship it.", "Do not ship."),
-        before.replace("Intro.", "Spin."),
-        before.replace("## Verdict\n\nShip it.\n", ""),
+    let ok = |after: &str| locks.check_edit("notes/R.md", &added, after).is_ok();
+    assert!(ok(&added.replace("- zero", "- nothing")));
+    assert!(ok(&added.replace("Second.\n", "Second.\n\nThird.\n")));
+    // The person's lines, in either same-titled section, stay theirs.
+    for changed in [
+        added.replace("- one", "- 1"),
+        added.replace("Second.", "Gone."),
+        added.replace("\n## Notes\n\nSecond.\n", ""),
+        added.replace("Second.\n", "%%\nSecond.\n%%\n"),
+        added.replace("Second.\n", "```\nSecond.\n```\n"),
+        added.replace("First.", "    First."),
     ] {
-        assert!(matches!(
-            locks.check_edit("notes/R.md", &before, &after),
-            Err(Error::Locked(_))
-        ));
+        assert!(!ok(&changed), "{changed}");
     }
-    // Text an agent adds in a section of its own is fine.
-    let added = format!("{before}\n## Agent\n\nNotes.\n");
-    assert!(locks.check_edit("notes/R.md", &before, &added).is_ok());
 }
 
 #[test]
-fn agents_may_add_but_not_change_or_hide_a_persons_text() {
-    let locks = moonframe_notes::Locks {
-        sections: vec!["Notes".to_string()],
-        preamble: true,
-        ..Default::default()
-    };
-    let before = "- one\n- two\n\n## Notes\n\nFirst.\n\n## Notes\n\nSecond.\n";
-    let ok = |after: &str| locks.check_edit("n.md", before, after).is_ok();
-    // A captured bullet on top, a line at a section's end: additions pass.
-    assert!(ok(&before.replace("- one", "- zero\n- one")));
-    assert!(ok(&before.replace("Second.\n", "Second.\n\nThird.\n")));
-    // A change in the second same-titled section is seen.
-    assert!(!ok(&before.replace("Second.", "Gone.")));
-    assert!(!ok(&before.replace("\n## Notes\n\nSecond.\n", "")));
-    assert!(!ok(&before.replace("- two", "- 2")));
+fn notes_from_before_history_and_older_than_its_window_stay_locked() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(temp.path().join("notes")).unwrap();
+    fs::write(
+        temp.path().join("notes/Old.md"),
+        "# Old\n\nWritten long ago.\n",
+    )
+    .unwrap();
+    let mut vault = vault_in(&temp);
+    let locks = vault.node_locks("notes/Old.md").unwrap();
+    assert!(
+        locks.lines.iter().any(|line| line == "Written long ago."),
+        "{locks:?}"
+    );
+
+    // More automated commits than the window holds: the old line is still the person's.
+    let mut text = vault.read("notes/Old.md").unwrap();
+    for n in 0..=moonframe_notes::LOCK_HISTORY_DEPTH {
+        let next = format!("{text}\nBot {n}.\n");
+        vault
+            .write_as("notes/Old.md", &next, Some(&text), "t", Actor::Seed, "Bot")
+            .unwrap();
+        text = next;
+    }
+    let locks = vault.node_locks("notes/Old.md").unwrap();
+    assert!(
+        locks.lines.iter().any(|line| line == "Written long ago."),
+        "{locks:?}"
+    );
+    assert!(!locks.lines.iter().any(|line| line == "Bot 200."));
 }
 
 #[test]

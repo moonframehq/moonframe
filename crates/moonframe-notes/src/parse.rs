@@ -400,6 +400,33 @@ pub(crate) fn comment_ranges(source: &str) -> Vec<Range<usize>> {
     inline::comments(source, &mask)
 }
 
+/// Each non-blank line of `source`'s body (after its frontmatter), without
+/// its line break, and whether any of it shows when read: not all inside
+/// code, math, HTML or a `%% comment %%`.
+#[cfg(feature = "history")]
+pub(crate) fn body_lines(source: &str) -> Vec<(String, bool)> {
+    let lines = Lines::new(source);
+    let start = body_start(source);
+    let (mut mask, _) = code_mask(source, &lines, start);
+    for comment in inline::comments(source, &mask) {
+        mask.add(comment);
+    }
+    mask.seal();
+    let mut out = Vec::new();
+    let mut at = start;
+    for line in source.get(start..).unwrap_or("").split_inclusive('\n') {
+        let text = line.trim_end();
+        if !text.trim().is_empty() {
+            let shown = text
+                .char_indices()
+                .any(|(offset, c)| !c.is_whitespace() && !mask.hides(at + offset));
+            out.push((text.to_string(), shown));
+        }
+        at += line.len();
+    }
+    out
+}
+
 /// The mask, the markdown structure and the wikilinks of `source`.
 fn analyse(
     source: &str,

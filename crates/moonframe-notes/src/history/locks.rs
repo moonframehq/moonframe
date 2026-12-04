@@ -43,8 +43,12 @@ pub(super) fn walk_authorship(
         properties: current.props.keys().map(|k| (k.clone(), None)).collect(),
         entries: BTreeMap::new(),
         lists: current.link_lists.keys().cloned().collect(),
-        // Every `##` section, and the text outside them under `PREAMBLE`.
-        sections: current.prose.keys().map(|s| (s.clone(), None)).collect(),
+        sections: current.sections.iter().map(|s| (s.clone(), None)).collect(),
+        lines: current
+            .lines
+            .iter()
+            .map(|(line, _)| (line.clone(), None))
+            .collect(),
     };
     for (key, links) in &current.link_lists {
         let entry_map = authorship.entries.entry(key.clone()).or_default();
@@ -63,7 +67,17 @@ pub(super) fn walk_authorship(
         let commit_path = entry.path.as_deref().unwrap_or(path);
         let after_text =
             blob_at(repo, oid, commit_path).map(|b| String::from_utf8_lossy(&b).into_owned());
+        // What the note was just before this commit: its parent's copy, so
+        // the oldest commit in view is compared with what came before it too
+        // (and text older than the window stays unattributed, so locked).
+        let parent_text = entry
+            .parent
+            .as_deref()
+            .and_then(|parent| ObjectId::from_hex(parent.as_bytes()).ok())
+            .and_then(|parent| blob_at(repo, parent, commit_path))
+            .map(|b| String::from_utf8_lossy(&b).into_owned());
         let before_text = match entries.get(idx + 1) {
+            _ if parent_text.is_some() => parent_text,
             Some(prev) => {
                 let prev_oid = ObjectId::from_hex(prev.oid.as_bytes()).ok();
                 let prev_path = prev.path.as_deref().unwrap_or(commit_path);
@@ -136,14 +150,20 @@ pub(super) fn walk_authorship(
             }
         }
 
-        // `##` sections: first commit that introduced, renamed or rewrote the
-        // section's text owns it, so prose with no `^anchor` is attributed too.
+        // `##` sections: first commit that introduced or renamed the section owns it.
         for (title, slot) in &mut authorship.sections {
-            if slot.is_some() {
-                continue;
+            if slot.is_none() && count(&after.sections, title) > count(&before.sections, title) {
+                *slot = Some(who.clone());
             }
-            let now = after.prose.get(title);
-            if now.is_some() && now != before.prose.get(title) {
+        }
+
+        // Lines, so prose with no `^anchor` is a person's too: each belongs to
+        // the newest commit that added it. A line someone else only added text
+        // beside keeps its author.
+        let (added, kept) = (line_counts(&after.lines), line_counts(&before.lines));
+        for (line, slot) in &mut authorship.lines {
+            let line = line.as_str();
+            if slot.is_none() && added.get(line) > kept.get(line) {
                 *slot = Some(who.clone());
             }
         }
@@ -199,12 +219,17 @@ impl Authorship {
             }
         }
 
-        let preamble = self.sections.get(PREAMBLE).is_some_and(locked);
         let sections: Vec<String> = self
             .sections
             .iter()
-            .filter(|(title, by)| title.as_str() != PREAMBLE && locked(by))
+            .filter(|(_, by)| locked(by))
             .map(|(title, _)| title.clone())
+            .collect();
+        let lines: Vec<String> = self
+            .lines
+            .iter()
+            .filter(|(_, by)| locked(by))
+            .map(|(line, _)| line.clone())
             .collect();
 
         Locks {
@@ -212,7 +237,7 @@ impl Authorship {
             properties,
             entries,
             sections,
-            preamble,
+            lines,
         }
     }
 }
@@ -253,34 +278,45 @@ impl Locks {
         if let Some(title) = self
             .sections
             .iter()
-            .find(|title| !keeps(old.prose.get(*title), new.prose.get(*title)))
+            .find(|title| count(&new.sections, title) < count(&old.sections, title))
         {
             return refuse(format!("section {title:?}"));
         }
-        if self.preamble && !keeps(old.prose.get(PREAMBLE), new.prose.get(PREAMBLE)) {
-            return refuse("the text outside its sections".to_string());
+        if let Some(line) = dropped_line(&self.lines, &old.lines, &new.lines) {
+            return refuse(format!("the line {line:?}"));
         }
         Ok(())
     }
 }
 
-/// Whether each of the person's texts in `old` is still whole in the text at
-/// the same place in `new`: every line of it there, in order, with any lines
-/// added around or between them. Adding (a captured bullet, a paragraph at a
-/// section's end) passes; changing or dropping a line does not.
-fn keeps(old: Option<&Vec<String>>, new: Option<&Vec<String>>) -> bool {
-    let Some(old) = old else {
-        return true;
-    };
-    let new = new.map(Vec::as_slice).unwrap_or_default();
-    old.len() <= new.len()
-        && old.iter().zip(new).all(|(old, new)| {
-            let mut lines = new.lines().map(str::trim);
-            old.lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty())
-                .all(|line| lines.any(|candidate| candidate == line))
-        })
+fn count(titles: &[String], title: &str) -> usize {
+    titles.iter().filter(|t| *t == title).count()
+}
+
+fn line_counts(lines: &[(String, bool)]) -> BTreeMap<&str, usize> {
+    let mut counts = BTreeMap::new();
+    for (line, _) in lines {
+        *counts.entry(line.as_str()).or_insert(0) += 1;
+    }
+    counts
+}
+
+/// The first of the person's lines (`locked`) in `old` that `new` no longer
+/// has as it was, if any: each must still be there, in order, word for word
+/// (indentation included) and as visible as before, so wrapping it in a
+/// `%%` comment or a code fence counts as a change. Lines added around or
+/// between them (a captured bullet, a new paragraph) pass.
+fn dropped_line<'a>(
+    locked: &[String],
+    old: &'a [(String, bool)],
+    new: &[(String, bool)],
+) -> Option<&'a str> {
+    let locked: BTreeSet<&str> = locked.iter().map(String::as_str).collect();
+    let mut rest = new.iter();
+    old.iter()
+        .filter(|(line, _)| locked.contains(line.as_str()))
+        .find(|wanted| !rest.any(|line| line == *wanted))
+        .map(|(line, _)| line.as_str())
 }
 
 #[derive(Default)]
@@ -288,14 +324,11 @@ struct Snapshot {
     blocks: BTreeMap<String, Vec<String>>,
     props: BTreeMap<String, String>,
     link_lists: BTreeMap<String, BTreeSet<String>>,
-    /// Each `##` section's text by title, and the body outside every section
-    /// under [`PREAMBLE`] (when there is any).
-    prose: BTreeMap<String, Vec<String>>,
+    /// `##` titles, each as often as it occurs.
+    sections: Vec<String>,
+    /// The body's lines, each with whether it shows (see `parse::body_lines`).
+    lines: Vec<(String, bool)>,
 }
-
-/// The key of a note's text outside its `##` sections: a line break, which
-/// no heading's title (one line, even an empty one) can hold.
-const PREAMBLE: &str = "\n";
 
 impl Snapshot {
     fn of(source: &str) -> Self {
@@ -322,27 +355,16 @@ impl Snapshot {
                 }
             }
         }
-        let mut prose: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        let mut outside = String::new();
-        let mut at = parse::body_start(source);
-        for section in parse::sections(source) {
-            outside.push_str(source.get(at..section.start).unwrap_or(""));
-            at = at.max(section.end);
-            let body = source.get(section.body_start..section.end).unwrap_or("");
-            prose
-                .entry(section.title)
-                .or_default()
-                .push(body.trim().to_string());
-        }
-        outside.push_str(source.get(at..).unwrap_or(""));
-        if !outside.trim().is_empty() {
-            prose.insert(PREAMBLE.to_string(), vec![outside.trim().to_string()]);
-        }
+        let sections = parse::sections(source)
+            .into_iter()
+            .map(|s| s.title)
+            .collect();
         Self {
             blocks,
             props,
             link_lists,
-            prose,
+            sections,
+            lines: parse::body_lines(source),
         }
     }
 }
