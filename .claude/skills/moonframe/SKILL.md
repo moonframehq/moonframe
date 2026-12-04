@@ -1104,7 +1104,13 @@ end,
   machine (Apple's Vision), a line each. The mod hears `reply` back with
   `path`, `width` and `height` (and `text`), with `cancelled = true` when
   the user pressed Escape, or with `error`. One capture at a time; macOS
-  asks for the Screen Recording permission the first time.
+  asks for the Screen Recording permission the first time. The words are
+  read in a helper (this program, started apart, held to the app's own
+  permissions) given 60 s: a Vision hang or crash answers `error` and
+  never touches the app. So does `app:selection`'s read, given 10 s: should
+  its helper end between the copy and putting the clipboard back, the app
+  puts it back (a clipboard over 48 MB, a large picture, is never copied
+  over: the selection is then Accessibility's selected text).
 - `app:selection`, `msg` `{ reply }`: what the app in front has selected
   (macOS), for a capture from a hotkey or the menu bar: the app is sent
   ⌘C, its rich copy is read (HTML, RTF, Safari's web archive, text) and
@@ -2138,9 +2144,10 @@ return mod {
   (kept within the screen), for apps whose layout needs room.
 - The window reopens where it last was: its place, size, screen, and
   whether it was maximized or fullscreen are kept per app (and profile) in
-  the app's state folder (`window.json` beside `state.sqlite`). A screen
-  that is gone, or a frame too far off it to reach, opens at `size`,
-  centered, instead; a frame too large for its screen shrinks to fit.
+  the app's state folder (`window.json` beside `state.sqlite`). It is never
+  dropped: when its screen is gone it opens on the screen it overlaps most
+  (else the primary one), and a frame moved off its screen comes back onto
+  it, sized between the window's smallest (640×400) and the screen.
   `remember = false` opens at `size`, centered, every launch. `--no-user`
   runs keep nothing, as for state.
 - `titlebar = "hidden"`: on macOS the layout runs under a transparent title

@@ -394,6 +394,11 @@ impl Moonframe {
     /// Reads the command line and runs: the window, or `--check`, `mod`,
     /// `app`, `init` and `bundle`. Returns once the app quits.
     pub fn run(self) -> ExitCode {
+        // Started as a helper for a read the app runs apart (see
+        // `crate::helper`): only that, no window.
+        if let Some(code) = crate::helper::serve() {
+            return code;
+        }
         if !self.errors.is_empty() {
             for error in &self.errors {
                 eprintln!("{error}");
