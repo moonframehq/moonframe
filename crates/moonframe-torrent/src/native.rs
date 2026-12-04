@@ -116,22 +116,23 @@ impl Native {
 
     pub(crate) fn get_json(&mut self, path: &str) -> Result<Value, Failure> {
         let (route, query) = path.split_once('?').unwrap_or((path, ""));
-        let param = |key: &str| {
+        // Decoded, as API clients encode them: `tv%2Fhd`, `Movies%20%26%20TV`.
+        let query = crate::webapi::urlencoded(query);
+        let given = |key: &str| {
             query
-                .split('&')
-                .find_map(|pair| {
-                    pair.strip_prefix(key)
-                        .and_then(|rest| rest.strip_prefix('='))
-                })
-                .unwrap_or("")
-                .to_owned()
+                .iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, value)| value.clone())
         };
+        let param = |key: &str| given(key).unwrap_or_default();
         match route {
             "sync/maindata" => Ok(self.maindata()),
             // What Sonarr, Radarr and the like read through the Web API.
             "torrents/info" => {
                 let data = self.maindata();
-                let category = param("category");
+                // Absent: every category; empty: the uncategorized, as
+                // qBittorrent does.
+                let category = given("category");
                 let wanted: Vec<String> = param("hashes")
                     .split('|')
                     .filter(|h| !h.is_empty())
@@ -143,8 +144,9 @@ impl Native {
                     .flatten()
                     .filter(|(hash, fields)| {
                         (wanted.is_empty() || wanted.contains(hash))
-                            && (category.is_empty()
-                                || fields["category"] == category.replace("%20", " ").as_str())
+                            && category
+                                .as_deref()
+                                .is_none_or(|wanted| fields["category"] == wanted)
                     })
                     .map(|(hash, fields)| {
                         let mut row = fields.clone();
@@ -646,16 +648,35 @@ impl Native {
                 *slot = value;
             }
         }
-        if let Some(kind) = preferences.get("proxy_type").and_then(Value::as_str) {
-            if kind == "SOCKS5" {
+        // The guard sends only what changed: a new host or port alone
+        // keeps the rest of the proxy saved, and the type alone too.
+        let (saved_host, saved_port) = self
+            .store
+            .proxy
+            .rsplit_once(':')
+            .map_or(("127.0.0.1", 1080), |(host, port)| {
+                (host, port.parse::<u64>().unwrap_or(1080))
+            });
+        let socks = match preferences.get("proxy_type") {
+            Some(Value::String(kind)) => kind == "SOCKS5",
+            Some(Value::Number(kind)) => matches!(kind.as_i64(), Some(2 | 4)),
+            Some(_) => false,
+            None => !self.store.proxy.is_empty(),
+        };
+        let touched = ["proxy_type", "proxy_ip", "proxy_port"]
+            .iter()
+            .any(|key| preferences.get(*key).is_some());
+        if touched {
+            if socks {
                 let host = preferences
                     .get("proxy_ip")
                     .and_then(Value::as_str)
-                    .unwrap_or("127.0.0.1");
+                    .unwrap_or(saved_host)
+                    .to_owned();
                 let port = preferences
                     .get("proxy_port")
                     .and_then(Value::as_u64)
-                    .unwrap_or(1080);
+                    .unwrap_or(saved_port);
                 self.store.proxy = format!("{host}:{port}");
             } else {
                 self.store.proxy.clear();

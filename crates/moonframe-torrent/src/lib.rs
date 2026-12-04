@@ -59,6 +59,7 @@
 
 // keep-sorted start
 mod actions;
+mod built;
 mod creator;
 mod format;
 mod gate;
@@ -130,6 +131,8 @@ struct Provider {
     /// qBittorrent's feeds and rules, read while the RSS page shows.
     rss: Value,
     rss_at: Option<Instant>,
+    /// The torrents and their rows as last built.
+    built: std::cell::RefCell<built::Built>,
     /// provider.toml's settings, for the qBittorrent a move comes from.
     settings: Value,
     /// The mods that may change torrents and settings (`[settings]
@@ -232,13 +235,17 @@ impl Provider {
     }
 
     fn published(&self) -> Value {
-        let all = view::torrents(&self.data);
+        // Rows are built again only for the torrents that changed.
+        let mut built = self.built.borrow_mut();
+        built.update(&self.data);
+        let built = &*built;
+        let all = built.torrents();
         let mut shown: Vec<_> = all
             .iter()
             .filter(|t| view::shown(&self.data, &self.choice, t))
             .collect();
         view::sort(&mut shown, &self.choice.sort, self.choice.descending);
-        let rows: Vec<Value> = shown.iter().map(|t| view::row(t)).collect();
+        let rows: Vec<Value> = shown.iter().map(|t| built.row(t)).collect();
         let selected = self
             .choice
             .selected
@@ -280,7 +287,7 @@ impl Provider {
                 "error": self.error,
             },
             "status": view::status(&self.data.server),
-            "filters": view::filters(&self.data, &all),
+            "filters": view::filters(&self.data, all),
             "choice": {
                 "filter": { "kind": self.choice.filter_kind, "id": self.choice.filter_id },
                 "query": self.choice.query,
@@ -299,7 +306,7 @@ impl Provider {
             "creating": self.creating.as_ref().map(tools::job_json),
             "rss": self.rss,
             "acted": { "seq": self.acted.0, "kind": self.acted.1 },
-            "trackers": if self.choice.page == "trackers" { view::tracker_page(&self.data, &all) } else { Value::Null },
+            "trackers": if self.choice.page == "trackers" { view::tracker_page(&self.data, all) } else { Value::Null },
         })
     }
 
@@ -935,6 +942,8 @@ fn now() -> i64 {
         .unwrap_or(0)
 }
 
+#[cfg(test)]
+mod bench;
 #[cfg(all(test, feature = "native"))]
 mod native_tests;
 #[cfg(test)]

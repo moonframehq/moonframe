@@ -21,6 +21,10 @@ pub(crate) struct Maindata {
     pub trackers: BTreeMap<String, BTreeSet<String>>,
     /// Speeds, totals, free space, DHT nodes, connection status.
     pub server: Map<String, Value>,
+    /// When each torrent last changed, so its row is built again only
+    /// then (`built.rs`): a count across all answers taken.
+    pub versions: BTreeMap<String, u64>,
+    changes: u64,
 }
 
 impl Maindata {
@@ -38,18 +42,22 @@ impl Maindata {
             self.tags.clear();
             self.trackers.clear();
             self.server.clear();
+            self.versions.clear();
         }
         let mut changed = false;
         if let Some(torrents) = answer.get("torrents").and_then(Value::as_object) {
             for (hash, fields) in torrents {
                 if let Some(fields) = fields.as_object() {
                     merge(self.torrents.entry(hash.clone()).or_default(), fields);
+                    self.changes += 1;
+                    self.versions.insert(hash.clone(), self.changes);
                     changed = true;
                 }
             }
         }
         for hash in strings(answer.get("torrents_removed")) {
             changed |= self.torrents.remove(&hash).is_some();
+            self.versions.remove(&hash);
             for hashes in self.trackers.values_mut() {
                 hashes.remove(&hash);
             }

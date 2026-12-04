@@ -426,3 +426,95 @@ fn a_category_stays_under_the_default_folder() {
         assert!(!category_name_ok(bad), "{bad}");
     }
 }
+
+/// What an API client sends encoded is read decoded, and the guard's
+/// partial proxy updates keep what they leave out.
+#[test]
+fn api_filters_are_decoded_and_proxy_updates_merge() {
+    if !moonframe_libtorrent::available() {
+        eprintln!("no libtorrent in this build: skipped");
+        return;
+    }
+    let root = env::temp_dir().join(format!("riptide-decode-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let state = root.join("state");
+    let content = root.join("content");
+    fs::create_dir_all(&state).unwrap();
+    fs::create_dir_all(&content).unwrap();
+    fs::write(
+        state.join("native.json"),
+        json!({ "interface": loopback(), "listen_port": 0, "dht": false, "upnp": false, "lsd": false, "save_path": content.display().to_string() })
+            .to_string(),
+    )
+    .unwrap();
+    fs::write(content.join("episode.mkv"), vec![5u8; 40_000]).unwrap();
+    let job = Job::start(Request {
+        source: content.join("episode.mkv"),
+        output: root.join("episode.torrent"),
+        trackers: "http://127.0.0.1:9/announce".to_owned(),
+        ..Request::default()
+    });
+    while !job.progress().finished {
+        thread::sleep(Duration::from_millis(10));
+    }
+    let bytes = fs::read(root.join("episode.torrent")).unwrap();
+    let mut client = Client::Native(Box::new(Native::start(&state).unwrap()));
+    client
+        .post_multipart(
+            "torrents/add",
+            &[("category", "Movies & TV"), ("stopped", "true")],
+            &[("torrents", "episode.torrent", bytes.as_slice())],
+        )
+        .unwrap();
+    let count = |client: &mut Client, path: &str| {
+        client
+            .get_json(path)
+            .unwrap()
+            .as_array()
+            .map_or(0, Vec::len)
+    };
+    assert_eq!(
+        count(&mut client, "torrents/info?category=Movies%20%26%20TV"),
+        1
+    );
+    assert_eq!(
+        count(&mut client, "torrents/info?category=Movies+%26+TV"),
+        1
+    );
+    assert_eq!(
+        count(&mut client, "torrents/info?category="),
+        0,
+        "the uncategorized"
+    );
+    assert_eq!(count(&mut client, "torrents/info"), 1);
+
+    let set = |client: &mut Client, preferences: Value| {
+        client
+            .post_form("app/setPreferences", &[("json", &preferences.to_string())])
+            .unwrap();
+        let now = client.get_json("app/preferences").unwrap();
+        (
+            now["proxy_type"].as_str().unwrap_or("").to_owned(),
+            now["proxy_ip"].as_str().unwrap_or("").to_owned(),
+            now["proxy_port"].as_u64().unwrap_or(0),
+        )
+    };
+    let socks = |ip: &str, port: u64| ("SOCKS5".to_owned(), ip.to_owned(), port);
+    assert_eq!(
+        set(
+            &mut client,
+            json!({ "proxy_type": "SOCKS5", "proxy_ip": "127.0.0.1", "proxy_port": 1080 })
+        ),
+        socks("127.0.0.1", 1080)
+    );
+    assert_eq!(
+        set(&mut client, json!({ "proxy_port": 1081 })),
+        socks("127.0.0.1", 1081)
+    );
+    assert_eq!(
+        set(&mut client, json!({ "proxy_ip": "10.0.0.1" })),
+        socks("10.0.0.1", 1081)
+    );
+    assert_eq!(set(&mut client, json!({ "proxy_type": "None" })).0, "None");
+    let _ = fs::remove_dir_all(&root);
+}

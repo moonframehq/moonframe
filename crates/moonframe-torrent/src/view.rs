@@ -44,14 +44,6 @@ impl Default for Choice {
     }
 }
 
-/// The torrents as Riptide's model, by hash.
-pub(crate) fn torrents(data: &Maindata) -> Vec<Torrent> {
-    data.torrents
-        .iter()
-        .map(|(hash, fields)| Torrent::from_qbittorrent(hash, fields))
-        .collect()
-}
-
 /// The sidebar: every filter with how many torrents it holds.
 pub(crate) fn filters(data: &Maindata, all: &[Torrent]) -> Value {
     let status: Vec<Value> = STATUSES
@@ -165,21 +157,36 @@ pub(crate) fn shown(data: &Maindata, choice: &Choice, torrent: &Torrent) -> bool
 
 /// Every word of the query is somewhere in the name, case aside.
 fn matches_query(query: &str, name: &str) -> bool {
+    if query.trim().is_empty() {
+        return true;
+    }
     let name = name.to_lowercase();
     query
         .split_whitespace()
         .all(|word| name.contains(&word.to_lowercase()))
 }
 
-/// Sort in place by the chosen column; the name breaks ties.
+/// Sort in place by the chosen column; the name breaks ties. Each name
+/// (and tracker host) is lowered once, not at every comparison.
 pub(crate) fn sort(torrents: &mut [&Torrent], key: &str, descending: bool) {
-    torrents.sort_by(|a, b| {
+    let mut keyed: Vec<(String, String, &Torrent)> = torrents
+        .iter()
+        .map(|t| {
+            let host = if key == "tracker" {
+                format::tracker_name(&t.tracker)
+            } else {
+                String::new()
+            };
+            (t.name.to_lowercase(), host, *t)
+        })
+        .collect();
+    keyed.sort_by(|(a_name, a_host, a), (b_name, b_host, b)| {
         let order = match key {
-            "name" => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+            "name" => a_name.cmp(b_name),
             "size" => a.size.cmp(&b.size),
             "progress" => a.progress.total_cmp(&b.progress),
             "status" => a.look().0.cmp(b.look().0),
-            "tracker" => format::tracker_name(&a.tracker).cmp(&format::tracker_name(&b.tracker)),
+            "tracker" => a_host.cmp(b_host),
             "seeds" => a.seeds.cmp(&b.seeds),
             "peers" => a.peers.cmp(&b.peers),
             "down" => a.down.cmp(&b.down),
@@ -194,8 +201,11 @@ pub(crate) fn sort(torrents: &mut [&Torrent], key: &str, descending: bool) {
         } else {
             order
         };
-        order.then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        order.then_with(|| a_name.cmp(b_name))
     });
+    for (slot, (_, _, torrent)) in torrents.iter_mut().zip(keyed) {
+        *slot = torrent;
+    }
 }
 
 /// One table row, every cell already text.
