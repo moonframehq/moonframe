@@ -135,6 +135,7 @@ fn a_window_can_ask_for_a_screen_and_to_fill_it() {
                 display: Some(Display::External),
                 fullscreen: true,
                 corner: None,
+                panel: false,
             }),
             size: None,
         })

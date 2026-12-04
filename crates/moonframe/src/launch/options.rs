@@ -77,7 +77,9 @@ impl Moonframe {
             self.errors.push(format!(
                 "`--{name}` cannot name an option: use a-z, 0-9 and -"
             ));
-        } else if OWN_OPTIONS.iter().any(|(own, _)| *own == name) {
+        } else if OWN_OPTIONS.iter().any(|(own, _)| *own == name)
+            || crate::variants::Child::owns(&format!("--{name}"))
+        {
             self.errors.push(format!(
                 "`--{name}` is Moonframe's own option; name the app's otherwise"
             ));
@@ -125,7 +127,8 @@ pub(crate) fn split(
             rest.push(arg);
             continue;
         };
-        if OWN_OPTIONS.contains(&(option, true)) {
+        // Moonframe's own options with a value, a variant run's included.
+        if OWN_OPTIONS.contains(&(option, true)) || crate::variants::Child::owns(&arg) {
             rest.push(arg);
             rest.extend(args.next());
             continue;
@@ -256,6 +259,14 @@ mod tests {
             rest,
             args(&["--user", "/tmp/acme", "init", "notes", "--name", "notes"])
         );
+        // A variant run's option takes its value too.
+        let (given, rest) = split(
+            args(&["--variant-app", "/tmp/acme", "--acme-profile", "work"]),
+            &declared,
+        )
+        .unwrap();
+        assert_eq!(given.value("acme-profile"), Some("work"));
+        assert_eq!(rest, args(&["--variant-app", "/tmp/acme"]));
         // After the app's folder, an app's option is Moonframe's to refuse.
         let (given, rest) = split(args(&["acme", "--acme-profile", "work"]), &declared).unwrap();
         assert!(!given.given("acme-profile"));
@@ -266,6 +277,7 @@ mod tests {
     fn moonframes_own_options_and_odd_names_cannot_be_declared() {
         let launch = Moonframe::new("acme")
             .option("profile", OptionTakes::Value)
+            .option("variant-app", OptionTakes::Value)
             .option("Bad Name", OptionTakes::Flag)
             .option("safe-mode", OptionTakes::Flag)
             .option("safe-mode", OptionTakes::Flag);
