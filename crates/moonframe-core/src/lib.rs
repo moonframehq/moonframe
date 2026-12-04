@@ -70,9 +70,9 @@ pub use {
         Captured, CornerAt, CornerRequest, Devtools, DevtoolsPlace, Dock, Edit, EditChange,
         FrontApp, FrontSelection, Guard, Hotkey, ICON_TYPES, MAX_SELECTION, MAX_SOURCE, MAX_ZOOM,
         MIN_ZOOM, Notification, Paper, Pdf, PdfSource, Pick, PickBlock, PickKind, PickedBlock,
-        Request, SOUND_TYPES, ScratchWindow, Selected, SelectionRequest, Share, Sound, Splice,
-        StatusEntry, StatusIcon, StatusItem, StatusLook, TextOf, TextRequest, WindowRequest,
-        public_address,
+        PrivacyPane, PrivacyRequest, Request, SOUND_TYPES, ScratchWindow, Selected,
+        SelectionRequest, Share, Sound, Splice, StatusEntry, StatusIcon, StatusItem, StatusLook,
+        TextOf, TextRequest, WindowRequest, public_address,
     },
     roots::{AppLayer, Roots, mod_name},
     schema::{

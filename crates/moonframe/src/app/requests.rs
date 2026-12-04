@@ -78,6 +78,7 @@ impl MoonframeApp {
             Request::StatusItem(request) => self.status_item_request(from, request, cx),
             Request::Hotkey(request) => self.hotkey_request(from, request, cx),
             Request::Pdf(request) => self.pdf_request(from, request, cx),
+            Request::Privacy(request) => self.privacy_request(from, request, cx),
             Request::Text(request) => self.text_request(from, request, cx),
             Request::Zoom(scale) => self.set_zoom(from, scale, cx),
             Request::Open(url) => {

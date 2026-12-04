@@ -83,6 +83,7 @@ mod persist;
 #[path = "persist/sqlite.rs"]
 mod persist;
 mod placement;
+mod privacy;
 mod profiles;
 mod project;
 mod render;

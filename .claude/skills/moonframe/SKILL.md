@@ -1117,6 +1117,17 @@ end,
   read other apps (macOS's Accessibility permission, which
   `app:selection` needs), heard back as `trusted`; with `prompt = true`
   macOS asks the user (the app may need opening again once allowed).
+- `app:privacy`, `msg` `{ check = <pane>, prompt?, reply }` or
+  `{ open = <pane> }`: what macOS guards in System Settings' Privacy &
+  Security, for a mod's permissions page. `check` answers with `reply`
+  plus `allowed` (and `check`, the pane), read without asking unless
+  `prompt = true` (then macOS asks, and the app may need opening again
+  once allowed); `open` opens System Settings at that pane, where the user
+  turns it on. Panes: `"accessibility"` (reading other apps, as
+  `app:selection` does; the same as `app:accessibility`) and
+  `"screen-recording"` (reading the screen, as `app:capture` does). Only
+  those: `app:open` takes web addresses alone. Off macOS nothing is
+  guarded this way: `allowed` is false and `open` does nothing.
 - `app:share`, `msg` `{ url?, text?, files?, reply? }`: the system's share
   menu (macOS's share picker: Mail, Messages, AirDrop, Notes, Copy...) at
   the pointer, so send it from the click that asks. `url` is a web address

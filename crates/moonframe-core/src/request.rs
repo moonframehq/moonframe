@@ -23,6 +23,7 @@ mod mailto;
 mod pdf;
 mod pick;
 mod pick_block;
+mod privacy;
 mod selection;
 mod share;
 mod status_item;
@@ -46,6 +47,7 @@ pub use {
     pdf::{Paper, Pdf, PdfSource, public_address},
     pick::{Pick, PickKind},
     pick_block::{PickBlock, PickedBlock},
+    privacy::{PrivacyPane, PrivacyRequest},
     selection::{AccessibilityRequest, FrontApp, FrontSelection, MAX_SELECTION, SelectionRequest},
     share::Share,
     status_item::{StatusEntry, StatusIcon, StatusItem, StatusLook},
@@ -145,6 +147,9 @@ pub enum Request {
     /// `app:pdf`: a page rendered to a PDF file under the app's cache or
     /// state; the file's path (or why not) goes back to the mod.
     Pdf(Pdf),
+    /// `app:privacy`: whether the app is allowed what a pane of System
+    /// Settings' Privacy & Security guards, or opening it there.
+    Privacy(PrivacyRequest),
     /// `app:text`: the text a mod or a region draws, and the window's most
     /// recent text selection, back to the mod that asked.
     Text(TextRequest),
@@ -276,6 +281,7 @@ requests! {
     "hotkey" => |msg| hotkey::hotkey(msg).map(Request::Hotkey),
     "corner" => |msg| corner::corner(msg).map(Request::Corner),
     "pdf" => |msg| pdf::pdf(msg).map(Request::Pdf),
+    "privacy" => |msg| privacy::privacy(msg).map(Request::Privacy),
     "text" => |msg| text::text(msg).map(Request::Text),
     "zoom" => |msg| zoom::zoom(msg).map(Request::Zoom),
 }
