@@ -111,7 +111,7 @@ pub(crate) fn offer() {
         servers.push(serde_json::json!({
             "name": "moonframe-edit",
             "command": exe,
-            "args": ["mcp", "edit", "--dir", moonframe_edits::mailbox::default_dir(), "--agent", "{agent}"],
+            "args": ["mcp", "edit", "--dir", moonframe_edits::mailbox::current_dir(), "--agent", "{agent}"],
             "env": [],
         }));
         servers

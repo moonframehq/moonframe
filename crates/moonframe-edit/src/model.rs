@@ -455,6 +455,22 @@ impl Clip {
         self.source.unwrap_or(0.0)
     }
 
+    /// Moves the gain points `by` seconds earlier, as when its first `by`
+    /// seconds are cut away, and keeps those still inside it.
+    pub(crate) fn shift_gain(&mut self, by: f64) {
+        for point in &mut self.gain {
+            point.at -= by;
+        }
+        self.crop_gain();
+    }
+
+    /// Drops gain points past either end.
+    pub(crate) fn crop_gain(&mut self) {
+        let length = self.duration;
+        self.gain
+            .retain(|p| p.at >= -EPSILON && p.at <= length + EPSILON);
+    }
+
     /// What to call it: its name, its text, or its media's id.
     pub fn label(&self) -> &str {
         self.name

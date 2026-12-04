@@ -64,11 +64,18 @@ fn halves(clip: &Clip, at: f64, id: String, link: Option<String>) -> (Clip, Clip
 }
 
 fn fresh_link(doc: &Document) -> String {
+    fresh_link_besides(doc, &[])
+}
+
+/// A link no clip has, nor any of `also`.
+fn fresh_link_besides(doc: &Document, also: &[String]) -> String {
     let taken = |id: &str| {
-        doc.tracks
-            .iter()
-            .flat_map(|t| &t.clips)
-            .any(|c| c.link.as_deref() == Some(id))
+        also.iter().any(|a| a == id)
+            || doc
+                .tracks
+                .iter()
+                .flat_map(|t| &t.clips)
+                .any(|c| c.link.as_deref() == Some(id))
     };
     (1..)
         .map(|n| format!("l{n}"))
@@ -92,6 +99,9 @@ pub(super) fn cut_range(
         }
     }
     let gap = to - from;
+    // The pieces after the cut of linked clips get a link of their own,
+    // shared across tracks, as a split gives them.
+    let mut links: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     for t in 0..doc.tracks.len() {
         let track = &doc.tracks[t];
         if track.locked || only.is_some_and(|only| !only.contains(&track.id)) {
@@ -113,6 +123,7 @@ pub(super) fn cut_range(
                 let mut head = clip.clone();
                 head.duration = from - clip.start;
                 head.fade_out = None;
+                head.crop_gain();
                 kept.push(head);
             } else if clip.start >= from - EPSILON {
                 let mut tail = clip.clone();
@@ -123,6 +134,7 @@ pub(super) fn cut_range(
                 if tail.media.is_some() {
                     tail.source = Some(clip.source_in() + skipped);
                 }
+                tail.shift_gain(skipped);
                 kept.push(tail);
             } else {
                 // Spans the whole cut: a head before it and a tail after,
@@ -130,6 +142,7 @@ pub(super) fn cut_range(
                 let mut head = clip.clone();
                 head.duration = from - clip.start;
                 head.fade_out = None;
+                head.crop_gain();
                 kept.push(head);
                 tails.push((clip.clone(), to - clip.start));
             }
@@ -143,6 +156,19 @@ pub(super) fn cut_range(
             tail.fade_in = None;
             if tail.media.is_some() {
                 tail.source = Some(clip.source_in() + skipped);
+                tail.shift_gain(skipped);
+                if let Some(link) = &clip.link {
+                    let fresh = match links.get(link) {
+                        Some(fresh) => fresh.clone(),
+                        None => {
+                            let taken: Vec<String> = links.values().cloned().collect();
+                            let fresh = fresh_link_besides(doc, &taken);
+                            links.insert(link.clone(), fresh.clone());
+                            fresh
+                        },
+                    };
+                    tail.link = Some(fresh);
+                }
             } else if tail.text.is_some() {
                 // A title or caption across the cut stays one: lengthen
                 // the head instead of making a second.

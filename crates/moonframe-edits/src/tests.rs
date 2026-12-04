@@ -156,3 +156,39 @@ fn never_overwrites_a_json_that_is_no_edit_or_a_link() {
     edits.handle(&json!({ "save": true }), "app");
     assert_eq!(edits.published()["dirty"], false);
 }
+
+#[test]
+fn loading_another_edit_never_saves_over_the_open_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mine.json");
+    let mut edits = fresh();
+    edits.handle(&json!({ "save": path.to_str().unwrap() }), "app");
+    let mine = std::fs::read_to_string(&path).unwrap();
+    edits.handle(
+        &json!({ "load": { "name": "Sample", "tracks": [] } }),
+        "app",
+    );
+    let out = edits.published();
+    assert_eq!(out["path"], serde_json::Value::Null);
+    assert_eq!(out["dirty"], true);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), mine);
+}
+
+#[test]
+fn a_deleted_clip_leaves_the_selection() {
+    let mut edits = fresh();
+    edits.handle(
+        &json!({ "apply": [
+            { "op": "insert", "track": "V1", "clip": { "id": "a", "start": 0, "duration": 4, "text": "a" } },
+            { "op": "insert", "track": "V2", "clip": { "id": "b", "start": 0, "duration": 4, "text": "b" } }
+        ] }),
+        "app",
+    );
+    edits.handle(&json!({ "select": ["a"] }), "app");
+    edits.handle(&json!({ "delete_selected": true }), "app");
+    assert!(edits.selected.is_empty());
+    // With nothing chosen, splitting takes every clip under the playhead.
+    edits.handle(&json!({ "seek": 2 }), "app");
+    edits.handle(&json!({ "split_playhead": true }), "app");
+    assert!(edits.editor.document.clip("b-1").is_some());
+}

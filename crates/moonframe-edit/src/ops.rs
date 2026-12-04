@@ -262,6 +262,9 @@ fn one(doc: &mut Document, op: &Op) -> Result<(), String> {
         Op::AddTrack { track, index } => add_track(doc, track, *index),
         Op::RemoveTrack { track } => {
             let t = track_index(doc, track)?;
+            if doc.tracks[t].locked {
+                return Err(format!("{track} is locked: unlock it first"));
+            }
             doc.tracks.remove(t);
             Ok(())
         },
@@ -453,12 +456,16 @@ fn trim(doc: &mut Document, clip: &str, edge: Edge, to: f64, ripple: bool) -> Re
         let old_end = doc.tracks[lt].clips[lc].end();
         let piece = &mut doc.tracks[lt].clips[lc];
         match edge {
-            Edge::End => piece.duration += delta,
+            Edge::End => {
+                piece.duration += delta;
+                piece.crop_gain();
+            },
             Edge::Start => {
                 piece.duration -= delta;
                 if piece.media.is_some() {
                     piece.source = Some(piece.source_in() + delta);
                 }
+                piece.shift_gain(delta);
                 if !ripple {
                     piece.start += delta;
                 }

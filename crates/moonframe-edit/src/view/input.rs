@@ -433,8 +433,10 @@ fn dragged(view: &mut TimelineView, event: &MouseMoveEvent, cx: &mut Context<Tim
             }
             d += pull_by(&edges, targets);
             *delta = d.max(-earliest);
-            // Only a clip moving alone changes track, to one of its kind.
-            let alone = ids.len() == 1;
+            // Only a clip moving alone (with the sound linked to it, which
+            // stays on its own track) changes track, to one of its kind.
+            let group = doc.linked(primary);
+            let alone = ids.iter().all(|id| group.contains(id));
             if let (true, Some(r)) = (alone, probe_row)
                 && let (Some(to), Some(from)) = (doc.tracks.get(r), doc.tracks.get(*from_row))
                 && to.kind == from.kind
@@ -535,29 +537,46 @@ fn moves(
     delta: f64,
     track: Option<String>,
 ) -> Vec<Op> {
+    // One move per linked group, named by the grabbed clip where it is in
+    // the group (so its change of track holds), else by its first clip.
+    let mut leads: Vec<(f64, String)> = Vec::new();
     let mut covered: Vec<String> = Vec::new();
-    let mut ops = Vec::new();
-    let mut order: Vec<&String> = ids.iter().collect();
-    order.sort_by_key(|id| id.as_str() != primary);
-    for id in order {
+    for id in ids {
         if covered.contains(id) {
             continue;
         }
-        let Some((_, clip)) = doc.clip(id) else {
-            continue;
+        let group = doc.linked(id);
+        let lead = if group.iter().any(|g| g == primary) {
+            primary.to_owned()
+        } else {
+            id.clone()
         };
-        covered.extend(doc.linked(id));
-        ops.push(Op::Move {
-            clip: id.clone(),
-            start: clip.start + delta,
+        covered.extend(group);
+        if let Some((_, clip)) = doc.clip(&lead) {
+            leads.push((clip.start, lead));
+        }
+    }
+    // The clip ahead moves first, so none passes over another still in
+    // place: rightmost first going right, leftmost first going left.
+    leads.sort_by(|a, b| {
+        if delta > 0.0 {
+            b.0.total_cmp(&a.0)
+        } else {
+            a.0.total_cmp(&b.0)
+        }
+    });
+    leads
+        .into_iter()
+        .map(|(start, id)| Op::Move {
             track: if id == primary {
                 track.clone()
             } else {
                 None
             },
-        });
-    }
-    ops
+            start: start + delta,
+            clip: id,
+        })
+        .collect()
 }
 
 pub(crate) fn hover(
@@ -739,4 +758,36 @@ pub(crate) fn key(
     }
     cx.stop_propagation();
     cx.notify();
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use {
+        super::moves,
+        crate::{
+            Clip, Document, Track, TrackKind,
+            ops::{Op, apply_all},
+        },
+    };
+
+    #[test]
+    fn a_group_moving_right_moves_its_last_clip_first() {
+        let mut v1 = Track::new("V1", TrackKind::Video, "");
+        v1.clips = vec![
+            Clip::text("a", "a", 0.0, 2.0),
+            Clip::text("b", "b", 2.0, 2.0),
+        ];
+        let mut doc = Document {
+            tracks: vec![v1],
+            ..Document::default()
+        };
+        let ops = moves(&doc, "a", &["a".into(), "b".into()], 1.0, None);
+        assert!(matches!(&ops[0], Op::Move { clip, .. } if clip == "b"));
+        apply_all(&mut doc, &ops).unwrap();
+        assert_eq!(doc.clip("a").unwrap().1.start, 1.0);
+        let ops = moves(&doc, "b", &["a".into(), "b".into()], -1.0, None);
+        apply_all(&mut doc, &ops).unwrap();
+        assert_eq!(doc.clip("b").unwrap().1.start, 2.0);
+    }
 }

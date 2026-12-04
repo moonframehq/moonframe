@@ -9,6 +9,7 @@
 
 local segmented = use "segmented"
 local icon_button = use "icon-button"
+local pill = use "pill"
 
 type Layout = "talk" | "edit"
 
@@ -68,9 +69,14 @@ local function title_bar(state: State, app: any)
 	local name = (doc and doc.name ~= "" and doc.name) or "Untitled"
 	local seconds = (edit and edit.duration) or 0
 	local detail = string.format("%d:%02d · %s fps", math.floor(seconds / 60), math.floor(seconds % 60), tostring(doc and doc.fps or 25))
-	if edit and edit.dirty and not edit.path then
-		detail ..= " · not saved"
+	-- Dirty means it is not on disk: a new edit, or an autosave that failed.
+	if edit and edit.dirty then
+		detail ..= if edit.path then " · not saved" else " · not saved yet (File > Save As)"
 	end
+	-- The provider's last refusal or failure (a save, an open, an edit),
+	-- until the next request goes through.
+	local problem = edit and edit.error
+	local short = problem and (if #problem > 70 then string.sub(problem, 1, 67) .. "…" else problem)
 	local options: { any } = {}
 	for _, layout in LAYOUTS do
 		table.insert(options, { id = layout.id, label = layout.label, icon = layout.icon })
@@ -84,7 +90,8 @@ local function title_bar(state: State, app: any)
 		class = "titlebar",
 		ui.icon { "clapperboard", tone = "accent" },
 		ui.text { name, weight = "semibold", truncate = true },
-		ui.text { detail, tone = "muted", size = "small" },
+		ui.text { detail, tone = if edit and edit.dirty and edit.path then "danger" else "muted", size = "small" },
+		short and pill { label = short, icon = "triangle-alert", tone = "danger", tooltip = problem } or nil,
 		ui.spacer(),
 		segmented { small = true, selected = state.layout, options = options, event = "layout" },
 		ui.spacer(),

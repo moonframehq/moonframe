@@ -79,10 +79,10 @@ pub fn native() -> Box<dyn Native> {
 }
 
 /// Serves `moonframe mcp edit` on stdin and stdout until stdin ends,
-/// reaching the app's edit through `dir` (else [`mailbox::default_dir`]),
-/// on behalf of `agent`.
+/// reaching the app's edit through `dir` (else the folder of the app that
+/// changed its edit last, [`mailbox::latest_dir`]), on behalf of `agent`.
 pub fn serve_stdio(dir: Option<PathBuf>, agent: Option<String>) -> std::io::Result<()> {
-    let dir = dir.unwrap_or_else(mailbox::default_dir);
+    let dir = dir.unwrap_or_else(mailbox::latest_dir);
     let stdin = std::io::stdin();
     mcp::Server::new(&dir, agent).serve(stdin.lock(), std::io::stdout().lock())
 }
@@ -114,8 +114,10 @@ impl Native for Edits {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         self.mailbox = match host.settings().get("folder").and_then(Data::as_str) {
             Some(dir) if !dir.is_empty() => file::expand(dir),
-            _ => mailbox::default_dir(),
+            _ => mailbox::own_dir(),
         };
+        // The agents this app starts are offered this folder.
+        mailbox::set_dir(&self.mailbox);
         if let Some(path) = host
             .settings()
             .get("file")
@@ -171,6 +173,16 @@ impl Native for Edits {
         let json = moonframe_providers::to_json(&message);
         self.handle(&json, from);
         self.publish(host);
+    }
+}
+
+/// An app's own folder goes when it closes, so an agent never finds an
+/// edit no one answers for.
+impl Drop for Edits {
+    fn drop(&mut self) {
+        if !self.mailbox.as_os_str().is_empty() && self.mailbox == mailbox::own_dir() {
+            let _ = std::fs::remove_dir_all(&self.mailbox);
+        }
     }
 }
 
@@ -271,6 +283,7 @@ impl Edits {
             };
             self.editor
                 .replace(blank(name, fps, dim("width", 1920), dim("height", 1080)));
+            self.selected.clear();
             self.path = None;
             self.dirty = false;
             self.error = None;
@@ -278,7 +291,11 @@ impl Edits {
         } else if let Some(doc) = message.get("load") {
             match Document::from_value(doc.clone()) {
                 Ok(doc) => {
+                    // Another edit: it is saved nowhere until saved as, so
+                    // it never lands on the file of the one it replaces.
                     self.editor.replace(doc);
+                    self.path = None;
+                    self.selected.clear();
                     self.dirty = true;
                     self.error = None;
                 },
@@ -301,6 +318,8 @@ impl Edits {
                 .fail("the edit provider takes apply, undo, redo, new, load, open and save");
         }
         if self.editor.revision != before {
+            let doc = &self.editor.document;
+            self.selected.retain(|id| doc.clip(id).is_some());
             self.dirty = true;
             if self.path.is_some() {
                 self.save();
@@ -312,6 +331,7 @@ impl Edits {
         match file::checked(path).and_then(|path| file::read(&path).map(|doc| (path, doc))) {
             Ok((path, doc)) => {
                 self.editor.replace(doc);
+                self.selected.clear();
                 self.path = Some(path);
                 self.dirty = false;
                 self.error = None;

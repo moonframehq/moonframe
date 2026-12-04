@@ -32,7 +32,53 @@ const MOST: usize = 32;
 /// The largest request read.
 const MOST_BYTES: u64 = 4 << 20;
 
-/// The folder: `$MOONFRAME_EDIT`, else the cache folder's `moonframe/edit`.
+/// The folder this app's provider listens in, once it has started.
+static CURRENT: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// Where the agents this app starts reach its edit: its provider's folder,
+/// else the one it will take ([`own_dir`]).
+pub fn current_dir() -> PathBuf {
+    CURRENT
+        .lock()
+        .ok()
+        .and_then(|dir| dir.clone())
+        .unwrap_or_else(own_dir)
+}
+
+pub(crate) fn set_dir(dir: &Path) {
+    if let Ok(mut current) = CURRENT.lock() {
+        *current = Some(dir.to_owned());
+    }
+}
+
+/// This app's own folder under [`default_dir`], by its process, so two
+/// apps open at once never share an inbox.
+pub fn own_dir() -> PathBuf {
+    default_dir().join(format!("app-{}", std::process::id()))
+}
+
+/// For an agent the app did not start, which names no folder: the app
+/// folder whose edit changed last, else [`default_dir`].
+pub fn latest_dir() -> PathBuf {
+    let root = default_dir();
+    let newest = std::fs::read_dir(&root)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let changed = std::fs::metadata(entry.path().join("current.json"))
+                .ok()?
+                .modified()
+                .ok()?;
+            Some((changed, entry.path()))
+        });
+    newest
+        .max_by_key(|(changed, _)| *changed)
+        .map_or(root, |(_, dir)| dir)
+}
+
+/// The folder app folders go in: `$MOONFRAME_EDIT`, else the cache
+/// folder's `moonframe/edit`.
 pub fn default_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("MOONFRAME_EDIT").filter(|d| !d.is_empty()) {
         return PathBuf::from(dir);

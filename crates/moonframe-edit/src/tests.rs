@@ -403,3 +403,59 @@ fn editor_undoes_a_batch_as_one_step() {
     assert!(editor.document.clip("c1").is_some());
     assert_eq!(editor.history().len(), 1);
 }
+
+#[test]
+fn cut_pieces_get_a_link_of_their_own_and_keep_their_gain_in_place() {
+    let mut doc = sample();
+    for id in ["v2", "a2"] {
+        let props = json!({ "gain": [{ "at": 1, "db": 0 }, { "at": 6, "db": -12 }] });
+        apply(&mut doc, &Op::Set {
+            clip: id.into(),
+            props: props.as_object().unwrap().clone(),
+        })
+        .unwrap();
+    }
+    // v2/a2 run 8-16; cut 10-12 out of the middle.
+    apply(&mut doc, &Op::CutRange {
+        from: 10.0,
+        to: 12.0,
+        tracks: None,
+    })
+    .unwrap();
+    let (head, tail) = (
+        doc.clip("v2").unwrap().1.clone(),
+        doc.clip("v2-1").unwrap().1.clone(),
+    );
+    let audio_tail = doc.clip("a2-1").unwrap().1.clone();
+    assert_eq!(head.link.as_deref(), Some("l2"));
+    assert_ne!(tail.link.as_deref(), Some("l2"));
+    assert_eq!(tail.link, audio_tail.link);
+    // The point 6 s in now sits 2 s into the tail (4 s were skipped), and
+    // the head keeps only the one inside its 2 s.
+    assert_eq!(head.gain.len(), 1);
+    assert_eq!(tail.gain.len(), 1);
+    assert!((tail.gain[0].at - 2.0).abs() < 1e-9);
+    // Removing one tail takes only its own pair.
+    apply(&mut doc, &Op::Remove {
+        clip: "v2-1".into(),
+        ripple: false,
+    })
+    .unwrap();
+    assert!(doc.clip("v2").is_some() && doc.clip("a2").is_some());
+}
+
+#[test]
+fn a_locked_track_is_not_removed() {
+    let mut doc = sample();
+    let lock = json!({ "locked": true });
+    apply(&mut doc, &Op::SetTrack {
+        track: "V2".into(),
+        props: lock.as_object().unwrap().clone(),
+    })
+    .unwrap();
+    assert!(
+        apply(&mut doc, &Op::RemoveTrack { track: "V2".into() })
+            .unwrap_err()
+            .contains("locked")
+    );
+}
