@@ -133,6 +133,31 @@ pub(crate) fn mask_tracker(url: &str) -> String {
     out
 }
 
+/// `text` with every address in it masked as [`mask_tracker`] masks one:
+/// an HTTP library's error may print the address it failed to reach, which
+/// may hold a passkey or a `user:pass@`.
+pub(crate) fn mask_addresses(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = ["http://", "https://", "udp://"]
+        .iter()
+        .filter_map(|scheme| rest.find(scheme))
+        .min()
+    {
+        out.push_str(&rest[..start]);
+        let tail = &rest[start..];
+        let end = tail
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ')' | '>' | ','))
+            .unwrap_or(tail.len());
+        // A colon or full stop after the address is the sentence's.
+        let address = tail[..end].trim_end_matches([':', '.', ';']);
+        out.push_str(&mask_tracker(address));
+        rest = &tail[address.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// What a hidden part shows.
 const MASK: &str = "••••••";
 
@@ -239,5 +264,20 @@ mod tests {
             "https://t.example/announce.php?passkey=••••••&••••••"
         );
         assert_eq!(mask_tracker("http://t.example"), "http://t.example");
+    }
+
+    #[test]
+    fn addresses_in_error_text_are_masked() {
+        assert_eq!(
+            super::mask_addresses(
+                "https://t.example/announce/k3y: Connection refused (os error 61)"
+            ),
+            "https://t.example/announce/••••••: Connection refused (os error 61)"
+        );
+        assert_eq!(
+            super::mask_addresses("cannot reach 'http://me:pw@nas:8080/api' now"),
+            "cannot reach 'http://••••••@nas:8080/api' now"
+        );
+        assert_eq!(super::mask_addresses("no address here"), "no address here");
     }
 }

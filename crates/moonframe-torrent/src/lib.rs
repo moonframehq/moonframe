@@ -53,7 +53,8 @@
 //! (0 skip, 1 normal, 6 high, 7 maximum) }`; `alt_speeds = true` (switch
 //! the alternative speed limits); `add = { links (magnets and URLs, one a
 //! line), files (paths of .torrent files), category, tags, stopped,
-//! skip_check, sequential, save_path, cross_seed }` (a cross-seed is checked
+//! skip_check, sequential, cross_from }` (a cross-seed of `cross_from`, a
+//! seeded torrent's hash, goes in that torrent's folder, is checked
 //! where its files are, stopped once checked, and started only when every
 //! piece is there).
 
@@ -814,6 +815,28 @@ impl Provider {
     fn act(&mut self, action: &actions::Action) {
         // The kill switch holds: what is added stays stopped, nothing starts.
         let holds = self.guard.as_ref().is_some_and(vpn::Guard::holds);
+        // A cross-seed's folder is the matched torrent's, found here.
+        let crossed;
+        let action = match action {
+            actions::Action::Add(add) if !add.cross_from.is_empty() => {
+                match tools::cross_folder(&add.files, &add.cross_from, &self.data) {
+                    Ok(folder) => {
+                        crossed = actions::Action::Add(actions::Add {
+                            save_path: folder,
+                            cross_seed: true,
+                            cross_from: String::new(),
+                            ..add.clone()
+                        });
+                        &crossed
+                    },
+                    Err(problem) => {
+                        self.notify("error", "Not cross-seeded".to_owned(), problem);
+                        return;
+                    },
+                }
+            },
+            _ => action,
+        };
         let held;
         let action = match action {
             actions::Action::Start(_) if holds => {

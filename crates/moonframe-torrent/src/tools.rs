@@ -80,6 +80,41 @@ fn read_small(path: &str) -> Result<Vec<u8>, String> {
     fs::read(path).map_err(|e| e.to_string())
 }
 
+/// A cross-seed asked of `from`, a torrent already seeded: the folder its
+/// files are in, when the one .torrent at `files` names the same content
+/// (the same name and size), else why not.
+pub(crate) fn cross_folder(
+    files: &[String],
+    from: &str,
+    data: &Maindata,
+) -> Result<String, String> {
+    let [file] = files else {
+        return Err("a cross-seed is one .torrent at a time".to_owned());
+    };
+    let info = read_small(file).and_then(|bytes| metainfo::read(&bytes))?;
+    let fields = data
+        .torrents
+        .get(from)
+        .ok_or_else(|| "the torrent to cross-seed from is gone".to_owned())?;
+    let text = |key: &str| fields.get(key).and_then(Value::as_str).unwrap_or("");
+    let size = fields
+        .get("total_size")
+        .or_else(|| fields.get("size"))
+        .and_then(Value::as_i64);
+    if text("name") != info.name || size != Some(info.size) {
+        return Err(format!(
+            "{} is not the same content as {}",
+            info.name,
+            text("name")
+        ));
+    }
+    let folder = text("save_path");
+    if folder.is_empty() {
+        return Err("its folder is not known".to_owned());
+    }
+    Ok(folder.to_owned())
+}
+
 /// The info hashes of the .torrent files at `paths`, those that read.
 pub(crate) fn hashes(paths: &[String]) -> Vec<String> {
     paths

@@ -1,8 +1,8 @@
 -- Riptide in the menu bar: a shield that says whether the VPN guard holds,
--- the speeds beside it while anything moves, and a menu to stop every
--- torrent or bring Riptide forward. Menu bar lines reach mods only, so it
--- passes that one fixed "stop all" on to the provider, as one of its
--- writers, and never a message it is given.
+-- the speeds beside it while anything moves, and a menu to bring Riptide
+-- forward. It changes nothing: menu bar lines reach mods only, and
+-- a mod cannot tell its own line's click from another mod's message, so
+-- it is not among the provider's writers (stop or start in the window).
 -- It follows the torrent provider (`provider/torrent`) and asks the app
 -- again only when what the item shows has changed. Nothing in the window
 -- draws it.
@@ -27,11 +27,6 @@ local WORDS = {
 	off = "VPN guard off",
 }
 
--- What each menu line asks of the provider, and all it may.
-local ACTIONS: { [any]: any } = {
-	["stop-all"] = { stop = "all" },
-}
-
 -- The item for the provider's data (nil until it first publishes), and a
 -- key that changes when what it shows does.
 local function item(torrent: any): (any, string)
@@ -49,7 +44,6 @@ local function item(torrent: any): (any, string)
 		table.insert(items, { label = `{vpn.interface} · {vpn.address}{vpn.port and " · port " .. vpn.port or ""}` })
 	end
 	table.insert(items, "-")
-	table.insert(items, { label = "Stop Every Torrent", msg = "stop-all" })
 	table.insert(items, "-")
 	table.insert(items, { label = "Show Riptide", msg = "show" })
 	local labels = {}
@@ -75,10 +69,6 @@ return mod {
 	update = function(state: State, msg: any)
 		if msg == "show" then
 			return state, { { to = "app:command", msg = "activate" } }
-		elseif ACTIONS[msg] then
-			-- Menu bar lines reach mods only: send the provider the action
-			-- the line names, never a message passed in.
-			return state, { { to = "provider:torrent", msg = ACTIONS[msg] } }
 		elseif type(msg) == "table" and msg.topic == "provider/torrent" then
 			local look, shown = item(msg.value)
 			if shown ~= state.shown then

@@ -860,11 +860,13 @@ fn download(url: &str) -> Result<Vec<u8>, String> {
         .new_agent();
     // The address carries a passkey: say only its masked form.
     let shown = crate::format::mask_tracker(url);
-    let mut response = agent.get(url).call().map_err(|e| format!("{shown}: {e}"))?;
+    let quiet =
+        |e: ureq::Error| format!("{shown}: {}", crate::format::mask_addresses(&e.to_string()));
+    let mut response = agent.get(url).call().map_err(quiet)?;
     response
         .body_mut()
         .with_config()
         .limit(16 * 1024 * 1024)
         .read_to_vec()
-        .map_err(|e| format!("{shown}: {e}"))
+        .map_err(quiet)
 }

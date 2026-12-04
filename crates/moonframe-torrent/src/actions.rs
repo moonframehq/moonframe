@@ -54,13 +54,18 @@ pub(crate) struct Add {
     /// The files are already there: seed without checking them.
     pub skip_check: bool,
     pub sequential: bool,
-    /// Where the content already is (a cross-seed); empty: the category's
-    /// folder, or qBittorrent's own.
+    /// Where the content already is: set by the provider alone (a
+    /// created torrent's folder, a cross-seed's), never taken from a mod.
+    /// Empty: the category's folder, or the engine's own.
     pub save_path: String,
     /// A cross-seed: its files are checked, and it stops once checked, so
     /// nothing downloads over the other torrent's files; the provider
     /// starts it when every piece is there.
     pub cross_seed: bool,
+    /// The seeded torrent a cross-seed's files are those of (its hash), as
+    /// a mod asks: the provider takes the folder from that torrent, once it
+    /// has checked the .torrent names the same content.
+    pub cross_from: String,
 }
 
 /// The action a mod's message asks for, if any. `selected` stands in when
@@ -182,15 +187,14 @@ pub(crate) fn parse(message: &Value, selected: Option<&str>) -> Option<Action> {
                 .get("sequential")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
-            save_path: value
-                .get("save_path")
+            // Never a folder from a mod: the provider finds a cross-seed's.
+            save_path: String::new(),
+            cross_seed: false,
+            cross_from: value
+                .get("cross_from")
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_owned(),
-            cross_seed: value
-                .get("cross_seed")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
         })
     } else if message.contains_key("alt_speeds") {
         Action::ToggleAltSpeeds

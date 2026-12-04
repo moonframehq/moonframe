@@ -175,9 +175,10 @@ fn live_cross_seed() {
     let matches = inspected["matches"].as_array().unwrap();
     assert_eq!(matches.len(), 1, "{inspected}");
     let save_path = matches[0]["save_path"].as_str().unwrap().to_owned();
+    let from = matches[0]["hash"].as_str().unwrap().to_owned();
 
     let action = crate::actions::parse(
-        &json!({ "add": { "files": [output.display().to_string()], "save_path": save_path, "skip_check": true } }),
+        &json!({ "add": { "files": [output.display().to_string()], "cross_from": from } }),
         None,
     )
     .unwrap();
@@ -435,4 +436,33 @@ fn rows_built_before_a_reconnect_are_not_taken_for_current() {
     built.update(&data);
     assert_eq!(built.torrents()[0].state, "stoppedUP");
     assert_eq!(built.row(&built.torrents()[0])["status"], "Stopped");
+}
+
+#[test]
+fn a_cross_seed_goes_only_where_its_match_is() {
+    use crate::{sync::Maindata, tools::cross_folder};
+    let folder = folder("cross-folder");
+    fs::write(folder.join("Show.mkv"), vec![9u8; 30_000]).unwrap();
+    let job = creator::Job::start(Request {
+        source: folder.join("Show.mkv"),
+        output: folder.join("show.torrent"),
+        ..Request::default()
+    });
+    wait(&job);
+    let torrent = vec![folder.join("show.torrent").display().to_string()];
+    let mut data = Maindata::default();
+    data.apply(
+        &serde_json::json!({ "rid": 1, "full_update": true, "torrents": {
+        "same": { "name": "Show.mkv", "size": 30_000, "save_path": "/seeds/tv" },
+        "other": { "name": "Other.mkv", "size": 30_000, "save_path": "/somewhere" },
+    } }),
+    );
+    assert_eq!(cross_folder(&torrent, "same", &data).unwrap(), "/seeds/tv");
+    assert!(
+        cross_folder(&torrent, "other", &data).is_err(),
+        "not the same content"
+    );
+    assert!(cross_folder(&torrent, "gone", &data).is_err());
+    assert!(cross_folder(&[], "same", &data).is_err());
+    let _ = fs::remove_dir_all(folder);
 }

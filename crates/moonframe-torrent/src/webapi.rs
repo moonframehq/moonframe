@@ -36,6 +36,12 @@ const CONNECTIONS: usize = 16;
 /// The shortest password the API starts with: five guesses every few
 /// minutes get nowhere near one this long.
 pub(crate) const PASSWORD_LENGTH: usize = 16;
+/// How long the request line and headers may take to arrive, together:
+/// one deadline, not one per read, so a sender dripping a byte at a time
+/// cannot hold a connection.
+const HEAD_TIME: Duration = Duration::from_secs(10);
+/// How long the body may take to arrive.
+const BODY_TIME: Duration = Duration::from_secs(60);
 /// Failed sign-ins allowed before the API stops taking any for a while.
 const GUESSES: u32 = 5;
 /// How long sign-ins stay shut after too many failed: doubled each time,
@@ -247,8 +253,28 @@ impl From<&str> for Refusal {
     }
 }
 
+/// A stream every read of which must end by one deadline.
+struct Deadline {
+    stream: TcpStream,
+    by: Instant,
+}
+
+impl Read for Deadline {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.by.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(left))?;
+        self.stream.read(buffer)
+    }
+}
+
 fn read_checked(stream: TcpStream, port: u16) -> Result<Option<Request>, Refusal> {
-    let mut reader = BufReader::new(stream);
+    let mut reader = BufReader::new(Deadline {
+        stream,
+        by: Instant::now() + HEAD_TIME,
+    });
     let mut left = HEAD;
     let line = head_line(&mut reader, &mut left)?;
     if line.is_empty() {
@@ -298,6 +324,7 @@ fn read_checked(stream: TcpStream, port: u16) -> Result<Option<Request>, Refusal
         return Err("too large".into());
     }
     // Read what comes rather than trust the length given up front.
+    reader.get_mut().by = Instant::now() + BODY_TIME;
     let mut body = Vec::new();
     reader
         .take(length as u64)
@@ -692,6 +719,41 @@ mod tests {
         );
         gate.shut_until = None;
         assert_eq!(sign_in(&mut gate, "POST", "right"), (200, "Ok.".to_owned()));
+    }
+
+    #[test]
+    fn a_drip_fed_head_runs_out_of_time() {
+        use {
+            super::Deadline,
+            std::{
+                io::{BufRead, BufReader, Write},
+                net::{TcpListener, TcpStream},
+                thread,
+                time::{Duration, Instant},
+            },
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let dripper = thread::spawn(move || {
+            let mut stream = TcpStream::connect(address).unwrap();
+            for _ in 0..30 {
+                if stream.write_all(b"a").is_err() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let (stream, _) = listener.accept().unwrap();
+        let started = Instant::now();
+        let mut reader = BufReader::new(Deadline {
+            stream,
+            by: started + Duration::from_millis(300),
+        });
+        let mut line = String::new();
+        assert!(reader.read_line(&mut line).is_err(), "{line}");
+        assert!(started.elapsed() < Duration::from_millis(900));
+        drop(reader);
+        dripper.join().unwrap();
     }
 
     #[test]

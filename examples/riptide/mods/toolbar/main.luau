@@ -37,8 +37,9 @@ type State = {
 	category_open: boolean,
 	removing: boolean,
 	delete_files: boolean,
-	-- Cross-seeding: where each picked .torrent's content already is, by
-	-- the .torrent's path.
+	-- Cross-seeding: the seeded torrent (its hash) each picked .torrent's
+	-- content is that of, by the .torrent's path. The provider finds the
+	-- folder from that torrent itself.
 	cross: { [string]: string },
 	-- The provider's last `acted.seq` seen.
 	acted: number?,
@@ -123,8 +124,8 @@ local function preview(state: State, path: string, index: number, info: any)
 		table.insert(offers, checkbox {
 			label = `Cross-seed from {match.name}{match.tracker ~= "" and " on " .. match.tracker or ""}`,
 			description = `Seed from {match.save_path}: its files are checked first, and nothing downloads`,
-			checked = state.cross[path] == match.save_path,
-			msg = { cross = match.save_path, path = path },
+			checked = state.cross[path] == match.hash,
+			msg = { cross = match.hash, path = path },
 		})
 	end
 	return ui.column(offers)
@@ -219,14 +220,13 @@ local function adds(state: State): { any }
 	local plain = {}
 	local list = {}
 	for _, path in state.files do
-		local folder = state.cross[path]
-		if folder then
+		local from = state.cross[path]
+		if from then
 			table.insert(list, {
 				files = { path },
 				category = state.category,
 				tags = state.tags,
-				save_path = folder,
-				cross_seed = true,
+				cross_from = from,
 			})
 		else
 			table.insert(plain, path)

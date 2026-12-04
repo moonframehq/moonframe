@@ -105,7 +105,7 @@ impl Remote {
                 ("username", self.account.username.as_str()),
                 ("password", self.account.password.as_str()),
             ])
-            .map_err(|error| Failure::Network(error.to_string()))?;
+            .map_err(|error| Failure::Network(crate::format::mask_addresses(&error.to_string())))?;
         let status = response.status().as_u16();
         let sid = response
             .headers()
@@ -197,7 +197,7 @@ impl Remote {
                 )
                 .send(bytes),
         }
-        .map_err(|error| Failure::Network(error.to_string()))?;
+        .map_err(|error| Failure::Network(crate::format::mask_addresses(&error.to_string())))?;
         match response.status().as_u16() {
             200 | 202 | 204 => read_text(response),
             401 | 403 => Err(Failure::Forbidden),
@@ -220,9 +220,9 @@ impl Remote {
             if let Some(sid) = &remote.sid {
                 request = request.header("Cookie", sid);
             }
-            let response = request
-                .call()
-                .map_err(|error| Failure::Network(error.to_string()))?;
+            let response = request.call().map_err(|error| {
+                Failure::Network(crate::format::mask_addresses(&error.to_string()))
+            })?;
             match response.status().as_u16() {
                 200 => response
                     .into_body()
@@ -251,7 +251,7 @@ impl Remote {
         }
         let response = request
             .call()
-            .map_err(|error| Failure::Network(error.to_string()))?;
+            .map_err(|error| Failure::Network(crate::format::mask_addresses(&error.to_string())))?;
         match response.status().as_u16() {
             200 => read_text(response),
             401 | 403 => Err(Failure::Forbidden),
