@@ -63,9 +63,12 @@ impl WriteLock {
 
 /// Opens an existing `.git` repo in `root`, or auto-initializes one on `main`
 /// with a safe `.gitignore` and an initial commit of existing tracked files.
-pub(super) fn open_or_init_repo(root: &Path) -> Result<PathBuf, Error> {
+/// Also says whether it made the repository now.
+pub(super) fn open_or_init_repo(root: &Path) -> Result<(PathBuf, bool), Error> {
     if let Ok(repo) = gix::open(root) {
-        return Ok(repo.git_dir().to_path_buf());
+        let git_dir = repo.git_dir().to_path_buf();
+        super::trust::check_location(root, &git_dir)?;
+        return Ok((git_dir, false));
     }
     let repo = gix::init(root).map_err(|e| Error::Invalid(format!("git init: {e}")))?;
     let git_dir = repo.git_dir().to_path_buf();
@@ -99,7 +102,7 @@ pub(super) fn open_or_init_repo(root: &Path) -> Result<PathBuf, Error> {
             now_secs(),
         )?;
     }
-    Ok(git_dir)
+    Ok((git_dir, true))
 }
 
 pub(super) fn head_commit_id(repo: &Repository) -> Option<ObjectId> {

@@ -7,6 +7,7 @@ mod cache;
 mod locks;
 mod log;
 mod repo;
+mod trust;
 // keep-sorted end
 
 use {
@@ -250,28 +251,43 @@ pub struct History {
     root: PathBuf,
     git_dir: PathBuf,
     cache: cache::WalkCache,
+    /// The commits not to believe for authorship (see `trust`), found once.
+    floor: Option<String>,
+    untrusted: std::sync::OnceLock<std::collections::HashSet<String>>,
 }
 
 impl History {
     /// Opens the vault's `.git` repository, or initializes one on `main` (with a
     /// safe `.gitignore` and an initial commit of existing notes) when absent.
-    pub fn open_or_init(root: &Path) -> Result<Self, Error> {
-        let git_dir = repo::open_or_init_repo(root)?;
-        Ok(Self {
+    ///
+    /// Authorship is believed only for commits made since the app took the
+    /// repository on, a floor kept beside `index_file`, outside the vault.
+    pub fn open_or_init(root: &Path, index_file: Option<&Path>) -> Result<Self, Error> {
+        let (git_dir, created) = repo::open_or_init_repo(root)?;
+        let repo = gix::open(root).map_err(|error| Error::Invalid(format!("git open: {error}")))?;
+        let floor_file = index_file.map(trust::floor_file);
+        let floor = trust::floor(&repo, created, floor_file.as_deref())?;
+        Ok(Self::with(root, git_dir, floor))
+    }
+
+    /// Opens an existing `.git` repository without initializing one. With no
+    /// floor kept for it, none of its commits is believed for authorship.
+    pub fn open_existing(root: &Path) -> Option<Self> {
+        let repo = gix::open(root).ok()?;
+        let git_dir = repo.git_dir().to_path_buf();
+        trust::check_location(root, &git_dir).ok()?;
+        let floor = repo::head_commit_id(&repo).map(|id| id.to_string());
+        Some(Self::with(root, git_dir, floor))
+    }
+
+    fn with(root: &Path, git_dir: PathBuf, floor: Option<String>) -> Self {
+        Self {
             root: root.to_path_buf(),
             git_dir,
             cache: cache::WalkCache::default(),
-        })
-    }
-
-    /// Opens an existing `.git` repository without initializing one.
-    pub fn open_existing(root: &Path) -> Option<Self> {
-        let repo = gix::open(root).ok()?;
-        Some(Self {
-            root: root.to_path_buf(),
-            git_dir: repo.git_dir().to_path_buf(),
-            cache: cache::WalkCache::default(),
-        })
+            floor,
+            untrusted: std::sync::OnceLock::new(),
+        }
     }
 
     fn open_repo(&self) -> Result<gix::Repository, Error> {
@@ -454,7 +470,10 @@ impl History {
     /// link-list entries, and `##` sections to their last author.
     pub fn authorship(&self, path: &str, depth: usize) -> Result<Authorship, Error> {
         let repo = self.open_repo()?;
-        locks::walk_authorship(&repo, path, depth)
+        let untrusted = self
+            .untrusted
+            .get_or_init(|| trust::untrusted(&repo, self.floor.as_deref()));
+        locks::walk_authorship(&repo, path, depth, untrusted)
     }
 
     /// Effective locks derived from `path`'s commit history.

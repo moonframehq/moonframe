@@ -11,7 +11,7 @@ use {
     gix::{ObjectId, Repository},
     serde_json::Value,
     similar::{Algorithm, DiffOp, capture_diff_slices},
-    std::collections::{BTreeMap, BTreeSet},
+    std::collections::{BTreeMap, BTreeSet, HashSet},
 };
 
 /// Maximum number of commits inspected when computing per-node locks.
@@ -23,6 +23,7 @@ pub(super) fn walk_authorship(
     repo: &Repository,
     path: &str,
     depth: usize,
+    untrusted: &HashSet<String>,
 ) -> Result<Authorship, Error> {
     let entries = log_path(repo, path, depth.min(LOCK_HISTORY_DEPTH), None)?;
     if entries.is_empty() {
@@ -93,14 +94,17 @@ pub(super) fn walk_authorship(
             author_name: entry.author_name.clone(),
             at_ms: entry.at_ms,
         };
+        // A commit from before the app took the repository on is not
+        // believed: what it changed stays unattributed, so locked.
+        let believed = !untrusted.contains(&entry.oid);
         steps.push(LineStep {
             // A move takes no one's text: what it adds stays unattributed.
-            by: (!entry.moved).then(|| who.clone()),
+            by: (believed && !entry.moved).then(|| who.clone()),
             before: owned_counts(&before.lines),
             after: owned_counts(&after.lines),
         });
         // Pure rename/link-rewrite commits should not steal authorship of blocks.
-        if entry.moved {
+        if entry.moved || !believed {
             continue;
         }
 
@@ -311,12 +315,26 @@ fn list_entries(item: &Value) -> Vec<String> {
 }
 
 /// The `# comment` lines of `source`'s frontmatter, which no property holds,
-/// as lines a person may have written.
-fn frontmatter_comments(source: &str) -> impl Iterator<Item = (String, bool)> + '_ {
-    source[..parse::body_start(source)]
-        .lines()
-        .filter(|line| line.trim_start().starts_with('#'))
-        .map(|line| (line.trim_end().to_string(), true))
+/// as lines a person may have written. A `#` line counts only when taking it
+/// out leaves every property as it was: inside a multi-line string it is
+/// part of a value (locked with it), not a comment.
+fn frontmatter_comments(source: &str) -> Vec<(String, bool)> {
+    let end = parse::body_start(source);
+    let props = &parse("note.md", source).props;
+    let mut out = Vec::new();
+    let mut at = 0;
+    for line in source[..end].split_inclusive('\n') {
+        let (start, next) = (at, at + line.len());
+        at = next;
+        if !line.trim_start().starts_with('#') {
+            continue;
+        }
+        let without = format!("{}{}", &source[..start], &source[next..]);
+        if &parse("note.md", &without).props == props {
+            out.push((line.trim_end().to_string(), true));
+        }
+    }
+    out
 }
 
 fn count(titles: &[String], title: &str) -> usize {
@@ -508,6 +526,7 @@ impl Snapshot {
             link_lists,
             sections,
             lines: frontmatter_comments(source)
+                .into_iter()
                 .chain(parse::body_lines(source))
                 .collect(),
         }

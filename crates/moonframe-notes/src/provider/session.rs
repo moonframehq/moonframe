@@ -74,7 +74,7 @@ impl VaultSession {
         )?;
         let search = SearchWorker::start(index_file)?;
         #[cfg(feature = "history")]
-        let history = Some(crate::History::open_or_init(&root)?);
+        let history = Some(crate::History::open_or_init(&root, Some(index_file))?);
         Ok(Self {
             root,
             journal,

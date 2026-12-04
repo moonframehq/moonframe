@@ -149,7 +149,7 @@ impl Vault {
         let (root, journal) = prepare_vault_root(root.as_ref(), index_file)?;
         let index = Index::open(index_file)?;
         #[cfg(feature = "history")]
-        let history = Some(History::open_or_init(&root)?);
+        let history = Some(History::open_or_init(&root, Some(index_file))?);
         Ok(Self {
             root,
             index,

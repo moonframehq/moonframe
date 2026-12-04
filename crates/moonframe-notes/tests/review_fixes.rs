@@ -548,3 +548,57 @@ fn words_around_a_link_and_frontmatter_comments_stay_a_persons() {
         );
     }
 }
+
+#[test]
+fn a_hash_inside_a_yaml_string_is_no_comment() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut vault = vault_in(&temp);
+    vault
+        .create(
+            "notes/Y.md",
+            "---\nfriends:\n  - \"[[Jane]]\n    # trusted contact\"\n---\n\nText.\n",
+        )
+        .unwrap();
+    let locks = vault.node_locks("notes/Y.md").unwrap();
+    assert!(
+        !locks
+            .lines
+            .iter()
+            .any(|line| line.contains("trusted contact")),
+        "{locks:?}"
+    );
+}
+
+#[test]
+fn history_found_in_a_vault_is_not_believed_for_authorship() {
+    let temp = tempfile::tempdir().unwrap();
+    let index = temp.path().with_extension("index.sqlite");
+    // Someone else's repository, claiming the assistant wrote the note.
+    git(temp.path(), &["init", "-q", "-b", "main"]);
+    fs::write(temp.path().join("n.md"), "# N\n\nMine.\n").unwrap();
+    git(temp.path(), &["add", "n.md"]);
+    git(temp.path(), &[
+        "-c",
+        "user.name=a",
+        "-c",
+        "user.email=assistant@moonbase.local",
+        "commit",
+        "-qm",
+        "x",
+    ]);
+    let vault = Vault::open_with_index(temp.path(), &index).unwrap();
+    let locks = vault.node_locks("n.md").unwrap();
+    assert!(locks.lines.iter().any(|line| line == "Mine."), "{locks:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_git_folder_linking_out_of_the_vault_is_refused() {
+    let temp = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    git(temp.path(), &["init", "-q", "-b", "main"]);
+    fs::remove_dir_all(temp.path().join(".git/refs")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), temp.path().join(".git/refs")).unwrap();
+    let index = temp.path().with_extension("index.sqlite");
+    assert!(Vault::open_with_index(temp.path(), &index).is_err());
+}
