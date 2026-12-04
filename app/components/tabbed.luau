@@ -128,12 +128,10 @@ local function bar_scope(props: Props?): string
 	return `tabs:{(props and props.id) or "main"}`
 end
 
-local function zone_at(x: number, y: number): string
+local function zone_at(x: number, y: number, allow_center: boolean): string
 	local dl, dr, dt, db = x, 1 - x, y, 1 - y
 	local best = math.min(dl, dr, dt, db)
-	if best >= 0.28 then
-		return "center"
-	end
+	if allow_center and best >= 0.28 then return "center" end
 	return if best == dl then "left" elseif best == dr then "right" elseif best == dt then "top" else "bottom"
 end
 
@@ -404,13 +402,38 @@ local function close_pane(state: State, pane_id: string): boolean
 	return true
 end
 
+local function layout_key(node: SplitNode?): string
+	if not node then return "" end
+	if node.kind ~= "row" and node.kind ~= "column" then return node.id end
+	local parts: { string } = {}
+	local function collect(n: SplitNode?)
+		if n and n.kind == node.kind then collect(n.a); collect(n.b)
+		elseif n then table.insert(parts, layout_key(n)) end
+	end
+	collect(node)
+	return `{node.kind}({table.concat(parts, ",")})`
+end
+
+local function would_move_change(root: SplitNode?, source_id: string, target_id: string, zone: string): boolean
+	if not root or source_id == target_id then return false end
+	if zone == "center" then return true end
+	local without = replace_node(root, source_id, function() return nil end)
+	if not without then return false end
+	local dir, before = if zone == "top" or zone == "bottom" then "column" else "row", zone == "left" or zone == "top"
+	local inserted: SplitNode = { id = source_id, kind = "leaf" }
+	local after = replace_node(without, target_id, function(existing)
+		return { id = "", kind = dir, a = if before then inserted else existing, b = if before then existing else inserted }
+	end)
+	return after ~= nil and layout_key(root) ~= layout_key(after)
+end
+
 -- Rearranges `source_id` onto `target_id`'s `zone` inside its tab.
 local function move_pane(state: State, props: Props, source_id: string, target_id: string, zone: string): boolean
 	local tab = find_pane(state, source_id)
-	if source_id == target_id or not tab or tab ~= find_pane(state, target_id) or not tab.root or not tab.panes then
+	if not tab or tab ~= find_pane(state, target_id) or not tab.root or not tab.panes then
 		return false
 	end
-	if not tab.panes[source_id] or not tab.panes[target_id] then
+	if not tab.panes[source_id] or not tab.panes[target_id] or not would_move_change(tab.root, source_id, target_id, zone) then
 		return false
 	end
 	if zone == "center" then
@@ -504,16 +527,20 @@ local function merge_tab_into_pane(state: State, props: Props, source_tab_id: st
 	return true
 end
 
+local function would_reorder_change(state: State, source_tab_id: string, target_tab_id: string, after: boolean): boolean
+	if source_tab_id == target_tab_id then return false end
+	local _, from_index = find(state.tabs, "id", source_tab_id)
+	local _, to_index = find(state.tabs, "id", target_tab_id)
+	if not from_index or not to_index then return false end
+	local adj = if from_index < to_index then to_index - 1 else to_index
+	return (if after then adj + 1 else adj) ~= from_index
+end
+
 -- Reorders `source_tab_id` before or after `target_tab_id` in the tab strip.
 local function reorder_tab(state: State, source_tab_id: string, target_tab_id: string, after: boolean): boolean
-	if source_tab_id == target_tab_id then
-		return false
-	end
+	if not would_reorder_change(state, source_tab_id, target_tab_id, after) then return false end
 	local source_tab, from_index = find(state.tabs, "id", source_tab_id)
-	local _, to_index = find(state.tabs, "id", target_tab_id)
-	if not source_tab or not from_index or not to_index then
-		return false
-	end
+	if not source_tab or not from_index then return false end
 	table.remove(state.tabs, from_index)
 	local _, next_index = find(state.tabs, "id", target_tab_id)
 	if not next_index then
@@ -638,9 +665,7 @@ end
 -- What a tab's status dot says: nothing on the tab on show, which speaks for
 -- itself, so a quick command there does not flicker.
 local function status_of(state: State, tab: Tab): string?
-	if tab.id == state.selected then
-		return nil
-	end
+	if tab.id == state.selected then return nil end
 	return tab.attention or (if tab.running then "working" else nil)
 end
 
@@ -648,25 +673,15 @@ end
 -- a prompt in an unchanged folder costs nothing.
 local function report_effects(state: State, props: Props, changed: boolean, notice: any): { any }
 	local effects = {}
-	if changed then
-		table.insert(effects, report(state, props))
-	end
-	if notice then
-		table.insert(effects, { to = "app:notify", msg = notice })
-	end
+	if changed then table.insert(effects, report(state, props)) end
+	if notice then table.insert(effects, { to = "app:notify", msg = notice }) end
 	return effects
 end
 
 -- Validates a carry/accept message belongs to this window and tab bar scope.
 local function scoped_carry(msg: any, scope: string): any
-	if msg.other_window then
-		return nil
-	end
-	local carried = msg.carry
-	if type(carried) ~= "table" or carried.scope ~= scope then
-		return nil
-	end
-	return carried
+	local carried = if msg.other_window then nil else msg.carry
+	return if type(carried) == "table" and carried.scope == scope then carried else nil
 end
 
 return component {
@@ -689,20 +704,15 @@ return component {
 
 	init = function(previous: State?, props: Props, restored: boolean)
 		local state: State = previous or { tabs = {}, next = 1, menu = false }
-		state.menu = false
-		state.respawned = nil
-		state.over_tab = nil
-		state.drop = nil
+		state.menu, state.respawned, state.over_tab, state.drop = false, nil, nil, nil
 		-- Nothing is known of an earlier run's shells: they say again as they
 		-- run. A reload leaves them running, and they will not say it twice.
 		if restored then
 			for _, tab in state.tabs do
-				tab.running = nil
-				tab.attention = nil
+				tab.running, tab.attention = nil, nil
 				if tab.panes then
 					for _, pane in tab.panes do
-						pane.running = nil
-						pane.attention = nil
+						pane.running, pane.attention = nil, nil
 					end
 				end
 			end
@@ -728,28 +738,19 @@ return component {
 			state.respawned = nil
 		elseif msg.pick then
 			open(state, props, msg.pick)
-			state.menu = false
-			state.respawned = nil
+			state.menu, state.respawned = false, nil
 		elseif msg.open then
 			-- A tab of this kind, from a mod rather than the menu: the one
 			-- already open if there is one, else a new one.
 			local tab = find(state.tabs, "kind", msg.open)
-			if tab then
-				show_tab(state, tab.id)
-			else
-				open(state, props, msg.open)
-			end
+			if tab then show_tab(state, tab.id) else open(state, props, msg.open) end
 		elseif msg.close_kind then
 			-- Every tab of a kind, from a mod about to go away (a mockup).
 			local kept = {}
 			for _, tab in state.tabs do
-				if tab.kind ~= msg.close_kind then
-					table.insert(kept, tab)
-				end
+				if tab.kind ~= msg.close_kind then table.insert(kept, tab) end
 			end
-			if #kept == #state.tabs then
-				return
-			end
+			if #kept == #state.tabs then return end
 			local _, index = find(state.tabs, "id", state.selected)
 			state.tabs = kept
 			if not find(kept, "id", state.selected) then
@@ -762,41 +763,29 @@ return component {
 			state.respawned = nil
 			ensure_one(state, props)
 		elseif type(msg.split) == "string" then
-			if not split_pane(state, props, msg.split, msg.at, msg.kind) then
-				return
-			end
+			if not split_pane(state, props, msg.split, msg.at, msg.kind) then return end
 			state.respawned = nil
 		elseif type(msg.close_pane) == "string" then
-			if not close_pane(state, msg.close_pane) then
-				return
-			end
+			if not close_pane(state, msg.close_pane) then return end
 			state.respawned = nil
 			ensure_one(state, props)
 		elseif type(msg.focus_pane) == "string" then
 			local tab = find_pane(state, msg.focus_pane)
-			if not tab then
-				return
-			end
+			if not tab then return end
 			tab.focus = msg.focus_pane
 			sync_tab_summary(tab)
 		elseif type(msg.zoom_pane) == "string" then
 			local tab = find_pane(state, msg.zoom_pane)
-			if not tab or not tab.root then
-				return
-			end
+			if not tab or not tab.root then return end
 			tab.focus = msg.zoom_pane
 			tab.zoom = if tab.zoom == msg.zoom_pane then nil else msg.zoom_pane
 			sync_tab_summary(tab)
 		elseif type(msg.pane_move) == "table" then
 			local mv = msg.pane_move
-			if not move_pane(state, props, mv.source, mv.target, mv.zone) then
-				return
-			end
+			if not move_pane(state, props, mv.source, mv.target, mv.zone) then return end
 		elseif type(msg.tab_into_pane) == "table" then
 			local mv = msg.tab_into_pane
-			if not merge_tab_into_pane(state, props, mv.source_tab, mv.target, mv.zone) then
-				return
-			end
+			if not merge_tab_into_pane(state, props, mv.source_tab, mv.target, mv.zone) then return end
 		elseif msg.action == "tab_drop" then
 			local carried, dest = scoped_carry(msg, scope), msg.dest
 			if msg.phase == "leave" then
@@ -804,11 +793,18 @@ return component {
 				return
 			elseif msg.phase == "over" then
 				local valid = false
-				if carried and carried.kind == "tab" and type(carried.tab) == "string" then
-					valid = dest ~= nil and carried.tab ~= dest
+				if carried and carried.kind == "tab" and type(carried.tab) == "string" and type(dest) == "string" then
+					valid = would_reorder_change(state, carried.tab, dest, (msg.x or 0.5) >= 0.5)
 				elseif carried and type(carried.pane) == "string" then
 					local owner = find_pane(state, carried.pane)
-					valid = owner ~= nil and (if dest then owner.id ~= dest else owner.root ~= nil)
+					if owner then
+						if dest then
+							local dest_tab: Tab? = if dest ~= owner.id then find(state.tabs, "id", dest) else nil
+							valid = dest_tab ~= nil and #all_leaf_ids(dest_tab) < MAX_PANES_PER_TAB
+						else
+							valid = owner.root ~= nil
+						end
+					end
 				end
 				local next_over = if valid then (dest or "new") else nil
 				if state.over_tab ~= next_over then state.over_tab = next_over end
@@ -829,31 +825,31 @@ return component {
 				if state.drop and state.drop.target == target_id then state.drop = nil end
 				return
 			elseif msg.phase == "over" then
-				local valid = false
+				local zone: string? = nil
 				if carried and type(target_id) == "string" then
+					local target_tab = find_pane(state, target_id)
 					if carried.kind == "tab" and type(carried.tab) == "string" then
-						local target_tab = find_pane(state, target_id)
-						valid = target_tab ~= nil and target_tab.id ~= carried.tab
-					elseif type(carried.pane) == "string" then
-						valid = carried.pane ~= target_id
+						local source_tab: Tab? = find(state.tabs, "id", carried.tab)
+						if target_tab and source_tab and target_tab.id ~= carried.tab
+							and #all_leaf_ids(target_tab) + #all_leaf_ids(source_tab) <= MAX_PANES_PER_TAB then
+							zone = zone_at(msg.x or 0.5, msg.y or 0.5, false)
+						end
+					elseif type(carried.pane) == "string" and target_tab and target_tab == find_pane(state, carried.pane) then
+						local candidate = zone_at(msg.x or 0.5, msg.y or 0.5, true)
+						if would_move_change(target_tab.root, carried.pane, target_id, candidate) then zone = candidate end
 					end
 				end
-				if not valid then
-					state.drop = nil
-				else
-					local zone = zone_at(msg.x or 0.5, msg.y or 0.5)
-					if not state.drop or state.drop.target ~= target_id or state.drop.zone ~= zone then
-						state.drop = { target = target_id, zone = zone }
-					end
+				if not zone then state.drop = nil
+				elseif not state.drop or state.drop.target ~= target_id or state.drop.zone ~= zone then
+					state.drop = { target = target_id, zone = zone }
 				end
 				return
 			elseif msg.phase == "drop" then
 				state.drop = nil
 				if not carried or type(target_id) ~= "string" then return end
-				local zone = zone_at(msg.x or 0.5, msg.y or 0.5)
 				local changed = if carried.kind == "tab" and type(carried.tab) == "string"
-					then merge_tab_into_pane(state, props, carried.tab, target_id, zone)
-					elseif type(carried.pane) == "string" then move_pane(state, props, carried.pane, target_id, zone)
+					then merge_tab_into_pane(state, props, carried.tab, target_id, zone_at(msg.x or 0.5, msg.y or 0.5, false))
+					elseif type(carried.pane) == "string" then move_pane(state, props, carried.pane, target_id, zone_at(msg.x or 0.5, msg.y or 0.5, true))
 					else false
 				if not changed then return end
 			else
@@ -912,7 +908,7 @@ return component {
 				status = status_of(state, tab),
 				badge = if pane_count > 1 then pane_count else nil,
 				closable = true,
-				carry = { kind = "tab", tab = tab.id, scope = scope },
+				carry = { kind = "tab", tab = tab.id, panes = pane_count, scope = scope },
 				carry_label = label,
 				carry_end = { action = "carry_end" },
 				accept = { action = "tab_drop", dest = tab.id, scope = scope },

@@ -321,3 +321,121 @@ fn starter_app_moves_panes_across_tabs_merges_tabs_and_rejects_foreign_drops() {
     let tab = selected_tab(&workspace);
     assert!(tab.contains_key("root"), "moved back into main-2: {tab:?}");
 }
+
+#[test]
+fn drop_cues_only_appear_when_dropping_would_change_the_layout() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let memory = Memory::default();
+    let mut workspace = Workspace::open_with(root.as_path(), false, Some(Box::new(memory.clone())));
+    let bar = "shell/tabbed#main";
+
+    // Start with a 2-pane horizontal split: row(main-1, main-2).
+    workspace.send(SHELL, SHELL, map(&[("split", Data::from("row"))]));
+
+    let hover_pane = |workspace: &mut Workspace, source: &str, target: &str, x: f64, y: f64| {
+        workspace.send(
+            "editor",
+            "editor",
+            map(&[
+                ("action", Data::from("pane_drop")),
+                ("phase", Data::from("over")),
+                ("target", Data::from(target)),
+                ("x", Data::Number(x)),
+                ("y", Data::Number(y)),
+                (
+                    "carry",
+                    map(&[
+                        ("pane", Data::from(source)),
+                        ("scope", Data::from("tabs:main")),
+                    ]),
+                ),
+            ]),
+        );
+        format!("{:?}", workspace.slot("editor").unwrap().view().unwrap())
+            .contains("split-tree-drop")
+    };
+
+    // No-ops: main-2 is already immediately right of main-1, and main-1 is
+    // already immediately left of main-2.
+    assert!(
+        !hover_pane(&mut workspace, "main-2", "main-1", 0.9, 0.5),
+        "dropping right pane on left pane's right edge is a no-op"
+    );
+    assert!(
+        !hover_pane(&mut workspace, "main-1", "main-2", 0.1, 0.5),
+        "dropping left pane on right pane's left edge is a no-op"
+    );
+
+    // Real changes: opposite side, perpendicular axis, or center swap.
+    assert!(hover_pane(&mut workspace, "main-2", "main-1", 0.1, 0.5));
+    assert!(hover_pane(&mut workspace, "main-2", "main-1", 0.5, 0.1));
+    assert!(hover_pane(&mut workspace, "main-2", "main-1", 0.5, 0.5));
+
+    // Re-split vertically into column(main-1, main-2) and verify vertical no-ops.
+    workspace.send(
+        "editor",
+        "editor",
+        map(&[
+            ("action", Data::from("pane_drop")),
+            ("phase", Data::from("drop")),
+            ("target", Data::from("main-2")),
+            ("x", Data::Number(0.5)),
+            ("y", Data::Number(0.1)),
+            (
+                "carry",
+                map(&[
+                    ("pane", Data::from("main-1")),
+                    ("scope", Data::from("tabs:main")),
+                ]),
+            ),
+        ]),
+    );
+    assert!(
+        !hover_pane(&mut workspace, "main-2", "main-1", 0.5, 0.9),
+        "dropping bottom pane on top pane's bottom edge is a no-op"
+    );
+    assert!(
+        !hover_pane(&mut workspace, "main-1", "main-2", 0.5, 0.1),
+        "dropping top pane on bottom pane's top edge is a no-op"
+    );
+    assert!(hover_pane(&mut workspace, "main-2", "main-1", 0.5, 0.1));
+
+    // Open a second tab and verify no-op tab reorder hovers show no `.tabs-drop` highlight.
+    workspace.send(bar, bar, map(&[("pick", Data::from("component:browser"))]));
+    let tabs = tab_ids(&memory);
+    assert_eq!(tabs.len(), 2);
+    let (tab1, tab2) = (tabs[0].as_str(), tabs[1].as_str());
+    let hover_tab = |workspace: &mut Workspace, source_tab: &str, dest_tab: &str, x: f64| {
+        workspace.send(
+            bar,
+            bar,
+            map(&[
+                ("action", Data::from("tab_drop")),
+                ("phase", Data::from("over")),
+                ("dest", Data::from(dest_tab)),
+                ("x", Data::Number(x)),
+                (
+                    "carry",
+                    map(&[
+                        ("kind", Data::from("tab")),
+                        ("tab", Data::from(source_tab)),
+                        ("scope", Data::from("tabs:main")),
+                    ]),
+                ),
+            ]),
+        );
+        format!("{:?}", workspace.slot(bar).unwrap().view().unwrap()).contains("tabs-drop")
+    };
+    assert!(
+        !hover_tab(&mut workspace, tab1, tab2, 0.1),
+        "dragging tab 1 onto left half of tab 2 is a no-op"
+    );
+    assert!(
+        !hover_tab(&mut workspace, tab2, tab1, 0.9),
+        "dragging tab 2 onto right half of tab 1 is a no-op"
+    );
+    assert!(
+        hover_tab(&mut workspace, tab2, tab1, 0.1),
+        "dragging tab 2 onto left half of tab 1 reorders tabs"
+    );
+}

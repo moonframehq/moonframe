@@ -35,21 +35,90 @@ type State = {
 -- The strip `main.luau` draws, by its full name, and the drag scope they share.
 local STRIP = "shell/tabbed#main"
 local SCOPE = "tabs:main"
+local MAX_PANES_PER_TAB = 8
 
-local function zone_at(x: number, y: number): string
-	local edge = 0.28
+local function zone_at(x: number, y: number, allow_center: boolean): string
 	local dl, dr, dt, db = x, 1 - x, y, 1 - y
 	local best = math.min(dl, dr, dt, db)
-	if best >= edge then
+	if allow_center and best >= 0.28 then
 		return "center"
-	elseif best == dl then
-		return "left"
-	elseif best == dr then
-		return "right"
-	elseif best == dt then
-		return "top"
 	end
-	return "bottom"
+	return if best == dl then "left" elseif best == dr then "right" elseif best == dt then "top" else "bottom"
+end
+
+local function leaf_count(node: any): number
+	if not node then
+		return 0
+	end
+	if node.kind ~= "row" and node.kind ~= "column" then
+		return 1
+	end
+	return leaf_count(node.a) + leaf_count(node.b)
+end
+
+-- Flattens associative same-axis splits into a canonical signature string so
+-- no-op drops (moving a pane onto the adjacent edge it already occupies) never
+-- show a misleading drop cue.
+local function layout_key(node: any): string
+	if not node then
+		return ""
+	end
+	if node.kind ~= "row" and node.kind ~= "column" then
+		return node.id or ""
+	end
+	local parts: { string } = {}
+	local function collect(n: any)
+		if n and n.kind == node.kind then
+			collect(n.a)
+			collect(n.b)
+		elseif n then
+			table.insert(parts, layout_key(n))
+		end
+	end
+	collect(node)
+	return `{node.kind}({table.concat(parts, ",")})`
+end
+
+local function would_move_change(root: any, source_id: string, target_id: string, zone: string): boolean
+	if not root or source_id == target_id then
+		return false
+	end
+	if zone == "center" then
+		return true
+	end
+	local function remove(n: any): any
+		if not n then
+			return nil
+		end
+		if n.kind ~= "row" and n.kind ~= "column" then
+			return if n.id == source_id then nil else n
+		end
+		local a, b = remove(n.a), remove(n.b)
+		if not a then
+			return b
+		elseif not b then
+			return a
+		end
+		return { kind = n.kind, a = a, b = b }
+	end
+	local dir = if zone == "top" or zone == "bottom" then "column" else "row"
+	local before = zone == "left" or zone == "top"
+	local inserted = { id = source_id, kind = "leaf" }
+	local function insert(n: any): any
+		if not n then
+			return nil
+		end
+		if n.kind ~= "row" and n.kind ~= "column" then
+			if n.id == target_id then
+				return { kind = dir, a = if before then inserted else n, b = if before then n else inserted }
+			end
+			return n
+		end
+		return { kind = n.kind, a = insert(n.a), b = insert(n.b) }
+	end
+	local without = remove(root)
+	local after = without and insert(without)
+	return after ~= nil and layout_key(root) ~= layout_key(after)
 end
 
 -- Files that open in the markdown editor.
@@ -135,34 +204,41 @@ return mod {
 					state.drop = nil
 				end
 			elseif msg.phase == "over" then
-				local valid = false
-				if carried and type(target_id) == "string" then
+				local zone: string? = nil
+				if carried and type(target_id) == "string" and state.tab ~= nil then
 					if carried.kind == "tab" and type(carried.tab) == "string" then
-						valid = state.tab ~= nil and state.tab.id ~= carried.tab
+						local current_panes = if state.tab.root then leaf_count(state.tab.root) else 1
+						local incoming_panes = if type(carried.panes) == "number" then carried.panes else 1
+						if state.tab.id ~= carried.tab and current_panes + incoming_panes <= MAX_PANES_PER_TAB then
+							zone = zone_at(msg.x or 0.5, msg.y or 0.5, false)
+						end
 					elseif type(carried.pane) == "string" then
-						valid = carried.pane ~= target_id
+						local candidate = zone_at(msg.x or 0.5, msg.y or 0.5, true)
+						if would_move_change(state.tab.root, carried.pane, target_id, candidate) then
+							zone = candidate
+						end
 					end
 				end
-				if not valid then
+				if not zone then
 					state.drop = nil
-				else
-					local zone = zone_at(msg.x or 0.5, msg.y or 0.5)
-					if not state.drop or state.drop.target ~= target_id or state.drop.zone ~= zone then
-						state.drop = { target = target_id, zone = zone }
-					end
+				elseif not state.drop or state.drop.target ~= target_id or state.drop.zone ~= zone then
+					state.drop = { target = target_id, zone = zone }
 				end
 			elseif msg.phase == "drop" then
 				state.drop = nil
-				if carried and type(target_id) == "string" then
-					local zone = zone_at(msg.x or 0.5, msg.y or 0.5)
+				if carried and type(target_id) == "string" and state.tab ~= nil then
 					if carried.kind == "tab" and type(carried.tab) == "string" then
+						local zone = zone_at(msg.x or 0.5, msg.y or 0.5, false)
 						return state, {
 							{ to = STRIP, msg = { tab_into_pane = { source_tab = carried.tab, target = target_id, zone = zone } } },
 						}
 					elseif type(carried.pane) == "string" then
-						return state, {
-							{ to = STRIP, msg = { pane_move = { source = carried.pane, target = target_id, zone = zone } } },
-						}
+						local zone = zone_at(msg.x or 0.5, msg.y or 0.5, true)
+						if would_move_change(state.tab.root, carried.pane, target_id, zone) then
+							return state, {
+								{ to = STRIP, msg = { pane_move = { source = carried.pane, target = target_id, zone = zone } } },
+							}
+						end
 					end
 				end
 			end
@@ -223,8 +299,8 @@ return mod {
 			wait_cwd = files == nil,
 		}
 
-		local hint = movable and ui.row {
-			float = { at = "bottom", inset = 14 },
+		local hint = movable and not state.drop and ui.row {
+			float = { at = "bottom", inset = 22 },
 			justify = "center",
 			ui.row {
 				class = "pane-move-hint",
