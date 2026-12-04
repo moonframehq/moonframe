@@ -16,6 +16,13 @@ pub struct Step {
     /// Who made it: "you", an agent's name.
     pub by: String,
     other: Op,
+    /// What `other` weighs, to keep undo within its budget.
+    bytes: usize,
+}
+
+/// What `op` weighs written as JSON.
+fn weight(op: &Op) -> usize {
+    serde_json::to_vec(op).map_or(0, |bytes| bytes.len())
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -25,10 +32,15 @@ pub struct Editor {
     redo: Vec<Step>,
     /// Bumped by every change, undo and redo: a version to compare.
     pub revision: u64,
+    /// A smaller undo budget than [`BUDGET`], for tests.
+    budget: Option<usize>,
 }
 
 /// How many steps of undo are kept.
 const DEPTH: usize = 200;
+/// The most undo keeps, all its copies together: past it the oldest steps
+/// go, however few there are.
+const BUDGET: usize = 256 << 20;
 
 impl Editor {
     pub fn new(document: Document) -> Self {
@@ -53,12 +65,11 @@ impl Editor {
         self.undo.push(Step {
             label,
             by: by.to_owned(),
+            bytes: weight(&back),
             other: back,
         });
-        if self.undo.len() > DEPTH {
-            self.undo.remove(0);
-        }
         self.redo.clear();
+        self.trim();
         self.revision += 1;
         Ok(())
     }
@@ -90,6 +101,7 @@ impl Editor {
             markers: self.document.markers.clone(),
             media: self.document.media.clone(),
         };
+        let bytes = weight(&now);
         // The edit's own earlier (or later) state, taken whole: it is no
         // request to check, so no limit on a step's growth applies to it.
         let Op::Restore {
@@ -104,9 +116,30 @@ impl Editor {
         self.document.tracks = tracks;
         self.document.markers = markers;
         self.document.media = media;
+        step.bytes = bytes;
         to.push(step);
+        self.trim();
         self.revision += 1;
         true
+    }
+
+    /// Drops the oldest steps past [`DEPTH`] of them or past [`BUDGET`]
+    /// bytes, undo's first, then redo's.
+    fn trim(&mut self) {
+        let budget = self.budget.unwrap_or(BUDGET);
+        let total = |e: &Self| e.undo.iter().chain(&e.redo).map(|s| s.bytes).sum::<usize>();
+        while self.undo.len() > DEPTH || (total(self) > budget && !self.undo.is_empty()) {
+            self.undo.remove(0);
+        }
+        while total(self) > budget && !self.redo.is_empty() {
+            self.redo.remove(0);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_budget(mut self, bytes: usize) -> Self {
+        self.budget = Some(bytes);
+        self
     }
 
     /// Replaces the document (a file opened, the user's own JSON), clearing

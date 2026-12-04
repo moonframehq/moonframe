@@ -30,7 +30,7 @@ pub(crate) fn checked(path: &Path) -> Result<PathBuf, String> {
 
 /// The largest edit file read: room for an edit of the most clips, and no
 /// more, as an edit file may come from anyone.
-const MOST_FILE: u64 = 32 << 20;
+const MOST_FILE: u64 = moonframe_edit::ops::MOST_BYTES as u64;
 
 pub(crate) fn read(path: &Path) -> Result<Document, String> {
     let size = std::fs::metadata(path)

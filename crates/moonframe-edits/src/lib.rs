@@ -59,6 +59,10 @@ use {
     std::path::PathBuf,
 };
 
+/// How often agents' requests are answered while mods keep the provider
+/// busy (ticks wait for a quiet interval).
+const SERVE_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// How many steps `history` lists.
 const HISTORY: usize = 30;
 
@@ -78,6 +82,8 @@ pub struct Edits {
     selected: Vec<String>,
     /// The folder agents' requests come through.
     mailbox: PathBuf,
+    /// When agents' requests were last answered.
+    served: Option<std::time::Instant>,
     /// What `current.json` last held, so an unchanged edit is not written
     /// again.
     shared: Option<Value>,
@@ -150,6 +156,29 @@ impl Native for Edits {
     }
 
     fn tick(&mut self, host: &Handle) {
+        self.serve_agents(host);
+    }
+
+    fn receive(&mut self, host: &Handle, from: &str, message: Data) {
+        let json = moonframe_providers::to_json(&message);
+        match self.allowed(from, &json) {
+            Ok(()) => self.handle(&json, from),
+            Err(why) => self.fail(why),
+        }
+        // Ticks come only after a quiet interval, so a stream of messages
+        // (scrubbing) would hold agents' requests back: answer them here
+        // too, at most every interval.
+        if self.served.is_none_or(|at| at.elapsed() >= SERVE_EVERY) {
+            self.serve_agents(host);
+        }
+        self.publish(host);
+    }
+}
+
+impl Edits {
+    /// Answers the agents' requests waiting in the mailbox.
+    fn serve_agents(&mut self, host: &Handle) {
+        self.served = Some(std::time::Instant::now());
         let waiting = mailbox::waiting(&self.mailbox);
         if waiting.is_empty() {
             return;
@@ -176,15 +205,6 @@ impl Native for Edits {
                 None => json!({ "error": "not a request" }),
             };
             mailbox::answer(&self.mailbox, &name, &reply);
-        }
-        self.publish(host);
-    }
-
-    fn receive(&mut self, host: &Handle, from: &str, message: Data) {
-        let json = moonframe_providers::to_json(&message);
-        match self.allowed(from, &json) {
-            Ok(()) => self.handle(&json, from),
-            Err(why) => self.fail(why),
         }
         self.publish(host);
     }

@@ -91,7 +91,10 @@ pub enum Op {
     },
     /// Removes a source no clip reads.
     RemoveMedia { id: String },
-    /// Puts back tracks, markers and media as they were: an undo.
+    /// Puts back tracks, markers and media as they were: an undo. Never
+    /// read from a request (it would replace locked tracks too); only made
+    /// here, as an operation's inverse.
+    #[serde(skip_deserializing)]
     Restore {
         tracks: Vec<Track>,
         markers: Vec<Marker>,
@@ -206,6 +209,9 @@ pub const MOST_OPS: usize = 500;
 /// The most clips an edit may hold, all tracks together: past it an
 /// operation that adds clips is refused.
 pub const MOST_CLIPS: usize = 10_000;
+/// The most an edit may weigh, written as JSON: texts, names and extras have
+/// no length of their own, so the whole is bounded.
+pub const MOST_BYTES: usize = 16 << 20;
 
 /// Applies `op` to `doc`, returning its inverse. On an error `doc` is as
 /// it was.
@@ -248,6 +254,10 @@ pub fn apply_all(doc: &mut Document, ops: &[Op]) -> Result<Op, String> {
         if !new.is_empty() {
             return Err(said(new.join("; ")));
         }
+    }
+    let weight = work.size();
+    if weight > MOST_BYTES && weight > doc.size() {
+        return Err(format!("an edit weighs at most {} MB", MOST_BYTES >> 20));
     }
     let clips = |d: &Document| d.tracks.iter().map(|t| t.clips.len()).sum::<usize>();
     if clips(&work) > MOST_CLIPS && clips(&work) > clips(doc) {

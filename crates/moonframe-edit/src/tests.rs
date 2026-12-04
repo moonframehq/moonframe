@@ -502,3 +502,52 @@ fn undo_works_on_an_edit_past_the_clip_limit() {
     assert!(editor.redo());
     assert!(editor.document.clip("x0").is_none());
 }
+
+#[test]
+fn an_edit_has_a_bounded_weight() {
+    let mut doc = sample();
+    let huge = "x".repeat(crate::ops::MOST_BYTES);
+    let props = json!({ "text": huge });
+    let err = apply(&mut doc, &Op::Set {
+        clip: "c1".into(),
+        props: props.as_object().unwrap().clone(),
+    })
+    .unwrap_err();
+    assert!(err.contains("MB"), "{err}");
+    assert_eq!(
+        doc.clip("c1").unwrap().1.text.as_deref(),
+        Some("So this is")
+    );
+}
+
+#[test]
+fn restore_is_never_read_from_a_request() {
+    let parsed = crate::ops::from_value(json!({ "op": "restore", "tracks": [], "markers": [] }));
+    assert!(parsed.is_err());
+}
+
+#[test]
+fn undo_keeps_within_its_budget() {
+    // A heavy edit (about 1 MB) and many steps: undo keeps what fits.
+    let mut doc = sample();
+    let heavy = "y".repeat(1 << 20);
+    let props = json!({ "notes": heavy });
+    apply(&mut doc, &Op::Set {
+        clip: "c2".into(),
+        props: props.as_object().unwrap().clone(),
+    })
+    .unwrap();
+    let mut editor = Editor::new(doc).with_budget(32 << 20);
+    for n in 0..40 {
+        let marker = crate::Marker {
+            id: format!("k{n}"),
+            at: 1.0,
+            ..Default::default()
+        };
+        editor.apply(&[Op::Mark { marker }], None, "agent").unwrap();
+    }
+    // 32 MB of 1 MB copies: some 30 steps, not all 40.
+    assert!(editor.history().len() < 40, "{}", editor.history().len());
+    assert!(editor.history().len() >= 20);
+    assert!(editor.undo());
+}

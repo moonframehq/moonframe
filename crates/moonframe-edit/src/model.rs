@@ -104,10 +104,22 @@ impl Document {
         self.tracks.iter().map(|track| track.clips.len()).sum()
     }
 
+    /// How much it weighs written as JSON, in bytes.
+    pub fn size(&self) -> usize {
+        serde_json::to_vec(self).map_or(usize::MAX, |bytes| bytes.len())
+    }
+
     /// Whether it is within the most an edit may hold
-    /// ([`MOST_CLIPS`](crate::ops::MOST_CLIPS)): an edit from a file or a
-    /// mod is refused past it, as operations are.
+    /// ([`MOST_CLIPS`](crate::ops::MOST_CLIPS) clips and
+    /// [`MOST_BYTES`](crate::ops::MOST_BYTES) of JSON): an edit from a file
+    /// or a mod is refused past it, as operations are.
     pub fn within_bounds(&self) -> Result<(), String> {
+        if self.size() > crate::ops::MOST_BYTES {
+            return Err(format!(
+                "an edit weighs at most {} MB",
+                crate::ops::MOST_BYTES >> 20
+            ));
+        }
         let clips = self.clip_count();
         if clips > crate::ops::MOST_CLIPS {
             return Err(format!(
