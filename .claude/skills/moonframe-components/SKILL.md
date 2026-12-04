@@ -5717,6 +5717,7 @@ A whole mod using it, with state: `app/components/demos/side-panels.luau`.
 | `carry_end` | msg sent when a pane drag finishes (`drop`, `outside`, `cancel`) |
 | `carry_on` | modifier key gating whole-pane drag (`secondary` default, `cmd`, `alt`, `ctrl`, `shift`, or `false`) |
 | `divider` | false hides hairlines until hovered (default true) |
+| `drop_area` | optional tree-wide normalized `{ left, top, width, height }` drop preview overlay |
 | `drop_target` | leaf `id` currently hovered by a carried pane |
 | `drop_zone` | highlighted zone on `drop_target`: `left`, `right`, `top`, `bottom`, or `center` |
 | `height` | fixed height in pixels; leave unset to grow |
@@ -7934,6 +7935,7 @@ A whole mod using it, with state: `app/components/demos/sidebar-section.luau`.
 | Prop | Meaning |
 | --- | --- |
 | `default_cwd` | working directory injected for terminal panes without an explicit `cwd` |
+| `drop_area` | optional tree-wide normalized `{ left, top, width, height }` drop preview overlay |
 | `drop_target` | leaf id currently hovered by a carried pane or tab |
 | `drop_zone` | active drop zone (`left`, `right`, `top`, `bottom`, or `center`) |
 | `kind` | its entry in `app.kinds` (for single-pane callers) |
