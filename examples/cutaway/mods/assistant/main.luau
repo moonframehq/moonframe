@@ -31,9 +31,15 @@ local function quoted(value: any): string
 	return `"{text}"`
 end
 
--- An id as the operations name it: letters, digits, - and _ only.
+-- An id exactly as the operations need it: bare when it is letters,
+-- digits, `.`, `-` and `_`, else quoted with its characters escaped, never
+-- changed.
 local function ident(value: any): string
-	return (string.gsub(tostring(value or ""), "[^%w%-_]", "?"))
+	local id = tostring(value or "")
+	if string.match(id, "^[%w%.%-_]+$") then
+		return id
+	end
+	return string.format("%q", id)
 end
 
 local function context(edit: any): string
