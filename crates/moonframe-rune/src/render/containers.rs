@@ -217,7 +217,13 @@ impl<'w> Painter<'w> {
             Some(pointer) => self.pointered(element, pointer, place),
             None => element,
         };
-        let element = self.clicked(element, stack.action.as_ref(), place);
+        let element = match &stack.action {
+            Some(action) => {
+                let element = self.clicked(element, Some(action), place);
+                self.named(element, stack.accessible_name())
+            },
+            None => element,
+        };
         self.extras(element, &stack.extras, place)
     }
 

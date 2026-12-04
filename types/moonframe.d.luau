@@ -331,6 +331,9 @@ export type StackProps = {
 	tooltip: string?,
 	context: Data,
 	copy: string?,
+	-- With `msg`, `command` or `copy`: what a screen reader calls it, over
+	-- its tooltip, else the words inside it.
+	accessibility_label: string?,
 	-- Moves the window when dragged and zooms it on a double click, like a
 	-- title bar; buttons and clickable stacks inside still take clicks.
 	drag: boolean?,
@@ -531,6 +534,9 @@ export type ButtonProps = {
 	tooltip: string?,
 	context: Data,
 	copy: string?,
+	-- What a screen reader calls it, over its label, else its tooltip, else
+	-- its icon's name.
+	accessibility_label: string?,
 	[number]: string,
 }
 
@@ -550,6 +556,8 @@ export type ItemProps = {
 	tooltip: string?,
 	context: Data,
 	copy: string?,
+	-- What a screen reader calls it, over its label.
+	accessibility_label: string?,
 	[number]: string,
 }
 

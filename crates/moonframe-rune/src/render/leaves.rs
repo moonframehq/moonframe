@@ -44,6 +44,16 @@ impl<'w> Painter<'w> {
         element.on_press_tx(move |ui: &mut Ui, tx: &mut Tx| ui.act(&owner, &action, tx))
     }
 
+    /// What a screen reader calls a control that takes a click: VoiceOver
+    /// and automated UI checks find and press it by this name.
+    pub(super) fn named(&self, element: El, name: String) -> El {
+        if name.is_empty() {
+            element
+        } else {
+            element.label(name)
+        }
+    }
+
     /// An element's tooltip and right-click.
     pub(super) fn extras(&self, element: El, extras: &Extras, place: &Place) -> El {
         let element = match &extras.tooltip {
@@ -200,6 +210,7 @@ impl<'w> Painter<'w> {
         } else {
             self.clicked(element, button.action.as_ref(), place)
         };
+        let element = self.named(element, button.accessible_name());
         self.extras(element, &button.extras, place)
     }
 
@@ -245,7 +256,13 @@ impl<'w> Painter<'w> {
             element = element.child(pill(badge, small, muted));
         }
         let element = looked(element, &look, None, self.palette);
-        let element = self.clicked(element, item.action.as_ref(), place);
+        let element = match &item.action {
+            Some(action) => {
+                let element = self.clicked(element, Some(action), place);
+                self.named(element, item.accessible_name())
+            },
+            None => element,
+        };
         self.extras(element, &item.extras, place)
     }
 

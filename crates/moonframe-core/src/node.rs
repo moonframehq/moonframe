@@ -9,6 +9,7 @@ use {
 };
 
 // keep-sorted start
+mod access;
 mod document;
 mod embed;
 mod ends;
@@ -242,6 +243,9 @@ pub struct Extras {
     pub context: Option<Action>,
     /// Text a click puts on the clipboard, beside any `msg`.
     pub copy: Option<String>,
+    /// What a screen reader calls a clickable row, column, button or item,
+    /// over its label, tooltip or the words inside it.
+    pub accessibility_label: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

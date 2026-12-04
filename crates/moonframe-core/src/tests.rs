@@ -10,6 +10,7 @@ use {
 };
 
 // keep-sorted start
+mod accessible_names;
 mod agent_chat;
 mod app_icons;
 mod browser_folder;
