@@ -446,6 +446,7 @@ impl Edits {
                     Ok(path) => {
                         self.path = Some(path);
                         self.dirty = false;
+                        self.error = None;
                     },
                     Err(why) => self.fail(why),
                 }
@@ -491,7 +492,11 @@ impl Edits {
             return self.fail("no file to save to yet: send { save = path }");
         };
         match file::write(&path, &self.editor.document) {
-            Ok(()) => self.dirty = false,
+            Ok(()) => {
+                // Saved: an earlier failure no longer stands.
+                self.dirty = false;
+                self.error = None;
+            },
             Err(why) => self.fail(why),
         }
     }

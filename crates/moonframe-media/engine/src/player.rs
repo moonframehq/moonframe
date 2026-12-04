@@ -123,6 +123,15 @@ impl Player {
     /// Plays `document` from where the playhead is: an edit is heard and
     /// seen at once.
     pub fn set_document(&self, document: Document) {
+        // A loop past the new edit's end is cut to it, or goes when the edit
+        // ends before it starts: never plays silence past the edit.
+        let end = document.duration();
+        {
+            let mut looping = lock(&self.shared.looping);
+            *looping = looping
+                .map(|(from, to)| (from, to.min(end)))
+                .filter(|(from, to)| to > from);
+        }
         *lock(&self.shared.document) = Arc::new(document);
         self.shared.version.fetch_add(1, Ordering::AcqRel);
         let at = self.position();

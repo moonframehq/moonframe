@@ -632,3 +632,19 @@ fn a_failed_save_as_keeps_autosave_where_it_was() {
         r#"{ "theme": "dark" }"#
     );
 }
+
+#[test]
+fn a_successful_save_clears_an_earlier_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut edits = fresh();
+    edits.handle(&json!({ "save": "/nowhere/at/all/cut.json" }), "bin");
+    assert!(edits.published()["error"].is_string());
+    edits.handle(
+        &json!({ "save": dir.path().join("cut.json").to_str().unwrap() }),
+        "bin",
+    );
+    assert_eq!(edits.published()["error"], serde_json::Value::Null);
+    edits.handle(&json!({ "save": "/nowhere/at/all/cut.json" }), "bin");
+    edits.handle(&json!({ "save": true }), "bin");
+    assert_eq!(edits.published()["error"], serde_json::Value::Null);
+}

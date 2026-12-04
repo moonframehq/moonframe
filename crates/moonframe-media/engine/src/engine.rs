@@ -121,6 +121,7 @@ impl Engine {
             "toggle" => self.player.play(),
             "close" => {
                 self.player.pause();
+                self.player.set_loop(None);
                 self.player.set_document(Document::default());
                 self.player.seek(0.);
                 self.open = false;

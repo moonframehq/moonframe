@@ -439,3 +439,32 @@ fn late_picture_and_sound_keep_their_place() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A loop is cut to a shorter edit's end, and goes with `close`, so the
+/// next edit never plays silence past its own end. No media needed: a
+/// title alone gives an edit a length.
+#[test]
+fn a_loop_never_outlives_its_edit() {
+    let cache = std::env::temp_dir().join(format!("moonframe-media-loop-{}", std::process::id()));
+    std::fs::create_dir_all(&cache).unwrap();
+    let mut engine = Engine::start(&cache);
+    let edit = |seconds: f64| {
+        json!({ "tracks": [{ "id": "T1", "kind": "title", "clips": [
+            { "id": "t", "start": 0, "duration": seconds, "text": "Title" } ] }] })
+    };
+    engine.send(json!({ "open": edit(4.0) }));
+    engine.state("a 4 s edit", |state| state["duration"] == json!(4.0));
+    engine.send(json!({ "loop": { "from": 1.0, "to": 3.0 } }));
+    engine.state("the loop", |state| {
+        state["loop"] == json!({ "from": 1.0, "to": 3.0 })
+    });
+    engine.send(json!({ "open": edit(2.0) }));
+    engine.state("the loop cut to 2 s", |state| {
+        state["loop"] == json!({ "from": 1.0, "to": 2.0 })
+    });
+    engine.send(json!("close"));
+    engine.state("no loop after close", |state| {
+        state["loop"].is_null() && state["open"] == json!(false)
+    });
+    let _ = std::fs::remove_dir_all(&cache);
+}
