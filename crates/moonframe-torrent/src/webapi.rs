@@ -315,6 +315,11 @@ fn read_checked(stream: TcpStream, port: u16) -> Result<Option<Request>, Refusal
             .find_map(|part| part.trim().strip_prefix("boundary="))
             .map(|b| b.trim_matches('"').to_owned())
             .ok_or("a multipart body with no boundary")?;
+        // RFC 2046 caps a boundary at 70 characters; a longer one would
+        // only make the search for it costly.
+        if boundary.is_empty() || boundary.len() > 70 {
+            return Err("a multipart boundary of 1 to 70 characters".into());
+        }
         multipart(&body, &boundary)
     } else {
         (urlencoded(&String::from_utf8_lossy(&body)), Vec::new())
@@ -422,10 +427,9 @@ pub(crate) fn multipart(
     (form, files)
 }
 
+/// Where `needle` first is in `haystack`, in linear time.
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack
-        .windows(needle.len())
-        .position(|window| window == needle)
+    memchr::memmem::find(haystack, needle)
 }
 
 /// Signed-in sessions and the password that opens one.
@@ -688,6 +692,19 @@ mod tests {
         );
         gate.shut_until = None;
         assert_eq!(sign_in(&mut gate, "POST", "right"), (200, "Ok.".to_owned()));
+    }
+
+    #[test]
+    fn a_boundary_that_repeats_is_found_fast() {
+        // Every offset nearly matches: a naive scan would compare the
+        // whole delimiter at each.
+        let boundary = "AB".repeat(35);
+        let mut body = format!("--{boundary}").into_bytes();
+        body.extend(b"AB".repeat(2_000_000));
+        let started = std::time::Instant::now();
+        let (form, files) = super::multipart(&body, &boundary);
+        assert!(form.is_empty() && files.is_empty());
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
     }
 
     #[test]

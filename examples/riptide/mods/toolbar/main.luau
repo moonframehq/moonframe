@@ -42,6 +42,9 @@ type State = {
 	cross: { [string]: string },
 	-- The provider's last `acted.seq` seen.
 	acted: number?,
+	-- What the picked .torrent files hold: the provider answers this mod
+	-- alone (it publishes none of it).
+	inspected: any,
 	-- The Create dialog.
 	creating: boolean,
 	create: {
@@ -65,6 +68,7 @@ local function fresh_add(state: State)
 	state.skip_check = false
 	state.category_open = false
 	state.cross = {}
+	state.inspected = nil
 end
 
 local function fresh_create(state: State)
@@ -366,6 +370,10 @@ return mod<<State>> {
 			end
 			return state
 		end
+		if type(msg) == "table" and msg.inspected ~= nil then
+			state.inspected = msg.inspected
+			return state
+		end
 		if type(msg) == "table" then
 			if msg.msg == "query" then
 				state.query = msg.value or ""
@@ -525,7 +533,7 @@ return mod<<State>> {
 						to = if can_add then "provider:torrent" else nil,
 					},
 				},
-				add_body(state, torrent_data.filters or {}, torrent_data.inspected),
+				add_body(state, torrent_data.filters or {}, state.inspected),
 			} or nil,
 			torrent_data and create_dialog(state, torrent_data) or nil,
 			selected and remove_question(state, selected) or nil,

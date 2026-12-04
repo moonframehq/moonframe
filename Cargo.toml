@@ -117,8 +117,10 @@ image = { default-features = false, version = "0.25" }
 imagesize = "0.15"
 libc      = "0.2"
 # Unreleased: the Ghostty it pins builds with Zig 0.17, which links on macOS 27.
-keepawake           = { default-features = false, version = "0.6.1" }
-libghostty-vt       = { git = "https://github.com/uzaaft/libghostty-rs", rev = "575ed6b8ceb79ffaf247ecf7e34333876b0d5be4" }
+keepawake     = { default-features = false, version = "0.6.1" }
+libghostty-vt = { git = "https://github.com/uzaaft/libghostty-rs", rev = "575ed6b8ceb79ffaf247ecf7e34333876b0d5be4" }
+# Riptide's Web API finds multipart boundaries in linear time.
+memchr              = "2"
 metal               = "0.33"
 mlua                = { features = ["luau"], version = "0.12.2" }
 moonframe           = { path = "crates/moonframe" }

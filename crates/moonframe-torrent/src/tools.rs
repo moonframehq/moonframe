@@ -68,6 +68,18 @@ pub(crate) fn checked(data: &Maindata, hash: &str, since: Instant) -> Checked {
     }
 }
 
+/// The largest .torrent read: as `actions` adds.
+const TORRENT_FILE: u64 = 16 * 1024 * 1024;
+
+/// A file's bytes, when it is no larger than a .torrent gets.
+fn read_small(path: &str) -> Result<Vec<u8>, String> {
+    let size = fs::metadata(path).map_err(|e| e.to_string())?.len();
+    if size > TORRENT_FILE {
+        return Err("too large for a .torrent".to_owned());
+    }
+    fs::read(path).map_err(|e| e.to_string())
+}
+
 /// The info hashes of the .torrent files at `paths`, those that read.
 pub(crate) fn hashes(paths: &[String]) -> Vec<String> {
     paths
@@ -83,11 +95,12 @@ pub(crate) fn hashes(paths: &[String]) -> Vec<String> {
 /// content: same name and size, from another tracker. Adding it at that
 /// torrent's save path with the check skipped seeds it at once.
 pub(crate) fn inspect(paths: &[String], data: &Maindata) -> Value {
-    // Only .torrent files are looked into, nothing else on the disk.
+    // Only .torrent files are looked into, nothing else on the disk, and
+    // none larger than a .torrent gets.
     let rows: Vec<Value> = paths
         .iter()
         .filter(|path| path.to_ascii_lowercase().ends_with(".torrent"))
-        .map(|path| match fs::read(path).map_err(|e| e.to_string()).and_then(|bytes| metainfo::read(&bytes)) {
+        .map(|path| match read_small(path).and_then(|bytes| metainfo::read(&bytes)) {
             Ok(info) => {
                 let already = !info.hash.is_empty() && data.torrents.contains_key(&info.hash);
                 let matches: Vec<Value> = data

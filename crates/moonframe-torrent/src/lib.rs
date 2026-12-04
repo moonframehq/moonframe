@@ -302,7 +302,6 @@ impl Provider {
             "selected": selected,
             "notices": self.notices.iter().map(Notice::json).collect::<Vec<_>>(),
             "vpn": self.guard.as_ref().map(vpn::Guard::json),
-            "inspected": self.inspected,
             "creating": self.creating.as_ref().map(tools::job_json),
             "rss": self.rss,
             "acted": { "seq": self.acted.0, "kind": self.acted.1 },
@@ -426,6 +425,15 @@ impl Native for Provider {
             return;
         }
         if self.receive_tool(&message) {
+            // What .torrent files hold, and the save paths of the torrents
+            // they match, go to the mod that asked alone, never published:
+            // a mod passing on another's request hears nothing back.
+            if message.get("inspect").is_some()
+                && let Ok(answer) =
+                    moonframe_providers::from_json(&json!({ "inspected": self.inspected }))
+            {
+                host.send(moonframe_providers::owner(from), answer);
+            }
             self.publish(host);
             return;
         }

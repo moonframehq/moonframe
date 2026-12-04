@@ -14,10 +14,11 @@ workspace = true
 [features]
 # Riptide's own engine (libtorrent, through moonframe-libtorrent) besides
 # qBittorrent's Web API. Off by default: it needs libtorrent installed.
-native = ["dep:getrandom", "dep:moonframe-libtorrent", "dep:sysinfo"]
+native = ["dep:getrandom", "dep:memchr", "dep:moonframe-libtorrent", "dep:sysinfo"]
 
 [dependencies]
 getrandom                     = { optional = true, workspace = true }
+memchr                        = { optional = true, workspace = true }
 moonframe-core.workspace      = true
 moonframe-libtorrent          = { optional = true, workspace = true }
 moonframe-providers.workspace = true
