@@ -232,7 +232,9 @@ pub fn apply_all(doc: &mut Document, ops: &[Op]) -> Result<Op, String> {
         markers: doc.markers.clone(),
         media: doc.media.clone(),
     };
-    let before = doc.problems();
+    // A set: a document opened with thousands of problems is compared in
+    // linear time, not each against all.
+    let before: std::collections::HashSet<String> = doc.problems().into_iter().collect();
     let mut work = doc.clone();
     for (n, op) in ops.iter().enumerate() {
         let said = |e: String| {

@@ -509,10 +509,10 @@ fn an_edit_past_the_bounds_is_not_opened() {
             .contains("at most")
     );
     assert_eq!(edits.editor.document.clip_count(), 0);
-    // A file bigger than any edit is not read at all.
+    // A file bigger than any saved edit is not read at all.
     let big = dir.path().join("big.json");
     let file = std::fs::File::create(&big).unwrap();
-    file.set_len(40 << 20).unwrap();
+    file.set_len(70 << 20).unwrap();
     edits.handle(&json!({ "open": big.to_str().unwrap() }), "bin");
     assert!(edits.published()["error"].as_str().unwrap().contains("MB"));
     // Nor is a document loaded past them.
@@ -525,4 +525,55 @@ fn an_edit_past_the_bounds_is_not_opened() {
             .unwrap()
             .contains("at most")
     );
+}
+
+#[test]
+fn an_edit_near_the_bound_saves_and_opens_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("big.json");
+    let mut edits = fresh();
+    // About 15 MB of compact JSON in many clips: indented, it is bigger.
+    let text = "w".repeat(1_650);
+    let mut doc = blank("Big", 25.0, 1920, 1080);
+    doc.tracks[0].clips = (0..9_000)
+        .map(|n| moonframe_edit::Clip::text(format!("c{n}"), text.clone(), f64::from(n), 1.0))
+        .collect();
+    assert!(doc.within_bounds().is_ok());
+    edits.editor.replace(doc);
+    edits.handle(&json!({ "save": path.to_str().unwrap() }), "bin");
+    assert!(std::fs::metadata(&path).unwrap().len() > moonframe_edit::ops::MOST_BYTES as u64 / 2);
+    let mut again = fresh();
+    again.handle(&json!({ "open": path.to_str().unwrap() }), "bin");
+    assert_eq!(again.published()["error"], serde_json::Value::Null);
+    assert_eq!(again.editor.document.clip_count(), 9_000);
+}
+
+#[test]
+fn a_huge_selection_keeps_only_real_clips() {
+    let mut edits = fresh();
+    edits.handle(&json!({ "apply": { "op": "insert", "track": "V1", "clip": { "id": "a", "start": 0, "duration": 1, "text": "a" } } }), "app");
+    // The real id twice, then far more ids than an edit has clips.
+    let mut ids: Vec<String> = vec!["a".into(), "a".into()];
+    ids.extend((0..100_000).map(|n| format!("x{n}")));
+    edits.handle(&json!({ "select": ids }), "app");
+    assert_eq!(edits.selected, vec!["a".to_owned()]);
+}
+
+#[test]
+fn an_agent_cannot_add_media() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut edits = fresh();
+    edits.mailbox = dir.path().to_path_buf();
+    let inbox = crate::mailbox::inbox(dir.path());
+    let request = json!({ "apply": [{ "op": "add_media", "id": "m", "media": { "path": "/Users/me/private.mov" } }], "label": "x" });
+    crate::mailbox::write(&inbox.join("1-a.json"), &request).unwrap();
+    for (name, request) in crate::mailbox::waiting(dir.path()) {
+        let map = request.unwrap();
+        let refused = crate::names_a_file(map.as_object().unwrap());
+        crate::mailbox::answer(dir.path(), &name, &json!({ "refused": refused }));
+    }
+    let reply =
+        crate::mailbox::read(&inbox.join("1-a.reply.json"), crate::mailbox::MOST_REQUEST).unwrap();
+    assert_eq!(reply["refused"], true);
+    assert!(edits.editor.document.media.is_empty());
 }

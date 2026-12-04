@@ -26,7 +26,7 @@ trim {clip, edge: start|end, to, ripple?}; split {clip, at}; \
 cut_range {from, to, tracks?} (takes the time out of the sequence: what lies in it goes, what follows moves up; the way to remove pauses or a false start); \
 set {clip, props} (text, name, gain_db, gain: [{at, db}], fade_in, fade_out, color: {temperature, tint, exposure, contrast, saturation, shadows, highlights}; null removes); \
 set_track {track, props} (name, muted, hidden, locked, gain_db); add_track {track: {id, kind: video|audio|title|caption, name}, index?}; remove_track {track}; \
-mark {marker: {id, at, label, tone?}}; unmark {id}; add_media {id, media: {path, name, duration}}; remove_media {id}.";
+mark {marker: {id, at, label, tone?}}; unmark {id}; remove_media {id}. Media files come only from the user, who imports them; an agent cannot add one.";
 
 fn tools() -> Value {
     json!([

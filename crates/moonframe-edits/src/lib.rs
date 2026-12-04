@@ -185,6 +185,9 @@ impl Edits {
         }
         for (name, request) in waiting {
             let reply = match request {
+                Some(Value::Object(map)) if names_a_file(&map) => {
+                    json!({ "error": "an agent may not add media: files come from the user's own picks" })
+                },
                 Some(Value::Object(map))
                     if map.keys().all(|k| mailbox::ALLOWED.contains(&k.as_str())) =>
                 {
@@ -207,6 +210,21 @@ impl Edits {
             mailbox::answer(&self.mailbox, &name, &reply);
         }
         self.publish(host);
+    }
+}
+
+/// Whether an agent's request adds media: a path to a file, which only the
+/// user picks (the bin's panels), never an agent.
+fn names_a_file(request: &serde_json::Map<String, Value>) -> bool {
+    let ops = match request.get("apply") {
+        Some(Value::Object(one)) if one.contains_key("ops") => one.get("ops"),
+        other => other,
+    };
+    let is_add = |op: &Value| op.get("op").and_then(Value::as_str) == Some("add_media");
+    match ops {
+        Some(Value::Array(list)) => list.iter().any(is_add),
+        Some(op) => is_add(op),
+        None => false,
     }
 }
 
@@ -297,13 +315,28 @@ impl Edits {
             return;
         }
         if let Some(ids) = message.get("select") {
-            self.selected = ids
+            // No more ids than an edit has clips, and only its own: kept
+            // with one pass over the edit, whatever was sent.
+            let clips: std::collections::HashSet<&str> = self
+                .editor
+                .document
+                .tracks
+                .iter()
+                .flat_map(|t| t.clips.iter().map(|c| c.id.as_str()))
+                .collect();
+            let mut chosen: Vec<String> = Vec::new();
+            for id in ids
                 .as_array()
                 .into_iter()
                 .flatten()
                 .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect();
+                .take(ops::MOST_CLIPS)
+            {
+                if clips.contains(id) && !chosen.iter().any(|c| c == id) {
+                    chosen.push(id.to_owned());
+                }
+            }
+            self.selected = chosen;
             return;
         }
         if let Some(way) = message.get("seek_edit").and_then(Value::as_str) {
@@ -413,8 +446,14 @@ impl Edits {
                 .fail("the edit provider takes apply, undo, redo, new, load, open and save");
         }
         if self.editor.revision != before {
-            let doc = &self.editor.document;
-            self.selected.retain(|id| doc.clip(id).is_some());
+            let clips: std::collections::HashSet<&str> = self
+                .editor
+                .document
+                .tracks
+                .iter()
+                .flat_map(|t| t.clips.iter().map(|c| c.id.as_str()))
+                .collect();
+            self.selected.retain(|id| clips.contains(id.as_str()));
             self.dirty = true;
             if self.path.is_some() {
                 self.save();
@@ -469,7 +508,7 @@ impl Edits {
             "error": self.error,
             "error_seq": self.error_seq,
             "playhead": self.playhead,
-            "selected": self.selected.iter().filter(|id| editor.document.clip(id).is_some()).collect::<Vec<_>>(),
+            "selected": self.selected,
         })
     }
 

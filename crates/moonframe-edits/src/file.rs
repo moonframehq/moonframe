@@ -28,9 +28,11 @@ pub(crate) fn checked(path: &Path) -> Result<PathBuf, String> {
     Ok(path.to_path_buf())
 }
 
-/// The largest edit file read: room for an edit of the most clips, and no
-/// more, as an edit file may come from anyone.
-const MOST_FILE: u64 = moonframe_edit::ops::MOST_BYTES as u64;
+/// The largest edit file read, as an edit file may come from anyone: an edit
+/// weighs at most `MOST_BYTES` as compact JSON, and a saved one is indented,
+/// which takes a few times that at most. What is read is held to the
+/// compact bound after.
+const MOST_FILE: u64 = 4 * moonframe_edit::ops::MOST_BYTES as u64;
 
 pub(crate) fn read(path: &Path) -> Result<Document, String> {
     let size = std::fs::metadata(path)
