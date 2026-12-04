@@ -1,0 +1,20 @@
+[package]
+description            = "The `audio` native provider: full-quality recording, playback, waveform peaks, metering, editing and WAV I/O"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-audio"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cpal                          = "0.18"
+moonframe-core.workspace      = true
+moonframe-providers.workspace = true
+serde_json.workspace          = true
+tempfile.workspace            = true
+tracing.workspace             = true

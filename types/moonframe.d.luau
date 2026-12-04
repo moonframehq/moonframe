@@ -4117,6 +4117,7 @@ export type App = {
 	-- `agents`, ...), nil until it first publishes.
 	-- generated: provider fields (just provider-types) start
 	agents: ProviderAgentsPublished?,
+	audio: ProviderAudioPublished?,
 	diagrams: ProviderDiagramsPublished?,
 	system: ProviderSystemPublished?,
 	t3: ProviderT3Published?,
@@ -4465,6 +4466,85 @@ type ProviderAgentsPublished = {
 	agents: { ProviderAgentsAgent },
 	count: number,
 }
+type ProviderAudioBitDepth = "16-bit" | "24-bit" | "32-bit float"
+type ProviderAudioRange = {
+	start: number,
+	["end"]: number,
+}
+type ProviderAudioLevel = {
+	name: string,
+	-- Instantaneous level in dBFS (-60 to 0).
+	level: number,
+	-- Held peak in dBFS (-60 to 0).
+	peak: number,
+}
+type ProviderAudioPeaks = {
+	name: string,
+	min: { number },
+	max: { number },
+}
+type ProviderAudioInputDevice = {
+	id: string,
+	name: string,
+	default: boolean,
+	channels: number,
+	sample_rate: number,
+}
+type ProviderAudioPublished = {
+	state: "idle" | "recording" | "playing",
+	sample_rate: number,
+	channels: number,
+	bit_depth: ProviderAudioBitDepth,
+	duration: number,
+	playhead: number,
+	selection: ProviderAudioRange?,
+	recording_range: ProviderAudioRange?,
+	looping: boolean,
+	edited: boolean,
+	can_undo: boolean,
+	can_redo: boolean,
+	view_start: number,
+	view_end: number,
+	levels: { ProviderAudioLevel },
+	overview: { ProviderAudioPeaks },
+	waveform: { ProviderAudioPeaks },
+	input_device: string?,
+	inputs: { ProviderAudioInputDevice },
+	file_name: string?,
+	file_path: string?,
+	error: string?,
+}
+type ProviderAudioMessage = "record"
+	| "toggle-record"
+	| "stop"
+	| "pause"
+	| "play"
+	| "toggle-play"
+	| "return-to-start"
+	| "clear-selection"
+	| "zoom-in"
+	| "zoom-out"
+	| "zoom-fit"
+	| "toggle-loop"
+	| "crop"
+	| "delete"
+	| "undo"
+	| "redo"
+	| "clear"
+	| "refresh-devices"
+	| {
+		action: string,
+		id: any?,
+		seconds: number?,
+		clear_selection: boolean?,
+		start: number?,
+		["end"]: number?,
+		factor: number?,
+		anchor: number?,
+		enabled: boolean?,
+		depth: ProviderAudioBitDepth?,
+		path: string?,
+	}
 type ProviderDiagramsShown = {
 	-- Unique in the list: `agent/<file name>` or `project/<file name>`.
 	key: string,
@@ -4558,7 +4638,8 @@ type ProviderT3Message = "refresh" | "connect" | ProviderT3Write
 -- is `{ to = "provider:desk", msg = { watch = id } }`, its `msg` typed
 -- by the provider's `Message` where it declares one.
 declare send:
-	((to: "provider:diagrams") -> (msg: ProviderDiagramsMessage) -> Send)
+	((to: "provider:audio") -> (msg: ProviderAudioMessage) -> Send)
+	& ((to: "provider:diagrams") -> (msg: ProviderDiagramsMessage) -> Send)
 	& ((to: "provider:system") -> (msg: ProviderSystemMessage) -> Send)
 	& ((to: "provider:t3") -> (msg: ProviderT3Message) -> Send)
 	& ((to: string) -> (msg: Data) -> Send)
@@ -4898,11 +4979,16 @@ type UseAudioClipProps = {
 type UseAudioMeterChannel = any
 type UseAudioMeterProps = {
 	read channels: { UseAudioMeterChannel },
+	read orientation: ("vertical" | "horizontal")?,
+	read width: number?,
 	read height: number?,
 	read bar: number?,
 	read floor: number?,
 	read warn: number?,
 	read danger: number?,
+	read scale: boolean?,
+	read marks: { number }?,
+	read tooltip: string?,
 }
 type UseAvatarStackProps = {
 	read people: { any },
@@ -7894,6 +7980,35 @@ type UseToolbarButton = any
 type UseToolbarProps = {
 	read buttons: { UseToolbarButton },
 }
+type UseTransportBarMeterChannel = any
+type UseTransportBarProps = {
+	read time: number?,
+	read status: string?,
+	read playing: boolean?,
+	read recording: boolean?,
+	read looping: boolean?,
+	read can_play: boolean?,
+	read can_zoom: boolean?,
+	read return_start: any,
+	read toggle_play: any,
+	read toggle_record: any,
+	read toggle_loop: any,
+	read zoom_out: any,
+	read zoom_in: any,
+	read zoom_fit: any,
+	read levels: { UseTransportBarMeterChannel }?,
+	read meter_width: number?,
+	read meter_tooltip: string?,
+	read devices: { any }?,
+	read selected_device: string?,
+	read device_label: string?,
+	read devices_open: boolean?,
+	read toggle_devices: any,
+	read dismiss_devices: any,
+	read device_event: string?,
+	read trailing: { any }?,
+	read to: string?,
+}
 type UseTreeNode = any
 type UseTreeProps = {
 	read nodes: { UseTreeNode },
@@ -7997,6 +8112,35 @@ type UseVoiceRecorderProps = {
 	read send: any,
 	read to: string?,
 }
+type UseWaveformEditorChannel = any
+type UseWaveformEditorRange = any
+type UseWaveformEditorProps = {
+	read channels: { UseWaveformEditorChannel }?,
+	read overview: { UseWaveformEditorChannel }?,
+	read duration: number?,
+	read playhead: number?,
+	read selection: UseWaveformEditorRange?,
+	read recording_range: UseWaveformEditorRange?,
+	read recording: boolean?,
+	read view_start: number?,
+	read view_end: number?,
+	read show_overview: boolean?,
+	read show_ruler: boolean?,
+	read show_db_scale: boolean?,
+	read color: string?,
+	read recording_color: string?,
+	read height: number?,
+	read empty_title: string?,
+	read empty_hint: string?,
+	read seek: any,
+	read select: any,
+	read pan: any,
+	read zoom: any,
+	read drop: any,
+	read id: string?,
+	read to: string?,
+}
+type UseWaveformEditorState = any
 type UseWaveformBand = any
 type UseWaveformChannel = any
 type UseWaveformProps = {
@@ -8296,6 +8440,7 @@ type UseProps = {
 	["toasts"]: UseToastsProps,
 	["tool-group"]: UseToolGroupProps,
 	["toolbar"]: UseToolbarProps,
+	["transport-bar"]: UseTransportBarProps,
 	["tree"]: UseTreeProps,
 	["typing-indicator"]: UseTypingIndicatorProps,
 	["update-pill"]: UseUpdatePillProps,
@@ -8305,6 +8450,7 @@ type UseProps = {
 	["video-viewer"]: UseVideoViewerProps,
 	["voice-channel-item"]: UseVoiceChannelItemProps,
 	["voice-recorder"]: UseVoiceRecorderProps,
+	["waveform-editor"]: UseWaveformEditorProps,
 	["waveform"]: UseWaveformProps,
 	["week-calendar"]: UseWeekCalendarProps,
 	["workspace-rail"]: UseWorkspaceRailProps,

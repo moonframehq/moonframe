@@ -1,0 +1,932 @@
+//! The `audio` native provider: full-quality studio audio recording, playback,
+//! waveform peak envelopes, stereo dBFS metering, non-destructive undoable
+//! editing (punch-in, crop, delete) and lossless 16/24/32-bit float WAV I/O.
+//!
+//! Messages (privileged actions require the sender mod to be listed in
+//! `[settings] recorders` of `providers/audio/provider.toml`):
+//! - `{ action = "record" }` (or `"record"`): start recording at the playhead
+//!   (or punch-in over the current selection).
+//! - `{ action = "stop" }` (or `"stop"`): stop recording or playback. Stopping
+//!   playback returns the playhead to where playback started, Audition style.
+//! - `{ action = "play" | "toggle-play" | "pause" }`
+//! - `{ action = "seek", seconds = ... }` / `{ action = "return-to-start" }`
+//! - `{ action = "select", start = ..., end = ... }` / `{ action = "clear-selection" }`
+//! - `{ action = "set-view", start = ..., end = ... }` / `"zoom-in"` / `"zoom-out"` / `"zoom-fit"`
+//! - `{ action = "toggle-loop" }` / `{ action = "set-loop", enabled = ... }`
+//! - `{ action = "set-input", id = ... }` (nil for system default)
+//! - `{ action = "set-bit-depth", depth = "16-bit" | "24-bit" | "32-bit float" }`
+//! - `{ action = "crop" | "delete" | "undo" | "redo" | "clear" }`
+//! - `{ action = "open", path = ... }` / `{ action = "save", path = ... }`
+//! - `{ action = "refresh-devices" }`
+
+// keep-sorted start
+mod buffer;
+mod device;
+mod wav;
+// keep-sorted end
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;
+
+pub use {
+    buffer::{AudioBuffer, ChannelPeaks, DEFAULT_SAMPLE_RATE, FLOOR_DB, level_db, peak_db},
+    device::{AudioBackend, CaptureStream, DeviceInfo, PlaybackStream, SystemBackend},
+    wav::{BitDepth, DecodedWav, decode as decode_wav, encode as encode_wav},
+};
+
+use {
+    buffer::channel_name,
+    moonframe_core::Data,
+    moonframe_providers::{Handle, Mods, Native, from_json, owner, to_json},
+    serde_json::{Value, json},
+    std::{
+        fs,
+        io::Write as _,
+        path::{Path, PathBuf},
+        sync::{
+            Arc, Mutex, MutexGuard, PoisonError,
+            atomic::{AtomicBool, Ordering},
+        },
+        thread,
+        time::{Duration, Instant},
+    },
+};
+
+/// Number of min/max buckets published for the zoomed main waveform viewport.
+const WAVEFORM_BUCKETS: usize = 240;
+/// Number of min/max buckets published for the top overview minimap strip.
+const OVERVIEW_BUCKETS: usize = 160;
+/// Minimum visible viewport fraction when zoomed in (1% of the recording).
+const MIN_VIEW_SPAN: f64 = 0.01;
+/// Peak hold time before decay begins.
+const PEAK_HOLD: Duration = Duration::from_millis(900);
+/// Peak decay rate in dB per second after [`PEAK_HOLD`].
+const PEAK_DECAY_DB_PER_SEC: f32 = 24.0;
+
+/// Constructs the native `audio` provider backed by the host's audio devices.
+pub fn native() -> Box<dyn Native> {
+    Box::new(AudioProvider::new(Arc::new(SystemBackend)))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RangeSec {
+    start: f64,
+    end: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct MeterTrack {
+    level: f32,
+    peak: f32,
+    peak_at: Instant,
+}
+
+impl Default for MeterTrack {
+    fn default() -> Self {
+        Self {
+            level: FLOOR_DB,
+            peak: FLOOR_DB,
+            peak_at: Instant::now(),
+        }
+    }
+}
+
+enum Phase {
+    Idle,
+    Recording {
+        stream: Box<dyn CaptureStream>,
+        /// Snapshot of the buffer before this recording began (for live
+        /// preview + single atomic undo step on stop).
+        base: AudioBuffer,
+        /// Captured planar samples accumulated so far in this take.
+        captured: Vec<Vec<f32>>,
+        sample_rate: u32,
+        /// Start frame of the punch-in / overwrite.
+        start_frame: usize,
+        /// If recording over a selection, the end frame of that selection.
+        selection_end: Option<usize>,
+    },
+    Playing {
+        stream: Box<dyn PlaybackStream>,
+        /// Where playback started, so stopping returns the playhead there.
+        origin_frame: usize,
+    },
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub struct AudioProvider {
+    backend: Arc<dyn AudioBackend>,
+    recorders: Mods,
+    buffer: AudioBuffer,
+    playhead_frame: usize,
+    selection: Option<(usize, usize)>,
+    recording_range: Option<RangeSec>,
+    looping: bool,
+    view_start: f64,
+    view_end: f64,
+    input_device: Option<String>,
+    inputs: Arc<Mutex<Option<Vec<DeviceInfo>>>>,
+    cached_inputs: Vec<DeviceInfo>,
+    refreshing_devices: Arc<AtomicBool>,
+    file_path: Option<PathBuf>,
+    error: Option<String>,
+    meters: Vec<MeterTrack>,
+    last_meter_tick: Instant,
+    phase: Phase,
+    dirty_publish: bool,
+}
+
+impl AudioProvider {
+    pub fn new(backend: Arc<dyn AudioBackend>) -> Self {
+        Self {
+            backend,
+            recorders: Mods::default(),
+            buffer: AudioBuffer::default(),
+            playhead_frame: 0,
+            selection: None,
+            recording_range: None,
+            looping: false,
+            view_start: 0.0,
+            view_end: 1.0,
+            input_device: None,
+            inputs: Arc::new(Mutex::new(None)),
+            cached_inputs: Vec::new(),
+            refreshing_devices: Arc::new(AtomicBool::new(false)),
+            file_path: None,
+            error: None,
+            meters: vec![MeterTrack::default(); 2],
+            last_meter_tick: Instant::now(),
+            phase: Phase::Idle,
+            dirty_publish: true,
+        }
+    }
+
+    fn refresh_devices(&self) {
+        if self
+            .refreshing_devices
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        let backend = Arc::clone(&self.backend);
+        let target = Arc::clone(&self.inputs);
+        let flag = Arc::clone(&self.refreshing_devices);
+        let spawned = thread::Builder::new()
+            .name("audio-devices".into())
+            .spawn(move || {
+                struct Reset(Arc<AtomicBool>);
+                impl Drop for Reset {
+                    fn drop(&mut self) {
+                        self.0.store(false, Ordering::Release);
+                    }
+                }
+                let _reset = Reset(flag);
+                let found = backend.list_inputs();
+                *lock(&target) = Some(found);
+            });
+        if spawned.is_err() {
+            self.refreshing_devices.store(false, Ordering::Release);
+        }
+    }
+
+    fn sync_devices(&mut self) -> bool {
+        let incoming = lock(&self.inputs).take();
+        if let Some(devices) = incoming {
+            self.cached_inputs = devices;
+            return true;
+        }
+        false
+    }
+
+    fn update_meters(&mut self, levels: &[f32]) {
+        let now = Instant::now();
+        let dt = now.duration_since(self.last_meter_tick).as_secs_f32();
+        self.last_meter_tick = now;
+        let count = levels.len().max(self.buffer.channel_count()).clamp(1, 2);
+        if self.meters.len() != count {
+            self.meters = vec![MeterTrack::default(); count];
+        }
+        for (idx, meter) in self.meters.iter_mut().enumerate() {
+            let level = levels
+                .get(idx)
+                .copied()
+                .unwrap_or(FLOOR_DB)
+                .clamp(FLOOR_DB, 0.0);
+            meter.level = level;
+            if level >= meter.peak {
+                meter.peak = level;
+                meter.peak_at = now;
+            } else if now.duration_since(meter.peak_at) > PEAK_HOLD {
+                meter.peak = (meter.peak - PEAK_DECAY_DB_PER_SEC * dt)
+                    .max(level)
+                    .max(FLOOR_DB);
+            }
+        }
+    }
+
+    fn reset_meters(&mut self) {
+        let count = self.buffer.channel_count().clamp(1, 2);
+        self.meters = vec![MeterTrack::default(); count];
+    }
+
+    fn start_recording(&mut self) -> Result<(), String> {
+        self.stop_active(false);
+        self.error = None;
+        let stream = self.backend.start_record(self.input_device.as_deref())?;
+        let sample_rate = stream.sample_rate().max(1);
+        let channels = stream.channels().clamp(1, 2);
+        let base = self.buffer.clone();
+        let (start_frame, selection_end) = match self.selection {
+            Some((s, e)) if e > s => (s.min(base.frames()), Some(e.min(base.frames()))),
+            _ => (self.playhead_frame.min(base.frames()), None),
+        };
+        let start_sec = base.seconds_at(start_frame);
+        self.recording_range = Some(RangeSec {
+            start: start_sec,
+            end: start_sec,
+        });
+        self.playhead_frame = start_frame;
+        self.phase = Phase::Recording {
+            stream,
+            base,
+            captured: vec![Vec::new(); channels],
+            sample_rate,
+            start_frame,
+            selection_end,
+        };
+        self.last_meter_tick = Instant::now();
+        self.dirty_publish = true;
+        Ok(())
+    }
+
+    fn start_playback(&mut self) -> Result<(), String> {
+        if self.buffer.frames() == 0 {
+            return Err("Nothing recorded to play".into());
+        }
+        self.stop_active(false);
+        self.error = None;
+        let origin_frame = match self.selection {
+            Some((s, e)) if e > s => s.min(self.buffer.frames()),
+            _ => {
+                if self.playhead_frame >= self.buffer.frames() {
+                    0
+                } else {
+                    self.playhead_frame
+                }
+            },
+        };
+        let end_frame = match self.selection {
+            Some((_, e)) if e > origin_frame => e.min(self.buffer.frames()),
+            _ => self.buffer.frames(),
+        };
+        let stream = self.backend.start_play(
+            self.buffer.channels.clone(),
+            self.buffer.sample_rate,
+            origin_frame,
+            end_frame,
+            self.looping,
+        )?;
+        self.playhead_frame = origin_frame;
+        self.phase = Phase::Playing {
+            stream,
+            origin_frame,
+        };
+        self.last_meter_tick = Instant::now();
+        self.dirty_publish = true;
+        Ok(())
+    }
+
+    fn stop_active(&mut self, return_playhead: bool) {
+        let previous = std::mem::replace(&mut self.phase, Phase::Idle);
+        match previous {
+            Phase::Idle => {},
+            Phase::Recording {
+                stream,
+                mut base,
+                mut captured,
+                sample_rate,
+                start_frame,
+                selection_end,
+            } => {
+                let tail = stream.stop();
+                append_planar(&mut captured, &tail);
+                let has_audio = captured.first().is_some_and(|ch| !ch.is_empty());
+                if has_audio {
+                    base.push_undo();
+                    let end_frame = if let Some(sel_end) = selection_end {
+                        base.replace_range(start_frame, sel_end, &captured, sample_rate)
+                    } else {
+                        base.overwrite_at(start_frame, &captured, sample_rate)
+                    };
+                    self.buffer = base;
+                    self.playhead_frame = end_frame.min(self.buffer.frames());
+                    self.selection = None;
+                } else {
+                    self.buffer = base;
+                }
+                self.recording_range = None;
+                self.reset_meters();
+                self.dirty_publish = true;
+            },
+            Phase::Playing {
+                stream,
+                origin_frame,
+            } => {
+                let current = stream.playhead_frame();
+                stream.stop();
+                self.playhead_frame = if return_playhead {
+                    origin_frame.min(self.buffer.frames())
+                } else {
+                    current.min(self.buffer.frames())
+                };
+                self.reset_meters();
+                self.dirty_publish = true;
+            },
+        }
+    }
+
+    fn poll_active(&mut self) {
+        match &mut self.phase {
+            Phase::Idle => {},
+            Phase::Recording {
+                stream,
+                base,
+                captured,
+                sample_rate,
+                start_frame,
+                selection_end,
+            } => {
+                if let Some(problem) = stream.problem() {
+                    self.error = Some(problem);
+                    self.stop_active(false);
+                    return;
+                }
+                let levels = stream.levels();
+                let chunk = stream.drain();
+                let added = append_planar(captured, &chunk);
+                if added > 0 {
+                    let mut preview = base.clone();
+                    let end_frame = if let Some(sel_end) = *selection_end {
+                        preview.replace_range(*start_frame, sel_end, captured, *sample_rate)
+                    } else {
+                        preview.overwrite_at(*start_frame, captured, *sample_rate)
+                    };
+                    let start_sec = preview.seconds_at(*start_frame);
+                    let end_sec = preview.seconds_at(end_frame);
+                    self.buffer = preview;
+                    self.playhead_frame = end_frame.min(self.buffer.frames());
+                    self.recording_range = Some(RangeSec {
+                        start: start_sec,
+                        end: end_sec,
+                    });
+                }
+                self.update_meters(&levels);
+                self.dirty_publish = true;
+            },
+            Phase::Playing { stream, .. } => {
+                if let Some(problem) = stream.problem() {
+                    self.error = Some(problem);
+                    self.stop_active(true);
+                    return;
+                }
+                if stream.finished() {
+                    self.stop_active(true);
+                    return;
+                }
+                let frame = stream.playhead_frame();
+                let levels = stream.levels();
+                self.playhead_frame = frame.min(self.buffer.frames());
+                self.update_meters(&levels);
+                self.dirty_publish = true;
+            },
+        }
+    }
+
+    fn handle_action(&mut self, action: &str, payload: &Value) -> Result<(), String> {
+        match action {
+            "record" => self.start_recording(),
+            "toggle-record" => {
+                if matches!(self.phase, Phase::Recording { .. }) {
+                    self.stop_active(false);
+                    Ok(())
+                } else {
+                    self.start_recording()
+                }
+            },
+            "stop" => {
+                self.stop_active(true);
+                Ok(())
+            },
+            "pause" => {
+                self.stop_active(false);
+                Ok(())
+            },
+            "play" => self.start_playback(),
+            "toggle-play" => {
+                if matches!(self.phase, Phase::Playing { .. }) {
+                    self.stop_active(true);
+                    Ok(())
+                } else {
+                    self.start_playback()
+                }
+            },
+            "return-to-start" => {
+                self.stop_active(false);
+                self.playhead_frame = 0;
+                self.dirty_publish = true;
+                Ok(())
+            },
+            "seek" => {
+                let seconds = payload
+                    .get("seconds")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+                let clear = payload
+                    .get("clear_selection")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let was_playing = matches!(self.phase, Phase::Playing { .. });
+                if was_playing {
+                    self.stop_active(false);
+                }
+                self.playhead_frame = self.buffer.frame_at(seconds);
+                if clear {
+                    self.selection = None;
+                }
+                self.dirty_publish = true;
+                if was_playing {
+                    self.start_playback()?;
+                }
+                Ok(())
+            },
+            "select" => {
+                let start = payload.get("start").and_then(Value::as_f64).unwrap_or(0.0);
+                let end = payload.get("end").and_then(Value::as_f64).unwrap_or(start);
+                let (lo, hi) = if start <= end {
+                    (start, end)
+                } else {
+                    (end, start)
+                };
+                let s_frame = self.buffer.frame_at(lo);
+                let e_frame = self.buffer.frame_at(hi);
+                if e_frame > s_frame {
+                    self.selection = Some((s_frame, e_frame));
+                    self.playhead_frame = s_frame;
+                } else {
+                    self.selection = None;
+                    self.playhead_frame = s_frame;
+                }
+                self.dirty_publish = true;
+                Ok(())
+            },
+            "clear-selection" => {
+                self.selection = None;
+                self.dirty_publish = true;
+                Ok(())
+            },
+            "set-view" => {
+                let start = payload.get("start").and_then(Value::as_f64).unwrap_or(0.0);
+                let end = payload.get("end").and_then(Value::as_f64).unwrap_or(1.0);
+                self.set_view(start, end);
+                Ok(())
+            },
+            "zoom-in" => {
+                let anchor = payload.get("anchor").and_then(Value::as_f64);
+                self.zoom(0.5, anchor);
+                Ok(())
+            },
+            "zoom-out" => {
+                let anchor = payload.get("anchor").and_then(Value::as_f64);
+                self.zoom(2.0, anchor);
+                Ok(())
+            },
+            "zoom" => {
+                let factor = payload
+                    .get("factor")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(1.0)
+                    .clamp(0.1, 10.0);
+                let anchor = payload.get("anchor").and_then(Value::as_f64);
+                self.zoom(factor, anchor);
+                Ok(())
+            },
+            "zoom-fit" => {
+                self.view_start = 0.0;
+                self.view_end = 1.0;
+                self.dirty_publish = true;
+                Ok(())
+            },
+            "toggle-loop" => {
+                self.looping = !self.looping;
+                self.dirty_publish = true;
+                Ok(())
+            },
+            "set-loop" => {
+                if let Some(enabled) = payload.get("enabled").and_then(Value::as_bool) {
+                    self.looping = enabled;
+                    self.dirty_publish = true;
+                }
+                Ok(())
+            },
+            "set-input" => {
+                let id = payload
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty() && *value != "default")
+                    .map(str::to_owned);
+                self.input_device = id;
+                self.dirty_publish = true;
+                Ok(())
+            },
+            "set-bit-depth" => {
+                let raw = payload
+                    .get("depth")
+                    .and_then(Value::as_str)
+                    .ok_or("Missing `depth` (16-bit, 24-bit, or 32-bit float)")?;
+                let depth =
+                    BitDepth::parse(raw).ok_or_else(|| format!("Unknown bit depth `{raw}`"))?;
+                self.buffer.depth = depth;
+                self.dirty_publish = true;
+                Ok(())
+            },
+            "crop" => {
+                self.stop_active(false);
+                let Some((s, e)) = self.selection else {
+                    return Err("Select a range to crop".into());
+                };
+                if self.buffer.crop_range(s, e) {
+                    self.selection = None;
+                    self.playhead_frame = 0;
+                    self.view_start = 0.0;
+                    self.view_end = 1.0;
+                    self.dirty_publish = true;
+                }
+                Ok(())
+            },
+            "delete" => {
+                self.stop_active(false);
+                let Some((s, e)) = self.selection else {
+                    return Err("Select a range to delete".into());
+                };
+                if self.buffer.delete_range(s, e) {
+                    self.selection = None;
+                    self.playhead_frame = s.min(self.buffer.frames());
+                    self.dirty_publish = true;
+                }
+                Ok(())
+            },
+            "undo" => {
+                self.stop_active(false);
+                if self.buffer.undo() {
+                    self.selection = None;
+                    self.playhead_frame = self.playhead_frame.min(self.buffer.frames());
+                    self.dirty_publish = true;
+                }
+                Ok(())
+            },
+            "redo" => {
+                self.stop_active(false);
+                if self.buffer.redo() {
+                    self.selection = None;
+                    self.playhead_frame = self.playhead_frame.min(self.buffer.frames());
+                    self.dirty_publish = true;
+                }
+                Ok(())
+            },
+            "clear" => {
+                self.stop_active(false);
+                if self.buffer.clear() {
+                    self.selection = None;
+                    self.playhead_frame = 0;
+                    self.view_start = 0.0;
+                    self.view_end = 1.0;
+                    self.dirty_publish = true;
+                }
+                Ok(())
+            },
+            "open" => {
+                self.stop_active(false);
+                let raw = payload
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .ok_or("Missing WAV `path`")?;
+                let path = validate_path(raw)?;
+                let bytes = fs::read(&path)
+                    .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
+                let decoded = wav::decode(&bytes)?;
+                self.buffer = AudioBuffer::from_channels(
+                    decoded.channels,
+                    decoded.sample_rate,
+                    decoded.depth,
+                );
+                self.file_path = Some(path);
+                self.playhead_frame = 0;
+                self.selection = None;
+                self.view_start = 0.0;
+                self.view_end = 1.0;
+                self.error = None;
+                self.reset_meters();
+                self.dirty_publish = true;
+                Ok(())
+            },
+            "save" => {
+                self.stop_active(false);
+                let raw = payload
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .map(PathBuf::from)
+                    .or_else(|| self.file_path.clone())
+                    .ok_or("Missing destination `path`")?;
+                let mut path = validate_path(&raw.to_string_lossy())?;
+                if path.extension().is_none() {
+                    path.set_extension("wav");
+                }
+                let depth = payload
+                    .get("depth")
+                    .and_then(Value::as_str)
+                    .and_then(BitDepth::parse)
+                    .unwrap_or(self.buffer.depth);
+                let bytes = wav::encode(&self.buffer.channels, self.buffer.sample_rate, depth)?;
+                write_atomic(&path, &bytes)?;
+                self.buffer.depth = depth;
+                self.buffer.edited = false;
+                self.file_path = Some(path);
+                self.error = None;
+                self.dirty_publish = true;
+                Ok(())
+            },
+            "refresh-devices" => {
+                self.refresh_devices();
+                Ok(())
+            },
+            other => Err(format!("Unknown audio action `{other}`")),
+        }
+    }
+
+    fn set_view(&mut self, start: f64, end: f64) {
+        let mut s = start.clamp(0.0, 1.0);
+        let mut e = end.clamp(0.0, 1.0);
+        if e - s < MIN_VIEW_SPAN {
+            let mid = (s + e) * 0.5;
+            s = (mid - MIN_VIEW_SPAN * 0.5).clamp(0.0, 1.0 - MIN_VIEW_SPAN);
+            e = (s + MIN_VIEW_SPAN).min(1.0);
+        }
+        self.view_start = s;
+        self.view_end = e;
+        self.dirty_publish = true;
+    }
+
+    fn zoom(&mut self, factor: f64, anchor: Option<f64>) {
+        let current_span = (self.view_end - self.view_start).clamp(MIN_VIEW_SPAN, 1.0);
+        let next_span = (current_span * factor).clamp(MIN_VIEW_SPAN, 1.0);
+        let focus = anchor.unwrap_or_else(|| {
+            let duration = self.buffer.duration();
+            if duration > 0.0 {
+                let frac = self.buffer.seconds_at(self.playhead_frame) / duration;
+                if frac >= self.view_start && frac <= self.view_end {
+                    return frac;
+                }
+            }
+            (self.view_start + self.view_end) * 0.5
+        });
+        let ratio = if current_span > 0.0 {
+            ((focus - self.view_start) / current_span).clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
+        let mut s = focus - ratio * next_span;
+        let mut e = s + next_span;
+        if s < 0.0 {
+            e = (e - s).min(1.0);
+            s = 0.0;
+        }
+        if e > 1.0 {
+            s = (s - (e - 1.0)).max(0.0);
+            e = 1.0;
+        }
+        self.view_start = s;
+        self.view_end = e;
+        self.dirty_publish = true;
+    }
+
+    fn publish(&mut self, host: &Handle) {
+        let state = match self.phase {
+            Phase::Idle => "idle",
+            Phase::Recording { .. } => "recording",
+            Phase::Playing { .. } => "playing",
+        };
+        let total_channels = self.buffer.channel_count();
+        let levels: Vec<Value> = self
+            .meters
+            .iter()
+            .enumerate()
+            .map(|(idx, meter)| {
+                json!({
+                    "name": channel_name(idx, self.meters.len()),
+                    "level": round1(meter.level),
+                    "peak": round1(meter.peak),
+                })
+            })
+            .collect();
+        let overview: Vec<Value> = self
+            .buffer
+            .peaks(0.0, 1.0, OVERVIEW_BUCKETS)
+            .into_iter()
+            .map(peaks_json)
+            .collect();
+        let waveform: Vec<Value> = self
+            .buffer
+            .peaks(self.view_start, self.view_end, WAVEFORM_BUCKETS)
+            .into_iter()
+            .map(peaks_json)
+            .collect();
+        let inputs: Vec<Value> = self
+            .cached_inputs
+            .iter()
+            .map(|device| {
+                json!({
+                    "id": device.id,
+                    "name": device.name,
+                    "default": device.default,
+                    "channels": device.channels,
+                    "sample_rate": device.sample_rate,
+                })
+            })
+            .collect();
+
+        let mut doc = json!({
+            "state": state,
+            "sample_rate": self.buffer.sample_rate,
+            "channels": total_channels,
+            "bit_depth": self.buffer.depth.as_str(),
+            "duration": round3(self.buffer.duration()),
+            "playhead": round3(self.buffer.seconds_at(self.playhead_frame)),
+            "looping": self.looping,
+            "edited": self.buffer.edited,
+            "can_undo": self.buffer.can_undo(),
+            "can_redo": self.buffer.can_redo(),
+            "view_start": round4(self.view_start),
+            "view_end": round4(self.view_end),
+            "levels": levels,
+            "overview": overview,
+            "waveform": waveform,
+            "inputs": inputs,
+        });
+        if let Some((s, e)) = self.selection {
+            doc["selection"] = json!({
+                "start": round3(self.buffer.seconds_at(s)),
+                "end": round3(self.buffer.seconds_at(e)),
+            });
+        }
+        if let Some(range) = self.recording_range {
+            doc["recording_range"] = json!({
+                "start": round3(range.start),
+                "end": round3(range.end),
+            });
+        }
+        if let Some(device) = &self.input_device {
+            doc["input_device"] = json!(device);
+        }
+        if let Some(path) = &self.file_path {
+            doc["file_path"] = json!(path.to_string_lossy());
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                doc["file_name"] = json!(name);
+            }
+        }
+        if let Some(error) = &self.error {
+            doc["error"] = json!(error);
+        }
+        host.publish_json(&doc);
+        self.dirty_publish = false;
+    }
+}
+
+impl Native for AudioProvider {
+    fn start(&mut self, host: &Handle) -> Result<(), String> {
+        self.recorders = Mods::from_settings(host.settings(), "recorders");
+        self.refresh_devices();
+        self.publish(host);
+        Ok(())
+    }
+
+    fn tick(&mut self, host: &Handle) {
+        let devices_changed = self.sync_devices();
+        if devices_changed {
+            self.dirty_publish = true;
+        }
+        if !matches!(self.phase, Phase::Idle) {
+            self.poll_active();
+        }
+        if self.dirty_publish {
+            self.publish(host);
+        }
+    }
+
+    fn receive(&mut self, host: &Handle, from: &str, message: Data) {
+        let payload = to_json(&message);
+        let action = payload
+            .as_str()
+            .or_else(|| payload.get("action").and_then(Value::as_str));
+        let Some(action) = action else {
+            return;
+        };
+        let reply_id = payload
+            .get("id")
+            .cloned()
+            .unwrap_or_else(|| Value::String(action.to_owned()));
+
+        // Reading device list is harmless; recording, playback and disk I/O
+        // require the sender mod to be listed in `[settings] recorders`.
+        if action != "refresh-devices" && !self.recorders.allows(from) {
+            let err = format!("`{}` isn't in the audio provider's recorders", owner(from));
+            reply(host, from, reply_id, action, Err(err));
+            return;
+        }
+
+        let result = self.handle_action(action, &payload);
+        if let Err(err) = &result {
+            self.error = Some(err.clone());
+            self.dirty_publish = true;
+        }
+        if self.dirty_publish {
+            self.publish(host);
+        }
+        reply(host, from, reply_id, action, result);
+    }
+}
+
+fn reply(host: &Handle, to: &str, id: Value, action: &str, result: Result<(), String>) {
+    let body = match result {
+        Ok(()) => json!({ "reply": id, "action": action, "ok": true }),
+        Err(error) => json!({ "reply": id, "action": action, "ok": false, "error": error }),
+    };
+    if let Ok(data) = from_json(&body) {
+        host.send(to, data);
+    }
+}
+
+fn peaks_json(peaks: ChannelPeaks) -> Value {
+    json!({
+        "name": peaks.name,
+        "min": peaks.min,
+        "max": peaks.max,
+    })
+}
+
+fn append_planar(dst: &mut [Vec<f32>], src: &[Vec<f32>]) -> usize {
+    let added = src.first().map_or(0, Vec::len);
+    if added == 0 {
+        return 0;
+    }
+    for (dest, incoming) in dst.iter_mut().zip(src) {
+        dest.extend_from_slice(incoming);
+    }
+    added
+}
+
+fn validate_path(raw: &str) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Empty file path".into());
+    }
+    let path = PathBuf::from(trimmed);
+    if !path.is_absolute() {
+        return Err("Audio file paths must be absolute".into());
+    }
+    Ok(path)
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| format!("Invalid save path: {}", path.display()))?;
+    let mut temp = tempfile::Builder::new()
+        .prefix(".moonframe-audio-")
+        .suffix(".wav")
+        .tempfile_in(parent)
+        .map_err(|error| format!("Could not create temp WAV file: {error}"))?;
+    temp.write_all(bytes)
+        .map_err(|error| format!("Could not write WAV data: {error}"))?;
+    temp.flush()
+        .map_err(|error| format!("Could not flush WAV file: {error}"))?;
+    temp.persist(path)
+        .map_err(|error| format!("Could not save {}: {}", path.display(), error.error))?;
+    Ok(())
+}
+
+fn round1(value: f32) -> f32 {
+    (value * 10.0).round() / 10.0
+}
+
+fn round3(value: f64) -> f64 {
+    (value * 1000.0).round() / 1000.0
+}
+
+fn round4(value: f64) -> f64 {
+    (value * 10_000.0).round() / 10_000.0
+}

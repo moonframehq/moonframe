@@ -1,0 +1,31 @@
+{
+  "state": "idle",
+  "sample_rate": 48000,
+  "channels": 2,
+  "bit_depth": "24-bit",
+  "duration": 8.368,
+  "playhead": 0.0,
+  "looping": false,
+  "edited": true,
+  "can_undo": true,
+  "can_redo": false,
+  "view_start": 0.0,
+  "view_end": 1.0,
+  "file_name": "Untitled.wav",
+  "levels": [
+    { "name": "L", "level": -60.0, "peak": -60.0 },
+    { "name": "R", "level": -60.0, "peak": -60.0 }
+  ],
+  "overview": [
+    { "name": "L", "min": [-0.12, -0.45, -0.2], "max": [0.14, 0.48, 0.22] },
+    { "name": "R", "min": [-0.11, -0.42, -0.18], "max": [0.13, 0.46, 0.2] }
+  ],
+  "waveform": [
+    { "name": "L", "min": [-0.12, -0.45, -0.2], "max": [0.14, 0.48, 0.22] },
+    { "name": "R", "min": [-0.11, -0.42, -0.18], "max": [0.13, 0.46, 0.2] }
+  ],
+  "inputs": [
+    { "id": "default", "name": "MacBook Pro Microphone", "default": true, "channels": 2, "sample_rate": 48000 },
+    { "id": "studio", "name": "Studio Audio", "default": false, "channels": 2, "sample_rate": 48000 }
+  ]
+}

@@ -1,0 +1,12 @@
+# Studio audio recording, playback, waveform peaks, stereo dBFS metering,
+# punch-in/crop/delete editing with undo, and lossless 16/24/32-bit float
+# WAV I/O (see crates/moonframe-audio, the `audio` feature).
+# Published as `app.audio`; pairs with `use "waveform-editor"`,
+# `use "transport-bar"`, and `use "audio-meter"`.
+interval = 0.1
+kind     = "native"
+
+[settings]
+# The mods allowed to record, play, edit, and read/write WAV files through
+# this provider. Any other mod is refused.
+recorders = []
