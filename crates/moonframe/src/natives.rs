@@ -30,6 +30,7 @@ pub(crate) fn natives() -> Natives {
         ("gitlab", gitlab),
         ("history", history),
         ("library", library),
+        ("media", media),
         ("notes", notes),
         ("pi", pi),
         ("planner", planner),
@@ -90,6 +91,11 @@ fn history() -> Box<dyn Native> {
 #[cfg(feature = "documents")]
 fn library() -> Box<dyn Native> {
     moonframe_documents::native()
+}
+
+#[cfg(feature = "media")]
+fn media() -> Box<dyn Native> {
+    moonframe_media::native()
 }
 
 #[cfg(feature = "notes")]
@@ -212,6 +218,11 @@ fn library() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 
+#[cfg(not(feature = "media"))]
+fn media() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
 #[cfg(not(feature = "notes"))]
 fn notes() -> Box<dyn Native> {
     Box::new(LeftOut)
@@ -273,6 +284,7 @@ fn words() -> Box<dyn Native> {
         feature = "documents",
         feature = "forge",
         feature = "git",
+        feature = "media",
         feature = "notes",
         feature = "pi",
         feature = "planner",
@@ -344,6 +356,7 @@ mod tests {
             "github",
             "gitlab",
             "library",
+            "media",
             "notes",
             "pi",
             "procs",
