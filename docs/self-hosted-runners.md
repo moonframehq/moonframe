@@ -1,0 +1,96 @@
+# Self-hosted runners
+
+A free organization runs at most five hosted macOS jobs at once, and every
+CI run asks for two (`checks` and `rune` on `macos-15`). With many pull
+requests open at once, runs waited for a macOS runner long after Linux and
+Windows had finished, and the ARM Linux leg built cold every time, its cache
+left out to keep the others under GitHub's 10 GB. Our own machines take
+those legs instead, for members' code.
+
+## What runs where
+
+`CI_MACOS_RUNNER` and `CI_LINUX_ARM_RUNNER` are repository variables
+(Settings > Secrets and variables > Actions > Variables), each a JSON list
+of runner labels:
+
+```json
+["self-hosted", "macOS", "ARM64", "tart"]
+["self-hosted", "Linux", "ARM64", "tart-linux"]
+```
+
+The `changes` job picks the runners once per run, and `checks` and `rune`
+read them: the `macos-15` legs go to runners with every label in
+`CI_MACOS_RUNNER`, the `ubuntu-24.04-arm` leg to `CI_LINUX_ARM_RUNNER`.
+Everything else stays hosted: x86_64 Linux (the `features` shards, `lint`,
+the small jobs), Windows, and `package.yml` and `release.yml`, which sign.
+
+| Run | macOS and ARM Linux legs |
+|---|---|
+| `main`, a manual run | Our machines |
+| Pull request from a branch here, by the owner, a member, or a collaborator | Our machines |
+| Pull request from a fork | Hosted |
+| Pull request a bot opened (Dependabot) | Hosted |
+| Anyone else's pull request (`CONTRIBUTOR`, `NONE`, ...) | Hosted |
+
+Unset or empty, a variable leaves its legs hosted, so deleting it is the way
+back. A variable that is not a JSON list (or string) fails the `changes`
+job rather than queueing jobs for a runner that never comes.
+`scripts/test_ci_runners.py` (`just test-ci-runners`) pins this table
+against the workflow's own expressions.
+
+## Trust
+
+A runner that outlives its job is shared by every run it takes, and a run's
+build scripts and tests execute as the runner's user: they can leave a
+doctored `target/`, a binary in `~/.cargo/bin`, or a LaunchAgent for the
+next run. So only members' code runs there, the trust `main` has. The
+author must be one GitHub lists as `OWNER`, `MEMBER`, or `COLLABORATOR` on
+the pull request; a member whose organization membership is private may be
+listed otherwise, and then runs hosted. Bots' branches live here too but
+bring in new dependencies' build scripts, so they stay hosted as well.
+
+## Runner groups and a public repository
+
+Runners registered on the organization join a runner group, and a group
+serves a public repository only once Settings > Actions > Runner groups >
+(the group) > Allow public repositories is on. Without it the jobs wait for
+a runner forever. Runners registered on another organization (Sheprd's)
+never serve this one: each organization needs runners of its own.
+
+## Preparing a runner
+
+The Mac minis' Tart VMs are managed from herdr-gpui
+(`scripts/ci-runners/runners.sh`, its `docs/self-hosted-runners.md`), whose
+`setup` already installs what these jobs need:
+
+- macOS: the Xcode command line tools, Homebrew, Rust through `rustup`
+  (`rust-toolchain.toml` picks the toolchain), Python 3, and `jq`.
+- Ubuntu 24.04: passwordless `sudo` for `scripts/install-linux-deps.sh`,
+  Rust through `rustup` on the runner's `PATH` (`~/actions-runner/.path`),
+  Python 3, and swap: one compiler process of the app takes several GB.
+- Zig comes from `mlugg/setup-zig` in the job itself.
+
+One runner takes one job at a time.
+
+## The build directory
+
+A self-hosted job checks out without `git clean` and runs
+`scripts/ci-clean-self-hosted.sh`, which removes everything Git does not
+track except `target/`, so the next build compiles only what changed. The
+hosted Rust cache is skipped there.
+
+`target/` keeps every feature set, profile, and dependency version any
+branch built, so the script prunes it before a job once it passes three
+quarters of `MOONFRAME_CI_TARGET_LIMIT_GB`, or the disk has less than
+`MOONFRAME_CI_MIN_FREE_GB` free: incremental caches first, then what no
+build has read in `MOONFRAME_CI_STALE_DAYS`, and the whole directory only
+if that is not enough.
+
+| Setting | Default |
+|---|---|
+| `MOONFRAME_CI_TARGET_LIMIT_GB` | 60 |
+| `MOONFRAME_CI_MIN_FREE_GB` | 25 |
+| `MOONFRAME_CI_STALE_DAYS` | 3 |
+
+Set them in the runner's `.env` and restart it. A VM that also builds
+Sheprd keeps that `target/` too, so the two limits share one disk.
