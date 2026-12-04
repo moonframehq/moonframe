@@ -35,6 +35,7 @@ mod drawn_text;
 mod elements;
 mod entries;
 mod entry_scopes;
+mod feedback_variants;
 mod flow_diagram;
 mod focus_keys;
 mod font_size;
