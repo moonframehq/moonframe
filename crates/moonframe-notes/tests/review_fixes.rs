@@ -290,3 +290,36 @@ fn prose_without_anchors_is_locked_by_section() {
     let added = format!("{before}\n## Agent\n\nNotes.\n");
     assert!(locks.check_edit("notes/R.md", &before, &added).is_ok());
 }
+
+#[test]
+fn agents_may_add_but_not_change_or_hide_a_persons_text() {
+    let locks = moonframe_notes::Locks {
+        sections: vec!["Notes".to_string()],
+        preamble: true,
+        ..Default::default()
+    };
+    let before = "- one\n- two\n\n## Notes\n\nFirst.\n\n## Notes\n\nSecond.\n";
+    let ok = |after: &str| locks.check_edit("n.md", before, after).is_ok();
+    // A captured bullet on top, a line at a section's end: additions pass.
+    assert!(ok(&before.replace("- one", "- zero\n- one")));
+    assert!(ok(&before.replace("Second.\n", "Second.\n\nThird.\n")));
+    // A change in the second same-titled section is seen.
+    assert!(!ok(&before.replace("Second.", "Gone.")));
+    assert!(!ok(&before.replace("\n## Notes\n\nSecond.\n", "")));
+    assert!(!ok(&before.replace("- two", "- 2")));
+}
+
+#[test]
+fn a_note_has_one_spelling() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut vault = vault_in(&temp);
+    vault.create("notes/A.md", "# A\n").unwrap();
+    for path in [
+        "notes/./A.md",
+        "notes//A.md",
+        "notes/A\nB.md",
+        "notes\\A.md",
+    ] {
+        assert!(matches!(vault.read(path), Err(Error::Invalid(_))), "{path}");
+    }
+}

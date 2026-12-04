@@ -520,6 +520,13 @@ fn an_agent_mod_cannot_rewrite_what_a_person_wrote() {
             .unwrap()
             .contains("status: draft")
     );
+    let moved = answer(
+        &mut provider,
+        "agent",
+        "c2",
+        json!({ "rename": { "from": "notes/Mine.md", "to": "notes/Taken.md" } }),
+    );
+    assert_eq!(moved["ok"], false, "{moved}");
 
     // Its own note it may change, and its changes are recorded as its own.
     let own = answer(

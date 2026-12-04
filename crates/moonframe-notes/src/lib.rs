@@ -468,8 +468,14 @@ pub(crate) fn prepare_vault_root(
 /// `path` checked as a note's place in `root` (no `..`, no hidden folders,
 /// `.md`), as a file path.
 pub(crate) fn vault_file(root: &Path, path: &str) -> Result<PathBuf, Error> {
-    let valid =
-        is_note(path) && !path.split('/').any(|part| part == "..") && !path.starts_with('/');
+    // One spelling per note: no `.`, `..` or empty parts and no control
+    // characters, so history, locks and commit messages all name it alike.
+    let valid = is_note(path)
+        && !path
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+        && !path.contains('\\')
+        && !path.chars().any(char::is_control);
     if !valid {
         return Err(Error::Invalid(format!(
             "{path} is not a note's place in the vault"

@@ -149,6 +149,12 @@ impl VaultSession {
                 Err(Error::NotFound(_)) => return Ok(()),
                 Err(error) => return Err(error),
             };
+            // A note on disk with no history under this exact name (another
+            // spelling of a tracked one, or one kept out of history) cannot be
+            // judged: refuse rather than take it as nobody's.
+            if history.log_path(path, 1, None)?.is_empty() {
+                return Err(Error::Locked(format!("{path} has no history to judge by")));
+            }
             // Judged as it would be saved: merged with what changed since `base`.
             let merged = base
                 .filter(|base| *base != before)
@@ -275,6 +281,19 @@ impl VaultSession {
     /// requiring a complete link graph and preventing concurrent background
     /// writes from interleaving with the rename's index reads or updates.
     pub(super) fn rename(&self, from: &str, to: &str) -> Result<Renamed, Error> {
+        // An agent moves only notes it wrote all of; links to the note are
+        // rewritten in a commit marked as a move, so no one's text changes hands.
+        #[cfg(feature = "history")]
+        if !self.actor().is_human()
+            && let Some(history) = &self.history
+        {
+            vault_file(&self.root, from)?;
+            self.absorb_external()?;
+            let mine = !history.log_path(from, 1, None)?.is_empty() && !history.locks(from)?.any();
+            if !mine {
+                return Err(Error::Locked(format!("{from} holds a person's writing")));
+            }
+        }
         let writer = self
             .writer
             .as_ref()
@@ -416,7 +435,15 @@ impl VaultSession {
             let touched: Vec<&str> = dirty.iter().map(String::as_str).collect();
             let message =
                 format!("Rename section \"{old_heading}\" to \"{new_heading}\" in {path}");
-            let _ = history.commit_paths(&touched, self.actor(), &message)?;
+            let _ = history.commit_paths(&[path], self.actor(), &message)?;
+            // Links elsewhere rewritten to the new heading: a move, which takes
+            // no one's text from them.
+            let others: Vec<&str> = touched.into_iter().filter(|other| *other != path).collect();
+            if !others.is_empty() {
+                let message =
+                    crate::history::moved(&format!("Rewrite links to {} sections", stem(path)));
+                let _ = history.commit_paths(&others, self.actor(), &message)?;
+            }
         }
         #[cfg(not(feature = "history"))]
         let _ = dirty;

@@ -153,9 +153,11 @@ pub(super) fn entry_of(
         .trim_end()
         .to_string();
     let trailer = format!("\n\n{}", super::MOVE_TRAILER);
+    // Only a one-line summary and the trailer: no text a note's name or a
+    // heading put in the message can pass for it.
     let (message, moved) = match message.strip_suffix(&trailer) {
-        Some(summary) => (summary.to_string(), true),
-        None => (message, false),
+        Some(summary) if !summary.contains(['\n', '\r']) => (summary.to_string(), true),
+        _ => (message, false),
     };
     HistoryEntry {
         oid: commit.id().to_string(),

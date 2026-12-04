@@ -253,37 +253,59 @@ impl Locks {
         if let Some(title) = self
             .sections
             .iter()
-            .find(|title| old.prose.get(*title) != new.prose.get(*title))
+            .find(|title| !keeps(old.prose.get(*title), new.prose.get(*title)))
         {
             return refuse(format!("section {title:?}"));
         }
-        if self.preamble && old.prose.get(PREAMBLE) != new.prose.get(PREAMBLE) {
+        if self.preamble && !keeps(old.prose.get(PREAMBLE), new.prose.get(PREAMBLE)) {
             return refuse("the text outside its sections".to_string());
         }
         Ok(())
     }
 }
 
+/// Whether each of the person's texts in `old` is still whole in the text at
+/// the same place in `new`: every line of it there, in order, with any lines
+/// added around or between them. Adding (a captured bullet, a paragraph at a
+/// section's end) passes; changing or dropping a line does not.
+fn keeps(old: Option<&Vec<String>>, new: Option<&Vec<String>>) -> bool {
+    let Some(old) = old else {
+        return true;
+    };
+    let new = new.map(Vec::as_slice).unwrap_or_default();
+    old.len() <= new.len()
+        && old.iter().zip(new).all(|(old, new)| {
+            let mut lines = new.lines().map(str::trim);
+            old.lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .all(|line| lines.any(|candidate| candidate == line))
+        })
+}
+
 #[derive(Default)]
 struct Snapshot {
-    blocks: BTreeMap<String, String>,
+    blocks: BTreeMap<String, Vec<String>>,
     props: BTreeMap<String, String>,
     link_lists: BTreeMap<String, BTreeSet<String>>,
     /// Each `##` section's text by title, and the body outside every section
     /// under [`PREAMBLE`] (when there is any).
-    prose: BTreeMap<String, String>,
+    prose: BTreeMap<String, Vec<String>>,
 }
 
-/// The key of a note's text outside its `##` sections (none has an empty title).
-const PREAMBLE: &str = "";
+/// The key of a note's text outside its `##` sections: a line break, which
+/// no heading's title (one line, even an empty one) can hold.
+const PREAMBLE: &str = "\n";
 
 impl Snapshot {
     fn of(source: &str) -> Self {
         let parsed = parse("note.md", source);
-        let mut blocks = BTreeMap::new();
+        // Every occurrence counts: a copy sharing an anchor or a title
+        // must not hide a change to another.
+        let mut blocks: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for block in parse::split_blocks(source) {
             if let Some(anchor) = block.anchor {
-                blocks.entry(anchor).or_insert(block.text);
+                blocks.entry(anchor).or_default().push(block.text);
             }
         }
         let mut props = BTreeMap::new();
@@ -300,7 +322,7 @@ impl Snapshot {
                 }
             }
         }
-        let mut prose = BTreeMap::new();
+        let mut prose: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut outside = String::new();
         let mut at = parse::body_start(source);
         for section in parse::sections(source) {
@@ -309,11 +331,12 @@ impl Snapshot {
             let body = source.get(section.body_start..section.end).unwrap_or("");
             prose
                 .entry(section.title)
-                .or_insert_with(|| body.trim().to_string());
+                .or_default()
+                .push(body.trim().to_string());
         }
         outside.push_str(source.get(at..).unwrap_or(""));
         if !outside.trim().is_empty() {
-            prose.insert(PREAMBLE.to_string(), outside.trim().to_string());
+            prose.insert(PREAMBLE.to_string(), vec![outside.trim().to_string()]);
         }
         Self {
             blocks,

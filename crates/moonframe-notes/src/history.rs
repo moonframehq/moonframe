@@ -27,7 +27,13 @@ const MOVE_TRAILER: &str = "Moonbase-Change: move";
 
 /// The message of a commit moving note `from` to `to`.
 pub(crate) fn move_message(from: &str, to: &str) -> String {
-    format!("Rename {from} -> {to}\n\n{MOVE_TRAILER}")
+    moved(&format!("Rename {from} -> {to}"))
+}
+
+/// `summary` (one line) marked as a commit that only moved notes or
+/// rewrote links to them.
+pub(crate) fn moved(summary: &str) -> String {
+    format!("{summary}\n\n{MOVE_TRAILER}")
 }
 
 /// Default author email domain when a host app does not override it.
@@ -193,6 +199,15 @@ pub struct Locks {
 }
 
 impl Locks {
+    /// Whether anything in the note is a person's.
+    pub fn any(&self) -> bool {
+        self.preamble
+            || !self.blocks.is_empty()
+            || !self.properties.is_empty()
+            || !self.entries.is_empty()
+            || !self.sections.is_empty()
+    }
+
     pub fn is_block_locked(&self, anchor: &str) -> bool {
         self.blocks.iter().any(|b| b == anchor)
     }
