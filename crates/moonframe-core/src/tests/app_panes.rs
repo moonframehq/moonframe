@@ -332,73 +332,97 @@ fn drop_cues_only_appear_when_dropping_would_change_the_layout() {
     // Start with a 2-pane horizontal split: row(main-1, main-2).
     workspace.send(SHELL, SHELL, map(&[("split", Data::from("row"))]));
 
-    let hover_pane = |workspace: &mut Workspace, source: &str, target: &str, x: f64, y: f64| {
-        workspace.send(
-            "editor",
-            "editor",
-            map(&[
-                ("action", Data::from("pane_drop")),
-                ("phase", Data::from("over")),
-                ("target", Data::from(target)),
-                ("x", Data::Number(x)),
-                ("y", Data::Number(y)),
-                (
-                    "carry",
-                    map(&[
-                        ("pane", Data::from(source)),
-                        ("scope", Data::from("tabs:main")),
-                    ]),
-                ),
-            ]),
+    let hover_pane_view =
+        |workspace: &mut Workspace, source: &str, target: &str, x: f64, y: f64| {
+            workspace.send(
+                "editor",
+                "editor",
+                map(&[
+                    ("action", Data::from("pane_drop")),
+                    ("phase", Data::from("over")),
+                    ("target", Data::from(target)),
+                    ("x", Data::Number(x)),
+                    ("y", Data::Number(y)),
+                    (
+                        "carry",
+                        map(&[
+                            ("pane", Data::from(source)),
+                            ("scope", Data::from("tabs:main")),
+                        ]),
+                    ),
+                ]),
+            );
+            format!("{:?}", workspace.slot("editor").unwrap().view().unwrap())
+        };
+
+    // Hovering a pane over itself shows no drop cue.
+    assert!(
+        !hover_pane_view(&mut workspace, "main-2", "main-2", 0.5, 0.5).contains("split-tree-drop"),
+        "dropping a pane on itself shows no cue"
+    );
+
+    // Crossing immediately into the neighboring pane's near edge (x=0.95)
+    // falls back to full-pane swap (width=1.0, height=1.0 on target leaf) with
+    // zero dead zone — and its far edge (x=0.05) also normalizes to full-pane
+    // swap instead of showing an impossible 25% strip!
+    for x in [0.95, 0.5, 0.05] {
+        let view = hover_pane_view(&mut workspace, "main-2", "main-1", x, 0.5);
+        assert!(view.contains("split-tree-drop"), "x={x}: {view}");
+        assert!(
+            view.contains(
+                "Area { left: Some(0.0), top: Some(0.0), width: Some(1.0), height: Some(1.0) }"
+            ),
+            "2-pane horizontal swap cue should fill the target pane (x={x}): {view}"
         );
-        format!("{:?}", workspace.slot("editor").unwrap().view().unwrap())
-            .contains("split-tree-drop")
-    };
+    }
 
-    // No-ops: main-2 is already immediately right of main-1, and main-1 is
-    // already immediately left of main-2.
+    // Hovering the top/bottom edge in a 2-pane horizontal split previews the
+    // exact full-width half the pane will occupy after dropping (not a 25% quarter).
+    let top_view = hover_pane_view(&mut workspace, "main-2", "main-1", 0.5, 0.1);
     assert!(
-        !hover_pane(&mut workspace, "main-2", "main-1", 0.9, 0.5),
-        "dropping right pane on left pane's right edge is a no-op"
+        top_view.contains(
+            "Area { left: Some(0.0), top: Some(0.0), width: Some(1.0), height: Some(0.5) }"
+        ),
+        "top split cue should span full width: {top_view}"
     );
+    let bottom_view = hover_pane_view(&mut workspace, "main-2", "main-1", 0.5, 0.9);
     assert!(
-        !hover_pane(&mut workspace, "main-1", "main-2", 0.1, 0.5),
-        "dropping left pane on right pane's left edge is a no-op"
+        bottom_view.contains(
+            "Area { left: Some(0.0), top: Some(0.5), width: Some(1.0), height: Some(0.5) }"
+        ),
+        "bottom split cue should span full width: {bottom_view}"
     );
 
-    // Real changes: opposite side, perpendicular axis, or center swap.
-    assert!(hover_pane(&mut workspace, "main-2", "main-1", 0.1, 0.5));
-    assert!(hover_pane(&mut workspace, "main-2", "main-1", 0.5, 0.1));
-    assert!(hover_pane(&mut workspace, "main-2", "main-1", 0.5, 0.5));
-
-    // Re-split vertically into column(main-1, main-2) and verify vertical no-ops.
+    // Dropping right pane on left pane's near edge executes the swap it previewed.
     workspace.send(
         "editor",
         "editor",
         map(&[
             ("action", Data::from("pane_drop")),
             ("phase", Data::from("drop")),
-            ("target", Data::from("main-2")),
-            ("x", Data::Number(0.5)),
-            ("y", Data::Number(0.1)),
+            ("target", Data::from("main-1")),
+            ("x", Data::Number(0.95)),
+            ("y", Data::Number(0.5)),
             (
                 "carry",
                 map(&[
-                    ("pane", Data::from("main-1")),
+                    ("pane", Data::from("main-2")),
                     ("scope", Data::from("tabs:main")),
                 ]),
             ),
         ]),
     );
-    assert!(
-        !hover_pane(&mut workspace, "main-2", "main-1", 0.5, 0.9),
-        "dropping bottom pane on top pane's bottom edge is a no-op"
+    let tab = selected_tab(&workspace);
+    let Some(Data::Map(split_root)) = tab.get("root") else {
+        panic!("expected split root after swap: {tab:?}");
+    };
+    assert_eq!(
+        split_root.get("a").and_then(|n| match n {
+            Data::Map(m) => m.get("id"),
+            _ => None,
+        }),
+        Some(&Data::from("main-2"))
     );
-    assert!(
-        !hover_pane(&mut workspace, "main-1", "main-2", 0.5, 0.1),
-        "dropping top pane on bottom pane's top edge is a no-op"
-    );
-    assert!(hover_pane(&mut workspace, "main-2", "main-1", 0.5, 0.1));
 
     // Open a second tab and verify no-op tab reorder hovers show no `.tabs-drop` highlight.
     workspace.send(bar, bar, map(&[("pick", Data::from("component:browser"))]));

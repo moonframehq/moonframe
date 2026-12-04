@@ -17,6 +17,7 @@ local tab_view = use "tab-view"
 type Drop = {
 	target: string,
 	zone: string,
+	area: Area?,
 }
 
 type State = {
@@ -40,7 +41,7 @@ local MAX_PANES_PER_TAB = 8
 local function zone_at(x: number, y: number, allow_center: boolean): string
 	local dl, dr, dt, db = x, 1 - x, y, 1 - y
 	local best = math.min(dl, dr, dt, db)
-	if allow_center and best >= 0.28 then
+	if allow_center and best >= 0.24 then
 		return "center"
 	end
 	return if best == dl then "left" elseif best == dr then "right" elseif best == dt then "top" else "bottom"
@@ -57,8 +58,7 @@ local function leaf_count(node: any): number
 end
 
 -- Flattens associative same-axis splits into a canonical signature string so
--- no-op drops (moving a pane onto the adjacent edge it already occupies) never
--- show a misleading drop cue.
+-- equivalent visual layouts compare equal.
 local function layout_key(node: any): string
 	if not node then
 		return ""
@@ -79,13 +79,7 @@ local function layout_key(node: any): string
 	return `{node.kind}({table.concat(parts, ",")})`
 end
 
-local function would_move_change(root: any, source_id: string, target_id: string, zone: string): boolean
-	if not root or source_id == target_id then
-		return false
-	end
-	if zone == "center" then
-		return true
-	end
+local function simulate_move(root: any, source_id: string, target_id: string, zone: string): any
 	local function remove(n: any): any
 		if not n then
 			return nil
@@ -117,8 +111,68 @@ local function would_move_change(root: any, source_id: string, target_id: string
 		return { kind = n.kind, a = insert(n.a), b = insert(n.b) }
 	end
 	local without = remove(root)
-	local after = without and insert(without)
-	return after ~= nil and layout_key(root) ~= layout_key(after)
+	return without and insert(without)
+end
+
+local function simulate_swap(node: any, a_id: string, b_id: string): any
+	if not node then
+		return nil
+	end
+	if node.kind ~= "row" and node.kind ~= "column" then
+		local id = if node.id == a_id then b_id elseif node.id == b_id then a_id else node.id
+		return { id = id, kind = "leaf" }
+	end
+	return { kind = node.kind, a = simulate_swap(node.a, a_id, b_id), b = simulate_swap(node.b, a_id, b_id) }
+end
+
+local function node_bounds(node: any, id: string, x: number, y: number, w: number, h: number): Area?
+	if not node then
+		return nil
+	end
+	if node.kind ~= "row" and node.kind ~= "column" then
+		return if node.id == id then { left = x, top = y, width = w, height = h } else nil
+	end
+	if node.kind == "row" then
+		return node_bounds(node.a, id, x, y, w * 0.5, h)
+			or node_bounds(node.b, id, x + w * 0.5, y, w * 0.5, h)
+	end
+	return node_bounds(node.a, id, x, y, w, h * 0.5)
+		or node_bounds(node.b, id, x, y + h * 0.5, w, h * 0.5)
+end
+
+-- Resolves a pane drag over `target_id` into the zone to execute and an
+-- optional tree-wide post-drop preview area (`nil` for center swap, which
+-- highlights `target_id`'s exact bounds directly).
+-- No-op edges fall back immediately to center swap (zero dead zone on pane
+-- entry), and edges whose post-drop layout equals swapping normalize to center
+-- swap so the cue never previews an impossible half-width strip.
+local function resolve_pane_drop(root: any, source_id: string, target_id: string, x: number, y: number): (string?, Area?)
+	if not root or source_id == target_id then
+		return nil, nil
+	end
+	local zone = zone_at(x, y, true)
+	if zone == "center" then
+		return "center", nil
+	end
+	local after = simulate_move(root, source_id, target_id, zone)
+	if not after then
+		return nil, nil
+	end
+	local after_key = layout_key(after)
+	if after_key == layout_key(root) or after_key == layout_key(simulate_swap(root, source_id, target_id)) then
+		return "center", nil
+	end
+	return zone, node_bounds(after, source_id, 0, 0, 1, 1)
+end
+
+local function same_area(a: Area?, b: Area?): boolean
+	if a == nil and b == nil then
+		return true
+	end
+	if a == nil or b == nil then
+		return false
+	end
+	return a.left == b.left and a.top == b.top and a.width == b.width and a.height == b.height
 end
 
 -- Files that open in the markdown editor.
@@ -205,6 +259,7 @@ return mod {
 				end
 			elseif msg.phase == "over" then
 				local zone: string? = nil
+				local area: Area? = nil
 				if carried and type(target_id) == "string" and state.tab ~= nil then
 					if carried.kind == "tab" and type(carried.tab) == "string" then
 						local current_panes = if state.tab.root then leaf_count(state.tab.root) else 1
@@ -213,16 +268,13 @@ return mod {
 							zone = zone_at(msg.x or 0.5, msg.y or 0.5, false)
 						end
 					elseif type(carried.pane) == "string" then
-						local candidate = zone_at(msg.x or 0.5, msg.y or 0.5, true)
-						if would_move_change(state.tab.root, carried.pane, target_id, candidate) then
-							zone = candidate
-						end
+						zone, area = resolve_pane_drop(state.tab.root, carried.pane, target_id, msg.x or 0.5, msg.y or 0.5)
 					end
 				end
 				if not zone then
 					state.drop = nil
-				elseif not state.drop or state.drop.target ~= target_id or state.drop.zone ~= zone then
-					state.drop = { target = target_id, zone = zone }
+				elseif not state.drop or state.drop.target ~= target_id or state.drop.zone ~= zone or not same_area(state.drop.area, area) then
+					state.drop = { target = target_id, zone = zone, area = area }
 				end
 			elseif msg.phase == "drop" then
 				state.drop = nil
@@ -233,8 +285,8 @@ return mod {
 							{ to = STRIP, msg = { tab_into_pane = { source_tab = carried.tab, target = target_id, zone = zone } } },
 						}
 					elseif type(carried.pane) == "string" then
-						local zone = zone_at(msg.x or 0.5, msg.y or 0.5, true)
-						if would_move_change(state.tab.root, carried.pane, target_id, zone) then
+						local zone = resolve_pane_drop(state.tab.root, carried.pane, target_id, msg.x or 0.5, msg.y or 0.5)
+						if zone then
 							return state, {
 								{ to = STRIP, msg = { pane_move = { source = carried.pane, target = target_id, zone = zone } } },
 							}
@@ -294,6 +346,7 @@ return mod {
 			scope = SCOPE,
 			drop_target = state.drop and state.drop.target,
 			drop_zone = state.drop and state.drop.zone,
+			drop_area = state.drop and state.drop.area,
 			movable = movable,
 			default_cwd = if files and files.available then files.cwd or files.path else nil,
 			wait_cwd = files == nil,

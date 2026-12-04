@@ -70,6 +70,7 @@ type Tab = {
 type Drop = {
 	target: string,
 	zone: string,
+	area: Area?,
 }
 
 type State = {
@@ -131,7 +132,7 @@ end
 local function zone_at(x: number, y: number, allow_center: boolean): string
 	local dl, dr, dt, db = x, 1 - x, y, 1 - y
 	local best = math.min(dl, dr, dt, db)
-	if allow_center and best >= 0.28 then return "center" end
+	if allow_center and best >= 0.24 then return "center" end
 	return if best == dl then "left" elseif best == dr then "right" elseif best == dt then "top" else "bottom"
 end
 
@@ -414,43 +415,65 @@ local function layout_key(node: SplitNode?): string
 	return `{node.kind}({table.concat(parts, ",")})`
 end
 
+local function swap_leaves_node(node: SplitNode, a_id: string, b_id: string): SplitNode
+	if node.kind ~= "row" and node.kind ~= "column" then
+		return { id = if node.id == a_id then b_id elseif node.id == b_id then a_id else node.id, kind = "leaf" }
+	end
+	return { id = node.id, kind = node.kind, a = node.a and swap_leaves_node(node.a, a_id, b_id), b = node.b and swap_leaves_node(node.b, a_id, b_id) }
+end
+
+local function node_bounds(node: SplitNode?, id: string, x: number, y: number, w: number, h: number): Area?
+	if not node then return nil end
+	if node.kind ~= "row" and node.kind ~= "column" then
+		return if node.id == id then { left = x, top = y, width = w, height = h } else nil
+	end
+	if node.kind == "row" then
+		return node_bounds(node.a, id, x, y, w * 0.5, h) or node_bounds(node.b, id, x + w * 0.5, y, w * 0.5, h)
+	end
+	return node_bounds(node.a, id, x, y, w, h * 0.5) or node_bounds(node.b, id, x, y + h * 0.5, w, h * 0.5)
+end
+
+local function simulate_pane_move(root: SplitNode, source_id: string, target_id: string, zone: string): SplitNode?
+	local without = replace_node(root, source_id, function() return nil end)
+	if not without then return nil end
+	local dir, before = if zone == "top" or zone == "bottom" then "column" else "row", zone == "left" or zone == "top"
+	local inserted: SplitNode = { id = source_id, kind = "leaf" }
+	return replace_node(without, target_id, function(existing)
+		return { id = "", kind = dir, a = if before then inserted else existing, b = if before then existing else inserted }
+	end)
+end
+
+local function resolve_pane_drop(root: SplitNode?, source_id: string, target_id: string, x: number, y: number): (string?, Area?)
+	if not root or source_id == target_id then return nil, nil end
+	local zone = zone_at(x, y, true)
+	if zone == "center" then return "center", nil end
+	local after = simulate_pane_move(root, source_id, target_id, zone)
+	if not after then return nil, nil end
+	local after_key = layout_key(after)
+	if after_key == layout_key(root) or after_key == layout_key(swap_leaves_node(root, source_id, target_id)) then
+		return "center", nil
+	end
+	return zone, node_bounds(after, source_id, 0, 0, 1, 1)
+end
+
 local function would_move_change(root: SplitNode?, source_id: string, target_id: string, zone: string): boolean
 	if not root or source_id == target_id then return false end
 	if zone == "center" then return true end
-	local without = replace_node(root, source_id, function() return nil end)
-	if not without then return false end
-	local dir, before = if zone == "top" or zone == "bottom" then "column" else "row", zone == "left" or zone == "top"
-	local inserted: SplitNode = { id = source_id, kind = "leaf" }
-	local after = replace_node(without, target_id, function(existing)
-		return { id = "", kind = dir, a = if before then inserted else existing, b = if before then existing else inserted }
-	end)
+	local after = simulate_pane_move(root, source_id, target_id, zone)
 	return after ~= nil and layout_key(root) ~= layout_key(after)
 end
 
 -- Rearranges `source_id` onto `target_id`'s `zone` inside its tab.
 local function move_pane(state: State, props: Props, source_id: string, target_id: string, zone: string): boolean
 	local tab = find_pane(state, source_id)
-	if not tab or tab ~= find_pane(state, target_id) or not tab.root or not tab.panes then
-		return false
-	end
-	if not tab.panes[source_id] or not tab.panes[target_id] or not would_move_change(tab.root, source_id, target_id, zone) then
-		return false
-	end
+	if not tab or tab ~= find_pane(state, target_id) or not tab.root or not tab.panes then return false end
+	if not tab.panes[source_id] or not tab.panes[target_id] or not would_move_change(tab.root, source_id, target_id, zone) then return false end
 	if zone == "center" then
-		local function swap_leaves(node: SplitNode): SplitNode
-			if node.kind ~= "row" and node.kind ~= "column" then
-				local id = if node.id == source_id then target_id elseif node.id == target_id then source_id else node.id
-				return { id = id, kind = "leaf" }
-			end
-			return { id = node.id, kind = node.kind, a = node.a and swap_leaves(node.a), b = node.b and swap_leaves(node.b) }
-		end
-		tab.root = swap_leaves(tab.root)
+		tab.root = swap_leaves_node(tab.root, source_id, target_id)
 	else
 		local without = replace_node(tab.root, source_id, function() return nil end)
 		local next_root = without and insert_split(state, props, without, target_id, { id = source_id, kind = "leaf" }, zone)
-		if not next_root then
-			return false
-		end
+		if not next_root then return false end
 		tab.root = next_root
 	end
 	tab.focus, tab.zoom = source_id, nil
@@ -825,7 +848,7 @@ return component {
 				if state.drop and state.drop.target == target_id then state.drop = nil end
 				return
 			elseif msg.phase == "over" then
-				local zone: string? = nil
+				local zone: string?, area: Area? = nil, nil
 				if carried and type(target_id) == "string" then
 					local target_tab = find_pane(state, target_id)
 					if carried.kind == "tab" and type(carried.tab) == "string" then
@@ -835,22 +858,25 @@ return component {
 							zone = zone_at(msg.x or 0.5, msg.y or 0.5, false)
 						end
 					elseif type(carried.pane) == "string" and target_tab and target_tab == find_pane(state, carried.pane) then
-						local candidate = zone_at(msg.x or 0.5, msg.y or 0.5, true)
-						if would_move_change(target_tab.root, carried.pane, target_id, candidate) then zone = candidate end
+						zone, area = resolve_pane_drop(target_tab.root, carried.pane, target_id, msg.x or 0.5, msg.y or 0.5)
 					end
 				end
-				if not zone then state.drop = nil
-				elseif not state.drop or state.drop.target ~= target_id or state.drop.zone ~= zone then
-					state.drop = { target = target_id, zone = zone }
-				end
+				local prev = state.drop
+				local same = prev and prev.target == target_id and prev.zone == zone
+					and (prev.area == nil) == (area == nil)
+					and (not prev.area or not area or (prev.area.left == area.left and prev.area.top == area.top and prev.area.width == area.width and prev.area.height == area.height))
+				if not zone then state.drop = nil elseif not same then state.drop = { target = target_id, zone = zone, area = area } end
 				return
 			elseif msg.phase == "drop" then
 				state.drop = nil
 				if not carried or type(target_id) ~= "string" then return end
-				local changed = if carried.kind == "tab" and type(carried.tab) == "string"
-					then merge_tab_into_pane(state, props, carried.tab, target_id, zone_at(msg.x or 0.5, msg.y or 0.5, false))
-					elseif type(carried.pane) == "string" then move_pane(state, props, carried.pane, target_id, zone_at(msg.x or 0.5, msg.y or 0.5, true))
-					else false
+				local target_tab, changed = find_pane(state, target_id), false
+				if carried.kind == "tab" and type(carried.tab) == "string" then
+					changed = merge_tab_into_pane(state, props, carried.tab, target_id, zone_at(msg.x or 0.5, msg.y or 0.5, false))
+				elseif type(carried.pane) == "string" and target_tab then
+					local zone = resolve_pane_drop(target_tab.root, carried.pane, target_id, msg.x or 0.5, msg.y or 0.5)
+					changed = zone ~= nil and move_pane(state, props, carried.pane, target_id, zone)
+				end
 				if not changed then return end
 			else
 				return
@@ -943,6 +969,7 @@ return component {
 				scope = scope,
 				drop_target = state.drop and state.drop.target,
 				drop_zone = state.drop and state.drop.zone,
+				drop_area = state.drop and state.drop.area,
 				movable = app and app.modifiers and app.modifiers.secondary == true or false,
 			}
 		else

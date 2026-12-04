@@ -45,6 +45,7 @@ type Props = {
 	scope: string?,
 	drop_target: string?,
 	drop_zone: string?,
+	drop_area: Area?,
 	movable: boolean?,
 	-- Default working directory for terminal panes that have no explicit `cwd`.
 	default_cwd: string?,
@@ -138,6 +139,7 @@ return component {
 		["scope"] = "drag scope (such as `tabs:main`) enabling Cmd-drag whole-pane moves and 5-zone drop preview via `split-tree`",
 		["drop_target"] = "leaf id currently hovered by a carried pane or tab",
 		["drop_zone"] = "active drop zone (`left`, `right`, `top`, `bottom`, or `center`)",
+		["drop_area"] = "optional tree-wide normalized `{ left, top, width, height }` drop preview overlay",
 		["movable"] = "highlights frames while the move modifier is held (`app.modifiers.secondary`)",
 		["default_cwd"] = "working directory injected for terminal panes without an explicit `cwd`",
 		["wait_cwd"] = "delays starting terminal panes until `default_cwd` is known",
@@ -204,6 +206,7 @@ tab_view { tab = state.tab, kinds = app.kinds, scope = "tabs:main", movable = ap
 				scope = props.scope,
 				drop_target = props.drop_target,
 				drop_zone = props.drop_zone,
+				drop_area = props.drop_area,
 				-- `pane_frame` already draws `.pane-frame-movable` + grip handle.
 				movable = false,
 			}
@@ -228,6 +231,7 @@ tab_view { tab = state.tab, kinds = app.kinds, scope = "tabs:main", movable = ap
 			scope = props.scope,
 			drop_target = props.drop_target,
 			drop_zone = props.drop_zone,
+			drop_area = props.drop_area,
 			movable = props.movable,
 		}
 	end,
