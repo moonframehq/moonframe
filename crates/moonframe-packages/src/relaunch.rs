@@ -33,7 +33,12 @@ pub fn after_exit() -> io::Result<()> {
         },
         None => (exe, arguments),
     };
-    spawn_after(std::process::id(), &program, &arguments)
+    let started = spawn_after(std::process::id(), &program, &arguments);
+    if started.is_err() {
+        // Nothing will start, and this app stays: no launch should wait.
+        take_note_back();
+    }
+    started
 }
 
 /// The `.app` bundle `exe` runs from (`X.app/Contents/MacOS/x`), on macOS.
@@ -180,6 +185,12 @@ pub fn relaunch_note(lock: &Path) -> PathBuf {
 fn leave_note() {
     if let Some(lock) = HELD_LOCK.get() {
         let _ = std::fs::write(relaunch_note(lock), std::process::id().to_string());
+    }
+}
+
+fn take_note_back() {
+    if let Some(lock) = HELD_LOCK.get() {
+        let _ = std::fs::remove_file(relaunch_note(lock));
     }
 }
 

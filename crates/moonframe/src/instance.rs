@@ -57,15 +57,19 @@ pub(crate) fn claim(inbox: &Path) -> Claim {
         },
     };
     // A relaunch of the running app left a note: it is leaving, so wait
-    // for it to let go rather than hand over to it.
+    // for it to let go rather than hand over to it. Read again each time:
+    // once the new one holds the lock it takes the note away, and another
+    // launch waiting meanwhile hands over to it.
     let note = relaunch_note(&path);
-    let relaunched = std::fs::metadata(&note)
-        .and_then(|note| note.modified())
-        .is_ok_and(|left| left.elapsed().is_ok_and(|age| age < RELAUNCH_WAIT));
+    let relaunched = || {
+        std::fs::metadata(&note)
+            .and_then(|note| note.modified())
+            .is_ok_and(|left| left.elapsed().is_ok_and(|age| age < RELAUNCH_WAIT))
+    };
     let waited = Instant::now();
     let taken = loop {
         match file.try_lock() {
-            Err(TryLockError::WouldBlock) if relaunched && waited.elapsed() < RELAUNCH_WAIT => {
+            Err(TryLockError::WouldBlock) if waited.elapsed() < RELAUNCH_WAIT && relaunched() => {
                 std::thread::sleep(Duration::from_millis(100));
             },
             taken => break taken,
@@ -146,6 +150,32 @@ mod tests {
         assert!(started.elapsed() >= Duration::from_millis(200));
         assert!(!relaunch_note(&path).exists());
         leaving.join().unwrap();
+    }
+
+    #[test]
+    fn a_launch_waiting_on_a_relaunch_hands_over_once_the_note_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = dir.path().join("panes-89ab");
+        let path = lock_file(&inbox);
+        let held = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        held.lock().unwrap();
+        let note = relaunch_note(&path);
+        std::fs::write(&note, "1").unwrap();
+        // Another launch won the lock and took the note away.
+        let taken = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            std::fs::remove_file(note).unwrap();
+        });
+        let started = Instant::now();
+        assert_eq!(claim(&inbox), Claim::Running);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        taken.join().unwrap();
+        drop(held);
     }
 
     #[test]
