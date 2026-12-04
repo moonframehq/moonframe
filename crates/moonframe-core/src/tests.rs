@@ -49,6 +49,7 @@ mod list_scoped;
 mod list_scroll;
 mod maps;
 mod markdown_tooltips;
+mod menu_avatar_cost;
 mod menu_checks;
 mod messaging;
 mod mods;
