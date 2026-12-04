@@ -6,7 +6,7 @@ use {
     serde_json::Value,
     std::{
         fs,
-        io::Write as _,
+        io::{Read as _, Write as _},
         path::{Path, PathBuf},
     },
 };
@@ -15,6 +15,8 @@ use {
 pub(crate) const OPEN_FAILED: &str = "Could not open WAV file";
 /// Uniform error for save path failures so `save` cannot probe folder or target existence.
 const SAVE_FAILED: &str = "Could not save WAV file";
+/// Maximum WAV file size accepted by `open` (256 MiB, ~22 min stereo 48 kHz 32-bit float).
+pub(crate) const MAX_WAV_OPEN_BYTES: u64 = 256 * 1024 * 1024;
 
 pub(crate) fn read_allowed_folders(settings: &Data) -> Vec<PathBuf> {
     let json = to_json(settings);
@@ -62,7 +64,7 @@ pub(crate) fn resolve_open_path(raw: &str, roots: &[PathBuf]) -> Result<PathBuf,
     }
     // Reject symlinks directly so a link inside an allowed folder cannot reach out.
     let meta = fs::symlink_metadata(&path).map_err(|_| OPEN_FAILED.to_owned())?;
-    if meta.file_type().is_symlink() || !meta.is_file() {
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_WAV_OPEN_BYTES {
         return Err(OPEN_FAILED.into());
     }
     let canonical = path.canonicalize().map_err(|_| OPEN_FAILED.to_owned())?;
@@ -70,6 +72,26 @@ pub(crate) fn resolve_open_path(raw: &str, roots: &[PathBuf]) -> Result<PathBuf,
         return Err(OPEN_FAILED.into());
     }
     Ok(canonical)
+}
+
+/// Reads up to `limit` bytes from `path`, failing with [`OPEN_FAILED`] if the
+/// file is not a regular file or exceeds `limit` (guarding against growth
+/// between `resolve_open_path` and reading).
+pub(crate) fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
+    let file = fs::File::open(path).map_err(|_| OPEN_FAILED.to_owned())?;
+    let meta = file.metadata().map_err(|_| OPEN_FAILED.to_owned())?;
+    if !meta.is_file() || meta.len() > limit {
+        return Err(OPEN_FAILED.into());
+    }
+    let cap = usize::try_from(meta.len().min(limit)).unwrap_or(0);
+    let mut bytes = Vec::with_capacity(cap);
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|_| OPEN_FAILED.to_owned())?;
+    if bytes.len() as u64 > limit {
+        return Err(OPEN_FAILED.into());
+    }
+    Ok(bytes)
 }
 
 pub(crate) fn resolve_save_path(

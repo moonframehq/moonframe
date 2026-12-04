@@ -2,7 +2,7 @@ use {
     super::*,
     moonframe_providers::{Event, Events, from_json},
     serde_json::json,
-    std::{path::Path, sync::atomic::AtomicBool},
+    std::{fs, path::Path, sync::atomic::AtomicBool},
 };
 
 struct MockCapture {
@@ -626,4 +626,28 @@ fn stream_resampler_matches_continuous_resampling_across_uneven_chunks() {
         }
     }
     assert_eq!(out, vec![0.0]);
+}
+
+#[test]
+fn open_rejects_oversized_wav_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+
+    // Small file: read_bounded accepts at the exact limit and rejects above it.
+    let small = root.join("small.wav");
+    fs::write(&small, [0u8; 16]).unwrap();
+    assert_eq!(read_bounded(&small, 16).unwrap().len(), 16);
+    assert_eq!(read_bounded(&small, 15).unwrap_err(), OPEN_FAILED);
+
+    // Sparse file one byte past MAX_WAV_OPEN_BYTES: rejected before reading.
+    let giant = root.join("giant.wav");
+    let f = fs::File::create(&giant).unwrap();
+    f.set_len(MAX_WAV_OPEN_BYTES + 1).unwrap();
+    drop(f);
+    let err = resolve_open_path(&giant.to_string_lossy(), &[root]).unwrap_err();
+    assert_eq!(err, OPEN_FAILED);
+    assert_eq!(
+        read_bounded(&giant, MAX_WAV_OPEN_BYTES).unwrap_err(),
+        OPEN_FAILED
+    );
 }

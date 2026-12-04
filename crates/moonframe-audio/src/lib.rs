@@ -37,13 +37,13 @@ pub use {
 use {
     buffer::channel_name,
     files::{
-        OPEN_FAILED, read_allowed_folders, resolve_open_path, resolve_save_path, write_atomic,
+        MAX_WAV_OPEN_BYTES, OPEN_FAILED, read_allowed_folders, read_bounded, resolve_open_path,
+        resolve_save_path, write_atomic,
     },
     moonframe_core::Data,
     moonframe_providers::{Handle, Mods, Native, from_json, owner, to_json},
     serde_json::{Value, json},
     std::{
-        fs,
         path::PathBuf,
         sync::{
             Arc, Mutex, MutexGuard, PoisonError,
@@ -667,7 +667,7 @@ impl AudioProvider {
                     .and_then(Value::as_str)
                     .ok_or(OPEN_FAILED)?;
                 let path = resolve_open_path(raw, &self.allowed_folders)?;
-                let bytes = fs::read(&path).map_err(|_| OPEN_FAILED.to_owned())?;
+                let bytes = read_bounded(&path, MAX_WAV_OPEN_BYTES)?;
                 let decoded = wav::decode(&bytes).map_err(|_| OPEN_FAILED.to_owned())?;
                 self.buffer = AudioBuffer::from_channels(
                     decoded.channels,
