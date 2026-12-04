@@ -237,6 +237,14 @@ local function normalize_tab(state: State, tab: Tab)
 	tab.panes = kept
 	if not tab.focus or not kept[tab.focus] then tab.focus = ids[1] end
 	if tab.zoom and not kept[tab.zoom] then tab.zoom = nil end
+	-- If the pane whose id this tab inherited was closed or torn off, re-key
+	-- the remaining split tab to a surviving pane id so a detached tab never
+	-- collides with it.
+	if not kept[tab.id] and tab.focus then
+		local old_id = tab.id
+		tab.id = tab.focus
+		if state.selected == old_id then state.selected = tab.id end
+	end
 	sync_tab_summary(tab)
 end
 
@@ -298,7 +306,17 @@ local function open_asked(state: State, props: Props, asked: any)
 	local wanted = type(asked.props) == "table" and asked.props or {}
 	if wanted.path ~= nil then
 		for _, tab in state.tabs do
-			if not tab.root and tab.kind == asked.kind and tab.props.path == wanted.path and tab.props.root == wanted.root then
+			if tab.root and tab.panes then
+				for id, pane in tab.panes do
+					if pane.kind == asked.kind and pane.props.path == wanted.path and pane.props.root == wanted.root then
+						tab.focus = id
+						if tab.zoom and tab.zoom ~= id then tab.zoom = nil end
+						sync_tab_summary(tab)
+						show_tab(state, tab.id)
+						return true
+					end
+				end
+			elseif tab.kind == asked.kind and tab.props.path == wanted.path and tab.props.root == wanted.root then
 				show_tab(state, tab.id)
 				return true
 			end
@@ -484,13 +502,9 @@ end
 -- Moves a pane into another tab (as a split) or into a brand-new tab (`dest == nil`).
 local function move_pane_to_tab(state: State, props: Props, pane_id: string, dest_tab_id: string?): boolean
 	local source_tab, pane = find_pane(state, pane_id)
-	if not source_tab or not pane then
-		return false
-	end
+	if not source_tab or not pane then return false end
 	if dest_tab_id == nil then
-		if not source_tab.root then
-			return false
-		end
+		if not source_tab.root then return false end
 		local moved = clone_pane(pane)
 		close_pane(state, pane_id)
 		table.insert(state.tabs, moved :: any)
@@ -498,9 +512,7 @@ local function move_pane_to_tab(state: State, props: Props, pane_id: string, des
 		return true
 	end
 	local dest_tab: Tab? = if dest_tab_id ~= source_tab.id then find(state.tabs, "id", dest_tab_id) else nil
-	if not dest_tab or #all_leaf_ids(dest_tab) >= MAX_PANES_PER_TAB then
-		return false
-	end
+	if not dest_tab or #all_leaf_ids(dest_tab) >= MAX_PANES_PER_TAB then return false end
 	local moved = clone_pane(pane)
 	close_pane(state, pane_id)
 	ensure_split(dest_tab)
@@ -517,34 +529,21 @@ end
 local function merge_tab_into_pane(state: State, props: Props, source_tab_id: string, target_pane_id: string, zone: string): boolean
 	local source_tab: Tab?, source_index = find(state.tabs, "id", source_tab_id)
 	local dest_tab = find_pane(state, target_pane_id)
-	if not source_tab or not source_index or not dest_tab or source_tab == dest_tab then
-		return false
-	end
+	if not source_tab or not source_index or not dest_tab or source_tab == dest_tab then return false end
 	local source_ids = all_leaf_ids(source_tab)
-	if #all_leaf_ids(dest_tab) + #source_ids > MAX_PANES_PER_TAB then
-		return false
-	end
+	if #all_leaf_ids(dest_tab) + #source_ids > MAX_PANES_PER_TAB then return false end
 	ensure_split(dest_tab)
-	local dest_panes = dest_tab.panes :: { [string]: Pane }
-	local source_root: SplitNode
+	local dest_panes, source_root: SplitNode = dest_tab.panes :: { [string]: Pane }, { id = source_tab.id, kind = "leaf" }
 	if source_tab.root and source_tab.panes then
 		source_root = source_tab.root
-		for id, pane in source_tab.panes do
-			dest_panes[id] = clone_pane(pane)
-		end
+		for id, pane in source_tab.panes do dest_panes[id] = clone_pane(pane) end
 	else
-		local sole: SplitNode = { id = source_tab.id, kind = "leaf" }
-		source_root = sole
 		dest_panes[source_tab.id] = clone_pane(source_tab)
 	end
 	table.remove(state.tabs, source_index)
 	local next_root = insert_split(state, props, dest_tab.root :: SplitNode, target_pane_id, source_root, zone)
-	if not next_root then
-		return false
-	end
-	dest_tab.root = next_root
-	dest_tab.focus = source_tab.focus or source_ids[1] or dest_tab.focus
-	dest_tab.zoom = nil
+	if not next_root then return false end
+	dest_tab.root, dest_tab.focus, dest_tab.zoom = next_root, source_tab.focus or source_ids[1] or dest_tab.focus, nil
 	sync_tab_summary(dest_tab)
 	show_tab(state, dest_tab.id)
 	return true
@@ -566,11 +565,7 @@ local function reorder_tab(state: State, source_tab_id: string, target_tab_id: s
 	if not source_tab or not from_index then return false end
 	table.remove(state.tabs, from_index)
 	local _, next_index = find(state.tabs, "id", target_tab_id)
-	if not next_index then
-		table.insert(state.tabs, source_tab)
-		return true
-	end
-	table.insert(state.tabs, if after then next_index + 1 else next_index, source_tab)
+	table.insert(state.tabs, if not next_index then #state.tabs + 1 elseif after then next_index + 1 else next_index, source_tab)
 	return true
 end
 

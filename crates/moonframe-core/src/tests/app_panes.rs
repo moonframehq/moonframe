@@ -463,3 +463,109 @@ fn drop_cues_only_appear_when_dropping_would_change_the_layout() {
         "dragging tab 2 onto left half of tab 1 reorders tabs"
     );
 }
+
+#[test]
+fn detaching_original_pane_from_three_pane_split_keeps_unique_tab_ids_and_dedups_open_files() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let memory = Memory::default();
+    let mut workspace = Workspace::open_with(root.as_path(), false, Some(Box::new(memory.clone())));
+    let bar = "shell/tabbed#main";
+
+    // Build a 3-pane split (main-1, main-2, main-4).
+    workspace.send(SHELL, SHELL, map(&[("split", Data::from("row"))]));
+    workspace.send(SHELL, SHELL, map(&[("split", Data::from("column"))]));
+    assert_eq!(tab_ids(&memory), ["main-1"]);
+
+    // Tear the original pane (main-1) off onto `+`: the remaining 2-pane tab
+    // must re-key to a surviving pane id so both tabs have distinct IDs.
+    workspace.send(
+        bar,
+        bar,
+        map(&[
+            ("action", Data::from("tab_drop")),
+            ("phase", Data::from("drop")),
+            (
+                "carry",
+                map(&[
+                    ("pane", Data::from("main-1")),
+                    ("scope", Data::from("tabs:main")),
+                ]),
+            ),
+        ]),
+    );
+    let ids = tab_ids(&memory);
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1], "detached tab must not collide: {ids:?}");
+    assert_eq!(ids[1], "main-1");
+    assert_eq!(
+        selected_tab(&workspace).get("id"),
+        Some(&Data::from("main-1"))
+    );
+
+    // Open a markdown file, merge it into the split tab, then ask to open the
+    // same file again: it must select & focus the existing pane rather than
+    // opening a duplicate editor tab.
+    workspace.send(
+        "editor",
+        "editor",
+        map(&[
+            ("open", Data::from("README.md")),
+            ("root", Data::from("/tmp/proj")),
+        ]),
+    );
+    let after_open = tab_ids(&memory);
+    assert_eq!(after_open.len(), 3);
+    let md_tab_id = after_open[2].clone();
+    // Select the first split tab, then merge the markdown tab into it.
+    workspace.send(
+        bar,
+        bar,
+        map(&[("select", Data::from(after_open[0].as_str()))]),
+    );
+    let target_pane = selected_tab(&workspace)
+        .get("focus")
+        .and_then(|v| match v {
+            Data::String(s) => Some(s.clone()),
+            _ => None,
+        })
+        .unwrap();
+    workspace.send(
+        "editor",
+        "editor",
+        map(&[
+            ("action", Data::from("pane_drop")),
+            ("phase", Data::from("drop")),
+            ("target", Data::from(target_pane)),
+            ("x", Data::Number(0.9)),
+            ("y", Data::Number(0.5)),
+            (
+                "carry",
+                map(&[
+                    ("kind", Data::from("tab")),
+                    ("tab", Data::from(md_tab_id.as_str())),
+                    ("scope", Data::from("tabs:main")),
+                ]),
+            ),
+        ]),
+    );
+    assert_eq!(tab_ids(&memory).len(), 2);
+
+    // Switch to the other tab (`main-1`), then re-open README.md: must jump
+    // back to the split tab and focus `md_tab_id` instead of adding a 3rd tab.
+    workspace.send(bar, bar, map(&[("select", Data::from("main-1"))]));
+    workspace.send(
+        "editor",
+        "editor",
+        map(&[
+            ("open", Data::from("README.md")),
+            ("root", Data::from("/tmp/proj")),
+        ]),
+    );
+    assert_eq!(
+        tab_ids(&memory).len(),
+        2,
+        "must not open a duplicate editor tab"
+    );
+    let focused_tab = selected_tab(&workspace);
+    assert_eq!(focused_tab.get("focus"), Some(&Data::from(md_tab_id)));
+}
