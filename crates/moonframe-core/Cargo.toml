@@ -30,3 +30,7 @@ url.workspace             = true
 qrcode.workspace     = true
 serde_json.workspace = true
 tempfile.workspace   = true
+
+[[bench]]
+harness = false
+name    = "carry_modifiers_bench"
