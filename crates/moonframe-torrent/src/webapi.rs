@@ -178,6 +178,7 @@ fn handle(stream: TcpStream, calls: &Sender<Call>, port: u16) {
         204 => "No Content",
         400 => "Bad Request",
         403 => "Forbidden",
+        405 => "Method Not Allowed",
         404 => "Not Found",
         409 => "Conflict",
         415 => "Unsupported Media Type",
@@ -529,6 +530,13 @@ pub(crate) fn answer(
     }
     let route = call.path.split('?').next().unwrap_or("");
     if route == "auth/login" {
+        // Only a POST signs in, as in qBittorrent: a browser sends `Origin`
+        // with every cross-site POST, so a web page's is refused above,
+        // whereas a plain cross-site GET may come with neither `Origin` nor
+        // `Referer` and must not count as a wrong guess.
+        if call.method != "POST" {
+            return Answer::text(405, "Sign in with a POST");
+        }
         if gate.shut_until.is_some_and(|until| Instant::now() < until) {
             return Answer::text(403, "Too many failed sign-ins: wait, then try again");
         }
@@ -643,10 +651,10 @@ mod tests {
             username: String::new(),
             password: String::new(),
         });
-        let mut sign_in = |gate: &mut Gate, password: &str| {
+        let mut sign_in = |gate: &mut Gate, method: &str, password: &str| {
             let (reply, _answers) = mpsc::channel();
             let call = Call {
-                method: "POST".to_owned(),
+                method: method.to_owned(),
                 path: "auth/login".to_owned(),
                 form: vec![("password".to_owned(), password.to_owned())],
                 files: Vec::new(),
@@ -658,16 +666,26 @@ mod tests {
             let answer = answer(&mut client, gate, &call, false);
             (answer.status, String::from_utf8(answer.body).unwrap())
         };
+        for _ in 0..GUESSES * 2 {
+            assert_eq!(
+                sign_in(&mut gate, "GET", "guess").0,
+                405,
+                "a GET is no guess"
+            );
+        }
         for _ in 0..GUESSES {
-            assert_eq!(sign_in(&mut gate, "guess"), (200, "Fails.".to_owned()));
+            assert_eq!(
+                sign_in(&mut gate, "POST", "guess"),
+                (200, "Fails.".to_owned())
+            );
         }
         assert_eq!(
-            sign_in(&mut gate, "right").0,
+            sign_in(&mut gate, "POST", "right").0,
             403,
             "shut, even to the right one"
         );
         gate.shut_until = None;
-        assert_eq!(sign_in(&mut gate, "right"), (200, "Ok.".to_owned()));
+        assert_eq!(sign_in(&mut gate, "POST", "right"), (200, "Ok.".to_owned()));
     }
 
     #[test]
