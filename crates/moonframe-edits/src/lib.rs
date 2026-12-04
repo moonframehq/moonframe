@@ -185,14 +185,11 @@ impl Edits {
         }
         for (name, request) in waiting {
             let reply = match request {
-                Some(Value::Object(map)) if names_a_file(&map) => {
-                    json!({ "error": "an agent may not add media: files come from the user's own picks" })
-                },
                 Some(Value::Object(map))
                     if map.keys().all(|k| mailbox::ALLOWED.contains(&k.as_str())) =>
                 {
                     let seq = self.error_seq;
-                    self.handle(&Value::Object(map), "agent");
+                    self.handle(&Value::Object(map), AGENT);
                     let failed = (self.error_seq != seq)
                         .then(|| self.error.clone())
                         .flatten();
@@ -213,20 +210,9 @@ impl Edits {
     }
 }
 
-/// Whether an agent's request adds media: a path to a file, which only the
-/// user picks (the bin's panels), never an agent.
-fn names_a_file(request: &serde_json::Map<String, Value>) -> bool {
-    let ops = match request.get("apply") {
-        Some(Value::Object(one)) if one.contains_key("ops") => one.get("ops"),
-        other => other,
-    };
-    let is_add = |op: &Value| op.get("op").and_then(Value::as_str) == Some("add_media");
-    match ops {
-        Some(Value::Array(list)) => list.iter().any(is_add),
-        Some(op) => is_add(op),
-        None => false,
-    }
-}
+/// The sender of the requests from the mailbox: agents. No mod is called
+/// this (a mod's name has no `:`).
+pub(crate) const AGENT: &str = "mailbox:agent";
 
 /// The most values `app.edit` holds with its document as a table: a
 /// publish may hold 10,000 in all, and an edit of a couple of thousand
@@ -304,7 +290,7 @@ impl Edits {
     }
 
     /// Acts on one message; `from` is the mod that sent it.
-    pub(crate) fn handle(&mut self, message: &Value, _from: &str) {
+    pub(crate) fn handle(&mut self, message: &Value, from: &str) {
         let before = self.editor.revision;
         if let Some(t) = message.get("seek").and_then(Value::as_f64) {
             self.playhead = if t.is_finite() {
@@ -384,6 +370,18 @@ impl Edits {
                 .or_else(|| apply.get("label"))
                 .and_then(Value::as_str);
             let by = message.get("by").and_then(Value::as_str).unwrap_or("you");
+            // Checked on what was parsed, as it will be applied: an agent
+            // adds no media, as files come only from the user's own picks.
+            let ops = ops.and_then(|ops| {
+                if from == AGENT && ops.iter().any(|op| matches!(op, ops::Op::AddMedia { .. })) {
+                    Err(
+                        "an agent may not add media: files come from the user's own picks"
+                            .to_owned(),
+                    )
+                } else {
+                    Ok(ops)
+                }
+            });
             match ops.and_then(|ops| self.editor.apply(&ops, label, by)) {
                 Ok(()) => self.error = None,
                 Err(why) => self.fail(why),

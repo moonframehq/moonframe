@@ -561,19 +561,25 @@ fn a_huge_selection_keeps_only_real_clips() {
 
 #[test]
 fn an_agent_cannot_add_media() {
-    let dir = tempfile::tempdir().unwrap();
     let mut edits = fresh();
-    edits.mailbox = dir.path().to_path_buf();
-    let inbox = crate::mailbox::inbox(dir.path());
-    let request = json!({ "apply": [{ "op": "add_media", "id": "m", "media": { "path": "/Users/me/private.mov" } }], "label": "x" });
-    crate::mailbox::write(&inbox.join("1-a.json"), &request).unwrap();
-    for (name, request) in crate::mailbox::waiting(dir.path()) {
-        let map = request.unwrap();
-        let refused = crate::names_a_file(map.as_object().unwrap());
-        crate::mailbox::answer(dir.path(), &name, &json!({ "refused": refused }));
+    // Every shape `apply` takes, as parsed: a list, one op, and `{ ops }`.
+    let add = json!({ "op": "add_media", "id": "m", "media": { "path": "/Users/me/private.mov" } });
+    for apply in [
+        json!([add.clone()]),
+        add.clone(),
+        json!({ "ops": [add.clone()] }),
+        json!({ "ops": add.clone() }),
+    ] {
+        edits.handle(&json!({ "apply": apply, "label": "x" }), crate::AGENT);
+        assert!(
+            edits.published()["error"]
+                .as_str()
+                .unwrap()
+                .contains("may not add media")
+        );
     }
-    let reply =
-        crate::mailbox::read(&inbox.join("1-a.reply.json"), crate::mailbox::MOST_REQUEST).unwrap();
-    assert_eq!(reply["refused"], true);
     assert!(edits.editor.document.media.is_empty());
+    // The user's own import, through the bin, still adds it.
+    edits.handle(&json!({ "apply": [add] }), "bin");
+    assert!(edits.editor.document.media.contains_key("m"));
 }
