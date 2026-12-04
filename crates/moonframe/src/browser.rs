@@ -21,6 +21,8 @@ mod native;
 pub(crate) mod sealed;
 
 #[cfg(all(feature = "browser", target_os = "macos"))]
+mod kept_cookies;
+#[cfg(all(feature = "browser", target_os = "macos"))]
 mod keys;
 
 use {

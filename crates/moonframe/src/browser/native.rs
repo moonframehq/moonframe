@@ -527,6 +527,7 @@ mod platform {
             window: &Window,
         ) -> Result<Native, String> {
             let mtm = MainThreadMarker::new().ok_or("not on the main thread")?;
+            crate::browser::kept_cookies::start(mtm);
             // Window has an inherent `window_handle` of its own.
             let handle =
                 HasWindowHandle::window_handle(window).map_err(|error| error.to_string())?;
