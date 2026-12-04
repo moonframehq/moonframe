@@ -425,3 +425,49 @@ fn a_removed_copy_is_taken_from_the_agent_not_the_person() {
     let locks = vault.node_locks("notes/C.md").unwrap();
     assert!(locks.lines.iter().any(|line| line == "Same."), "{locks:?}");
 }
+
+#[test]
+fn a_persons_lines_keep_their_place_and_plain_list_values_lock() {
+    let locks = moonframe_notes::Locks {
+        lines: ["- Alice", "- Bob", "Example."].map(String::from).to_vec(),
+        ..Default::default()
+    };
+    let before =
+        "## Approved\n\n- Alice\n\n## Rejected\n\n- Bob\n\nExample.\n\n```\nExample.\n```\n";
+    // Unchanged, or with a line added, it passes.
+    assert!(locks.check_edit("n.md", before, before).is_ok());
+    assert!(
+        locks
+            .check_edit("n.md", before, &format!("{before}\nMore.\n"))
+            .is_ok()
+    );
+    // Swapping the person's lines between sections does not.
+    let swapped = before
+        .replace("- Alice", "- X")
+        .replace("- Bob", "- Alice")
+        .replace("- X", "- Bob");
+    assert!(locks.check_edit("n.md", before, &swapped).is_err());
+
+    let temp = tempfile::tempdir().unwrap();
+    let mut vault = vault_in(&temp);
+    vault
+        .create(
+            "notes/F.md",
+            "---\nfriends: [\"[[Jane]]\", \"met in 2019\"]\ntagged: [books]\n---\n\nText.\n",
+        )
+        .unwrap();
+    let locks = vault.node_locks("notes/F.md").unwrap();
+    let text = vault.read("notes/F.md").unwrap();
+    for changed in [
+        text.replace("met in 2019", "fired in 2026"),
+        text.replace("tagged: [books]", "tagged: [films]"),
+    ] {
+        assert!(
+            matches!(
+                locks.check_edit("notes/F.md", &text, &changed),
+                Err(Error::Locked(_))
+            ),
+            "{changed}"
+        );
+    }
+}

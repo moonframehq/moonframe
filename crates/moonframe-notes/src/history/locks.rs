@@ -10,6 +10,7 @@ use {
     crate::{Error, parse, text},
     gix::{ObjectId, Repository},
     serde_json::Value,
+    similar::{Algorithm, DiffOp, capture_diff_slices},
     std::collections::{BTreeMap, BTreeSet},
 };
 
@@ -290,6 +291,21 @@ impl Locks {
     }
 }
 
+/// One list item's entries, as the link edits see them: its links' targets,
+/// or the item itself when it holds none.
+fn list_entries(item: &Value) -> Vec<String> {
+    let raw = match item {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+    let targets = parse::property_link_targets(&Value::String(raw.clone()));
+    if targets.is_empty() {
+        vec![text::key(raw.trim())]
+    } else {
+        targets.iter().map(|target| text::key(target)).collect()
+    }
+}
+
 fn count(titles: &[String], title: &str) -> usize {
     titles.iter().filter(|t| *t == title).count()
 }
@@ -371,27 +387,41 @@ fn line_counts(lines: &[(String, bool)]) -> BTreeMap<&str, usize> {
 }
 
 /// The first of the person's lines (`locked`, once per copy of theirs) that
-/// `new` no longer has as many copies of, word for word (indentation
-/// included) and as visible as in `old`: wrapping one in a `%%` comment or a
-/// code fence counts as dropping it. Lines added anywhere pass, and so does
-/// removing a copy someone else added, whichever copy came first.
+/// `new` no longer has where it was. The two versions are aligned line by
+/// line, as a diff would; a line the alignment drops (deleted, changed, moved
+/// elsewhere, re-indented, or hidden in a `%%` comment or a code fence) is
+/// gone. A text is refused once more copies of it go than others than the
+/// person added, so an agent may take back its own copy wherever it sits.
 fn dropped_line<'a>(
     locked: &'a [String],
     old: &[(String, bool)],
     new: &[(String, bool)],
 ) -> Option<&'a str> {
-    let mut owed: BTreeMap<&str, usize> = BTreeMap::new();
-    for line in locked {
-        *owed.entry(line.as_str()).or_insert(0) += 1;
+    let mut gone: BTreeMap<&str, usize> = BTreeMap::new();
+    for op in capture_diff_slices(Algorithm::Myers, old, new) {
+        let (start, len) = match op {
+            DiffOp::Delete {
+                old_index, old_len, ..
+            }
+            | DiffOp::Replace {
+                old_index, old_len, ..
+            } => (old_index, old_len),
+            DiffOp::Equal { .. } | DiffOp::Insert { .. } => continue,
+        };
+        for (line, _) in &old[start..start + len] {
+            *gone.entry(line.as_str()).or_insert(0) += 1;
+        }
     }
-    owed.into_iter()
-        .find(|(line, copies)| {
-            // Judged as it showed: a line that was hidden may stay hidden.
-            let shown = old.iter().any(|(text, shown)| text == line && *shown);
-            new.iter()
-                .filter(|(text, visible)| text == line && *visible == shown)
-                .count()
-                < *copies
+    let mut owned: BTreeMap<&str, usize> = BTreeMap::new();
+    for line in locked {
+        *owned.entry(line.as_str()).or_insert(0) += 1;
+    }
+    owned
+        .into_iter()
+        .find(|(line, theirs)| {
+            let copies = old.iter().filter(|(text, _)| text == line).count();
+            let lost = gone.get(line).copied().unwrap_or(0);
+            copies.saturating_sub(lost) < *theirs
         })
         .map(|(line, _)| line)
 }
@@ -422,13 +452,13 @@ impl Snapshot {
         let mut link_lists = BTreeMap::new();
         for (key, value) in &parsed.props {
             props.insert(key.clone(), value.to_string());
-            if let Value::Array(_) = value {
-                let targets: BTreeSet<String> = parse::property_link_targets(value)
-                    .into_iter()
-                    .map(|t| text::key(&t))
-                    .collect();
-                if !targets.is_empty() || key == "tagged" {
-                    link_lists.insert(key.clone(), targets);
+            if let Value::Array(items) = value {
+                // Every entry, link or not, so a person's plain values in a
+                // list (`tagged: [books]`, `friends: ["met in 2019"]`) lock too.
+                let has_links = !parse::property_link_targets(value).is_empty();
+                if has_links || key == "tagged" {
+                    let entries: BTreeSet<String> = items.iter().flat_map(list_entries).collect();
+                    link_lists.insert(key.clone(), entries);
                 }
             }
         }
