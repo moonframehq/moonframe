@@ -15,15 +15,16 @@
 //! they queue it, and the app hands it to the mod as the `navigate` and
 //! `loading` messages it asked for.
 
+// keep-sorted start
 mod document;
 mod folder;
-mod native;
-pub(crate) mod sealed;
-
 #[cfg(all(feature = "browser", target_os = "macos"))]
 mod kept_cookies;
 #[cfg(all(feature = "browser", target_os = "macos"))]
 mod keys;
+mod native;
+pub(crate) mod sealed;
+// keep-sorted end
 
 use {
     crate::app::MoonframeApp,
