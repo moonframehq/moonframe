@@ -3,16 +3,21 @@
 //! anything else (logging, the instance lock, any state) and handed to
 //! [`Moonframe::on_options`], while it still refuses any other it does not
 //! know. Its own options stay its own: an app cannot declare `--profile`.
+//! An app's options come before any word that is no option: the app's
+//! folder or a command (`init`, `mockup`...) ends them, and what follows is
+//! the command's.
 
-use {super::Moonframe, std::sync::OnceLock};
+use {super::Moonframe, crate::cli::OWN_OPTIONS, std::sync::OnceLock};
 
 /// What an app's option takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OptionTakes {
+    // keep-sorted start
     /// `--name`, alone.
     Flag,
     /// `--name=value` or `--name value`.
     Value,
+    // keep-sorted end
 }
 
 /// The app's own options given on the command line, in the order given.
@@ -47,21 +52,6 @@ impl AppOptions {
 /// the launch with it.
 pub(crate) type OnOptions = Box<dyn FnOnce(&AppOptions) -> Result<(), String>>;
 
-/// The options Moonframe takes itself, which no app may declare.
-const OWN: &[&str] = &[
-    "background",
-    "catalogue",
-    "check",
-    "component",
-    "dev",
-    "help",
-    "no-user",
-    "preview-only",
-    "profile",
-    "release",
-    "user",
-];
-
 /// The app's options as the command line gave them, once it is read.
 static GIVEN: OnceLock<AppOptions> = OnceLock::new();
 
@@ -73,7 +63,7 @@ pub fn app_options() -> &'static AppOptions {
 }
 
 impl Moonframe {
-    /// OptionTakes `--name` (and with [`OptionTakes::Value`], its value) on the command
+    /// Takes `--name` (and with [`OptionTakes::Value`], its value) on the command
     /// line as the app's own: Moonframe leaves it to the app, which reads it
     /// in [`on_options`](Self::on_options) or [`app_options`]. `name` is
     /// a-z, 0-9 and `-`, and never one of Moonframe's own options.
@@ -87,7 +77,7 @@ impl Moonframe {
             self.errors.push(format!(
                 "`--{name}` cannot name an option: use a-z, 0-9 and -"
             ));
-        } else if OWN.contains(&name) {
+        } else if OWN_OPTIONS.iter().any(|(own, _)| *own == name) {
             self.errors.push(format!(
                 "`--{name}` is Moonframe's own option; name the app's otherwise"
             ));
@@ -112,10 +102,12 @@ impl Moonframe {
     }
 }
 
-/// OptionTakes the app's declared options out of `argv` (the arguments, the
+/// Takes the app's declared options out of `argv` (the arguments, the
 /// program's name left out): what it gave, and the rest for Moonframe. A
 /// value-taking option without its value is an error; so is a flag with
-/// one. Everything after `--` is left alone.
+/// one. Only those before the first word that is no option are taken (a
+/// value of Moonframe's own, `--user DIR`, is none): from a folder or a
+/// command on, and after `--`, everything is left alone.
 pub(crate) fn split(
     argv: Vec<String>,
     declared: &[(String, OptionTakes)],
@@ -124,7 +116,7 @@ pub(crate) fn split(
     let mut rest = Vec::new();
     let mut args = argv.into_iter();
     while let Some(arg) = args.next() {
-        if arg == "--" {
+        if arg == "--" || !arg.starts_with('-') {
             rest.push(arg);
             rest.extend(args.by_ref());
             break;
@@ -133,6 +125,11 @@ pub(crate) fn split(
             rest.push(arg);
             continue;
         };
+        if OWN_OPTIONS.contains(&(option, true)) {
+            rest.push(arg);
+            rest.extend(args.next());
+            continue;
+        }
         let (name, inline) = match option.split_once('=') {
             Some((name, value)) => (name, Some(value.to_owned())),
             None => (option, None),
@@ -156,9 +153,18 @@ pub(crate) fn split(
     Ok((AppOptions(given), rest))
 }
 
-/// OptionTakes the app's options out of `argv` and runs its hook with them:
+/// Takes the app's options out of `argv` and runs its hook with them:
 /// the rest, for Moonframe, or why the launch ends.
 pub(crate) fn take(launch: &mut Moonframe, argv: Vec<String>) -> Result<Vec<String>, String> {
+    // A relaunch keeps their values as given, never read as the folder.
+    moonframe_packages::relaunch::keep_values_of(
+        launch
+            .options
+            .iter()
+            .filter(|(_, takes)| *takes == OptionTakes::Value)
+            .map(|(name, _)| name.clone())
+            .collect(),
+    );
     let (given, rest) = split(argv, &launch.options)?;
     let given = GIVEN.get_or_init(|| given);
     if let Some(hook) = launch.on_options.take() {
@@ -220,6 +226,73 @@ mod tests {
         let (given, rest) = split(args(&["--unknown", "--", "--safe-mode"]), &declared()).unwrap();
         assert_eq!(rest, args(&["--unknown", "--", "--safe-mode"]));
         assert!(!given.given("safe-mode"));
+    }
+
+    #[test]
+    fn a_folder_or_a_command_ends_the_apps_options() {
+        let declared = [
+            ("acme-profile".to_owned(), OptionTakes::Value),
+            ("name".to_owned(), OptionTakes::Value),
+        ];
+        // `--user DIR`'s folder is Moonframe's value, not the end; `init`
+        // is, so its own `--name` stays its own.
+        let (given, rest) = split(
+            args(&[
+                "--user",
+                "/tmp/acme",
+                "--acme-profile",
+                "work",
+                "init",
+                "notes",
+                "--name",
+                "notes",
+            ]),
+            &declared,
+        )
+        .unwrap();
+        assert_eq!(given.value("acme-profile"), Some("work"));
+        assert!(!given.given("name"));
+        assert_eq!(
+            rest,
+            args(&["--user", "/tmp/acme", "init", "notes", "--name", "notes"])
+        );
+        // After the app's folder, an app's option is Moonframe's to refuse.
+        let (given, rest) = split(args(&["acme", "--acme-profile", "work"]), &declared).unwrap();
+        assert!(!given.given("acme-profile"));
+        assert_eq!(rest, args(&["acme", "--acme-profile", "work"]));
+    }
+
+    /// Moonframe's own options as `parse_args` reads them: each arm's
+    /// `--names`, and whether it reads a value (`args.next()`).
+    fn read_by_parse_args() -> Vec<(String, bool)> {
+        let cli = include_str!("../cli.rs");
+        let body = &cli[cli.find("\nfn parse_args(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let mut read = Vec::new();
+        for arm in body.split("\n            \"").skip(1) {
+            let Some((head, does)) = arm.split_once("=>") else {
+                continue;
+            };
+            let takes = does.contains("args.next()");
+            for word in format!("\"{head}").split('"') {
+                if let Some(name) = word.strip_prefix("--") {
+                    read.push((name.to_owned(), takes));
+                }
+            }
+        }
+        read.sort();
+        read
+    }
+
+    #[test]
+    fn moonframes_own_options_are_those_parse_args_reads() {
+        let mut own: Vec<(String, bool)> = OWN_OPTIONS
+            .iter()
+            .map(|(name, takes)| ((*name).to_owned(), *takes))
+            .collect();
+        own.sort();
+        assert!(own.iter().any(|(name, takes)| name == "user" && *takes));
+        assert_eq!(read_by_parse_args(), own);
     }
 
     #[test]

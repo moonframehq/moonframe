@@ -305,8 +305,11 @@ any option nobody declared. `options.value(name)` is the last value given,
 `values(name)` each one, `given(name)` whether it came at all; the same are
 readable later anywhere as `moonframe::app_options()`. Moonframe's own
 options (`--profile`, `--check`, `--user`...) are never an app's: declaring
-one is an error at `run`, as is a name outside a-z, 0-9 and `-`. Anything
-after `--` is left alone.
+one is an error at `run`, as is a name outside a-z, 0-9 and `-`. An app's
+options come before any word that is no option: the app's folder or a
+command (`acme init DIR --name notes`) ends them, and what follows is the
+command's, as is anything after `--`. A relaunch (`app:command`
+`relaunch`, an update) starts the app with the same options and values.
 
 The debug branch bar reads the selected app folder (`DIR`, then the bundle's
 app folder, then `.app_dir`). An embedded app instead uses `.project_dir`;

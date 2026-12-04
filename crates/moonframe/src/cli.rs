@@ -127,6 +127,25 @@ fn usage() -> &'static str {
     }
 }
 
+/// The options Moonframe reads itself before a command or a folder (those
+/// [`parse_args`] reads), and whether each takes a value: no app may
+/// declare one. A test holds this list and `parse_args` to each other.
+pub(crate) const OWN_OPTIONS: &[(&str, bool)] = &[
+    // keep-sorted start
+    ("background", false),
+    ("catalogue", false),
+    ("check", false),
+    ("component", true),
+    ("dev", false),
+    ("help", false),
+    ("no-user", false),
+    ("preview-only", false),
+    ("profile", true),
+    ("release", false),
+    ("user", true),
+    // keep-sorted end
+];
+
 fn parse_args(
     argv: Vec<String>,
     host: Option<&AppSource>,
