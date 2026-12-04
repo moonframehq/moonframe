@@ -3,15 +3,16 @@
 -- It owns the Add dialog (magnet links, .torrent files picked or dropped on
 -- the list, category, tags, options) and the question before removing,
 -- which warns when a private torrent could count as a hit and run. A
--- .torrent added shows what it holds, and when the same files are already
+-- .torrent added shows what it holds once "Look inside" is clicked, and
+-- when the same files are already
 -- seeded under another tracker it offers to cross-seed them: added where
 -- they are, each .torrent at its own match's folder, checked first and
 -- started only when every piece is there, so nothing downloads over them.
 -- It also owns the Create dialog (riptide-create).
 --
--- What adds, removes or creates goes straight to the provider from the
--- button clicked, never from `update`: another mod could send this one a
--- message to make it. A dialog closes once the provider says it acted
+-- What adds, removes, creates or reads files goes straight to the
+-- provider from the button clicked, never from `update`: another mod could
+-- send this one a message to make it. A dialog closes once the provider says it acted
 -- (`acted`, on its topic).
 
 local checkbox = use "checkbox"
@@ -173,6 +174,17 @@ local function add_body(state: State, filters: any, inspected: any)
 			ui.text { "or drop them on the list", tone = "muted", size = "small" },
 		},
 		#files > 0 and ui.column(files) or nil,
+		-- What the files hold and the cross-seeds they offer are read on a
+		-- click, sent straight to the provider: never on what a message
+		-- named alone.
+		#state.files > 0 and inspected == nil and ui.button {
+			"Look inside and find cross-seeds",
+			icon = "search",
+			small = true,
+			variant = "outline",
+			msg = { inspect = state.files },
+			to = "provider:torrent",
+		} or nil,
 		form_grid {
 			label_width = 100,
 			rows = {
@@ -388,14 +400,16 @@ return mod<<State>> {
 					end
 				end
 				state.adding = state.adding or #state.files > 0
-				return state, { torrent { inspect = state.files } }
+				-- Listed by name only: reading them waits for a click on
+				-- "Look inside" (another mod could have sent this).
+				state.inspected = nil
 			elseif msg.unpick then
 				local path = state.files[msg.unpick]
 				if path then
 					state.cross[path] = nil
 				end
 				table.remove(state.files, msg.unpick)
-				return state, { torrent { inspect = state.files } }
+				state.inspected = nil
 			elseif msg.cross and msg.path then
 				state.cross[msg.path] = if state.cross[msg.path] == msg.cross then nil else msg.cross
 			elseif msg.reply == "create-source" and msg.paths and msg.paths[1] then
