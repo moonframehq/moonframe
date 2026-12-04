@@ -453,3 +453,135 @@ fn provider_record_live_loop_bit_depth_folder_confinement_and_privacy() {
     assert_eq!(provider.buffer.depth, BitDepth::Float32);
     assert!(!provider.buffer.is_edited());
 }
+
+#[test]
+fn opening_multiple_files_invalidates_cached_waveforms() {
+    let dir = tempfile::tempdir().unwrap();
+    let wav_a = dir.path().join("quiet.wav");
+    let wav_b = dir.path().join("loud.wav");
+    let quiet = vec![vec![0.1; 1000], vec![0.1; 1000]];
+    let loud = vec![vec![0.9; 1000], vec![0.9; 1000]];
+    fs::write(
+        &wav_a,
+        wav::encode(&quiet, 48_000, BitDepth::Pcm16).unwrap(),
+    )
+    .unwrap();
+    fs::write(&wav_b, wav::encode(&loud, 48_000, BitDepth::Pcm16).unwrap()).unwrap();
+
+    let backend = Arc::new(MockBackend::stereo(48_000, 4800, 0.7));
+    let mut provider = AudioProvider::new(backend);
+    let events_seen = Arc::new(Mutex::new(Vec::new()));
+    let events: Events = {
+        let seen = Arc::clone(&events_seen);
+        Arc::new(move |event| lock(&seen).push(event))
+    };
+    let settings = from_json(&json!({
+        "recorders": ["recorder"],
+        "folders": [dir.path().to_string_lossy()],
+    }))
+    .unwrap();
+    let host = Handle::new("audio", Path::new("."), settings, events);
+    provider.start(&host).unwrap();
+
+    let last_audio_event = || {
+        lock(&events_seen)
+            .iter()
+            .rev()
+            .find_map(|ev| match ev {
+                Event::Sent { to, msg, .. } if to == "recorder" => {
+                    let v = to_json(msg);
+                    (v.get("event").and_then(Value::as_str) == Some("audio")).then_some(v)
+                },
+                _ => None,
+            })
+            .unwrap()
+    };
+
+    // Subscribe on the empty buffer first (primes revision=0 cache with empty peaks).
+    provider.receive(
+        &host,
+        "recorder",
+        from_json(&json!({ "action": "subscribe" })).unwrap(),
+    );
+    assert!(
+        last_audio_event()["waveform"][0]["max"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // Open quiet file: waveform must reflect ~0.1, NOT stale empty cache.
+    provider.receive(
+        &host,
+        "recorder",
+        from_json(&json!({ "action": "open", "path": wav_a.to_string_lossy() })).unwrap(),
+    );
+    let max_a = last_audio_event()["waveform"][0]["max"][0]
+        .as_f64()
+        .unwrap();
+    assert!((max_a - 0.1).abs() < 0.02, "expected ~0.1, got {max_a}");
+
+    // Open loud file: waveform must reflect ~0.9, NOT stale quiet file.
+    provider.receive(
+        &host,
+        "recorder",
+        from_json(&json!({ "action": "open", "path": wav_b.to_string_lossy() })).unwrap(),
+    );
+    let max_b = last_audio_event()["waveform"][0]["max"][0]
+        .as_f64()
+        .unwrap();
+    assert!((max_b - 0.9).abs() < 0.02, "expected ~0.9, got {max_b}");
+}
+
+#[test]
+fn stream_resampler_matches_continuous_resampling_across_uneven_chunks() {
+    for (from_rate, to_rate) in [(44_100, 48_000), (48_000, 44_100)] {
+        let total_frames = 2_400;
+        let left: Vec<f32> = (0..total_frames)
+            .map(|i| (i as f32 * 0.031).sin() * 0.8)
+            .collect();
+        let right: Vec<f32> = (0..total_frames)
+            .map(|i| (i as f32 * 0.019).cos() * 0.6)
+            .collect();
+        let whole = vec![left.clone(), right.clone()];
+
+        let expected = buffer::resample_channels(&whole, from_rate, to_rate);
+
+        let mut resampler = StreamResampler::new(from_rate, to_rate);
+        let mut streamed = [Vec::new(), Vec::new()];
+        let chunk_sizes = [137usize, 293, 511, 73, 419, 199, 601, 167];
+        let mut cursor = 0;
+        let mut idx = 0;
+        while cursor < total_frames {
+            let take = chunk_sizes[idx % chunk_sizes.len()].min(total_frames - cursor);
+            idx += 1;
+            let chunk = vec![
+                left[cursor..cursor + take].to_vec(),
+                right[cursor..cursor + take].to_vec(),
+            ];
+            let part = resampler.push(&chunk);
+            for (dst, src) in streamed.iter_mut().zip(part) {
+                dst.extend(src);
+            }
+            cursor += take;
+        }
+        let tail = resampler.flush();
+        for (dst, src) in streamed.iter_mut().zip(tail) {
+            dst.extend(src);
+        }
+
+        assert_eq!(
+            streamed[0].len(),
+            expected[0].len(),
+            "{from_rate}->{to_rate}: length mismatch"
+        );
+        for ch in 0..2 {
+            for (i, (&a, &b)) in streamed[ch].iter().zip(&expected[ch]).enumerate() {
+                assert!(
+                    (a - b).abs() < 1e-5,
+                    "{from_rate}->{to_rate} ch {ch} sample {i}: streamed {a} != continuous {b}"
+                );
+            }
+        }
+    }
+}

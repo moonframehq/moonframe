@@ -213,19 +213,18 @@ impl AudioBuffer {
         incoming
     }
 
-    /// Overwrites frames starting at `start_frame` (Audition-style punch-in
-    /// without a selection). Extends the buffer if recording goes past the end.
-    pub fn overwrite_at(
+    /// Overwrites frames starting at `start_frame` with samples already at
+    /// `self.sample_rate` (or adopting `incoming_rate` when the buffer is empty).
+    pub fn overwrite_at_raw(
         &mut self,
         start_frame: usize,
         recorded: &[Vec<f32>],
-        recorded_rate: u32,
+        incoming_rate: u32,
     ) -> usize {
-        let recorded = resample_channels(recorded, recorded_rate, self.target_rate(recorded_rate));
-        if self.frames() == 0 && recorded_rate > 0 {
-            self.sample_rate = recorded_rate;
+        if self.frames() == 0 && incoming_rate > 0 {
+            self.sample_rate = incoming_rate;
         }
-        let incoming = self.match_channels(&recorded);
+        let incoming = self.match_channels(recorded);
         let len = incoming.first().map_or(0, Vec::len);
         if len == 0 {
             return start_frame;
@@ -242,19 +241,29 @@ impl AudioBuffer {
         end
     }
 
-    /// Inserts frames at `at_frame` without overwriting what follows (used for
-    /// incremental live punch-in over a previously removed selection).
-    pub fn insert_at(
+    /// Overwrites frames starting at `start_frame` (Audition-style punch-in
+    /// without a selection). Extends the buffer if recording goes past the end.
+    pub fn overwrite_at(
         &mut self,
-        at_frame: usize,
+        start_frame: usize,
         recorded: &[Vec<f32>],
         recorded_rate: u32,
     ) -> usize {
         let recorded = resample_channels(recorded, recorded_rate, self.target_rate(recorded_rate));
-        if self.frames() == 0 && recorded_rate > 0 {
-            self.sample_rate = recorded_rate;
+        self.overwrite_at_raw(start_frame, &recorded, recorded_rate)
+    }
+
+    /// Inserts frames at `at_frame` with samples already at `self.sample_rate`.
+    pub fn insert_at_raw(
+        &mut self,
+        at_frame: usize,
+        recorded: &[Vec<f32>],
+        incoming_rate: u32,
+    ) -> usize {
+        if self.frames() == 0 && incoming_rate > 0 {
+            self.sample_rate = incoming_rate;
         }
-        let incoming = self.match_channels(&recorded);
+        let incoming = self.match_channels(recorded);
         let len = incoming.first().map_or(0, Vec::len);
         if len == 0 {
             return at_frame;
@@ -265,6 +274,18 @@ impl AudioBuffer {
         }
         self.bump_revision();
         at + len
+    }
+
+    /// Inserts frames at `at_frame` without overwriting what follows (used for
+    /// incremental live punch-in over a previously removed selection).
+    pub fn insert_at(
+        &mut self,
+        at_frame: usize,
+        recorded: &[Vec<f32>],
+        recorded_rate: u32,
+    ) -> usize {
+        let recorded = resample_channels(recorded, recorded_rate, self.target_rate(recorded_rate));
+        self.insert_at_raw(at_frame, &recorded, recorded_rate)
     }
 
     /// Replaces `[start_frame, end_frame)` with `recorded` (Audition-style
@@ -450,6 +471,121 @@ pub fn peak_db(samples: &[f32]) -> f32 {
         return FLOOR_DB;
     }
     (20.0 * peak.log10()).clamp(FLOOR_DB, 0.0)
+}
+
+/// Stateful linear resampler preserving fractional sample phase and boundary
+/// samples continuously across drained recording chunks.
+#[derive(Clone, Debug)]
+pub struct StreamResampler {
+    from_rate: u32,
+    to_rate: u32,
+    step: f64,
+    /// Fractional read cursor relative to the start of the active window:
+    /// index `0` is `prev` once initialized, and indices `1..=chunk_len` are
+    /// the current chunk's samples.
+    pos: f64,
+    /// Last input sample per channel from the preceding chunk.
+    prev: Option<Vec<f32>>,
+    /// Total input frames fed so far, used on [`Self::flush`] to emit any
+    /// remaining tail sample matching continuous resampling.
+    total_in: usize,
+    total_out: usize,
+}
+
+impl StreamResampler {
+    pub fn new(from_rate: u32, to_rate: u32) -> Self {
+        let from = from_rate.max(1);
+        let to = to_rate.max(1);
+        Self {
+            from_rate: from,
+            to_rate: to,
+            step: f64::from(from) / f64::from(to),
+            pos: 0.0,
+            prev: None,
+            total_in: 0,
+            total_out: 0,
+        }
+    }
+
+    pub fn push(&mut self, chunk: &[Vec<f32>]) -> Vec<Vec<f32>> {
+        let n = chunk.first().map_or(0, Vec::len);
+        if n == 0 {
+            return vec![Vec::new(); chunk.len()];
+        }
+        if self.from_rate == self.to_rate {
+            self.total_in += n;
+            self.total_out += n;
+            return chunk.to_vec();
+        }
+
+        let ch_count = chunk.len();
+        let mut out = vec![Vec::new(); ch_count];
+
+        if let Some(prev) = &self.prev {
+            // Window has `n + 1` samples: index 0 is `prev`, indices 1..=n are `chunk`.
+            let limit = n as f64;
+            while self.pos < limit {
+                let idx = self.pos.floor() as usize;
+                let frac = (self.pos - idx as f64) as f32;
+                for ch in 0..ch_count {
+                    let s0 = if idx == 0 {
+                        prev.get(ch).copied().unwrap_or(0.0)
+                    } else {
+                        chunk[ch][idx - 1]
+                    };
+                    let s1 = chunk[ch][idx];
+                    out[ch].push(s0 + (s1 - s0) * frac);
+                }
+                self.pos += self.step;
+                self.total_out += 1;
+            }
+            self.pos -= limit;
+        } else {
+            // First chunk: window has `n` samples `0..n`, last index is `n - 1`.
+            let limit = (n - 1) as f64;
+            while self.pos < limit {
+                let idx = self.pos.floor() as usize;
+                let frac = (self.pos - idx as f64) as f32;
+                for ch in 0..ch_count {
+                    let s0 = chunk[ch][idx];
+                    let s1 = chunk[ch][idx + 1];
+                    out[ch].push(s0 + (s1 - s0) * frac);
+                }
+                self.pos += self.step;
+                self.total_out += 1;
+            }
+            self.pos -= limit;
+        }
+
+        let last: Vec<f32> = chunk.iter().map(|c| c[n - 1]).collect();
+        self.prev = Some(last);
+        self.total_in += n;
+        out
+    }
+
+    /// Emits any final boundary sample(s) owed at the end of the take so total
+    /// length matches continuous single-shot resampling.
+    pub fn flush(&mut self) -> Vec<Vec<f32>> {
+        if self.from_rate == self.to_rate || self.total_in == 0 {
+            return Vec::new();
+        }
+        let Some(prev) = self.prev.take() else {
+            return Vec::new();
+        };
+        let target_total = ((self.total_in as f64) / self.step).floor() as usize;
+        let remaining = target_total.saturating_sub(self.total_out);
+        if remaining == 0 {
+            return vec![Vec::new(); prev.len()];
+        }
+        let mut out = vec![Vec::with_capacity(remaining); prev.len()];
+        for _ in 0..remaining {
+            for (dst, &sample) in out.iter_mut().zip(&prev) {
+                dst.push(sample);
+            }
+            self.total_out += 1;
+        }
+        out
+    }
 }
 
 pub fn resample_channels(channels: &[Vec<f32>], from: u32, to: u32) -> Vec<Vec<f32>> {

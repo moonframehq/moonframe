@@ -20,11 +20,15 @@ mod wav;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
+mod bench;
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;
 
 pub use {
     buffer::{
-        AudioBuffer, AudioSnapshot, ChannelPeaks, DEFAULT_SAMPLE_RATE, FLOOR_DB, level_db, peak_db,
+        AudioBuffer, AudioSnapshot, ChannelPeaks, DEFAULT_SAMPLE_RATE, FLOOR_DB, StreamResampler,
+        level_db, peak_db,
     },
     device::{AudioBackend, CaptureStream, DeviceInfo, PlaybackStream, SystemBackend},
     wav::{BitDepth, DecodedWav, decode as decode_wav, encode as encode_wav},
@@ -96,7 +100,10 @@ enum Phase {
         /// Sample-only snapshot captured before recording (no undo/redo stack),
         /// committed as one undo step when recording finishes.
         base: AudioSnapshot,
-        sample_rate: u32,
+        /// Stateful resampler preserving fractional phase and boundary samples
+        /// continuously across drained chunks until `stop()`.
+        resampler: StreamResampler,
+        target_rate: u32,
         /// Start frame of this recording / punch-in.
         start_frame: usize,
         /// Next frame index where incoming drained samples are written.
@@ -139,8 +146,9 @@ pub struct AudioProvider {
     meters: Vec<MeterTrack>,
     last_meter_tick: Instant,
     phase: Phase,
-    cached_overview: Option<(u64, Vec<Value>)>,
-    cached_waveform: Option<(u64, u64, u64, Vec<Value>)>,
+    document_id: u64,
+    cached_overview: Option<(u64, u64, Vec<Value>)>,
+    cached_waveform: Option<(u64, u64, u64, u64, Vec<Value>)>,
     last_public: Option<Value>,
     dirty_publish: bool,
 }
@@ -168,6 +176,7 @@ impl AudioProvider {
             meters: vec![MeterTrack::default(); 2],
             last_meter_tick: Instant::now(),
             phase: Phase::Idle,
+            document_id: 0,
             cached_overview: None,
             cached_waveform: None,
             last_public: None,
@@ -248,7 +257,7 @@ impl AudioProvider {
         self.stop_active(false);
         self.error = None;
         let stream = self.backend.start_record(self.input_device.as_deref())?;
-        let sample_rate = stream.sample_rate().max(1);
+        let input_rate = stream.sample_rate().max(1);
         let base = self.buffer.snapshot();
         let (start_frame, replacing_selection) = match self.selection {
             Some((s, e)) if e > s => {
@@ -259,6 +268,11 @@ impl AudioProvider {
             },
             _ => (self.playhead_frame.min(self.buffer.frames()), false),
         };
+        let target_rate = if self.buffer.frames() == 0 {
+            input_rate
+        } else {
+            self.buffer.sample_rate
+        };
         let start_sec = self.buffer.seconds_at(start_frame);
         self.recording_range = Some(RangeSec {
             start: start_sec,
@@ -268,7 +282,8 @@ impl AudioProvider {
         self.phase = Phase::Recording {
             stream,
             base,
-            sample_rate,
+            resampler: StreamResampler::new(input_rate, target_rate),
+            target_rate,
             start_frame,
             cursor_frame: start_frame,
             replacing_selection,
@@ -323,21 +338,24 @@ impl AudioProvider {
             Phase::Recording {
                 stream,
                 base,
-                sample_rate,
+                mut resampler,
+                target_rate,
                 start_frame,
                 mut cursor_frame,
                 replacing_selection,
                 mut has_captured,
             } => {
                 let tail = stream.stop();
-                let tail_frames = tail.first().map_or(0, Vec::len);
-                if tail_frames > 0 {
-                    cursor_frame = if replacing_selection {
-                        self.buffer.insert_at(cursor_frame, &tail, sample_rate)
-                    } else {
-                        self.buffer.overwrite_at(cursor_frame, &tail, sample_rate)
-                    };
-                    has_captured = true;
+                for block in [resampler.push(&tail), resampler.flush()] {
+                    if block.first().is_some_and(|ch| !ch.is_empty()) {
+                        cursor_frame = if replacing_selection {
+                            self.buffer.insert_at_raw(cursor_frame, &block, target_rate)
+                        } else {
+                            self.buffer
+                                .overwrite_at_raw(cursor_frame, &block, target_rate)
+                        };
+                        has_captured = true;
+                    }
                 }
                 if has_captured {
                     self.buffer.push_snapshot(base);
@@ -373,7 +391,8 @@ impl AudioProvider {
             Phase::Idle => {},
             Phase::Recording {
                 stream,
-                sample_rate,
+                resampler,
+                target_rate,
                 start_frame,
                 cursor_frame,
                 replacing_selection,
@@ -387,13 +406,15 @@ impl AudioProvider {
                 }
                 let levels = stream.levels();
                 let chunk = stream.drain();
-                let added = chunk.first().map_or(0, Vec::len);
+                let converted = resampler.push(&chunk);
+                let added = converted.first().map_or(0, Vec::len);
                 if added > 0 {
                     let end_frame = if *replacing_selection {
-                        self.buffer.insert_at(*cursor_frame, &chunk, *sample_rate)
+                        self.buffer
+                            .insert_at_raw(*cursor_frame, &converted, *target_rate)
                     } else {
                         self.buffer
-                            .overwrite_at(*cursor_frame, &chunk, *sample_rate)
+                            .overwrite_at_raw(*cursor_frame, &converted, *target_rate)
                     };
                     *cursor_frame = end_frame;
                     *has_captured = true;
@@ -653,6 +674,9 @@ impl AudioProvider {
                     decoded.sample_rate,
                     decoded.depth,
                 );
+                self.document_id = self.document_id.saturating_add(1);
+                self.cached_overview = None;
+                self.cached_waveform = None;
                 self.file_path = Some(path);
                 self.playhead_frame = 0;
                 self.selection = None;
@@ -742,8 +766,10 @@ impl AudioProvider {
     }
 
     fn overview_peaks(&mut self) -> Vec<Value> {
+        let doc = self.document_id;
         let rev = self.buffer.revision();
-        if let Some((cached_rev, peaks)) = &self.cached_overview
+        if let Some((cached_doc, cached_rev, peaks)) = &self.cached_overview
+            && *cached_doc == doc
             && *cached_rev == rev
         {
             return peaks.clone();
@@ -754,15 +780,17 @@ impl AudioProvider {
             .into_iter()
             .map(peaks_json)
             .collect();
-        self.cached_overview = Some((rev, peaks.clone()));
+        self.cached_overview = Some((doc, rev, peaks.clone()));
         peaks
     }
 
     fn viewport_peaks(&mut self) -> Vec<Value> {
+        let doc = self.document_id;
         let rev = self.buffer.revision();
         let s_bits = self.view_start.to_bits();
         let e_bits = self.view_end.to_bits();
-        if let Some((cached_rev, cs, ce, peaks)) = &self.cached_waveform
+        if let Some((cached_doc, cached_rev, cs, ce, peaks)) = &self.cached_waveform
+            && *cached_doc == doc
             && *cached_rev == rev
             && *cs == s_bits
             && *ce == e_bits
@@ -775,7 +803,7 @@ impl AudioProvider {
             .into_iter()
             .map(peaks_json)
             .collect();
-        self.cached_waveform = Some((rev, s_bits, e_bits, peaks.clone()));
+        self.cached_waveform = Some((doc, rev, s_bits, e_bits, peaks.clone()));
         peaks
     }
 
