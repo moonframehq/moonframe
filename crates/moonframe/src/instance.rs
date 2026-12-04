@@ -9,10 +9,12 @@
 
 use {
     crate::panes::{self, Request},
+    moonframe_packages::relaunch::{RELAUNCH_WAIT, holding, is_link, relaunch_note},
     std::{
         fs::{File, OpenOptions, TryLockError},
         path::{Path, PathBuf},
         sync::OnceLock,
+        time::{Duration, Instant},
     },
 };
 
@@ -54,8 +56,25 @@ pub(crate) fn claim(inbox: &Path) -> Claim {
             return Claim::First;
         },
     };
-    match file.try_lock() {
+    // A relaunch of the running app left a note: it is leaving, so wait
+    // for it to let go rather than hand over to it.
+    let note = relaunch_note(&path);
+    let relaunched = std::fs::metadata(&note)
+        .and_then(|note| note.modified())
+        .is_ok_and(|left| left.elapsed().is_ok_and(|age| age < RELAUNCH_WAIT));
+    let waited = Instant::now();
+    let taken = loop {
+        match file.try_lock() {
+            Err(TryLockError::WouldBlock) if relaunched && waited.elapsed() < RELAUNCH_WAIT => {
+                std::thread::sleep(Duration::from_millis(100));
+            },
+            taken => break taken,
+        }
+    };
+    match taken {
         Ok(()) => {
+            let _ = std::fs::remove_file(&note);
+            holding(path);
             let _ = HELD.set(file);
             Claim::First
         },
@@ -80,18 +99,6 @@ pub(crate) fn take_links(argv: Vec<String>) -> (Vec<String>, Vec<String>) {
     argv.into_iter().partition(|word| is_link(word))
 }
 
-pub(crate) fn is_link(word: &str) -> bool {
-    let Some((scheme, rest)) = word.split_once(':') else {
-        return false;
-    };
-    scheme.len() >= 2
-        && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
-        && scheme
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
-        && !rest.starts_with('\\')
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -114,6 +121,31 @@ mod tests {
         assert_eq!(claim(&inbox), Claim::Running);
         drop(held);
         assert_eq!(claim(&inbox), Claim::First);
+    }
+
+    #[test]
+    fn a_relaunch_waits_for_the_old_one_to_let_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = dir.path().join("panes-4567");
+        let path = lock_file(&inbox);
+        let held = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        held.lock().unwrap();
+        // The old one asked for a relaunch, and lets go a moment later.
+        std::fs::write(relaunch_note(&path), "1").unwrap();
+        let leaving = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        let started = Instant::now();
+        assert_eq!(claim(&inbox), Claim::First);
+        assert!(started.elapsed() >= Duration::from_millis(200));
+        assert!(!relaunch_note(&path).exists());
+        leaving.join().unwrap();
     }
 
     #[test]

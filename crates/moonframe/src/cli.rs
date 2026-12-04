@@ -175,7 +175,7 @@ fn parse_args(
             },
             "-h" | "--help" => return Ok(None),
             // A link to the app's scheme, as Windows passes one: the window's.
-            link if crate::instance::is_link(link) => {},
+            link if moonframe_packages::relaunch::is_link(link) => {},
             flag if flag.starts_with('-') => return Err(format!("unknown option: {flag}")),
             "mod" | "mods" if builtin.is_none() => {
                 packages = Some(args.by_ref().collect());
