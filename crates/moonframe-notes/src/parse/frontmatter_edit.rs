@@ -71,6 +71,27 @@ pub fn property_link_targets(value: &Value) -> Vec<String> {
 /// Sets `key` to `value` in `source`'s frontmatter, preserving all other keys
 /// and comments byte-for-byte. Creates frontmatter if absent; refuses invalid YAML.
 pub fn set_property(source: &str, key: &str, value: &Value) -> Result<String, Error> {
+    let out = splice_property(source, key, value)?;
+    check_written(&out, key)?;
+    Ok(out)
+}
+
+/// Refuses an edit whose frontmatter no longer parses or lost `key`, so a
+/// value YAML reads differently than intended never reaches the disk.
+fn check_written(out: &str, key: &str) -> Result<(), Error> {
+    let fenced =
+        find(out).ok_or_else(|| Error::Invalid("edited frontmatter is not fenced".to_string()))?;
+    validate_yaml(fenced.yaml)?;
+    if read(fenced.yaml).contains_key(key) {
+        Ok(())
+    } else {
+        Err(Error::Invalid(format!(
+            "edited frontmatter no longer holds `{key}`"
+        )))
+    }
+}
+
+fn splice_property(source: &str, key: &str, value: &Value) -> Result<String, Error> {
     validate_key(key)?;
     let nl = newline_of(source);
     let rendered = format_entry(key, value, nl);
@@ -341,9 +362,8 @@ fn format_yaml_string(s: &str) -> String {
         || s.contains(" #")
         || s.contains('\n')
         || s.contains('\r')
-        || s.contains(',')
-        || s.contains(']')
-        || s.contains('}')
+        // Flow indicators anywhere: inside `[...]` they end or nest the list.
+        || s.contains([',', '[', ']', '{', '}'])
         || matches!(
             s.to_ascii_lowercase().as_str(),
             "true" | "false" | "null" | "~" | "yes" | "no" | "on" | "off"
@@ -383,6 +403,17 @@ mod tests {
 
         let removed = remove_property(&replaced, "type").unwrap();
         assert_eq!(removed, doc);
+    }
+
+    #[test]
+    fn flow_indicators_inside_strings_stay_quoted() {
+        let doc = "---\nid: 01J\n---\nBody\n";
+        let value = json!(["Topic [draft", "a{b", "plain"]);
+        let updated = set_property(doc, "aliases", &value).unwrap();
+        let fenced = find(&updated).unwrap();
+        let props = read(fenced.yaml);
+        assert_eq!(props.get("aliases"), Some(&value));
+        assert_eq!(props.get("id"), Some(&json!("01J")));
     }
 
     #[test]
