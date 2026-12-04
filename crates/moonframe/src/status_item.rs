@@ -84,6 +84,23 @@ pub(crate) fn dropped(
 /// The longest `text` or `html` a drop hands its mod, in bytes.
 const MAX_DROPPED_TEXT: usize = moonframe_core::MAX_DOCUMENT;
 
+/// What a drop's `bytes` (UTF-8) say, at most [`MAX_DROPPED_TEXT`] of
+/// them, on a character's edge: never more is copied.
+#[cfg_attr(
+    not(all(feature = "status-item", target_os = "macos")),
+    allow(dead_code)
+)]
+fn text_of(bytes: &[u8]) -> String {
+    let mut kept = &bytes[..bytes.len().min(MAX_DROPPED_TEXT)];
+    // A character the cut split in two is left out.
+    if let Err(error) = std::str::from_utf8(kept)
+        && error.error_len().is_none()
+    {
+        kept = &kept[..error.valid_up_to()];
+    }
+    String::from_utf8_lossy(kept).into_owned()
+}
+
 fn cut(mut text: String) -> String {
     if text.len() > MAX_DROPPED_TEXT {
         let mut end = MAX_DROPPED_TEXT;
@@ -192,6 +209,22 @@ pub(crate) fn owners() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drops_text_is_read_no_further_than_kept() {
+        assert_eq!(
+            text_of("Ship the acme release".as_bytes()),
+            "Ship the acme release"
+        );
+        // A huge payload: only the kept bytes, cut before a split character.
+        let mut huge = vec![b'a'; MAX_DROPPED_TEXT - 1];
+        huge.extend("é".repeat(1000).as_bytes());
+        let text = text_of(&huge);
+        assert_eq!(text.len(), MAX_DROPPED_TEXT - 1);
+        assert!(!text.contains('\u{fffd}'));
+        // Bytes that are no UTF-8 inside are replaced, not refused.
+        assert_eq!(text_of(&[b'a', 0xff, b'b']), "a\u{fffd}b");
+    }
 
     #[test]
     fn a_drop_hands_over_its_files_else_its_text() {

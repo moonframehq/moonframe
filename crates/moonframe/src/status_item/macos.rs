@@ -128,11 +128,12 @@ fn read_drop(pasteboard: &NSPasteboard) -> (Vec<String>, Option<String>, Option<
     if !files.is_empty() {
         return (files, None, None);
     }
+    // Bytes, and no more of them than a mod is handed: the drag's source
+    // says how much it offers.
     let text = |kind| {
-        items
-            .iter()
-            .find_map(|item| item.stringForType(kind))
-            .map(|text| text.to_string())
+        let data = items.iter().find_map(|item| item.dataForType(kind))?;
+        // SAFETY: the pasteboard's own copy, which nothing changes as it is read.
+        Some(super::text_of(unsafe { data.as_bytes_unchecked() }))
     };
     (files, text(string), text(html))
 }
