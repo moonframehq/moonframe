@@ -581,9 +581,16 @@ fn an_agent_mod_cannot_rewrite_what_a_person_wrote() {
     fs::write(root.join(".gitignore"), "private/\n").unwrap();
     fs::create_dir_all(root.join("private")).unwrap();
     fs::write(root.join("private/secret.md"), "## Plan\n\nMine.\n").unwrap();
+    answer(
+        &mut provider,
+        "agent",
+        "h2b",
+        json!({ "create": { "path": "wiki/Self.md", "text": "## Idea\n\nSee [[#Idea]].\n" } }),
+    );
     for (id, path, from) in [
         ("h3", "wiki/Linked.md", "Old"),
         ("h4", "private/secret.md", "Plan"),
+        ("h4b", "wiki/Self.md", "Idea"),
     ] {
         let refused = answer(
             &mut provider,

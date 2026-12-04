@@ -475,7 +475,15 @@ pub(crate) fn vault_file(root: &Path, path: &str) -> Result<PathBuf, Error> {
             .split('/')
             .any(|part| part.is_empty() || part == "." || part == "..")
         && !path.contains('\\')
-        && !path.chars().any(char::is_control);
+        && !path.chars().any(char::is_control)
+        // Only plain names: no drive (`C:`) or root, which `join` would put
+        // in place of the vault on Windows.
+        && Path::new(path)
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+        && !path.split('/').next().is_some_and(|first| {
+            first.len() == 2 && first.ends_with(':') && first.starts_with(|c: char| c.is_ascii_alphabetic())
+        });
     if !valid {
         return Err(Error::Invalid(format!(
             "{path} is not a note's place in the vault"

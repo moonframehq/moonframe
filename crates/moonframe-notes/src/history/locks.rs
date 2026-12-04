@@ -335,7 +335,10 @@ impl Locks {
             let dropped = lock.kept.iter().find(|t| has(&old, t) && !has(&new, t));
             let returned = lock.refused.iter().find(|t| !has(&old, t) && has(&new, t));
             if let Some(target) = dropped.or(returned) {
-                return refuse(format!("relation {key:?} -> {target:?}"));
+                // Which link it was stays unsaid: a removed one is the
+                // person's, never told to an agent.
+                let _ = target;
+                return refuse(format!("a relation in {key:?}"));
             }
         }
         if let Some(title) = self

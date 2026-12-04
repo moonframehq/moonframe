@@ -348,6 +348,7 @@ fn a_note_has_one_spelling() {
         "notes//A.md",
         "notes/A\nB.md",
         "notes\\A.md",
+        "C:/Users/A.md",
     ] {
         assert!(matches!(vault.read(path), Err(Error::Invalid(_))), "{path}");
     }

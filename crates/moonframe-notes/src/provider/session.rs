@@ -440,11 +440,23 @@ impl VaultSession {
         #[cfg(feature = "history")]
         if !self.actor().is_human() {
             vault_file(&self.root, path)?;
-            let held = self
-                .judged(path)?
+            let judged = self.judged(path)?;
+            let held = judged
+                .as_ref()
                 .is_some_and(|(_, locks)| locks.is_section_locked(old_heading));
             if held {
                 return Err(Error::Locked(format!("section {old_heading:?} in {path}")));
+            }
+            // Links to the section inside the note itself would be rewritten
+            // too, in lines that may be a person's.
+            let linked_within = judged.is_some_and(|(text, _)| {
+                text.lines()
+                    .any(|line| line.contains("[[") && line.contains(&format!("#{old_heading}")))
+            });
+            if linked_within {
+                return Err(Error::Locked(format!(
+                    "{path} links to its section {old_heading:?}; renaming would rewrite them"
+                )));
             }
             self.unlinked(path)?;
         }
