@@ -24,6 +24,7 @@ mod chat_primitives;
 mod chat_voice;
 mod check_data;
 mod checks;
+mod click_held;
 mod components;
 mod composer;
 mod composer_field;
