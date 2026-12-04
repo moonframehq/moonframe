@@ -600,6 +600,19 @@ fn an_agent_mod_cannot_rewrite_what_a_person_wrote() {
         );
         assert_eq!(refused["ok"], false, "{refused}");
     }
+    answer(
+        &mut provider,
+        "agent",
+        "h4c",
+        json!({ "create": { "path": "wiki/Other.md", "text": "## Ideas\n\nSee [[Linked#Ideas]] and `[[#Ideas]]`.\n" } }),
+    );
+    let renamed = answer(
+        &mut provider,
+        "agent",
+        "h4d",
+        json!({ "rename_section": { "path": "wiki/Other.md", "from": "Ideas", "to": "Plans" } }),
+    );
+    assert_eq!(renamed["ok"], true, "{renamed}");
     assert!(vault_text_of(&provider, "notes/Links.md").contains("[[Linked#Old]]"));
 
     // Old versions may hold what a person removed: agents may not restore them.

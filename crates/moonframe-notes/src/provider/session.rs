@@ -450,8 +450,18 @@ impl VaultSession {
             // Links to the section inside the note itself would be rewritten
             // too, in lines that may be a person's.
             let linked_within = judged.is_some_and(|(text, _)| {
-                text.lines()
-                    .any(|line| line.contains("[[") && line.contains(&format!("#{old_heading}")))
+                let note = parse(path, &text);
+                let wanted = parse::section_key(old_heading);
+                let this = crate::text::key(&note.title);
+                note.links.iter().any(|link| {
+                    let here = link.target.is_empty()
+                        || crate::text::key(&link.target) == this
+                        || crate::text::key(&link.target) == crate::text::key(path);
+                    here && link
+                        .anchor
+                        .as_deref()
+                        .is_some_and(|anchor| parse::section_key(anchor) == wanted)
+                })
             });
             if linked_within {
                 return Err(Error::Locked(format!(
