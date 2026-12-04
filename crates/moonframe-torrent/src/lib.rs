@@ -819,13 +819,27 @@ impl Provider {
         let crossed;
         let action = match action {
             actions::Action::Add(add) if !add.cross_from.is_empty() => {
+                if holds {
+                    // Added stopped, it would skip its check: started later,
+                    // it could download over the other torrent's files.
+                    self.notify(
+                        "error",
+                        "Not cross-seeded".to_owned(),
+                        "The VPN is down: cross-seed once it is back".to_owned(),
+                    );
+                    return;
+                }
                 match tools::cross_folder(&add.files, &add.cross_from, &self.data) {
                     Ok(folder) => {
+                        // Only the checked .torrent goes in that folder: no
+                        // links, no skipped check, whatever else came with it.
                         crossed = actions::Action::Add(actions::Add {
+                            files: add.files.clone(),
+                            category: add.category.clone(),
+                            tags: add.tags.clone(),
                             save_path: folder,
                             cross_seed: true,
-                            cross_from: String::new(),
-                            ..add.clone()
+                            ..actions::Add::default()
                         });
                         &crossed
                     },

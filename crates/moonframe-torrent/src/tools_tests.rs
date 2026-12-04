@@ -466,3 +466,29 @@ fn a_cross_seed_goes_only_where_its_match_is() {
     assert!(cross_folder(&[], "same", &data).is_err());
     let _ = fs::remove_dir_all(folder);
 }
+
+#[test]
+fn a_cross_seed_carries_nothing_else_and_waits_for_the_vpn() {
+    use crate::{Provider, actions, vpn::Guard};
+    let file = env::temp_dir().join(format!("riptide-held-{}.json", std::process::id()));
+    let mut guard = Guard::new(file.clone(), "native");
+    guard.config.enabled = true;
+    guard.config.kill_switch = true;
+    let mut provider = Provider {
+        guard: Some(guard),
+        ..Provider::default()
+    };
+    let add = actions::parse(
+        &serde_json::json!({ "add": {
+            "files": ["/nowhere/x.torrent"], "cross_from": "aa",
+            "links": "magnet:?xt=urn:btih:bb", "skip_check": true,
+        } }),
+        None,
+    )
+    .unwrap();
+    provider.act(&add);
+    let notice = provider.notices.last().unwrap();
+    assert_eq!(notice.title, "Not cross-seeded");
+    assert!(notice.body.contains("VPN"), "{}", notice.body);
+    let _ = fs::remove_file(file);
+}
