@@ -40,6 +40,7 @@ ghostty = ["moonframe-terminal/ghostty"]
 [dependencies]
 markdown.workspace              = true
 moonframe-acp.workspace         = true
+moonframe-audio.workspace       = true
 moonframe-chat.workspace        = true
 moonframe-core.workspace        = true
 moonframe-docs.workspace        = true

@@ -19,6 +19,10 @@ acp = ["dep:moonframe-acp"]
 # libghostty-vt with Zig (see mise.toml), so an app on the
 # library opts into it; the starter (crates/moonframe-app) has both.
 alacritty = ["moonframe-terminal/alacritty", "terminal"]
+# The `audio` native provider (`app.audio`): full-quality recording, playback,
+# waveform peaks, stereo metering, editing and WAV I/O. Off by default; the
+# starter turns it on.
+audio = ["dep:moonframe-audio"]
 # `app:awake`: keeping the machine from sleeping while a long job runs. Off
 # by default; the starter turns it on, and so do sealed apps that ask for it.
 awake = ["dep:keepawake"]
@@ -287,6 +291,7 @@ keepawake                     = { optional = true, workspace = true }
 latex-rust                    = { optional = true, workspace = true }
 markdown                      = { optional = true, workspace = true }
 moonframe-acp                 = { optional = true, workspace = true }
+moonframe-audio               = { optional = true, workspace = true }
 moonframe-chat                = { optional = true, workspace = true }
 moonframe-core.workspace      = true
 moonframe-diagram             = { optional = true, workspace = true }
