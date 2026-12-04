@@ -12,6 +12,7 @@ type Item = {
 	label: string?,
 	icon: string?,
 	avatar: string?,
+	avatar_src: string?,
 	dot: string?,
 	shortcut: any,
 	checked: boolean?,
@@ -59,11 +60,11 @@ local EXAMPLE: { any } = {
 	{ id = "close", label = "Close tab", icon = "close", shortcut = "cmd-w", danger = true },
 }
 
--- What leads a row: a round avatar for `avatar`, a coloured dot for `dot`,
--- else its icon, if any.
+-- What leads a row: a round avatar for `avatar` (its face from
+-- `avatar_src`), a coloured dot for `dot`, else its icon, if any.
 local function lead(item: Item): any
 	if item.avatar then
-		return avatar { name = item.avatar, size = "small", shape = "circle" }
+		return avatar { name = item.avatar, src = item.avatar_src, size = "small", shape = "circle" }
 	elseif item.dot then
 		return ui.row {
 			width = 16,
@@ -186,7 +187,7 @@ return component<<Props>> {
 	description = "Menu rows (icon, avatar or colour dot, label, check, detail, shortcut, danger) with separators and headings; a click sends { pick = id }.",
 	when = "The content of any menu: put it in a `ui.popover` or `ui.overlay` yourself, or use `dropdown` (a button that opens one) or `context-menu` (opens on right-click), which already do. For a selectable sidebar list use `list`; for a command palette with a search field use `command-palette`.",
 	props = {
-		["items"] = "list of { id, label, icon?, avatar? (a name: a small round `avatar` instead of the icon), dot? (a colour: a small round dot instead of the icon), shortcut? (kbd keys, \"cmd-s\"), checked? (true/false shows the check column), danger?, disabled?, detail? (muted text on the right), subtitle? (a muted line under the label, cut to the row's width like it), tooltip? (the row's, under the pointer), items? (a submenu: the same kinds of entries, one level deep), msg? (sent instead of the default) }, the string \"separator\", or { heading = \"Text\" }",
+		["items"] = "list of { id, label, icon?, avatar? (a name: a small round `avatar` instead of the icon), avatar_src? (the person's picture in that avatar, as `avatar`'s `src`; the initial when it is missing), dot? (a colour: a small round dot instead of the icon), shortcut? (kbd keys, \"cmd-s\"), checked? (true/false shows the check column), danger?, disabled?, detail? (muted text on the right), subtitle? (a muted line under the label, cut to the row's width like it), tooltip? (the row's, under the pointer), items? (a submenu: the same kinds of entries, one level deep), msg? (sent instead of the default) }, the string \"separator\", or { heading = \"Text\" }",
 		["expanded"] = "id of the item whose submenu shows beside it (on the right, or the left near the window's edge); a click on an item with `items` sends { expand = id } (the mod sets this, or clears it on a second click)",
 		["expand"] = "key of the message an item with a submenu sends, default \"expand\": { expand = id }",
 		["submenu_highlighted"] = "the keyboard-highlighted row of the open submenu: an id or an index",

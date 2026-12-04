@@ -4872,7 +4872,7 @@ A whole mod using it, with state: `app/components/demos/radio-group.luau`.
 | `recipients` | the chips: addresses, or { name?, email, invalid? } (shown by name, the address under the pointer; `invalid` in the danger colour) |
 | `remove` | key of the message a chip's × sends, default "remove": { remove = index } |
 | `submit` | sent on Enter, with `value`: add the highlighted suggestion or the typed address |
-| `suggestions` | contacts matching the text: { name?, email }; a menu under the field while there are some |
+| `suggestions` | contacts matching the text: { name?, email, src? }, `src` the person's picture (as `avatar`'s: a file, not a URL) shown as a small round avatar instead of the person icon; a menu under the field while there are some |
 | `to` | mod to send its messages to, if not the drawing one |
 | `trailing` | elements at the line's right end (Cc and Bcc buttons) |
 | `value` | the typed text; set it to "" after adding a recipient |
@@ -8374,7 +8374,7 @@ A whole mod using it, with state: `app/components/demos/lightbox.luau`.
 | `expand` | key of the message an item with a submenu sends, default "expand": { expand = id } |
 | `expanded` | id of the item whose submenu shows beside it (on the right, or the left near the window's edge); a click on an item with `items` sends { expand = id } (the mod sets this, or clears it on a second click) |
 | `highlighted` | the keyboard-highlighted row: an item id, or its index in `items` |
-| `items` | list of { id, label, icon?, avatar? (a name: a small round `avatar` instead of the icon), dot? (a colour: a small round dot instead of the icon), shortcut? (kbd keys, "cmd-s"), checked? (true/false shows the check column), danger?, disabled?, detail? (muted text on the right), subtitle? (a muted line under the label, cut to the row's width like it), tooltip? (the row's, under the pointer), items? (a submenu: the same kinds of entries, one level deep), msg? (sent instead of the default) }, the string "separator", or { heading = "Text" } |
+| `items` | list of { id, label, icon?, avatar? (a name: a small round `avatar` instead of the icon), avatar_src? (the person's picture in that avatar, as `avatar`'s `src`; the initial when it is missing), dot? (a colour: a small round dot instead of the icon), shortcut? (kbd keys, "cmd-s"), checked? (true/false shows the check column), danger?, disabled?, detail? (muted text on the right), subtitle? (a muted line under the label, cut to the row's width like it), tooltip? (the row's, under the pointer), items? (a submenu: the same kinds of entries, one level deep), msg? (sent instead of the default) }, the string "separator", or { heading = "Text" } |
 | `max_height` | cap the menu height in pixels and scroll; changing `highlighted` reveals that row |
 | `submenu_highlighted` | the keyboard-highlighted row of the open submenu: an id or an index |
 | `submenu_width` | the submenu's width in pixels (default 200) |
