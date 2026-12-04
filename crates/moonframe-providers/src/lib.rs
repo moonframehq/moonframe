@@ -51,6 +51,9 @@ mod builtin;
 mod capability;
 mod consent;
 mod editable;
+#[cfg(feature = "exec")]
+mod exec;
+mod exec_access;
 mod file_access;
 #[cfg(feature = "files")]
 mod files;
@@ -83,6 +86,9 @@ mod storage;
 mod stream;
 #[cfg(feature = "system")]
 mod system;
+#[cfg(feature = "tcp")]
+mod tcp;
+mod tcp_access;
 #[cfg(feature = "wasm")]
 mod wasm;
 #[cfg(not(feature = "wasm"))]
@@ -101,6 +107,7 @@ pub use {
         Bounds, Caller, Capabilities, HostCallLimits, HostCapability, MOONFRAME_CAPABILITIES,
     },
     consent::{CapabilityChoices, Choices, FILE as CAPABILITIES_FILE, asked, place},
+    exec_access::{EXEC, ExecAccess},
     file_access::{FileAccess, FileGrants},
     http_access::{HTTP, HttpAccess, HttpGrants, host_name},
     json::{MAX_ENTRIES, from_json, to_json},
@@ -109,6 +116,7 @@ pub use {
     native::{Handle, Native, Natives, Origin},
     options::{ProviderOptions, check_entry},
     portable::Portable,
+    tcp_access::{TCP, TcpAccess},
 };
 
 #[cfg(feature = "tokio")]
@@ -377,6 +385,8 @@ pub struct Providers {
     /// State wasm providers hand to their next build.
     kept: Kept,
     options: ProviderOptions,
+    /// Declared `[files] write` roots across all discovered providers.
+    write_roots: file_access::WriteRoots,
 }
 
 /// Which providers something wants running.
@@ -533,6 +543,7 @@ impl Providers {
             wanted: wanted.map_or(Wanted::All, Wanted::Names),
             kept: Kept::default(),
             options,
+            write_roots: file_access::WriteRoots::default(),
         };
         providers.reload();
         providers
@@ -568,6 +579,7 @@ impl Providers {
     /// those that went. The others keep running, and keep their state.
     pub fn reload(&mut self) {
         self.found = discover_with(&self.roots, &self.options.capabilities);
+        self.write_roots.refresh(&self.found);
         self.sync();
     }
 
@@ -636,7 +648,16 @@ impl Providers {
                 },
             };
             let (sender, messages) = mpsc::channel();
-            let builtin = builtin::Setup::new(&self.options, &name, &dir, &mut manifest, &sender);
+            let builtin = builtin::Setup::new(
+                &self.options,
+                &self.roots,
+                &self.build_dir,
+                &self.write_roots,
+                &name,
+                &dir,
+                &mut manifest,
+                &sender,
+            );
             let previous = Running::live(self.running.remove(&name));
             let replaces = previous
                 .as_ref()
