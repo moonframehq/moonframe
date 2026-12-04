@@ -1,5 +1,5 @@
-//! Editable multi-channel PCM buffer with undo/redo, peak envelope extraction
-//! and dBFS metering math.
+//! Editable multi-channel PCM buffer with revision-tracked dirty state,
+//! undo/redo, peak envelope extraction and dBFS metering math.
 
 use crate::wav::BitDepth;
 
@@ -18,22 +18,25 @@ pub struct ChannelPeaks {
     pub max: Vec<f32>,
 }
 
+/// Snapshot of audio samples and revision (without undo history) for undo/redo.
+#[derive(Clone, Debug)]
+pub struct AudioSnapshot {
+    pub channels: Vec<Vec<f32>>,
+    pub sample_rate: u32,
+    pub revision: u64,
+}
+
 /// A planar audio buffer (`channels[ch][frame]`, `-1.0..=1.0`) with undo/redo.
 #[derive(Clone, Debug)]
 pub struct AudioBuffer {
     pub channels: Vec<Vec<f32>>,
     pub sample_rate: u32,
     pub depth: BitDepth,
-    pub edited: bool,
-    undo_stack: Vec<Snapshot>,
-    redo_stack: Vec<Snapshot>,
-}
-
-#[derive(Clone, Debug)]
-struct Snapshot {
-    channels: Vec<Vec<f32>>,
-    sample_rate: u32,
-    edited: bool,
+    revision: u64,
+    next_revision: u64,
+    saved_revision: Option<u64>,
+    undo_stack: Vec<AudioSnapshot>,
+    redo_stack: Vec<AudioSnapshot>,
 }
 
 impl Default for AudioBuffer {
@@ -49,7 +52,9 @@ impl AudioBuffer {
             channels: vec![Vec::new(); count],
             sample_rate: sample_rate.max(1),
             depth: BitDepth::default(),
-            edited: false,
+            revision: 0,
+            next_revision: 1,
+            saved_revision: Some(0),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
         }
@@ -61,10 +66,57 @@ impl AudioBuffer {
             channels: normalized,
             sample_rate: sample_rate.max(1),
             depth,
-            edited: false,
+            revision: 0,
+            next_revision: 1,
+            saved_revision: Some(0),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
         }
+    }
+
+    /// Whether the buffer differs from the last saved or opened revision.
+    pub fn is_edited(&self) -> bool {
+        self.saved_revision != Some(self.revision)
+    }
+
+    /// Marks the current buffer revision as saved on disk.
+    pub fn mark_saved(&mut self) {
+        self.saved_revision = Some(self.revision);
+    }
+
+    /// Current content revision (changes on every sample edit, undo, or redo).
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn bump_revision(&mut self) {
+        self.revision = self.next_revision;
+        self.next_revision = self.next_revision.saturating_add(1);
+    }
+
+    /// Captures only the sample payload and revision (never cloning undo/redo).
+    pub fn snapshot(&self) -> AudioSnapshot {
+        AudioSnapshot {
+            channels: self.channels.clone(),
+            sample_rate: self.sample_rate,
+            revision: self.revision,
+        }
+    }
+
+    /// Restores raw samples and revision without pushing an undo entry.
+    pub fn restore_snapshot(&mut self, snapshot: AudioSnapshot) {
+        self.channels = snapshot.channels;
+        self.sample_rate = snapshot.sample_rate;
+        self.revision = snapshot.revision;
+    }
+
+    /// Pushes a previously captured [`AudioSnapshot`] onto the undo stack.
+    pub fn push_snapshot(&mut self, snapshot: AudioSnapshot) {
+        if self.undo_stack.len() >= MAX_UNDO {
+            self.undo_stack.remove(0);
+        }
+        self.undo_stack.push(snapshot);
+        self.redo_stack.clear();
     }
 
     pub fn channel_count(&self) -> usize {
@@ -107,25 +159,18 @@ impl AudioBuffer {
 
     /// Saves the current buffer onto the undo stack.
     pub fn push_undo(&mut self) {
-        if self.undo_stack.len() >= MAX_UNDO {
-            self.undo_stack.remove(0);
-        }
-        self.undo_stack.push(Snapshot {
-            channels: self.channels.clone(),
-            sample_rate: self.sample_rate,
-            edited: self.edited,
-        });
-        self.redo_stack.clear();
+        let snap = self.snapshot();
+        self.push_snapshot(snap);
     }
 
     pub fn undo(&mut self) -> bool {
         let Some(prev) = self.undo_stack.pop() else {
             return false;
         };
-        self.redo_stack.push(Snapshot {
+        self.redo_stack.push(AudioSnapshot {
             channels: std::mem::replace(&mut self.channels, prev.channels),
             sample_rate: std::mem::replace(&mut self.sample_rate, prev.sample_rate),
-            edited: std::mem::replace(&mut self.edited, prev.edited),
+            revision: std::mem::replace(&mut self.revision, prev.revision),
         });
         true
     }
@@ -134,10 +179,10 @@ impl AudioBuffer {
         let Some(next) = self.redo_stack.pop() else {
             return false;
         };
-        self.undo_stack.push(Snapshot {
+        self.undo_stack.push(AudioSnapshot {
             channels: std::mem::replace(&mut self.channels, next.channels),
             sample_rate: std::mem::replace(&mut self.sample_rate, next.sample_rate),
-            edited: std::mem::replace(&mut self.edited, next.edited),
+            revision: std::mem::replace(&mut self.revision, next.revision),
         });
         true
     }
@@ -193,8 +238,33 @@ impl AudioBuffer {
             }
             dest[start..end].copy_from_slice(src);
         }
-        self.edited = true;
+        self.bump_revision();
         end
+    }
+
+    /// Inserts frames at `at_frame` without overwriting what follows (used for
+    /// incremental live punch-in over a previously removed selection).
+    pub fn insert_at(
+        &mut self,
+        at_frame: usize,
+        recorded: &[Vec<f32>],
+        recorded_rate: u32,
+    ) -> usize {
+        let recorded = resample_channels(recorded, recorded_rate, self.target_rate(recorded_rate));
+        if self.frames() == 0 && recorded_rate > 0 {
+            self.sample_rate = recorded_rate;
+        }
+        let incoming = self.match_channels(&recorded);
+        let len = incoming.first().map_or(0, Vec::len);
+        if len == 0 {
+            return at_frame;
+        }
+        let at = at_frame.min(self.frames());
+        for (dest, src) in self.channels.iter_mut().zip(&incoming) {
+            dest.splice(at..at, src.iter().copied());
+        }
+        self.bump_revision();
+        at + len
     }
 
     /// Replaces `[start_frame, end_frame)` with `recorded` (Audition-style
@@ -217,8 +287,20 @@ impl AudioBuffer {
         for (dest, src) in self.channels.iter_mut().zip(&incoming) {
             dest.splice(start..end, src.iter().copied());
         }
-        self.edited = true;
+        self.bump_revision();
         start + inserted
+    }
+
+    /// Removes `[start_frame, end_frame)` without pushing an undo snapshot.
+    pub(crate) fn drain_range_raw(&mut self, start_frame: usize, end_frame: usize) {
+        let start = start_frame.min(self.frames());
+        let end = end_frame.min(self.frames());
+        if end > start {
+            for channel in &mut self.channels {
+                channel.drain(start..end);
+            }
+            self.bump_revision();
+        }
     }
 
     /// Deletes `[start_frame, end_frame)` from all channels.
@@ -229,10 +311,7 @@ impl AudioBuffer {
             return false;
         }
         self.push_undo();
-        for channel in &mut self.channels {
-            channel.drain(start..end);
-        }
-        self.edited = true;
+        self.drain_range_raw(start, end);
         true
     }
 
@@ -247,7 +326,7 @@ impl AudioBuffer {
         for channel in &mut self.channels {
             *channel = channel[start..end].to_vec();
         }
-        self.edited = true;
+        self.bump_revision();
         true
     }
 
@@ -259,7 +338,7 @@ impl AudioBuffer {
         for channel in &mut self.channels {
             channel.clear();
         }
-        self.edited = true;
+        self.bump_revision();
         true
     }
 

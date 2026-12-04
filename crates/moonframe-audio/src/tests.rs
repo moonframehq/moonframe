@@ -2,7 +2,7 @@ use {
     super::*,
     moonframe_providers::{Event, Events, from_json},
     serde_json::json,
-    std::sync::atomic::AtomicBool,
+    std::{path::Path, sync::atomic::AtomicBool},
 };
 
 struct MockCapture {
@@ -50,6 +50,7 @@ impl CaptureStream for MockCapture {
 
 struct MockPlayback {
     frame: usize,
+    looping: Arc<AtomicBool>,
     done: Arc<AtomicBool>,
     channels: usize,
 }
@@ -61,6 +62,10 @@ impl PlaybackStream for MockPlayback {
 
     fn levels(&self) -> Vec<f32> {
         vec![-12.0; self.channels]
+    }
+
+    fn set_looping(&self, looping: bool) {
+        self.looping.store(looping, Ordering::Relaxed);
     }
 
     fn finished(&self) -> bool {
@@ -79,6 +84,7 @@ struct MockBackend {
     rate: u32,
     devices: Vec<DeviceInfo>,
     play_done: Arc<AtomicBool>,
+    play_looping: Arc<AtomicBool>,
 }
 
 impl MockBackend {
@@ -105,6 +111,7 @@ impl MockBackend {
                 },
             ],
             play_done: Arc::new(AtomicBool::new(false)),
+            play_looping: Arc::new(AtomicBool::new(false)),
         }
     }
 }
@@ -131,11 +138,13 @@ impl AudioBackend for MockBackend {
         _sample_rate: u32,
         start_frame: usize,
         end_frame: usize,
-        _looping: bool,
+        looping: bool,
     ) -> Result<Box<dyn PlaybackStream>, String> {
+        self.play_looping.store(looping, Ordering::Relaxed);
         let mid = start_frame + (end_frame - start_frame) / 2;
         Ok(Box::new(MockPlayback {
             frame: mid,
+            looping: Arc::clone(&self.play_looping),
             done: Arc::clone(&self.play_done),
             channels: channels.len(),
         }))
@@ -181,14 +190,64 @@ fn wav_round_trip_all_three_bit_depths_stereo_and_mono() {
 }
 
 #[test]
-fn buffer_edit_punch_in_crop_delete_and_undo_redo() {
+fn wav_pcm_samples_do_not_drift_and_odd_mono_24bit_is_padded() {
+    // Exact boundary values in 16-bit and 24-bit PCM must round-trip without drift.
+    let pcm16_boundary = vec![vec![
+        -1.0,
+        -32_767.0 / 32_768.0,
+        -1.0 / 32_768.0,
+        0.0,
+        1.0 / 32_768.0,
+        32_767.0 / 32_768.0,
+    ]];
+    let once16 = wav::encode(&pcm16_boundary, 48_000, BitDepth::Pcm16).unwrap();
+    let dec16 = wav::decode(&once16).unwrap();
+    let twice16 = wav::encode(&dec16.channels, 48_000, BitDepth::Pcm16).unwrap();
+    assert_eq!(
+        once16, twice16,
+        "16-bit PCM open/save must be bit-identical"
+    );
+
+    // Odd-length mono 24-bit export (3 frames * 3 bytes = 9 data bytes -> 1 pad byte).
+    let pcm24_odd = vec![vec![-1.0, 0.0, 8_388_607.0 / 8_388_608.0]];
+    let once24 = wav::encode(&pcm24_odd, 48_000, BitDepth::Pcm24).unwrap();
+    assert_eq!(once24.len() % 2, 0, "RIFF file must have even byte length");
+    let riff_size = u32::from_le_bytes([once24[4], once24[5], once24[6], once24[7]]) as usize;
+    let data_size = u32::from_le_bytes([once24[40], once24[41], once24[42], once24[43]]) as usize;
+    assert_eq!(data_size, 9);
+    assert_eq!(riff_size, once24.len() - 8);
+    assert_eq!(*once24.last().unwrap(), 0);
+    let dec24 = wav::decode(&once24).unwrap();
+    assert_eq!(dec24.channels[0].len(), 3);
+    let twice24 = wav::encode(&dec24.channels, 48_000, BitDepth::Pcm24).unwrap();
+    assert_eq!(
+        once24, twice24,
+        "24-bit PCM open/save must be bit-identical"
+    );
+}
+
+#[test]
+fn buffer_edit_punch_in_crop_delete_undo_redo_and_saved_dirty_state() {
     let mut buf = AudioBuffer::empty(1000, 2);
+    assert!(!buf.is_edited());
+
     let initial = vec![vec![0.5; 1000], vec![-0.5; 1000]];
     buf.push_undo();
     let end = buf.overwrite_at(0, &initial, 1000);
     assert_eq!(end, 1000);
     assert_eq!(buf.frames(), 1000);
-    assert!(buf.edited);
+    assert!(buf.is_edited());
+
+    // Record -> save -> undo must stay edited because disk holds the saved audio,
+    // and redo back to the saved revision clears edited.
+    buf.mark_saved();
+    assert!(!buf.is_edited());
+    assert!(buf.undo());
+    assert_eq!(buf.frames(), 0);
+    assert!(buf.is_edited());
+    assert!(buf.redo());
+    assert_eq!(buf.frames(), 1000);
+    assert!(!buf.is_edited());
 
     // Punch-in overwrite from 250..500 without changing total length
     buf.push_undo();
@@ -237,24 +296,31 @@ fn buffer_edit_punch_in_crop_delete_and_undo_redo() {
 }
 
 #[test]
-fn provider_record_play_undo_save_and_gate() {
+fn provider_record_live_loop_bit_depth_folder_confinement_and_privacy() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+
     let backend = Arc::new(MockBackend::stereo(48_000, 4800, 0.7));
-    let mut provider = AudioProvider::new(backend);
+    let mut provider = AudioProvider::new(Arc::clone(&backend) as Arc<dyn AudioBackend>);
     let events_seen = Arc::new(Mutex::new(Vec::new()));
     let events: Events = {
         let seen = Arc::clone(&events_seen);
         Arc::new(move |event| lock(&seen).push(event))
     };
-    let settings = from_json(&json!({ "recorders": ["recorder"] })).unwrap();
+    let settings = from_json(&json!({
+        "recorders": ["recorder"],
+        "folders": [dir.path().to_string_lossy()],
+    }))
+    .unwrap();
     let host = Handle::new("audio", Path::new("."), settings, events);
 
     provider.start(&host).unwrap();
 
-    // Unlisted mod is refused.
+    // Unlisted mod is refused for every action including refresh-devices.
     provider.receive(
         &host,
         "untrusted",
-        from_json(&json!({ "action": "record" })).unwrap(),
+        from_json(&json!({ "action": "refresh-devices" })).unwrap(),
     );
     assert!(matches!(
         lock(&events_seen).last(),
@@ -262,7 +328,7 @@ fn provider_record_play_undo_save_and_gate() {
             if to == "untrusted" && to_json(msg)["ok"] == false
     ));
 
-    // Trusted mod records, polls, stops, plays, stops (playhead returns to start), saves & reopens.
+    // Trusted mod records, changes bit depth mid-recording (must persist!), stops.
     provider.receive(
         &host,
         "recorder",
@@ -272,23 +338,49 @@ fn provider_record_play_undo_save_and_gate() {
     provider.receive(
         &host,
         "recorder",
+        from_json(&json!({ "action": "set-bit-depth", "depth": "32-bit float" })).unwrap(),
+    );
+    provider.tick(&host);
+    provider.receive(
+        &host,
+        "recorder",
         from_json(&json!({ "action": "stop" })).unwrap(),
     );
     assert_eq!(provider.buffer.frames(), 4800);
+    assert_eq!(provider.buffer.depth, BitDepth::Float32);
     assert!(provider.buffer.can_undo());
 
+    // Public `app.audio` publish never leaks waveform peaks, levels, inputs, or paths.
+    for event in lock(&events_seen).iter() {
+        if let Event::Published { data, .. } = event {
+            let val = to_json(data);
+            assert!(val.get("waveform").is_none());
+            assert!(val.get("overview").is_none());
+            assert!(val.get("levels").is_none());
+            assert!(val.get("inputs").is_none());
+            assert!(val.get("file_path").is_none());
+            assert!(val.get("file_name").is_none());
+        }
+    }
+
+    // Play and toggle loop live: running stream must observe loop change immediately.
     provider.receive(
         &host,
         "recorder",
         from_json(&json!({ "action": "return-to-start" })).unwrap(),
     );
-    assert_eq!(provider.playhead_frame, 0);
-
     provider.receive(
         &host,
         "recorder",
         from_json(&json!({ "action": "play" })).unwrap(),
     );
+    assert!(!backend.play_looping.load(Ordering::Relaxed));
+    provider.receive(
+        &host,
+        "recorder",
+        from_json(&json!({ "action": "toggle-loop" })).unwrap(),
+    );
+    assert!(backend.play_looping.load(Ordering::Relaxed));
     provider.tick(&host);
     assert!(provider.playhead_frame > 0);
     provider.receive(
@@ -296,32 +388,62 @@ fn provider_record_play_undo_save_and_gate() {
         "recorder",
         from_json(&json!({ "action": "stop" })).unwrap(),
     );
-    // Audition behavior: stopping playback returns playhead to where playback started.
     assert_eq!(provider.playhead_frame, 0);
 
-    // Save as 32-bit float WAV and reload it.
-    let dir = tempfile::tempdir().unwrap();
-    let wav_path = dir.path().join("take.wav");
+    // Saving outside allowed folders or to non-.wav extension is refused.
+    let outside_wav = outside.path().join("escape.wav");
     provider.receive(
         &host,
         "recorder",
-        from_json(&json!({ "action": "set-bit-depth", "depth": "32-bit float" })).unwrap(),
+        from_json(&json!({ "action": "save", "path": outside_wav.to_string_lossy() })).unwrap(),
     );
+    assert!(!outside_wav.exists());
+
+    let non_wav = dir.path().join("script.sh");
+    provider.receive(
+        &host,
+        "recorder",
+        from_json(&json!({ "action": "save", "path": non_wav.to_string_lossy() })).unwrap(),
+    );
+    assert!(!non_wav.exists());
+
+    // Saving inside allowed folder succeeds and reloads cleanly.
+    let wav_path = dir.path().join("take.wav");
     provider.receive(
         &host,
         "recorder",
         from_json(&json!({ "action": "save", "path": wav_path.to_string_lossy() })).unwrap(),
     );
     assert!(wav_path.exists());
-    assert!(!provider.buffer.edited);
+    assert!(!provider.buffer.is_edited());
 
+    // Undo after save marks buffer edited again.
     provider.receive(
         &host,
         "recorder",
-        from_json(&json!({ "action": "clear" })).unwrap(),
+        from_json(&json!({ "action": "undo" })).unwrap(),
     );
     assert_eq!(provider.buffer.frames(), 0);
+    assert!(provider.buffer.is_edited());
 
+    // Open returns uniform error for missing and out-of-root paths.
+    provider.receive(
+        &host,
+        "recorder",
+        from_json(&json!({ "action": "open", "path": outside_wav.to_string_lossy() })).unwrap(),
+    );
+    let err_outside = provider.error.clone();
+    provider.receive(
+        &host,
+        "recorder",
+        from_json(
+            &json!({ "action": "open", "path": dir.path().join("missing.wav").to_string_lossy() }),
+        )
+        .unwrap(),
+    );
+    assert_eq!(err_outside, provider.error);
+
+    // Open allowed WAV file succeeds.
     provider.receive(
         &host,
         "recorder",
@@ -329,4 +451,5 @@ fn provider_record_play_undo_save_and_gate() {
     );
     assert_eq!(provider.buffer.frames(), 4800);
     assert_eq!(provider.buffer.depth, BitDepth::Float32);
+    assert!(!provider.buffer.is_edited());
 }

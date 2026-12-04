@@ -1281,16 +1281,18 @@ A whole mod using it, with state: `app/components/demos/video-viewer.luau`.
 ```lua
 local waveform_editor = use "waveform-editor"
 
+-- `state.audio` is the private `{ event = "audio", ... }` snapshot sent by
+-- `provider:audio` to mods listed in its `[settings] recorders`.
 waveform_editor {
-	channels = app.audio.waveform,
-	overview = app.audio.overview,
-	duration = app.audio.duration,
-	playhead = app.audio.playhead,
-	selection = app.audio.selection,
-	recording_range = app.audio.recording_range,
-	recording = app.audio.state == "recording",
-	view_start = app.audio.view_start,
-	view_end = app.audio.view_end,
+	channels = state.audio.waveform,
+	overview = state.audio.overview,
+	duration = state.audio.duration,
+	playhead = state.audio.playhead,
+	selection = state.audio.selection,
+	recording_range = state.audio.recording_range,
+	recording = state.audio.state == "recording",
+	view_start = state.audio.view_start,
+	view_end = state.audio.view_end,
 	seek = "seek",
 	select = "select",
 	pan = "pan",
@@ -1740,11 +1742,11 @@ A whole mod using it, with state: `app/components/demos/toolbar.luau`.
 local transport_bar = use "transport-bar"
 
 transport_bar {
-	time = app.audio.playhead,
-	playing = app.audio.state == "playing",
-	recording = app.audio.state == "recording",
-	looping = app.audio.looping,
-	can_play = app.audio.duration > 0,
+	time = state.audio.playhead,
+	playing = state.audio.state == "playing",
+	recording = state.audio.state == "recording",
+	looping = state.audio.looping,
+	can_play = state.audio.duration > 0,
 	return_start = "return-start",
 	toggle_play = "toggle-play",
 	toggle_record = "toggle-record",
@@ -1752,9 +1754,9 @@ transport_bar {
 	zoom_out = "zoom-out",
 	zoom_in = "zoom-in",
 	zoom_fit = "zoom-fit",
-	levels = app.audio.levels,
+	levels = state.audio.levels,
 	devices = device_options,
-	selected_device = app.audio.input_device or "default",
+	selected_device = state.audio.input_device or "default",
 	devices_open = state.devices_open,
 	toggle_devices = "toggle-devices",
 	dismiss_devices = "close-devices",

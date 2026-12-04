@@ -134,12 +134,19 @@ return component {
 				local labels: { Element } = {}
 				for idx, mark in marks do
 					local text = tostring(mark)
-					labels[idx] = ui.text { text, class = "audio-meter-mark", wrap = false }
+					local est_w = #text * 5.5
+					local frac = fraction(mark)
+					-- Position each mark at its true dB fraction along the bar,
+					-- clamped so edge marks stay flush inside the meter width.
+					local left = math.clamp(frac * width - est_w * 0.5, 0, math.max(0, width - est_w))
+					labels[idx] = ui.row {
+						float = { left = left, top = 0 },
+						ui.text { text, class = "audio-meter-mark", wrap = false },
+					}
 				end
 				scale_row = ui.row {
 					width = width,
-					justify = "between",
-					align = "center",
+					height = 12,
 					table.unpack(labels),
 				}
 			end
@@ -219,13 +226,18 @@ return component {
 		if props.scale then
 			local marks = props.marks or DEFAULT_MARKS
 			local labels: { Element } = {}
-			for idx = #marks, 1, -1 do
-				table.insert(labels, ui.text { tostring(marks[idx]), class = "audio-meter-mark", wrap = false })
+			local label_h = 11
+			for idx, mark in marks do
+				local frac = fraction(mark)
+				local bottom = math.clamp(frac * height - label_h * 0.5, 0, math.max(0, height - label_h))
+				labels[idx] = ui.row {
+					float = { right = 0, bottom = bottom },
+					ui.text { tostring(mark), class = "audio-meter-mark", wrap = false },
+				}
 			end
 			scale_col = ui.column {
+				width = 24,
 				height = height,
-				justify = "between",
-				align = "end",
 				shrink = false,
 				table.unpack(labels),
 			}

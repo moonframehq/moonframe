@@ -82,11 +82,15 @@ pub fn encode(channels: &[Vec<f32>], sample_rate: u32, depth: BitDepth) -> Resul
         .checked_mul(usize::from(block_align))
         .and_then(|bytes| u32::try_from(bytes).ok())
         .ok_or("Recording exceeds the 4 GB WAV limit")?;
+    // RIFF chunks must end on an even byte boundary; the pad byte is counted
+    // in `riff_size` but never in the `data` chunk's own length field.
+    let pad = u32::from(!data_bytes.is_multiple_of(2));
     let riff_size = 36u32
         .checked_add(data_bytes)
+        .and_then(|size| size.checked_add(pad))
         .ok_or("Recording exceeds the 4 GB WAV limit")?;
 
-    let mut out = Vec::with_capacity(44 + data_bytes as usize);
+    let mut out = Vec::with_capacity(44 + data_bytes as usize + pad as usize);
     out.extend_from_slice(b"RIFF");
     out.extend_from_slice(&riff_size.to_le_bytes());
     out.extend_from_slice(b"WAVE");
@@ -103,22 +107,25 @@ pub fn encode(channels: &[Vec<f32>], sample_rate: u32, depth: BitDepth) -> Resul
 
     match depth {
         BitDepth::Pcm16 => {
+            const SCALE_I16: f64 = 32_768.0;
+            const MIN_I16: f64 = -32_768.0;
+            const MAX_I16: f64 = 32_767.0;
             for frame in 0..frames {
                 for channel in channels {
-                    let sample = channel[frame].clamp(-1.0, 1.0);
-                    let scaled = (sample * f32::from(i16::MAX)).round();
-                    let quantized = scaled.clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16;
+                    let sample = f64::from(channel[frame].clamp(-1.0, 1.0));
+                    let quantized = (sample * SCALE_I16).round().clamp(MIN_I16, MAX_I16) as i16;
                     out.extend_from_slice(&quantized.to_le_bytes());
                 }
             }
         },
         BitDepth::Pcm24 => {
-            const MAX_I24: f64 = 8_388_607.0;
+            const SCALE_I24: f64 = 8_388_608.0;
             const MIN_I24: f64 = -8_388_608.0;
+            const MAX_I24: f64 = 8_388_607.0;
             for frame in 0..frames {
                 for channel in channels {
                     let sample = f64::from(channel[frame].clamp(-1.0, 1.0));
-                    let quantized = (sample * MAX_I24).round().clamp(MIN_I24, MAX_I24) as i32;
+                    let quantized = (sample * SCALE_I24).round().clamp(MIN_I24, MAX_I24) as i32;
                     let bytes = quantized.to_le_bytes();
                     out.extend_from_slice(&bytes[..3]);
                 }
@@ -137,6 +144,9 @@ pub fn encode(channels: &[Vec<f32>], sample_rate: u32, depth: BitDepth) -> Resul
                 }
             }
         },
+    }
+    if pad == 1 {
+        out.push(0);
     }
     Ok(out)
 }

@@ -2,26 +2,19 @@
 //! waveform peak envelopes, stereo dBFS metering, non-destructive undoable
 //! editing (punch-in, crop, delete) and lossless 16/24/32-bit float WAV I/O.
 //!
-//! Messages (privileged actions require the sender mod to be listed in
-//! `[settings] recorders` of `providers/audio/provider.toml`):
-//! - `{ action = "record" }` (or `"record"`): start recording at the playhead
-//!   (or punch-in over the current selection).
-//! - `{ action = "stop" }` (or `"stop"`): stop recording or playback. Stopping
-//!   playback returns the playhead to where playback started, Audition style.
-//! - `{ action = "play" | "toggle-play" | "pause" }`
-//! - `{ action = "seek", seconds = ... }` / `{ action = "return-to-start" }`
-//! - `{ action = "select", start = ..., end = ... }` / `{ action = "clear-selection" }`
-//! - `{ action = "set-view", start = ..., end = ... }` / `"zoom-in"` / `"zoom-out"` / `"zoom-fit"`
-//! - `{ action = "toggle-loop" }` / `{ action = "set-loop", enabled = ... }`
-//! - `{ action = "set-input", id = ... }` (nil for system default)
-//! - `{ action = "set-bit-depth", depth = "16-bit" | "24-bit" | "32-bit float" }`
-//! - `{ action = "crop" | "delete" | "undo" | "redo" | "clear" }`
-//! - `{ action = "open", path = ... }` / `{ action = "save", path = ... }`
-//! - `{ action = "refresh-devices" }`
+//! Security boundary:
+//! - Every message requires the sender mod to be listed in `[settings] recorders`
+//!   of `providers/audio/provider.toml`.
+//! - Public `app.audio` carries only `{ available, state, owner? }`. Waveform
+//!   peaks, live dBFS meters, device names and document names are sent solely
+//!   to the active authorized recorder mod as `{ event = "audio", ... }`.
+//! - `open` and `save` are confined to canonicalized `[settings] folders`,
+//!   require a `.wav` extension, refuse symlinks, and never leak host paths.
 
 // keep-sorted start
 mod buffer;
 mod device;
+mod files;
 mod wav;
 // keep-sorted end
 
@@ -30,20 +23,24 @@ mod wav;
 mod tests;
 
 pub use {
-    buffer::{AudioBuffer, ChannelPeaks, DEFAULT_SAMPLE_RATE, FLOOR_DB, level_db, peak_db},
+    buffer::{
+        AudioBuffer, AudioSnapshot, ChannelPeaks, DEFAULT_SAMPLE_RATE, FLOOR_DB, level_db, peak_db,
+    },
     device::{AudioBackend, CaptureStream, DeviceInfo, PlaybackStream, SystemBackend},
     wav::{BitDepth, DecodedWav, decode as decode_wav, encode as encode_wav},
 };
 
 use {
     buffer::channel_name,
+    files::{
+        OPEN_FAILED, read_allowed_folders, resolve_open_path, resolve_save_path, write_atomic,
+    },
     moonframe_core::Data,
     moonframe_providers::{Handle, Mods, Native, from_json, owner, to_json},
     serde_json::{Value, json},
     std::{
         fs,
-        io::Write as _,
-        path::{Path, PathBuf},
+        path::PathBuf,
         sync::{
             Arc, Mutex, MutexGuard, PoisonError,
             atomic::{AtomicBool, Ordering},
@@ -53,9 +50,9 @@ use {
     },
 };
 
-/// Number of min/max buckets published for the zoomed main waveform viewport.
+/// Number of min/max buckets sent for the zoomed main waveform viewport.
 const WAVEFORM_BUCKETS: usize = 240;
-/// Number of min/max buckets published for the top overview minimap strip.
+/// Number of min/max buckets sent for the top overview minimap strip.
 const OVERVIEW_BUCKETS: usize = 160;
 /// Minimum visible viewport fraction when zoomed in (1% of the recording).
 const MIN_VIEW_SPAN: f64 = 0.01;
@@ -96,16 +93,19 @@ enum Phase {
     Idle,
     Recording {
         stream: Box<dyn CaptureStream>,
-        /// Snapshot of the buffer before this recording began (for live
-        /// preview + single atomic undo step on stop).
-        base: AudioBuffer,
-        /// Captured planar samples accumulated so far in this take.
-        captured: Vec<Vec<f32>>,
+        /// Sample-only snapshot captured before recording (no undo/redo stack),
+        /// committed as one undo step when recording finishes.
+        base: AudioSnapshot,
         sample_rate: u32,
-        /// Start frame of the punch-in / overwrite.
+        /// Start frame of this recording / punch-in.
         start_frame: usize,
-        /// If recording over a selection, the end frame of that selection.
-        selection_end: Option<usize>,
+        /// Next frame index where incoming drained samples are written.
+        cursor_frame: usize,
+        /// True when recording over a removed selection (insert incrementally);
+        /// false when overwriting from playhead onward.
+        replacing_selection: bool,
+        /// Whether at least one frame has been captured during this take.
+        has_captured: bool,
     },
     Playing {
         stream: Box<dyn PlaybackStream>,
@@ -121,6 +121,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct AudioProvider {
     backend: Arc<dyn AudioBackend>,
     recorders: Mods,
+    allowed_folders: Vec<PathBuf>,
+    session_owner: Option<String>,
     buffer: AudioBuffer,
     playhead_frame: usize,
     selection: Option<(usize, usize)>,
@@ -137,6 +139,9 @@ pub struct AudioProvider {
     meters: Vec<MeterTrack>,
     last_meter_tick: Instant,
     phase: Phase,
+    cached_overview: Option<(u64, Vec<Value>)>,
+    cached_waveform: Option<(u64, u64, u64, Vec<Value>)>,
+    last_public: Option<Value>,
     dirty_publish: bool,
 }
 
@@ -145,6 +150,8 @@ impl AudioProvider {
         Self {
             backend,
             recorders: Mods::default(),
+            allowed_folders: Vec::new(),
+            session_owner: None,
             buffer: AudioBuffer::default(),
             playhead_frame: 0,
             selection: None,
@@ -161,6 +168,9 @@ impl AudioProvider {
             meters: vec![MeterTrack::default(); 2],
             last_meter_tick: Instant::now(),
             phase: Phase::Idle,
+            cached_overview: None,
+            cached_waveform: None,
+            last_public: None,
             dirty_publish: true,
         }
     }
@@ -239,13 +249,17 @@ impl AudioProvider {
         self.error = None;
         let stream = self.backend.start_record(self.input_device.as_deref())?;
         let sample_rate = stream.sample_rate().max(1);
-        let channels = stream.channels().clamp(1, 2);
-        let base = self.buffer.clone();
-        let (start_frame, selection_end) = match self.selection {
-            Some((s, e)) if e > s => (s.min(base.frames()), Some(e.min(base.frames()))),
-            _ => (self.playhead_frame.min(base.frames()), None),
+        let base = self.buffer.snapshot();
+        let (start_frame, replacing_selection) = match self.selection {
+            Some((s, e)) if e > s => {
+                let s = s.min(self.buffer.frames());
+                let e = e.min(self.buffer.frames());
+                self.buffer.drain_range_raw(s, e);
+                (s, true)
+            },
+            _ => (self.playhead_frame.min(self.buffer.frames()), false),
         };
-        let start_sec = base.seconds_at(start_frame);
+        let start_sec = self.buffer.seconds_at(start_frame);
         self.recording_range = Some(RangeSec {
             start: start_sec,
             end: start_sec,
@@ -254,10 +268,11 @@ impl AudioProvider {
         self.phase = Phase::Recording {
             stream,
             base,
-            captured: vec![Vec::new(); channels],
             sample_rate,
             start_frame,
-            selection_end,
+            cursor_frame: start_frame,
+            replacing_selection,
+            has_captured: false,
         };
         self.last_meter_tick = Instant::now();
         self.dirty_publish = true;
@@ -307,27 +322,30 @@ impl AudioProvider {
             Phase::Idle => {},
             Phase::Recording {
                 stream,
-                mut base,
-                mut captured,
+                base,
                 sample_rate,
                 start_frame,
-                selection_end,
+                mut cursor_frame,
+                replacing_selection,
+                mut has_captured,
             } => {
                 let tail = stream.stop();
-                append_planar(&mut captured, &tail);
-                let has_audio = captured.first().is_some_and(|ch| !ch.is_empty());
-                if has_audio {
-                    base.push_undo();
-                    let end_frame = if let Some(sel_end) = selection_end {
-                        base.replace_range(start_frame, sel_end, &captured, sample_rate)
+                let tail_frames = tail.first().map_or(0, Vec::len);
+                if tail_frames > 0 {
+                    cursor_frame = if replacing_selection {
+                        self.buffer.insert_at(cursor_frame, &tail, sample_rate)
                     } else {
-                        base.overwrite_at(start_frame, &captured, sample_rate)
+                        self.buffer.overwrite_at(cursor_frame, &tail, sample_rate)
                     };
-                    self.buffer = base;
-                    self.playhead_frame = end_frame.min(self.buffer.frames());
+                    has_captured = true;
+                }
+                if has_captured {
+                    self.buffer.push_snapshot(base);
+                    self.playhead_frame = cursor_frame.min(self.buffer.frames());
                     self.selection = None;
                 } else {
-                    self.buffer = base;
+                    self.buffer.restore_snapshot(base);
+                    self.playhead_frame = start_frame.min(self.buffer.frames());
                 }
                 self.recording_range = None;
                 self.reset_meters();
@@ -355,11 +373,12 @@ impl AudioProvider {
             Phase::Idle => {},
             Phase::Recording {
                 stream,
-                base,
-                captured,
                 sample_rate,
                 start_frame,
-                selection_end,
+                cursor_frame,
+                replacing_selection,
+                has_captured,
+                ..
             } => {
                 if let Some(problem) = stream.problem() {
                     self.error = Some(problem);
@@ -368,17 +387,18 @@ impl AudioProvider {
                 }
                 let levels = stream.levels();
                 let chunk = stream.drain();
-                let added = append_planar(captured, &chunk);
+                let added = chunk.first().map_or(0, Vec::len);
                 if added > 0 {
-                    let mut preview = base.clone();
-                    let end_frame = if let Some(sel_end) = *selection_end {
-                        preview.replace_range(*start_frame, sel_end, captured, *sample_rate)
+                    let end_frame = if *replacing_selection {
+                        self.buffer.insert_at(*cursor_frame, &chunk, *sample_rate)
                     } else {
-                        preview.overwrite_at(*start_frame, captured, *sample_rate)
+                        self.buffer
+                            .overwrite_at(*cursor_frame, &chunk, *sample_rate)
                     };
-                    let start_sec = preview.seconds_at(*start_frame);
-                    let end_sec = preview.seconds_at(end_frame);
-                    self.buffer = preview;
+                    *cursor_frame = end_frame;
+                    *has_captured = true;
+                    let start_sec = self.buffer.seconds_at(*start_frame);
+                    let end_sec = self.buffer.seconds_at(end_frame);
                     self.playhead_frame = end_frame.min(self.buffer.frames());
                     self.recording_range = Some(RangeSec {
                         start: start_sec,
@@ -409,6 +429,10 @@ impl AudioProvider {
 
     fn handle_action(&mut self, action: &str, payload: &Value) -> Result<(), String> {
         match action {
+            "subscribe" => {
+                self.dirty_publish = true;
+                Ok(())
+            },
             "record" => self.start_recording(),
             "toggle-record" => {
                 if matches!(self.phase, Phase::Recording { .. }) {
@@ -523,12 +547,18 @@ impl AudioProvider {
             },
             "toggle-loop" => {
                 self.looping = !self.looping;
+                if let Phase::Playing { stream, .. } = &self.phase {
+                    stream.set_looping(self.looping);
+                }
                 self.dirty_publish = true;
                 Ok(())
             },
             "set-loop" => {
                 if let Some(enabled) = payload.get("enabled").and_then(Value::as_bool) {
                     self.looping = enabled;
+                    if let Phase::Playing { stream, .. } = &self.phase {
+                        stream.set_looping(enabled);
+                    }
                     self.dirty_publish = true;
                 }
                 Ok(())
@@ -614,11 +644,10 @@ impl AudioProvider {
                 let raw = payload
                     .get("path")
                     .and_then(Value::as_str)
-                    .ok_or("Missing WAV `path`")?;
-                let path = validate_path(raw)?;
-                let bytes = fs::read(&path)
-                    .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
-                let decoded = wav::decode(&bytes)?;
+                    .ok_or(OPEN_FAILED)?;
+                let path = resolve_open_path(raw, &self.allowed_folders)?;
+                let bytes = fs::read(&path).map_err(|_| OPEN_FAILED.to_owned())?;
+                let decoded = wav::decode(&bytes).map_err(|_| OPEN_FAILED.to_owned())?;
                 self.buffer = AudioBuffer::from_channels(
                     decoded.channels,
                     decoded.sample_rate,
@@ -642,20 +671,18 @@ impl AudioProvider {
                     .map(PathBuf::from)
                     .or_else(|| self.file_path.clone())
                     .ok_or("Missing destination `path`")?;
-                let mut path = validate_path(&raw.to_string_lossy())?;
-                if path.extension().is_none() {
-                    path.set_extension("wav");
-                }
+                let (canonical_parent, target_path) =
+                    resolve_save_path(&raw.to_string_lossy(), &self.allowed_folders)?;
                 let depth = payload
                     .get("depth")
                     .and_then(Value::as_str)
                     .and_then(BitDepth::parse)
                     .unwrap_or(self.buffer.depth);
                 let bytes = wav::encode(&self.buffer.channels, self.buffer.sample_rate, depth)?;
-                write_atomic(&path, &bytes)?;
+                write_atomic(&canonical_parent, &target_path, &bytes)?;
                 self.buffer.depth = depth;
-                self.buffer.edited = false;
-                self.file_path = Some(path);
+                self.buffer.mark_saved();
+                self.file_path = Some(target_path);
                 self.error = None;
                 self.dirty_publish = true;
                 Ok(())
@@ -714,94 +741,143 @@ impl AudioProvider {
         self.dirty_publish = true;
     }
 
+    fn overview_peaks(&mut self) -> Vec<Value> {
+        let rev = self.buffer.revision();
+        if let Some((cached_rev, peaks)) = &self.cached_overview
+            && *cached_rev == rev
+        {
+            return peaks.clone();
+        }
+        let peaks: Vec<Value> = self
+            .buffer
+            .peaks(0.0, 1.0, OVERVIEW_BUCKETS)
+            .into_iter()
+            .map(peaks_json)
+            .collect();
+        self.cached_overview = Some((rev, peaks.clone()));
+        peaks
+    }
+
+    fn viewport_peaks(&mut self) -> Vec<Value> {
+        let rev = self.buffer.revision();
+        let s_bits = self.view_start.to_bits();
+        let e_bits = self.view_end.to_bits();
+        if let Some((cached_rev, cs, ce, peaks)) = &self.cached_waveform
+            && *cached_rev == rev
+            && *cs == s_bits
+            && *ce == e_bits
+        {
+            return peaks.clone();
+        }
+        let peaks: Vec<Value> = self
+            .buffer
+            .peaks(self.view_start, self.view_end, WAVEFORM_BUCKETS)
+            .into_iter()
+            .map(peaks_json)
+            .collect();
+        self.cached_waveform = Some((rev, s_bits, e_bits, peaks.clone()));
+        peaks
+    }
+
     fn publish(&mut self, host: &Handle) {
         let state = match self.phase {
             Phase::Idle => "idle",
             Phase::Recording { .. } => "recording",
             Phase::Playing { .. } => "playing",
         };
-        let total_channels = self.buffer.channel_count();
-        let levels: Vec<Value> = self
-            .meters
-            .iter()
-            .enumerate()
-            .map(|(idx, meter)| {
-                json!({
-                    "name": channel_name(idx, self.meters.len()),
-                    "level": round1(meter.level),
-                    "peak": round1(meter.peak),
-                })
-            })
-            .collect();
-        let overview: Vec<Value> = self
-            .buffer
-            .peaks(0.0, 1.0, OVERVIEW_BUCKETS)
-            .into_iter()
-            .map(peaks_json)
-            .collect();
-        let waveform: Vec<Value> = self
-            .buffer
-            .peaks(self.view_start, self.view_end, WAVEFORM_BUCKETS)
-            .into_iter()
-            .map(peaks_json)
-            .collect();
-        let inputs: Vec<Value> = self
-            .cached_inputs
-            .iter()
-            .map(|device| {
-                json!({
-                    "id": device.id,
-                    "name": device.name,
-                    "default": device.default,
-                    "channels": device.channels,
-                    "sample_rate": device.sample_rate,
-                })
-            })
-            .collect();
-
-        let mut doc = json!({
+        let mut public = json!({
+            "available": !self.cached_inputs.is_empty(),
             "state": state,
-            "sample_rate": self.buffer.sample_rate,
-            "channels": total_channels,
-            "bit_depth": self.buffer.depth.as_str(),
-            "duration": round3(self.buffer.duration()),
-            "playhead": round3(self.buffer.seconds_at(self.playhead_frame)),
-            "looping": self.looping,
-            "edited": self.buffer.edited,
-            "can_undo": self.buffer.can_undo(),
-            "can_redo": self.buffer.can_redo(),
-            "view_start": round4(self.view_start),
-            "view_end": round4(self.view_end),
-            "levels": levels,
-            "overview": overview,
-            "waveform": waveform,
-            "inputs": inputs,
         });
-        if let Some((s, e)) = self.selection {
-            doc["selection"] = json!({
-                "start": round3(self.buffer.seconds_at(s)),
-                "end": round3(self.buffer.seconds_at(e)),
+        if let Some(session_owner) = &self.session_owner {
+            public["owner"] = json!(owner(session_owner));
+        }
+        if self.last_public.as_ref() != Some(&public) {
+            host.publish_json(&public);
+            self.last_public = Some(public);
+        }
+
+        // Private studio state (waveform peaks, live dBFS meters, device names,
+        // document title) goes solely to the active authorized recorder mod.
+        if let Some(recipient) = self.session_owner.clone() {
+            let overview = self.overview_peaks();
+            let waveform = self.viewport_peaks();
+            let total_channels = self.buffer.channel_count();
+            let levels: Vec<Value> = self
+                .meters
+                .iter()
+                .enumerate()
+                .map(|(idx, meter)| {
+                    json!({
+                        "name": channel_name(idx, self.meters.len()),
+                        "level": round1(meter.level),
+                        "peak": round1(meter.peak),
+                    })
+                })
+                .collect();
+            let inputs: Vec<Value> = self
+                .cached_inputs
+                .iter()
+                .map(|device| {
+                    json!({
+                        "id": device.id,
+                        "name": device.name,
+                        "default": device.default,
+                        "channels": device.channels,
+                        "sample_rate": device.sample_rate,
+                    })
+                })
+                .collect();
+
+            let mut private = json!({
+                "event": "audio",
+                "state": state,
+                "sample_rate": self.buffer.sample_rate,
+                "channels": total_channels,
+                "bit_depth": self.buffer.depth.as_str(),
+                "duration": round3(self.buffer.duration()),
+                "playhead": round3(self.buffer.seconds_at(self.playhead_frame)),
+                "looping": self.looping,
+                "edited": self.buffer.is_edited(),
+                "can_undo": self.buffer.can_undo(),
+                "can_redo": self.buffer.can_redo(),
+                "view_start": round4(self.view_start),
+                "view_end": round4(self.view_end),
+                "levels": levels,
+                "overview": overview,
+                "waveform": waveform,
+                "inputs": inputs,
             });
-        }
-        if let Some(range) = self.recording_range {
-            doc["recording_range"] = json!({
-                "start": round3(range.start),
-                "end": round3(range.end),
-            });
-        }
-        if let Some(device) = &self.input_device {
-            doc["input_device"] = json!(device);
-        }
-        if let Some(path) = &self.file_path {
-            doc["file_path"] = json!(path.to_string_lossy());
-            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                doc["file_name"] = json!(name);
+            if let Some((s, e)) = self.selection {
+                private["selection"] = json!({
+                    "start": round3(self.buffer.seconds_at(s)),
+                    "end": round3(self.buffer.seconds_at(e)),
+                });
+            }
+            if let Some(range) = self.recording_range {
+                private["recording_range"] = json!({
+                    "start": round3(range.start),
+                    "end": round3(range.end),
+                });
+            }
+            if let Some(device) = &self.input_device {
+                private["input_device"] = json!(device);
+            }
+            if let Some(name) = self
+                .file_path
+                .as_ref()
+                .and_then(|path| path.file_name())
+                .and_then(|n| n.to_str())
+            {
+                private["file_name"] = json!(name);
+            }
+            if let Some(error) = &self.error {
+                private["error"] = json!(error);
+            }
+            if let Ok(data) = from_json(&private) {
+                host.send(&recipient, data);
             }
         }
-        if let Some(error) = &self.error {
-            doc["error"] = json!(error);
-        }
-        host.publish_json(&doc);
         self.dirty_publish = false;
     }
 }
@@ -809,6 +885,7 @@ impl AudioProvider {
 impl Native for AudioProvider {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         self.recorders = Mods::from_settings(host.settings(), "recorders");
+        self.allowed_folders = read_allowed_folders(host.settings());
         self.refresh_devices();
         self.publish(host);
         Ok(())
@@ -840,14 +917,13 @@ impl Native for AudioProvider {
             .cloned()
             .unwrap_or_else(|| Value::String(action.to_owned()));
 
-        // Reading device list is harmless; recording, playback and disk I/O
-        // require the sender mod to be listed in `[settings] recorders`.
-        if action != "refresh-devices" && !self.recorders.allows(from) {
+        if !self.recorders.allows(from) {
             let err = format!("`{}` isn't in the audio provider's recorders", owner(from));
             reply(host, from, reply_id, action, Err(err));
             return;
         }
 
+        self.session_owner = Some(from.to_owned());
         let result = self.handle_action(action, &payload);
         if let Err(err) = &result {
             self.error = Some(err.clone());
@@ -876,47 +952,6 @@ fn peaks_json(peaks: ChannelPeaks) -> Value {
         "min": peaks.min,
         "max": peaks.max,
     })
-}
-
-fn append_planar(dst: &mut [Vec<f32>], src: &[Vec<f32>]) -> usize {
-    let added = src.first().map_or(0, Vec::len);
-    if added == 0 {
-        return 0;
-    }
-    for (dest, incoming) in dst.iter_mut().zip(src) {
-        dest.extend_from_slice(incoming);
-    }
-    added
-}
-
-fn validate_path(raw: &str) -> Result<PathBuf, String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err("Empty file path".into());
-    }
-    let path = PathBuf::from(trimmed);
-    if !path.is_absolute() {
-        return Err("Audio file paths must be absolute".into());
-    }
-    Ok(path)
-}
-
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| format!("Invalid save path: {}", path.display()))?;
-    let mut temp = tempfile::Builder::new()
-        .prefix(".moonframe-audio-")
-        .suffix(".wav")
-        .tempfile_in(parent)
-        .map_err(|error| format!("Could not create temp WAV file: {error}"))?;
-    temp.write_all(bytes)
-        .map_err(|error| format!("Could not write WAV data: {error}"))?;
-    temp.flush()
-        .map_err(|error| format!("Could not flush WAV file: {error}"))?;
-    temp.persist(path)
-        .map_err(|error| format!("Could not save {}: {}", path.display(), error.error))?;
-    Ok(())
 }
 
 fn round1(value: f32) -> f32 {

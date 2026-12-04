@@ -164,11 +164,11 @@ return component {
 	usage = [[local transport_bar = use "transport-bar"
 
 transport_bar {
-	time = app.audio.playhead,
-	playing = app.audio.state == "playing",
-	recording = app.audio.state == "recording",
-	looping = app.audio.looping,
-	can_play = app.audio.duration > 0,
+	time = state.audio.playhead,
+	playing = state.audio.state == "playing",
+	recording = state.audio.state == "recording",
+	looping = state.audio.looping,
+	can_play = state.audio.duration > 0,
 	return_start = "return-start",
 	toggle_play = "toggle-play",
 	toggle_record = "toggle-record",
@@ -176,9 +176,9 @@ transport_bar {
 	zoom_out = "zoom-out",
 	zoom_in = "zoom-in",
 	zoom_fit = "zoom-fit",
-	levels = app.audio.levels,
+	levels = state.audio.levels,
 	devices = device_options,
-	selected_device = app.audio.input_device or "default",
+	selected_device = state.audio.input_device or "default",
 	devices_open = state.devices_open,
 	toggle_devices = "toggle-devices",
 	dismiss_devices = "close-devices",

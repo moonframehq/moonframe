@@ -1,6 +1,7 @@
--- What the `audio` native provider publishes as `app.audio` (`just
--- provider-types` copies it into types/moonframe.d.luau). published.json is
--- an example the check holds it to.
+-- What the `audio` native provider publishes publicly as `app.audio`, plus
+-- the private `SessionEvent` delivered solely to the active authorized mod in
+-- `[settings] recorders`. (`just provider-types` copies this into
+-- types/moonframe.d.luau; published.json holds an example of `Published`.)
 
 export type BitDepth = "16-bit" | "24-bit" | "32-bit float"
 
@@ -31,7 +32,17 @@ export type InputDevice = {
 	sample_rate: number,
 }
 
+-- Minimal non-sensitive status broadcast on `app.audio`.
 export type Published = {
+	available: boolean,
+	state: "idle" | "recording" | "playing",
+	-- The authorized mod currently owning the audio session, if any.
+	owner: string?,
+}
+
+-- Full studio state sent directly to the active recorder mod as a message.
+export type SessionEvent = {
+	event: "audio",
 	state: "idle" | "recording" | "playing",
 	sample_rate: number,
 	channels: number,
@@ -52,12 +63,12 @@ export type Published = {
 	input_device: string?,
 	inputs: { InputDevice },
 	file_name: string?,
-	file_path: string?,
 	error: string?,
 }
 
 export type Message =
-	"record"
+	"subscribe"
+	| "record"
 	| "toggle-record"
 	| "stop"
 	| "pause"

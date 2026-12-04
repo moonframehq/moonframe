@@ -21,9 +21,10 @@ use {
 
 /// Maximum time to wait for a device stream to open.
 const OPENING: Duration = Duration::from_secs(5);
-/// Maximum frames buffered between ticks (~10 minutes at 48 kHz) so a
-/// forgotten capture cannot exhaust memory.
-const MAX_CAPTURE_FRAMES: usize = 48_000 * 600;
+/// Maximum undrained frames held in the capture queue (~10 s at 48 kHz) so a
+/// stalled consumer cannot exhaust memory while long recordings keep running
+/// cleanly as long as ticks drain normally.
+const MAX_PENDING_FRAMES: usize = 48_000 * 10;
 
 /// One audio input or output device reported by the host.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,7 +44,7 @@ pub trait CaptureStream: Send {
     fn drain(&mut self) -> Vec<Vec<f32>>;
     /// Current per-channel dBFS levels.
     fn levels(&self) -> Vec<f32>;
-    /// Fatal stream error, if the device disconnected.
+    /// Fatal stream error, if the device disconnected or overflowed.
     fn problem(&self) -> Option<String>;
     /// Stops recording and returns any remaining buffered frames.
     fn stop(self: Box<Self>) -> Vec<Vec<f32>>;
@@ -55,6 +56,8 @@ pub trait PlaybackStream: Send {
     fn playhead_frame(&self) -> usize;
     /// Current per-channel output dBFS levels.
     fn levels(&self) -> Vec<f32>;
+    /// Updates looping behavior live while playback is active.
+    fn set_looping(&self, looping: bool);
     /// Whether non-looping playback reached the end.
     fn finished(&self) -> bool;
     /// Fatal stream error, if the output device failed.
@@ -175,6 +178,7 @@ impl AudioBackend for SystemBackend {
         }
         let playhead = Arc::new(AtomicUsize::new(start_frame));
         let finished = Arc::new(AtomicBool::new(false));
+        let looping_flag = Arc::new(AtomicBool::new(looping));
         let levels = Arc::new(Mutex::new(vec![FLOOR_DB; channels.len()]));
         let problem = Arc::new(Mutex::new(None));
         let (opened, opening) = mpsc::channel::<Result<(), String>>();
@@ -182,6 +186,7 @@ impl AudioBackend for SystemBackend {
 
         let playhead_bg = Arc::clone(&playhead);
         let finished_bg = Arc::clone(&finished);
+        let looping_bg = Arc::clone(&looping_flag);
         let levels_bg = Arc::clone(&levels);
         let problem_bg = Arc::clone(&problem);
 
@@ -193,7 +198,7 @@ impl AudioBackend for SystemBackend {
                     sample_rate,
                     start_frame,
                     end_frame,
-                    looping,
+                    &looping_bg,
                     &playhead_bg,
                     &finished_bg,
                     &levels_bg,
@@ -215,6 +220,7 @@ impl AudioBackend for SystemBackend {
             Ok(Ok(())) => Ok(Box::new(RunningPlayback {
                 playhead,
                 finished,
+                looping: looping_flag,
                 levels,
                 problem,
                 stop: Some(stop),
@@ -232,7 +238,6 @@ impl AudioBackend for SystemBackend {
 #[derive(Default)]
 struct CaptureShared {
     pending: Vec<Vec<f32>>,
-    total_frames: usize,
     levels: Vec<f32>,
     problem: Option<String>,
 }
@@ -295,6 +300,7 @@ impl Drop for RunningCapture {
 struct RunningPlayback {
     playhead: Arc<AtomicUsize>,
     finished: Arc<AtomicBool>,
+    looping: Arc<AtomicBool>,
     levels: Arc<Mutex<Vec<f32>>>,
     problem: Arc<Mutex<Option<String>>>,
     stop: Option<mpsc::Sender<()>>,
@@ -317,6 +323,10 @@ impl PlaybackStream for RunningPlayback {
 
     fn levels(&self) -> Vec<f32> {
         lock(&self.levels).clone()
+    }
+
+    fn set_looping(&self, looping: bool) {
+        self.looping.store(looping, Ordering::Relaxed);
     }
 
     fn finished(&self) -> bool {
@@ -419,13 +429,16 @@ where
                 let levels: Vec<f32> = block.iter().map(|ch| level_db(ch)).collect();
                 let mut guard = lock(&capturing);
                 guard.levels = levels;
-                let room = MAX_CAPTURE_FRAMES.saturating_sub(guard.total_frames);
+                let queued = guard.pending.first().map_or(0, Vec::len);
+                let room = MAX_PENDING_FRAMES.saturating_sub(queued);
                 let take = frame_count.min(room);
                 if take > 0 {
                     for (dest, src) in guard.pending.iter_mut().zip(&block) {
                         dest.extend_from_slice(&src[..take]);
                     }
-                    guard.total_frames += take;
+                }
+                if take < frame_count && guard.problem.is_none() {
+                    guard.problem = Some("Audio capture buffer overflowed".into());
                 }
             },
             move |error| {
@@ -442,7 +455,7 @@ fn open_output_stream(
     source_rate: u32,
     start_frame: usize,
     end_frame: usize,
-    looping: bool,
+    looping: &Arc<AtomicBool>,
     playhead: &Arc<AtomicUsize>,
     finished: &Arc<AtomicBool>,
     levels: &Arc<Mutex<Vec<f32>>>,
@@ -480,7 +493,7 @@ fn open_output_stream(
         start_frame,
         source_span: end_frame.saturating_sub(start_frame),
         total_out_frames,
-        looping,
+        looping: Arc::clone(looping),
         playhead: Arc::clone(playhead),
         finished: Arc::clone(finished),
         levels: Arc::clone(levels),
@@ -509,7 +522,7 @@ struct PlaybackState {
     start_frame: usize,
     source_span: usize,
     total_out_frames: usize,
-    looping: bool,
+    looping: Arc<AtomicBool>,
     playhead: Arc<AtomicUsize>,
     finished: Arc<AtomicBool>,
     levels: Arc<Mutex<Vec<f32>>>,
@@ -538,7 +551,7 @@ where
 
                 for frame in data.chunks_exact_mut(out_channels) {
                     if guard.cursor >= guard.total_out_frames {
-                        if guard.looping && guard.total_out_frames > 0 {
+                        if guard.looping.load(Ordering::Relaxed) && guard.total_out_frames > 0 {
                             guard.cursor = 0;
                         } else {
                             guard.finished.store(true, Ordering::Relaxed);

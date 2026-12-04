@@ -4491,6 +4491,13 @@ type ProviderAudioInputDevice = {
 	sample_rate: number,
 }
 type ProviderAudioPublished = {
+	available: boolean,
+	state: "idle" | "recording" | "playing",
+	-- The authorized mod currently owning the audio session, if any.
+	owner: string?,
+}
+type ProviderAudioSessionEvent = {
+	event: "audio",
 	state: "idle" | "recording" | "playing",
 	sample_rate: number,
 	channels: number,
@@ -4511,10 +4518,10 @@ type ProviderAudioPublished = {
 	input_device: string?,
 	inputs: { ProviderAudioInputDevice },
 	file_name: string?,
-	file_path: string?,
 	error: string?,
 }
-type ProviderAudioMessage = "record"
+type ProviderAudioMessage = "subscribe"
+	| "record"
 	| "toggle-record"
 	| "stop"
 	| "pause"

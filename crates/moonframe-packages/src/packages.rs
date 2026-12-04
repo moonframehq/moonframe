@@ -322,7 +322,7 @@ const GATED: &[(&str, &str, &[&str])] = &[
     (
         "audio",
         include_str!("../../../app/providers/audio/provider.toml"),
-        &["recorders"],
+        &["folders", "recorders"],
     ),
     (
         "docs",

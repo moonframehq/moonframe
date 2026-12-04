@@ -308,16 +308,18 @@ return component {
 	},
 	usage = [[local waveform_editor = use "waveform-editor"
 
+-- `state.audio` is the private `{ event = "audio", ... }` snapshot sent by
+-- `provider:audio` to mods listed in its `[settings] recorders`.
 waveform_editor {
-	channels = app.audio.waveform,
-	overview = app.audio.overview,
-	duration = app.audio.duration,
-	playhead = app.audio.playhead,
-	selection = app.audio.selection,
-	recording_range = app.audio.recording_range,
-	recording = app.audio.state == "recording",
-	view_start = app.audio.view_start,
-	view_end = app.audio.view_end,
+	channels = state.audio.waveform,
+	overview = state.audio.overview,
+	duration = state.audio.duration,
+	playhead = state.audio.playhead,
+	selection = state.audio.selection,
+	recording_range = state.audio.recording_range,
+	recording = state.audio.state == "recording",
+	view_start = state.audio.view_start,
+	view_end = state.audio.view_end,
 	seek = "seek",
 	select = "select",
 	pan = "pan",
