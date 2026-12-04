@@ -99,9 +99,12 @@ fn partitioned(names: &[String]) -> bool {
 }
 
 /// Where reading the store stands. A read that a change overtook (a site
-/// rotated or removed a cookie while it was under way) is stale: none of
-/// its cookies are written, so it can never set back an older value or a
-/// removed cookie, and the store is read again.
+/// rotated or removed a cookie, and the store said so before the read came
+/// back) is stale: none of its cookies are written, and the store is read
+/// again. The store has no compare-and-set, so a change WebKit makes after
+/// a read's snapshot, and reports only once its cookies are written, can
+/// still be set back: a window of one round trip to WebKit's network
+/// process, which this narrows but cannot close.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Reading {
     Idle,
