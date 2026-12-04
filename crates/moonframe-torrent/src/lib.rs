@@ -662,7 +662,16 @@ impl Provider {
             return true;
         }
         if message.get("forget_created").is_some() {
-            self.creating = None;
+            // Any mod may send it: only a job that is over, and whose
+            // seeding is done, goes. A running one keeps its progress, its
+            // Cancel and its seeding.
+            let over = self
+                .creating
+                .as_ref()
+                .is_some_and(|job| job.progress().finished);
+            if over && self.seed_created.is_none() {
+                self.creating = None;
+            }
             return true;
         }
         false

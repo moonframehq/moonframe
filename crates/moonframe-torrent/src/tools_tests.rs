@@ -391,3 +391,27 @@ fn a_v2_only_torrent_is_named_by_its_truncated_v2_hash() {
     assert_eq!(read.hash, want);
     assert_eq!(read.size, 5);
 }
+
+#[test]
+fn forgetting_a_creation_keeps_one_not_yet_over() {
+    let folder = folder("forget");
+    fs::write(folder.join("data.bin"), vec![7u8; 20_000]).unwrap();
+    let job = creator::Job::start(Request {
+        source: folder.join("data.bin"),
+        output: folder.join("data.torrent"),
+        ..Request::default()
+    });
+    wait(&job);
+    let mut provider = crate::Provider {
+        creating: Some(job),
+        seed_created: Some(String::new()),
+        ..crate::Provider::default()
+    };
+    let forget = serde_json::json!({ "forget_created": true });
+    provider.receive_tool(&forget);
+    assert!(provider.creating.is_some(), "its seeding is still to come");
+    provider.seed_created = None;
+    provider.receive_tool(&forget);
+    assert!(provider.creating.is_none(), "over and seeded: it goes");
+    let _ = fs::remove_dir_all(folder);
+}
