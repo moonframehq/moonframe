@@ -222,6 +222,19 @@ fn run(
     report: &dyn Fn(f64),
     cancel: &AtomicBool,
 ) -> Result<(), String> {
+    // Never over a file the edit reads: an export to a source's path
+    // would replace the recording with the cut, past any undo.
+    let target = std::fs::canonicalize(&options.path).unwrap_or_else(|_| options.path.clone());
+    for media in document.media.values() {
+        let source = Path::new(&media.path);
+        let source = std::fs::canonicalize(source).unwrap_or_else(|_| source.to_path_buf());
+        if source == target {
+            return Err(format!(
+                "{}: that is a file the edit reads; export to another name",
+                options.path.display()
+            ));
+        }
+    }
     // Written in a folder of its own, which nobody else can write in, then
     // moved into place whole.
     let folder = crate::cache::private_folder(&options.path)?;
@@ -488,7 +501,35 @@ fn drain(
 
 #[cfg(test)]
 mod tests {
-    use super::{checked, size};
+    use super::{Options, checked, run, size};
+
+    #[test]
+    fn an_export_never_replaces_a_file_the_edit_reads() {
+        let dir = std::env::temp_dir().join(format!("moonframe-export-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap_or_default();
+        let source = dir.join("take.mp4");
+        std::fs::write(&source, b"the recording").unwrap_or_default();
+        let mut document = moonframe_edit::Document::default();
+        document.media.insert("m1".into(), moonframe_edit::Media {
+            path: source.to_string_lossy().into_owned(),
+            ..Default::default()
+        });
+        let options = Options {
+            path: source.clone(),
+            hevc: false,
+            size: None,
+            bitrate: None,
+        };
+        let refused = run(
+            &document,
+            &options,
+            &|_| {},
+            &std::sync::atomic::AtomicBool::new(false),
+        );
+        assert!(refused.is_err_and(|why| why.contains("a file the edit reads")));
+        assert_eq!(std::fs::read(&source).unwrap_or_default(), b"the recording");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn movies_have_a_bounded_size() {

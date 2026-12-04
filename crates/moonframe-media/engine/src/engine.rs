@@ -16,6 +16,10 @@ use {
 
 /// The most peaks one reply carries: a provider line holds 10,000 values.
 const MOST_PEAKS: usize = 8000;
+/// The most files `app.media.files` lists: each takes about 22 values of
+/// the 10,000 a publish may hold, and the rest of the state needs room.
+const MOST_FILES: usize = 300;
+
 /// Files probed outside the document that stay in `app.media.files`, the
 /// newest first.
 const RECENT: usize = 32;
@@ -195,6 +199,24 @@ impl Engine {
         self.player.tick();
     }
 
+    /// Every file the state lists: the document's, then those probed
+    /// outside it, each once.
+    fn listed(&self) -> Vec<String> {
+        let document = self.player.document();
+        let mut paths: Vec<String> = Vec::new();
+        for path in document
+            .media
+            .values()
+            .map(|media| media.path.as_str())
+            .chain(self.probed.iter().map(String::as_str))
+        {
+            if !paths.iter().any(|p| p == path) {
+                paths.push(path.to_owned());
+            }
+        }
+        paths
+    }
+
     fn state(&self) -> Value {
         let shared = &self.player.shared;
         let (width, height) = *shared
@@ -202,6 +224,7 @@ impl Engine {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let round = |value: f64| (value * 1000.).round() / 1000.;
+        let listed = self.listed();
         let document = self.player.document();
         json!({
             "ready": true,
@@ -220,13 +243,12 @@ impl Engine {
                 "written": shared.written.load(std::sync::atomic::Ordering::Relaxed),
                 "skipped": shared.skipped.load(std::sync::atomic::Ordering::Relaxed),
             },
-            "files": self.files.table(
-                document
-                    .media
-                    .values()
-                    .map(|media| media.path.as_str())
-                    .chain(self.probed.iter().map(String::as_str)),
-            ),
+            // At most MOST_FILES files, so a big project never takes the
+            // publish past the provider's limit and stops the playhead and
+            // the export's progress reaching the app; `files_left_out` says
+            // how many more there are.
+            "files": self.files.table(listed.iter().take(MOST_FILES).map(String::as_str)),
+            "files_left_out": listed.len().saturating_sub(MOST_FILES),
             "export": self.export.as_ref().map(Export::state),
             "error": self.error,
         })

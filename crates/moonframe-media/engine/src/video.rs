@@ -253,6 +253,10 @@ pub struct VideoSource {
     next: Option<(f64, Frame)>,
     /// The decoder was told the file ended.
     drained: bool,
+    /// And has handed out every frame it still held since: the end of the
+    /// pictures. Apart from `drained`, as a decoder holds frames back
+    /// (B-frames, frame threads) past the end of its input.
+    finished: bool,
     /// Where it last sought to.
     sought: Option<f64>,
     resizer: Scaler,
@@ -280,6 +284,7 @@ impl VideoSource {
             current: None,
             next: None,
             drained: false,
+            finished: false,
             sought: None,
             resizer: Scaler::default(),
             resized: Frame::empty(),
@@ -302,7 +307,7 @@ impl VideoSource {
             match &self.next {
                 Some((time, _)) if *time <= at + EARLY => self.current = self.next.take(),
                 Some(_) => break,
-                None if self.drained => break,
+                None if self.finished => break,
                 None => self.next = self.decode()?,
             }
         }
@@ -346,6 +351,7 @@ impl VideoSource {
         self.current = None;
         self.next = None;
         self.drained = false;
+        self.finished = false;
         self.sought = Some(at);
     }
 
@@ -361,6 +367,8 @@ impl VideoSource {
                 return Ok(Some((time, to_memory(frame)?)));
             }
             if self.drained {
+                // Told the end and nothing more to give: every frame is out.
+                self.finished = true;
                 return Ok(None);
             }
             self.feed()?;

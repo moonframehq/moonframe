@@ -214,12 +214,22 @@ fn relay(host: &Handle, origins: &Origins, line: &str) {
         host.publish_json(state);
     } else if let Some(send) = value.get("send") {
         let to = send.get("to").and_then(Value::as_str).unwrap_or_default();
-        let origin = send.get("token").and_then(Value::as_u64).and_then(|token| {
+        let token = send.get("token").and_then(Value::as_u64);
+        let origin = token.and_then(|token| {
             origins
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(&token)
         });
+        // A reply to one window whose request was forgotten goes nowhere,
+        // never to every window.
+        if token.is_some() && origin.is_none() {
+            tracing::warn!(
+                provider = "media",
+                "a reply whose window was forgotten, dropped"
+            );
+            return;
+        }
         match send.get("msg").map(from_json) {
             Some(Ok(msg)) if !to.is_empty() => match origin {
                 Some(origin) => host.send_to_origin(origin, to, msg),
@@ -259,10 +269,10 @@ impl Native for Relay {
             // Its reply goes back to this window only.
             self.token += 1;
             let mut origins = self.origins.lock().unwrap_or_else(PoisonError::into_inner);
-            // A reply that never came is forgotten, not kept forever.
-            if origins.len() > 256 {
-                origins.clear();
-            }
+            // A reply that never came is forgotten, not kept forever: the
+            // oldest go, the latest 256 stay.
+            let oldest = self.token.saturating_sub(256);
+            origins.retain(|token, _| *token > oldest);
             origins.insert(self.token, host.origin());
             line["token"] = json!(self.token);
         }

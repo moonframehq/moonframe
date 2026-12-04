@@ -18,6 +18,9 @@ use {
 /// Within this many frames of where reading stands, a stretch carries on
 /// from it (what rounding to whole frames leaves); anywhere else seeks.
 const CONTINUOUS: f64 = 1.5;
+/// How far a frame's timestamp may stray from where the last one ended
+/// (encoders and resampling round) before it is a gap or an overlap.
+const DRIFT: f64 = 0.004;
 /// The longest silence a gap in a file's timestamps is taken to mean: past
 /// that the timestamps are broken (or made to exhaust memory), and the
 /// sound carries on after this much.
@@ -41,6 +44,9 @@ pub struct AudioSource {
     at: Option<f64>,
     /// After a seek: the next decoded frame is lined up with `at`.
     aligning: bool,
+    /// The file time the next decoded sample should have, to keep a gap or
+    /// an overlap in the middle of the file in its place.
+    expected: Option<f64>,
     drained: bool,
 }
 
@@ -70,6 +76,7 @@ impl AudioSource {
             buffer: VecDeque::new(),
             at: None,
             aligning: false,
+            expected: None,
             drained: false,
         })
     }
@@ -114,6 +121,7 @@ impl AudioSource {
         self.silence = 0;
         self.at = Some(at);
         self.aligning = true;
+        self.expected = None;
         self.drained = false;
     }
 
@@ -135,23 +143,45 @@ impl AudioSource {
             .map(|stamp| stamp as f64 * self.base - self.origin);
         let samples = self.resample(&frame)?;
         let channels = usize::from(self.channels);
+        let rate = f64::from(self.rate);
+        let length = (samples.len() / channels.max(1)) as f64 / rate;
+        let longest = (LONGEST_GAP * rate) as i64;
+        // Where the sound after this frame should start, in the file.
+        let after = time
+            .map(|t| t + length)
+            .or(self.expected.map(|e| e + length));
         if self.aligning {
             self.aligning = false;
             if let (Some(time), Some(want)) = (time, self.at) {
                 // Frames to drop (decoded from before the time asked) or
                 // silence to add (the sound starts after it).
-                let off = ((want - time) * f64::from(self.rate)).round() as i64;
+                let off = ((want - time) * rate).round() as i64;
                 if off > 0 {
                     let skip = (off as usize * channels).min(samples.len());
                     self.buffer.extend(&samples[skip..]);
                     // Still before it: line up the next frame too.
                     self.aligning = skip == samples.len();
+                    self.expected = after;
                     return Ok(());
                 }
-                let longest = (LONGEST_GAP * f64::from(self.rate)) as i64;
                 self.silence = (-off).min(longest) as usize;
             }
+        } else if let (Some(time), Some(expected)) = (time, self.expected) {
+            // In the middle of the file: a gap in its timestamps is heard
+            // as silence, an overlap is not played twice.
+            let off = ((time - expected) * rate).round() as i64;
+            let tolerance = (DRIFT * rate).round() as i64;
+            if off > tolerance {
+                let gap = off.min(longest) as usize * channels;
+                self.buffer.extend(std::iter::repeat_n(0., gap));
+            } else if off < -tolerance {
+                let skip = ((-off) as usize * channels).min(samples.len());
+                self.buffer.extend(&samples[skip..]);
+                self.expected = after;
+                return Ok(());
+            }
         }
+        self.expected = after;
         self.buffer.extend(samples);
         Ok(())
     }
