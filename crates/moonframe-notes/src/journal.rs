@@ -249,8 +249,15 @@ mod history_journal {
         if !noted.is_empty() {
             points.push(format!("Edited {}", format_list(&noted)));
         }
+        // How many, never which: the journal is a note every mod may read,
+        // and a removed note's name is what the person took away.
         if !deleted.is_empty() {
-            points.push(format!("Removed {}", format_list(&deleted)));
+            let notes = if deleted.len() == 1 {
+                "note"
+            } else {
+                "notes"
+            };
+            points.push(format!("Removed {} {notes}", deleted.len()));
         }
 
         Ok(DaySummary {
