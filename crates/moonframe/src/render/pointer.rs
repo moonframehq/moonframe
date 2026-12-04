@@ -429,7 +429,7 @@ pub(super) fn travel(bounds: Bounds<Pixels>, now: Point<Pixels>, start: Point<Pi
     }
 }
 
-fn held(modifiers: &Modifiers) -> Held {
+pub(crate) fn held(modifiers: &Modifiers) -> Held {
     Held {
         shift: modifiers.shift,
         alt: modifiers.alt,

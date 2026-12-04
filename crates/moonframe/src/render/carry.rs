@@ -1,20 +1,30 @@
 //! A row's or column's `carry` and `accept`: dragging things inside the
 //! app. Dragging a row with `carry` lifts a box of its size (the
-//! stylesheet's `carry` part) that follows the pointer while the row dims;
-//! a row with `accept` hears it move over, leave, and drop, as GPUI's own
-//! drag and drop delivers them. The innermost target under the pointer
-//! takes the drop.
+//! stylesheet's `carry` part) — or a compact chip when `carry_label` is
+//! given — that follows the pointer while the row dims; a row with `accept`
+//! hears it move over, leave, and drop, as GPUI's own drag and drop delivers
+//! them. The innermost target under the pointer takes the drop.
+//!
+//! With `carry_on`, the drag is armed only while that modifier key is held
+//! (such as `cmd` or `secondary`): an invisible capture shield over the
+//! stack shows a grab cursor and intercepts drags over inner terminals,
+//! inputs, or markdown without fighting unmodified text selection.
 
 use {
     super::{
         Cx, Painter, Place,
-        pointer::{Sender, travel},
+        pointer::{Sender, held, travel},
         styling::{LookExt as _, StyleExt as _},
     },
     crate::color::ThemeColor as _,
     gpui_kit::{component::ActiveTheme as _, *},
-    moonframe_core::{Border, CarryPhase, Data, Look, Part, Pointer, Resolved},
-    std::{cell::RefCell, rc::Rc},
+    moonframe_core::{
+        Border, CarryEndPhase, CarryPhase, Data, Held, Look, Part, Pointer, Resolved,
+    },
+    std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    },
 };
 
 mod session;
@@ -28,6 +38,8 @@ const CARRIED: f32 = 0.4;
 const STILL: f32 = 2.0;
 /// The box's corners when the stylesheet gives none.
 const RADIUS: f32 = 8.0;
+/// Maximum width of a `carry_label` chip.
+const CHIP_MAX_WIDTH: f32 = 260.0;
 
 /// What a drag carries: the mod's data, the mod that drew it, and the
 /// place of the row it came from.
@@ -36,8 +48,22 @@ struct Carried {
     data: Data,
     from: String,
     path: String,
+    /// The window the drag was lifted from, so targets can detect cross-window drops.
+    source_window: Rc<Cell<Option<WindowId>>>,
     /// Lives for the drag, rather than for one rendered target.
     visits: Rc<RefCell<Hovers<(WindowId, String), Visit>>>,
+    /// Where to report `carry_end`, if the source asked for it.
+    end: Option<End>,
+}
+
+#[derive(Clone)]
+struct End {
+    sender: Sender,
+    pointer: Pointer,
+    window: Option<WindowId>,
+    /// Set once `on_drop` has delivered `CarryEndPhase::Drop`, so `Ghost`'s
+    /// release does not send a second `Outside` / `Cancel` message.
+    reported: Rc<Cell<bool>>,
 }
 
 #[derive(Clone)]
@@ -60,30 +86,104 @@ impl Carried {
                 continue;
             };
             let at = travel(visit.bounds, visit.at, visit.at);
-            if let Some(msg) =
-                visit
-                    .pointer
-                    .accept_message(CarryPhase::Leave, &self.data, &self.from, &at)
-            {
-                // Cleanup may originate in another window, or while the
-                // drop's window is borrowed. Deliver after that event.
-                cx.defer(move |cx| {
-                    let _ = window.update(cx, |_, window, cx| visit.sender.send(msg, window, cx));
+            let (data, from) = (self.data.clone(), self.from.clone());
+            let other_window = self.source_window.get().is_some_and(|source| source != id);
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, cx| {
+                    let modifiers = held(&window.modifiers());
+                    if let Some(msg) = visit.pointer.accept_message(
+                        CarryPhase::Leave,
+                        &data,
+                        &from,
+                        &at,
+                        modifiers,
+                        other_window,
+                    ) {
+                        visit.sender.send(msg, window, cx);
+                    }
                 });
-            }
+            });
         }
+    }
+
+    fn report_end(
+        &self,
+        phase: CarryEndPhase,
+        at: Point<Pixels>,
+        modifiers: Held,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Some(end) = &self.end else {
+            return;
+        };
+        if end.reported.replace(true) {
+            return;
+        }
+        let x = crate::zoom::unscaled(at.x);
+        let y = crate::zoom::unscaled(at.y);
+        if let Some(msg) = end
+            .pointer
+            .carry_end_message(phase, &self.data, x, y, modifiers)
+        {
+            end.sender.send(msg, window, cx);
+        }
+    }
+
+    fn report_released(&self, cancelled: bool, cx: &mut App) {
+        let Some(end) = self.end.clone() else {
+            return;
+        };
+        if end.reported.replace(true) {
+            return;
+        }
+        let phase = if cancelled {
+            CarryEndPhase::Cancel
+        } else {
+            CarryEndPhase::Outside
+        };
+        let target = end
+            .window
+            .or_else(|| self.source_window.get())
+            .and_then(|id| cx.windows().into_iter().find(|w| w.window_id() == id))
+            .or_else(|| cx.windows().into_iter().next());
+        let Some(window) = target else {
+            return;
+        };
+        let data = self.data.clone();
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                let pos = window.mouse_position();
+                let modifiers = held(&window.modifiers());
+                let x = crate::zoom::unscaled(pos.x);
+                let y = crate::zoom::unscaled(pos.y);
+                if let Some(msg) = end.pointer.carry_end_message(phase, &data, x, y, modifiers) {
+                    end.sender.send(msg, window, cx);
+                }
+            });
+        });
     }
 }
 
 thread_local! {
     /// The place of the row being carried, to draw it faint.
     static CARRYING: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// Set by Escape right before `stop_active_drag`, so `Ghost`'s release
+    /// distinguishes cancellation from an outside drop.
+    static CANCELLED: Cell<bool> = const { Cell::new(false) };
 }
 
-/// The box that follows the pointer: the carried row's size, in the
-/// `carry` look.
+/// Marks the active carried drag as cancelled by Escape before GPUI drops it.
+pub(crate) fn cancel() {
+    CANCELLED.set(true);
+}
+
+/// What follows the pointer: a compact labeled chip when `carry_label` is
+/// set, else a box of the carried row's size in the `carry` look.
 struct Ghost {
     size: Size<Pixels>,
+    offset: Point<Pixels>,
+    label: Option<SharedString>,
     look: Resolved,
     carried: Carried,
 }
@@ -92,6 +192,36 @@ impl Render for Ghost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let base = &self.look.base;
+        if let Some(label) = &self.label {
+            // GPUI places the drag view at `mouse_position - cursor_offset`;
+            // offset the compact chip back to the pointer so dragging from
+            // anywhere inside a large pane keeps the chip right under it.
+            let mut chip = div()
+                .relative()
+                .left(self.offset.x + px(12.))
+                .top(self.offset.y + px(12.))
+                .flex()
+                .items_center()
+                .px_2p5()
+                .py_1()
+                .max_w(px(CHIP_MAX_WIDTH))
+                .rounded(px(RADIUS))
+                .bg(theme.popover.opacity(0.95))
+                .border_color(theme.primary)
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.popover_foreground)
+                .shadow_lg()
+                .truncate()
+                .child(label.clone());
+            if let Some(color) = base.border_color {
+                chip = chip.border_color(color.hsla(theme));
+            }
+            return chip
+                .look(&self.look, theme)
+                .edges(base.border.or(Some(Border::All)), base, theme)
+                .into_any_element();
+        }
         let mut ghost = div()
             .w(self.size.width)
             .h(self.size.height)
@@ -105,6 +235,7 @@ impl Render for Ghost {
         ghost
             .look(&self.look, theme)
             .edges(base.border.or(Some(Border::All)), base, theme)
+            .into_any_element()
     }
 }
 
@@ -121,7 +252,7 @@ pub(super) fn attach(
     }
     let measured = Measured::state();
     if let Some(data) = &pointer.carry {
-        element = carry(element, data, &measured, painter, place, cx);
+        element = carry(element, data, pointer, &measured, painter, place, cx);
     }
     if pointer.accept.is_some() {
         element = accept(element, pointer, &measured, place, cx);
@@ -130,48 +261,101 @@ pub(super) fn attach(
 }
 
 /// A press that moves a few pixels lifts the row; while it is carried the
-/// row stays in place, faint.
+/// row stays in place, faint. When `carry_on` is set, an invisible shield
+/// arms the drag only while that modifier is held and no drag is active.
 fn carry(
-    element: Stateful<Div>,
+    mut element: Stateful<Div>,
     data: &Data,
+    pointer: &Pointer,
     measured: &Rc<RefCell<Option<Hitbox>>>,
     painter: &Painter<'_, '_>,
     place: &Place<'_>,
     cx: Cx,
 ) -> Stateful<Div> {
+    let lifted = cx.has_active_drag()
+        && CARRYING.with_borrow(|carrying| carrying.as_deref() == Some(place.path.as_str()));
+    let gated = pointer.carry_on.is_some();
+    let armed = pointer
+        .carry_on
+        .is_none_or(|modifier| modifier.held(painter.workspace.modifiers()));
+    if !armed {
+        return if lifted {
+            element.opacity(CARRIED)
+        } else {
+            element
+        };
+    }
     let measured = measured.clone();
     let look = painter.look(Part::Carry, &Look::default(), false, place);
+    let label = pointer.carry_label.clone().map(SharedString::from);
+    let end = pointer.carry_end.is_some().then(|| End {
+        sender: Sender {
+            app: cx.entity().downgrade(),
+            owner: place.owner.to_owned(),
+            to: pointer.to.clone(),
+        },
+        pointer: pointer.clone(),
+        window: painter.window,
+        reported: Rc::new(Cell::new(false)),
+    });
     let carried = Carried {
         data: data.clone(),
         from: place.owner.to_owned(),
         path: place.path.clone(),
+        source_window: Rc::new(Cell::new(painter.window)),
         visits: Rc::new(RefCell::new(Hovers::default())),
+        end,
     };
-    let lifted = cx.has_active_drag()
-        && CARRYING.with_borrow(|carrying| carrying.as_deref() == Some(place.path.as_str()));
-    let element = element.on_drag(carried, move |carried, _, _, cx| {
-        CARRYING.set(Some(carried.path.clone()));
-        let size = measured
-            .borrow()
-            .as_ref()
-            .map(|hitbox| hitbox.bounds.size)
-            .unwrap_or_default();
-        let look = look.clone();
-        cx.new(|cx| {
-            // Releasing the native drag also covers cancellation and
-            // dropping outside every accepting element.
-            cx.on_release(|ghost: &mut Ghost, cx| {
-                ghost.carried.finish(None, cx);
-                CARRYING.set(None);
+    let start =
+        move |carried: &Carried, offset: Point<Pixels>, window: &mut Window, cx: &mut App| {
+            CANCELLED.set(false);
+            CARRYING.set(Some(carried.path.clone()));
+            carried
+                .source_window
+                .set(Some(window.window_handle().window_id()));
+            cx.set_active_drag_cursor_style(CursorStyle::ClosedHand, window);
+            let size = measured
+                .borrow()
+                .as_ref()
+                .map(|hitbox| hitbox.bounds.size)
+                .unwrap_or_default();
+            let look = look.clone();
+            let label = label.clone();
+            cx.new(|cx| {
+                // Releasing the native drag also covers cancellation and
+                // dropping outside every accepting element.
+                cx.on_release(|ghost: &mut Ghost, cx| {
+                    let cancelled = CANCELLED.replace(false);
+                    ghost.carried.finish(None, cx);
+                    ghost.carried.report_released(cancelled, cx);
+                    CARRYING.set(None);
+                })
+                .detach();
+                Ghost {
+                    size,
+                    offset,
+                    label,
+                    look,
+                    carried: carried.clone(),
+                }
             })
-            .detach();
-            Ghost {
-                size,
-                look,
-                carried: carried.clone(),
-            }
-        })
-    });
+        };
+    if gated {
+        // While a drag is already in flight, drop the capture shield so
+        // `accept` targets across all panes remain unoccluded.
+        if !cx.has_active_drag() {
+            let shield = div()
+                .id((place.id(), "carry-shield"))
+                .absolute()
+                .inset_0()
+                .occlude()
+                .cursor_grab()
+                .on_drag(carried, start);
+            element = element.relative().child(shield);
+        }
+    } else {
+        element = element.on_drag(carried, start);
+    }
     if lifted {
         element.opacity(CARRIED)
     } else {
@@ -203,6 +387,7 @@ fn accept(
                 return;
             };
             let at = event.event.position;
+            let modifiers = held(&event.event.modifiers);
             let carried = event.drag(cx);
             let key = (window.window_handle().window_id(), path.clone());
             let visit = Visit {
@@ -222,8 +407,14 @@ fn accept(
                 return;
             };
             let (data, from) = (carried.data.clone(), carried.from.clone());
+            let other_window = carried
+                .source_window
+                .get()
+                .is_some_and(|source| source != window.window_handle().window_id());
             let at = travel(hitbox.bounds, at, at);
-            if let Some(msg) = moved.accept_message(phase, &data, &from, &at) {
+            if let Some(msg) =
+                moved.accept_message(phase, &data, &from, &at, modifiers, other_window)
+            {
                 mover.send(msg, window, cx);
             }
         })
@@ -235,11 +426,22 @@ fn accept(
             carried.finish(Some(&key), cx);
             CARRYING.set(None);
             let now = window.mouse_position();
+            let modifiers = held(&window.modifiers());
+            let other_window = carried
+                .source_window
+                .get()
+                .is_some_and(|source| source != window.window_handle().window_id());
             let at = travel(hitbox.bounds, now, now);
-            if let Some(msg) =
-                dropped.accept_message(CarryPhase::Drop, &carried.data, &carried.from, &at)
-            {
+            if let Some(msg) = dropped.accept_message(
+                CarryPhase::Drop,
+                &carried.data,
+                &carried.from,
+                &at,
+                modifiers,
+                other_window,
+            ) {
                 sender.send(msg, window, cx);
             }
+            carried.report_end(CarryEndPhase::Drop, now, modifiers, window, cx);
         })
 }

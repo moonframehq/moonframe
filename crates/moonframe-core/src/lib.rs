@@ -72,7 +72,7 @@ pub use {
         MIN_ZOOM, Notification, Paper, Pdf, PdfSource, Pick, PickBlock, PickKind, PickedBlock,
         PrivacyPane, PrivacyRequest, Request, SOUND_TYPES, ScratchWindow, Selected,
         SelectionRequest, Share, Sound, Splice, StatusEntry, StatusIcon, StatusItem, StatusLook,
-        TextOf, TextRequest, WindowRequest, public_address,
+        TextOf, TextRequest, TryVariant, WindowRequest, public_address,
     },
     roots::{AppLayer, Roots, mod_name},
     schema::{

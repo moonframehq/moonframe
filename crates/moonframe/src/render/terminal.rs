@@ -103,6 +103,12 @@ impl<'w> Draw<'w> for Terminal {
             .track_focus(&view.focus)
             .cursor(CursorStyle::IBeam)
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                // Leave Cmd-presses alone so Cmd-dragging a pane (or a
+                // future Cmd-click link) never starts a text selection or
+                // overwrites the clipboard on mouse-up.
+                if event.modifiers.platform {
+                    return;
+                }
                 press_view.focus.focus(window, cx);
                 press(&press_view, event, window);
             })

@@ -37,6 +37,9 @@ def aliases(source: str):
                 newline = source.find("\n", at)
                 at = newline if newline >= 0 else len(source)
                 continue
+            if source.startswith("->", at):
+                at += 2
+                continue
             if char in "{(<":
                 depth += 1
             elif char in "})>":

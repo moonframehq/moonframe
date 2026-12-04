@@ -71,12 +71,16 @@ impl Render for MainWindow {
         };
         div()
             .id("moonframe-window")
-            .key_context(if crate::release() {
-                "MoonframeApp"
-            } else {
-                "MoonframeApp developer"
+            .key_context(match (crate::release(), crate::variants::live()) {
+                (true, false) => "MoonframeApp",
+                (false, false) => "MoonframeApp developer",
+                (true, true) => "MoonframeApp variant",
+                (false, true) => "MoonframeApp developer variant",
             })
             .track_focus(&focus)
+            .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
+                this.with_app(cx, |app, cx| app.sync_modifiers(event.modifiers, cx));
+            }))
             .on_action(cx.listener(|this, _: &ToggleTheme, window, cx| {
                 this.with_app(cx, |app, cx| app.run(Command::ToggleTheme, window, cx));
             }))
@@ -100,6 +104,11 @@ impl Render for MainWindow {
                     }
                 });
             }))
+            .on_action(
+                cx.listener(|this, action: &crate::variants::VariantZoom, window, cx| {
+                    this.with_app(cx, |app, cx| app.variant_zoom(action.step, window, cx));
+                }),
+            )
             .on_action(cx.listener(|this, _: &Dismiss, _, cx| {
                 this.with_app(cx, |app, cx| app.dismiss(cx));
             }))
