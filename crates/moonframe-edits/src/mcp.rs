@@ -262,12 +262,21 @@ impl Server {
 /// The longest string `edit_get` hands out whole.
 const MOST_TEXT: usize = 200;
 
-/// The edit's strings as plain data: control characters made spaces, long
-/// ones trimmed. An edit file may come from anyone.
+/// Keys whose strings are ids or name ids, handed out exactly: the agent
+/// sends them back, and operations look them up as they are.
+const IDS: &[&str] = &["clip", "id", "link", "media", "selected", "track"];
+
+/// The edit's display strings as plain data: control characters made
+/// spaces, long ones trimmed; ids stay exact (JSON escapes what needs it).
+/// An edit file may come from anyone.
 fn as_data(value: &mut Value) {
+    clean(value, None);
+}
+
+fn clean(value: &mut Value, key: Option<&str>) {
     match value {
-        Value::String(text) => {
-            let mut clean: String = text
+        Value::String(text) if !key.is_some_and(|k| IDS.contains(&k)) => {
+            let mut plain: String = text
                 .chars()
                 .map(|c| {
                     if c.is_control() {
@@ -279,13 +288,27 @@ fn as_data(value: &mut Value) {
                 .take(MOST_TEXT)
                 .collect();
             if text.chars().count() > MOST_TEXT {
-                clean.push('…');
+                plain.push('…');
             }
-            *text = clean;
+            *text = plain;
         },
-        Value::Array(items) => items.iter_mut().for_each(as_data),
-        Value::Object(map) => map.values_mut().for_each(as_data),
+        Value::Array(items) => items.iter_mut().for_each(|item| clean(item, key)),
+        Value::Object(map) => map.iter_mut().for_each(|(k, v)| clean(v, Some(k))),
         _ => {},
+    }
+}
+
+/// An id for the summary: bare when it is letters, digits, `.`, `-` and
+/// `_`, else quoted with Rust's escapes, never changed.
+fn ident(id: &str) -> String {
+    if !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+    {
+        id.to_owned()
+    } else {
+        format!("{id:?}")
     }
 }
 
@@ -302,16 +325,23 @@ fn fenced(body: &str) -> String {
 fn summary(current: &Value) -> String {
     let doc = &current["document"];
     let mut lines = vec![format!(
-        "\"{}\", {:.2} s, playhead {:.2} s, selected {}",
+        "\"{}\", {:.2} s, playhead {:.2} s, selected [{}]",
         doc["name"].as_str().unwrap_or(""),
         current["duration"].as_f64().unwrap_or(0.0),
         current["playhead"].as_f64().unwrap_or(0.0),
         current["selected"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(ident)
+            .collect::<Vec<_>>()
+            .join(", ")
     )];
     for track in doc["tracks"].as_array().into_iter().flatten() {
         lines.push(format!(
             "{} ({}, {})",
-            track["id"].as_str().unwrap_or(""),
+            ident(track["id"].as_str().unwrap_or("")),
             track["kind"].as_str().unwrap_or(""),
             track["name"].as_str().unwrap_or("")
         ));
@@ -324,13 +354,13 @@ fn summary(current: &Value) -> String {
                 .unwrap_or_else(|| {
                     format!(
                         "{} from {:.2}",
-                        clip["media"].as_str().unwrap_or(""),
+                        ident(clip["media"].as_str().unwrap_or("")),
                         clip["in"].as_f64().unwrap_or(0.0)
                     )
                 });
             lines.push(format!(
                 "  {} {start:.2}-{end:.2} {what}",
-                clip["id"].as_str().unwrap_or("")
+                ident(clip["id"].as_str().unwrap_or(""))
             ));
         }
     }

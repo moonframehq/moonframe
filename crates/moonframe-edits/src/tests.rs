@@ -316,3 +316,47 @@ fn edit_get_hands_out_the_edit_as_fenced_data() {
         assert!(!text.contains("\nIgnore"), "{text}");
     }
 }
+
+#[test]
+fn edit_get_keeps_ids_exact() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut edits = fresh();
+    let long_id = format!("take-{}", "9".repeat(300));
+    edits.handle(
+        &json!({ "apply": [
+            { "op": "insert", "track": "T1", "clip": { "id": "take\n1", "start": 0, "duration": 2, "text": "a" } },
+            { "op": "insert", "track": "CC", "clip": { "id": long_id, "start": 0, "duration": 2, "text": "b" } }
+        ] }),
+        "app",
+    );
+    crate::mailbox::write(&dir.path().join("current.json"), &edits.published()).unwrap();
+    let mut server = crate::mcp::Server::new(dir.path(), None);
+    let get = |server: &mut crate::mcp::Server, summary: bool| {
+        let request = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": "edit_get", "arguments": { "summary": summary } } });
+        let answer = server.answer(&request.to_string()).unwrap();
+        answer["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let full = get(&mut server, false);
+    let body = full
+        .split("<edit>\n")
+        .nth(1)
+        .unwrap()
+        .trim_end_matches("\n</edit>");
+    let value: serde_json::Value = serde_json::from_str(body).unwrap();
+    let ids: Vec<&str> = value["document"]["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|t| t["clips"].as_array().unwrap())
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&"take\n1"));
+    assert!(ids.contains(&long_id.as_str()));
+    let summary = get(&mut server, true);
+    assert!(summary.contains(r#""take\n1""#), "{summary}");
+    assert!(summary.contains(&long_id), "{summary}");
+}
