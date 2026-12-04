@@ -290,9 +290,11 @@ struct Field {
 #[derive(Default)]
 struct Registry {
     fields: HashMap<String, Field>,
-    /// Counts the app's renders, to tell a field drawn again from one that
-    /// came back after being gone.
-    frame: u64,
+    /// Counts each window's renders, to tell a field drawn again from one
+    /// that came back after being gone. Per window: a mod's window draws
+    /// only when it changes, so the main window's frames say nothing of
+    /// whether a field in it was drawn all along.
+    frames: HashMap<WindowId, u64>,
 }
 
 /// The fields of the app, shared with the elements that draw them (which
@@ -301,9 +303,15 @@ struct Registry {
 pub(crate) struct Inputs(Rc<RefCell<Registry>>);
 
 impl Inputs {
-    /// Called once per render of the app, before anything is drawn.
-    pub(crate) fn begin_frame(&self) {
-        self.0.borrow_mut().frame += 1;
+    /// Called once per render of a window of the app, before anything in
+    /// it is drawn.
+    pub(crate) fn begin_frame(&self, window: WindowId) {
+        *self.0.borrow_mut().frames.entry(window).or_default() += 1;
+    }
+
+    /// Forgets the frames of windows no longer `open`.
+    pub(crate) fn windows_closed(&self, open: &[WindowId]) {
+        self.0.borrow_mut().frames.retain(|id, _| open.contains(id));
     }
 
     /// The editor at `key`, made now if it is new, with the mod's latest
@@ -326,8 +334,10 @@ impl Inputs {
             cx,
             |_, _| (),
         );
-        let mut registry = self.0.borrow_mut();
-        let frame = registry.frame;
+        let mut guard = self.0.borrow_mut();
+        let registry = &mut *guard;
+        let here = window.window_handle().window_id();
+        let frame = registry.frames.get(&here).copied().unwrap_or_default();
         let wiring = Wiring::of(owner, input);
         // A field whose kind changed keeps its text and last applied value,
         // so an unchanged initial value cannot overwrite the carried edits.
@@ -352,7 +362,7 @@ impl Inputs {
                 Editor::Prose(state, writing) => Some(prose::follow(writing, state, cx)),
                 _ => None,
             };
-            prune(&mut registry.fields, frame, window, cx);
+            prune(&mut registry.fields, &registry.frames, window, cx);
             registry.fields.insert(key.to_owned(), Field {
                 selection: (editor.selection(cx), editor.caret(cx)),
                 editor,
@@ -365,7 +375,7 @@ impl Inputs {
                 caret: None,
                 focus: false,
                 seen: frame,
-                window: window.window_handle().window_id(),
+                window: here,
                 scrolling: moonframe_core::ScrollFollow::default(),
                 recall: None,
                 _events: events,
@@ -374,13 +384,14 @@ impl Inputs {
             });
         }
         let field = registry.fields.get_mut(key)?;
-        // Gone for a frame or more: it appears again, as if new.
-        if field.seen + 1 < frame {
+        // Gone from its window for a frame or more, or drawn in another one:
+        // it appears again, as if new.
+        if field.window != here || field.seen + 1 < frame {
             field.focus = false;
         }
         field.seen = frame;
         field.mounted = mounted.downgrade();
-        field.window = window.window_handle().window_id();
+        field.window = here;
         field.wiring = wiring;
         let editor = field.editor.clone();
         let mut renewed = false;
@@ -429,7 +440,7 @@ impl Inputs {
         }
         let take_focus = input.focus && !field.focus && !input.disabled;
         field.focus = input.focus;
-        drop(registry);
+        drop(guard);
         if take_focus {
             editor.focus(window, cx);
         }
@@ -643,17 +654,29 @@ fn observe_selection(
     .ok()
 }
 
-/// Makes room for one more field: drops those drawn longest ago, never one
-/// with focus.
-fn prune(fields: &mut HashMap<String, Field>, frame: u64, window: &Window, cx: &App) {
+/// Makes room for one more field: drops those drawn the most frames of
+/// their window ago (first those of closed windows), never one with focus.
+fn prune(
+    fields: &mut HashMap<String, Field>,
+    frames: &HashMap<WindowId, u64>,
+    window: &Window,
+    cx: &App,
+) {
+    // How many frames ago its window drew it.
+    let age = |field: &Field| {
+        frames
+            .get(&field.window)
+            .map_or(u64::MAX, |frame| frame.saturating_sub(field.seen))
+    };
     while fields.len() >= MAX_FIELDS {
-        // Never one drawn in this frame: its text would be lost as it is
-        // typed. The frame's fields are bounded by what a view may draw.
+        // Never one drawn in its window's latest frame: its text would be
+        // lost as it is typed. A frame's fields are bounded by what a view
+        // may draw.
         let oldest = fields
             .iter()
-            .filter(|(_, field)| field.seen < frame)
+            .filter(|(_, field)| age(field) > 0)
             .filter(|(_, field)| !field.editor.focus_handle(cx).is_focused(window))
-            .min_by_key(|(_, field)| field.seen)
+            .max_by_key(|(_, field)| age(field))
             .map(|(key, _)| key.clone());
         match oldest {
             Some(key) => fields.remove(&key),

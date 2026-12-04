@@ -224,6 +224,7 @@ impl MoonframeApp {
         // Inspect Element picks here too, once the pointer comes here.
         let inspected = self.inspector.in_window(id);
         let sink = inspected.then(|| self.inspector.sink()).flatten();
+        self.inputs.begin_frame(window.window_handle().window_id());
         // What this window draws now replaces what it drew last.
         #[cfg(feature = "terminal")]
         self.terminals
@@ -303,9 +304,11 @@ impl MoonframeApp {
         &mut self,
         query: &str,
         search: AnyElement,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> (AnyElement, bool) {
         crate::render::sync_lists(&mut self.workspace, &mut self.motion, None);
+        self.inputs.begin_frame(window.window_handle().window_id());
         let mut painter = Painter::new(
             &self.workspace,
             &mut self.motion,
