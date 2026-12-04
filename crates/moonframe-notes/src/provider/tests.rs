@@ -595,6 +595,24 @@ fn an_agent_mod_cannot_rewrite_what_a_person_wrote() {
     }
     assert!(vault_text_of(&provider, "notes/Links.md").contains("[[Linked#Old]]"));
 
+    // Old versions may hold what a person removed: agents may not restore them.
+    let oid = provider
+        .vault
+        .as_ref()
+        .unwrap()
+        .history()
+        .unwrap()
+        .head_oid()
+        .unwrap()
+        .unwrap();
+    let restored = answer(
+        &mut provider,
+        "agent",
+        "h5",
+        json!({ "restore": { "path": "wiki/Bot.md", "oid": oid } }),
+    );
+    assert_eq!(restored["ok"], false, "{restored}");
+
     // A save rewriting the person's prose (no `^anchor` on it) is refused
     // once, and not kept to be tried forever.
     let vault_text =

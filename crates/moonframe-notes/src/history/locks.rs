@@ -295,19 +295,28 @@ impl Locks {
 /// text never stands in for `[[Jane]]` (no link target starts with it).
 const PLAIN: char = '\u{1}';
 
-/// One list item's entries: its links' targets (as link keys), or the item
-/// itself, exactly as written, when it holds none.
+/// One list item's entries: the item itself, exactly as written, and its
+/// links' targets (as link keys).
 fn list_entries(item: &Value) -> Vec<String> {
     let raw = match item {
         Value::String(text) => text.clone(),
         other => other.to_string(),
     };
-    let targets = parse::property_link_targets(&Value::String(raw.clone()));
-    if targets.is_empty() {
-        vec![format!("{PLAIN}{}", raw.trim())]
-    } else {
-        targets.iter().map(|target| text::key(target)).collect()
-    }
+    // The item's own words always count, so the text around a link (a
+    // person's "[[Jane]] trusted contact") is theirs as much as the link.
+    let mut entries = vec![format!("{PLAIN}{}", raw.trim())];
+    let targets = parse::property_link_targets(&Value::String(raw));
+    entries.extend(targets.iter().map(|target| text::key(target)));
+    entries
+}
+
+/// The `# comment` lines of `source`'s frontmatter, which no property holds,
+/// as lines a person may have written.
+fn frontmatter_comments(source: &str) -> impl Iterator<Item = (String, bool)> + '_ {
+    source[..parse::body_start(source)]
+        .lines()
+        .filter(|line| line.trim_start().starts_with('#'))
+        .map(|line| (line.trim_end().to_string(), true))
 }
 
 fn count(titles: &[String], title: &str) -> usize {
@@ -498,7 +507,9 @@ impl Snapshot {
             props,
             link_lists,
             sections,
-            lines: parse::body_lines(source),
+            lines: frontmatter_comments(source)
+                .chain(parse::body_lines(source))
+                .collect(),
         }
     }
 }

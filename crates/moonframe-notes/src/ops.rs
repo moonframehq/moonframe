@@ -603,28 +603,38 @@ fn mask_links_and_code(body: &str) -> String {
 }
 
 /// The first whole-word, case-insensitive match of `needle` in `haystack`,
-/// as byte offsets into `haystack` itself. Matching folds case char by char
-/// from each char boundary of the original, never by offsets into a
-/// lowercased copy (`İ` and `ﬀ` change length when lowercased).
+/// as byte offsets into `haystack` itself. The search runs once over a
+/// case-folded copy; each match maps back through the offsets where every
+/// original char's folding starts, and counts only when it starts and ends on
+/// one (`İ` and `ﬀ` change length when lowercased, so offsets differ).
 fn find_whole_word(haystack: &str, needle: &str) -> Option<(usize, usize)> {
-    let fold = |text: &str| -> String { text.chars().flat_map(char::to_lowercase).collect() };
-    let wanted = fold(needle);
+    let wanted: String = needle.chars().flat_map(char::to_lowercase).collect();
     if wanted.is_empty() {
         return None;
     }
-    for (start, _) in haystack.char_indices() {
-        let mut folded = String::new();
-        let mut end = start;
-        for c in haystack[start..].chars() {
-            folded.extend(c.to_lowercase());
-            end += c.len_utf8();
-            if folded.len() >= wanted.len() || !wanted.starts_with(folded.as_str()) {
-                break;
-            }
+    let mut folded = String::with_capacity(haystack.len());
+    // (offset in `folded`, offset in `haystack`) at each original char.
+    let mut starts: Vec<(usize, usize)> = Vec::with_capacity(haystack.len() + 1);
+    for (at, c) in haystack.char_indices() {
+        starts.push((folded.len(), at));
+        folded.extend(c.to_lowercase());
+    }
+    starts.push((folded.len(), haystack.len()));
+    let original = |at: usize| {
+        starts
+            .binary_search_by_key(&at, |(folded_at, _)| *folded_at)
+            .ok()
+            .map(|index| starts[index].1)
+    };
+    let mut from = 0;
+    while let Some(found) = folded[from..].find(&wanted) {
+        let start = from + found;
+        if let (Some(begin), Some(end)) = (original(start), original(start + wanted.len()))
+            && is_boundary(haystack, begin, end)
+        {
+            return Some((begin, end));
         }
-        if folded == wanted && is_boundary(haystack, start, end) {
-            return Some((start, end));
-        }
+        from = start + folded[start..].chars().next().map_or(1, char::len_utf8);
     }
     None
 }
@@ -654,5 +664,11 @@ mod tests {
         assert_eq!(&text[start..end], "Xy");
         assert_eq!(find_whole_word("Café au lait", "CAFÉ"), Some((0, 5)));
         assert_eq!(find_whole_word("cafés", "café"), None);
+        // Long near-misses stay linear: no rescanning from every position.
+        let hay = "a".repeat(64 * 1024);
+        let needle = format!("{}b", "a".repeat(4096));
+        let started = std::time::Instant::now();
+        assert_eq!(find_whole_word(&hay, &needle), None);
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
     }
 }

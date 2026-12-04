@@ -496,6 +496,13 @@ impl VaultSession {
         let Some(history) = &self.history else {
             return Err(Error::Invalid("vault history not initialized".to_string()));
         };
+        // An old version may hold text a person has since removed: bringing
+        // it back is theirs to do, never an agent's.
+        if !actor.is_human() || !self.actor().is_human() {
+            return Err(Error::Locked(format!(
+                "only a person's editor may restore {path}"
+            )));
+        }
         let text = crate::read_at_oid(history, path, oid)?;
         self.guard(path, &text, None)?;
         let short = &oid[..oid.len().min(7)];

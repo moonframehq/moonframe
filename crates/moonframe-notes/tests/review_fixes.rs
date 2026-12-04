@@ -525,3 +525,26 @@ fn hidden_copies_and_plain_values_never_stand_in_for_a_persons() {
     let plain = text.replace("\"[[Jane]]\"", "\"[[Other]]\", \"jane\"");
     assert!(locks.check_edit("notes/J.md", &text, &plain).is_err());
 }
+
+#[test]
+fn words_around_a_link_and_frontmatter_comments_stay_a_persons() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut vault = vault_in(&temp);
+    vault
+        .create(
+            "notes/P.md",
+            "---\n# who to call\nfriends: [\"[[Jane]] trusted contact\"]\n---\n\nText.\n",
+        )
+        .unwrap();
+    let locks = vault.node_locks("notes/P.md").unwrap();
+    let text = vault.read("notes/P.md").unwrap();
+    for changed in [
+        text.replace("trusted contact", "not trustworthy"),
+        text.replace("# who to call\n", ""),
+    ] {
+        assert!(
+            locks.check_edit("notes/P.md", &text, &changed).is_err(),
+            "{changed}"
+        );
+    }
+}
