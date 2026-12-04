@@ -38,6 +38,10 @@ local STRIP = "shell/tabbed#main"
 local SCOPE = "tabs:main"
 local MAX_PANES_PER_TAB = 8
 
+local function coord(value: any): number
+	return if type(value) == "number" and value == value then value else 0.5
+end
+
 local function zone_at(x: number, y: number, allow_center: boolean): string
 	local dl, dr, dt, db = x, 1 - x, y, 1 - y
 	local best = math.min(dl, dr, dt, db)
@@ -57,8 +61,8 @@ local function leaf_count(node: any): number
 	return leaf_count(node.a) + leaf_count(node.b)
 end
 
--- Flattens associative same-axis splits into a canonical signature string so
--- equivalent visual layouts compare equal.
+-- Canonical signature preserving binary split grouping so differently grouped
+-- splits (which produce distinct pane sizes) never collapse into a swap.
 local function layout_key(node: any): string
 	if not node then
 		return ""
@@ -66,17 +70,13 @@ local function layout_key(node: any): string
 	if node.kind ~= "row" and node.kind ~= "column" then
 		return node.id or ""
 	end
-	local parts: { string } = {}
-	local function collect(n: any)
-		if n and n.kind == node.kind then
-			collect(n.a)
-			collect(n.b)
-		elseif n then
-			table.insert(parts, layout_key(n))
-		end
-	end
-	collect(node)
-	return `{node.kind}({table.concat(parts, ",")})`
+	return `{node.kind}({layout_key(node.a)},{layout_key(node.b)})`
+end
+
+local function is_two_leaf_root(node: any): boolean
+	return (node.kind == "row" or node.kind == "column")
+		and node.a ~= nil and node.a.kind ~= "row" and node.a.kind ~= "column"
+		and node.b ~= nil and node.b.kind ~= "row" and node.b.kind ~= "column"
 end
 
 local function simulate_move(root: any, source_id: string, target_id: string, zone: string): any
@@ -162,7 +162,10 @@ local function resolve_pane_drop(root: any, source_id: string, target_id: string
 	if after_key == layout_key(root) or after_key == layout_key(simulate_swap(root, source_id, target_id)) then
 		return "center", nil
 	end
-	return zone, node_bounds(after, source_id, 0, 0, 1, 1)
+	-- Only use a tree-wide 50/50 preview when a 2-pane root collapses into a
+	-- fresh split; deeper trees keep user-resized divider ratios, so leaf-local
+	-- highlights stay aligned with the rendered pane bounds.
+	return zone, if is_two_leaf_root(root) then node_bounds(after, source_id, 0, 0, 1, 1) else nil
 end
 
 local function same_area(a: Area?, b: Area?): boolean
@@ -253,6 +256,7 @@ return mod {
 		elseif msg.action == "pane_drop" then
 			local carried = scoped_carry(msg)
 			local target_id = msg.target
+			local mx, my = coord(msg.x), coord(msg.y)
 			if msg.phase == "leave" then
 				if state.drop and state.drop.target == target_id then
 					state.drop = nil
@@ -265,10 +269,10 @@ return mod {
 						local current_panes = if state.tab.root then leaf_count(state.tab.root) else 1
 						local incoming_panes = if type(carried.panes) == "number" then carried.panes else 1
 						if state.tab.id ~= carried.tab and current_panes + incoming_panes <= MAX_PANES_PER_TAB then
-							zone = zone_at(msg.x or 0.5, msg.y or 0.5, false)
+							zone = zone_at(mx, my, false)
 						end
 					elseif type(carried.pane) == "string" then
-						zone, area = resolve_pane_drop(state.tab.root, carried.pane, target_id, msg.x or 0.5, msg.y or 0.5)
+						zone, area = resolve_pane_drop(state.tab.root, carried.pane, target_id, mx, my)
 					end
 				end
 				if not zone then
@@ -280,12 +284,12 @@ return mod {
 				state.drop = nil
 				if carried and type(target_id) == "string" and state.tab ~= nil then
 					if carried.kind == "tab" and type(carried.tab) == "string" then
-						local zone = zone_at(msg.x or 0.5, msg.y or 0.5, false)
+						local zone = zone_at(mx, my, false)
 						return state, {
 							{ to = STRIP, msg = { tab_into_pane = { source_tab = carried.tab, target = target_id, zone = zone } } },
 						}
 					elseif type(carried.pane) == "string" then
-						local zone = resolve_pane_drop(state.tab.root, carried.pane, target_id, msg.x or 0.5, msg.y or 0.5)
+						local zone = resolve_pane_drop(state.tab.root, carried.pane, target_id, mx, my)
 						if zone then
 							return state, {
 								{ to = STRIP, msg = { pane_move = { source = carried.pane, target = target_id, zone = zone } } },

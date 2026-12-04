@@ -569,3 +569,183 @@ fn detaching_original_pane_from_three_pane_split_keeps_unique_tab_ids_and_dedups
     let focused_tab = selected_tab(&workspace);
     assert_eq!(focused_tab.get("focus"), Some(&Data::from(md_tab_id)));
 }
+
+#[test]
+fn three_pane_edge_moves_and_crafted_drag_messages_are_handled_safely() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let memory = Memory::default();
+    let mut workspace = Workspace::open_with(root.as_path(), false, Some(Box::new(memory.clone())));
+    let bar = "shell/tabbed#main";
+
+    // Build a 3-pane horizontal split: row(a, row(b, c)).
+    workspace.send(SHELL, SHELL, map(&[("split", Data::from("row"))]));
+    workspace.send(SHELL, SHELL, map(&[("split", Data::from("row"))]));
+    let tab = selected_tab(&workspace);
+    let Some(Data::Map(split_root)) = tab.get("root") else {
+        panic!("expected split root: {tab:?}");
+    };
+    let leaf_id = |node: &Data| match node {
+        Data::Map(m) => match m.get("id") {
+            Some(Data::String(id)) => id.clone(),
+            other => panic!("expected leaf id: {other:?}"),
+        },
+        other => panic!("expected map node: {other:?}"),
+    };
+    let a = leaf_id(split_root.get("a").unwrap());
+    let Some(Data::Map(right_split)) = split_root.get("b") else {
+        panic!("expected nested right split: {split_root:?}");
+    };
+    assert_eq!(right_split.get("kind"), Some(&Data::from("row")));
+    let b = leaf_id(right_split.get("a").unwrap());
+    let c = leaf_id(right_split.get("b").unwrap());
+
+    // Hovering `a` over `b`'s left edge previews a leaf-local left-half drop
+    // (width 0.5 on `b`, not a tree-wide 0.25 50/50 overlay and not a 1.0 swap).
+    workspace.send(
+        "editor",
+        "editor",
+        map(&[
+            ("action", Data::from("pane_drop")),
+            ("phase", Data::from("over")),
+            ("target", Data::from(b.as_str())),
+            ("x", Data::Number(0.05)),
+            ("y", Data::Number(0.5)),
+            (
+                "carry",
+                map(&[
+                    ("pane", Data::from(a.as_str())),
+                    ("scope", Data::from("tabs:main")),
+                ]),
+            ),
+        ]),
+    );
+    let hover_view = format!("{:?}", workspace.slot("editor").unwrap().view().unwrap());
+    assert!(hover_view.contains("split-tree-drop"), "{hover_view}");
+    assert!(
+        hover_view.contains(
+            "Area { left: Some(0.0), top: Some(0.0), width: Some(0.5), height: Some(1.0) }"
+        ),
+        "3-pane edge hover should use leaf-local left-half cue: {hover_view}"
+    );
+    assert!(
+        !hover_view.contains("width: Some(0.25)"),
+        "3-pane edge hover must not assume 50/50 tree-wide divider positions: {hover_view}"
+    );
+
+    // Dropping `a` onto `b`'s left edge regroups row(a, row(b, c)) into
+    // row(row(a, b), c) rather than collapsing into a swap.
+    workspace.send(
+        "editor",
+        "editor",
+        map(&[
+            ("action", Data::from("pane_drop")),
+            ("phase", Data::from("drop")),
+            ("target", Data::from(b.as_str())),
+            ("x", Data::Number(0.05)),
+            ("y", Data::Number(0.5)),
+            (
+                "carry",
+                map(&[
+                    ("pane", Data::from(a.as_str())),
+                    ("scope", Data::from("tabs:main")),
+                ]),
+            ),
+        ]),
+    );
+    let after = selected_tab(&workspace);
+    let Some(Data::Map(after_root)) = after.get("root") else {
+        panic!("expected split root after regroup: {after:?}");
+    };
+    assert_eq!(after_root.get("kind"), Some(&Data::from("row")));
+    let Some(Data::Map(left_split)) = after_root.get("a") else {
+        panic!("expected regrouped row(a, b) on the left: {after_root:?}");
+    };
+    assert_eq!(left_split.get("kind"), Some(&Data::from("row")));
+    assert_eq!(leaf_id(left_split.get("a").unwrap()), a);
+    assert_eq!(leaf_id(left_split.get("b").unwrap()), b);
+    assert_eq!(leaf_id(after_root.get("b").unwrap()), c);
+
+    // Crafted drag/move messages with wrong coordinate or field types must be
+    // ignored safely without crashing either the shell tab strip or editor.
+    let crafted_carry = map(&[
+        ("kind", Data::from("tab")),
+        ("tab", Data::from("main-1")),
+        ("scope", Data::from("tabs:main")),
+    ]);
+    for phase in ["over", "drop", "leave"] {
+        workspace.send(
+            bar,
+            bar,
+            map(&[
+                ("action", Data::from("tab_drop")),
+                ("phase", Data::from(phase)),
+                ("dest", Data::Number(42.0)),
+                ("x", Data::from("0.5")),
+                ("carry", crafted_carry.clone()),
+            ]),
+        );
+        workspace.send(
+            bar,
+            bar,
+            map(&[
+                ("action", Data::from("pane_drop")),
+                ("phase", Data::from(phase)),
+                ("target", Data::from(b.as_str())),
+                ("x", Data::from("0.1")),
+                ("y", Data::from("bad")),
+                (
+                    "carry",
+                    map(&[
+                        ("pane", Data::from(a.as_str())),
+                        ("scope", Data::from("tabs:main")),
+                    ]),
+                ),
+            ]),
+        );
+        workspace.send(
+            "editor",
+            "editor",
+            map(&[
+                ("action", Data::from("pane_drop")),
+                ("phase", Data::from(phase)),
+                ("target", Data::from(b.as_str())),
+                ("x", Data::from("0.1")),
+                ("y", Data::from("bad")),
+                (
+                    "carry",
+                    map(&[
+                        ("pane", Data::from(a.as_str())),
+                        ("scope", Data::from("tabs:main")),
+                    ]),
+                ),
+            ]),
+        );
+    }
+    workspace.send(
+        bar,
+        bar,
+        map(&[(
+            "pane_move",
+            map(&[
+                ("source", Data::Number(1.0)),
+                ("target", Data::from(b.as_str())),
+            ]),
+        )]),
+    );
+    workspace.send(
+        bar,
+        bar,
+        map(&[(
+            "tab_into_pane",
+            map(&[
+                ("source_tab", Data::Bool(true)),
+                ("target", Data::from(b.as_str())),
+            ]),
+        )]),
+    );
+    assert!(
+        workspace.problems().is_empty(),
+        "crafted messages must not error: {:?}",
+        workspace.problems()
+    );
+}

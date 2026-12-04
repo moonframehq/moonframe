@@ -129,6 +129,10 @@ local function bar_scope(props: Props?): string
 	return `tabs:{(props and props.id) or "main"}`
 end
 
+local function coord(value: any): number
+	return if type(value) == "number" and value == value then value else 0.5
+end
+
 local function zone_at(x: number, y: number, allow_center: boolean): string
 	local dl, dr, dt, db = x, 1 - x, y, 1 - y
 	local best = math.min(dl, dr, dt, db)
@@ -424,13 +428,13 @@ end
 local function layout_key(node: SplitNode?): string
 	if not node then return "" end
 	if node.kind ~= "row" and node.kind ~= "column" then return node.id end
-	local parts: { string } = {}
-	local function collect(n: SplitNode?)
-		if n and n.kind == node.kind then collect(n.a); collect(n.b)
-		elseif n then table.insert(parts, layout_key(n)) end
-	end
-	collect(node)
-	return `{node.kind}({table.concat(parts, ",")})`
+	return `{node.kind}({layout_key(node.a)},{layout_key(node.b)})`
+end
+
+local function is_two_leaf_root(node: SplitNode): boolean
+	return (node.kind == "row" or node.kind == "column")
+		and node.a ~= nil and node.a.kind ~= "row" and node.a.kind ~= "column"
+		and node.b ~= nil and node.b.kind ~= "row" and node.b.kind ~= "column"
 end
 
 local function swap_leaves_node(node: SplitNode, a_id: string, b_id: string): SplitNode
@@ -471,7 +475,10 @@ local function resolve_pane_drop(root: SplitNode?, source_id: string, target_id:
 	if after_key == layout_key(root) or after_key == layout_key(swap_leaves_node(root, source_id, target_id)) then
 		return "center", nil
 	end
-	return zone, node_bounds(after, source_id, 0, 0, 1, 1)
+	-- Only use a tree-wide 50/50 preview when a 2-pane root collapses into a
+	-- fresh split; deeper trees keep resized divider ratios, so leaf-local
+	-- highlights stay aligned with the rendered pane bounds.
+	return zone, if is_two_leaf_root(root) then node_bounds(after, source_id, 0, 0, 1, 1) else nil
 end
 
 local function would_move_change(root: SplitNode?, source_id: string, target_id: string, zone: string): boolean
@@ -800,19 +807,21 @@ return component {
 			sync_tab_summary(tab)
 		elseif type(msg.pane_move) == "table" then
 			local mv = msg.pane_move
-			if not move_pane(state, props, mv.source, mv.target, mv.zone) then return end
+			if type(mv.source) ~= "string" or type(mv.target) ~= "string" or type(mv.zone) ~= "string"
+				or not move_pane(state, props, mv.source, mv.target, mv.zone) then return end
 		elseif type(msg.tab_into_pane) == "table" then
 			local mv = msg.tab_into_pane
-			if not merge_tab_into_pane(state, props, mv.source_tab, mv.target, mv.zone) then return end
+			if type(mv.source_tab) ~= "string" or type(mv.target) ~= "string" or type(mv.zone) ~= "string"
+				or not merge_tab_into_pane(state, props, mv.source_tab, mv.target, mv.zone) then return end
 		elseif msg.action == "tab_drop" then
-			local carried, dest = scoped_carry(msg, scope), msg.dest
+			local carried, dest, mx = scoped_carry(msg, scope), if type(msg.dest) == "string" then msg.dest else nil, coord(msg.x)
 			if msg.phase == "leave" then
 				if state.over_tab == (dest or "new") then state.over_tab = nil end
 				return
 			elseif msg.phase == "over" then
 				local valid = false
-				if carried and carried.kind == "tab" and type(carried.tab) == "string" and type(dest) == "string" then
-					valid = would_reorder_change(state, carried.tab, dest, (msg.x or 0.5) >= 0.5)
+				if carried and carried.kind == "tab" and type(carried.tab) == "string" and dest then
+					valid = would_reorder_change(state, carried.tab, dest, mx >= 0.5)
 				elseif carried and type(carried.pane) == "string" then
 					local owner = find_pane(state, carried.pane)
 					if owner then
@@ -829,8 +838,8 @@ return component {
 				return
 			elseif msg.phase == "drop" then
 				state.over_tab = nil
-				local changed = if carried and carried.kind == "tab" and type(carried.tab) == "string" and type(dest) == "string"
-					then reorder_tab(state, carried.tab, dest, (msg.x or 0.5) >= 0.5)
+				local changed = if carried and carried.kind == "tab" and type(carried.tab) == "string" and dest
+					then reorder_tab(state, carried.tab, dest, mx >= 0.5)
 					elseif carried and type(carried.pane) == "string" then move_pane_to_tab(state, props, carried.pane, dest)
 					else false
 				if not changed then return end
@@ -838,7 +847,7 @@ return component {
 				return
 			end
 		elseif msg.action == "pane_drop" then
-			local carried, target_id = scoped_carry(msg, scope), msg.target
+			local carried, target_id, mx, my = scoped_carry(msg, scope), msg.target, coord(msg.x), coord(msg.y)
 			if msg.phase == "leave" then
 				if state.drop and state.drop.target == target_id then state.drop = nil end
 				return
@@ -850,10 +859,10 @@ return component {
 						local source_tab: Tab? = find(state.tabs, "id", carried.tab)
 						if target_tab and source_tab and target_tab.id ~= carried.tab
 							and #all_leaf_ids(target_tab) + #all_leaf_ids(source_tab) <= MAX_PANES_PER_TAB then
-							zone = zone_at(msg.x or 0.5, msg.y or 0.5, false)
+							zone = zone_at(mx, my, false)
 						end
 					elseif type(carried.pane) == "string" and target_tab and target_tab == find_pane(state, carried.pane) then
-						zone, area = resolve_pane_drop(target_tab.root, carried.pane, target_id, msg.x or 0.5, msg.y or 0.5)
+						zone, area = resolve_pane_drop(target_tab.root, carried.pane, target_id, mx, my)
 					end
 				end
 				local prev = state.drop
@@ -867,9 +876,9 @@ return component {
 				if not carried or type(target_id) ~= "string" then return end
 				local target_tab, changed = find_pane(state, target_id), false
 				if carried.kind == "tab" and type(carried.tab) == "string" then
-					changed = merge_tab_into_pane(state, props, carried.tab, target_id, zone_at(msg.x or 0.5, msg.y or 0.5, false))
+					changed = merge_tab_into_pane(state, props, carried.tab, target_id, zone_at(mx, my, false))
 				elseif type(carried.pane) == "string" and target_tab then
-					local zone = resolve_pane_drop(target_tab.root, carried.pane, target_id, msg.x or 0.5, msg.y or 0.5)
+					local zone = resolve_pane_drop(target_tab.root, carried.pane, target_id, mx, my)
 					changed = zone ~= nil and move_pane(state, props, carried.pane, target_id, zone)
 				end
 				if not changed then return end
