@@ -64,6 +64,13 @@ pub(crate) fn extract(media: &Path, out: &Path, cancel: &Cancel) -> Result<(), S
             "-loglevel".as_ref(),
             "error".as_ref(),
             "-y".as_ref(),
+            // One local file and nothing it names: no network, and no
+            // playlist (m3u8, ffconcat) reading files nobody picked, as
+            // the media engine opens files.
+            "-protocol_whitelist".as_ref(),
+            "file".as_ref(),
+            "-format_whitelist".as_ref(),
+            CONTAINERS.as_ref(),
             "-i".as_ref(),
             input,
             "-vn".as_ref(),
@@ -88,6 +95,10 @@ pub(crate) fn extract(media: &Path, out: &Path, cancel: &Cancel) -> Result<(), S
         tried.join(" ")
     ))
 }
+
+/// The single-file containers ffmpeg may read here, as the media engine
+/// allows (crates/moonframe-media/engine/src/input.rs).
+const CONTAINERS: &str = "mov,matroska,avi,mpegts,mpeg,mxf,wav,w64,aiff,caf,mp3,flac,ogg,aac";
 
 fn find(name: &str) -> Option<PathBuf> {
     ["/usr/bin", "/opt/homebrew/bin", "/usr/local/bin"]

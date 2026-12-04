@@ -360,3 +360,17 @@ fn edit_get_keeps_ids_exact() {
     assert!(summary.contains(r#""take\n1""#), "{summary}");
     assert!(summary.contains(&long_id), "{summary}");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_saved_edit_is_this_users_alone() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("Movies").join("Cutaway");
+    let path = folder.join("cut.json");
+    let mut edits = fresh();
+    edits.handle(&json!({ "save": path.to_str().unwrap() }), "bin");
+    let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&path), 0o600);
+    assert_eq!(mode(&folder), 0o700);
+}

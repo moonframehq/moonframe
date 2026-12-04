@@ -66,6 +66,10 @@ local SAMPLE = {
 
 type State = {
 	query: string,
+	-- The file panel open now: what it is for and the token its reply
+	-- must bring back. Only a reply with it is acted on, as any mod could
+	-- send the bin a message shaped like a panel's answer.
+	asked: { kind: string, token: string }?,
 }
 
 local VIDEO_TYPES = { "mov", "mp4", "m4v", "mkv", "webm", "avi", "mxf" }
@@ -125,34 +129,56 @@ return mod<<State>> {
 	region = "bin",
 
 	init = function(previous)
-		return { query = (previous and previous.query) or "" }
+		return { query = (previous and previous.query) or "", asked = nil }
 	end,
 
 	update = function(state, msg)
+		-- Asks the system for a file panel, keeping a token its answer brings
+		-- back.
+		local function ask(kind: string, panel: { [string]: any }): (State, { any })
+			-- Random numbers and where a new table landed in memory: another
+			-- mod, with a generator of its own, cannot work it out.
+			local token = string.format("%08x%08x", math.random(0, 0x7fffffff), math.random(0, 0x7fffffff))
+				.. (string.match(tostring({}), "%x+$") or "")
+			state.asked = { kind = kind, token = token }
+			panel.reply = { picked = kind, token = token }
+			return state, { { to = "app:pick", msg = panel } }
+		end
 		if msg == "import" then
 			local types = table.clone(VIDEO_TYPES)
 			table.move(AUDIO_TYPES, 1, #AUDIO_TYPES, #types + 1, types)
-			return state, { { to = "app:pick", msg = { kind = "open", types = types, multiple = true, reply = { imported = true } } } }
+			return ask("import", { kind = "open", types = types, multiple = true })
 		elseif msg == "open" then
-			return state, { { to = "app:pick", msg = { kind = "open", types = { "json" }, reply = { opened = true } } } }
+			return ask("open", { kind = "open", types = { "json" } })
 		elseif msg == "save-as" then
-			return state, { { to = "app:pick", msg = { kind = "save", name = "Untitled.json", reply = { saved = true } } } }
+			return ask("save", { kind = "save", name = "Untitled.json" })
 		elseif msg == "sample" then
 			return state, { send "provider:edit" { load = SAMPLE } }
 		elseif type(msg) == "table" then
 			if msg.msg == "query" then
 				state.query = msg.value or ""
-			elseif msg.imported and msg.paths then
-				local ops: { any } = {}
-				for _, path in msg.paths do
-					local audio = is_audio(path)
-					table.insert(ops, { op = "add_media", id = "", media = { path = path, name = stem(path), video = not audio, audio = true } })
+			elseif msg.picked then
+				-- A panel's answer, taken only with the token of the panel
+				-- this mod opened, once. Nothing else here names a file.
+				local asked = state.asked
+				if not asked or msg.token ~= asked.token or msg.picked ~= asked.kind then
+					return state
 				end
-				return state, { send "provider:edit" { apply = ops, label = `Import {#ops} file{if #ops == 1 then "" else "s"}` } }
-			elseif msg.opened and msg.paths and msg.paths[1] then
-				return state, { send "provider:edit" { open = msg.paths[1] } }
-			elseif msg.saved and msg.path then
-				return state, { send "provider:edit" { save = msg.path } }
+				state.asked = nil
+				if msg.cancelled then
+					return state
+				elseif asked.kind == "import" and msg.paths then
+					local ops: { any } = {}
+					for _, path in msg.paths do
+						local audio = is_audio(path)
+						table.insert(ops, { op = "add_media", id = "", media = { path = path, name = stem(path), video = not audio, audio = true } })
+					end
+					return state, { send "provider:edit" { apply = ops, label = `Import {#ops} file{if #ops == 1 then "" else "s"}` } }
+				elseif asked.kind == "open" and msg.paths and msg.paths[1] then
+					return state, { send "provider:edit" { open = msg.paths[1] } }
+				elseif asked.kind == "save" and msg.path then
+					return state, { send "provider:edit" { save = msg.path } }
+				end
 			end
 		end
 		return state

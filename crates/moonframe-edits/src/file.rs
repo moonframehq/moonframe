@@ -76,11 +76,23 @@ pub(crate) fn write(path: &Path, doc: &Document) -> Result<(), String> {
     let mut temp = path.as_os_str().to_owned();
     temp.push(".saving");
     let temp = PathBuf::from(temp);
+    // The user's own: folders made 0700, the file 0600, as the mailbox's.
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder
+            .create(parent)
             .map_err(|e| format!("cannot make {}: {e}", parent.display()))?;
     }
-    std::fs::write(&temp, text)
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
+        .open(&temp)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, text.as_bytes()))
         .and_then(|()| std::fs::rename(&temp, path))
         .map_err(|e| format!("cannot save {}: {e}", path.display()))
 }
