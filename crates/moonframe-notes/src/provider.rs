@@ -509,6 +509,16 @@ impl Provider {
                 .unwrap_or("view")
                 .to_string();
             let key = (from.to_string(), id.clone());
+            // A diff shows text a person may since have removed: only their
+            // own editors may read it.
+            if watch.get("kind").and_then(Value::as_str) == Some("diff") && self.automated(from) {
+                send(
+                    host,
+                    from,
+                    json!({ "view": id, "data": { "error": "only [settings] editors may watch diffs" } }),
+                );
+                return;
+            }
             let unchanged = self
                 .views
                 .get(&key)

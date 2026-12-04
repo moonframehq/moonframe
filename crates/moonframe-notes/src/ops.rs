@@ -602,23 +602,29 @@ fn mask_links_and_code(body: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| body.to_string())
 }
 
+/// The first whole-word, case-insensitive match of `needle` in `haystack`,
+/// as byte offsets into `haystack` itself. Matching folds case char by char
+/// from each char boundary of the original, never by offsets into a
+/// lowercased copy (`İ` and `ﬀ` change length when lowercased).
 fn find_whole_word(haystack: &str, needle: &str) -> Option<(usize, usize)> {
-    let lower_hay = haystack.to_lowercase();
-    let lower_needle = needle.to_lowercase();
-    // Only use case-folded byte offsets when UTF-8 length matches (true for ASCII and almost all Latin).
-    if lower_hay.len() != haystack.len() {
-        let start = haystack.find(needle)?;
-        let end = start + needle.len();
-        return is_boundary(haystack, start, end).then_some((start, end));
+    let fold = |text: &str| -> String { text.chars().flat_map(char::to_lowercase).collect() };
+    let wanted = fold(needle);
+    if wanted.is_empty() {
+        return None;
     }
-    let mut from = 0;
-    while let Some(pos) = lower_hay[from..].find(&lower_needle) {
-        let start = from + pos;
-        let end = start + lower_needle.len();
-        if is_boundary(haystack, start, end) {
+    for (start, _) in haystack.char_indices() {
+        let mut folded = String::new();
+        let mut end = start;
+        for c in haystack[start..].chars() {
+            folded.extend(c.to_lowercase());
+            end += c.len_utf8();
+            if folded.len() >= wanted.len() || !wanted.starts_with(folded.as_str()) {
+                break;
+            }
+        }
+        if folded == wanted && is_boundary(haystack, start, end) {
             return Some((start, end));
         }
-        from = end;
     }
     None
 }
@@ -633,4 +639,20 @@ fn is_boundary(text: &str, start: usize, end: usize) -> bool {
         .next()
         .is_none_or(|c| !c.is_alphanumeric());
     left_ok && right_ok
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::find_whole_word;
+
+    #[test]
+    fn whole_words_match_across_case_folds_that_change_length() {
+        // `İ` grows and `ﬀ` shrinks when lowercased: offsets stay the original's.
+        let text = "see İxyﬀ now, and Xy here";
+        let (start, end) = find_whole_word(text, "Xy").unwrap();
+        assert_eq!(&text[start..end], "Xy");
+        assert_eq!(find_whole_word("Café au lait", "CAFÉ"), Some((0, 5)));
+        assert_eq!(find_whole_word("cafés", "café"), None);
+    }
 }

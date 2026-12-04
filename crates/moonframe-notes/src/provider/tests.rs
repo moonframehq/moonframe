@@ -668,3 +668,24 @@ fn an_agent_mod_cannot_rewrite_what_a_person_wrote() {
 fn vault_text_of(provider: &Provider, path: &str) -> String {
     provider.vault.as_ref().unwrap().read(path).unwrap()
 }
+
+#[test]
+fn only_a_persons_editors_may_watch_diffs() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (host, seen) = host(&root);
+    let mut provider = Provider::default();
+    provider.start(&host).unwrap();
+    wait_ready(&mut provider, &host, &seen);
+    let diff =
+        json!({ "watch": { "id": "d", "kind": "diff", "path": "notes/Welcome.md", "from": "" } });
+    ask(&mut provider, &host, "stranger", diff.clone());
+    let refused = view(&seen, "stranger", "d").unwrap();
+    assert!(
+        refused["error"].as_str().unwrap().contains("editors"),
+        "{refused}"
+    );
+    assert!(provider.views.is_empty());
+    ask(&mut provider, &host, "library", diff);
+    assert_eq!(provider.views.len(), 1);
+}
