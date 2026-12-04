@@ -354,8 +354,8 @@ fn a_cross_seed_starts_only_once_checked_whole() {
 #[test]
 fn only_mods_among_the_writers_change_torrents() {
     use serde_json::json;
-    assert!(crate::view_only(&json!({ "select": "aa" })));
-    assert!(crate::view_only(
+    assert!(crate::gate::open(&json!({ "select": "aa" })));
+    assert!(crate::gate::open(
         &json!({ "filter": { "kind": "status", "id": "all" }, "query": "x" })
     ));
     for message in [
@@ -366,8 +366,14 @@ fn only_mods_among_the_writers_change_torrents() {
         json!({ "select": "aa", "start": true }),
         json!("start"),
     ] {
-        assert!(!crate::view_only(&message), "{message}");
+        assert!(!crate::gate::open(&message), "{message}");
     }
+    assert!(
+        crate::gate::open(&json!({ "stop": "all" })),
+        "stopping never exposes anything"
+    );
+    assert_eq!(crate::gate::acted(&json!({ "add": [] })), Some("add"));
+    assert_eq!(crate::gate::acted(&json!({ "start": true })), None);
 }
 
 #[test]

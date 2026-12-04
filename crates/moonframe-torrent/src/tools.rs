@@ -81,8 +81,10 @@ pub(crate) fn hashes(paths: &[String]) -> Vec<String> {
 /// content: same name and size, from another tracker. Adding it at that
 /// torrent's save path with the check skipped seeds it at once.
 pub(crate) fn inspect(paths: &[String], data: &Maindata) -> Value {
+    // Only .torrent files are looked into, nothing else on the disk.
     let rows: Vec<Value> = paths
         .iter()
+        .filter(|path| path.to_ascii_lowercase().ends_with(".torrent"))
         .map(|path| match fs::read(path).map_err(|e| e.to_string()).and_then(|bytes| metainfo::read(&bytes)) {
             Ok(info) => {
                 let already = !info.hash.is_empty() && data.torrents.contains_key(&info.hash);

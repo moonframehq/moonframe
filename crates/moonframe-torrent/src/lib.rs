@@ -61,6 +61,7 @@
 mod actions;
 mod creator;
 mod format;
+mod gate;
 mod metainfo;
 #[cfg(feature = "native")]
 mod migrate;
@@ -96,17 +97,6 @@ const RETRY: Duration = Duration::from_secs(5);
 const DETAILS: Duration = Duration::from_secs(2);
 /// How long a notice shows.
 const NOTICE: Duration = Duration::from_secs(6);
-/// The messages any mod may send: they change only what is shown.
-const VIEW_ONLY: &[&str] = &[
-    "dismiss",
-    "filter",
-    "page",
-    "query",
-    "reconnect",
-    "select",
-    "sort",
-    "tab",
-];
 
 pub fn native() -> Box<dyn Native> {
     Box::new(Provider::default())
@@ -145,6 +135,9 @@ struct Provider {
     /// The mods that may change torrents and settings (`[settings]
     /// writers`).
     writers: Mods,
+    /// How many adds, removals, feeds and rules were sent, and the last
+    /// one's kind: `acted`, for the dialog that sent it to close.
+    acted: (u64, &'static str),
     /// Cross-seeds being checked, and when each was added: started once
     /// every piece is there.
     cross_seeds: Vec<(String, Instant)>,
@@ -305,6 +298,7 @@ impl Provider {
             "inspected": self.inspected,
             "creating": self.creating.as_ref().map(tools::job_json),
             "rss": self.rss,
+            "acted": { "seq": self.acted.0, "kind": self.acted.1 },
             "trackers": if self.choice.page == "trackers" { view::tracker_page(&self.data, &all) } else { Value::Null },
         })
     }
@@ -405,8 +399,23 @@ impl Native for Provider {
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
         let message = to_json(&message);
-        if !view_only(&message) && !self.writers.allows(from) {
+        if !gate::open(&message) && !self.writers.allows(from) {
             tracing::warn!("torrent: {from} is not among the provider's writers");
+            return;
+        }
+        if let Some(kind) = gate::acted(&message) {
+            self.acted.0 += 1;
+            self.acted.1 = kind;
+        }
+        // Several adds in one click (cross-seeds, each at its own folder).
+        if let Some(Value::Array(adds)) = message.get("add") {
+            for add in adds {
+                if let Some(action) = actions::parse(&json!({ "add": add }), None) {
+                    self.act(&action);
+                }
+            }
+            self.refresh();
+            self.publish(host);
             return;
         }
         if self.receive_tool(&message) {
@@ -862,13 +871,6 @@ impl Provider {
             [first, rest @ ..] => format!("{first} and {} more", rest.len()),
         }
     }
-}
-
-/// Whether a message only changes what is shown.
-fn view_only(message: &Value) -> bool {
-    message
-        .as_object()
-        .is_some_and(|keys| keys.keys().all(|key| VIEW_ONLY.contains(&key.as_str())))
 }
 
 /// The engine the settings choose: `engine = "native"` (or

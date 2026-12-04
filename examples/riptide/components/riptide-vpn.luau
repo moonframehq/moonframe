@@ -1,13 +1,14 @@
 -- Riptide's VPN & privacy settings, for the sheet the status bar opens:
 -- where the guard stands, the interface qBittorrent is bound to, the kill
 -- switch, the forwarded port, and the leak check. Built from `app.torrent.vpn`
--- (crates/moonframe-torrent/src/vpn.rs). Its switches send straight to the
--- torrent provider; the interface menu and the port field go through the
--- mod drawing it (`to`), which keeps what is being typed.
+-- (crates/moonframe-torrent/src/vpn.rs). Every setting goes straight to the
+-- torrent provider from the control clicked, never through a mod's update
+-- (which another mod could make it send); the mod drawing it (`to`) keeps
+-- only what is being typed and whether every interface shows.
 
 local checks = use "checks"
-local dropdown = use "dropdown"
 local pill = use "pill"
+local radio_group = use "radio-group"
 local section = use "section"
 local segmented = use "segmented"
 local settings_row = use "settings-row"
@@ -18,7 +19,7 @@ type Props = {
 	-- The port and the proxy being typed, kept by the drawing mod.
 	port: string?,
 	proxy: string?,
-	-- The interface menu is open.
+	-- Every interface shows, not only those that look like a VPN.
 	menu: boolean?,
 	to: string?,
 }
@@ -107,16 +108,28 @@ return component {
 			where = `{where} · {vpn.address}`
 		end
 
-		local options: { any } = { { id = "", label = "Automatic", detail = "the first VPN" } }
-		for _, interface in vpn.interfaces or {} do
-			table.insert(options, {
-				id = interface.id,
-				label = interface.name,
-				detail = interface.address ~= "" and interface.address or nil,
-				icon = interface.vpn and "shield" or nil,
-			})
+		-- Automatic, the interfaces that look like a VPN and the chosen one;
+		-- every other one only when asked for (`props.menu`).
+		local function choice(id: string, label: string, description: string?): any
+			return {
+				id = id,
+				label = label,
+				description = description,
+				disabled = not vpn.enabled,
+				msg = { vpn = { interface = id } },
+			}
 		end
-		local chosen = vpn.automatic and "Automatic" or vpn.interface
+		local options: { any } = { choice("", "Automatic", "The first VPN interface with an address") }
+		local hidden = 0
+		for _, interface in vpn.interfaces or {} do
+			local shown = interface.vpn or (not vpn.automatic and interface.id == vpn.interface)
+			if shown or props.menu then
+				local address = interface.address ~= "" and interface.address or nil
+				table.insert(options, choice(interface.id, interface.name, address))
+			else
+				hidden += 1
+			end
+		end
 
 		return ui.column {
 			class = "riptide-vpn",
@@ -167,29 +180,39 @@ return component {
 							width = 180,
 							mono = true,
 							change = "vpn-proxy",
-							submit = "vpn-proxy-save",
 							to = to,
 						},
-						ui.button { "Save", small = true, variant = "outline", msg = "vpn-proxy-save", to = to },
+						-- Straight to the provider from the click: a mod passing
+						-- it on could be made to by another mod.
+						ui.button {
+							"Save",
+							small = true,
+							variant = "outline",
+							disabled = props.proxy == nil,
+							msg = if props.proxy ~= nil then { vpn = { proxy = props.proxy } } else nil,
+							to = if props.proxy ~= nil then PROVIDER else nil,
+						},
 					},
 				} or nil,
 				vpn.route ~= "socks" and settings_row {
 					title = "Network interface",
 					description = "Automatic takes the first utun, wg or tun with a routable IPv4 address, as qBittorrent lists them.",
 					disabled = not vpn.enabled,
-					dropdown {
-						icon = "shield",
-						options = options,
-						selected = vpn.automatic and "" or vpn.interface,
-						value = chosen ~= "" and chosen or "Automatic",
-						open = props.menu,
-						toggle = "vpn-menu",
-						dismiss = "vpn-menu-close",
-						event = "vpn_interface",
-						trigger_width = 220,
-						-- A disabled dropdown sends nothing: no `to` without a message.
-						to = if vpn.enabled then to else nil,
-						disabled = not vpn.enabled,
+					-- Each choice goes straight to the provider from its click.
+					ui.column {
+						gap = "small",
+						radio_group {
+							options = options,
+							selected = vpn.automatic and "" or vpn.interface,
+							to = PROVIDER,
+						},
+						(hidden > 0 or props.menu) and ui.button {
+							if props.menu then "Only VPN interfaces" else `Show {hidden} more`,
+							small = true,
+							variant = "ghost",
+							msg = "vpn-menu",
+							to = to,
+						} or nil,
 					},
 				} or nil,
 				settings_row {
@@ -235,10 +258,16 @@ return component {
 							width = 90,
 							mono = true,
 							change = "vpn-port",
-							submit = "vpn-port-save",
 							to = to,
 						},
-						ui.button { "Save", small = true, variant = "outline", msg = "vpn-port-save", to = to },
+						ui.button {
+							"Save",
+							small = true,
+							variant = "outline",
+							disabled = props.port == nil,
+							msg = if props.port ~= nil then { vpn = { port = props.port } } else nil,
+							to = if props.port ~= nil then PROVIDER else nil,
+						},
 					},
 				} or nil,
 			},

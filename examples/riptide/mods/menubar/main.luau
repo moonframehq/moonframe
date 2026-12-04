@@ -1,6 +1,8 @@
 -- Riptide in the menu bar: a shield that says whether the VPN guard holds,
--- the speeds beside it while anything moves, and a menu to stop or start
--- every torrent, switch the alternative speeds or bring Riptide forward.
+-- the speeds beside it while anything moves, and a menu to stop every
+-- torrent or bring Riptide forward. Menu bar lines reach mods only, so it
+-- passes "stop" on to the provider, which takes that from any mod (stopping
+-- never exposes anything); it is not among the provider's writers.
 -- It follows the torrent provider (`provider/torrent`) and asks the app
 -- again only when what the item shows has changed. Nothing in the window
 -- draws it.
@@ -25,11 +27,9 @@ local WORDS = {
 	off = "VPN guard off",
 }
 
--- What each menu line asks of the provider.
+-- What each menu line asks of the provider: only what any mod may ask.
 local ACTIONS: { [any]: any } = {
 	["stop-all"] = { stop = "all" },
-	["start-all"] = { start = "all" },
-	["alt-speeds"] = { alt_speeds = true },
 }
 
 -- The item for the provider's data (nil until it first publishes), and a
@@ -50,12 +50,6 @@ local function item(torrent: any): (any, string)
 	end
 	table.insert(items, "-")
 	table.insert(items, { label = "Stop Every Torrent", msg = "stop-all" })
-	table.insert(items, { label = "Start Every Torrent", msg = "start-all" })
-	table.insert(items, {
-		label = "Alternative Speeds",
-		msg = "alt-speeds",
-		checked = status ~= nil and status.alt_speeds == true,
-	})
 	table.insert(items, "-")
 	table.insert(items, { label = "Show Riptide", msg = "show" })
 	local labels = {}
@@ -83,8 +77,7 @@ return mod {
 			return state, { { to = "app:command", msg = "activate" } }
 		elseif ACTIONS[msg] then
 			-- Menu bar lines reach mods only: send the provider the action
-			-- the line names, and only one of these few, never a message
-			-- passed in (this mod is among the provider's writers).
+			-- the line names, never a message passed in.
 			return state, { { to = "provider:torrent", msg = ACTIONS[msg] } }
 		elseif type(msg) == "table" and msg.topic == "provider/torrent" then
 			local look, shown = item(msg.value)

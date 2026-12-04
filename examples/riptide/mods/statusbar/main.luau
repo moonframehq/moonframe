@@ -62,26 +62,13 @@ return mod<<State>> {
 			state.menu = not state.menu
 		elseif msg == "vpn-menu-close" then
 			state.menu = false
-		elseif msg == "vpn-proxy-save" then
-			local proxy = state.proxy
-			state.proxy = nil
-			if proxy then
-				return state, { { to = "provider:torrent", msg = { vpn = { proxy = proxy } } } }
-			end
-		elseif msg == "vpn-port-save" then
-			local port = state.port
-			state.port = nil
-			if port then
-				return state, { { to = "provider:torrent", msg = { vpn = { port = port } } } }
-			end
 		elseif type(msg) == "table" then
+			-- Only what is being typed: saving goes from the Save button
+			-- straight to the provider (riptide-vpn), never from here.
 			if msg.msg == "vpn-port" then
 				state.port = msg.value
 			elseif msg.msg == "vpn-proxy" then
 				state.proxy = msg.value
-			elseif msg.vpn_interface ~= nil then
-				state.menu = false
-				return state, { { to = "provider:torrent", msg = { vpn = { interface = msg.vpn_interface } } } }
 			end
 		end
 		return state

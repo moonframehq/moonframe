@@ -8,6 +8,11 @@
 -- they are, each .torrent at its own match's folder, checked first and
 -- started only when every piece is there, so nothing downloads over them.
 -- It also owns the Create dialog (riptide-create).
+--
+-- What adds, removes or creates goes straight to the provider from the
+-- button clicked, never from `update`: another mod could send this one a
+-- message to make it. A dialog closes once the provider says it acted
+-- (`acted`, on its topic).
 
 local checkbox = use "checkbox"
 local chips = use "chips"
@@ -35,6 +40,8 @@ type State = {
 	-- Cross-seeding: where each picked .torrent's content already is, by
 	-- the .torrent's path.
 	cross: { [string]: string },
+	-- The provider's last `acted.seq` seen.
+	acted: number?,
 	-- The Create dialog.
 	creating: boolean,
 	create: {
@@ -202,6 +209,39 @@ local function add_body(state: State, filters: any, inspected: any)
 	}
 end
 
+-- The adds the Add button sends, in one message: each cross-seed on its
+-- own, at its own match's folder; the links and other files together.
+local function adds(state: State): { any }
+	local plain = {}
+	local list = {}
+	for _, path in state.files do
+		local folder = state.cross[path]
+		if folder then
+			table.insert(list, {
+				files = { path },
+				category = state.category,
+				tags = state.tags,
+				save_path = folder,
+				cross_seed = true,
+			})
+		else
+			table.insert(plain, path)
+		end
+	end
+	if #plain > 0 or string.find(state.links, "%S") then
+		table.insert(list, 1, {
+			links = state.links,
+			files = plain,
+			category = state.category,
+			tags = state.tags,
+			stopped = not state.start,
+			skip_check = state.skip_check,
+			sequential = state.sequential,
+		})
+	end
+	return list
+end
+
 -- What removing the selected torrent asks.
 local function remove_question(state: State, selected: any)
 	local message = "Its files stay where they are unless you tick below."
@@ -216,10 +256,14 @@ local function remove_question(state: State, selected: any)
 		tone = selected.hit_and_run and "warning" or "danger",
 		size = "small",
 		plain = true,
-		submit = "remove-confirm",
-		buttons = {
-			{ label = "Cancel", msg = "remove-cancel", variant = "ghost" },
-			{ label = state.delete_files and "Remove with files" or "Remove", msg = "remove-confirm", variant = "danger" },
+		actions = {
+			ui.button { "Cancel", msg = "remove-cancel", variant = "ghost" },
+			ui.button {
+				state.delete_files and "Remove with files" or "Remove",
+				msg = { remove = { hashes = selected.id, files = state.delete_files } },
+				to = "provider:torrent",
+				variant = "danger",
+			},
 		},
 		ui.column {
 			gap = "normal",
@@ -234,25 +278,44 @@ local function create_dialog(state: State, torrent_data: any)
 	local creating = torrent_data.creating
 	local running = creating ~= nil and not creating.finished
 	local done = creating ~= nil and creating.finished
-	local buttons
+	local create = state.create
+	local actions
 	if running then
-		buttons = { { label = "Cancel", msg = "create-cancel", variant = "ghost" } }
+		actions = { ui.button { "Cancel", msg = { cancel_create = true }, to = "provider:torrent", variant = "ghost" } }
 	elseif done then
-		buttons = { { label = "Done", msg = "close-create", variant = "primary" } }
+		actions = { ui.button { "Done", msg = "close-create", variant = "primary" } }
 	else
-		buttons = {
-			{ label = "Cancel", msg = "close-create", variant = "ghost" },
-			{ label = "Create", msg = "create", variant = "primary", disabled = state.create.source == "" },
+		local ready = create.source ~= ""
+		actions = {
+			ui.button { "Cancel", msg = "close-create", variant = "ghost" },
+			ui.button {
+				"Create",
+				variant = "primary",
+				disabled = not ready,
+				msg = if ready
+					then {
+						create = {
+							source = create.source,
+							trackers = create.trackers,
+							private = create.private,
+							tag = create.tag,
+							comment = create.comment,
+							seed = create.seed,
+							category = create.category,
+						},
+					}
+					else nil,
+				to = if ready then "provider:torrent" else nil,
+			},
 		}
 	end
-	local create = state.create
 	return dialog {
 		open = state.creating,
 		dismiss = "close-create",
 		title = "Create a torrent",
 		icon = "square-pen",
 		size = "large",
-		buttons = buttons,
+		actions = actions,
 		riptide_create {
 			source = create.source,
 			trackers = create.trackers,
@@ -272,6 +335,7 @@ end
 return mod<<State>> {
 	region = "top",
 	title = "Toolbar",
+	subscribe = { "provider/torrent" },
 
 	init = function(previous)
 		local state = previous or {} :: any
@@ -287,6 +351,21 @@ return mod<<State>> {
 	end,
 
 	update = function(state, msg)
+		if type(msg) == "table" and msg.topic == "provider/torrent" then
+			-- The provider acted on what a dialog sent: close that dialog.
+			local acted = msg.value and msg.value.acted
+			if acted and acted.seq ~= state.acted then
+				if state.acted ~= nil then
+					if acted.kind == "add" then
+						state.adding = false
+					elseif acted.kind == "remove" then
+						state.removing = false
+					end
+				end
+				state.acted = acted.seq
+			end
+			return state
+		end
 		if type(msg) == "table" then
 			if msg.msg == "query" then
 				state.query = msg.value or ""
@@ -374,60 +453,6 @@ return mod<<State>> {
 			state.create.category_open = not state.create.category_open
 		elseif msg == "create-category-close" then
 			state.create.category_open = false
-		elseif msg == "create" then
-			local create = state.create
-			return state,
-				{
-					torrent {
-						create = {
-							source = create.source,
-							trackers = create.trackers,
-							private = create.private,
-							tag = create.tag,
-							comment = create.comment,
-							seed = create.seed,
-							category = create.category,
-						},
-					},
-				}
-		elseif msg == "create-cancel" then
-			return state, { torrent { cancel_create = true } }
-		elseif msg == "add" then
-			state.adding = false
-			-- Each cross-seed on its own, at its own match's folder; the rest
-			-- together.
-			local plain = {}
-			local effects = {}
-			for _, path in state.files do
-				local folder = state.cross[path]
-				if folder then
-					table.insert(effects, torrent {
-						add = {
-							files = { path },
-							category = state.category,
-							tags = state.tags,
-							save_path = folder,
-							cross_seed = true,
-						},
-					})
-				else
-					table.insert(plain, path)
-				end
-			end
-			if #plain > 0 or string.find(state.links, "%S") then
-				table.insert(effects, 1, torrent {
-					add = {
-						links = state.links,
-						files = plain,
-						category = state.category,
-						tags = state.tags,
-						stopped = not state.start,
-						skip_check = state.skip_check,
-						sequential = state.sequential,
-					},
-				})
-			end
-			return state, effects
 		elseif msg == "remove" then
 			state.removing = true
 			state.delete_files = false
@@ -435,9 +460,6 @@ return mod<<State>> {
 			state.removing = false
 		elseif msg == "toggle-delete" then
 			state.delete_files = not state.delete_files
-		elseif msg == "remove-confirm" then
-			state.removing = false
-			return state, { torrent { remove = { files = state.delete_files } } }
 		end
 		return state
 	end,
@@ -493,10 +515,15 @@ return mod<<State>> {
 				title = "Add torrents",
 				icon = "plus",
 				size = "large",
-				submit = can_add and "add" or nil,
-				buttons = {
-					{ label = "Cancel", msg = "close-add", variant = "ghost" },
-					{ label = "Add", msg = "add", variant = "primary", disabled = not can_add },
+				actions = {
+					ui.button { "Cancel", msg = "close-add", variant = "ghost" },
+					ui.button {
+						"Add",
+						variant = "primary",
+						disabled = not can_add,
+						msg = if can_add then { add = adds(state) } else nil,
+						to = if can_add then "provider:torrent" else nil,
+					},
 				},
 				add_body(state, torrent_data.filters or {}, torrent_data.inspected),
 			} or nil,

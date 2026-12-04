@@ -137,7 +137,7 @@ pub(crate) fn serve(port: u16) -> Result<Server, String> {
                 let _ = thread::Builder::new()
                     .name("riptide-webapi-call".to_owned())
                     .spawn(move || {
-                        handle(stream, &sender);
+                        handle(stream, &sender, bound);
                         drop(slot);
                     });
             }
@@ -150,13 +150,13 @@ pub(crate) fn serve(port: u16) -> Result<Server, String> {
     })
 }
 
-fn handle(stream: TcpStream, calls: &Sender<Call>) {
+fn handle(stream: TcpStream, calls: &Sender<Call>, port: u16) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let mut writer = match stream.try_clone() {
         Ok(writer) => writer,
         Err(_) => return,
     };
-    let answer = match read(stream) {
+    let answer = match read(stream, port) {
         Ok(Some((call, reply))) => {
             if calls.send(call).is_err() {
                 Answer::text(503, "Riptide is stopping")
@@ -167,7 +167,7 @@ fn handle(stream: TcpStream, calls: &Sender<Call>) {
             }
         },
         Ok(None) => return,
-        Err(problem) => Answer::text(400, problem),
+        Err(refusal) => refusal,
     };
     // A wrong password costs time, on this connection's thread.
     if answer.body == b"Fails." {
@@ -219,7 +219,32 @@ fn head_line(reader: &mut impl BufRead, left: &mut u64) -> Result<String, String
     Ok(line)
 }
 
-fn read(stream: TcpStream) -> Result<Option<Request>, String> {
+fn read(stream: TcpStream, port: u16) -> Result<Option<Request>, Answer> {
+    read_checked(stream, port).map_err(|problem| match problem {
+        Refusal::Forbidden(why) => Answer::text(403, why),
+        Refusal::Bad(problem) => Answer::text(400, problem),
+    })
+}
+
+/// Why a request was not read through.
+enum Refusal {
+    Forbidden(&'static str),
+    Bad(String),
+}
+
+impl From<String> for Refusal {
+    fn from(problem: String) -> Self {
+        Self::Bad(problem)
+    }
+}
+
+impl From<&str> for Refusal {
+    fn from(problem: &str) -> Self {
+        Self::Bad(problem.to_owned())
+    }
+}
+
+fn read_checked(stream: TcpStream, port: u16) -> Result<Option<Request>, Refusal> {
     let mut reader = BufReader::new(stream);
     let mut left = HEAD;
     let line = head_line(&mut reader, &mut left)?;
@@ -263,8 +288,11 @@ fn read(stream: TcpStream) -> Result<Option<Request>, String> {
             _ => {},
         }
     }
+    if let Some(why) = refused(port, &host, origin.as_deref()) {
+        return Err(Refusal::Forbidden(why));
+    }
     if length > BODY {
-        return Err("too large".to_owned());
+        return Err("too large".into());
     }
     // Read what comes rather than trust the length given up front.
     let mut body = Vec::new();
@@ -273,10 +301,10 @@ fn read(stream: TcpStream) -> Result<Option<Request>, String> {
         .read_to_end(&mut body)
         .map_err(|e| e.to_string())?;
     if body.len() != length {
-        return Err("the body ended early".to_owned());
+        return Err("the body ended early".into());
     }
     let Some(path) = target.strip_prefix("/api/v2/") else {
-        return Err("Riptide serves only /api/v2/".to_owned());
+        return Err("Riptide serves only /api/v2/".into());
     };
     let (form, files) = if content_type.starts_with("multipart/form-data") {
         let boundary = content_type
@@ -432,18 +460,34 @@ impl Gate {
             self.shut_until = Some(Instant::now() + LOCKOUT * factor);
         }
     }
+}
 
-    /// Whether `host` is this server: loopback at its port.
-    fn ours(&self, host: &str) -> bool {
-        let port = self.port;
-        [
-            format!("127.0.0.1:{port}"),
-            format!("localhost:{port}"),
-            format!("[::1]:{port}"),
-        ]
-        .iter()
-        .any(|ours| ours == host)
+/// Whether `host` is this server: loopback at `port`.
+fn ours(port: u16, host: &str) -> bool {
+    [
+        format!("127.0.0.1:{port}"),
+        format!("localhost:{port}"),
+        format!("[::1]:{port}"),
+    ]
+    .iter()
+    .any(|ours| ours == host)
+}
+
+/// Why a request's head alone refuses it: another name for this server
+/// (DNS rebinding), or another site's page. Checked before the body is
+/// read, so a page cannot make the app read and copy large bodies.
+fn refused(port: u16, host: &str, origin: Option<&str>) -> Option<&'static str> {
+    if !ours(port, host) {
+        return Some("Forbidden: not this server's address");
     }
+    if let Some(origin) = origin
+        && !origin
+            .strip_prefix("http://")
+            .is_some_and(|host| ours(port, host))
+    {
+        return Some("Forbidden: another site");
+    }
+    None
 }
 
 /// `a == b` without returning early at the first difference.
@@ -480,15 +524,8 @@ pub(crate) fn answer(
     holds: bool,
 ) -> Answer {
     use crate::qbit::Failure;
-    if !gate.ours(&call.host) {
-        return Answer::text(403, "Forbidden: not this server's address");
-    }
-    if let Some(origin) = &call.origin
-        && !origin
-            .strip_prefix("http://")
-            .is_some_and(|host| gate.ours(host))
-    {
-        return Answer::text(403, "Forbidden: another site");
+    if let Some(why) = refused(gate.port, &call.host, call.origin.as_deref()) {
+        return Answer::text(403, why);
     }
     let route = call.path.split('?').next().unwrap_or("");
     if route == "auth/login" {
@@ -578,10 +615,25 @@ pub(crate) fn answer(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use {
-        super::{Call, GUESSES, Gate, HEAD, answer, decode, head_line, urlencoded},
+        super::{Call, GUESSES, Gate, HEAD, answer, decode, head_line, refused, urlencoded},
         crate::qbit::{Account, Client},
         std::{io::Cursor, sync::mpsc},
     };
+
+    #[test]
+    fn another_sites_request_is_refused_from_its_head() {
+        assert_eq!(refused(8090, "127.0.0.1:8090", None), None);
+        assert_eq!(
+            refused(8090, "localhost:8090", Some("http://localhost:8090")),
+            None
+        );
+        assert!(refused(8090, "127.0.0.1:8090", Some("https://evil.example")).is_some());
+        assert!(
+            refused(8090, "evil.example:8090", None).is_some(),
+            "DNS rebinding"
+        );
+        assert!(refused(8090, "127.0.0.1:9999", None).is_some());
+    }
 
     #[test]
     fn too_many_wrong_passwords_shut_sign_ins() {

@@ -3,6 +3,10 @@
 -- with what a title must and must not hold and the category it lands in.
 -- qBittorrent keeps and runs all of it, so rules keep downloading while
 -- Riptide is closed.
+--
+-- Adding a feed and saving a rule go straight to the provider from the
+-- button clicked, never from `update` (another mod could make it send);
+-- the provider's `acted` then clears the field or closes the editor.
 
 local checkbox = use "checkbox"
 local dropdown = use "dropdown"
@@ -31,6 +35,8 @@ type State = {
 	url: string,
 	editing: Rule?,
 	category_open: boolean,
+	-- The provider's last `acted.seq` seen.
+	acted: number?,
 }
 
 local PROVIDER = "provider:torrent"
@@ -62,8 +68,15 @@ local function feeds_column(state: State, rss: any)
 		},
 		ui.row {
 			gap = "small",
-			ui.input { id = "riptide-rss-url", value = state.url, placeholder = "Feed URL", grow = true, change = "url", submit = "add-feed" },
-			icon_button { icon = "plus", tooltip = "Add the feed", size = "small", msg = "add-feed" },
+			ui.input { id = "riptide-rss-url", value = state.url, placeholder = "Feed URL", grow = true, change = "url" },
+			icon_button {
+				icon = "plus",
+				tooltip = "Add the feed",
+				size = "small",
+				disabled = state.url == "",
+				msg = if state.url ~= "" then { rss_add_feed = { url = state.url } } else nil,
+				to = if state.url ~= "" then PROVIDER else nil,
+			},
 		},
 		#rows > 0 and ui.column(rows) or ui.text { "No feeds yet", tone = "muted", size = "small" },
 	}
@@ -168,7 +181,14 @@ local function rule_editor(state: State, rss: any, categories: { any })
 		},
 		ui.row {
 			gap = "small",
-			ui.button { "Save rule", small = true, variant = "primary", msg = "rule-save", disabled = rule.name == "" },
+			ui.button {
+				"Save rule",
+				small = true,
+				variant = "primary",
+				disabled = rule.name == "",
+				msg = if rule.name ~= "" then { rss_rule = rule } else nil,
+				to = if rule.name ~= "" then PROVIDER else nil,
+			},
 			ui.button { "Cancel", small = true, variant = "ghost", msg = "rule-cancel" },
 		},
 	}
@@ -211,6 +231,7 @@ end
 
 return mod<<State>> {
 	region = "rss",
+	subscribe = { "provider/torrent" },
 	title = "RSS",
 
 	init = function(previous)
@@ -219,6 +240,21 @@ return mod<<State>> {
 
 	update = function(state, msg)
 		local rule = state.editing
+		if type(msg) == "table" and msg.topic == "provider/torrent" then
+			-- The provider took the feed or the rule: clear what sent it.
+			local acted = msg.value and msg.value.acted
+			if acted and acted.seq ~= state.acted then
+				if state.acted ~= nil then
+					if acted.kind == "rss_add_feed" then
+						state.url = ""
+					elseif acted.kind == "rss_rule" then
+						state.editing = nil
+					end
+				end
+				state.acted = acted.seq
+			end
+			return state
+		end
 		if type(msg) == "table" then
 			if msg.feed then
 				state.feed = msg.feed
@@ -255,11 +291,7 @@ return mod<<State>> {
 			end
 			return state
 		end
-		if msg == "add-feed" and state.url ~= "" then
-			local url = state.url
-			state.url = ""
-			return state, { { to = PROVIDER, msg = { rss_add_feed = { url = url } } } }
-		elseif msg == "rule-new" then
+		if msg == "rule-new" then
 			state.editing = blank_rule()
 		elseif msg == "rule-cancel" then
 			state.editing = nil
@@ -271,9 +303,6 @@ return mod<<State>> {
 			state.category_open = not state.category_open
 		elseif msg == "rule-category-close" then
 			state.category_open = false
-		elseif rule and msg == "rule-save" then
-			state.editing = nil
-			return state, { { to = PROVIDER, msg = { rss_rule = rule } } }
 		end
 		return state
 	end,
