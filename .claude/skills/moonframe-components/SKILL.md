@@ -274,6 +274,13 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   every window, 0.8 to 2, kept across launches and read as `app.zoom`:
   text, controls and every length a mod gives grow; what the app tells
   mods about sizes stays in their own pixels.
+- **Variants:** `{ to = "app:variants", msg = { try = "/abs/x.variants",
+  variant = "b" } }` opens one version of the app from a folder
+  `moonframe variants` drew live, in a window of its own that keeps
+  nothing, once the user says yes in a system dialog. Only in Developer
+  Mode, only from the Variants tab's own mod for the folder it shows, and
+  never a variant that names another `binary` or `app` (the
+  `variant-grid` component's Try live).
 - **Text edits:** `{ to = "app:edit", msg = { field = "notes", wrap = {
   "**", "**" } } }` edits the mod's `ui.input` with that `id` around its
   selection, keeping undo and focus: `wrap` puts the two around it (or
@@ -524,6 +531,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`side-panels`](#side-panels) | Layout | A three-column app (notes, mail, writing) whose sidebar and list the user hides to focus on the main area. The mod keeps `left` and `middle` and flips them from buttons in the panes' headers. For resizable panes, an inspector or a bottom panel use `split-view`; for a switcher over the list use `pill-tabs`. |
 | [`split-tree`](#split-tree) | Layout | A tiled workspace of movable panes — Ghostty terminals, agent chats, diffs, browsers — where users split, zoom and rearrange panes with Cmd-drag. For a fixed sidebar + main + inspector layout use `split-view`; for a single pane's chrome use `pane-frame`. |
 | [`split-view`](#split-view) | Layout | The body of a shell or a large mod: a sidebar, the main content and optional inspector and bottom panes the user can resize and toggle. It is plain `ui.hsplit`/`ui.vsplit` with `ui.pane` children; write those directly for any other arrangement. For framing each pane use `pane-frame`; for a scrolling page inside the main area use `page`. |
+| [`variant-grid`](#variant-grid) | Layout | Showing the user several versions of a whole app or screen at once so they can pick one: `moonframe variants open` builds a throwaway mod around it. For small ideas drawn live from components use `mockups`; for choices inside the app use `choice-cards`. |
 | [`activity-feed`](#activity-feed) | Lists | An inbox of conversation activity (mentions, thread replies, reactions, invites, pins) in a chat or workspace app. For system error/success/info alerts use `notification-drawer`; for email rows use `mail-row`; for chronological audit events use `timeline`. |
 | [`board-card`](#board-card) | Lists | Items in a `kanban-column`: deals, tickets, tasks, candidates. For a row in a list use `task-row` or `list`; for a pull request use `pr-row`. |
 | [`document-row`](#document-row) | Lists | The list of documents in a writing or notes app (drafts, articles, notes), stacked in a scrolling column beside the editor. For mail use `mail-row`; for tasks use `task-row`; for files in folders use `tree` or `file-tree`; for a plain row use `list`. |
@@ -684,6 +692,7 @@ diagram_card { diagram = { agent = "claude", document = { direction = "right", e
 | `to` | mod its own messages go to, if not the drawing one |
 | `undo` | show Undo these changes under an open conversation whose runs changed the app (`changed`, not yet `undone`): it sends `{ undo_thread = id }`; send the provider `{ undo = run }` for each of its runs, newest first |
 | `value` | the text; set it to "" after sending to clear the field |
+| `variants` | show Build variants beside Send, which sends this msg: an agent builds several versions of the attached element (or what the text names) and shows them side by side; usable with text or an attached element |
 
 **Styles:** `.feedback` `.feedback-action` `.feedback-action:hover` `.feedback-attached` `.feedback-body` `.feedback-chip` `.feedback-chip-at` `.feedback-chip-element` `.feedback-detail` `.feedback-done` `.feedback-error` `.feedback-failed` `.feedback-heading` `.feedback-history` `.feedback-item` `.feedback-item-head` `.feedback-item-head:hover` `.feedback-muted` `.feedback-note` `.feedback-reply` `.feedback-request` `.feedback-run` `.feedback-running` `.feedback-said` `.feedback-title` `.feedback-waiting`
 
@@ -5788,6 +5797,38 @@ split_view {
 ```
 
 A whole mod using it, with state: `app/components/demos/split-view.luau`.
+
+#### `variant-grid`
+
+**Variant grid.** Whole-app variants as a grid of tiles, each a picture of the app with its letter and name; a click zooms one with Try live and Pick.
+
+**When:** Showing the user several versions of a whole app or screen at once so they can pick one: `moonframe variants open` builds a throwaway mod around it. For small ideas drawn live from components use `mockups`; for choices inside the app use `choice-cards`.
+
+| Prop | Meaning |
+| --- | --- |
+| `ask` | what the user asked for, shown on top and quoted in Pick |
+| `dark` | show the dark pictures where there are: pass `app.dark` |
+| `dir` | the variants folder, quoted in Pick |
+| `hidden` | set of variant ids the user closed |
+| `measure` | msg sent with the grid's `width` and `height` as it lays out and resizes |
+| `size` | { width, height } each variant was drawn at; default { 1280, 800 } |
+| `to` | mod the `{ grid = ... }` messages go to: `zoom` (with `index`), `close`, `step` (with `by`), `hide` (with `id`), `show-all`, `try` (with `key`) |
+| `variants` | list of { id, key, title, note?, image?, image_dark? } |
+| `width` | the width to lay the tiles out in (what `measure` said); default 1200 |
+| `zoomed` | index of the variant shown big, or nil |
+
+**Styles:** `.variant-grid-close` `.variant-grid-close:hover` `.variant-grid-head` `.variant-grid-letter` `.variant-grid-more` `.variant-grid-more:hover` `.variant-grid-note` `.variant-grid-shot` `.variant-grid-tile` `.variant-grid-tile:hover` `.variant-grid-zoom`
+
+```lua
+local grid = use "variant-grid"
+
+grid { ask = "a busier status bar", dir = "/repo/design/status.variants", size = { 1280, 800 },
+	width = state.width, measure = "measured", zoomed = state.zoomed, hidden = state.hidden,
+	variants = {
+		{ id = "A", key = "a", title = "Now", note = "Today's app.", image = "~/.cache/moonframe/images/variants/x/a.png" },
+		{ id = "B", key = "b", title = "Pills", note = "Each value in a pill." },
+	} }
+```
 
 ### Lists
 

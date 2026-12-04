@@ -82,6 +82,7 @@ mod sharing;
 mod text;
 mod toasts;
 mod updates;
+mod variant_tries;
 mod view;
 mod watch;
 mod window_state;
@@ -102,6 +103,7 @@ pub(crate) use {
     listeners::display_number,
     main_window::MainWindow,
     window_state::window_state,
+    zooming::zoom_every,
 };
 // keep-sorted end
 
@@ -325,7 +327,12 @@ impl MoonframeApp {
         flush_on_quit(cx);
         Self::watch_closing(window, cx);
         Self::watch_displays(cx);
-        let settings = folders.settings().into_iter().next();
+        // A variant run saves no choice of the user's.
+        let settings = folders
+            .settings()
+            .into_iter()
+            .next()
+            .filter(|_| !crate::variants::running());
         // Watch before reading, so a swap during startup cannot be missed.
         let omarchy = omarchy::watching(cx);
         themes::omarchy::load();
