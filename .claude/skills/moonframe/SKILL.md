@@ -2156,8 +2156,13 @@ return mod {
 The shell (`main.luau` only) can add menus to the menu bar and say what the
 About panel shows. The host puts its app menu first (About <App>, Quit, named
 after the app's title), then the shell's menus, then View (a shell menu titled
-"View" merges into it), and the shell's Window and Help last. In Developer
-Mode, **View > Components…** opens the Components gallery.
+"View" merges into it), and the shell's Window and Help last. An Edit menu
+(Undo, Redo, Cut, Copy, Paste, Select All, acting on the field or selectable
+text in focus, each enabled only when that takes it) comes after the shell's
+File, or after the app menu; a shell menu titled "Edit" joins its items after
+those. A menu item names a window command as a button does: `{ label = "Enter
+Full Screen", command = "toggle-fullscreen", shortcut = "ctrl-secondary-f" }`.
+In Developer Mode, **View > Components…** opens the Components gallery.
 
 ```lua
 -- A typed local: items with `msg` and with `command` mix in one list.

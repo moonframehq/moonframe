@@ -12,6 +12,7 @@ mod both_backends;
 mod chat_toolbar;
 mod composer_field;
 mod divider_keys;
+mod edit_menu;
 mod focus_keys;
 mod host_views;
 mod input_caret;
