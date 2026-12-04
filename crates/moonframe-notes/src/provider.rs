@@ -322,7 +322,6 @@ impl Provider {
                 && self.written.get(&path).is_some_and(|(written, by)| {
                     Some(written.as_str()) == hash && *by == view.owner
                 });
-            let mut answer = answer;
             if own_write && let Some(object) = answer.as_object_mut() {
                 object.remove("text");
                 object.insert("own".to_string(), Value::Bool(true));
