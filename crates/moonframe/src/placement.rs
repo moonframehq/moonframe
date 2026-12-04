@@ -3,8 +3,10 @@
 //!
 //! The file is read before the event loop starts and written off the UI
 //! thread, at most twice a second while the window moves, and once more as
-//! the app quits. A frame that no longer fits a screen (the screen it was on
-//! is gone, or it was moved off) is dropped for the shell's size, centered.
+//! the app quits. A frame is never dropped: one whose screen is gone goes to
+//! the screen it overlaps most (else the primary one), and one moved off its
+//! screen comes back onto it, sized between the window's smallest and the
+//! screen's work area.
 //! Runs without the user's folder (`--no-user`: checks, screenshots) and
 //! shells that say `window = { remember = false }` keep nothing.
 
@@ -28,9 +30,9 @@ mod tests;
 
 /// How long a burst of moves and resizes settles before it is saved.
 const SETTLE: Duration = Duration::from_millis(500);
-/// How much of a saved frame must lie on its screen to be reopened there:
-/// enough of the top to grab and drag back.
-const GRAB: (f32, f32) = (120., 40.);
+/// The smallest a main window is, and so the least a saved frame is given
+/// back where the screen has room.
+pub(crate) const SMALLEST: (f32, f32) = (640., 400.);
 
 /// The main window as it last was.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -43,6 +45,10 @@ pub(crate) struct Saved {
     /// one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     display: Option<String>,
+    /// That screen's bounds in the desktop's coordinates, to find the
+    /// nearest one should it be gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    screen: Option<Frame>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -84,6 +90,23 @@ impl Frame {
             .iter()
             .all(|value| value.is_finite())
     }
+
+    /// How much of `self` lies on `other`, in square pixels.
+    fn overlap(self, other: Self) -> f32 {
+        let along = |start: f32, length: f32, other_start: f32, other_length: f32| {
+            ((start + length).min(other_start + other_length) - start.max(other_start)).max(0.)
+        };
+        along(self.x, self.width, other.x, other.width)
+            * along(self.y, self.height, other.y, other.height)
+    }
+
+    fn moved(self, by: (f32, f32)) -> Self {
+        Self {
+            x: self.x + by.0,
+            y: self.y + by.1,
+            ..self
+        }
+    }
 }
 
 /// Where the main window's place is kept: `window.json` beside the state
@@ -117,24 +140,21 @@ fn serialize(saved: &Saved) -> serde_json::Result<String> {
     serde_json::to_string_pretty(saved)
 }
 
-/// `frame` kept within `screen`, both in the same coordinates: shrunk to
-/// fit, then moved fully onto it. `None` when too little of it lies on the
-/// screen to reach, or it is no frame at all.
+/// `frame` kept within `screen`, both in the same coordinates: sized
+/// between [`SMALLEST`] and the screen, then moved fully onto it, however
+/// far off it was. `None` only when it is no frame at all.
 pub(crate) fn fit(frame: Frame, screen: Frame) -> Option<Frame> {
-    if !frame.finite() || !screen.finite() || frame.width <= 0. || frame.height <= 0. {
-        return None;
-    }
-    let overlap = |start: f32, length: f32, screen_start: f32, screen_length: f32| {
-        (start + length).min(screen_start + screen_length) - start.max(screen_start)
-    };
-    // The title bar must be on the screen: the top of the frame.
-    if overlap(frame.x, frame.width, screen.x, screen.width) < GRAB.0
-        || overlap(frame.y, GRAB.1, screen.y, screen.height) < GRAB.1
+    if !frame.finite()
+        || !screen.finite()
+        || frame.width <= 0.
+        || frame.height <= 0.
+        || screen.width <= 0.
+        || screen.height <= 0.
     {
         return None;
     }
-    let width = frame.width.min(screen.width);
-    let height = frame.height.min(screen.height);
+    let width = frame.width.max(SMALLEST.0).min(screen.width);
+    let height = frame.height.max(SMALLEST.1).min(screen.height);
     Some(Frame {
         x: frame.x.clamp(screen.x, screen.x + screen.width - width),
         y: frame.y.clamp(screen.y, screen.y + screen.height - height),
@@ -143,18 +163,37 @@ pub(crate) fn fit(frame: Frame, screen: Frame) -> Option<Frame> {
     })
 }
 
-/// The bounds and screen to reopen `saved` at, if its screen is still
-/// there and the frame still fits on it.
+/// The bounds and screen to reopen `saved` at: its own screen if it is
+/// still there, else the one it overlaps most, else the primary one, the
+/// frame kept on it.
 pub(crate) fn reopen(saved: &Saved, cx: &App) -> Option<(WindowBounds, DisplayId)> {
-    let display = match &saved.display {
-        Some(id) => cx.displays().into_iter().find(|display| {
-            display
-                .uuid()
-                .is_ok_and(|uuid| uuid.to_string() == id.as_str())
-        })?,
-        None => cx.primary_display()?,
+    let displays = cx.displays();
+    let own = saved.display.as_deref().and_then(|id| {
+        displays
+            .iter()
+            .find(|display| display.uuid().is_ok_and(|uuid| uuid.to_string() == id))
+    });
+    let (display, frame) = match own {
+        Some(display) => (display.clone(), saved.frame),
+        None => {
+            let desktop = on_desktop(saved);
+            let screens: Vec<Frame> = displays
+                .iter()
+                .map(|display| Frame::of(display.bounds()))
+                .collect();
+            let display = match desktop.and_then(|desktop| nearest(desktop, &screens)) {
+                Some(index) => displays[index].clone(),
+                None => cx.primary_display()?,
+            };
+            // Its place on the desktop, as that screen's windows are placed.
+            let frame = desktop.map_or(saved.frame, |desktop| {
+                let (x, y) = origin(Frame::of(display.bounds()));
+                desktop.moved((-x, -y))
+            });
+            (display, frame)
+        },
     };
-    let frame = fit(saved.frame, screen_frame(display.visible_bounds()))?;
+    let frame = fit(frame, screen_frame(display.visible_bounds()))?;
     let bounds = frame.bounds();
     let bounds = match saved.state {
         State::Windowed => WindowBounds::Windowed(bounds),
@@ -162,6 +201,40 @@ pub(crate) fn reopen(saved: &Saved, cx: &App) -> Option<(WindowBounds, DisplayId
         State::Fullscreen => WindowBounds::Fullscreen(bounds),
     };
     Some((bounds, display.id()))
+}
+
+/// Where `saved`'s frame lay on the desktop. macOS places a window from
+/// the top left of its own screen, so that screen's place is added: unknown
+/// for a place saved before screens were kept.
+fn on_desktop(saved: &Saved) -> Option<Frame> {
+    if cfg!(target_os = "macos") {
+        let (x, y) = origin(saved.screen?);
+        Some(saved.frame.moved((x, y)))
+    } else {
+        Some(saved.frame)
+    }
+}
+
+/// Where a window on `screen` (its bounds on the desktop) is placed from:
+/// its top left on macOS, the desktop's elsewhere.
+fn origin(screen: Frame) -> (f32, f32) {
+    if cfg!(target_os = "macos") {
+        (screen.x, screen.y)
+    } else {
+        (0., 0.)
+    }
+}
+
+/// Of `screens`, the one `frame` overlaps most, if it overlaps any: both in
+/// the desktop's coordinates.
+fn nearest(frame: Frame, screens: &[Frame]) -> Option<usize> {
+    screens
+        .iter()
+        .map(|screen| frame.overlap(*screen))
+        .enumerate()
+        .filter(|(_, overlap)| *overlap > 0.)
+        .max_by(|(_, a), (_, b)| a.total_cmp(b))
+        .map(|(index, _)| index)
 }
 
 /// The screen as window bounds see it. macOS gives a window's bounds from
@@ -190,6 +263,9 @@ fn snapshot(window: &Window, cx: &App) -> Saved {
             .display(cx)
             .and_then(|display| display.uuid().ok())
             .map(|uuid| uuid.to_string()),
+        screen: window
+            .display(cx)
+            .map(|display| Frame::of(display.bounds())),
     }
 }
 

@@ -2118,9 +2118,10 @@ return mod {
   (kept within the screen), for apps whose layout needs room.
 - The window reopens where it last was: its place, size, screen, and
   whether it was maximized or fullscreen are kept per app (and profile) in
-  the app's state folder (`window.json` beside `state.sqlite`). A screen
-  that is gone, or a frame too far off it to reach, opens at `size`,
-  centered, instead; a frame too large for its screen shrinks to fit.
+  the app's state folder (`window.json` beside `state.sqlite`). It is never
+  dropped: when its screen is gone it opens on the screen it overlaps most
+  (else the primary one), and a frame moved off its screen comes back onto
+  it, sized between the window's smallest (640×400) and the screen.
   `remember = false` opens at `size`, centered, every launch. `--no-user`
   runs keep nothing, as for state.
 - `titlebar = "hidden"`: on macOS the layout runs under a transparent title

@@ -779,8 +779,8 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             ),
             None => (width, height),
         };
-        // Where the window last was, if it still fits a screen; else
-        // the shell's size, centered.
+        // Where the window last was, kept on a screen; else the shell's
+        // size, centered.
         let (window_bounds, display_id) = placement
             .as_ref()
             .and_then(|(_, saved)| crate::placement::reopen(saved.as_ref()?, cx))
@@ -797,7 +797,10 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         let options = WindowOptions {
             window_bounds: Some(window_bounds),
             display_id,
-            window_min_size: Some(size(px(640.), px(400.))),
+            window_min_size: Some(size(
+                px(crate::placement::SMALLEST.0),
+                px(crate::placement::SMALLEST.1),
+            )),
             app_id: Some(crate::app_id()),
             focus: !background && !panel,
             show: !panel,
