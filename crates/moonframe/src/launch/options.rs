@@ -262,10 +262,12 @@ mod tests {
         assert_eq!(rest, args(&["acme", "--acme-profile", "work"]));
     }
 
-    /// Moonframe's own options as `parse_args` reads them: each arm's
-    /// `--names`, and whether it reads a value (`args.next()`).
-    fn read_by_parse_args() -> Vec<(String, bool)> {
-        let cli = include_str!("../cli.rs");
+    /// Moonframe's own options as `parse_args` reads them in `cli`, the
+    /// source of `cli.rs`: each arm's `--names`, and whether it reads a
+    /// value (`args.next()`).
+    fn read_by_parse_args(cli: &str) -> Vec<(String, bool)> {
+        // As checked out: Windows ends its lines with \r\n.
+        let cli = cli.replace("\r\n", "\n");
         let body = &cli[cli.find("\nfn parse_args(").unwrap()..];
         let body = &body[..body.find("\n}\n").unwrap()];
         let mut read = Vec::new();
@@ -292,7 +294,9 @@ mod tests {
             .collect();
         own.sort();
         assert!(own.iter().any(|(name, takes)| name == "user" && *takes));
-        assert_eq!(read_by_parse_args(), own);
+        let cli = include_str!("../cli.rs");
+        assert_eq!(read_by_parse_args(cli), own);
+        assert_eq!(read_by_parse_args(&cli.replace('\n', "\r\n")), own);
     }
 
     #[test]
