@@ -10,7 +10,8 @@ use {
     std::path::{Path, PathBuf},
 };
 
-/// Every file under `dir`, relative to it, skipping hidden ones.
+/// Every file under `dir`, relative to it, skipping hidden ones. A linked
+/// folder is not followed: one linked to itself would never end the walk.
 fn files(dir: &Path) -> Result<Vec<PathBuf>, String> {
     let mut found = Vec::new();
     let mut folders = vec![dir.to_owned()];
@@ -22,9 +23,14 @@ fn files(dir: &Path) -> Result<Vec<PathBuf>, String> {
                 continue;
             }
             let path = item.path();
-            if path.is_dir() {
+            let Ok(kind) = item.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
                 folders.push(path);
-            } else if let Ok(relative) = path.strip_prefix(dir) {
+            } else if (kind.is_file() || (kind.is_symlink() && path.is_file()))
+                && let Ok(relative) = path.strip_prefix(dir)
+            {
                 found.push(relative.to_owned());
             }
         }
@@ -163,6 +169,17 @@ pub(super) fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_linked_to_itself_ends_the_walk() -> Result<(), String> {
+        let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
+        std::fs::write(dir.path().join("style.luau"), "").map_err(|error| error.to_string())?;
+        std::os::unix::fs::symlink(".", dir.path().join("loop"))
+            .map_err(|error| error.to_string())?;
+        assert_eq!(files(dir.path())?, vec![PathBuf::from("style.luau")]);
+        Ok(())
+    }
 
     #[test]
     fn files_go_where_the_app_reads_them_from() -> Result<(), String> {

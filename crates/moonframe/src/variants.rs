@@ -451,7 +451,8 @@ fn try_live(base: &Base, spec: &Spec, letter: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// What a variant's files look like now: their count and newest change.
+/// What a variant's files look like now: their count and newest change. A
+/// linked folder is not followed: one linked to itself would never end.
 fn fingerprint(variant: &Variant) -> (usize, Option<SystemTime>) {
     let mut count = 0;
     let mut newest = None;
@@ -469,7 +470,7 @@ fn fingerprint(variant: &Variant) -> (usize, Option<SystemTime>) {
                 continue;
             }
             let path = item.path();
-            if path.is_dir() {
+            if item.file_type().is_ok_and(|kind| kind.is_dir()) {
                 folders.push(path);
             } else if let Ok(changed) = item.metadata().and_then(|metadata| metadata.modified()) {
                 count += 1;
@@ -569,8 +570,9 @@ pub(crate) fn try_from_window(
     letter: &str,
     own: Option<&Path>,
 ) -> Result<(), String> {
-    check_try(from, dir, letter, own)?;
-    let spec = Spec::read(Path::new(dir))?;
+    // Launched from the very spec checked: read again, the file could have
+    // changed in between to name another binary.
+    let (spec, _) = checked(from, dir, letter, own)?;
     let base = Base::from_words(std::env::args().skip(1))?
         .quieting(own)
         .in_mode(false);
@@ -586,6 +588,17 @@ pub(crate) fn check_try(
     letter: &str,
     own: Option<&Path>,
 ) -> Result<String, String> {
+    checked(from, dir, letter, own).map(|(_, label)| label)
+}
+
+/// The spec of `dir`, read once and checked as [`check_try`] says, with the
+/// variant's label.
+fn checked(
+    from: &str,
+    dir: &str,
+    letter: &str,
+    own: Option<&Path>,
+) -> Result<(Spec, String), String> {
     if crate::release() {
         return Err("variants open only in Developer Mode".to_owned());
     }
@@ -606,7 +619,8 @@ pub(crate) fn check_try(
             variant.key()
         ));
     }
-    Ok(format!("{} ({})", variant.letter, variant.name))
+    let label = format!("{} ({})", variant.letter, variant.name);
+    Ok((spec, label))
 }
 
 #[cfg(test)]
