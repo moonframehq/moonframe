@@ -52,7 +52,7 @@ local DROP_AREAS: { [string]: Area } = {
 	right = { left = 0.5, top = 0, width = 0.5, height = 1 },
 	top = { left = 0, top = 0, width = 1, height = 0.5 },
 	bottom = { left = 0, top = 0.5, width = 1, height = 0.5 },
-	center = { left = 0.04, top = 0.04, width = 0.92, height = 0.92 },
+	center = { left = 0, top = 0, width = 1, height = 1 },
 }
 
 local function find_leaf(node: TreeNode, id: string): TreeNode?
@@ -113,7 +113,7 @@ return component {
 	styles = {
 		[".split-tree-leaf"] = { border = "all", border_color = "background/0", radius = 8, gap = 0 },
 		[".split-tree-movable"] = { border_color = "accent/45" },
-		[".split-tree-drop"] = { background = "accent/16", border = "all", border_color = "accent", radius = 6 },
+		[".split-tree-drop"] = { background = "accent/16", border = "all", border_color = "accent", radius = 8 },
 	},
 	usage = [[local split_tree = use "split-tree"
 
