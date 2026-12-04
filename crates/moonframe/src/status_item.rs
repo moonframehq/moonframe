@@ -14,10 +14,12 @@ use {
     std::{collections::BTreeMap, sync::OnceLock},
 };
 
-/// A menu line's click, for the app to deliver: `msg` for the mod `to`.
+/// A menu line's click, for the app to deliver: `msg` for the mod `to`,
+/// granted `grant` first (the files dropped on its item).
 pub(crate) struct Clicked {
     pub(crate) to: String,
     pub(crate) msg: Data,
+    pub(crate) grant: Vec<crate::render::images::Real>,
 }
 
 /// Where clicks go, once the app listens.
@@ -35,8 +37,17 @@ pub(crate) fn listen() -> Option<mpsc::UnboundedReceiver<Clicked>> {
     allow(dead_code)
 )]
 fn clicked(to: String, msg: Data) {
+    dropped_on(to, msg, Vec::new());
+}
+
+/// A drop on the mod `to`'s item: `msg`, once it is granted `grant`.
+#[cfg_attr(
+    not(all(feature = "status-item", target_os = "macos")),
+    allow(dead_code)
+)]
+fn dropped_on(to: String, msg: Data, grant: Vec<crate::render::images::Real>) {
     if let Some(clicks) = CLICKS.get() {
-        let _ = clicks.unbounded_send(Clicked { to, msg });
+        let _ = clicks.unbounded_send(Clicked { to, msg, grant });
     }
 }
 

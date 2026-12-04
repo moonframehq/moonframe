@@ -358,15 +358,22 @@ define_class!(
         fn perform(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> Bool {
             let (files, text, html) = read_drop(&sender.draggingPasteboard());
             let (owner, msg) = self.ivars();
-            // The files the user dropped are the mod's to show and hand
-            // on, as those dropped on its window are.
             let paths: Vec<std::path::PathBuf> = files.iter().map(Into::into).collect();
-            crate::render::images::grant(owner, &paths);
             let Some(fields) = super::dropped(files, text, html) else {
                 return Bool::NO;
             };
-            super::clicked(owner.clone(), moonframe_core::with_fields(msg, fields));
-            Bool::YES
+            let (owner, msg) = (owner.clone(), moonframe_core::with_fields(msg, fields));
+            // The files the user dropped are the mod's to show and hand
+            // on, as those dropped on its window are: found on the disk off
+            // this thread (a network drive can be slow), granted where the
+            // message is delivered.
+            let sent = std::thread::Builder::new()
+                .name("status-item-drop".into())
+                .spawn(move || {
+                    let grant = crate::render::images::find_grants(&paths);
+                    super::dropped_on(owner, msg, grant);
+                });
+            Bool::new(sent.is_ok())
         }
     }
 );

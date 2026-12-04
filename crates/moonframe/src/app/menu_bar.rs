@@ -277,6 +277,7 @@ pub(super) fn listen(cx: &mut App) {
     if let Some(mut clicks) = status_item::listen() {
         cx.spawn(async move |cx| {
             while let Some(click) = clicks.next().await {
+                crate::render::images::grant_resolved(&click.to, click.grant);
                 cx.update(|cx| deliver("app:status-item", &click.to, click.msg, cx));
             }
         })
