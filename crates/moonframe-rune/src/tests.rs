@@ -15,6 +15,7 @@ const FRAME: f64 = 1. / 60.;
 // keep-sorted start
 mod borders;
 mod carry;
+mod click_held;
 mod fields;
 mod font_size;
 mod maps;
