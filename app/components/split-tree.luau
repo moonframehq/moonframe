@@ -38,9 +38,11 @@ type Props = {
 	-- Optional scope tag included in each carried payload (`{ pane = leaf.id, scope = scope }`)
 	-- so targets can reject drops from other trees or workspaces.
 	scope: string?,
-	-- Active drop preview: the target leaf id and zone (`left`, `right`, `top`, `bottom`, `center`).
+	-- Active drop preview: either a leaf id + zone (`left`, `right`, `top`, `bottom`, `center`),
+	-- or a tree-wide normalized `drop_area` rectangle showing the exact post-drop bounds.
 	drop_target: string?,
 	drop_zone: string?,
+	drop_area: Area?,
 	-- Subtle frame highlight while the move modifier is held (e.g. `app.modifiers.secondary`).
 	movable: boolean?,
 	to: string?,
@@ -52,7 +54,7 @@ local DROP_AREAS: { [string]: Area } = {
 	right = { left = 0.5, top = 0, width = 0.5, height = 1 },
 	top = { left = 0, top = 0, width = 1, height = 0.5 },
 	bottom = { left = 0, top = 0.5, width = 1, height = 0.5 },
-	center = { left = 0.04, top = 0.04, width = 0.92, height = 0.92 },
+	center = { left = 0, top = 0, width = 1, height = 1 },
 }
 
 local function find_leaf(node: TreeNode, id: string): TreeNode?
@@ -106,6 +108,7 @@ return component {
 		["scope"] = "optional scope tag added to carried payloads so targets can ignore foreign drags",
 		["drop_target"] = "leaf `id` currently hovered by a carried pane",
 		["drop_zone"] = "highlighted zone on `drop_target`: `left`, `right`, `top`, `bottom`, or `center`",
+		["drop_area"] = "optional tree-wide normalized `{ left, top, width, height }` drop preview overlay",
 		["movable"] = "highlights leaves while the move modifier is held (`app.modifiers.secondary`)",
 		["to"] = "mod to send `accept` and `carry_end` msgs to",
 		["height"] = "fixed height in pixels; leave unset to grow",
@@ -113,7 +116,7 @@ return component {
 	styles = {
 		[".split-tree-leaf"] = { border = "all", border_color = "background/0", radius = 8, gap = 0 },
 		[".split-tree-movable"] = { border_color = "accent/45" },
-		[".split-tree-drop"] = { background = "accent/16", border = "all", border_color = "accent", radius = 6 },
+		[".split-tree-drop"] = { background = "accent/16", border = "all", border_color = "accent", radius = 8 },
 	},
 	usage = [[local split_tree = use "split-tree"
 
@@ -164,7 +167,7 @@ split_tree {
 			local label = if props.labels and props.labels[leaf.id]
 				then props.labels[leaf.id]
 				else (leaf.title or leaf.id)
-			local area = if props.drop_target == leaf.id and props.drop_zone
+			local area = if props.drop_area == nil and props.drop_target == leaf.id and props.drop_zone
 				then DROP_AREAS[props.drop_zone]
 				else nil
 			local classes = if props.movable
@@ -212,8 +215,12 @@ split_tree {
 
 		local target = if props.zoomed then find_leaf(props.root, props.zoomed) else nil
 		local tree = draw(target or props.root)
+		local overlay = props.drop_area and ui.row { class = "split-tree-drop", area = props.drop_area }
 		if props.height then
-			return ui.column { height = props.height, gap = "none", tree }
+			return ui.column { height = props.height, gap = "none", tree, overlay or false }
+		end
+		if overlay then
+			return ui.column { grow = true, gap = "none", tree, overlay }
 		end
 		return tree
 	end,
