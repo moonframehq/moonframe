@@ -1,14 +1,23 @@
 -- The main area: the content of the tab selected in the title bar's tab
 -- strip (`tabbed { id = "main", show = "bar" }` in main.luau). It hears the
--- strip on the `tabs/main` topic, draws that tab with `tab-view`, and sends
--- what the tab reports (a browser's page) back on `tabs/main/report`. What a
--- tab's shell does goes straight to the strip instead: a command line can
--- hold a secret, and a topic is open to every mod and saved.
+-- strip on the `tabs/main` topic, draws that tab (single pane or split tree)
+-- with `tab-view`, and sends what each pane reports (a browser's page) back
+-- on `tabs/main/report`. What a shell does goes straight to the strip instead:
+-- a command line can hold a secret, and a topic is open to every mod and saved.
+-- Hold Cmd (Ctrl on Linux/Windows) and drag any pane — including terminals —
+-- to swap, re-split across 5 drop zones, move into another tab, or drop onto
+-- + to tear off into a new tab; drag any tab from the strip onto an edge of
+-- the workspace to split it alongside the current pane.
 -- A markdown file chosen in the explorer opens in a tab of its own (asked
 -- for on `tabs/main/open`), with the project it is in (`root`), so the tab
 -- keeps that file when the project moves; a link in one opens the file it
 -- names in the same project, or a browser tab for a web address.
 local tab_view = use "tab-view"
+
+type Drop = {
+	target: string,
+	zone: string,
+}
 
 type State = {
 	-- The selected tab, as the strip publishes it.
@@ -17,13 +26,29 @@ type State = {
 	looks: any,
 	-- Numbers the tabs it asks the strip for.
 	asked: number,
+	-- Transient drop preview while a pane or tab hovers over a pane.
+	drop: Drop?,
 }
 
--- The strip `main.luau` draws, by its full name.
+-- The strip `main.luau` draws, by its full name, and the drag scope they share.
 local STRIP = "shell/tabbed#main"
+local SCOPE = "tabs:main"
 
--- The kinds that open a shell.
-local TERMINALS = { ["component:terminal"] = true, ["component:ghostty-terminal"] = true }
+local function zone_at(x: number, y: number): string
+	local edge = 0.28
+	local dl, dr, dt, db = x, 1 - x, y, 1 - y
+	local best = math.min(dl, dr, dt, db)
+	if best >= edge then
+		return "center"
+	elseif best == dl then
+		return "left"
+	elseif best == dr then
+		return "right"
+	elseif best == dt then
+		return "top"
+	end
+	return "bottom"
+end
 
 -- Files that open in the markdown editor.
 local function is_markdown(path: string): boolean
@@ -62,13 +87,15 @@ local function ask(state: State, kind: string, props: { [string]: any }, title: 
 	return state, { { to = "topic:tabs/main/open", msg = { n = state.asked, kind = kind, props = props, title = title } } }
 end
 
-local function kind_of(kinds: { any }, kind: string?)
-	for _, entry in kinds do
-		if entry.kind == kind then
-			return entry
-		end
+local function scoped_carry(msg: any): any
+	if msg.other_window then
+		return nil
 	end
-	return nil
+	local carried = msg.carry
+	if type(carried) ~= "table" or carried.scope ~= SCOPE then
+		return nil
+	end
+	return carried
 end
 
 return mod {
@@ -80,6 +107,7 @@ return mod {
 			tab = previous and previous.tab,
 			looks = previous and previous.looks,
 			asked = previous and previous.asked or 0,
+			drop = nil,
 		}
 	end,
 
@@ -89,11 +117,49 @@ return mod {
 		end
 		if msg.topic == "tabs/main" then
 			state.tab = msg.value and msg.value.tab
+			state.drop = nil
 		elseif msg.topic == "looks" then
 			state.looks = msg.value
 		elseif msg.tab_report then
 			local to = if msg.event then STRIP else "topic:tabs/main/report"
 			return state, { { to = to, msg = msg } }
+		elseif msg.action == "pane_drop" then
+			local carried = scoped_carry(msg)
+			local target_id = msg.target
+			if msg.phase == "leave" then
+				if state.drop and state.drop.target == target_id then
+					state.drop = nil
+				end
+			elseif msg.phase == "over" then
+				local valid = false
+				if carried and type(target_id) == "string" then
+					if carried.kind == "tab" and type(carried.tab) == "string" then
+						valid = state.tab ~= nil and state.tab.id ~= carried.tab
+					elseif type(carried.pane) == "string" then
+						valid = carried.pane ~= target_id
+					end
+				end
+				state.drop = if valid then { target = target_id, zone = zone_at(msg.x or 0.5, msg.y or 0.5) } else nil
+			elseif msg.phase == "drop" then
+				state.drop = nil
+				if carried and type(target_id) == "string" then
+					local zone = zone_at(msg.x or 0.5, msg.y or 0.5)
+					if carried.kind == "tab" and type(carried.tab) == "string" then
+						return state, {
+							{ to = STRIP, msg = { tab_into_pane = { source_tab = carried.tab, target = target_id, zone = zone } } },
+						}
+					elseif type(carried.pane) == "string" then
+						return state, {
+							{ to = STRIP, msg = { pane_move = { source = carried.pane, target = target_id, zone = zone } } },
+						}
+					end
+				end
+			end
+		elseif msg.action == "carry_end" then
+			state.drop = nil
+			return state, { { to = STRIP, msg = { action = "carry_end" } } }
+		elseif type(msg.split) == "string" or type(msg.close_pane) == "string" or type(msg.focus_pane) == "string" or type(msg.zoom_pane) == "string" then
+			return state, { { to = STRIP, msg = msg } }
 		elseif type(msg.open) == "string" and is_markdown(msg.open) then
 			-- From the explorer.
 			local root = if type(msg.root) == "string" then msg.root else nil
@@ -131,24 +197,28 @@ return mod {
 		local chosen = state.looks or {}
 		local tabs = chosen.tabs or (app.looks and app.looks.tabs)
 		local joined = tabs == "curved" or chosen.layout == "joined"
-		local kind = kind_of(app.kinds, state.tab and state.tab.kind)
-		local content: any
-		if kind and TERMINALS[kind.kind] and not (kind.props and kind.props.cwd) then
-			-- A terminal starts in the project the explorer shows (that of
-			-- the terminal last used, else the folder `moonframe` was
-			-- started from; else home); it waits
-			-- the moment until the files provider says which, as a shell
-			-- started elsewhere would stay there.
-			local files = app.files
-			if files ~= nil then
-				kind = table.clone(kind)
-				kind.props = table.clone(kind.props or {})
-				kind.props.cwd = if files.available then files.cwd or files.path else nil
-				content = tab_view { tab = state.tab, kind = kind }
-			end
-		else
-			content = tab_view { tab = state.tab, kind = kind }
-		end
+		local movable = app.modifiers.secondary
+		local files = app.files
+
+		local content = tab_view {
+			tab = state.tab,
+			kinds = app.kinds,
+			scope = SCOPE,
+			drop_target = state.drop and state.drop.target,
+			drop_zone = state.drop and state.drop.zone,
+			movable = movable,
+			default_cwd = if files and files.available then files.cwd or files.path else nil,
+			wait_cwd = files == nil,
+		}
+
+		local hint = movable and state.tab ~= nil and ui.row {
+			float = { at = "top-right", inset = 10 },
+			ui.badge {
+				if app.window.platform == "macos" then "⌘ Drag to move pane" else "Ctrl Drag to move pane",
+				tone = "accent",
+			},
+		}
+
 		return ui.panel {
 			-- The strip sits on the card: the selected tab runs on into it
 			-- (`.tab-card-joined` in style.luau).
@@ -157,6 +227,7 @@ return mod {
 			gap = "none",
 			padding = "none",
 			content,
+			hint,
 		}
 	end,
 }

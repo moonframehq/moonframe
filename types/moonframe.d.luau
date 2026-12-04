@@ -7658,12 +7658,23 @@ type UseT3ThreadProps = {
 	read msg: any,
 	read to: string?,
 }
+type UseTabViewPane = any
 type UseTabViewTab = any
 type UseTabViewProps = {
 	read tab: UseTabViewTab?,
 	read kind: TabKind?,
+	read kinds: { TabKind }?,
+	read scope: string?,
+	read drop_target: string?,
+	read drop_zone: string?,
+	read movable: boolean?,
+	read default_cwd: string?,
+	read wait_cwd: boolean?,
 }
+type UseTabbedPane = any
+type UseTabbedSplitNode = any
 type UseTabbedTab = any
+type UseTabbedDrop = any
 type UseTabbedState = any
 type UseTabbedProps = {
 	read id: string?,
@@ -7708,6 +7719,8 @@ type UseTabsProps = {
 	read variant: string?,
 	read add: any,
 	read add_menu: any,
+	read add_accept: any,
+	read add_drop_over: boolean?,
 	read event: string?,
 	read close: string?,
 	read context: string?,

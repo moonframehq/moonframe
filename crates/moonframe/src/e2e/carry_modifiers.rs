@@ -147,6 +147,49 @@ fn cmd_gates_pane_carry_without_blocking_unmodified_inner_drags(cx: &mut TestApp
     assert!(window.shows("cmd-free"));
 }
 
+const TITLEBAR_TAB: &str = r##"
+return mod {
+	init = function() return { log = "" } end,
+	update = function(state, msg)
+		if type(msg) == "table" and msg.kind == "drop" and msg.phase == "drop" then
+			logged(state, "tab:" .. msg.carry.tab)
+		end
+	end,
+	view = function(state)
+		return shell(state, ui.column { grow = true, gap = "normal",
+			ui.row {
+				drag = true,
+				height = 40,
+				align = "center",
+				ui.row {
+					class = "tab-active",
+					width = 120,
+					height = 30,
+					carry = { tab = "t1" },
+					carry_label = "Tab 1",
+					ui.text { "Tab 1" },
+				},
+			},
+			ui.column {
+				class = "workspace",
+				grow = true,
+				accept = { kind = "drop" },
+				ui.text { "workspace" },
+			},
+		})
+	end,
+}
+"##;
+
+#[gpui_kit::test]
+fn carrying_a_tab_inside_a_drag_titlebar_lifts_it_onto_the_workspace(cx: &mut TestAppContext) {
+    let mut window = open(cx, TITLEBAR_TAB);
+    let tab = window.bounds("tab-active").center();
+    let workspace = window.bounds("workspace").center();
+    window.drag_with(tab, workspace, Modifiers::none());
+    assert_eq!(window.log(), "|tab:t1");
+}
+
 const PLAIN_CARRY_GRID: &str = r##"
 return mod {
 	init = function() return { log = "" } end,

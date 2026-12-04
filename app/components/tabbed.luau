@@ -3,19 +3,24 @@
 -- mod that offers itself with a `tab` entry, listed in `app.kinds`) and the
 -- props it was opened with. The + button opens a menu of kinds; each tab's
 -- content is that component, or an instance of that mod, with its props.
+-- A tab can also hold a split tree of panes: split via `{ split = "row" | "column" }`,
+-- drag a tab onto any edge of the workspace to combine them into a split, or
+-- hold Cmd (Ctrl on Linux/Windows) and drag any pane to swap, re-split, move
+-- into another tab, or drop onto + to tear off into a new tab.
 -- The tabs are saved and come back at the next launch; a terminal tab
 -- starts a fresh shell in its folder, a browser tab reopens its page.
 -- It is published on the topic `tabs/<id>` as it starts and at every change,
 -- as { count, selected, title, tab } where `tab` is the selected tab's record.
 -- With `show = "bar"` it draws only its strip (in a title bar, say) and a mod
--- draws the content from that topic with `tab-view`; what the content reports
--- comes back on `tabs/<id>/report`, or straight to the strip for what a shell
--- does, which can name a command. A report with `exited = true` (its
--- shell ended, Ctrl-D in a terminal) closes the tab. A terminal's tab is
--- named after its shell's folder or title, and a long command ending in a
--- tab not on show, or a program's notice, posts a notification. A tab not on
--- show has a spinner while a command runs in it, and a dot once it needs the
--- user or a command ended there, until it is shown.
+-- draws the content from that topic with `tab-view` or `split-tree`; what the
+-- content reports comes back on `tabs/<id>/report`, or straight to the strip
+-- for what a shell does, which can name a command. A report with `exited = true`
+-- (its shell ended, Ctrl-D in a terminal) closes that pane (and its tab when
+-- it was the last pane). A terminal's tab is named after its shell's folder or
+-- title, and a long command ending in a tab not on show, or a program's notice,
+-- posts a notification. A tab not on show has a spinner while a command runs in
+-- it, and a dot once it needs the user or a command ended there, until it is
+-- shown.
 -- Another mod opens a tab by publishing on `tabs/<id>/open`
 -- { n, kind, props, title, id? }: a tab of that kind showing the same `path` is
 -- selected instead of opened twice. `n` numbers the requests, so one heard
@@ -25,7 +30,7 @@ local tabs_strip = use "tabs"
 local menu = use "menu"
 local tab_view = use "tab-view"
 
-type Tab = {
+type Pane = {
 	id: string,
 	-- "component:terminal" or "mod:explorer", as in `app.kinds`.
 	kind: string,
@@ -40,10 +45,37 @@ type Tab = {
 	props: { [string]: any },
 }
 
+type SplitNode = {
+	id: string,
+	kind: string,
+	a: SplitNode?,
+	b: SplitNode?,
+}
+
+type Tab = {
+	id: string,
+	kind: string,
+	title: string?,
+	folder: string?,
+	running: boolean?,
+	attention: string?,
+	props: { [string]: any },
+	-- Populated only when a tab holds 2+ split panes.
+	root: SplitNode?,
+	panes: { [string]: Pane }?,
+	focus: string?,
+	zoom: string?,
+}
+
+type Drop = {
+	target: string,
+	zone: string,
+}
+
 type State = {
 	tabs: { Tab },
 	selected: string?,
-	-- Numbers new tabs' ids.
+	-- Numbers new tabs' and panes' ids.
 	next: number,
 	-- The + menu is open.
 	menu: boolean,
@@ -51,6 +83,9 @@ type State = {
 	opened: number?,
 	-- Last tabs whose shell exited in a row, each replaced by a new one.
 	respawned: number?,
+	-- Transient drag hover state (cleared on init/drop/carry_end).
+	over_tab: string?,
+	drop: Drop?,
 }
 
 type Props = {
@@ -87,6 +122,20 @@ type Report = {
 
 -- A shell that dies as it starts must not be started again without end.
 local MOST_RESPAWNED = 3
+local MAX_PANES_PER_TAB = 8
+
+local function bar_scope(props: Props?): string
+	return `tabs:{(props and props.id) or "main"}`
+end
+
+local function zone_at(x: number, y: number): string
+	local dl, dr, dt, db = x, 1 - x, y, 1 - y
+	local best = math.min(dl, dr, dt, db)
+	if best >= 0.28 then
+		return "center"
+	end
+	return if best == dl then "left" elseif best == dr then "right" elseif best == dt then "top" else "bottom"
+end
 
 local function find(list: { any }, key: string, value: any): (any, number?)
 	for index, item in list do
@@ -97,20 +146,137 @@ local function find(list: { any }, key: string, value: any): (any, number?)
 	return nil, nil
 end
 
+local function leaf_ids(node: SplitNode, into: { string })
+	if node.kind ~= "row" and node.kind ~= "column" then
+		table.insert(into, node.id)
+		return
+	end
+	if node.a then leaf_ids(node.a, into) end
+	if node.b then leaf_ids(node.b, into) end
+end
+
+local function all_leaf_ids(tab: Tab): { string }
+	if not tab.root then
+		return { tab.id }
+	end
+	local ids = {}
+	leaf_ids(tab.root, ids)
+	return ids
+end
+
+local function replace_node(node: SplitNode, id: string, swap: (SplitNode) -> SplitNode?): SplitNode?
+	if node.kind ~= "row" and node.kind ~= "column" then
+		return if node.id == id then swap(node) else node
+	end
+	local a = node.a and replace_node(node.a, id, swap)
+	local b = node.b and replace_node(node.b, id, swap)
+	if not a then return b end
+	if not b then return a end
+	return { id = node.id, kind = node.kind, a = a, b = b }
+end
+
+local function clone_pane(source: any): Pane
+	return {
+		id = source.id, kind = source.kind, title = source.title, folder = source.folder,
+		running = source.running, attention = source.attention,
+		props = if type(source.props) == "table" then table.clone(source.props) else {},
+	}
+end
+
+local function ensure_split(tab: Tab)
+	if not (tab.root and tab.panes) then
+		tab.panes, tab.root, tab.focus = { [tab.id] = clone_pane(tab) }, { id = tab.id, kind = "leaf" }, tab.id
+	end
+end
+
+local function sync_tab_summary(tab: Tab)
+	if not tab.root or not tab.panes then
+		return
+	end
+	local focused = (tab.focus and tab.panes[tab.focus]) or nil
+	if not focused then
+		local ids = all_leaf_ids(tab)
+		focused = ids[1] and tab.panes[ids[1]] or nil
+		tab.focus = focused and focused.id or nil
+	end
+	if focused then
+		tab.title, tab.folder, tab.kind = focused.title, focused.folder, focused.kind
+	end
+	local running, attention: string? = false, nil
+	for _, pane in tab.panes do
+		if pane.running then running = true end
+		if pane.attention == "blocked" then
+			attention = "blocked"
+		elseif pane.attention == "done" and attention == nil then
+			attention = "done"
+		end
+	end
+	tab.running, tab.attention = if running then true else nil, attention
+end
+
+-- Collapses a 1-leaf split tree back into a plain single-pane tab, preserving
+-- the surviving pane's id so its terminal/browser stays live.
+local function normalize_tab(state: State, tab: Tab)
+	if not tab.root or not tab.panes then
+		return
+	end
+	local ids = all_leaf_ids(tab)
+	if #ids <= 1 then
+		local sole, old_id = ids[1] and tab.panes[ids[1]] or nil, tab.id
+		if sole then
+			tab.id, tab.kind, tab.title, tab.folder = sole.id, sole.kind, sole.title, sole.folder
+			tab.running, tab.attention, tab.props = sole.running, sole.attention, sole.props
+		end
+		tab.root, tab.panes, tab.focus, tab.zoom = nil, nil, nil, nil
+		if state.selected == old_id then state.selected = tab.id end
+		return
+	end
+	local kept: { [string]: Pane } = {}
+	for _, id in ids do
+		if tab.panes[id] then kept[id] = tab.panes[id] end
+	end
+	tab.panes = kept
+	if not tab.focus or not kept[tab.focus] then tab.focus = ids[1] end
+	if tab.zoom and not kept[tab.zoom] then tab.zoom = nil end
+	sync_tab_summary(tab)
+end
+
+-- Finds the tab and pane record owning `pane_id`.
+local function find_pane(state: State, pane_id: string): (Tab?, Pane?, number?)
+	for index, tab in state.tabs do
+		if tab.panes and tab.panes[pane_id] then
+			return tab, tab.panes[pane_id], index
+		elseif not tab.root and tab.id == pane_id then
+			return tab, tab :: any, index
+		end
+	end
+	return nil, nil, nil
+end
+
 -- Puts the tab `id` on show. Every selection comes through here, however it
 -- came about, as showing a tab is what answers its dot.
 local function show_tab(state: State, id: string?)
 	state.selected = id
-	local shown = find(state.tabs, "id", id)
+	local shown: Tab? = find(state.tabs, "id", id)
 	if shown then
 		shown.attention = nil
+		if shown.panes then
+			for _, pane in shown.panes do
+				pane.attention = nil
+			end
+		end
 	end
+end
+
+local function fresh_id(state: State, props: Props?, prefix: string?): string
+	local id = if prefix then `{prefix}-{state.next}` else `{(props and props.id) or "main"}-{state.next}`
+	state.next += 1
+	return id
 end
 
 -- A new tab of `kind`, selected.
 local function open(state: State, props: Props, kind: string)
-	local id = `{props.id or "main"}-{state.next}`
-	state.next += 1
+	local id = fresh_id(state, props, nil)
 	table.insert(state.tabs, { id = id, kind = kind, props = {} })
 	show_tab(state, id)
 end
@@ -133,7 +299,7 @@ local function open_asked(state: State, props: Props, asked: any)
 	local wanted = type(asked.props) == "table" and asked.props or {}
 	if wanted.path ~= nil then
 		for _, tab in state.tabs do
-			if tab.kind == asked.kind and tab.props.path == wanted.path and tab.props.root == wanted.root then
+			if not tab.root and tab.kind == asked.kind and tab.props.path == wanted.path and tab.props.root == wanted.root then
 				show_tab(state, tab.id)
 				return true
 			end
@@ -153,7 +319,7 @@ local function open_asked(state: State, props: Props, asked: any)
 end
 
 -- What the strip shows, published for subscribers: with the selected tab's
--- record, for a `tab-view` drawn elsewhere.
+-- record, for a `tab-view` or `split-tree` drawn elsewhere.
 local function report(state: State, props: Props)
 	local selected = find(state.tabs, "id", state.selected)
 	return {
@@ -179,6 +345,185 @@ local function close(state: State, id: string)
 	end
 end
 
+-- Wraps `target_id` inside `root` with `inserted` on `zone` ("left"|"right"|"top"|"bottom"|"center").
+local function insert_split(state: State, props: Props, root: SplitNode, target_id: string, inserted: SplitNode, zone: string): SplitNode?
+	local dir = if zone == "top" or zone == "bottom" then "column" else "row"
+	local before = zone == "left" or zone == "top"
+	local split_id = fresh_id(state, props, "s")
+	return replace_node(root, target_id, function(existing)
+		return { id = split_id, kind = dir, a = if before then inserted else existing, b = if before then existing else inserted }
+	end)
+end
+
+-- Splits `at` (or the focused pane) of the selected tab into `dir` ("row" | "column").
+local function split_pane(state: State, props: Props, dir: string, at: string?, kind_opt: string?): boolean
+	if dir ~= "row" and dir ~= "column" then
+		return false
+	end
+	local tab: Tab? = find(state.tabs, "id", state.selected)
+	if not tab or #all_leaf_ids(tab) >= MAX_PANES_PER_TAB then
+		return false
+	end
+	ensure_split(tab)
+	local panes = tab.panes :: { [string]: Pane }
+	local target_id = if at and panes[at] then at else (tab.focus or tab.id)
+	local base = panes[target_id]
+	if not base then
+		return false
+	end
+	local new_id = fresh_id(state, props, nil)
+	local new_props: { [string]: any } = if base.props and base.props.cwd ~= nil then { cwd = base.props.cwd } else {}
+	panes[new_id] = { id = new_id, kind = kind_opt or base.kind or props.start or "component:terminal", props = new_props }
+	local next_root = insert_split(state, props, tab.root :: SplitNode, target_id, { id = new_id, kind = "leaf" }, if dir == "row" then "right" else "bottom")
+	if not next_root then
+		return false
+	end
+	tab.root, tab.focus, tab.zoom = next_root, new_id, nil
+	sync_tab_summary(tab)
+	return true
+end
+
+-- Closes one pane inside its tab (collapsing to single-pane or closing the tab).
+local function close_pane(state: State, pane_id: string): boolean
+	local tab = find_pane(state, pane_id)
+	if not tab then
+		return false
+	end
+	if not tab.root or not tab.panes then
+		close(state, tab.id)
+		return true
+	end
+	local next_root = replace_node(tab.root, pane_id, function() return nil end)
+	tab.panes[pane_id] = nil
+	if not next_root then
+		close(state, tab.id)
+	else
+		tab.root = next_root
+		normalize_tab(state, tab)
+	end
+	return true
+end
+
+-- Rearranges `source_id` onto `target_id`'s `zone` inside its tab.
+local function move_pane(state: State, props: Props, source_id: string, target_id: string, zone: string): boolean
+	local tab = find_pane(state, source_id)
+	if source_id == target_id or not tab or tab ~= find_pane(state, target_id) or not tab.root or not tab.panes then
+		return false
+	end
+	if not tab.panes[source_id] or not tab.panes[target_id] then
+		return false
+	end
+	if zone == "center" then
+		local function swap_leaves(node: SplitNode): SplitNode
+			if node.kind ~= "row" and node.kind ~= "column" then
+				local id = if node.id == source_id then target_id elseif node.id == target_id then source_id else node.id
+				return { id = id, kind = "leaf" }
+			end
+			return { id = node.id, kind = node.kind, a = node.a and swap_leaves(node.a), b = node.b and swap_leaves(node.b) }
+		end
+		tab.root = swap_leaves(tab.root)
+	else
+		local without = replace_node(tab.root, source_id, function() return nil end)
+		local next_root = without and insert_split(state, props, without, target_id, { id = source_id, kind = "leaf" }, zone)
+		if not next_root then
+			return false
+		end
+		tab.root = next_root
+	end
+	tab.focus, tab.zoom = source_id, nil
+	sync_tab_summary(tab)
+	return true
+end
+
+-- Moves a pane into another tab (as a split) or into a brand-new tab (`dest == nil`).
+local function move_pane_to_tab(state: State, props: Props, pane_id: string, dest_tab_id: string?): boolean
+	local source_tab, pane = find_pane(state, pane_id)
+	if not source_tab or not pane then
+		return false
+	end
+	if dest_tab_id == nil then
+		if not source_tab.root then
+			return false
+		end
+		local moved = clone_pane(pane)
+		close_pane(state, pane_id)
+		table.insert(state.tabs, moved :: any)
+		show_tab(state, moved.id)
+		return true
+	end
+	local dest_tab: Tab? = if dest_tab_id ~= source_tab.id then find(state.tabs, "id", dest_tab_id) else nil
+	if not dest_tab or #all_leaf_ids(dest_tab) >= MAX_PANES_PER_TAB then
+		return false
+	end
+	local moved = clone_pane(pane)
+	close_pane(state, pane_id)
+	ensure_split(dest_tab)
+	local panes = dest_tab.panes :: { [string]: Pane }
+	panes[moved.id] = moved
+	dest_tab.root = { id = fresh_id(state, props, "s"), kind = "row", a = dest_tab.root, b = { id = moved.id, kind = "leaf" } }
+	dest_tab.focus, dest_tab.zoom = moved.id, nil
+	sync_tab_summary(dest_tab)
+	show_tab(state, dest_tab.id)
+	return true
+end
+
+-- Merges a dragged tab from the strip into the selected tab beside `target_pane_id`.
+local function merge_tab_into_pane(state: State, props: Props, source_tab_id: string, target_pane_id: string, zone: string): boolean
+	local source_tab: Tab?, source_index = find(state.tabs, "id", source_tab_id)
+	local dest_tab = find_pane(state, target_pane_id)
+	if not source_tab or not source_index or not dest_tab or source_tab == dest_tab then
+		return false
+	end
+	local source_ids = all_leaf_ids(source_tab)
+	if #all_leaf_ids(dest_tab) + #source_ids > MAX_PANES_PER_TAB then
+		return false
+	end
+	ensure_split(dest_tab)
+	local dest_panes = dest_tab.panes :: { [string]: Pane }
+	local source_root: SplitNode
+	if source_tab.root and source_tab.panes then
+		source_root = source_tab.root
+		for id, pane in source_tab.panes do
+			dest_panes[id] = clone_pane(pane)
+		end
+	else
+		local sole: SplitNode = { id = source_tab.id, kind = "leaf" }
+		source_root = sole
+		dest_panes[source_tab.id] = clone_pane(source_tab)
+	end
+	table.remove(state.tabs, source_index)
+	local next_root = insert_split(state, props, dest_tab.root :: SplitNode, target_pane_id, source_root, zone)
+	if not next_root then
+		return false
+	end
+	dest_tab.root = next_root
+	dest_tab.focus = source_tab.focus or source_ids[1] or dest_tab.focus
+	dest_tab.zoom = nil
+	sync_tab_summary(dest_tab)
+	show_tab(state, dest_tab.id)
+	return true
+end
+
+-- Reorders `source_tab_id` before or after `target_tab_id` in the tab strip.
+local function reorder_tab(state: State, source_tab_id: string, target_tab_id: string, after: boolean): boolean
+	if source_tab_id == target_tab_id then
+		return false
+	end
+	local source_tab, from_index = find(state.tabs, "id", source_tab_id)
+	local _, to_index = find(state.tabs, "id", target_tab_id)
+	if not source_tab or not from_index or not to_index then
+		return false
+	end
+	table.remove(state.tabs, from_index)
+	local _, next_index = find(state.tabs, "id", target_tab_id)
+	if not next_index then
+		table.insert(state.tabs, source_tab)
+		return true
+	end
+	table.insert(state.tabs, if after then next_index + 1 else next_index, source_tab)
+	return true
+end
+
 -- A command ending in a tab not on show is news from this long on.
 local LONG_COMMAND_MS = 10000
 
@@ -200,12 +545,12 @@ local function clip(text: string, limit: number): string
 	return string.sub(text, 1, at - 1)
 end
 
--- A notification about a tab.
-local function notification(tab: Tab, title: string, body: string?)
+-- A notification about a tab or pane.
+local function notification(id: string, title: string, body: string?)
 	return {
 		title = clip(title, MAX_NOTICE_TITLE),
 		body = body and clip(body, MAX_NOTICE_BODY),
-		id = tab.id,
+		id = id,
 	}
 end
 
@@ -214,58 +559,59 @@ local function folder_name(path: string): string
 	return string.match(path, "([^/]+)/*$") or path
 end
 
--- What a tab's shell reported: whether the tab changed, and a notification
+-- What a pane's shell reported: whether the tab changed, and a notification
 -- to post, if any.
-local function keep_shell_event(state: State, tab: Tab, msg: Report): (boolean, any)
+local function keep_shell_event(state: State, tab: Tab, pane: Pane, msg: Report): (boolean, any)
 	local hidden = tab.id ~= state.selected
 	local title: string?
 	if msg.event == "folder" then
-		-- A folder event always names its path.
 		title = folder_name(msg.path :: string)
-		tab.folder = title
+		pane.folder = title
 	elseif msg.event == "title" and msg.title ~= "" then
 		title = msg.title
 	elseif msg.event == "started" then
-		tab.running = true
+		pane.running = true
+		sync_tab_summary(tab)
 		return hidden, nil
 	elseif msg.event == "notice" then
 		if hidden then
-			tab.attention = "blocked"
+			pane.attention = "blocked"
+			sync_tab_summary(tab)
 		end
-		return hidden, notification(tab, msg.title or tab.title or "Terminal", msg.body)
+		return hidden, notification(pane.id, msg.title or pane.title or "Terminal", msg.body)
 	elseif msg.event == "finished" then
-		tab.running = nil
+		pane.running = nil
 		if not hidden then
+			sync_tab_summary(tab)
 			return false, nil
 		end
-		tab.attention = "done"
+		pane.attention = "done"
+		sync_tab_summary(tab)
 		if (msg.took_ms :: number) < LONG_COMMAND_MS then
 			return true, nil
 		end
 		local failed = msg.status ~= nil and msg.status ~= 0
-		-- The folder, not the command or a title a shell may have set to
-		-- it: a command line can hold a token, and notifications outlive
-		-- the terminal in the system's own list.
-		return true, notification(tab, if failed then "Command failed" else "Command finished", tab.folder)
+		return true, notification(pane.id, if failed then "Command failed" else "Command finished", pane.folder)
 	end
 	title = title and clip(title, MAX_TAB_TITLE)
-	if title and title ~= tab.title then
-		tab.title = title
+	if title and title ~= pane.title then
+		pane.title = title
+		sync_tab_summary(tab)
 		return true, nil
 	end
 	return false, nil
 end
 
--- Keeps what a tab's content reported: a browser's page and title, what a
--- shell does. A shell that exited closes its tab. Returns whether anything
--- changed, and a notification to post, if any.
+-- Keeps what a tab's or pane's content reported: a browser's page and title,
+-- what a shell does. A shell that exited closes its pane (and its tab when it
+-- was the last pane). Returns whether anything changed, and a notification.
 local function keep_report(state: State, props: Props, msg: Report): (boolean, any)
-	local tab = find(state.tabs, "id", msg.tab_report)
-	if not tab then
+	local tab, pane = find_pane(state, msg.tab_report)
+	if not tab or not pane then
 		return false, nil
 	end
 	if msg.exited then
-		close(state, tab.id)
+		close_pane(state, pane.id)
 		if #state.tabs == 0 and (state.respawned or 0) < MOST_RESPAWNED then
 			state.respawned = (state.respawned or 0) + 1
 			ensure_one(state, props)
@@ -273,11 +619,9 @@ local function keep_report(state: State, props: Props, msg: Report): (boolean, a
 		return true, nil
 	end
 	if msg.event then
-		return keep_shell_event(state, tab, msg)
+		return keep_shell_event(state, tab, pane, msg)
 	end
-	-- The whole report, as the browser takes it back: address, title,
-	-- loading and history.
-	tab.props.page = {
+	pane.props.page = {
 		url = msg.url,
 		title = msg.title,
 		loading = msg.loading,
@@ -285,8 +629,9 @@ local function keep_report(state: State, props: Props, msg: Report): (boolean, a
 		forward = msg.forward,
 	}
 	if msg.title and msg.title ~= "" then
-		tab.title = msg.title
+		pane.title = msg.title
 	end
+	sync_tab_summary(tab)
 	return true, nil
 end
 
@@ -312,18 +657,30 @@ local function report_effects(state: State, props: Props, changed: boolean, noti
 	return effects
 end
 
+-- Validates a carry/accept message belongs to this window and tab bar scope.
+local function scoped_carry(msg: any, scope: string): any
+	if msg.other_window then
+		return nil
+	end
+	local carried = msg.carry
+	if type(carried) ~= "table" or carried.scope ~= scope then
+		return nil
+	end
+	return carried
+end
+
 return component {
 	title = "Tabbed",
 	category = "Navigation",
 	icon = "gallery-vertical-end",
-	description = "A tab bar that keeps its tabs, which are saved: + opens a menu of kinds (terminals, browsers, files, any component or mod with a `tab` entry), and each tab shows its kind.",
-	when = "Several terminals, browsers or tools in one place, opened and closed by the user, remembered across launches. For a strip whose tabs the mod keeps itself use `tabs`.",
+	description = "A tab bar that keeps its tabs and split panes, which are saved: + opens a menu of kinds, tabs drag to reorder or split into the workspace, and Cmd-dragging any pane swaps, re-splits, or moves it across tabs.",
+	when = "Several terminals, browsers or tools in one place, opened, split, rearranged with Cmd-drag and remembered across launches. For a strip whose tabs the mod keeps itself use `tabs`.",
 	props = {
 		["id"] = "names this tab bar: its tabs are kept under it, and published on `tabs/<id>`",
 		["start"] = "kind of the first tab, as `app.kinds` names it (\"component:terminal\"), and of a new one whenever the last closes: the bar is never left empty",
 		["offer"] = "kinds the + menu offers; all of `app.kinds` when unset",
 		["variant"] = "the strip's look, as `tabs` takes it; by default the stylesheet's `looks.tabs`, else \"classic\"",
-		["show"] = "\"bar\" draws only the strip, its content drawn elsewhere from the `tabs/<id>` topic with `tab-view`; \"both\" (default) draws the content under it",
+		["show"] = "\"bar\" draws only the strip, its content drawn elsewhere from the `tabs/<id>` topic with `tab-view` or `split-tree`; \"both\" (default) draws the content under it",
 	},
 	example = { id = "example", start = "component:terminal" },
 
@@ -334,12 +691,20 @@ return component {
 		local state: State = previous or { tabs = {}, next = 1, menu = false }
 		state.menu = false
 		state.respawned = nil
+		state.over_tab = nil
+		state.drop = nil
 		-- Nothing is known of an earlier run's shells: they say again as they
 		-- run. A reload leaves them running, and they will not say it twice.
 		if restored then
 			for _, tab in state.tabs do
 				tab.running = nil
 				tab.attention = nil
+				if tab.panes then
+					for _, pane in tab.panes do
+						pane.running = nil
+						pane.attention = nil
+					end
+				end
 			end
 		end
 		ensure_one(state, props)
@@ -357,6 +722,7 @@ return component {
 		elseif type(msg) ~= "table" then
 			return
 		end
+		local scope = bar_scope(props)
 		if msg.select then
 			show_tab(state, msg.select)
 			state.respawned = nil
@@ -395,6 +761,100 @@ return component {
 			close(state, msg.close)
 			state.respawned = nil
 			ensure_one(state, props)
+		elseif type(msg.split) == "string" then
+			if not split_pane(state, props, msg.split, msg.at, msg.kind) then
+				return
+			end
+			state.respawned = nil
+		elseif type(msg.close_pane) == "string" then
+			if not close_pane(state, msg.close_pane) then
+				return
+			end
+			state.respawned = nil
+			ensure_one(state, props)
+		elseif type(msg.focus_pane) == "string" then
+			local tab = find_pane(state, msg.focus_pane)
+			if not tab then
+				return
+			end
+			tab.focus = msg.focus_pane
+			sync_tab_summary(tab)
+		elseif type(msg.zoom_pane) == "string" then
+			local tab = find_pane(state, msg.zoom_pane)
+			if not tab or not tab.root then
+				return
+			end
+			tab.focus = msg.zoom_pane
+			tab.zoom = if tab.zoom == msg.zoom_pane then nil else msg.zoom_pane
+			sync_tab_summary(tab)
+		elseif type(msg.pane_move) == "table" then
+			local mv = msg.pane_move
+			if not move_pane(state, props, mv.source, mv.target, mv.zone) then
+				return
+			end
+		elseif type(msg.tab_into_pane) == "table" then
+			local mv = msg.tab_into_pane
+			if not merge_tab_into_pane(state, props, mv.source_tab, mv.target, mv.zone) then
+				return
+			end
+		elseif msg.action == "tab_drop" then
+			local carried, dest = scoped_carry(msg, scope), msg.dest
+			if msg.phase == "leave" then
+				if state.over_tab == (dest or "new") then state.over_tab = nil end
+				return
+			elseif msg.phase == "over" then
+				local valid = false
+				if carried and carried.kind == "tab" and type(carried.tab) == "string" then
+					valid = dest ~= nil and carried.tab ~= dest
+				elseif carried and type(carried.pane) == "string" then
+					local owner = find_pane(state, carried.pane)
+					valid = owner ~= nil and (if dest then owner.id ~= dest else owner.root ~= nil)
+				end
+				state.over_tab = if valid then (dest or "new") else nil
+				return
+			elseif msg.phase == "drop" then
+				state.over_tab = nil
+				local changed = if carried and carried.kind == "tab" and type(carried.tab) == "string" and type(dest) == "string"
+					then reorder_tab(state, carried.tab, dest, (msg.x or 0.5) >= 0.5)
+					elseif carried and type(carried.pane) == "string" then move_pane_to_tab(state, props, carried.pane, dest)
+					else false
+				if not changed then return end
+			else
+				return
+			end
+		elseif msg.action == "pane_drop" then
+			local carried, target_id = scoped_carry(msg, scope), msg.target
+			if msg.phase == "leave" then
+				if state.drop and state.drop.target == target_id then state.drop = nil end
+				return
+			elseif msg.phase == "over" then
+				local valid = false
+				if carried and type(target_id) == "string" then
+					if carried.kind == "tab" and type(carried.tab) == "string" then
+						local target_tab = find_pane(state, target_id)
+						valid = target_tab ~= nil and target_tab.id ~= carried.tab
+					elseif type(carried.pane) == "string" then
+						valid = carried.pane ~= target_id
+					end
+				end
+				state.drop = if valid then { target = target_id, zone = zone_at(msg.x or 0.5, msg.y or 0.5) } else nil
+				return
+			elseif msg.phase == "drop" then
+				state.drop = nil
+				if not carried or type(target_id) ~= "string" then return end
+				local zone = zone_at(msg.x or 0.5, msg.y or 0.5)
+				local changed = if carried.kind == "tab" and type(carried.tab) == "string"
+					then merge_tab_into_pane(state, props, carried.tab, target_id, zone)
+					elseif type(carried.pane) == "string" then move_pane(state, props, carried.pane, target_id, zone)
+					else false
+				if not changed then return end
+			else
+				return
+			end
+		elseif msg.action == "carry_end" then
+			state.over_tab = nil
+			state.drop = nil
+			return
 		elseif msg.tab_report then
 			-- What its own content reported: a browser's page and title.
 			local changed, notice = keep_report(state, props, msg)
@@ -424,6 +884,7 @@ return component {
 	build = function(props: Props, kept: any, app)
 		local state: State = kept
 		local kinds: { any } = app and app.kinds or {}
+		local scope = bar_scope(props)
 		local offered = {}
 		for _, kind in kinds do
 			if not props.offer or table.find(props.offer, kind.kind) then
@@ -434,21 +895,32 @@ return component {
 		local strip = {}
 		for _, tab in state.tabs do
 			local kind = find(kinds, "kind", tab.kind)
+			local label = tab.title or (kind and kind.title) or tab.kind
+			local pane_count = #all_leaf_ids(tab)
 			table.insert(strip, {
 				id = tab.id,
-				label = tab.title or (kind and kind.title) or tab.kind,
+				label = label,
 				icon = kind and kind.icon,
 				status = status_of(state, tab),
+				badge = if pane_count > 1 then pane_count else nil,
 				closable = true,
+				carry = { kind = "tab", tab = tab.id, scope = scope },
+				carry_label = label,
+				carry_end = { action = "carry_end" },
+				accept = { action = "tab_drop", dest = tab.id, scope = scope },
+				drop_over = state.over_tab == tab.id,
 			})
 		end
 
-		-- The + button opens the menu of kinds under itself.
+		-- The + button opens the menu of kinds under itself, and accepts
+		-- dropped panes to pop them out into a new tab.
 		local bar = tabs_strip {
 			tabs = strip,
 			selected = state.selected,
 			variant = props.variant or (app and app.looks and app.looks.tabs) or "classic",
 			add = "add",
+			add_accept = { action = "tab_drop", scope = scope },
+			add_drop_over = state.over_tab == "new",
 			-- The bar it is drawn in has its own line.
 			in_bar = props.show == "bar",
 			add_menu = { open = state.menu, dismiss = "close_menu", content = menu { items = offered } },
@@ -458,10 +930,17 @@ return component {
 			return bar
 		end
 
-		local selected = find(state.tabs, "id", state.selected)
+		local selected: Tab? = find(state.tabs, "id", state.selected)
 		local body
 		if selected then
-			body = tab_view { tab = selected, kind = (find(kinds, "kind", selected.kind)) }
+			body = tab_view {
+				tab = selected,
+				kinds = kinds,
+				scope = scope,
+				drop_target = state.drop and state.drop.target,
+				drop_zone = state.drop and state.drop.zone,
+				movable = app and app.modifiers and app.modifiers.secondary == true or false,
+			}
 		else
 			body = ui.column {
 				grow = true,

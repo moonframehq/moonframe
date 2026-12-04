@@ -354,6 +354,12 @@ fn carry(
             element = element.relative().child(shield);
         }
     } else {
+        // A carried item inside a `drag = true` title bar (such as a tab)
+        // covers the drag area so dragging it lifts the item rather than
+        // moving the window.
+        if painter.in_drag {
+            element = element.occlude();
+        }
         element = element.on_drag(carried, start);
     }
     if lifted {

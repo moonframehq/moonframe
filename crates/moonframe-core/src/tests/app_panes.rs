@@ -1,0 +1,306 @@
+//! Splitting, Cmd-moving, and cross-tab pane rearrangement in the starter app
+//! (`app/main.luau`, `app/components/tabbed.luau`, `app/mods/editor/main.luau`).
+
+use {super::*, std::collections::BTreeMap};
+
+fn map(entries: &[(&str, Data)]) -> Data {
+    Data::Map(
+        entries
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), v.clone()))
+            .collect::<BTreeMap<_, _>>(),
+    )
+}
+
+fn tabs_state(memory: &Memory) -> BTreeMap<String, Data> {
+    let Some(Data::Map(state)) = memory.0.borrow().0.get("mod:shell/tabbed#main").cloned() else {
+        panic!("missing persisted state for shell/tabbed#main");
+    };
+    state
+}
+
+fn tab_ids(memory: &Memory) -> Vec<String> {
+    let Some(Data::List(tabs)) = tabs_state(memory).get("tabs").cloned() else {
+        panic!("missing tabs list");
+    };
+    tabs.into_iter()
+        .map(|tab| match tab {
+            Data::Map(fields) => match fields.get("id") {
+                Some(Data::String(id)) => id.clone(),
+                other => panic!("unexpected tab id: {other:?}"),
+            },
+            other => panic!("unexpected tab entry: {other:?}"),
+        })
+        .collect()
+}
+
+fn selected_tab(workspace: &Workspace) -> BTreeMap<String, Data> {
+    let Some(Data::Map(topic)) = workspace.topic("tabs/main").cloned() else {
+        panic!("missing tabs/main topic");
+    };
+    let Some(Data::Map(tab)) = topic.get("tab").cloned() else {
+        panic!("missing selected tab in tabs/main: {topic:?}");
+    };
+    tab
+}
+
+#[test]
+fn starter_app_splits_rearranges_and_collapses_panes_with_selective_cmd_redraw() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let memory = Memory::default();
+    let mut workspace = Workspace::open_with(root.as_path(), false, Some(Box::new(memory.clone())));
+    assert!(
+        workspace.problems().is_empty(),
+        "{:?}",
+        workspace.problems()
+    );
+
+    // Holding Cmd only redraws views that read `app.modifiers` (editor,
+    // terminal/tabbed#bottom, and the split-tree/tabbed demos in this non-window
+    // workspace — never the shell, tab strip, sidebars, or status widgets).
+    let views_before = workspace.views_run();
+    assert!(workspace.set_modifiers(crate::Held {
+        cmd: true,
+        secondary: true,
+        ..crate::Held::default()
+    }));
+    let delta = workspace.views_run() - views_before;
+    assert!(
+        delta <= 4,
+        "only views reading app.modifiers should redraw on Cmd (got {delta})"
+    );
+    let editor_view = format!("{:?}", workspace.slot("editor").unwrap().view().unwrap());
+    assert!(editor_view.contains("Drag to move pane"), "{editor_view}");
+
+    // Toolbar split creates a 2-pane row split inside the active tab.
+    workspace.send(SHELL, SHELL, map(&[("split", Data::from("row"))]));
+    assert!(
+        workspace.problems().is_empty(),
+        "{:?}",
+        workspace.problems()
+    );
+    let tab = selected_tab(&workspace);
+    let Some(Data::Map(split_root)) = tab.get("root") else {
+        panic!("expected split root after toolbar split: {tab:?}");
+    };
+    assert_eq!(split_root.get("kind"), Some(&Data::from("row")));
+    let Some(Data::Map(panes)) = tab.get("panes") else {
+        panic!("expected panes map: {tab:?}");
+    };
+    assert_eq!(panes.len(), 2);
+
+    // Re-split main-1 onto the top edge of main-2 via editor's pane_drop.
+    let drop_top = map(&[
+        ("action", Data::from("pane_drop")),
+        ("phase", Data::from("drop")),
+        ("target", Data::from("main-2")),
+        ("x", Data::Number(0.5)),
+        ("y", Data::Number(0.1)),
+        (
+            "carry",
+            map(&[
+                ("pane", Data::from("main-1")),
+                ("scope", Data::from("tabs:main")),
+            ]),
+        ),
+    ]);
+    workspace.send("editor", "editor", drop_top);
+    let tab = selected_tab(&workspace);
+    let Some(Data::Map(split_root)) = tab.get("root") else {
+        panic!("expected split root after re-split: {tab:?}");
+    };
+    assert_eq!(split_root.get("kind"), Some(&Data::from("column")));
+    assert_eq!(
+        split_root.get("a").and_then(|n| match n {
+            Data::Map(m) => m.get("id"),
+            _ => None,
+        }),
+        Some(&Data::from("main-1"))
+    );
+
+    // Center drop swaps main-1 and main-2 in place.
+    let swap = map(&[
+        ("action", Data::from("pane_drop")),
+        ("phase", Data::from("drop")),
+        ("target", Data::from("main-2")),
+        ("x", Data::Number(0.5)),
+        ("y", Data::Number(0.5)),
+        (
+            "carry",
+            map(&[
+                ("pane", Data::from("main-1")),
+                ("scope", Data::from("tabs:main")),
+            ]),
+        ),
+    ]);
+    workspace.send("editor", "editor", swap);
+    let tab = selected_tab(&workspace);
+    let Some(Data::Map(split_root)) = tab.get("root") else {
+        panic!("expected split root after swap: {tab:?}");
+    };
+    assert_eq!(
+        split_root.get("a").and_then(|n| match n {
+            Data::Map(m) => m.get("id"),
+            _ => None,
+        }),
+        Some(&Data::from("main-2"))
+    );
+
+    // When one split pane's shell exits, only that pane closes and the tab
+    // collapses back into a plain single-pane tab keeping the survivor's id.
+    workspace.send(
+        "editor",
+        "editor",
+        map(&[
+            ("tab_report", Data::from("main-2")),
+            ("exited", Data::Bool(true)),
+        ]),
+    );
+    let tab = selected_tab(&workspace);
+    assert!(
+        tab.get("root").is_none(),
+        "collapsed to single pane: {tab:?}"
+    );
+    assert_eq!(tab.get("id"), Some(&Data::from("main-1")));
+    assert_eq!(tab_ids(&memory), ["main-1"]);
+}
+
+#[test]
+fn starter_app_moves_panes_across_tabs_merges_tabs_and_rejects_foreign_drops() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let memory = Memory::default();
+    let mut workspace = Workspace::open_with(root.as_path(), false, Some(Box::new(memory.clone())));
+    let bar = "shell/tabbed#main";
+
+    // Open a second tab (browser).
+    workspace.send(bar, bar, map(&[("pick", Data::from("component:browser"))]));
+    assert_eq!(tab_ids(&memory), ["main-1", "main-2"]);
+
+    // Foreign-window and wrong-scope drops are rejected on both strip and editor.
+    for (scope, other_window) in [("tabs:main", true), ("tabs:bottom", false)] {
+        let mut bad_tab_drop = BTreeMap::from([
+            ("action".to_owned(), Data::from("tab_drop")),
+            ("phase".to_owned(), Data::from("drop")),
+            ("dest".to_owned(), Data::from("main-1")),
+            ("x".to_owned(), Data::Number(0.1)),
+            (
+                "carry".to_owned(),
+                map(&[
+                    ("kind", Data::from("tab")),
+                    ("tab", Data::from("main-2")),
+                    ("scope", Data::from(scope)),
+                ]),
+            ),
+        ]);
+        if other_window {
+            bad_tab_drop.insert("other_window".to_owned(), Data::Bool(true));
+        }
+        workspace.send(bar, bar, Data::Map(bad_tab_drop));
+        assert_eq!(tab_ids(&memory), ["main-1", "main-2"]);
+
+        let mut bad_pane_drop = BTreeMap::from([
+            ("action".to_owned(), Data::from("pane_drop")),
+            ("phase".to_owned(), Data::from("drop")),
+            ("target".to_owned(), Data::from("main-2")),
+            ("x".to_owned(), Data::Number(0.9)),
+            ("y".to_owned(), Data::Number(0.5)),
+            (
+                "carry".to_owned(),
+                map(&[
+                    ("kind", Data::from("tab")),
+                    ("tab", Data::from("main-1")),
+                    ("scope", Data::from(scope)),
+                ]),
+            ),
+        ]);
+        if other_window {
+            bad_pane_drop.insert("other_window".to_owned(), Data::Bool(true));
+        }
+        workspace.send("editor", "editor", Data::Map(bad_pane_drop));
+        assert_eq!(tab_ids(&memory), ["main-1", "main-2"]);
+    }
+
+    // Reorder tabs by dropping main-2 before main-1.
+    workspace.send(
+        bar,
+        bar,
+        map(&[
+            ("action", Data::from("tab_drop")),
+            ("phase", Data::from("drop")),
+            ("dest", Data::from("main-1")),
+            ("x", Data::Number(0.1)),
+            (
+                "carry",
+                map(&[
+                    ("kind", Data::from("tab")),
+                    ("tab", Data::from("main-2")),
+                    ("scope", Data::from("tabs:main")),
+                ]),
+            ),
+        ]),
+    );
+    assert_eq!(tab_ids(&memory), ["main-2", "main-1"]);
+
+    // Drag tab main-1 onto the right edge of selected pane main-2 to merge into a split.
+    workspace.send(
+        "editor",
+        "editor",
+        map(&[
+            ("action", Data::from("pane_drop")),
+            ("phase", Data::from("drop")),
+            ("target", Data::from("main-2")),
+            ("x", Data::Number(0.9)),
+            ("y", Data::Number(0.5)),
+            (
+                "carry",
+                map(&[
+                    ("kind", Data::from("tab")),
+                    ("tab", Data::from("main-1")),
+                    ("scope", Data::from("tabs:main")),
+                ]),
+            ),
+        ]),
+    );
+    assert_eq!(tab_ids(&memory), ["main-2"]);
+    let tab = selected_tab(&workspace);
+    assert!(tab.get("root").is_some(), "merged into split tree: {tab:?}");
+
+    // Drop pane main-1 onto `+` (dest omitted) to tear it off into its own tab.
+    workspace.send(
+        bar,
+        bar,
+        map(&[
+            ("action", Data::from("tab_drop")),
+            ("phase", Data::from("drop")),
+            (
+                "carry",
+                map(&[
+                    ("pane", Data::from("main-1")),
+                    ("scope", Data::from("tabs:main")),
+                ]),
+            ),
+        ]),
+    );
+    assert_eq!(tab_ids(&memory), ["main-2", "main-1"]);
+
+    // Drop pane main-1 onto tab main-2 to merge it back into main-2.
+    workspace.send(
+        bar,
+        bar,
+        map(&[
+            ("action", Data::from("tab_drop")),
+            ("phase", Data::from("drop")),
+            ("dest", Data::from("main-2")),
+            (
+                "carry",
+                map(&[
+                    ("pane", Data::from("main-1")),
+                    ("scope", Data::from("tabs:main")),
+                ]),
+            ),
+        ]),
+    );
+    assert_eq!(tab_ids(&memory), ["main-2"]);
+    let tab = selected_tab(&workspace);
+    assert!(tab.get("root").is_some(), "moved back into main-2: {tab:?}");
+}
