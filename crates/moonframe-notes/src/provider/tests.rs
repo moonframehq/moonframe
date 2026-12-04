@@ -12,6 +12,11 @@ use {
 type Seen = Arc<Mutex<Vec<(String, Value)>>>;
 
 fn host(vault: &Path) -> (Handle, Seen) {
+    host_with(vault, json!({ "writers": ["library", "workspace"] }))
+}
+
+/// A host whose settings add `extra` (such as `writers`) to the vault's.
+fn host_with(vault: &Path, extra: Value) -> (Handle, Seen) {
     let seen: Seen = Arc::default();
     let sink = Arc::clone(&seen);
     let events: moonframe_providers::Events = Arc::new(move |event| match event {
@@ -22,12 +27,14 @@ fn host(vault: &Path) -> (Handle, Seen) {
             .push(("app".to_string(), to_json(&data))),
         _ => {},
     });
-    let settings = from_json(&json!({
+    let mut settings = json!({
         "vault": vault.display().to_string(),
         "index": vault.with_extension("index.sqlite").display().to_string(),
-        "writers": ["library", "workspace"],
-    }))
-    .unwrap();
+    });
+    if let (Some(settings), Some(extra)) = (settings.as_object_mut(), extra.as_object()) {
+        settings.extend(extra.clone());
+    }
+    let settings = from_json(&settings).unwrap();
     let folder = vault.with_extension("provider");
     fs::create_dir_all(&folder).unwrap();
     (Handle::new("notes", &folder, settings, events), seen)
@@ -463,4 +470,86 @@ fn a_mod_cannot_watch_unbounded_history_views() {
     );
     assert!(!refused(view(&seen, "spammer", "list")));
     assert_eq!(provider.views.len(), 10);
+}
+
+#[cfg(feature = "history")]
+#[test]
+fn an_agent_mod_cannot_rewrite_what_a_person_wrote() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (host, seen) = host_with(
+        &root,
+        json!({ "writers": ["library", "agent"], "assistants": ["agent"] }),
+    );
+    let mut provider = Provider::default();
+    provider.start(&host).unwrap();
+    wait_ready(&mut provider, &host, &seen);
+    let answer = |provider: &mut Provider, from: &str, id: &str, message: Value| {
+        let mut message = message;
+        message["id"] = json!(id);
+        ask(provider, &host, from, message);
+        last(&seen, from, |msg| msg["reply"] == id).unwrap()
+    };
+
+    let mine = "---\nstatus: draft\n---\n\nMy own words. ^m1\n";
+    let made = answer(
+        &mut provider,
+        "library",
+        "a",
+        json!({ "create": { "path": "notes/Mine.md", "text": mine } }),
+    );
+    assert_eq!(made["ok"], true, "{made}");
+
+    // The agent may neither change nor delete what the person wrote.
+    for (id, message) in [
+        (
+            "b",
+            json!({ "set_prop": { "path": "notes/Mine.md", "key": "status", "value": "done" } }),
+        ),
+        ("c", json!({ "trash": "notes/Mine.md" })),
+    ] {
+        let refused = answer(&mut provider, "agent", id, message);
+        assert_eq!(refused["ok"], false, "{refused}");
+    }
+    assert!(
+        provider
+            .vault
+            .as_ref()
+            .unwrap()
+            .read("notes/Mine.md")
+            .unwrap()
+            .contains("status: draft")
+    );
+
+    // Its own note it may change, and its changes are recorded as its own.
+    let own = answer(
+        &mut provider,
+        "agent",
+        "d",
+        json!({ "create": { "path": "wiki/Bot.md", "text": "---\nstatus: draft\n---\n\nSynthesis. ^b1\n" } }),
+    );
+    assert_eq!(own["ok"], true, "{own}");
+    let edited = answer(
+        &mut provider,
+        "agent",
+        "e",
+        json!({ "set_prop": { "path": "wiki/Bot.md", "key": "status", "value": "done" } }),
+    );
+    assert_eq!(edited["ok"], true, "{edited}");
+    let history = provider.vault.as_ref().unwrap().history().unwrap();
+    let log = history.log_path("wiki/Bot.md", 5, None).unwrap();
+    assert!(
+        log.iter()
+            .all(|entry| entry.actor == Some(crate::Actor::Assistant)),
+        "{log:?}"
+    );
+
+    // The person may still change their own note.
+    let theirs = answer(
+        &mut provider,
+        "library",
+        "f",
+        json!({ "set_prop": { "path": "notes/Mine.md", "key": "status", "value": "done" } }),
+    );
+    assert_eq!(theirs["ok"], true, "{theirs}");
 }

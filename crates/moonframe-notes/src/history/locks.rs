@@ -54,7 +54,7 @@ pub(super) fn walk_authorship(
 
     for (idx, entry) in entries.iter().enumerate() {
         // Pure rename/link-rewrite commits should not steal authorship of blocks.
-        if entry.message.starts_with("Rename ") && entry.message.contains(" -> ") {
+        if entry.moved {
             continue;
         }
         let oid = ObjectId::from_hex(entry.oid.as_bytes())
@@ -211,6 +211,50 @@ impl Authorship {
             entries,
             sections,
         }
+    }
+}
+
+impl Locks {
+    /// Refuses an automated change of `path` from `before` to `after` that
+    /// rewrites or drops what a person wrote: a locked block, property or
+    /// section, a link they kept, or one they took out.
+    pub fn check_edit(&self, path: &str, before: &str, after: &str) -> Result<(), Error> {
+        let (old, new) = (Snapshot::of(before), Snapshot::of(after));
+        let refuse = |what: String| Err(Error::Locked(format!("{what} in {path}")));
+        if let Some(id) = self
+            .blocks
+            .iter()
+            .find(|id| old.blocks.get(*id) != new.blocks.get(*id))
+        {
+            return refuse(format!("block ^{id}"));
+        }
+        if let Some(key) = self
+            .properties
+            .iter()
+            .find(|key| old.props.get(*key) != new.props.get(*key))
+        {
+            return refuse(format!("property {key:?}"));
+        }
+        for (key, lock) in &self.entries {
+            let has = |shot: &Snapshot, target: &str| {
+                shot.link_lists
+                    .get(key)
+                    .is_some_and(|links| links.contains(&text::key(target)))
+            };
+            let dropped = lock.kept.iter().find(|t| has(&old, t) && !has(&new, t));
+            let returned = lock.refused.iter().find(|t| !has(&old, t) && has(&new, t));
+            if let Some(target) = dropped.or(returned) {
+                return refuse(format!("relation {key:?} -> {target:?}"));
+            }
+        }
+        if let Some(title) = self
+            .sections
+            .iter()
+            .find(|title| old.sections.contains(*title) && !new.sections.contains(*title))
+        {
+            return refuse(format!("section {title:?}"));
+        }
+        Ok(())
     }
 }
 

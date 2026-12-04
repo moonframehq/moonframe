@@ -169,6 +169,12 @@ impl VaultOps for VaultSession {
 
     #[cfg(feature = "history")]
     fn restore(&mut self, path: &str, oid: &str, actor: crate::Actor) -> Result<Saved, Error> {
+        // The session knows whether this change is a person's or an agent's.
+        let actor = if actor.is_human() {
+            self.actor()
+        } else {
+            actor
+        };
         VaultSession::restore(self, path, oid, actor)
     }
 

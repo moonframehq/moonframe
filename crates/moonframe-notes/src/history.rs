@@ -3,6 +3,7 @@
 //! logs, diffs, restore (as a new commit), and history-derived authorship locks.
 
 // keep-sorted start
+mod cache;
 mod locks;
 mod log;
 mod repo;
@@ -19,6 +20,15 @@ use {
 };
 
 pub use locks::LOCK_HISTORY_DEPTH;
+
+/// The trailer marking a commit that only moved a note and rewrote the links
+/// to it: such a commit does not take authorship of the text it touched.
+const MOVE_TRAILER: &str = "Moonbase-Change: move";
+
+/// The message of a commit moving note `from` to `to`.
+pub(crate) fn move_message(from: &str, to: &str) -> String {
+    format!("Rename {from} -> {to}\n\n{MOVE_TRAILER}")
+}
 
 /// Default author email domain when a host app does not override it.
 pub const AUTHOR_DOMAIN: &str = "moonbase.local";
@@ -101,6 +111,8 @@ pub struct HistoryEntry {
     /// Commit timestamp in epoch milliseconds.
     pub at_ms: i64,
     pub message: String,
+    /// Whether this commit only moved the note (see [`move_message`]).
+    pub moved: bool,
     pub parent: Option<String>,
     /// The file's path at this commit (may differ from current path across renames).
     pub path: Option<String>,
@@ -212,6 +224,7 @@ impl Locks {
 pub struct History {
     root: PathBuf,
     git_dir: PathBuf,
+    cache: cache::WalkCache,
 }
 
 impl History {
@@ -222,6 +235,7 @@ impl History {
         Ok(Self {
             root: root.to_path_buf(),
             git_dir,
+            cache: cache::WalkCache::default(),
         })
     }
 
@@ -231,6 +245,7 @@ impl History {
         Some(Self {
             root: root.to_path_buf(),
             git_dir: repo.git_dir().to_path_buf(),
+            cache: cache::WalkCache::default(),
         })
     }
 
@@ -286,7 +301,14 @@ impl History {
         before_oid: Option<&str>,
     ) -> Result<Vec<HistoryEntry>, Error> {
         let repo = self.open_repo()?;
-        log::log_path(&repo, path, limit, before_oid)
+        let head = repo::head_commit_id(&repo).map(|id| id.to_string());
+        let key = (path.to_string(), limit, before_oid.map(str::to_string));
+        if let Some(rows) = self.cache.log(head.as_deref(), &key) {
+            return Ok(rows);
+        }
+        let rows = log::log_path(&repo, path, limit, before_oid)?;
+        self.cache.keep_log(head.as_deref(), key, &rows);
+        Ok(rows)
     }
 
     /// Vault-wide commit log, newest first.
@@ -411,8 +433,15 @@ impl History {
     }
 
     /// Effective locks derived from `path`'s commit history.
+    /// Kept until `HEAD` moves, since walking the history is the costly part.
     pub fn locks(&self, path: &str) -> Result<Locks, Error> {
-        Ok(self.authorship(path, LOCK_HISTORY_DEPTH)?.locks())
+        let head = self.head_oid()?;
+        if let Some(locks) = self.cache.locks(head.as_deref(), path) {
+            return Ok(locks);
+        }
+        let locks = self.authorship(path, LOCK_HISTORY_DEPTH)?.locks();
+        self.cache.keep_locks(head.as_deref(), path, &locks);
+        Ok(locks)
     }
 }
 

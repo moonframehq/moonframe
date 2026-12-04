@@ -103,7 +103,8 @@ impl Provider {
                 continue;
             };
             let (from, path) = key.clone();
-            let Some(vault) = &self.vault else {
+            let automated = self.assistants.contains(&from);
+            let Some(vault) = &mut self.vault else {
                 // No vault to write to: keep it, and say so.
                 answers.push((from, failed(&pending, &path, "no vault is open")));
                 pending.failures += 1;
@@ -112,7 +113,10 @@ impl Provider {
                 continue;
             };
             let stamp = chrono::Local::now().format("%Y-%m-%d %H%M").to_string();
-            match vault.write_file_only(&path, &pending.text, pending.base.as_deref(), &stamp) {
+            let written = vault.acting_as(automated, |vault| {
+                vault.write_file_only(&path, &pending.text, pending.base.as_deref(), &stamp)
+            });
+            match written {
                 Ok((saved, dirty)) => {
                     dirty_paths.extend(dirty);
                     let hash = match &saved {

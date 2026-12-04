@@ -152,12 +152,18 @@ pub(super) fn entry_of(
         .to_str_lossy()
         .trim_end()
         .to_string();
+    let trailer = format!("\n\n{}", super::MOVE_TRAILER);
+    let (message, moved) = match message.strip_suffix(&trailer) {
+        Some(summary) => (summary.to_string(), true),
+        None => (message, false),
+    };
     HistoryEntry {
         oid: commit.id().to_string(),
         actor,
         author_name,
         at_ms: commit_timestamp_ms(commit),
         message,
+        moved,
         parent: parent.map(|id| id.to_string()),
         path,
     }

@@ -30,7 +30,7 @@ impl Vault {
         #[cfg(feature = "history")]
         if let Some(history) = &self.history {
             let touched: Vec<&str> = dirty.iter().map(String::as_str).collect();
-            let message = format!("Rename {} -> {}", renamed.from, renamed.to);
+            let message = crate::history::move_message(&renamed.from, &renamed.to);
             let _ = history.commit_paths(&touched, crate::history::Actor::You, &message)?;
         }
         Ok(renamed)

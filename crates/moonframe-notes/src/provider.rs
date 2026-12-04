@@ -12,7 +12,9 @@
 //! again whenever the answer changes; `{ unwatch = id }` stops it. Anyone
 //! may watch.
 //!
-//! Changes, only from the mods in `[settings] writers`, each answered
+//! Changes, only from the mods in `[settings] writers`; those also in
+//! `[settings] assistants` are agents, whose changes are committed as theirs
+//! and refused where they would rewrite what a person wrote. Each answered
 //! `{ reply = id, action, ok, ... | error }` (see `actions`):
 //! `save = { path, text, base? }` (written once typing stops, merged with
 //! changes made elsewhere since `base`, the text the edit changed, else
@@ -107,6 +109,8 @@ pub(crate) struct Provider {
     /// Bumped each time the index changes.
     version: u64,
     views: BTreeMap<(String, String), View>,
+    /// `[settings] assistants`, read when the provider starts.
+    assistants: BTreeSet<String>,
     /// Edits waiting to be written, by editor and note.
     pending: BTreeMap<save::Key, Pending>,
     /// The hash of what this provider last wrote to each note and the
@@ -137,8 +141,18 @@ pub(crate) struct Provider {
 
 impl Provider {
     fn writers(host: &Handle) -> Vec<String> {
+        Self::mods_in(host, "writers")
+    }
+
+    /// Whether `from` is one of `[settings] assistants`: an agent, whose
+    /// changes are its own and may not rewrite what a person wrote.
+    fn automated(&self, from: &str) -> bool {
+        self.assistants.contains(from)
+    }
+
+    fn mods_in(host: &Handle, setting: &str) -> Vec<String> {
         to_json(host.settings())
-            .get("writers")
+            .get(setting)
             .and_then(Value::as_array)
             .map(|list| {
                 list.iter()
@@ -333,6 +347,7 @@ impl Provider {
 
 impl Native for Provider {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
+        self.assistants = Self::mods_in(host, "assistants").into_iter().collect();
         let root = vault_folder(host);
         self.open(host, root, false);
         self.publish(host);
@@ -528,9 +543,12 @@ impl Provider {
                 .unwrap_or(false)
                 && let Some(view) = self.views.get_mut(&key)
             {
-                // A mod that lost what it had (reloaded): answer again. Asked
-                // the same with no `again`, it already has the answer.
+                // A mod that lost what it had (reloaded): answer again.
                 view.sent = None;
+            } else {
+                // Asked the same with no `again`, it already has the answer:
+                // running the view again would only cost the provider.
+                return;
             }
             self.refresh_views(host, Some(&key));
             return;
@@ -612,6 +630,7 @@ impl Provider {
             return;
         }
         let today = self.today();
+        let automated = self.automated(from);
         let Some(vault) = &mut self.vault else {
             send(
                 host,
@@ -620,7 +639,7 @@ impl Provider {
             );
             return;
         };
-        let answer = actions::act(vault, &message, &today);
+        let answer = vault.acting_as(automated, |vault| actions::act(vault, &message, &today));
         let ok = answer.is_ok();
         let is_journal_sync = message.get("journal_sync").is_some();
         let mut answer = match answer {

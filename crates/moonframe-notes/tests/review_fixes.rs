@@ -213,3 +213,52 @@ fn nested_whitelist_cannot_reopen_an_excluded_folder() {
     assert!(tracked.contains("open.md"), "{tracked}");
     assert!(!tracked.contains("private"), "{tracked}");
 }
+
+#[test]
+fn only_note_moves_skip_authorship_whatever_a_heading_says() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut vault = vault_in(&temp);
+    vault
+        .create_as(
+            "wiki/W.md",
+            "# W\n\n## Migration 2.x -> 3.x\n\nSteps. ^s1\n",
+            Actor::Assistant,
+        )
+        .unwrap();
+    // A person renames the section: that commit is theirs, arrow or not.
+    vault
+        .rename_section("wiki/W.md", "Migration 2.x -> 3.x", "Upgrade")
+        .unwrap();
+    let log = vault.node_history("wiki/W.md", 5, None).unwrap();
+    assert!(!log[0].moved, "{:?}", log[0]);
+    let locks = vault.node_locks("wiki/W.md").unwrap();
+    assert!(locks.is_section_locked("Upgrade"), "{locks:?}");
+
+    // Moving the note is marked as a move, and its message stays plain.
+    vault.rename("wiki/W.md", "wiki/V.md").unwrap();
+    let log = vault.node_history("wiki/V.md", 5, None).unwrap();
+    assert!(log[0].moved);
+    assert_eq!(log[0].message, "Rename wiki/W.md -> wiki/V.md");
+}
+
+#[test]
+fn an_automated_edit_may_not_touch_locked_content() {
+    let locks = moonframe_notes::Locks {
+        blocks: vec!["m1".to_string()],
+        ..Default::default()
+    };
+    let before = "Mine. ^m1\n\nBot. ^b1\n";
+    assert!(
+        locks
+            .check_edit("n.md", before, "Mine. ^m1\n\nBot 2. ^b1\n")
+            .is_ok()
+    );
+    assert!(matches!(
+        locks.check_edit("n.md", before, "Changed. ^m1\n\nBot. ^b1\n"),
+        Err(Error::Locked(_))
+    ));
+    assert!(matches!(
+        locks.check_edit("n.md", before, "Bot. ^b1\n"),
+        Err(Error::Locked(_))
+    ));
+}

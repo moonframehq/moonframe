@@ -51,6 +51,10 @@ pub(super) struct VaultSession {
     writer: Option<IndexWriter>,
     #[cfg(feature = "history")]
     history: Option<crate::History>,
+    /// Who the change being made is for: a person's editor, or an agent
+    /// (see [`VaultSession::acting_as`]).
+    #[cfg(feature = "history")]
+    actor: std::cell::Cell<crate::Actor>,
 }
 
 impl VaultSession {
@@ -81,6 +85,8 @@ impl VaultSession {
             writer: Some(writer),
             #[cfg(feature = "history")]
             history,
+            #[cfg(feature = "history")]
+            actor: std::cell::Cell::new(crate::Actor::You),
         })
     }
 
@@ -101,6 +107,54 @@ impl VaultSession {
         read_note(&self.root, path)
     }
 
+    /// Runs `f` with its changes made for an agent when `automated`: they
+    /// are committed as [`crate::Actor::Assistant`]'s, and refused where they
+    /// would rewrite what a person wrote (see [`crate::Locks::check_edit`]).
+    pub(super) fn acting_as<T>(&mut self, automated: bool, f: impl FnOnce(&mut Self) -> T) -> T {
+        #[cfg(feature = "history")]
+        {
+            let actor = if automated {
+                crate::Actor::Assistant
+            } else {
+                crate::Actor::You
+            };
+            let previous = self.actor.replace(actor);
+            let out = f(self);
+            self.actor.set(previous);
+            out
+        }
+        #[cfg(not(feature = "history"))]
+        {
+            let _ = automated;
+            f(self)
+        }
+    }
+
+    #[cfg(feature = "history")]
+    pub(super) fn actor(&self) -> crate::Actor {
+        self.actor.get()
+    }
+
+    /// Refuses an agent's change of `path` to `after` that would rewrite
+    /// what a person wrote; a person's own change always passes.
+    fn guard(&self, path: &str, after: &str) -> Result<(), Error> {
+        #[cfg(feature = "history")]
+        if !self.actor().is_human()
+            && let Some(history) = &self.history
+        {
+            // Edits made elsewhere and not yet recorded are the person's too.
+            self.absorb_external()?;
+            let before = match self.read(path) {
+                Ok(text) => text,
+                Err(Error::NotFound(_)) => return Ok(()),
+                Err(error) => return Err(error),
+            };
+            return history.locks(path)?.check_edit(path, &before, after);
+        }
+        let _ = (path, after);
+        Ok(())
+    }
+
     /// Saves `text` to disk (journaled + merged) without touching the index
     /// yet, returning the [`Saved`] outcome and the dirty paths to refresh.
     pub(super) fn write_file_only(
@@ -111,6 +165,7 @@ impl VaultSession {
         stamp: &str,
     ) -> Result<(Saved, Vec<String>), Error> {
         vault_file(&self.root, path)?;
+        self.guard(path, text)?;
         let saved = write::save(&self.root, &self.journal, path, text, base, stamp)?;
         let mut dirty = vec![path.to_string()];
         if let Saved::Conflict { copy, .. } = &saved {
@@ -122,7 +177,7 @@ impl VaultSession {
         {
             let touched: Vec<&str> = dirty.iter().map(String::as_str).collect();
             let message = format!("Edit {}", stem(path));
-            let _ = history.commit_paths(&touched, crate::Actor::You, &message)?;
+            let _ = history.commit_paths(&touched, self.actor(), &message)?;
         }
         Ok((saved, dirty))
     }
@@ -171,7 +226,7 @@ impl VaultSession {
     pub(super) fn create(&self, path: &str, text: &str) -> Result<String, Error> {
         #[cfg(feature = "history")]
         {
-            self.create_as(path, text, crate::Actor::You)
+            self.create_as(path, text, self.actor())
         }
         #[cfg(not(feature = "history"))]
         {
@@ -200,12 +255,13 @@ impl VaultSession {
     /// Moves a note to `.commonplace/trash/` and updates the index on
     /// `write_high`.
     pub(super) fn trash(&self, path: &str) -> Result<(), Error> {
+        self.guard(path, "")?;
         trash_note_file(&self.root, path)?;
         self.refresh_paths_high("trash_refresh", &[path.to_string()])?;
         #[cfg(feature = "history")]
         if let Some(history) = &self.history {
             let message = format!("Delete {}", stem(path));
-            let _ = history.commit_paths(&[path], crate::Actor::You, &message)?;
+            let _ = history.commit_paths(&[path], self.actor(), &message)?;
         }
         Ok(())
     }
@@ -237,8 +293,8 @@ impl VaultSession {
         #[cfg(feature = "history")]
         if let Some(history) = &self.history {
             let touched: Vec<&str> = dirty.iter().map(String::as_str).collect();
-            let message = format!("Rename {} -> {}", renamed.from, renamed.to);
-            let _ = history.commit_paths(&touched, crate::Actor::You, &message)?;
+            let message = crate::history::move_message(&renamed.from, &renamed.to);
+            let _ = history.commit_paths(&touched, self.actor(), &message)?;
         }
         #[cfg(not(feature = "history"))]
         let _ = dirty;
@@ -316,6 +372,15 @@ impl VaultSession {
         old_heading: &str,
         new_heading: &str,
     ) -> Result<SectionRenamed, Error> {
+        #[cfg(feature = "history")]
+        if !self.actor().is_human()
+            && let Some(history) = &self.history
+        {
+            self.absorb_external()?;
+            if history.locks(path)?.is_section_locked(old_heading) {
+                return Err(Error::Locked(format!("section {old_heading:?} in {path}")));
+            }
+        }
         let writer = self
             .writer
             .as_ref()
@@ -346,7 +411,7 @@ impl VaultSession {
             let touched: Vec<&str> = dirty.iter().map(String::as_str).collect();
             let message =
                 format!("Rename section \"{old_heading}\" to \"{new_heading}\" in {path}");
-            let _ = history.commit_paths(&touched, crate::Actor::You, &message)?;
+            let _ = history.commit_paths(&touched, self.actor(), &message)?;
         }
         #[cfg(not(feature = "history"))]
         let _ = dirty;
@@ -364,6 +429,7 @@ impl VaultSession {
             return Err(Error::Invalid("vault history not initialized".to_string()));
         };
         let text = crate::read_at_oid(history, path, oid)?;
+        self.guard(path, &text)?;
         let short = &oid[..oid.len().min(7)];
         let message = format!("Restore {} ({short})", stem(path));
         self.write_as(path, &text, None, "restore", actor, &message)
