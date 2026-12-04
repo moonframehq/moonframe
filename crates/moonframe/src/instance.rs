@@ -9,7 +9,7 @@
 
 use {
     crate::panes::{self, Request},
-    moonframe_packages::relaunch::{RELAUNCH_WAIT, holding, is_link, relaunch_note},
+    moonframe_packages::relaunch::{RELAUNCH_WAIT, holding, relaunch_note},
     std::{
         fs::{File, OpenOptions, TryLockError},
         path::{Path, PathBuf},
@@ -93,14 +93,6 @@ pub(crate) fn claim(inbox: &Path) -> Claim {
 /// Asks the app running from `inbox` to come forward and open `links`.
 pub(crate) fn hand_over(inbox: &Path, links: Vec<String>) -> std::io::Result<()> {
     panes::leave(inbox, &Request::forward(links)).map(|_| ())
-}
-
-/// Takes the links out of `argv`: words like `notes:/new` or
-/// `acme://open?id=1`, a scheme of two letters or more (so never a Windows
-/// drive, `C:\...`) then a colon. Which of them the app opens is decided
-/// against its schemes where they are delivered.
-pub(crate) fn take_links(argv: Vec<String>) -> (Vec<String>, Vec<String>) {
-    argv.into_iter().partition(|word| is_link(word))
 }
 
 #[cfg(test)]
@@ -187,20 +179,5 @@ mod tests {
         assert_eq!(taken.len(), 1);
         assert!(taken[0].forward);
         assert_eq!(taken[0].links, ["acme:/open?id=1"]);
-    }
-
-    #[test]
-    fn links_are_told_from_folders_and_options() {
-        let words = |list: &[&str]| list.iter().map(|word| (*word).to_owned()).collect();
-        let (links, rest) = take_links(words(&[
-            "acme://open?id=1",
-            "--check",
-            "notes:/new",
-            "C:\\Users\\acme\\app",
-            "app",
-            "./folder",
-        ]));
-        assert_eq!(links, ["acme://open?id=1", "notes:/new"]);
-        assert_eq!(rest, ["--check", "C:\\Users\\acme\\app", "app", "./folder"]);
     }
 }

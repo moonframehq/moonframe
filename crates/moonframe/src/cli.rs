@@ -119,6 +119,9 @@ struct Args {
     bundle: Option<Vec<String>>,
     /// The words after `pane`, for the running window.
     panes: Option<Vec<String>>,
+    /// Links to the app's scheme on the command line, as Windows passes
+    /// one; never the value of an option (`--user notes:work`).
+    links: Vec<String>,
 }
 
 fn usage() -> &'static str {
@@ -157,6 +160,7 @@ fn parse_args(
     let mut bundle = None;
     let mut panes = None;
     let mut profile = None;
+    let mut links = Vec::new();
     let mut args = std::env::args().skip(1).collect::<Vec<_>>().into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -182,7 +186,7 @@ fn parse_args(
             },
             "-h" | "--help" => return Ok(None),
             // A link to the app's scheme, as Windows passes one: the window's.
-            link if moonframe_packages::relaunch::is_link(link) => {},
+            link if moonframe_packages::relaunch::is_link(link) => links.push(arg),
             flag if crate::variants::Child::owns(flag) => {
                 child.take(flag, args.next())?;
             },
@@ -321,6 +325,7 @@ fn parse_args(
         init,
         bundle,
         panes,
+        links,
     }))
 }
 
@@ -740,7 +745,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             (path, saved)
         });
     // Links on the command line (Windows hands one to the app this way).
-    let (links, _) = crate::instance::take_links(std::env::args().skip(1).collect());
+    let links = args.links;
     // An app that runs once: a second launch hands over and quits. A variant
     // run is one of several windows of the app at once, so it never does.
     if launch.single_instance
