@@ -743,9 +743,39 @@ fn three_pane_edge_moves_and_crafted_drag_messages_are_handled_safely() {
             ]),
         )]),
     );
+    workspace.send(
+        bar,
+        bar,
+        map(&[(
+            "pane_move",
+            map(&[
+                ("source", Data::from(a.as_str())),
+                ("target", Data::from(b.as_str())),
+                ("zone", Data::from("bogus")),
+            ]),
+        )]),
+    );
+    workspace.send(
+        bar,
+        bar,
+        map(&[
+            ("split", Data::from("row")),
+            ("at", Data::Number(123.0)),
+            ("kind", map(&[])),
+        ]),
+    );
+    workspace.send(
+        "editor",
+        "editor",
+        map(&[
+            ("close_pane", Data::from("nonexistent")),
+            ("close", Data::from("main-1")),
+        ]),
+    );
     assert!(
         workspace.problems().is_empty(),
         "crafted messages must not error: {:?}",
         workspace.problems()
     );
+    assert_eq!(tab_ids(&memory).len(), 1);
 }

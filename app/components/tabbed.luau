@@ -387,14 +387,15 @@ local function split_pane(state: State, props: Props, dir: string, at: string?, 
 	end
 	ensure_split(tab)
 	local panes = tab.panes :: { [string]: Pane }
-	local target_id = if at and panes[at] then at else (tab.focus or tab.id)
+	local target_id = if type(at) == "string" and panes[at] then at else (tab.focus or tab.id)
 	local base = panes[target_id]
 	if not base then
 		return false
 	end
 	local new_id = fresh_id(state, props, nil)
 	local new_props: { [string]: any } = if base.props and base.props.cwd ~= nil then { cwd = base.props.cwd } else {}
-	panes[new_id] = { id = new_id, kind = kind_opt or base.kind or props.start or "component:terminal", props = new_props }
+	local kind = if type(kind_opt) == "string" and kind_opt ~= "" then kind_opt else (base.kind or props.start or "component:terminal")
+	panes[new_id] = { id = new_id, kind = kind, props = new_props }
 	local next_root = insert_split(state, props, tab.root :: SplitNode, target_id, { id = new_id, kind = "leaf" }, if dir == "row" then "right" else "bottom")
 	if not next_root then
 		return false
@@ -490,6 +491,7 @@ end
 
 -- Rearranges `source_id` onto `target_id`'s `zone` inside its tab.
 local function move_pane(state: State, props: Props, source_id: string, target_id: string, zone: string): boolean
+	if zone ~= "left" and zone ~= "right" and zone ~= "top" and zone ~= "bottom" and zone ~= "center" then return false end
 	local tab = find_pane(state, source_id)
 	if not tab or tab ~= find_pane(state, target_id) or not tab.root or not tab.panes then return false end
 	if not tab.panes[source_id] or not tab.panes[target_id] or not would_move_change(tab.root, source_id, target_id, zone) then return false end
@@ -534,6 +536,7 @@ end
 
 -- Merges a dragged tab from the strip into the selected tab beside `target_pane_id`.
 local function merge_tab_into_pane(state: State, props: Props, source_tab_id: string, target_pane_id: string, zone: string): boolean
+	if zone ~= "left" and zone ~= "right" and zone ~= "top" and zone ~= "bottom" then return false end
 	local source_tab: Tab?, source_index = find(state.tabs, "id", source_tab_id)
 	local dest_tab = find_pane(state, target_pane_id)
 	if not source_tab or not source_index or not dest_tab or source_tab == dest_tab then return false end

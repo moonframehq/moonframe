@@ -267,7 +267,7 @@ return mod {
 				if carried and type(target_id) == "string" and state.tab ~= nil then
 					if carried.kind == "tab" and type(carried.tab) == "string" then
 						local current_panes = if state.tab.root then leaf_count(state.tab.root) else 1
-						local incoming_panes = if type(carried.panes) == "number" then carried.panes else 1
+						local incoming_panes = if type(carried.panes) == "number" and carried.panes == carried.panes then carried.panes else 1
 						if state.tab.id ~= carried.tab and current_panes + incoming_panes <= MAX_PANES_PER_TAB then
 							zone = zone_at(mx, my, false)
 						end
@@ -301,8 +301,21 @@ return mod {
 		elseif msg.action == "carry_end" then
 			state.drop = nil
 			return state, { { to = STRIP, msg = { action = "carry_end" } } }
-		elseif type(msg.split) == "string" or type(msg.close_pane) == "string" or type(msg.focus_pane) == "string" or type(msg.zoom_pane) == "string" then
-			return state, { { to = STRIP, msg = msg } }
+		elseif type(msg.split) == "string" then
+			local out: { [string]: any } = { split = msg.split }
+			if type(msg.at) == "string" then
+				out.at = msg.at
+			end
+			if type(msg.kind) == "string" then
+				out.kind = msg.kind
+			end
+			return state, { { to = STRIP, msg = out } }
+		elseif type(msg.close_pane) == "string" then
+			return state, { { to = STRIP, msg = { close_pane = msg.close_pane } } }
+		elseif type(msg.focus_pane) == "string" then
+			return state, { { to = STRIP, msg = { focus_pane = msg.focus_pane } } }
+		elseif type(msg.zoom_pane) == "string" then
+			return state, { { to = STRIP, msg = { zoom_pane = msg.zoom_pane } } }
 		elseif type(msg.open) == "string" and is_markdown(msg.open) then
 			-- From the explorer.
 			local root = if type(msg.root) == "string" then msg.root else nil
