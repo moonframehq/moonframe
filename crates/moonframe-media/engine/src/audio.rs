@@ -15,8 +15,13 @@ use {
     std::collections::VecDeque,
 };
 
-/// Closer than this to where reading stands, a stretch carries on from it.
-const CONTINUOUS: f64 = 0.03;
+/// Within this many frames of where reading stands, a stretch carries on
+/// from it (what rounding to whole frames leaves); anywhere else seeks.
+const CONTINUOUS: f64 = 1.5;
+/// The longest silence a gap in a file's timestamps is taken to mean: past
+/// that the timestamps are broken (or made to exhaust memory), and the
+/// sound carries on after this much.
+const LONGEST_GAP: f64 = 60.;
 
 pub struct AudioSource {
     input: ffmpeg::format::context::Input,
@@ -27,7 +32,11 @@ pub struct AudioSource {
     resampler: Option<resampling::Context>,
     rate: u32,
     channels: u16,
-    /// Samples decoded and not handed out yet; the first plays at `at`.
+    /// Frames of silence to hand out before `buffer`: a gap the file's
+    /// timestamps leave after a seek, counted rather than stored.
+    silence: usize,
+    /// Samples decoded and not handed out yet; the first plays at `at`
+    /// (after `silence`).
     buffer: VecDeque<f32>,
     at: Option<f64>,
     /// After a seek: the next decoded frame is lined up with `at`.
@@ -57,6 +66,7 @@ impl AudioSource {
             resampler: None,
             rate,
             channels,
+            silence: 0,
             buffer: VecDeque::new(),
             at: None,
             aligning: false,
@@ -67,14 +77,15 @@ impl AudioSource {
     /// `frames` frames of sound from `at` seconds into the file, appended
     /// to `out`; silence past its end.
     pub fn read(&mut self, at: f64, frames: usize, out: &mut Vec<f32>) -> Result<(), String> {
-        if self
-            .at
-            .is_none_or(|stands| (at - stands).abs() > CONTINUOUS)
-        {
+        let tolerance = CONTINUOUS / f64::from(self.rate);
+        if self.at.is_none_or(|stands| (at - stands).abs() > tolerance) {
             self.seek(at);
         }
         let channels = usize::from(self.channels);
-        let wanted = frames * channels;
+        let quiet = self.silence.min(frames);
+        self.silence -= quiet;
+        out.resize(out.len() + quiet * channels, 0.);
+        let wanted = (frames - quiet) * channels;
         while self.buffer.len() < wanted && !self.drained {
             self.decode()?;
         }
@@ -87,7 +98,7 @@ impl AudioSource {
 
     /// Whether everything in the file was handed out.
     pub fn ended(&self) -> bool {
-        self.drained && self.buffer.is_empty()
+        self.drained && self.buffer.is_empty() && self.silence == 0
     }
 
     fn seek(&mut self, at: f64) {
@@ -98,6 +109,7 @@ impl AudioSource {
         self.decoder.flush();
         self.resampler = None;
         self.buffer.clear();
+        self.silence = 0;
         self.at = Some(at);
         self.aligning = true;
         self.drained = false;
@@ -134,8 +146,8 @@ impl AudioSource {
                     self.aligning = skip == samples.len();
                     return Ok(());
                 }
-                self.buffer
-                    .extend(std::iter::repeat_n(0., (-off) as usize * channels));
+                let longest = (LONGEST_GAP * f64::from(self.rate)) as i64;
+                self.silence = (-off).min(longest) as usize;
             }
         }
         self.buffer.extend(samples);

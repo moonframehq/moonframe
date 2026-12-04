@@ -5,9 +5,16 @@
 //! lines become `app.media`, and its `{"send": {"to": MOD, "msg": ...}}`
 //! lines go to that mod.
 //!
+//! Only mods listed in `[settings] askers` may ask anything: the engine
+//! reads the files they name and writes the movies they export, so a mod
+//! the app doesn't list is refused, as the `words` provider refuses one.
+//! A reply goes back to the window that asked: the relay tags a request
+//! with a token and the engine's answer carries it back.
+//!
 //! An engine that ends is started again on the next message or tick,
-//! waiting longer after each failure, and handed the last document opened.
-//! Other messages sent while there is none are dropped. Built from source in a checkout,
+//! waiting longer after each failure until one stays up a minute, and is
+//! handed the last document opened (none after a `close`). Other messages
+//! sent while there is none are dropped. Built from source in a checkout,
 //! the first start compiles it, which takes a while: meanwhile
 //! `app.media.state` is `"building"`.
 
@@ -15,13 +22,14 @@ mod locate;
 
 use {
     moonframe_core::Data,
-    moonframe_providers::{Handle, Native, from_json, lines, to_json},
+    moonframe_providers::{Handle, Mods, Native, Origin, from_json, lines, owner, to_json},
     serde_json::{Value, json},
     std::{
+        collections::HashMap,
         io::Write,
         process::{Child, ChildStdin, Command, Stdio},
         sync::{
-            Arc,
+            Arc, Mutex, PoisonError,
             atomic::{AtomicBool, Ordering},
         },
         thread,
@@ -37,6 +45,11 @@ const LEAVE: Duration = Duration::from_secs(2);
 /// The first wait before starting a failed engine again; each doubles.
 const QUICKEST: Duration = Duration::from_millis(500);
 const SLOWEST: Duration = Duration::from_secs(30);
+/// An engine up this long has settled: the next failure waits the least.
+const SETTLED: Duration = Duration::from_secs(60);
+
+/// The window each request awaiting a reply came from, by its token.
+type Origins = Arc<Mutex<HashMap<u64, Origin>>>;
 
 /// The `media` provider, for `kind = "native"` in a provider.toml.
 pub fn native() -> Box<dyn Native> {
@@ -51,8 +64,17 @@ struct Relay {
         thread::JoinHandle<Result<std::path::PathBuf, String>>,
         Arc<AtomicBool>,
     )>,
-    /// When to try starting again after a failure, and the wait after.
-    retry: Option<(Instant, Duration)>,
+    /// When to try starting again after a failure.
+    retry: Option<Instant>,
+    /// The wait after the last failure; doubles while failures come
+    /// quicker than `SETTLED`.
+    wait: Duration,
+    /// When the running engine started.
+    started: Option<Instant>,
+    /// The mods that may ask.
+    askers: Mods,
+    origins: Origins,
+    token: u64,
     /// The last document opened, as its line: the engine's state rather
     /// than a command, so an engine that starts (after a build, or again
     /// after a crash) is handed it.
@@ -94,7 +116,7 @@ impl Relay {
         if self.engine.take().is_some() {
             self.failed(host, "the media engine stopped".into());
         }
-        if self.retry.is_some_and(|(at, _)| Instant::now() < at) {
+        if self.retry.is_some_and(|at| Instant::now() < at) {
             return;
         }
         if let Some((_, done)) = &self.building {
@@ -145,9 +167,9 @@ impl Relay {
             },
         };
         if let Some(output) = child.stdout.take() {
-            let host = host.clone();
+            let (host, origins) = (host.clone(), self.origins.clone());
             thread::spawn(move || {
-                lines::bounded_lines(output, MAX_LINE, |line| relay(&host, &line))
+                lines::bounded_lines(output, MAX_LINE, |line| relay(&host, &origins, &line))
             });
         }
         if let Some(errors) = child.stderr.take() {
@@ -156,6 +178,7 @@ impl Relay {
             });
         }
         self.retry = None;
+        self.started = Some(Instant::now());
         let mut input = child.stdin.take();
         if let (Some(input), Some(line)) = (input.as_mut(), &self.document) {
             let _ = writeln!(input, "{line}").and_then(|()| input.flush());
@@ -167,15 +190,22 @@ impl Relay {
     fn failed(&mut self, host: &Handle, error: String) {
         tracing::warn!(provider = "media", "{error}");
         host.publish_json(&json!({ "ready": false, "state": "failed", "error": error }));
-        let wait = self
-            .retry
-            .map_or(QUICKEST, |(_, wait)| (wait * 2).min(SLOWEST));
-        self.retry = Some((Instant::now() + wait, wait));
+        let settled = self
+            .started
+            .take()
+            .is_some_and(|at| at.elapsed() >= SETTLED);
+        self.wait = if settled || self.wait.is_zero() {
+            QUICKEST
+        } else {
+            (self.wait * 2).min(SLOWEST)
+        };
+        self.retry = Some(Instant::now() + self.wait);
     }
 }
 
-/// One line of the engine's: its state, or a message to a mod.
-fn relay(host: &Handle, line: &str) {
+/// One line of the engine's: its state, or a message to a mod, which goes
+/// to the window that asked when it carries a request's token.
+fn relay(host: &Handle, origins: &Origins, line: &str) {
     let Ok(value) = serde_json::from_str::<Value>(line) else {
         tracing::warn!(provider = "media", "not JSON from the engine: {line}");
         return;
@@ -184,8 +214,17 @@ fn relay(host: &Handle, line: &str) {
         host.publish_json(state);
     } else if let Some(send) = value.get("send") {
         let to = send.get("to").and_then(Value::as_str).unwrap_or_default();
+        let origin = send.get("token").and_then(Value::as_u64).and_then(|token| {
+            origins
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&token)
+        });
         match send.get("msg").map(from_json) {
-            Some(Ok(msg)) if !to.is_empty() => host.send(to, msg),
+            Some(Ok(msg)) if !to.is_empty() => match origin {
+                Some(origin) => host.send_to_origin(origin, to, msg),
+                None => host.send(to, msg),
+            },
             Some(Err(error)) => {
                 tracing::warn!(provider = "media", "a reply too large to send: {error}")
             },
@@ -196,6 +235,7 @@ fn relay(host: &Handle, line: &str) {
 
 impl Native for Relay {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
+        self.askers = Mods::from_settings(host.settings(), "askers");
         self.ensure(host);
         Ok(())
     }
@@ -205,10 +245,32 @@ impl Native for Relay {
     }
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
+        if !self.askers.allows(from) {
+            let refused = format!("`{}` isn't in the media provider's askers", owner(from));
+            tracing::warn!(provider = "media", "{refused}");
+            if let Ok(reply) = from_json(&json!({ "media": { "error": refused } })) {
+                host.send(from, reply);
+            }
+            return;
+        }
         let message = to_json(&message);
-        let line = json!({ "from": from, "message": message }).to_string();
+        let mut line = json!({ "from": from, "message": message });
+        if message.get("peaks").is_some() {
+            // Its reply goes back to this window only.
+            self.token += 1;
+            let mut origins = self.origins.lock().unwrap_or_else(PoisonError::into_inner);
+            // A reply that never came is forgotten, not kept forever.
+            if origins.len() > 256 {
+                origins.clear();
+            }
+            origins.insert(self.token, host.origin());
+            line["token"] = json!(self.token);
+        }
+        let line = line.to_string();
         if message.get("open").is_some() {
             self.document = Some(line.clone());
+        } else if message == json!("close") || message.get("close").is_some() {
+            self.document = None;
         }
         self.ensure(host);
         let Some(input) = self

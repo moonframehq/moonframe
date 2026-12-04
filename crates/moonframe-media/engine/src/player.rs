@@ -41,7 +41,12 @@ pub struct Shared {
     looping: Mutex<Option<(f64, f64)>>,
     /// The preview's longer side, pixels.
     longest: AtomicU32,
-    ring: String,
+    /// What ring names start with; the ring in use, named afresh each time
+    /// it is replaced, so a view never takes a new ring for the old one.
+    prefix: String,
+    pub ring: Mutex<String>,
+    /// Files changed on disk, each with its serial: readers of them go.
+    forgotten: Mutex<Vec<(u64, String)>>,
     pub written: AtomicU64,
     pub skipped: AtomicU64,
     pub size: Mutex<(u32, u32)>,
@@ -56,6 +61,17 @@ impl Shared {
         lock(&self.document).clone()
     }
 
+    /// The files forgotten after serial `seen`, and the newest serial.
+    fn forgotten_since(&self, seen: u64) -> (Vec<String>, u64) {
+        let forgotten = lock(&self.forgotten);
+        let paths = forgotten
+            .iter()
+            .filter(|(serial, _)| *serial > seen)
+            .map(|(_, path)| path.clone())
+            .collect();
+        (paths, forgotten.last().map_or(seen, |(serial, _)| *serial))
+    }
+
     fn looping(&self) -> Option<(f64, f64)> {
         *lock(&self.looping)
     }
@@ -68,8 +84,8 @@ pub struct Player {
 }
 
 impl Player {
-    /// A player with an empty document, paused at 0, drawing into the ring
-    /// `ring`.
+    /// A player with an empty document, paused at 0, drawing into rings
+    /// named `ring-1`, `ring-2`, ...
     pub fn new(ring: &str) -> Self {
         let (clock, output) = output::open();
         let shared = Arc::new(Shared {
@@ -79,7 +95,9 @@ impl Player {
             stop: AtomicBool::new(false),
             looping: Mutex::new(None),
             longest: AtomicU32::new(PREVIEW),
-            ring: ring.to_owned(),
+            prefix: ring.to_owned(),
+            ring: Mutex::new(String::new()),
+            forgotten: Mutex::new(Vec::new()),
             written: AtomicU64::new(0),
             skipped: AtomicU64::new(0),
             size: Mutex::new((0, 0)),
@@ -155,6 +173,22 @@ impl Player {
         }
     }
 
+    /// Reads `path` afresh: it changed on disk.
+    pub fn forget(&self, path: &str) {
+        let mut forgotten = lock(&self.shared.forgotten);
+        let serial = forgotten.last().map_or(1, |(serial, _)| serial + 1);
+        forgotten.push((serial, path.to_owned()));
+        drop(forgotten);
+        self.shared.version.fetch_add(1, Ordering::AcqRel);
+        let at = self.position();
+        self.shared.clock.jump(at);
+    }
+
+    /// The ring the preview is in now.
+    pub fn ring(&self) -> String {
+        lock(&self.shared.ring).clone()
+    }
+
     pub fn looping(&self) -> Option<(f64, f64)> {
         self.shared.looping()
     }
@@ -205,6 +239,7 @@ fn mix(shared: &Shared) {
     // The generation mixed for, and the timeline time mixed up to.
     let mut place: Option<(u64, f64)> = None;
     let mut version = u64::MAX;
+    let mut forgotten = 0;
     while !shared.stop.load(Ordering::Acquire) {
         let (generation, now) = clock.position();
         if place.is_none_or(|(of, _)| of != generation) {
@@ -214,6 +249,11 @@ fn mix(shared: &Shared) {
         if seen != version {
             version = seen;
             mixer.retry();
+            let (paths, newest) = shared.forgotten_since(forgotten);
+            forgotten = newest;
+            for path in paths {
+                mixer.forget(&path);
+            }
         }
         if clock.queued() >= AHEAD {
             thread::sleep(Duration::from_millis(4));
@@ -246,6 +286,8 @@ fn mix(shared: &Shared) {
 fn draw(shared: &Shared) {
     let mut compositor = Compositor::new(2, 2);
     let mut ring: Option<(Writer, usize)> = None;
+    let mut rings = 0;
+    let mut forgotten = 0;
     // What was drawn last: generation, version, frame and size.
     let mut drawn = (u64::MAX, u64::MAX, i64::MIN, (0, 0));
     while !shared.stop.load(Ordering::Acquire) {
@@ -277,15 +319,26 @@ fn draw(shared: &Shared) {
         }
         if version != drawn.1 {
             compositor.retry();
+            let (paths, newest) = shared.forgotten_since(forgotten);
+            forgotten = newest;
+            for path in paths {
+                compositor.forget(&path);
+            }
         }
         drawn = wanted;
         let canvas = compositor.draw(&document, frame as f64 / fps, size.0, size.1);
         let bytes = canvas.pixels.len();
         if ring.as_ref().is_none_or(|(_, room)| *room < bytes) {
-            // The old ring goes first: the name is reused.
-            ring = None;
-            match Writer::create(&shared.ring, SLOTS, bytes) {
-                Ok(writer) => ring = Some((writer, bytes)),
+            // A new name: a view showing the old ring sees the change, as
+            // a new ring under the old name could start at the frame
+            // number it already showed.
+            rings += 1;
+            let name = format!("{}-{rings}", shared.prefix);
+            match Writer::create(&name, SLOTS, bytes) {
+                Ok(writer) => {
+                    ring = Some((writer, bytes));
+                    *lock(&shared.ring) = name;
+                },
                 Err(error) => {
                     eprintln!("frame ring: {error}");
                     thread::sleep(Duration::from_millis(100));

@@ -58,9 +58,10 @@ impl Options {
         Ok(Self {
             path: checked(&expand(path))?,
             hevc,
-            size: number("width")
-                .zip(number("height"))
-                .map(|(w, h)| (w as u32 & !1, h as u32 & !1)),
+            size: match number("width").zip(number("height")) {
+                Some((width, height)) => Some(size(width as u32, height as u32)?),
+                None => None,
+            },
             bitrate: number("bitrate").map(|rate| rate as usize),
         })
     }
@@ -221,22 +222,30 @@ fn run(
     report: &dyn Fn(f64),
     cancel: &AtomicBool,
 ) -> Result<(), String> {
-    let partial = partial_path(&options.path);
-    let result = write(document, options, &partial, report, cancel);
-    match result {
-        Ok(()) => std::fs::rename(&partial, &options.path)
-            .map_err(|error| format!("{}: {error}", options.path.display())),
-        Err(error) => {
-            let _ = std::fs::remove_file(&partial);
-            Err(error)
-        },
-    }
+    // Written in a folder of its own, which nobody else can write in, then
+    // moved into place whole.
+    let folder = crate::cache::private_folder(&options.path)?;
+    let partial = folder.join(options.path.file_name().unwrap_or_default());
+    let result = write(document, options, &partial, report, cancel).and_then(|()| {
+        std::fs::rename(&partial, &options.path)
+            .map_err(|error| format!("{}: {error}", options.path.display()))
+    });
+    let _ = std::fs::remove_dir_all(&folder);
+    result
 }
 
-fn partial_path(path: &Path) -> PathBuf {
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(".partial");
-    path.with_file_name(name)
+/// The longest side a movie may have: 8K.
+const LONGEST: u32 = 7680;
+
+/// `width` by `height` if a movie may be that size: even, 16 to 7680.
+fn size(width: u32, height: u32) -> Result<(u32, u32), String> {
+    let (width, height) = (width & !1, height & !1);
+    if !(16..=LONGEST).contains(&width) || !(16..=LONGEST).contains(&height) {
+        return Err(format!(
+            "a movie is 16 to {LONGEST} pixels a side, not {width} × {height}"
+        ));
+    }
+    Ok((width, height))
 }
 
 fn fail(what: &'static str) -> impl Fn(ffmpeg::Error) -> String {
@@ -250,12 +259,8 @@ fn write(
     report: &dyn Fn(f64),
     cancel: &AtomicBool,
 ) -> Result<(), String> {
-    let (width, height) = options
-        .size
-        .unwrap_or((document.width & !1, document.height & !1));
-    if width < 2 || height < 2 {
-        return Err("export needs a size".into());
-    }
+    let (width, height) = options.size.unwrap_or((document.width, document.height));
+    let (width, height) = size(width, height)?;
     let fps = if document.fps > 0. {
         document.fps
     } else {
@@ -321,7 +326,13 @@ fn write(
         if cancel.load(Ordering::Acquire) {
             return Err("cancelled".into());
         }
-        let canvas = compositor.draw(document, number as f64 / fps, width, height);
+        compositor.draw(document, number as f64 / fps, width, height);
+        // A file gone or damaged fails the export rather than leaving a
+        // black stretch in a movie said to be done.
+        if let Some(problem) = compositor.problem() {
+            return Err(problem);
+        }
+        let canvas = &compositor.canvas;
         let (luma, chroma) = canvas.to_nv12();
         let row = width as usize;
         for (plane, packed) in [luma, chroma].iter().enumerate() {
@@ -343,6 +354,9 @@ fn write(
                 let count = frame_size.min(due - sound_written);
                 let at = sound_written as f64 / f64::from(rate);
                 let samples = mixer.mix(document, at, count);
+                if let Some(problem) = mixer.problem() {
+                    return Err(problem);
+                }
                 let mut frame = AudioFrame::new(
                     Sample::F32(sample::Type::Planar),
                     count,
@@ -453,19 +467,35 @@ fn drain(
 ) -> Result<(), String> {
     let base = encoder.time_base();
     let mut packet = ffmpeg::Packet::empty();
-    while encoder.receive_packet(&mut packet).is_ok() {
-        packet.set_stream(index);
-        packet.rescale_ts(base, stream_base);
-        packet
-            .write_interleaved(output)
-            .map_err(|error| format!("writing: {error}"))?;
+    loop {
+        match encoder.receive_packet(&mut packet) {
+            Ok(()) => {
+                packet.set_stream(index);
+                packet.rescale_ts(base, stream_base);
+                packet
+                    .write_interleaved(output)
+                    .map_err(|error| format!("writing: {error}"))?;
+            },
+            // Nothing more for now, or nothing more at all.
+            Err(ffmpeg::Error::Eof) => return Ok(()),
+            Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::util::error::EAGAIN => {
+                return Ok(());
+            },
+            Err(error) => return Err(format!("encoding: {error}")),
+        }
     }
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::checked;
+    use super::{checked, size};
+
+    #[test]
+    fn movies_have_a_bounded_size() {
+        assert_eq!(size(1921, 1081), Ok((1920, 1080)));
+        assert!(size(100_000, 100_000).is_err());
+        assert!(size(8, 8).is_err());
+    }
 
     #[test]
     fn exports_only_write_movies() {

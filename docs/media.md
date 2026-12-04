@@ -26,10 +26,15 @@ ui.video { source = app.media.ring } ◄──────── frame ring ─�
   `"building"` meanwhile; it needs `brew install ffmpeg pkg-config`). A
   bundle carries it with `PAYLOAD=DIR just bundle-app`, or it is found beside
   the app, on the `PATH`, or at `MOONFRAME_MEDIA_ENGINE`.
+- Only the mods named in `askers` may send it anything: it reads the files
+  they name and writes the movies they export. Any other mod is refused
+  with `{ media = { error = ... } }`.
 - The engine reads only local files, by absolute path, through FFmpeg's
-  `file` protocol: no addresses, and no playlist reaches past the file.
-- If the engine stops it starts again, and is handed the last document
-  opened. Other messages sent while it is down are dropped, as for any link.
+  `file` protocol and the demuxers of single-file containers: no addresses,
+  and no playlist (HLS, concat lists) reaches past the file.
+- If the engine stops it starts again, waiting longer after each quick
+  failure, and is handed the last document opened (none after `close`).
+  Other messages sent while it is down are dropped, as for any link.
 
 An app declares the provider:
 
@@ -38,6 +43,10 @@ An app declares the provider:
 kind    = "native"
 # While playing, the playhead moves 20 times a second: only the newest matters.
 publish = "latest"
+
+[settings]
+# The mods that may open files, probe them and export.
+askers = ["editor"]
 ```
 
 and shows the preview:
@@ -59,8 +68,8 @@ ui.video { source = app.media and app.media.ring or "", color = "rec709" }
 | `{ preview = 1920 }` | The preview's longer side in pixels (1280 by default). |
 | `{ probe = path }` or `{ probe = { path, ... } }` | Learns about files not in the document, for an import. |
 | `{ refresh = path }` | Learns about a file again: it changed. |
-| `{ peaks = { path, rate, from, to } }` | Replies to the mod that asked with `{ peaks = { path, rate, from, values } }`: the waveform over `from .. to` seconds, at most `rate` a second (100), at most 8,000 values. |
-| `{ export = { path, codec, width, height, bitrate } }` | Writes a movie: `path` is absolute, ends in `.mp4` or `.mov`, has no `..` and its folder is there; `codec` is `"h264"` (default) or `"hevc"`, the size the document's unless given. |
+| `{ peaks = { path, rate, from, to } }` | Replies to the mod that asked, in the window that asked, with `{ peaks = { path, rate, from, values } }`: the waveform over `from .. to` seconds, at most `rate` a second (100), at most 8,000 values. |
+| `{ export = { path, codec, width, height, bitrate } }` | Writes a movie: `path` is absolute, ends in `.mp4` or `.mov`, has no `..` and its folder is there; `codec` is `"h264"` (default) or `"hevc"`; the size, 16 to 7680 a side, the document's unless given. It is written in a private folder beside `path` and moved there whole; a file missing or damaged fails it. |
 | `{ export = false }` | Cancels the export; nothing is left. |
 
 ## `app.media`
@@ -70,7 +79,7 @@ ui.video { source = app.media and app.media.ring or "", color = "rec709" }
   ready = true,              -- false while the engine builds or failed
   state = "building",        -- only when not ready: "building" or "failed"
   error = nil,               -- what went wrong, if something did
-  ring = "moonframe-media-4242", color = "rec709",
+  ring = "mf-media-4242-1", color = "rec709",  -- a new name when the ring is replaced
   open = true,               -- a document is open
   playing = false,
   playhead = 12.48,          -- seconds
@@ -84,7 +93,7 @@ ui.video { source = app.media and app.media.ring or "", color = "rec709" }
       duration = 102.4, fps = 25, width = 3840, height = 2160,
       video = true, audio = true,
       video_codec = "hevc", audio_codec = "aac", sample_rate = 48000, channels = 2,
-      thumbs = { every = 2.0, width = 192, height = 108, files = { "/…/thumb-00.png", ... } },
+      thumbs = { every = 2.0, width = 192, height = 108, count = 48, pattern = "/…/thumb-%02d.png" },
       peaks = { rate = 100, count = 10240, file = "/…/peaks.json" },
       error = nil,
     },
@@ -93,11 +102,13 @@ ui.video { source = app.media and app.media.ring or "", color = "rec709" }
 }
 ```
 
-- `files` is keyed by path, and its `duration`, `fps`, `width`, `height`,
+- `files` holds the open document's files and the 32 last probed, keyed
+  by path, so it stays within a provider's bounds. Its `duration`, `fps`, `width`, `height`,
   `video` and `audio` are `moonframe_edit::Media`'s keys: copy them into
   `document.media[id]`.
-- The thumbnail for `t` seconds into a file is `files[floor(t / every) + 1]`
-  in Luau. They are PNGs in the user's caches, for `ui.image`.
+- The thumbnail for `t` seconds into a file is
+  `string.format(thumbs.pattern, math.min(math.floor(t / thumbs.every), thumbs.count - 1))`.
+  They are PNGs in the user's caches, for `ui.image`.
 - `peaks.file` is JSON, `{ "rate": 100, "peaks": [0.12, ...] }`, each the
   loudest sample of its hundredth of a second, 0 to 1. Ask with `peaks` for
   values in Luau.

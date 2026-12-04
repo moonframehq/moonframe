@@ -16,6 +16,9 @@ use {
 
 /// The most peaks one reply carries: a provider line holds 10,000 values.
 const MOST_PEAKS: usize = 8000;
+/// Files probed outside the document that stay in `app.media.files`, the
+/// newest first.
+const RECENT: usize = 32;
 
 pub struct Engine {
     player: Player,
@@ -23,8 +26,9 @@ pub struct Engine {
     export: Option<Export>,
     /// Whether a document is open.
     open: bool,
+    /// Files probed outside the document, the newest last.
+    probed: std::collections::VecDeque<String>,
     error: Option<String>,
-    ring: String,
     told: Value,
 }
 
@@ -37,13 +41,13 @@ impl Engine {
             files: Files::new(),
             export: None,
             open: false,
+            probed: std::collections::VecDeque::new(),
             error: None,
-            ring,
             told: Value::Null,
         }
     }
 
-    pub fn obey(&mut self, from: &str, message: &Value) {
+    pub fn obey(&mut self, from: &str, token: Option<u64>, message: &Value) {
         let number = |key: &str| message.get(key).and_then(Value::as_f64);
         match message {
             Value::String(word) => self.word(word),
@@ -72,6 +76,11 @@ impl Engine {
                     {
                         if let Some(path) = path.as_str() {
                             self.files.want(path);
+                            self.probed.retain(|probed| probed != path);
+                            self.probed.push_back(path.to_owned());
+                            if self.probed.len() > RECENT {
+                                self.probed.pop_front();
+                            }
                         }
                     }
                 } else if let Some(paths) = fields.get("refresh") {
@@ -81,11 +90,12 @@ impl Engine {
                     {
                         if let Some(path) = path.as_str() {
                             self.files.refresh(path);
+                            self.player.forget(path);
                         }
                     }
                 } else if let Some(asked) = fields.get("peaks") {
                     let reply = self.peaks(asked);
-                    send(from, &json!({ "peaks": reply }));
+                    send(from, token, &json!({ "peaks": reply }));
                 } else if let Some(export) = fields.get("export") {
                     self.export(export);
                 } else if fields.contains_key("connected") {
@@ -195,7 +205,7 @@ impl Engine {
         let document = self.player.document();
         json!({
             "ready": true,
-            "ring": self.ring,
+            "ring": self.player.ring(),
             "color": "rec709",
             "open": self.open,
             "playing": self.player.playing(),
@@ -210,7 +220,13 @@ impl Engine {
                 "written": shared.written.load(std::sync::atomic::Ordering::Relaxed),
                 "skipped": shared.skipped.load(std::sync::atomic::Ordering::Relaxed),
             },
-            "files": self.files.table(),
+            "files": self.files.table(
+                document
+                    .media
+                    .values()
+                    .map(|media| media.path.as_str())
+                    .chain(self.probed.iter().map(String::as_str)),
+            ),
             "export": self.export.as_ref().map(Export::state),
             "error": self.error,
         })
@@ -226,8 +242,8 @@ impl Engine {
     }
 }
 
-fn send(to: &str, msg: &Value) {
-    line(&json!({ "send": { "to": to, "msg": msg } }));
+fn send(to: &str, token: Option<u64>, msg: &Value) {
+    line(&json!({ "send": { "to": to, "msg": msg, "token": token } }));
 }
 
 fn line(value: &Value) {

@@ -1,8 +1,9 @@
 //! Moonframe's media engine. The `media` provider (crates/moonframe-media,
 //! the `native` feature) starts it and relays: messages come on stdin as
-//! `{"from": MOD, "message": ...}` lines; it answers on stdout with
-//! `{"publish": STATE}` lines (`app.media`) and `{"send": {"to": MOD,
-//! "msg": ...}}` lines (a reply to one mod).
+//! `{"from": MOD, "message": ..., "token": N}` lines; it answers on stdout
+//! with `{"publish": STATE}` lines (`app.media`) and `{"send": {"to": MOD,
+//! "msg": ..., "token": N}}` lines (a reply to one mod, carrying the token
+//! of the request it answers).
 //!
 //! Messages (`docs/media.md` has the whole of it):
 //! `{ open = DOCUMENT }`, `"close"`, `"play"`, `"pause"`, `"toggle"`,
@@ -57,7 +58,7 @@ fn main() {
         std::process::exit(cli::run(&arguments));
     }
     let mut engine = engine::Engine::new();
-    let (sender, messages) = mpsc::channel::<Option<(String, Value)>>();
+    let (sender, messages) = mpsc::channel::<Option<(String, Value, Option<u64>)>>();
     thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else {
@@ -70,8 +71,9 @@ fn main() {
                         .and_then(Value::as_str)
                         .unwrap_or_default()
                         .to_owned();
+                    let token = value.get("token").and_then(Value::as_u64);
                     let message = value.get("message").cloned().unwrap_or(value);
-                    if sender.send(Some((from, message))).is_err() {
+                    if sender.send(Some((from, message, token))).is_err() {
                         return;
                     }
                 },
@@ -88,7 +90,7 @@ fn main() {
             Err(RecvTimeoutError::Timeout) => None,
         };
         // Everything waiting at once: of several seeks, the last is enough.
-        let mut batch: Vec<(String, Value)> = first.into_iter().collect();
+        let mut batch: Vec<(String, Value, Option<u64>)> = first.into_iter().collect();
         let mut closed = false;
         for message in messages.try_iter() {
             match message {
@@ -97,12 +99,12 @@ fn main() {
             }
         }
         let seeks = |message: &Value| message.get("seek").or(message.get("scrub")).is_some();
-        let last_seek = batch.iter().rposition(|(_, message)| seeks(message));
-        for (index, (from, message)) in batch.iter().enumerate() {
+        let last_seek = batch.iter().rposition(|(_, message, _)| seeks(message));
+        for (index, (from, message, token)) in batch.iter().enumerate() {
             if seeks(message) && Some(index) != last_seek {
                 continue;
             }
-            engine.obey(from, message);
+            engine.obey(from, *token, message);
         }
         engine.tick();
         engine.publish();

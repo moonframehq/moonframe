@@ -47,7 +47,7 @@ fn probe(paths: &[String]) -> Result<(), String> {
     }
     loop {
         thread::sleep(Duration::from_millis(50));
-        let table = files.table();
+        let table = files.table(paths.iter().map(String::as_str));
         if paths
             .iter()
             .all(|path| table[path]["pending"] == json!(false))

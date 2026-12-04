@@ -5,7 +5,8 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
-    time::UNIX_EPOCH,
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 /// The folder everything is cached under: `MOONFRAME_MEDIA_CACHE`, else the
@@ -46,19 +47,83 @@ fn fnv(bytes: &[u8]) -> u64 {
     })
 }
 
-/// Writes `bytes` to `path` whole or not at all: a reader never sees half.
+/// A name no other writer uses: this process, a count and the time.
+pub fn unique() -> String {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.subsec_nanos());
+    format!(
+        "{}-{}-{nanos}",
+        std::process::id(),
+        COUNT.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+/// Writes `bytes` to `path` whole or not at all: a reader never sees half,
+/// and two writers (two apps probing one file) never share a partial file.
 pub fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let partial = path.with_extension("partial");
-    let mut file =
-        fs::File::create(&partial).map_err(|error| format!("{}: {error}", partial.display()))?;
-    file.write_all(bytes)
-        .and_then(|()| fs::rename(&partial, path))
-        .map_err(|error| format!("{}: {error}", path.display()))
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}.partial", unique()));
+    let partial = path.with_file_name(name);
+    let written = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&partial)
+        .and_then(|mut file| file.write_all(bytes))
+        .and_then(|()| fs::rename(&partial, path));
+    if written.is_err() {
+        let _ = fs::remove_file(&partial);
+    }
+    written.map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// A folder only this process can write in, made beside `path` (in its
+/// folder): what a movie is written into before it is moved into place, so
+/// nobody else can plant a link where it is written.
+pub fn private_folder(path: &Path) -> Result<PathBuf, String> {
+    let mut name = std::ffi::OsString::from(".");
+    name.push(path.file_name().unwrap_or_default());
+    name.push(format!(".{}.export", unique()));
+    let folder = path.with_file_name(name);
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder
+        .create(&folder)
+        .map_err(|error| format!("{}: {error}", folder.display()))?;
+    Ok(folder)
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::fnv;
+
+    #[test]
+    fn writes_never_share_a_partial_file() {
+        let dir = std::env::temp_dir().join(format!("moonframe-media-cache-{}", super::unique()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("thumbs.json");
+        super::write(&file, b"one").unwrap();
+        super::write(&file, b"two").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"two");
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            1,
+            "no partial file left"
+        );
+        let folder = super::private_folder(&dir.join("cut.mp4")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn keys_are_stable() {

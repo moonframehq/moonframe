@@ -21,6 +21,9 @@ struct Readers<T> {
     open: HashMap<(String, String), (T, u64)>,
     /// Files that would not open, so they aren't tried each frame.
     failed: HashMap<String, String>,
+    /// The first thing that went wrong since it was last asked: an export
+    /// fails on it, a preview shows what it can.
+    problem: Option<String>,
     uses: u64,
 }
 
@@ -29,6 +32,7 @@ impl<T> Readers<T> {
         Self {
             open: HashMap::new(),
             failed: HashMap::new(),
+            problem: None,
             uses: 0,
         }
     }
@@ -39,7 +43,8 @@ impl<T> Readers<T> {
         path: &str,
         open: impl FnOnce(&str) -> Result<T, String>,
     ) -> Option<&mut T> {
-        if self.failed.contains_key(path) {
+        if let Some(error) = self.failed.get(path) {
+            self.problem.get_or_insert_with(|| error.clone());
             return None;
         }
         let key = (track.to_owned(), path.to_owned());
@@ -50,6 +55,7 @@ impl<T> Readers<T> {
                 },
                 Err(error) => {
                     eprintln!("{error}");
+                    self.problem.get_or_insert_with(|| error.clone());
                     self.failed.insert(path.to_owned(), error);
                     return None;
                 },
@@ -72,6 +78,17 @@ impl<T> Readers<T> {
     /// Tries files that failed again: one may be there now.
     fn retry(&mut self) {
         self.failed.clear();
+    }
+
+    /// Drops the readers of `path`, which changed on disk.
+    fn forget(&mut self, path: &str) {
+        self.open.retain(|(_, open), _| open != path);
+        self.failed.remove(path);
+    }
+
+    fn noted(&mut self, error: String) {
+        eprintln!("{error}");
+        self.problem.get_or_insert(error);
     }
 }
 
@@ -108,7 +125,7 @@ impl Compositor {
                         .lay(rect, frame.data(0), frame.stride(0), layer.opacity)
                 },
                 Ok(None) => {},
-                Err(error) => eprintln!("{}: {error}", layer.path),
+                Err(error) => self.readers.noted(format!("{}: {error}", layer.path)),
             }
         }
         self.readers.done();
@@ -117,6 +134,16 @@ impl Compositor {
 
     pub fn retry(&mut self) {
         self.readers.retry();
+    }
+
+    /// What went wrong since last asked, if anything.
+    pub fn problem(&mut self) -> Option<String> {
+        self.readers.problem.take()
+    }
+
+    /// Reads `path` afresh from now on.
+    pub fn forget(&mut self, path: &str) {
+        self.readers.forget(path);
     }
 }
 
@@ -159,7 +186,7 @@ impl Mixer {
             };
             self.scratch.clear();
             if let Err(error) = source.read(span.source, count, &mut self.scratch) {
-                eprintln!("{}: {error}", span.path);
+                self.readers.noted(format!("{}: {error}", span.path));
                 continue;
             }
             let (from, step) = (span.gain.0, (span.gain.1 - span.gain.0) / count as f32);
@@ -180,5 +207,15 @@ impl Mixer {
 
     pub fn retry(&mut self) {
         self.readers.retry();
+    }
+
+    /// What went wrong since last asked, if anything.
+    pub fn problem(&mut self) -> Option<String> {
+        self.readers.problem.take()
+    }
+
+    /// Reads `path` afresh from now on.
+    pub fn forget(&mut self, path: &str) {
+        self.readers.forget(path);
     }
 }

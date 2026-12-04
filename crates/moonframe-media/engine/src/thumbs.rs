@@ -17,10 +17,11 @@ const MOST: usize = 48;
 const STEP: f64 = 2.;
 
 /// The thumbnails of `path`, made in `dir` unless they are there already:
-/// `{ every, width, height, files }`, the file for time `t` being
-/// `files[floor(t / every)]`.
+/// `{ every, width, height, count, pattern }`, the file for time `t` being
+/// `pattern` formatted with `floor(t / every)` (below `count`). A pattern,
+/// not a list, keeps what is published small.
 pub fn thumbs(path: &str, dir: &Path, duration: f64) -> Result<Value, String> {
-    let index = dir.join("thumbs.json");
+    let index = dir.join("thumbs-2.json");
     if let Ok(text) = std::fs::read_to_string(&index)
         && let Ok(value) = serde_json::from_str::<Value>(&text)
     {
@@ -39,17 +40,18 @@ pub fn thumbs(path: &str, dir: &Path, duration: f64) -> Result<Value, String> {
         & !1)
         .max(2);
     let mut encoder = png_encoder(width, HEIGHT)?;
-    let mut files = Vec::new();
+    let pattern = dir.join("thumb-%02d.png").to_string_lossy().into_owned();
+    let mut made = 0;
     for at in (0..count).map(|i| i as f64 * every) {
         let Some(frame) = source.rgba_at(at, width, HEIGHT)? else {
-            continue;
+            break;
         };
         let rgb = drop_alpha(frame);
-        let file = dir.join(format!("thumb-{:02}.png", files.len()));
+        let file = dir.join(format!("thumb-{made:02}.png"));
         cache::write(&file, &encode(&mut encoder, &rgb)?)?;
-        files.push(file.to_string_lossy().into_owned());
+        made += 1;
     }
-    let value = json!({ "every": every, "width": width, "height": HEIGHT, "files": files });
+    let value = json!({ "every": every, "width": width, "height": HEIGHT, "count": made, "pattern": pattern });
     cache::write(&index, value.to_string().as_bytes())?;
     Ok(value)
 }

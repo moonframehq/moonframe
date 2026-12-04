@@ -24,8 +24,10 @@ pub mod timeline;
 #[cfg(feature = "native")]
 pub use native::native;
 
-/// The ring `ui.video { source = RING }` shows the preview from.
-pub const RING: &str = "moonframe-media";
+/// What the preview's rings are called: `mf-media-<pid>-<n>`, `n` counting
+/// each ring made (`app.media.ring` says which is in use), within the 30
+/// bytes a ring's name may take.
+pub const RING: &str = "mf-media";
 
 /// What an engine binary is called, beside the app or on the `PATH`.
 pub const ENGINE: &str = "moonframe-media-engine";

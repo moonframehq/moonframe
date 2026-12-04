@@ -234,13 +234,13 @@ fn probes_make_thumbnails_and_peaks() {
         (found["video"].clone(), found["audio"].clone()),
         (json!(true), json!(true))
     );
-    let files = found["thumbs"]["files"].as_array().unwrap();
-    assert_eq!(files.len(), 3, "one each 2 s");
-    assert!(
-        files
-            .iter()
-            .all(|file| Path::new(file.as_str().unwrap()).exists())
-    );
+    let thumbs = &found["thumbs"];
+    assert_eq!(thumbs["count"], json!(3), "one each 2 s");
+    let pattern = thumbs["pattern"].as_str().unwrap();
+    for index in 0..3 {
+        let file = pattern.replace("%02d", &format!("{index:02}"));
+        assert!(Path::new(&file).exists(), "{file}");
+    }
     assert_eq!(found["peaks"]["count"], json!(600), "100 a second");
     // The tone's amplitude is 1/8.
     assert!((loudest - 0.125).abs() < 0.01, "{loudest}");
@@ -260,7 +260,6 @@ fn plays_composites_and_exports_a_document() {
         })
     });
     assert_eq!(state["duration"], json!(3.0));
-    let ring = state["ring"].as_str().unwrap().to_owned();
 
     // Paused, a seek draws its frame: V2's red over V1.
     engine.send(json!({ "seek": 1.5 }));
@@ -269,11 +268,18 @@ fn plays_composites_and_exports_a_document() {
         state["preview"]["written"] != written || state["preview"]["width"] == json!(320)
     });
     thread::sleep(Duration::from_millis(200));
-    assert!(red(middle(&ring)), "{:?}", middle(&ring));
+    assert!(
+        red(middle(engine.state["ring"].as_str().unwrap())),
+        "{:?}",
+        middle(engine.state["ring"].as_str().unwrap())
+    );
     engine.send(json!({ "seek": 0.5 }));
     engine.state("the frame at 0.5", |state| state["playhead"] == json!(0.5));
     thread::sleep(Duration::from_millis(200));
-    assert!(!red(middle(&ring)), "V1 alone at 0.5");
+    assert!(
+        !red(middle(engine.state["ring"].as_str().unwrap())),
+        "V1 alone at 0.5"
+    );
 
     // A hidden track shows nothing.
     document["tracks"][0]["hidden"] = json!(true);
@@ -281,7 +287,10 @@ fn plays_composites_and_exports_a_document() {
     engine.send(json!({ "seek": 1.5 }));
     engine.state("the frame at 1.5", |state| state["playhead"] == json!(1.5));
     thread::sleep(Duration::from_millis(200));
-    assert!(!red(middle(&ring)), "V2 hidden");
+    assert!(
+        !red(middle(engine.state["ring"].as_str().unwrap())),
+        "V2 hidden"
+    );
     document["tracks"][0]["hidden"] = json!(false);
     engine.send(json!({ "open": document }));
 
@@ -336,6 +345,41 @@ fn plays_composites_and_exports_a_document() {
     assert!(
         (loudest - 0.0625).abs() < 0.012,
         "-6 dB of 1/8, the muted 880 Hz left out: {loudest}"
+    );
+
+    // An export with a file gone fails, and leaves nothing.
+    let mut broken = document.clone();
+    broken["media"]["m1"]["path"] = json!(dir.join("gone.mp4"));
+    engine.send(json!({ "open": broken }));
+    let failed_movie = dir.join("failed.mp4");
+    engine.send(json!({ "export": { "path": failed_movie } }));
+    let failed = engine.state("the failed export", |state| {
+        state["export"]["path"] == json!(failed_movie)
+            && state["export"]["state"] != json!("running")
+    });
+    assert_eq!(
+        failed["export"]["state"],
+        json!("failed"),
+        "{:#}",
+        failed["export"]
+    );
+    assert!(!failed_movie.exists());
+    assert!(
+        std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .all(|entry| !entry.file_name().to_string_lossy().ends_with(".export")),
+        "no private folder left"
+    );
+
+    // A size past 8K is refused before anything is made.
+    engine.send(
+        json!({ "export": { "path": dir.join("huge.mp4"), "width": 100_000, "height": 100_000 } }),
+    );
+    let refused = engine.state("the refusal", |state| state["error"].is_string());
+    assert!(
+        refused["error"].as_str().unwrap().contains("pixels a side"),
+        "{refused:#}"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

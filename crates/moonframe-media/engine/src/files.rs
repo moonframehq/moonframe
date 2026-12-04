@@ -72,12 +72,15 @@ impl Files {
         self.want(path);
     }
 
-    /// Every file, as published.
-    pub fn table(&self) -> Value {
+    /// The files `paths` names, as published: only those, so what is
+    /// published stays within a provider's bounds however many files were
+    /// ever asked about.
+    pub fn table<'a>(&self, paths: impl IntoIterator<Item = &'a str>) -> Value {
+        let table = lock(&self.table);
         Value::Object(
-            lock(&self.table)
-                .iter()
-                .map(|(path, value)| (path.clone(), value.clone()))
+            paths
+                .into_iter()
+                .filter_map(|path| Some((path.to_owned(), table.get(path)?.clone())))
                 .collect(),
         )
     }
