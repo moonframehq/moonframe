@@ -55,11 +55,17 @@ impl ModWindow {
         cx: &mut App,
     ) -> Option<WindowHandle<Root>> {
         let display = chosen(sizing.place.display, cx);
-        let screen = display
-            .clone()
-            .or_else(|| cx.primary_display())
-            .map(|display| display.bounds().size)
-            .map(|screen| (f32::from(screen.width), f32::from(screen.height)));
+        // A panel fits the screen the pointer is on; another window, the
+        // one it opens on.
+        let at_pointer = sizing.place.panel.then(|| panel::pointer(cx)).flatten();
+        let screen = match &at_pointer {
+            Some((_, screen)) => Some(screen.visible_bounds().size),
+            None => display
+                .clone()
+                .or_else(|| cx.primary_display())
+                .map(|display| display.bounds().size),
+        }
+        .map(|screen| (f32::from(screen.width), f32::from(screen.height)));
         let hidden = sizing.titlebar == Titlebar::Hidden;
         let (opens, smallest) = fitted(sizing, screen);
         let opens = size(px(opens.0), px(opens.1));
@@ -68,7 +74,6 @@ impl ModWindow {
             .corner
             .zip(display.clone().or_else(|| cx.primary_display()));
         let display_id = display.map(|display| display.id());
-        let at_pointer = sizing.place.panel.then(|| panel::pointer(cx)).flatten();
         let (display_id, bounds) = match (cornered, at_pointer) {
             (Some((corner, screen)), _) => (
                 Some(screen.id()),

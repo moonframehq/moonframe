@@ -1284,7 +1284,10 @@ end,
   keyboard without bringing the app forward (a non-activating panel on
   macOS, where the pointer is read; elsewhere it opens centred); and
   closed once another window takes the keyboard, so a click elsewhere puts
-  it away. Not with `display` or `fullscreen`. Close a mod's own window
+  it away. Not with `display` or `fullscreen`. Only the app's own mods
+  (the built-in app, the user's folder, a profile's app package) may open
+  a panel: never an installed package's, an embedder's entry or a scratch
+  window, since a panel lies over every app and takes the keyboard. Close a mod's own window
   from its `update` with `{ close = "<mod>" }`: `app:command`
   `close-window` runs in the main window and would close that.
 - `app:window` with a folder, `{ open = "/abs/path/to/mod", state =

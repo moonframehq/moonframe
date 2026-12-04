@@ -33,6 +33,12 @@ impl MoonframeApp {
                 .any(|handle| handle.window_id() == id)
     }
 
+    /// The miniapps outside the app's layers, for a test to add one.
+    #[cfg(all(test, unix, feature = "markdown"))]
+    pub(crate) fn entries_for_tests(&self, cx: &App) -> moonframe_core::entries::Entries {
+        self.hub.read(cx).entries().clone()
+    }
+
     /// The window open on the mod `name`, if any.
     #[cfg(all(test, unix, feature = "markdown"))]
     pub(crate) fn mod_window_handle(&self, name: &str) -> Option<WindowHandle<component::Root>> {
@@ -177,6 +183,23 @@ impl MoonframeApp {
         cx: &mut Context<Self>,
     ) {
         if from.starts_with(moonframe_core::DEMO) {
+            return;
+        }
+        // A panel lies over every app and takes the keyboard without the
+        // app coming forward: only the app's own mods may open one, never
+        // a package's, an embedder's entry or a scratch window.
+        let panel = match &request {
+            WindowRequest::Open { place, .. } => place.is_some_and(|place| place.panel),
+            WindowRequest::Scratch(request) => request.place.is_some_and(|place| place.panel),
+            WindowRequest::Close(_) => false,
+        };
+        if panel
+            && (matches!(request, WindowRequest::Scratch(_)) || !self.workspace.own_module(from))
+        {
+            self.workspace.refuse(
+                from,
+                Error::new("`app:window`: only the app's own mods open panels"),
+            );
             return;
         }
         match request {
