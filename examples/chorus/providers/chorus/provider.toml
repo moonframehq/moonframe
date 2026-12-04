@@ -2,8 +2,8 @@
 # IRC backend adapters, shared as `app.chorus`. Other servers plug in as
 # `chorus-<id>` providers (../../BACKENDS.md), relayed by the `backends` mod.
 # Demo state lives in ~/.local/share/moonframe/chorus/state.json, saved
-# Campfire sessions in campfire.json and the saved IRC network in irc.json
-# there (both mode 0600), and the backend to sign in to again in backend.json.
+# Campfire sessions in campfire.json and each IRC network in irc/<network>.json
+# there (mode 0600), and the backend to sign in to again in backend.json.
 command = ["python3", "-B", "chorus.py"]
 kind    = "process"
 

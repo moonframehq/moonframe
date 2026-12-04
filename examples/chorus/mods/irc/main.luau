@@ -62,21 +62,27 @@ local function can_connect(f: Form, state: State): boolean
 	return ok
 end
 
+-- Forget what was typed, so the next open starts from the provider's defaults
+-- (the open network, or a blank form with your nick when adding another).
+local function reset(state: State)
+	state.server, state.tls, state.nick, state.channels = nil, nil, nil, nil
+	state.use_account, state.account, state.password = nil, nil, ""
+end
+
 -- Fields left nil were never edited: the provider fills them from the saved network.
 local function submit(state: State): (State, { { to: string, msg: any } }?)
-	local password = if state.use_account == false then "" else state.password
-	state.password = ""
-	return state,
-		send_provider({
-			cmd = "connect_irc",
-			server = state.server,
-			tls = state.tls,
-			nick = state.nick,
-			channels = state.channels,
-			use_account = state.use_account,
-			account = state.account,
-			password = password,
-		})
+	local payload = {
+		cmd = "connect_irc",
+		server = state.server,
+		tls = state.tls,
+		nick = state.nick,
+		channels = state.channels,
+		use_account = state.use_account,
+		account = state.account,
+		password = if state.use_account == false then "" else state.password,
+	}
+	reset(state)
+	return state, send_provider(payload)
 end
 
 local FIELDS: { [string]: string } = {
@@ -137,13 +143,14 @@ local function menu(irc: any): Element
 		ui.text { "IRC", class = "ch-demo-section" },
 		menu_action("list", "Browse channels", "Fetches the network's channel list", { cmd = "refresh_irc" }),
 		menu_action("plus", "Join a channel…", "Joins, or creates, a channel by name", { cmd = "open_modal", modal = "new-room" }),
-		menu_action("plug", "Switch network…", `{irc.server}:{irc.port}`, { cmd = "open_modal", modal = "irc" }),
+		menu_action("plus", "Add another network…", "Stays connected to this one too", { cmd = "open_modal", modal = "irc", fresh = true }),
+		menu_action("trash-2", "Forget this network", "Disconnects and drops its saved settings", { cmd = "forget_irc", network = irc.id }),
 		ui.divider(),
 		ui.row {
 			align = "center",
 			justify = "between",
 			ui.button { "Switch to Demo", icon = "sparkles", msg = { cmd = "switch_backend", backend = "demo" }, to = "provider:chorus" },
-			ui.button { "Disconnect", icon = "log-out", msg = { cmd = "disconnect_irc" }, to = "provider:chorus" },
+			ui.button { "Disconnect", icon = "log-out", msg = { cmd = "disconnect_irc", network = irc.id }, to = "provider:chorus" },
 		},
 	}
 end
@@ -177,7 +184,7 @@ return mod<<State>> {
 
 	update = function(state, msg)
 		if msg == "close" then
-			state.password = ""
+			reset(state)
 			return state, send_provider({ cmd = "close_modal" })
 		elseif msg == "submit" then
 			return submit(state)
@@ -223,6 +230,9 @@ return mod<<State>> {
 		if not chorus or chorus.modal ~= "irc" then
 			return ui.row { width = 0, height = 0 }
 		end
+		-- The dialog is about the attempt in hand: the open network, or a new,
+		-- failed, or saved one (`irc_form`), never silently the one on screen.
+		irc = chorus.irc_form or irc
 
 		local f = form(state, irc)
 		local function input(id: string, value: string, placeholder: string, change: string, extra: { [string]: any }?): Element
