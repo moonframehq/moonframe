@@ -26,6 +26,8 @@ ui.video { source = app.media.ring } ◄──────── frame ring ─�
   `"building"` meanwhile; it needs `brew install ffmpeg pkg-config`). A
   bundle carries it with `PAYLOAD=DIR just bundle-app`, or it is found beside
   the app, on the `PATH`, or at `MOONFRAME_MEDIA_ENGINE`.
+- The engine reads only local files, by absolute path, through FFmpeg's
+  `file` protocol: no addresses, and no playlist reaches past the file.
 - If the engine stops it starts again, and is handed the last document
   opened. Other messages sent while it is down are dropped, as for any link.
 
@@ -58,7 +60,7 @@ ui.video { source = app.media and app.media.ring or "", color = "rec709" }
 | `{ probe = path }` or `{ probe = { path, ... } }` | Learns about files not in the document, for an import. |
 | `{ refresh = path }` | Learns about a file again: it changed. |
 | `{ peaks = { path, rate, from, to } }` | Replies to the mod that asked with `{ peaks = { path, rate, from, values } }`: the waveform over `from .. to` seconds, at most `rate` a second (100), at most 8,000 values. |
-| `{ export = { path, codec, width, height, bitrate } }` | Writes an .mp4: `codec` is `"h264"` (default) or `"hevc"`, the size the document's unless given. |
+| `{ export = { path, codec, width, height, bitrate } }` | Writes a movie: `path` is absolute, ends in `.mp4` or `.mov`, has no `..` and its folder is there; `codec` is `"h264"` (default) or `"hevc"`, the size the document's unless given. |
 | `{ export = false }` | Cancels the export; nothing is left. |
 
 ## `app.media`

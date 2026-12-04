@@ -8,7 +8,7 @@ use {
 };
 
 pub fn probe(path: &str) -> Result<Value, String> {
-    let input = ffmpeg::format::input(&path).map_err(|error| format!("{path}: {error}"))?;
+    let input = crate::input::open(path)?;
     let duration = (input.duration() > 0)
         .then(|| input.duration() as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE));
     let mut found = json!({

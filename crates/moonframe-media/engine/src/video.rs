@@ -263,7 +263,7 @@ pub struct VideoSource {
 
 impl VideoSource {
     pub fn open(path: &str) -> Result<Self, String> {
-        let input = ffmpeg::format::input(&path).map_err(|error| format!("{path}: {error}"))?;
+        let input = crate::input::open(path)?;
         let stream = input
             .streams()
             .best(Type::Video)

@@ -65,12 +65,13 @@ fn document(path: &str) -> Result<Document, String> {
 
 fn export(document_path: &str, out: &str, hevc: bool) -> Result<(), String> {
     let document = document(document_path)?;
-    let options = Options {
-        path: out.into(),
-        hevc,
-        size: None,
-        bitrate: None,
+    let out = std::path::absolute(out).map_err(|error| format!("{out}: {error}"))?;
+    let codec = if hevc {
+        "hevc"
+    } else {
+        "h264"
     };
+    let options = Options::from_value(&json!({ "path": out, "codec": codec }))?;
     let began = Instant::now();
     let export = Export::start(document, options);
     while export.running() {

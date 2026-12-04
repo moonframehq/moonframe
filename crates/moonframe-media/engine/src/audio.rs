@@ -38,7 +38,7 @@ pub struct AudioSource {
 impl AudioSource {
     /// `path`'s sound, to be read at `rate` with `channels`.
     pub fn open(path: &str, rate: u32, channels: u16) -> Result<Self, String> {
-        let input = ffmpeg::format::input(&path).map_err(|error| format!("{path}: {error}"))?;
+        let input = crate::input::open(path)?;
         let stream = input
             .streams()
             .best(Type::Audio)

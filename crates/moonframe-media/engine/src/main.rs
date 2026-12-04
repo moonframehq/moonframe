@@ -23,6 +23,7 @@ mod cli;
 mod engine;
 mod export;
 mod files;
+mod input;
 mod output;
 mod player;
 mod probe;

@@ -56,7 +56,7 @@ impl Options {
             Some(other) => return Err(format!("no `{other}` codec: h264 or hevc")),
         };
         Ok(Self {
-            path: PathBuf::from(expand(path)),
+            path: checked(&expand(path))?,
             hevc,
             size: number("width")
                 .zip(number("height"))
@@ -64,6 +64,38 @@ impl Options {
             bitrate: number("bitrate").map(|rate| rate as usize),
         })
     }
+}
+
+/// A movie's path, refused unless it is absolute, ends in `.mp4` or `.mov`,
+/// has no `..` and goes in a folder that is there: an export only ever
+/// writes (or replaces) a movie, never another kind of file.
+fn checked(path: &str) -> Result<PathBuf, String> {
+    let path = PathBuf::from(path);
+    let movie = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("mp4") || extension.eq_ignore_ascii_case("mov")
+        });
+    if !path.is_absolute() || !movie {
+        return Err(format!(
+            "{}: export to an absolute path ending in .mp4 or .mov",
+            path.display()
+        ));
+    }
+    if path
+        .components()
+        .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return Err(format!("{}: no `..` in an export's path", path.display()));
+    }
+    if !path.parent().is_some_and(Path::is_dir) {
+        return Err(format!("{}: its folder is not there", path.display()));
+    }
+    if path.exists() && !path.is_file() {
+        return Err(format!("{}: not a file", path.display()));
+    }
+    Ok(path)
 }
 
 fn expand(path: &str) -> String {
@@ -429,4 +461,25 @@ fn drain(
             .map_err(|error| format!("writing: {error}"))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::checked;
+
+    #[test]
+    fn exports_only_write_movies() {
+        let dir = std::env::temp_dir();
+        assert!(checked(&format!("{}/cut.mp4", dir.display())).is_ok());
+        assert!(checked(&format!("{}/CUT.MOV", dir.display())).is_ok());
+        for path in [
+            "cut.mp4".to_owned(),
+            format!("{}/.zshrc", dir.display()),
+            format!("{}/notes.txt", dir.display()),
+            format!("{}/../x/cut.mp4", dir.display()),
+            "/nowhere/at/all/cut.mp4".to_owned(),
+        ] {
+            assert!(checked(&path).is_err(), "{path}");
+        }
+    }
 }
