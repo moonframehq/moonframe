@@ -85,8 +85,13 @@ impl Vault {
         if !self.index.is_kept_file(rel_path)? {
             return Ok(None);
         }
+        // Never a path through a link, which could lead out of the vault.
+        if plain_path(&self.root, rel_path).is_err() {
+            return Ok(None);
+        }
         let disk = self.root.join(rel_path);
-        Ok(disk.is_file().then_some(disk))
+        let plain = fs::symlink_metadata(&disk).is_ok_and(|meta| meta.is_file());
+        Ok(plain.then_some(disk))
     }
 }
 

@@ -632,6 +632,18 @@ impl VaultSession {
         else {
             return Ok(false);
         };
+        // The journal is automation too: it may not take out or rewrite what
+        // a person wrote there (a bullet they typed back by hand, say).
+        if !current.is_empty() {
+            let allowed = match self.judged(&day_path) {
+                Ok(Some((before, locks))) => locks.check_edit(&day_path, &before, &updated).is_ok(),
+                Ok(None) => true,
+                Err(_) => false,
+            };
+            if !allowed {
+                return Ok(false);
+            }
+        }
         let message = format!("Journal for {date}");
         self.write_as(
             &day_path,

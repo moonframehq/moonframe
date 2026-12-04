@@ -798,3 +798,21 @@ fn attachments_are_never_written_through_a_link() {
     );
     assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
 }
+
+#[cfg(unix)]
+#[test]
+fn an_attachment_link_never_resolves_out_of_the_vault() {
+    let temp = tempfile::tempdir().unwrap();
+    let outside = tempfile::NamedTempFile::new().unwrap();
+    let mut vault = vault_in(&temp);
+    let stored = vault
+        .store_attachment(b"png", "a.png", Some((2026, 12)))
+        .unwrap();
+    vault
+        .create("n.md", &format!("![[{}]]\n", stored.path))
+        .unwrap();
+    assert!(vault.resolve_attachment(&stored.path).unwrap().is_some());
+    fs::remove_file(temp.path().join(&stored.path)).unwrap();
+    std::os::unix::fs::symlink(outside.path(), temp.path().join(&stored.path)).unwrap();
+    assert!(vault.resolve_attachment(&stored.path).unwrap().is_none());
+}
