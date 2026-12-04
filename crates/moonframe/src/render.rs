@@ -84,11 +84,13 @@ pub(crate) use divider::kept as dividers_kept;
 #[cfg(feature = "capture")]
 pub(crate) use viewer::forget_window;
 pub(crate) use {
+    carry::cancel as cancel_carry,
     divider::{
         closed as dividers_closed, frame_drawn as dividers_drawn, keystroke as divider_keystroke,
     },
     focus_keys::{FocusKeys, closed as focus_keys_closed, drawn as focus_keys_drawn},
     list::{sync_closed as list_sync_closed, sync_lists},
+    pointer::held as held_modifiers,
     reveal::Pending,
 };
 

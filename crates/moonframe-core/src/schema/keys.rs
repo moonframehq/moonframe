@@ -5,10 +5,10 @@
 use {
     super::{KeyType, TokenSet},
     crate::{
-        Align, Anchor, Arrow, Axis, Border, BrowserCommand, Case, Command, Cursor, Direction, Dots,
-        Element, Fit, Font, Justify, ListScrollbar, MapProvider, Part, PinShape, Placement, Scroll,
-        ShadowPreset, Side, Space, Surface, TerminalBackend, TerminalEngine, TextSize,
-        TimelineLabels, TimelineSide, Token, Tone, TransitionKind, TravelMode, Variant,
+        Align, Anchor, Arrow, Axis, Border, BrowserCommand, CarryModifier, Case, Command, Cursor,
+        Direction, Dots, Element, Fit, Font, Justify, ListScrollbar, MapProvider, Part, PinShape,
+        Placement, Scroll, ShadowPreset, Side, Space, Surface, TerminalBackend, TerminalEngine,
+        TextSize, TimelineLabels, TimelineSide, Token, Tone, TransitionKind, TravelMode, Variant,
         VideoFilter, Weight, style::State,
     },
 };
@@ -33,6 +33,7 @@ pub(super) fn token_sets() -> Vec<TokenSet> {
         token_set!(Axis),
         token_set!(Border),
         token_set!(BrowserCommand),
+        token_set!(CarryModifier),
         token_set!(Case),
         token_set!(Command),
         token_set!(Cursor),
@@ -137,15 +138,17 @@ fn by_key(key: &str) -> KeyType {
         | "fixed" | "focus" | "follow" | "glide" | "grow" | "held" | "hug" | "lazy" | "mono"
         | "multiline" | "open" | "prose" | "scrollbar" | "selected" | "shrink" | "small"
         | "spin" | "spread" | "strike" | "truncate" | "typewriter" | "visible" | "wrap" => Bool,
-        "badge" | "browser" | "class" | "code" | "component" | "copy" | "cwd" | "detail"
-        | "folder" | "id" | "key" | "label" | "mod" | "name" | "placeholder" | "src" | "state"
-        | "storage" | "syntax" | "text" | "title" | "to" | "tooltip" | "url" | "value" => String,
-        "at_end" | "blur" | "capture" | "carry" | "change" | "context" | "dismiss" | "drop"
-        | "exit" | "force" | "found" | "hover" | "image" | "link" | "loading" | "measure"
-        | "move" | "msg" | "navigate" | "outline" | "outside" | "pointer" | "props" | "resize"
-        | "rotate" | "routed" | "scroll_end" | "scrolled" | "section" | "select" | "smart_zoom"
-        | "submit" | "swipe" | "wheel" => Data,
+        "badge" | "browser" | "carry_label" | "class" | "code" | "component" | "copy" | "cwd"
+        | "detail" | "folder" | "id" | "key" | "label" | "mod" | "name" | "placeholder" | "src"
+        | "state" | "storage" | "syntax" | "text" | "title" | "to" | "tooltip" | "url"
+        | "value" => String,
+        "accept" | "at_end" | "blur" | "capture" | "carry" | "carry_end" | "change" | "context"
+        | "dismiss" | "drop" | "exit" | "force" | "found" | "hover" | "image" | "link"
+        | "loading" | "measure" | "move" | "msg" | "navigate" | "outline" | "outside"
+        | "pointer" | "props" | "resize" | "rotate" | "routed" | "scroll_end" | "scrolled"
+        | "section" | "select" | "smart_zoom" | "submit" | "swipe" | "wheel" => Data,
         "border" => OneOf(vec![Bool, Tokens(token_set!(Border))]),
+        "carry_on" => Tokens(token_set!(CarryModifier)),
         "color" => Color,
         "command" => OneOf(vec![
             Tokens(token_set!(Command)),

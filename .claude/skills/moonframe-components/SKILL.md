@@ -23,7 +23,7 @@ Text-like elements take their main value positionally: `ui.text "hi"`,
 
 | Element | Use it for | Keys (besides children) |
 | --- | --- | --- |
-| `ui.row { ... }`, `ui.column { ... }` | any box of children; with `msg`/`command` the whole box is clickable (rows, tabs, tiles); `drag = true` makes it a title bar that moves the window | frame keys, `align`, `justify`, `wrap`, `selected`, `drag`, `key` (names it among its siblings: with a `transition` rule it grows in as it appears and shrinks away as it goes; with `rise` it fills its box and comes up from below it whole, once the one it replaces has sunk away; in a column that scrolls, scrolled down, the first keyed child showing stays where it is on screen as children arrive, go or move above it, in the GPUI window), `msg`/`to`, `command` or `window` (a mod opened in a window of its own), pointer keys, extras |
+| `ui.row { ... }`, `ui.column { ... }` | any box of children; with `msg`/`command` the whole box is clickable (rows, tabs, tiles); `drag = true` makes it a title bar that moves the window | frame keys, `align`, `justify`, `wrap`, `selected`, `drag`, `key` (names it among its siblings: with a `transition` rule it grows in as it appears and shrinks away as it goes; with `rise` it fills its box and comes up from below it whole, once the one it replaces has sunk away; in a column that scrolls, scrolled down, the first keyed child starting on screen stays where it is as children arrive, go or move above it, the next one showing when it goes itself, in the GPUI window), `msg`/`to`, `command` or `window` (a mod opened in a window of its own), pointer keys, extras |
 | `ui.panel { ... }` | a titled section with header actions over a body | frame keys, `title`, `actions = { elements }` |
 | `ui.hsplit { ... }`, `ui.vsplit { ... }` | areas the user resizes by dragging; a clicked divider also moves with the arrow keys (16 px, 64 with Shift), Home and End take the pane before it to its `min` and `max`, and a double-click puts back the `reset` size of a pane beside it (the one before, else after), else a starting `size` the same way; children must be `ui.pane` | `id`, `divider`, `resize` (sent once the user lets go of a divider, or moves it by key or double-click, with `sizes`, each pane's whole pixels in order, 0 for a hidden one: keep them in state and pass them back as the panes' `size`, and they survive a relaunch), `to` |
 | `ui.pane { ... }` | one side of a split; slides in and out when `visible` changes; `lazy = true` starts what it mounts only once it first shows, and keeps it asleep (not run, not drawn) while hidden | `size`, `reset` (the size a double-click on its divider puts it back to, apart from `size`: the app's default when `size` passes back the user's kept one; else the starting `size`), `min`, `max`, `fixed`, `visible`, `lazy`, `gap`, `padding`, `surface`, `scroll` |
@@ -220,12 +220,21 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   shape (`crosshair`, `grab`, `grabbing`, `ew-resize`, `ns-resize`,
   `nwse-resize`, `nesw-resize`, `move`, `pointer`, `text`, `not-allowed`).
 - **Drag and drop** (`row`, `column`): `carry = <data>` lets the user drag
-  it (a card, a row, a calendar event); a box of its size, the `carry`
+  it (a card, a row, a pane); a box of its size, the `carry`
   rule, follows the pointer while it dims, and a click still clicks.
+  `carry_on = "cmd" | "secondary" | "alt" | "ctrl" | "shift"` gates
+  dragging behind a modifier key so unmodified drags pass through to
+  inner controls (such as terminals or text inputs); `carry_label = <text>`
+  draws a compact chip beside the pointer instead of a full-sized box;
+  `carry_end = <msg>` fires when the drag finishes (`phase = "drop" | "outside" | "cancel"`
+  with window `x`, `y`, `carry`, and held modifiers). `app.modifiers`
+  exposes live `{ cmd, secondary, alt, ctrl, shift }` booleans (redrawing
+  only views that read it).
   `accept = <msg>` on another row or column is sent as it moves over it
   (`phase = "over"`), off it (`"leave"`) and is dropped on it (`"drop"`),
-  with `carry` (the data), `from` (the mod that drew it), and `x`, `y`
-  (fractions of the target's box: before or after a row's middle) added.
+  with `carry` (the data), `from` (the mod that drew it), `x`, `y`
+  (fractions of the target's box), held modifier booleans, and
+  `other_window = true` when dragged from another window added.
   The innermost target takes the drop; nothing follows a drop, so clear
   what `over` showed then. Other entered targets hear `leave` when the
   drag ends, including cancellation. Not with `pointer` or `drag`.
@@ -265,6 +274,13 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   every window, 0.8 to 2, kept across launches and read as `app.zoom`:
   text, controls and every length a mod gives grow; what the app tells
   mods about sizes stays in their own pixels.
+- **Variants:** `{ to = "app:variants", msg = { try = "/abs/x.variants",
+  variant = "b" } }` opens one version of the app from a folder
+  `moonframe variants` drew live, in a window of its own that keeps
+  nothing, once the user says yes in a system dialog. Only in Developer
+  Mode, only from the Variants tab's own mod for the folder it shows, and
+  never a variant that names another `binary` or `app` (the
+  `variant-grid` component's Try live).
 - **Text edits:** `{ to = "app:edit", msg = { field = "notes", wrap = {
   "**", "**" } } }` edits the mod's `ui.input` with that `id` around its
   selection, keeping undo and focus: `wrap` puts the two around it (or
@@ -301,7 +317,10 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   mod sizes it with `mod { window = { size = { width, height }, min_size
   = { width, height } } }`. `{ open = "/abs/folder", state = "scratch",
   title?, closed? }` opens the mod in a folder outside the app in a window
-  of its own whose state is thrown away as it closes.
+  of its own whose state is thrown away as it closes. `{ open = "<mod>",
+  panel = true }` opens it as a panel just below the pointer, over every
+  Space and full-screen app, without bringing the app forward, closed once
+  another window takes the keyboard.
 - **Extras** (`row`, `column`, `button`, `item`, `text`, `icon`, `image`,
   `badge`):
   - `tooltip = "text"` shows under the pointer, styled by the `tooltip` rule.
@@ -518,7 +537,9 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`pane-frame`](#pane-frame) | Layout | Framing each pane of a tiled workspace (a terminal, an agent, a log) with its own header and controls. The panes' sizes come from `ui.hsplit`/`ui.vsplit` (see `split-view`); this only draws the frame inside one. For a titled box of content use `card`; for a sidebar panel use `ui.panel`. |
 | [`settings-page`](#settings-page) | Layout | A whole preferences window or settings tab. It is made of `settings-nav` (the page list) and `settings-row` (each setting); use those directly for a different arrangement, `section` for a plain heading, `card` to box a group. |
 | [`side-panels`](#side-panels) | Layout | A three-column app (notes, mail, writing) whose sidebar and list the user hides to focus on the main area. The mod keeps `left` and `middle` and flips them from buttons in the panes' headers. For resizable panes, an inspector or a bottom panel use `split-view`; for a switcher over the list use `pill-tabs`. |
+| [`split-tree`](#split-tree) | Layout | A tiled workspace of movable panes — Ghostty terminals, agent chats, diffs, browsers — where users split, zoom and rearrange panes with Cmd-drag. For a fixed sidebar + main + inspector layout use `split-view`; for a single pane's chrome use `pane-frame`. |
 | [`split-view`](#split-view) | Layout | The body of a shell or a large mod: a sidebar, the main content and optional inspector and bottom panes the user can resize and toggle. It is plain `ui.hsplit`/`ui.vsplit` with `ui.pane` children; write those directly for any other arrangement. For framing each pane use `pane-frame`; for a scrolling page inside the main area use `page`. |
+| [`variant-grid`](#variant-grid) | Layout | Showing the user several versions of a whole app or screen at once so they can pick one: `moonframe variants open` builds a throwaway mod around it. For small ideas drawn live from components use `mockups`; for choices inside the app use `choice-cards`. |
 | [`activity-feed`](#activity-feed) | Lists | An inbox of conversation activity (mentions, thread replies, reactions, invites, pins) in a chat or workspace app. For system error/success/info alerts use `notification-drawer`; for email rows use `mail-row`; for chronological audit events use `timeline`. |
 | [`board-card`](#board-card) | Lists | Items in a `kanban-column`: deals, tickets, tasks, candidates. For a row in a list use `task-row` or `list`; for a pull request use `pr-row`. |
 | [`document-row`](#document-row) | Lists | The list of documents in a writing or notes app (drafts, articles, notes), stacked in a scrolling column beside the editor. For mail use `mail-row`; for tasks use `task-row`; for files in folders use `tree` or `file-tree`; for a plain row use `list`. |
@@ -679,6 +700,7 @@ diagram_card { diagram = { agent = "claude", document = { direction = "right", e
 | `to` | mod its own messages go to, if not the drawing one |
 | `undo` | show Undo these changes under an open conversation whose runs changed the app (`changed`, not yet `undone`): it sends `{ undo_thread = id }`; send the provider `{ undo = run }` for each of its runs, newest first |
 | `value` | the text; set it to "" after sending to clear the field |
+| `variants` | show Build variants beside Send, which sends this msg: an agent builds several versions of the attached element (or what the text names) and shows them side by side; usable with text or an attached element |
 
 **Styles:** `.feedback` `.feedback-action` `.feedback-action:hover` `.feedback-attached` `.feedback-body` `.feedback-chip` `.feedback-chip-at` `.feedback-chip-element` `.feedback-detail` `.feedback-done` `.feedback-error` `.feedback-failed` `.feedback-heading` `.feedback-history` `.feedback-item` `.feedback-item-head` `.feedback-item-head:hover` `.feedback-muted` `.feedback-note` `.feedback-reply` `.feedback-request` `.feedback-run` `.feedback-running` `.feedback-said` `.feedback-title` `.feedback-waiting`
 
@@ -5583,9 +5605,16 @@ A whole mod using it, with state: `app/components/demos/page.luau`.
 | Prop | Meaning |
 | --- | --- |
 | `[children]` | the body: a `ui.terminal`, a log, any content |
+| `accept` | msg sent when another carried pane moves over, leaves or drops on this pane |
 | `actions` | more elements before the built-in buttons |
+| `carry` | data carried when dragging this pane (from the header, and from anywhere in the pane when `carry_on` is set) |
+| `carry_end` | msg sent when a drag of this pane ends (`drop`, `outside` or `cancel`) |
+| `carry_label` | compact chip text under the pointer while dragged (defaults to `title`) |
+| `carry_on` | modifier key (`cmd`, `secondary`, `alt`, `ctrl`, `shift`) that lets the whole pane be dragged without fighting text selection |
 | `click_focus` | a click anywhere in the body that no control takes sends `focus` too |
 | `close` | msg for the close button (omit to hide it) |
+| `drop_zone` | drop preview highlight over this pane: `left`, `right`, `top`, `bottom` or `center` |
+| `float_pane` | msg for a float/pop-out button (omit to hide it) |
 | `focus` | msg sent when the header's title is clicked |
 | `focused` | accent border: the pane that takes keys |
 | `header` | "top" (default) or "bottom" |
@@ -5593,6 +5622,7 @@ A whole mod using it, with state: `app/components/demos/page.luau`.
 | `icon` | icon before the title (agent-claude, terminal, git-branch...) |
 | `leading` | elements before the icon (a status dot) |
 | `menu` | msg for a chevron after the title (a menu of what the pane shows); omit for none |
+| `movable` | highlights the frame and shows a grip handle while a move modifier (such as Cmd) is held |
 | `split_down` | msg for the split-down button (omit to hide it) |
 | `split_right` | msg for the split-right button (omit to hide it) |
 | `status` | working (spinner), blocked (a "Needs you" chip), done or idle (a dot) |
@@ -5602,7 +5632,7 @@ A whole mod using it, with state: `app/components/demos/page.luau`.
 | `zoom` | msg for the zoom button (omit to hide it) |
 | `zoomed` | the zoom button shows restore |
 
-**Styles:** `.pane-frame` `.pane-frame-body` `.pane-frame-chevron` `.pane-frame-focus` `.pane-frame-focused` `.pane-frame-header` `.pane-frame-header-bottom` `.pane-frame-header-top` `.pane-frame-icon` `.pane-frame-menu` `.pane-frame-menu:hover` `.pane-frame-subtitle` `.pane-frame-title`
+**Styles:** `.pane-frame` `.pane-frame-body` `.pane-frame-chevron` `.pane-frame-drop` `.pane-frame-focus` `.pane-frame-focused` `.pane-frame-header` `.pane-frame-header-bottom` `.pane-frame-header-top` `.pane-frame-icon` `.pane-frame-menu` `.pane-frame-menu:hover` `.pane-frame-movable` `.pane-frame-subtitle` `.pane-frame-title`
 
 ```lua
 local pane_frame = use "pane-frame"
@@ -5692,6 +5722,51 @@ side_panels {
 
 A whole mod using it, with state: `app/components/demos/side-panels.luau`.
 
+#### `split-tree`
+
+**Split tree.** Resizable binary split tree of panes with modifier-gated drag-to-move (Cmd-drag over any pane, including terminals) and 5-zone drop preview.
+
+**When:** A tiled workspace of movable panes — Ghostty terminals, agent chats, diffs, browsers — where users split, zoom and rearrange panes with Cmd-drag. For a fixed sidebar + main + inspector layout use `split-view`; for a single pane's chrome use `pane-frame`.
+
+| Prop | Meaning |
+| --- | --- |
+| `accept` | string, table template, or `(leaf) -> msg` for each leaf's `accept` drop handler |
+| `carry_end` | msg sent when a pane drag finishes (`drop`, `outside`, `cancel`) |
+| `carry_on` | modifier key gating whole-pane drag (`secondary` default, `cmd`, `alt`, `ctrl`, `shift`, or `false`) |
+| `divider` | false hides hairlines until hovered (default true) |
+| `drop_target` | leaf `id` currently hovered by a carried pane |
+| `drop_zone` | highlighted zone on `drop_target`: `left`, `right`, `top`, `bottom`, or `center` |
+| `height` | fixed height in pixels; leave unset to grow |
+| `labels` | optional map of leaf `id` -> compact drag chip text |
+| `min_height` | minimum height in pixels for vertical splits (default 90) |
+| `min_width` | minimum width in pixels for horizontal splits (default 160) |
+| `movable` | highlights leaves while the move modifier is held (`app.modifiers.secondary`) |
+| `panes` | map of leaf `id` -> element to draw inside each leaf |
+| `render` | optional `(leaf) -> Element` builder for leaves not in `panes` |
+| `root` | binary tree `{ id, kind = 'row' \| 'column' \| 'leaf', a?, b?, title? }` |
+| `scope` | optional scope tag added to carried payloads so targets can ignore foreign drags |
+| `to` | mod to send `accept` and `carry_end` msgs to |
+| `zoomed` | leaf `id` shown full-bleed instead of the full tree |
+
+**Styles:** `.split-tree-drop` `.split-tree-leaf` `.split-tree-movable`
+
+```lua
+local split_tree = use "split-tree"
+
+split_tree {
+	root = state.root,
+	panes = panes,
+	zoomed = state.zoom,
+	carry_on = "secondary",
+	accept = "pane_drop",
+	drop_target = state.drop and state.drop.target,
+	drop_zone = state.drop and state.drop.zone,
+	movable = app.modifiers.secondary,
+}
+```
+
+A whole mod using it, with state: `app/components/demos/split-tree.luau`.
+
 #### `split-view`
 
 **Split view.** Sidebar, main area, inspector and bottom panel in resizable splits, each side shown or hidden by a prop.
@@ -5730,6 +5805,38 @@ split_view {
 ```
 
 A whole mod using it, with state: `app/components/demos/split-view.luau`.
+
+#### `variant-grid`
+
+**Variant grid.** Whole-app variants as a grid of tiles, each a picture of the app with its letter and name; a click zooms one with Try live and Pick.
+
+**When:** Showing the user several versions of a whole app or screen at once so they can pick one: `moonframe variants open` builds a throwaway mod around it. For small ideas drawn live from components use `mockups`; for choices inside the app use `choice-cards`.
+
+| Prop | Meaning |
+| --- | --- |
+| `ask` | what the user asked for, shown on top and quoted in Pick |
+| `dark` | show the dark pictures where there are: pass `app.dark` |
+| `dir` | the variants folder, quoted in Pick |
+| `hidden` | set of variant ids the user closed |
+| `measure` | msg sent with the grid's `width` and `height` as it lays out and resizes |
+| `size` | { width, height } each variant was drawn at; default { 1280, 800 } |
+| `to` | mod the `{ grid = ... }` messages go to: `zoom` (with `index`), `close`, `step` (with `by`), `hide` (with `id`), `show-all`, `try` (with `key`) |
+| `variants` | list of { id, key, title, note?, image?, image_dark? } |
+| `width` | the width to lay the tiles out in (what `measure` said); default 1200 |
+| `zoomed` | index of the variant shown big, or nil |
+
+**Styles:** `.variant-grid-close` `.variant-grid-close:hover` `.variant-grid-head` `.variant-grid-letter` `.variant-grid-more` `.variant-grid-more:hover` `.variant-grid-note` `.variant-grid-shot` `.variant-grid-tile` `.variant-grid-tile:hover` `.variant-grid-zoom`
+
+```lua
+local grid = use "variant-grid"
+
+grid { ask = "a busier status bar", dir = "/repo/design/status.variants", size = { 1280, 800 },
+	width = state.width, measure = "measured", zoomed = state.zoomed, hidden = state.hidden,
+	variants = {
+		{ id = "A", key = "a", title = "Now", note = "Today's app.", image = "~/.cache/moonframe/images/variants/x/a.png" },
+		{ id = "B", key = "b", title = "Pills", note = "Each value in a pill." },
+	} }
+```
 
 ### Lists
 

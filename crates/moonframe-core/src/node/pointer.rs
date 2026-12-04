@@ -20,6 +20,17 @@ pub struct Pointer {
     /// Dragging it carries this to a row or column that `accept`s it: a
     /// card to another column, a row to another place in its list.
     pub carry: Option<Data>,
+    /// Modifier key that must be held to lift `carry`: lets a whole pane
+    /// (holding a terminal, chat or editor) be dragged on Cmd without
+    /// fighting text selection.
+    pub carry_on: Option<CarryModifier>,
+    /// Short label drawn on a compact chip under the pointer while carried,
+    /// in place of a full-sized ghost box.
+    pub carry_label: Option<String>,
+    /// Sent to the carrying mod (or `to`) when the drag ends: accepted by a
+    /// target (`"drop"`), released with none (`"outside"`), or aborted with
+    /// Escape (`"cancel"`).
+    pub carry_end: Option<Data>,
     /// Sent as something carried moves over it, leaves it, and is dropped
     /// on it: see [`Pointer::accept_message`].
     pub accept: Option<Data>,
@@ -58,6 +69,44 @@ tokens! {
         /// It was dropped on it: nothing follows, so the mod clears what
         /// `over` showed.
         Drop = "drop",
+    }
+}
+
+tokens! {
+    /// Modifier key that gates a `carry` drag (`carry_on`).
+    CarryModifier {
+        Shift = "shift",
+        Alt = "alt",
+        Ctrl = "ctrl",
+        /// ⌘ on macOS, Super or the Windows key elsewhere.
+        Cmd = "cmd",
+        /// ⌘ on macOS, Ctrl elsewhere.
+        Secondary = "secondary",
+    }
+}
+
+impl CarryModifier {
+    /// Whether `held` currently holds this modifier.
+    pub fn held(self, held: Held) -> bool {
+        match self {
+            Self::Shift => held.shift,
+            Self::Alt => held.alt,
+            Self::Ctrl => held.ctrl,
+            Self::Cmd => held.cmd,
+            Self::Secondary => held.secondary,
+        }
+    }
+}
+
+tokens! {
+    /// How a carried drag ended, reported to `carry_end`.
+    CarryEndPhase {
+        /// Landed on an accepting target.
+        Drop = "drop",
+        /// Released with no accepting target under the pointer (tear-off, float).
+        Outside = "outside",
+        /// Cancelled with Escape or window loss.
+        Cancel = "cancel",
     }
 }
 
@@ -202,6 +251,17 @@ impl Held {
         with_fields(msg, fields)
     }
 
+    /// All five modifiers as booleans, for `app.modifiers`.
+    pub fn data(&self) -> Data {
+        Data::Map(BTreeMap::from([
+            ("alt".to_owned(), Data::Bool(self.alt)),
+            ("cmd".to_owned(), Data::Bool(self.cmd)),
+            ("ctrl".to_owned(), Data::Bool(self.ctrl)),
+            ("secondary".to_owned(), Data::Bool(self.secondary)),
+            ("shift".to_owned(), Data::Bool(self.shift)),
+        ]))
+    }
+
     pub(super) fn fields(&self, fields: &mut BTreeMap<String, Data>) {
         for (name, on) in [
             ("shift", self.shift),
@@ -298,13 +358,16 @@ impl Pointer {
 impl Pointer {
     /// What `accept` sends as `carry`, drawn by the mod `from`, moves over
     /// it, leaves it or is dropped on it: `{ phase, carry, from, x, y,
-    /// width, height }`, `x` and `y` where the pointer is in its box.
+    /// width, height, other_window?, shift?, alt?, ctrl?, cmd?, secondary? }`,
+    /// `x` and `y` where the pointer is in its box.
     pub fn accept_message(
         &self,
         phase: CarryPhase,
         carry: &Data,
         from: &str,
         at: &Travel,
+        held: Held,
+        other_window: bool,
     ) -> Option<Data> {
         let msg = self.accept.as_ref()?;
         let mut fields = travel_fields(at);
@@ -313,6 +376,33 @@ impl Pointer {
         fields.insert("phase".to_owned(), Data::String(phase.name().to_owned()));
         fields.insert("carry".to_owned(), carry.clone());
         fields.insert("from".to_owned(), Data::String(from.to_owned()));
+        if other_window {
+            fields.insert("other_window".to_owned(), Data::Bool(true));
+        }
+        held.fields(&mut fields);
+        Some(with_fields(msg, fields))
+    }
+
+    /// What `carry_end` sends when a drag lifted from this element ends:
+    /// `{ phase, carry, x, y, shift?, alt?, ctrl?, cmd?, secondary? }`,
+    /// `x` and `y` in window points.
+    pub fn carry_end_message(
+        &self,
+        phase: CarryEndPhase,
+        carry: &Data,
+        x: f32,
+        y: f32,
+        held: Held,
+    ) -> Option<Data> {
+        let msg = self.carry_end.as_ref()?;
+        let pixels = |value: f32| number((value * 100.0).round() / 100.0);
+        let mut fields = BTreeMap::from([
+            ("phase".to_owned(), Data::String(phase.name().to_owned())),
+            ("carry".to_owned(), carry.clone()),
+            ("x".to_owned(), pixels(x)),
+            ("y".to_owned(), pixels(y)),
+        ]);
+        held.fields(&mut fields);
         Some(with_fields(msg, fields))
     }
 }

@@ -3,7 +3,10 @@
 
 use {
     super::*,
-    crate::{Area, Axis, Cursor, Held, Pointer, PointerPhase, Pressed, Range, Travel},
+    crate::{
+        Area, Axis, CarryEndPhase, CarryModifier, CarryPhase, Cursor, Held, Pointer, PointerPhase,
+        Pressed, Range, Travel,
+    },
     std::collections::BTreeMap,
 };
 
@@ -324,4 +327,110 @@ fn a_mounted_copy_of_a_mod_hears_its_keys_too() {
     let keyed: Vec<&str> = workspace.mod_keys().map(|(name, _)| name).collect();
     assert!(keyed.contains(&"tools"), "{keyed:?}");
     assert!(keyed.contains(&"tools#1"), "{keyed:?}");
+}
+
+#[test]
+fn carry_on_label_and_end_are_read_and_validated() {
+    let row = row_of(
+        r#"ui.row { carry = { pane = "p1" }, carry_on = "cmd", carry_label = "zsh ~",
+            carry_end = { kind = "end" }, accept = { kind = "drop" }, to = "panes" }"#,
+    )
+    .unwrap();
+    let pointer = row.pointer.as_deref().unwrap();
+    assert_eq!(pointer.carry_on, Some(CarryModifier::Cmd));
+    assert_eq!(pointer.carry_label.as_deref(), Some("zsh ~"));
+    assert!(pointer.carry_end.is_some());
+    assert_eq!(pointer.to.as_deref(), Some("panes"));
+
+    let held = Held {
+        cmd: true,
+        secondary: true,
+        ..Held::default()
+    };
+    assert!(CarryModifier::Cmd.held(held));
+    assert!(CarryModifier::Secondary.held(held));
+    assert!(!CarryModifier::Alt.held(held));
+
+    let accept = fields(
+        pointer
+            .accept_message(
+                CarryPhase::Drop,
+                &Data::from("p1"),
+                "panes",
+                &travel(0.2, 0.0),
+                held,
+                false,
+            )
+            .unwrap(),
+    );
+    assert_eq!(accept["phase"], Data::from("drop"));
+    assert_eq!(accept["cmd"], Data::Bool(true));
+    assert_eq!(accept["secondary"], Data::Bool(true));
+    assert!(!accept.contains_key("shift"));
+    assert!(!accept.contains_key("other_window"));
+
+    let foreign = fields(
+        pointer
+            .accept_message(
+                CarryPhase::Drop,
+                &Data::from("p1"),
+                "panes",
+                &travel(0.2, 0.0),
+                held,
+                true,
+            )
+            .unwrap(),
+    );
+    assert_eq!(foreign["other_window"], Data::Bool(true));
+
+    let end = fields(
+        pointer
+            .carry_end_message(CarryEndPhase::Outside, &Data::from("p1"), 120.5, 44.0, held)
+            .unwrap(),
+    );
+    assert_eq!(end["kind"], Data::from("end"));
+    assert_eq!(end["phase"], Data::from("outside"));
+    assert_eq!(end["carry"], Data::from("p1"));
+    assert_eq!(end["x"], Data::Number(120.5));
+    assert_eq!(end["y"], Data::Integer(44));
+    assert_eq!(end["cmd"], Data::Bool(true));
+
+    for (source, problem) in [
+        (r#"ui.row { carry_on = "cmd" }"#, "give `carry` too"),
+        (r#"ui.row { carry_label = "zsh" }"#, "give `carry` too"),
+        (r#"ui.row { carry_end = "done" }"#, "give `carry` too"),
+        (r#"ui.row { carry = 1, carry_on = "meta" }"#, "meta"),
+    ] {
+        let error = row_of(source).unwrap_err();
+        assert!(error.contains(problem), "{source}: {error}");
+    }
+}
+
+#[test]
+fn app_modifiers_redraws_only_views_that_read_it() {
+    let reader = r#"return mod {
+        view = function(_, app)
+            return ui.text(if app.modifiers.cmd then "cmd-on" else "cmd-off")
+        end,
+    }"#;
+    let bystander = r#"return mod {
+        view = function() return ui.text "still" end,
+    }"#;
+    let dir = app(&[("reader", reader), ("bystander", bystander)]);
+    let mut workspace = Workspace::open(dir.path(), false);
+    let before = workspace.views_run();
+    assert!(!workspace.set_modifiers(Held::default()));
+    assert_eq!(workspace.views_run(), before);
+
+    assert!(workspace.set_modifiers(Held {
+        cmd: true,
+        secondary: true,
+        ..Held::default()
+    }));
+    // Only the reader mod (not bystander or shell) re-ran.
+    assert_eq!(workspace.views_run(), before + 1);
+    let Some(Node::Text(text)) = workspace.slot("reader").unwrap().view() else {
+        panic!("expected text");
+    };
+    assert_eq!(text.text, "cmd-on");
 }

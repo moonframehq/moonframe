@@ -340,6 +340,7 @@ impl Moonframe {
         let parent: Rc<RefCell<Option<WindowHandle>>> = Rc::default();
         ui.browsers.parent = Rc::clone(&parent);
         app.args(given.rest)
+            .modifier_keys()
             .init(move || ui)
             .on_ready(move |window| {
                 if let Err(problem) = crate::dock::set_icon(icon.as_deref()) {

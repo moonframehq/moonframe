@@ -383,9 +383,20 @@ export type StackProps = {
 	drop: Data,
 	-- Dragging it carries this data to a row or column with `accept`: a
 	-- card to another column, a row to another place in its list. A box of
-	-- its size (the `carry` rule) follows the pointer while it dims.
-	-- Not with `pointer` or `drag`.
+	-- its size (the `carry` rule) follows the pointer while it dims, or a
+	-- compact chip when `carry_label` is given. Not with `pointer` or `drag`.
 	carry: Data,
+	-- Only lift `carry` while this modifier key is held ("cmd", "secondary",
+	-- "alt", "ctrl" or "shift"): lets a whole pane (holding a terminal,
+	-- chat or editor) be moved without fighting text selection.
+	carry_on: CarryModifier?,
+	-- Short text shown on a compact chip under the pointer while carried,
+	-- instead of a box of the element's full size.
+	carry_label: string?,
+	-- Sent to this mod (or `to`) when a drag lifted from this stack ends,
+	-- with a `CarryEndMsg`'s fields added: landed on an `accept` target
+	-- ("drop"), released with none ("outside"), or cancelled ("cancel").
+	carry_end: Data,
 	-- Sent as something carried moves over it, leaves it and is dropped on
 	-- it, with a `CarryMsg`'s fields added. The innermost target under the
 	-- pointer takes the drop. To `to` if given.
@@ -393,6 +404,8 @@ export type StackProps = {
 	cursor: Cursor?,
 	[number]: Child,
 }
+
+export type CarryModifier = "shift" | "alt" | "ctrl" | "cmd" | "secondary"
 
 -- What `accept` adds. `phase` is `"over"` as the carried thing moves over
 -- the target, `"leave"` as it moves off, and `"drop"` when it lands, after
@@ -407,6 +420,27 @@ export type CarryMsg = {
 	y: number,
 	width: number,
 	height: number,
+	-- True when the carried element was lifted from another window.
+	other_window: boolean?,
+	shift: boolean?,
+	alt: boolean?,
+	ctrl: boolean?,
+	cmd: boolean?,
+	secondary: boolean?,
+}
+
+-- What `carry_end` adds when a drag lifted from a stack ends. `x` and `y`
+-- are where the pointer was, in window points.
+export type CarryEndMsg = {
+	phase: "drop" | "outside" | "cancel",
+	carry: Data,
+	x: number,
+	y: number,
+	shift: boolean?,
+	alt: boolean?,
+	ctrl: boolean?,
+	cmd: boolean?,
+	secondary: boolean?,
 }
 
 export type PanelProps = {
@@ -4030,6 +4064,15 @@ export type MountProps = {
 	[number]: string,
 }
 
+-- Modifier keys currently held in the active window, in `app.modifiers`.
+export type Modifiers = {
+	shift: boolean,
+	alt: boolean,
+	ctrl: boolean,
+	cmd: boolean,
+	secondary: boolean,
+}
+
 -- What draws this build; `swiftui` is what MoonSwift reports.
 export type Renderer = "gpui" | "rune" | "swiftui"
 
@@ -4044,6 +4087,9 @@ export type App = {
 	title: string?,
 	appearance: Appearance,
 	window: WindowState,
+	-- Modifier keys currently held in the active window (shift, alt, ctrl,
+	-- cmd, secondary). Only views that read `app.modifiers` redraw on change.
+	modifiers: Modifiers,
 	-- The page zoom of every window, 0.8 to 2 (1 is 100%), kept across
 	-- launches; set with `{ to = "app:zoom", msg = { scale = 1.25 } }`.
 	zoom: number,
@@ -4237,6 +4283,16 @@ export type ZoomMsg = {
 	scale: number,
 }
 
+-- What `{ to = "app:variants", msg = ... }` opens: one version of the app
+-- from a variants folder `moonframe variants` drew, live in a window of
+-- its own that keeps nothing, once the user says yes in a system dialog.
+-- Developer Mode only, and only from the Variants tab's own mod for the
+-- folder it shows.
+export type VariantsMsg = {
+	try: string,
+	variant: string,
+}
+
 -- What `{ to = "app:share", msg = ... }` offers to the system's share menu
 -- (macOS), at the pointer. Files must be the app's (its folders, the image
 -- cache `~/.cache/<app>/images` or the share cache `~/.cache/<app>/share`)
@@ -4365,9 +4421,14 @@ export type EditMsg = {
 -- `scratch:<folder name>`: nothing it keeps is saved, and no provider the
 -- folder ships runs. `title` marks the window;
 -- `closed` is what the asking mod hears as it closes.
+--
+-- `{ open = "<mod>", panel = true }` opens it as a panel: just below the
+-- pointer and kept on its screen, over every Space and full-screen app,
+-- taking the keyboard without bringing the app forward, and closed once
+-- another window takes the keyboard (a capture card a shortcut brings up).
 export type WindowMsg =
 	string
-	| { open: string, send: Data?, size: { width: number, height: number }? }
+	| { open: string, send: Data?, size: { width: number, height: number }?, panel: boolean? }
 	| {
 		open: string,
 		state: "scratch",
@@ -4403,7 +4464,7 @@ export type DevtoolsMsg =
 -- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
 -- `"app:devtools"` (`msg` a `DevtoolsMsg`), `"app:capture"` (`msg` a `CaptureMsg`), `"app:share"` (`msg` a `ShareMsg`), `"app:selection"` (`msg` a `SelectionMsg`), `"app:accessibility"` (`msg` an `AccessibilityMsg`), `"app:status-item"` (`msg` a
--- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:text"` (`msg` a `TextMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
+-- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:variants"` (`msg` a `VariantsMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
 export type Send = {
 	to: string,
 	msg: Data,
@@ -5840,6 +5901,7 @@ type UseFeedbackProps = {
 	read follow: boolean?,
 	read reply: string?,
 	read actions: { any }?,
+	read variants: any,
 	read inspect: boolean?,
 	read attached: { read element: string, read at: string?, read report: string? }?,
 	read detach: any,
@@ -6693,12 +6755,20 @@ type UsePaneFrameProps = {
 	read status: string?,
 	read focused: boolean?,
 	read zoomed: boolean?,
+	read movable: boolean?,
 	read header: string?,
 	read focus: any,
 	read split_right: any,
 	read split_down: any,
+	read float_pane: any,
 	read zoom: any,
 	read close: any,
+	read carry: any,
+	read carry_on: string?,
+	read carry_label: string?,
+	read carry_end: any,
+	read accept: any,
+	read drop_zone: string?,
 	read actions: { any }?,
 	read leading: { any }?,
 	read menu: any,
@@ -7408,6 +7478,26 @@ type UseSparklineProps = {
 	read height: number?,
 	read hot: number?,
 }
+type UseSplitTreeTreeNode = any
+type UseSplitTreeProps = {
+	read root: UseSplitTreeTreeNode,
+	read panes: { [string]: any }?,
+	read render: ((leaf: UseSplitTreeTreeNode) -> any)?,
+	read labels: { [string]: string }?,
+	read zoomed: string?,
+	read min_width: number?,
+	read min_height: number?,
+	read divider: boolean?,
+	read carry_on: (string | boolean)?,
+	read carry_end: any,
+	read accept: any,
+	read scope: string?,
+	read drop_target: string?,
+	read drop_zone: string?,
+	read movable: boolean?,
+	read to: string?,
+	read height: number?,
+}
 type UseSplitViewProps = {
 	read id: string?,
 	read sidebar: any,
@@ -7877,6 +7967,19 @@ type UseUsageBarProps = {
 	read warn: number?,
 	read danger: number?,
 }
+type UseVariantGridVariant = any
+type UseVariantGridProps = {
+	read ask: string?,
+	read dir: string?,
+	read size: { number }?,
+	read variants: { UseVariantGridVariant },
+	read width: number?,
+	read measure: any,
+	read zoomed: number?,
+	read hidden: { [string]: boolean }?,
+	read dark: boolean?,
+	read to: string?,
+}
 type UseVectorscopeProps = {
 	read points: { number },
 	read size: number?,
@@ -8197,6 +8300,7 @@ type UseProps = {
 	["sidebar"]: UseSidebarProps,
 	["slider"]: UseSliderProps,
 	["sparkline"]: UseSparklineProps,
+	["split-tree"]: UseSplitTreeProps,
 	["split-view"]: UseSplitViewProps,
 	["spotlight-bars"]: UseSpotlightBarsProps,
 	["spreadsheet"]: UseSpreadsheetProps,
@@ -8240,6 +8344,7 @@ type UseProps = {
 	["typing-indicator"]: UseTypingIndicatorProps,
 	["update-pill"]: UseUpdatePillProps,
 	["usage-bar"]: UseUsageBarProps,
+	["variant-grid"]: UseVariantGridProps,
 	["vectorscope"]: UseVectorscopeProps,
 	["vertical-bar"]: UseVerticalBarProps,
 	["video-viewer"]: UseVideoViewerProps,
