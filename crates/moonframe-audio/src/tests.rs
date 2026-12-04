@@ -417,56 +417,52 @@ fn provider_record_live_loop_bit_depth_folder_confinement_and_privacy() {
     assert!(!non_wav.exists());
 
     // Saving inside allowed folder succeeds and reloads cleanly.
-    #[cfg(unix)]
-    {
-        let wav_path = dir.path().join("take.wav");
-        provider.receive(
-            &host,
-            "recorder",
-            from_json(&json!({ "action": "save", "path": wav_path.to_string_lossy() })).unwrap(),
-        );
-        assert!(wav_path.exists());
-        assert!(!provider.buffer.is_edited());
+    let wav_path = dir.path().join("take.wav");
+    provider.receive(
+        &host,
+        "recorder",
+        from_json(&json!({ "action": "save", "path": wav_path.to_string_lossy() })).unwrap(),
+    );
+    assert!(wav_path.exists());
+    assert!(!provider.buffer.is_edited());
 
-        // Undo after save marks buffer edited again.
-        provider.receive(
-            &host,
-            "recorder",
-            from_json(&json!({ "action": "undo" })).unwrap(),
-        );
-        assert_eq!(provider.buffer.frames(), 0);
-        assert!(provider.buffer.is_edited());
+    // Undo after save marks buffer edited again.
+    provider.receive(
+        &host,
+        "recorder",
+        from_json(&json!({ "action": "undo" })).unwrap(),
+    );
+    assert_eq!(provider.buffer.frames(), 0);
+    assert!(provider.buffer.is_edited());
 
-        // Open returns uniform error for missing and out-of-root paths.
-        provider.receive(
-            &host,
-            "recorder",
-            from_json(&json!({ "action": "open", "path": outside_wav.to_string_lossy() })).unwrap(),
-        );
-        let err_outside = provider.error.clone();
-        provider.receive(
-            &host,
-            "recorder",
-            from_json(
-                &json!({ "action": "open", "path": dir.path().join("missing.wav").to_string_lossy() }),
-            )
-            .unwrap(),
-        );
-        assert_eq!(err_outside, provider.error);
+    // Open returns uniform error for missing and out-of-root paths.
+    provider.receive(
+        &host,
+        "recorder",
+        from_json(&json!({ "action": "open", "path": outside_wav.to_string_lossy() })).unwrap(),
+    );
+    let err_outside = provider.error.clone();
+    provider.receive(
+        &host,
+        "recorder",
+        from_json(
+            &json!({ "action": "open", "path": dir.path().join("missing.wav").to_string_lossy() }),
+        )
+        .unwrap(),
+    );
+    assert_eq!(err_outside, provider.error);
 
-        // Open allowed WAV file succeeds.
-        provider.receive(
-            &host,
-            "recorder",
-            from_json(&json!({ "action": "open", "path": wav_path.to_string_lossy() })).unwrap(),
-        );
-        assert_eq!(provider.buffer.frames(), 4800);
-        assert_eq!(provider.buffer.depth, BitDepth::Float32);
-        assert!(!provider.buffer.is_edited());
-    }
+    // Open allowed WAV file succeeds.
+    provider.receive(
+        &host,
+        "recorder",
+        from_json(&json!({ "action": "open", "path": wav_path.to_string_lossy() })).unwrap(),
+    );
+    assert_eq!(provider.buffer.frames(), 4800);
+    assert_eq!(provider.buffer.depth, BitDepth::Float32);
+    assert!(!provider.buffer.is_edited());
 }
 
-#[cfg(unix)]
 #[test]
 fn opening_multiple_files_invalidates_cached_waveforms() {
     let dir = tempfile::tempdir().unwrap();
@@ -731,4 +727,33 @@ fn buffer_caps_undo_history_memory_and_recording_length() {
     let replaced_end = buf.replace_range(10, 20, &chunk, 48_000);
     assert_eq!(replaced_end, 20);
     assert_eq!(buf.frames(), 100);
+}
+
+#[test]
+fn stop_recording_reports_error_when_final_tail_hits_sample_limit() {
+    // MockBackend delivers 4800 stereo frames (9600 samples) when `stop` drains the tail.
+    let backend = Arc::new(MockBackend::stereo(48_000, 4800, 0.5));
+    let mut provider = AudioProvider::new(backend);
+    provider.buffer.set_limits(200, 400);
+    let events: Events = Arc::new(|_| {});
+    let settings = from_json(&json!({ "recorders": ["recorder"], "folders": [] })).unwrap();
+    let host = Handle::new("audio", Path::new("."), settings, events);
+    provider.start(&host).unwrap();
+
+    // Start recording and immediately stop without polling: all frames arrive in `stream.stop()`.
+    provider.receive(
+        &host,
+        "recorder",
+        from_json(&json!({ "action": "record" })).unwrap(),
+    );
+    provider.receive(
+        &host,
+        "recorder",
+        from_json(&json!({ "action": "stop" })).unwrap(),
+    );
+    assert_eq!(provider.buffer.frames(), 100);
+    assert_eq!(
+        provider.error.as_deref(),
+        Some("Recording reached maximum length")
+    );
 }

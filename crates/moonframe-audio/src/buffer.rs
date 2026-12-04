@@ -406,6 +406,30 @@ impl AudioBuffer {
         start + inserted
     }
 
+    /// Applies one converted recording block at `cursor`, advancing `cursor` and
+    /// returning `(written_frames, truncated_by_limit)`.
+    pub(crate) fn append_recording_block(
+        &mut self,
+        replacing_selection: bool,
+        cursor: &mut usize,
+        block: &[Vec<f32>],
+        target_rate: u32,
+    ) -> (usize, bool) {
+        let added = block.first().map_or(0, Vec::len);
+        if added == 0 {
+            return (0, false);
+        }
+        let prev = *cursor;
+        let end = if replacing_selection {
+            self.insert_at_raw(prev, block, target_rate)
+        } else {
+            self.overwrite_at_raw(prev, block, target_rate)
+        };
+        let written = end.saturating_sub(prev);
+        *cursor = end;
+        (written, written < added)
+    }
+
     /// Removes `[start_frame, end_frame)` without pushing an undo snapshot.
     pub(crate) fn drain_range_raw(&mut self, start_frame: usize, end_frame: usize) {
         let start = start_frame.min(self.frames());

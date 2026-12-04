@@ -81,16 +81,20 @@ pub(crate) fn open_wav(
     if !within_allowed(&canonical, roots) || !has_wav_extension(&canonical) {
         return Err(OPEN_FAILED.into());
     }
-    let bytes = open_and_read_exact(&canonical, limit)?;
+    let bytes = open_and_read_exact(&canonical, roots, limit)?;
     Ok((canonical, bytes))
 }
 
-/// A validated save destination bound to an opened parent directory descriptor.
+/// A validated save destination bound to an opened parent directory descriptor on Unix
+/// (or a confined parent path verified before creation and rename on non-Unix targets).
 pub(crate) struct SaveTarget {
     #[cfg(unix)]
     dir: std::os::fd::OwnedFd,
-    #[cfg(unix)]
     file_name: String,
+    #[cfg(not(unix))]
+    parent: PathBuf,
+    #[cfg(not(unix))]
+    roots: Vec<PathBuf>,
     target_path: PathBuf,
 }
 
@@ -134,7 +138,7 @@ pub(crate) fn prepare_save(raw: &str, roots: &[PathBuf]) -> Result<SaveTarget, S
     if !within_allowed(&canonical_parent, roots) {
         return Err(SAVE_FAILED.into());
     }
-    bind_save_target(&canonical_parent, file_name)
+    bind_save_target(&canonical_parent, file_name, roots)
 }
 
 /// How an intermediate directory is opened: to traverse it without requiring read permission.
@@ -165,7 +169,11 @@ fn open_dir_no_follow(canonical_dir: &Path) -> std::io::Result<std::os::fd::Owne
 }
 
 #[cfg(unix)]
-fn open_and_read_exact(canonical: &Path, limit: u64) -> Result<Vec<u8>, String> {
+fn open_and_read_exact(
+    canonical: &Path,
+    _roots: &[PathBuf],
+    limit: u64,
+) -> Result<Vec<u8>, String> {
     use {
         rustix::fs::{FileType, Mode, OFlags, fcntl_setfl, fstat, open, openat},
         std::{io::Read as _, path::Component},
@@ -234,7 +242,11 @@ fn check_regular_or_missing(
 }
 
 #[cfg(unix)]
-fn bind_save_target(canonical_parent: &Path, file_name: String) -> Result<SaveTarget, String> {
+fn bind_save_target(
+    canonical_parent: &Path,
+    file_name: String,
+    _roots: &[PathBuf],
+) -> Result<SaveTarget, String> {
     let dir = open_dir_no_follow(canonical_parent).map_err(|_| SAVE_FAILED.to_owned())?;
     check_regular_or_missing(&dir, &file_name)?;
     let target_path = canonical_parent.join(&file_name);
@@ -297,16 +309,137 @@ fn write_exact(target: &SaveTarget, bytes: &[u8]) -> Result<(), String> {
 }
 
 #[cfg(not(unix))]
-fn open_and_read_exact(_canonical: &Path, _limit: u64) -> Result<Vec<u8>, String> {
-    Err(OPEN_FAILED.into())
+fn open_and_read_exact(canonical: &Path, roots: &[PathBuf], limit: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read as _;
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        // Open reparse points directly instead of following a swapped symlink.
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = opts.open(canonical).map_err(|_| OPEN_FAILED.to_owned())?;
+    let meta = file.metadata().map_err(|_| OPEN_FAILED.to_owned())?;
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > limit {
+        return Err(OPEN_FAILED.into());
+    }
+    let rechecked = canonical
+        .canonicalize()
+        .map_err(|_| OPEN_FAILED.to_owned())?;
+    if !within_allowed(&rechecked, roots) || !has_wav_extension(&rechecked) {
+        return Err(OPEN_FAILED.into());
+    }
+    let cap = usize::try_from(meta.len()).unwrap_or(0);
+    let mut bytes = Vec::with_capacity(cap);
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|_| OPEN_FAILED.to_owned())?;
+    if bytes.len() as u64 > limit {
+        return Err(OPEN_FAILED.into());
+    }
+    Ok(bytes)
 }
 
 #[cfg(not(unix))]
-fn bind_save_target(_canonical_parent: &Path, _file_name: String) -> Result<SaveTarget, String> {
-    Err(SAVE_FAILED.into())
+fn check_non_unix_target(path: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                return Err(SAVE_FAILED.into());
+            }
+            Ok(())
+        },
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(SAVE_FAILED.into()),
+    }
 }
 
 #[cfg(not(unix))]
-fn write_exact(_target: &SaveTarget, _bytes: &[u8]) -> Result<(), String> {
-    Err(SAVE_FAILED.into())
+fn bind_save_target(
+    canonical_parent: &Path,
+    file_name: String,
+    roots: &[PathBuf],
+) -> Result<SaveTarget, String> {
+    let parent_meta = fs::symlink_metadata(canonical_parent).map_err(|_| SAVE_FAILED.to_owned())?;
+    if parent_meta.file_type().is_symlink() || !parent_meta.is_dir() {
+        return Err(SAVE_FAILED.into());
+    }
+    let target_path = canonical_parent.join(&file_name);
+    check_non_unix_target(&target_path)?;
+    Ok(SaveTarget {
+        file_name,
+        parent: canonical_parent.to_path_buf(),
+        roots: roots.to_vec(),
+        target_path,
+    })
+}
+
+#[cfg(not(unix))]
+fn write_exact(target: &SaveTarget, bytes: &[u8]) -> Result<(), String> {
+    use std::{
+        io::Write as _,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+    let parent_meta = fs::symlink_metadata(&target.parent).map_err(|_| SAVE_FAILED.to_owned())?;
+    if parent_meta.file_type().is_symlink() || !parent_meta.is_dir() {
+        return Err(SAVE_FAILED.into());
+    }
+    let verified_parent = target
+        .parent
+        .canonicalize()
+        .map_err(|_| SAVE_FAILED.to_owned())?;
+    if !within_allowed(&verified_parent, &target.roots) {
+        return Err(SAVE_FAILED.into());
+    }
+    let dest = verified_parent.join(&target.file_name);
+    check_non_unix_target(&dest)?;
+    let mut created = None;
+    for _ in 0..8 {
+        let candidate = verified_parent.join(format!(
+            ".moonframe-audio-{}-{}.wav",
+            std::process::id(),
+            TMP_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+            opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        }
+        match opts.open(&candidate) {
+            Ok(file) => {
+                created = Some((candidate, file));
+                break;
+            },
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return Err(SAVE_FAILED.into()),
+        }
+    }
+    let Some((tmp_path, mut file)) = created else {
+        return Err(SAVE_FAILED.into());
+    };
+    let result = (|| -> Result<(), String> {
+        file.write_all(bytes).map_err(|_| SAVE_FAILED.to_owned())?;
+        file.sync_data().map_err(|_| SAVE_FAILED.to_owned())?;
+        drop(file);
+        let final_parent = target
+            .parent
+            .canonicalize()
+            .map_err(|_| SAVE_FAILED.to_owned())?;
+        if final_parent != verified_parent || !within_allowed(&final_parent, &target.roots) {
+            return Err(SAVE_FAILED.into());
+        }
+        check_non_unix_target(&dest)?;
+        fs::rename(&tmp_path, &dest).map_err(|_| SAVE_FAILED.to_owned())?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp_path);
+    }
+    result
 }

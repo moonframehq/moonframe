@@ -343,16 +343,19 @@ impl AudioProvider {
                 mut has_captured,
             } => {
                 let tail = stream.stop();
+                let mut hit_limit = false;
                 for block in [resampler.push(&tail), resampler.flush()] {
-                    if block.first().is_some_and(|ch| !ch.is_empty()) {
-                        cursor_frame = if replacing_selection {
-                            self.buffer.insert_at_raw(cursor_frame, &block, target_rate)
-                        } else {
-                            self.buffer
-                                .overwrite_at_raw(cursor_frame, &block, target_rate)
-                        };
-                        has_captured = true;
-                    }
+                    let (written, truncated) = self.buffer.append_recording_block(
+                        replacing_selection,
+                        &mut cursor_frame,
+                        &block,
+                        target_rate,
+                    );
+                    has_captured |= written > 0;
+                    hit_limit |= truncated;
+                }
+                if hit_limit {
+                    self.error = Some("Recording reached maximum length".into());
                 }
                 if has_captured {
                     self.buffer.push_snapshot(base);
@@ -404,31 +407,25 @@ impl AudioProvider {
                 let levels = stream.levels();
                 let chunk = stream.drain();
                 let converted = resampler.push(&chunk);
-                let added = converted.first().map_or(0, Vec::len);
-                if added > 0 {
-                    let prev_cursor = *cursor_frame;
-                    let end_frame = if *replacing_selection {
-                        self.buffer
-                            .insert_at_raw(prev_cursor, &converted, *target_rate)
-                    } else {
-                        self.buffer
-                            .overwrite_at_raw(prev_cursor, &converted, *target_rate)
-                    };
-                    let written = end_frame.saturating_sub(prev_cursor);
-                    if written > 0 {
-                        *cursor_frame = end_frame;
-                        *has_captured = true;
-                        self.playhead_frame = end_frame.min(self.buffer.frames());
-                        self.recording_range = Some(RangeSec {
-                            start: self.buffer.seconds_at(*start_frame),
-                            end: self.buffer.seconds_at(end_frame),
-                        });
-                    }
-                    if written < added {
-                        self.error = Some("Recording reached maximum length".into());
-                        self.stop_active(false);
-                        return;
-                    }
+                let (written, truncated) = self.buffer.append_recording_block(
+                    *replacing_selection,
+                    cursor_frame,
+                    &converted,
+                    *target_rate,
+                );
+                if written > 0 {
+                    *has_captured = true;
+                    let end_frame = *cursor_frame;
+                    self.playhead_frame = end_frame.min(self.buffer.frames());
+                    self.recording_range = Some(RangeSec {
+                        start: self.buffer.seconds_at(*start_frame),
+                        end: self.buffer.seconds_at(end_frame),
+                    });
+                }
+                if truncated {
+                    self.error = Some("Recording reached maximum length".into());
+                    self.stop_active(false);
+                    return;
                 }
                 self.update_meters(&levels);
                 self.dirty_publish = true;
