@@ -82,6 +82,7 @@ mod sharing;
 mod text;
 mod toasts;
 mod updates;
+mod variant_tries;
 mod view;
 mod watch;
 mod window_state;

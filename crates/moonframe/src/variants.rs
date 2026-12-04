@@ -557,8 +557,8 @@ fn watch(base: &Base, dir: &Path, own: Option<&Path>, flags: &Flags) -> Result<(
     }
 }
 
-/// `app:variants` from a mod: opens a variant live, as `variants try`
-/// does. Only in Developer Mode, only from the Variants tab's own mod
+/// `app:variants` from a mod, once the user said yes in the window's
+/// dialog: opens a variant live, as `variants try` does. Only in Developer Mode, only from the Variants tab's own mod
 /// (`from`), only for the folder `moonframe variants open` wrote that mod
 /// for in the user's folder `own`, and never a variant that runs another
 /// build or app folder: those start with `moonframe variants try`, which
@@ -569,6 +569,23 @@ pub(crate) fn try_from_window(
     letter: &str,
     own: Option<&Path>,
 ) -> Result<(), String> {
+    check_try(from, dir, letter, own)?;
+    let spec = Spec::read(Path::new(dir))?;
+    let base = Base::from_words(std::env::args().skip(1))?
+        .quieting(own)
+        .in_mode(false);
+    try_live(&base, &spec, letter)
+}
+
+/// Whether the window may open variant `letter` of `dir` for `from` (see
+/// [`try_from_window`]): its letter and name to ask the user about, else
+/// why not.
+pub(crate) fn check_try(
+    from: &str,
+    dir: &str,
+    letter: &str,
+    own: Option<&Path>,
+) -> Result<String, String> {
     if crate::release() {
         return Err("variants open only in Developer Mode".to_owned());
     }
@@ -589,10 +606,7 @@ pub(crate) fn try_from_window(
             variant.key()
         ));
     }
-    let base = Base::from_words(std::env::args().skip(1))?
-        .quieting(own)
-        .in_mode(false);
-    try_live(&base, &spec, letter)
+    Ok(format!("{} ({})", variant.letter, variant.name))
 }
 
 #[cfg(test)]

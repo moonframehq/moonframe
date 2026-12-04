@@ -4216,8 +4216,9 @@ export type ZoomMsg = {
 
 -- What `{ to = "app:variants", msg = ... }` opens: one version of the app
 -- from a variants folder `moonframe variants` drew, live in a window of
--- its own that keeps nothing. Developer Mode only, and only from the
--- Variants tab's own mod for the folder it shows.
+-- its own that keeps nothing, once the user says yes in a system dialog.
+-- Developer Mode only, and only from the Variants tab's own mod for the
+-- folder it shows.
 export type VariantsMsg = {
 	try: string,
 	variant: string,

@@ -157,7 +157,6 @@ pub(super) fn show(base: &Base, spec: &Spec, wanted: &[&Variant]) -> Result<(), 
     std::fs::create_dir_all(&folder).map_err(|error| format!("{}: {error}", folder.display()))?;
     let sync = folder.join("zoom");
     let _ = std::fs::remove_file(&sync);
-    let mut opened = Vec::new();
     for (index, variant) in wanted.iter().enumerate() {
         let state = folder.join("live").join(variant.key());
         let extra = [
@@ -169,11 +168,11 @@ pub(super) fn show(base: &Base, spec: &Spec, wanted: &[&Variant]) -> Result<(), 
         ];
         let pid = runs::launch(base, spec, variant, &state, &extra)?;
         println!("{} {}: live (process {pid})", variant.letter, variant.name);
-        opened.push(format!("{pid} {key}"));
+        // Kept at once, so `close` finds it even if a later one fails.
+        let mut lines = read_record();
+        lines.push(format!("{pid} {key}"));
+        write_record(&lines);
     }
-    let mut lines = read_record();
-    lines.extend(opened);
-    write_record(&lines);
     println!(
         "show: {} live windows. In one: ⌘= ⌘− zoom it, ⇧⌘= ⇧⌘− zoom all, ⌘0 fits it, ⇧⌘↩ whole screen at 100%; \
          edits to a variant's files show at once; `moonframe variants close` closes them",
@@ -201,17 +200,48 @@ fn write_record(lines: &[String]) {
     }
 }
 
-/// Whether process `pid` is still a live variant window: a process id can
-/// be reused, so its command line must say so too.
-fn is_live_window(pid: u32) -> bool {
-    Command::new("ps")
+/// Process `pid`'s command line: `None` when it cannot be told.
+#[cfg(not(windows))]
+fn command_line(pid: u32) -> Option<String> {
+    let output = Command::new("ps")
         .args(["-o", "command=", "-p", &pid.to_string()])
         .output()
-        .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains(child::CELL))
+        .ok()?;
+    // `ps` fails for a process that is gone: an empty line then.
+    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+#[cfg(windows)]
+fn command_line(pid: u32) -> Option<String> {
+    let query = format!("(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CommandLine");
+    let output = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &query])
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Stops process `pid`; whether it could.
+fn stop(pid: u32) -> bool {
+    let mut command = if cfg!(windows) {
+        let mut command = Command::new("taskkill");
+        command.args(["/PID", &pid.to_string()]);
+        command
+    } else {
+        let mut command = Command::new("kill");
+        command.arg(pid.to_string());
+        command
+    };
+    command.status().is_ok_and(|status| status.success())
 }
 
 /// Closes the live windows recorded for the folder `key`, or every one;
-/// says how many it closed.
+/// says how many it closed. A window it could not close, or not tell
+/// apart, stays recorded for the next try; a process that is gone, or
+/// whose id another program now has, is dropped.
 pub(super) fn close(key: Option<&str>) -> usize {
     let mut kept = Vec::new();
     let mut closed = 0;
@@ -224,12 +254,17 @@ pub(super) fn close(key: Option<&str>) -> usize {
             kept.push(line.clone());
             continue;
         }
-        if is_live_window(pid) {
-            let stopped = Command::new("kill")
-                .arg(pid.to_string())
-                .status()
-                .is_ok_and(|status| status.success());
-            closed += usize::from(stopped);
+        match command_line(pid) {
+            // A process id can be reused: only ours is stopped.
+            Some(command) if command.contains(child::CELL) => {
+                if stop(pid) {
+                    closed += 1;
+                } else {
+                    kept.push(line.clone());
+                }
+            },
+            Some(_) => {},
+            None => kept.push(line.clone()),
         }
     }
     write_record(&kept);

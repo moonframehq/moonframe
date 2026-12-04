@@ -2,7 +2,8 @@
 //! folder `moonframe variants` drew, in a window of its own: `{ try =
 //! "/abs/design/bar.variants", variant = "b" }`. The app takes it only in
 //! Developer Mode, from the Variants tab's own mod, for the folder that
-//! tab was written for, and never for a variant naming another build.
+//! tab was written for, never for a variant naming another build, and
+//! only once the user says yes in a system dialog.
 
 use {
     super::APP,
