@@ -553,11 +553,13 @@ impl VaultSession {
         message: &str,
     ) -> Result<(), Error> {
         self.record_waiting(history)?;
+        // The files as this change left them, taken before trying to commit
+        // (not after a failure, when someone else may have changed them).
+        let files: Vec<(String, Option<Vec<u8>>)> = paths
+            .iter()
+            .map(|path| (path.to_string(), std::fs::read(self.root.join(path)).ok()))
+            .collect();
         if let Err(error) = history.commit_paths(paths, actor, message) {
-            let files = paths
-                .iter()
-                .map(|path| (path.to_string(), std::fs::read(self.root.join(path)).ok()))
-                .collect();
             self.unrecorded
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)

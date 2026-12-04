@@ -535,7 +535,20 @@ fn importable_file(root: &Path, raw: &str) -> Result<(Vec<u8>, String), Error> {
     if hidden {
         return Err(refuse());
     }
-    let handle = fs::File::open(&file).map_err(|_| refuse())?;
+    // Only a regular file, checked before opening: a named pipe or a device
+    // would block the open, or never end. The open itself does not block
+    // either, should one be swapped in between.
+    if !fs::symlink_metadata(&file).is_ok_and(|meta| meta.is_file()) {
+        return Err(refuse());
+    }
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(
+        &mut options,
+        libc::O_NONBLOCK | libc::O_NOFOLLOW,
+    );
+    let handle = options.open(&file).map_err(|_| refuse())?;
     let opened = handle.metadata()?;
     if !opened.is_file() || fs::canonicalize(&file).ok().as_ref() != Some(&file) {
         return Err(refuse());
@@ -933,6 +946,12 @@ mod tests {
             let outside = tempfile::NamedTempFile::new().unwrap();
             std::os::unix::fs::symlink(outside.path(), temp.path().join("link.bin")).unwrap();
             assert!(importable_file(temp.path(), "link.bin").is_err());
+            let made = std::process::Command::new("mkfifo")
+                .arg(temp.path().join("pipe"))
+                .status()
+                .unwrap();
+            assert!(made.success());
+            assert!(importable_file(temp.path(), "pipe").is_err());
         }
     }
 }
