@@ -14,6 +14,10 @@
 //! - `send { id, text | base64 }` writes bytes on an open connection.
 //! - `close { id }` closes a connection and stops its thread.
 
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests;
+
 use {
     crate::{Data, Message, TcpAccess},
     base64::Engine as _,
@@ -73,6 +77,7 @@ struct Reach {
     provider: String,
     access: TcpAccess,
     public: fn(IpAddr) -> bool,
+    local_interfaces: fn() -> Result<Vec<IpAddr>, String>,
     lookups: Arc<AtomicUsize>,
     #[cfg(test)]
     names: BTreeMap<String, Vec<IpAddr>>,
@@ -86,9 +91,32 @@ impl Drop for LookupSlot {
     }
 }
 
+fn normalize_ip(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, IpAddr::V4),
+        IpAddr::V4(_) => ip,
+    }
+}
+
+fn local_interface_addresses() -> Result<Vec<IpAddr>, String> {
+    let networks = sysinfo::Networks::new_with_refreshed_list()
+        .map_err(|error| format!("cannot inspect local network interfaces: {error}"))?;
+    Ok(networks
+        .values()
+        .flat_map(|data| data.ip_networks().iter().map(|net| normalize_ip(net.addr)))
+        .collect())
+}
+
 impl Reach {
-    fn refuses_address(&self, host: &str, ip: IpAddr, tls: bool) -> Option<String> {
-        if !(self.public)(ip) && !self.access.local {
+    fn refuses_address(
+        &self,
+        host: &str,
+        ip: IpAddr,
+        tls: bool,
+        local_ips: &[IpAddr],
+    ) -> Option<String> {
+        let own_interface = local_ips.contains(&normalize_ip(ip));
+        if (!(self.public)(ip) || own_interface) && !self.access.local {
             return Some(format!(
                 "`{host}` is on this machine or a private network; `[tcp] local = true` allows that"
             ));
@@ -346,6 +374,7 @@ impl Client {
                 provider: provider.to_owned(),
                 access,
                 public: moonframe_core::public_address,
+                local_interfaces: local_interface_addresses,
                 lookups: Arc::default(),
                 #[cfg(test)]
                 names: BTreeMap::new(),
@@ -658,13 +687,30 @@ fn dial(
     if reply.over() {
         return Err("cancelled".to_owned());
     }
-    if let Some(why) = addresses
-        .iter()
-        .find_map(|address| reach.refuses_address(&asked.host, address.ip(), asked.tls))
-    {
+    let local_ips = (!reach.access.local)
+        .then(reach.local_interfaces)
+        .transpose()?;
+    if let Some(why) = addresses.iter().find_map(|address| {
+        reach.refuses_address(
+            &asked.host,
+            address.ip(),
+            asked.tls,
+            local_ips.as_deref().unwrap_or(&[]),
+        )
+    }) {
         return Err(format!("refused: {why}"));
     }
     let tcp = first_answering(&addresses, asked.timeout, reply)?;
+    if !reach.access.local
+        && let (Ok(local), Ok(peer)) = (tcp.local_addr(), tcp.peer_addr())
+        && normalize_ip(local.ip()) == normalize_ip(peer.ip())
+    {
+        let _ = tcp.shutdown(Shutdown::Both);
+        return Err(format!(
+            "refused: `{}` is on this machine; `[tcp] local = true` allows that",
+            asked.host
+        ));
+    }
     let _ = tcp.set_nodelay(true);
     tcp.set_read_timeout(Some(asked.timeout))
         .and_then(|()| tcp.set_write_timeout(Some(asked.timeout)))
@@ -806,178 +852,4 @@ fn deliver_lines(line_buf: &mut Vec<u8>, chunk: &[u8], reply: &Reply) -> bool {
         }
     }
     true
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod tests {
-    use {super::*, std::net::TcpListener};
-
-    fn call(client: &mut Client, method: &str, args: Value) -> Result<Value, String> {
-        client
-            .call(method, &args.to_string())
-            .map(|text| serde_json::from_str(&text).unwrap())
-    }
-
-    fn next(rx: &mpsc::Receiver<Message>, client: &Client) -> Value {
-        let message = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        let text = crate::json::json(&message.data).to_string();
-        client.taken(text.len());
-        serde_json::from_str(&text).unwrap()
-    }
-
-    fn echo_server() -> u16 {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            for mut stream in listener.incoming().flatten() {
-                std::thread::spawn(move || {
-                    let mut buf = [0u8; 4096];
-                    while let Ok(n) = stream.read(&mut buf) {
-                        if n == 0 {
-                            break;
-                        }
-                        if stream.write_all(&buf[..n]).is_err() {
-                            break;
-                        }
-                    }
-                });
-            }
-        });
-        port
-    }
-
-    #[test]
-    fn raw_and_line_tcp_echo_work_over_local_socket() {
-        let port = echo_server();
-        let (tx, rx) = mpsc::channel();
-        let mut client = Client::new(
-            "test",
-            TcpAccess {
-                hosts: vec!["127.0.0.1".to_owned()],
-                ports: vec![port],
-                local: true,
-                plaintext: false,
-            },
-            tx,
-            Arc::default(),
-        );
-
-        let opened = call(
-            &mut client,
-            "connect",
-            json!({ "host": "127.0.0.1", "port": port, "tls": false, "tag": "raw" }),
-        )
-        .unwrap();
-        let id = opened["id"].as_u64().unwrap();
-        assert_eq!(next(&rx, &client)["tcp"]["event"], "open");
-
-        assert!(
-            call(&mut client, "send", json!({ "id": id, "text": "" })).is_err(),
-            "empty send must be refused"
-        );
-        call(&mut client, "send", json!({ "id": id, "text": "hello" })).unwrap();
-        let reply = next(&rx, &client);
-        assert_eq!(reply["tcp"]["event"], "data");
-        assert_eq!(reply["tcp"]["tag"], "raw");
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(reply["tcp"]["base64"].as_str().unwrap())
-            .unwrap();
-        assert_eq!(bytes, b"hello");
-
-        let closed = call(&mut client, "close", json!({ "id": id })).unwrap();
-        assert_eq!(closed["closed"], true);
-
-        // Line mode
-        let opened = call(
-            &mut client,
-            "connect",
-            json!({ "host": "127.0.0.1", "port": port, "tls": false, "lines": true }),
-        )
-        .unwrap();
-        let id2 = opened["id"].as_u64().unwrap();
-        assert_eq!(next(&rx, &client)["tcp"]["event"], "open");
-        call(
-            &mut client,
-            "send",
-            json!({ "id": id2, "text": "one\r\ntwo\n" }),
-        )
-        .unwrap();
-        assert_eq!(next(&rx, &client)["tcp"]["line"], "one");
-        assert_eq!(next(&rx, &client)["tcp"]["line"], "two");
-        call(&mut client, "close", json!({ "id": id2 })).unwrap();
-    }
-
-    #[test]
-    fn policy_refuses_unlisted_host_port_private_and_public_plaintext() {
-        let port = echo_server();
-        let (tx, rx) = mpsc::channel();
-        let mut client = Client::with_reach(
-            Reach {
-                provider: "test".to_owned(),
-                access: TcpAccess {
-                    hosts: vec!["127.0.0.1".to_owned(), "pub.example.org".to_owned()],
-                    ports: vec![port],
-                    local: false,
-                    plaintext: false,
-                },
-                public: moonframe_core::public_address,
-                lookups: Arc::default(),
-                names: BTreeMap::from([("pub.example.org".to_owned(), vec![IpAddr::from([
-                    93, 184, 216, 34,
-                ])])]),
-            },
-            tx,
-            Arc::default(),
-        );
-
-        // Unlisted host
-        assert!(
-            call(
-                &mut client,
-                "connect",
-                json!({ "host": "other.example.org", "port": port })
-            )
-            .is_err()
-        );
-        // Unlisted port
-        assert!(
-            call(
-                &mut client,
-                "connect",
-                json!({ "host": "127.0.0.1", "port": port + 1 })
-            )
-            .is_err()
-        );
-        // Local refused without local = true
-        call(
-            &mut client,
-            "connect",
-            json!({ "host": "127.0.0.1", "port": port, "tls": false }),
-        )
-        .unwrap();
-        let err = next(&rx, &client);
-        assert!(
-            err["tcp"]["error"]
-                .as_str()
-                .unwrap()
-                .contains("local = true"),
-            "{err}"
-        );
-        // Public plaintext refused without plaintext = true
-        call(
-            &mut client,
-            "connect",
-            json!({ "host": "pub.example.org", "port": port, "tls": false }),
-        )
-        .unwrap();
-        let err = next(&rx, &client);
-        assert!(
-            err["tcp"]["error"]
-                .as_str()
-                .unwrap()
-                .contains("plaintext = true"),
-            "{err}"
-        );
-    }
 }
