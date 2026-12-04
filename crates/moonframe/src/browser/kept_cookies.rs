@@ -98,13 +98,42 @@ fn partitioned(names: &[String]) -> bool {
         .any(|name| name.to_ascii_lowercase().contains("partition"))
 }
 
-/// Where a renewal stands: changes that come while one is under way are
-/// read once it is done, in a single renewal more.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Renewing {
+/// Where reading the store stands. A read that a change overtook (a site
+/// rotated or removed a cookie while it was under way) is stale: none of
+/// its cookies are written, so it can never set back an older value or a
+/// removed cookie, and the store is read again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reading {
     Idle,
-    Busy,
-    BusyAgain,
+    Current,
+    Stale,
+}
+
+/// The store changed: whether to start reading it now. A read already
+/// under way turns stale instead.
+fn store_changed(reading: &Cell<Reading>) -> bool {
+    match reading.get() {
+        Reading::Idle => {
+            reading.set(Reading::Current);
+            true
+        },
+        Reading::Current | Reading::Stale => {
+            reading.set(Reading::Stale);
+            false
+        },
+    }
+}
+
+/// A read came back: whether its cookies may be written. When it is stale
+/// they may not, and the store is to be read again, a read now current.
+fn read_back(reading: &Cell<Reading>) -> bool {
+    match reading.replace(Reading::Idle) {
+        Reading::Stale => {
+            reading.set(Reading::Current);
+            false
+        },
+        Reading::Idle | Reading::Current => true,
+    }
 }
 
 define_class!(
@@ -113,7 +142,7 @@ define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "MoonframeKeptCookies"]
-    #[ivars = Cell<Renewing>]
+    #[ivars = Cell<Reading>]
     struct Observer;
 
     unsafe impl NSObjectProtocol for Observer {}
@@ -129,25 +158,30 @@ define_class!(
 
 impl Observer {
     fn new(main: MainThreadMarker) -> Retained<Self> {
-        let this = Self::alloc(main).set_ivars(Cell::new(Renewing::Idle));
+        let this = Self::alloc(main).set_ivars(Cell::new(Reading::Idle));
         // SAFETY: NSObject's `init`, on a freshly allocated object.
         unsafe { msg_send![super(this), init] }
     }
 
-    /// Reads the store's cookies and sets each session one again, kept.
-    /// Setting them changes the store once more, which finds none left.
+    /// The store changed (or pages started): reads it, unless a read is
+    /// under way, which that change makes stale.
     fn renew(&self, store: &WKHTTPCookieStore) {
-        let state = self.ivars();
-        match state.get() {
-            Renewing::Idle => state.set(Renewing::Busy),
-            Renewing::Busy | Renewing::BusyAgain => {
-                state.set(Renewing::BusyAgain);
-                return;
-            },
+        if store_changed(self.ivars()) {
+            self.read(store);
         }
+    }
+
+    /// Reads the store's cookies and, unless a change overtook the read,
+    /// sets each session one again, kept. Setting them changes the store
+    /// once more, which then finds none left.
+    fn read(&self, store: &WKHTTPCookieStore) {
         let this = self.retain();
         let target = store.retain();
         let block = RcBlock::new(move |cookies: NonNull<NSArray<NSHTTPCookie>>| {
+            if !read_back(this.ivars()) {
+                this.read(&target);
+                return;
+            }
             // SAFETY: WebKit hands its completion a valid array.
             let cookies = unsafe { cookies.as_ref() };
             for cookie in cookies {
@@ -156,10 +190,6 @@ impl Observer {
                     // main thread, where WebKit answers.
                     unsafe { target.setCookie_completionHandler(&kept, None) };
                 }
-            }
-            let again = this.ivars().replace(Renewing::Idle) == Renewing::BusyAgain;
-            if again {
-                this.renew(&target);
             }
         });
         // SAFETY: the store's own read, on the main thread.
@@ -190,7 +220,7 @@ mod tests {
 
     #[test]
     fn a_session_cookie_is_kept_as_it_was_with_an_expiry() {
-        let session = cookie("sid=1; Path=/; Secure; HttpOnly");
+        let session = cookie("sid=1; Path=/a; Secure; HttpOnly; SameSite=Strict");
         assert!(session.isSessionOnly());
         let kept = kept(&session).unwrap();
         assert!(!kept.isSessionOnly());
@@ -201,6 +231,9 @@ mod tests {
         assert_eq!(kept.name().to_string(), "sid");
         assert_eq!(kept.value().to_string(), "1");
         assert!(kept.isSecure() && kept.isHTTPOnly());
+        assert_eq!(kept.path().to_string(), "/a");
+        let same_site = kept.sameSitePolicy().map(|policy| policy.to_string());
+        assert_eq!(same_site.as_deref(), Some("strict"));
         assert_eq!(property(&kept, "Discard"), None);
         let shared = kept_domain(&cookie("dc=3; Domain=acme.example; Path=/"));
         assert_eq!(shared, ".acme.example");
@@ -210,15 +243,62 @@ mod tests {
         kept(cookie).unwrap().domain().to_string()
     }
 
+    /// A session cookie as WebKit's store hands out a partitioned one: its
+    /// partition is a property `StoragePartition` (Foundation's header
+    /// parser drops `Partitioned`, so this is built from properties).
+    fn partitioned_cookie() -> Retained<NSHTTPCookie> {
+        let pairs = [
+            ("Name", "chips"),
+            ("Value", "1"),
+            ("Domain", "acme.example"),
+            ("Path", "/"),
+            ("Secure", "TRUE"),
+            ("StoragePartition", "https://top.example"),
+        ];
+        let keys: Vec<_> = pairs
+            .iter()
+            .map(|(key, _)| NSString::from_str(key))
+            .collect();
+        let values: Vec<_> = pairs
+            .iter()
+            .map(|(_, value)| NSString::from_str(value))
+            .collect();
+        let keys: Vec<&NSString> = keys.iter().map(|key| &**key).collect();
+        let values: Vec<&AnyObject> = values.iter().map(|value| value.as_ref()).collect();
+        let properties = NSDictionary::from_slices(&keys, &values);
+        // SAFETY: a cookie's properties, all strings.
+        unsafe { NSHTTPCookie::cookieWithProperties(&properties) }.unwrap()
+    }
+
     #[test]
     fn a_lasting_or_partitioned_cookie_is_left_alone() {
         assert!(kept(&cookie("pref=dark; Path=/; Max-Age=3600")).is_none());
-        let names = |list: &[&str]| {
-            list.iter()
-                .map(|name| (*name).to_owned())
-                .collect::<Vec<_>>()
-        };
-        assert!(partitioned(&names(&["Name", "StoragePartition"])));
-        assert!(!partitioned(&names(&["Name", "Domain", "Path"])));
+        let partitioned = partitioned_cookie();
+        assert!(partitioned.isSessionOnly());
+        assert!(property(&partitioned, "StoragePartition").is_some());
+        assert!(kept(&partitioned).is_none());
+    }
+
+    #[test]
+    fn a_quiet_read_is_written() {
+        let reading = Cell::new(Reading::Idle);
+        assert!(store_changed(&reading));
+        assert!(read_back(&reading));
+        assert_eq!(reading.get(), Reading::Idle);
+    }
+
+    /// A site rotates or removes a cookie while the store is read: that
+    /// change makes the read stale, so its older cookies are never written,
+    /// and one read more follows, however many changes came.
+    #[test]
+    fn a_read_overtaken_by_a_change_is_dropped_and_read_again() {
+        let reading = Cell::new(Reading::Idle);
+        assert!(store_changed(&reading));
+        assert!(!store_changed(&reading), "rotated");
+        assert!(!store_changed(&reading), "removed");
+        assert!(!read_back(&reading), "the stale read is not written");
+        assert_eq!(reading.get(), Reading::Current, "it reads again");
+        assert!(read_back(&reading), "the next read is current");
+        assert_eq!(reading.get(), Reading::Idle);
     }
 }
