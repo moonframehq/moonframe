@@ -209,4 +209,49 @@ fn active_write_lease_survives_failed_reload_and_filters_child_path() {
         }),
         "writable PATH entry must be stripped from child PATH"
     );
+
+    // Defense-in-depth: even if `ExecAccess.env` contained `PATH`, `prepare`
+    // must not overwrite the filtered child PATH with the host PATH.
+    let sh_path = crate::program::find("sh", &bin).unwrap();
+    let sh_real = sh_path.canonicalize().unwrap();
+    let sh_dirs: Vec<PathBuf> = [sh_path.parent(), sh_real.parent()]
+        .into_iter()
+        .flatten()
+        .map(|parent| crate::file_access::resolve_path(parent).unwrap_or_else(|| parent.to_owned()))
+        .collect();
+    if let Some(target_dir) = env::split_paths(&bin).find(|entry| {
+        let resolved = crate::file_access::resolve_path(entry).unwrap_or_else(|| entry.clone());
+        sh_dirs.iter().all(|sh_dir| !sh_dir.starts_with(&resolved))
+    }) {
+        let resolved_target =
+            crate::file_access::resolve_path(&target_dir).unwrap_or_else(|| target_dir.clone());
+        let (tx, _rx) = mpsc::channel();
+        let mut runner = Runner::new(
+            "test",
+            dir.path(),
+            ExecAccess {
+                commands: vec!["sh".to_owned()],
+                env: vec!["PATH".to_owned()],
+            },
+            crate::file_access::WriteRoots::from_raw(vec![
+                target_dir.to_string_lossy().into_owned(),
+            ]),
+            tx,
+            Arc::default(),
+        );
+        let out = call(
+            &mut runner,
+            "run",
+            json!({ "command": "sh", "args": ["-c", "printf '%s' \"$PATH\""] }),
+        )
+        .unwrap();
+        let child_path = out["stdout"].as_str().unwrap();
+        assert!(
+            env::split_paths(child_path).all(|entry| {
+                let resolved = crate::file_access::resolve_path(&entry).unwrap_or(entry);
+                !resolved.starts_with(&resolved_target)
+            }),
+            "access.env PATH must not restore stripped writable PATH entry; got {child_path}"
+        );
+    }
 }

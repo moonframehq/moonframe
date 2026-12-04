@@ -1040,10 +1040,10 @@ env = ["SIGNAL_CLI_CONFIG"]   # optional host env vars to pass through
 - `kill { id }` terminates the child process.
 
 Up to 8 processes may run at once; every spawned child is killed and reaped when
-the provider stops or reloads. Per-call `env` refuses loader and path variables
-(`PATH`, `LD_*`, `DYLD_*`, etc.), and mod messages with a top-level `exec` key
-are dropped. External miniapps need `RootPolicy { allow_exec }`. Installing a
-package asks the user about `exec`.
+the provider stops or reloads. Both `[exec] env` and per-call `env` refuse loader
+and path variables (`PATH`, `LD_*`, `DYLD_*`, etc.), and mod messages with a
+top-level `exec` key are dropped. External miniapps need `RootPolicy { allow_exec }`.
+Installing a package asks the user about `exec`.
 
 ### Reading and driving a view
 

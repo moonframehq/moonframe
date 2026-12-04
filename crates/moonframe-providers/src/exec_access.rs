@@ -71,6 +71,9 @@ impl ExecAccess {
                     "`[exec] env`: `{name}` is not an environment variable name"
                 ));
             }
+            if forbidden_env(&name) {
+                return Err(format!("`[exec] env`: forwarding `{name}` is not allowed"));
+            }
             env.push(name);
         }
         Ok(Self { commands, env })
@@ -115,6 +118,48 @@ fn validate_command(command: &str) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// Environment variable names (uppercase) that a wasm provider may never
+/// forward via `[exec] env` or set via per-call `env` (loader injection, path
+/// hijacking, interpreter startup).
+const FORBIDDEN_ENV: &[&str] = &[
+    "BASH_ENV",
+    "CDPATH",
+    "CLASSPATH",
+    "COMSPEC",
+    "DOTNET_STARTUP_HOOKS",
+    "ENV",
+    "GCONV_PATH",
+    "HOSTALIASES",
+    "IFS",
+    "JAVA_TOOL_OPTIONS",
+    "JDK_JAVA_OPTIONS",
+    "LOCPATH",
+    "NODE_OPTIONS",
+    "NODE_PATH",
+    "PATH",
+    "PATHEXT",
+    "PERL5LIB",
+    "PERL5OPT",
+    "PS4",
+    "PYTHONHOME",
+    "PYTHONPATH",
+    "PYTHONSTARTUP",
+    "RUBYLIB",
+    "RUBYOPT",
+    "SHELLOPTS",
+    "SSLKEYLOGFILE",
+    "_JAVA_OPTIONS",
+];
+
+/// Whether `name` is a forbidden environment variable for `exec` (case-insensitive).
+pub(crate) fn forbidden_env(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    upper.starts_with("LD_")
+        || upper.starts_with("DYLD_")
+        || upper.starts_with("BASH_FUNC_")
+        || FORBIDDEN_ENV.contains(&upper.as_str())
 }
 
 /// Whether `name` is a valid environment variable name.
@@ -190,5 +235,20 @@ mod tests {
             load("kind = 'wasm'\ncapabilities = ['exec']\n[exec]\ncommands = ['echo']\nenv = ['BAD=1']\n")
                 .is_err()
         );
+        for forbidden in [
+            "PATH",
+            "path",
+            "LD_PRELOAD",
+            "DYLD_INSERT_LIBRARIES",
+            "NODE_OPTIONS",
+        ] {
+            assert!(
+                load(&format!(
+                    "kind = 'wasm'\ncapabilities = ['exec']\n[exec]\ncommands = ['echo']\nenv = ['{forbidden}']\n"
+                ))
+                .is_err(),
+                "`[exec] env` must reject {forbidden}"
+            );
+        }
     }
 }

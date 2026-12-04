@@ -21,32 +21,6 @@ use {
     },
 };
 
-/// Environment variable names (uppercase) that a wasm provider may never set
-/// via per-call `env` (loader injection, path hijacking, interpreter startup).
-const FORBIDDEN_ENV: &[&str] = &[
-    "BASH_ENV",
-    "CDPATH",
-    "CLASSPATH",
-    "ENV",
-    "GCONV_PATH",
-    "HOSTALIASES",
-    "IFS",
-    "JAVA_TOOL_OPTIONS",
-    "LOCPATH",
-    "NODE_OPTIONS",
-    "PATH",
-    "PERL5LIB",
-    "PERL5OPT",
-    "PS4",
-    "PYTHONHOME",
-    "PYTHONPATH",
-    "PYTHONSTARTUP",
-    "RUBYOPT",
-    "SHELLOPTS",
-    "SSLKEYLOGFILE",
-    "_JAVA_OPTIONS",
-];
-
 /// Polling interval for the shared background zombie reaper.
 const REAPER_POLL: Duration = Duration::from_millis(100);
 
@@ -121,14 +95,6 @@ pub(super) fn recv_bounded<T>(
             Err(mpsc::RecvTimeoutError::Disconnected) => return None,
         }
     }
-}
-
-pub(super) fn forbidden_env(name: &str) -> bool {
-    let upper = name.to_ascii_uppercase();
-    upper.starts_with("LD_")
-        || upper.starts_with("DYLD_")
-        || upper.starts_with("BASH_FUNC_")
-        || FORBIDDEN_ENV.contains(&upper.as_str())
 }
 
 /// Returns `default_search_path()` with any directory covered by a provider's

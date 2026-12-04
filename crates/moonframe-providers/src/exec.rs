@@ -24,11 +24,14 @@ mod io;
 mod tests;
 
 use {
-    crate::{Data, ExecAccess, Message, exec_access::valid_env_name},
+    crate::{
+        Data, ExecAccess, Message,
+        exec_access::{forbidden_env, valid_env_name},
+    },
     base64::Engine as _,
     io::{
-        filtered_search_path, forbidden_env, kill_process_group, pump_output, put_output,
-        read_capped, reap_bounded, recv_bounded, resolve_program, supervise,
+        filtered_search_path, kill_process_group, pump_output, put_output, read_capped,
+        reap_bounded, recv_bounded, resolve_program, supervise,
     },
     serde::Deserialize,
     serde_json::{Value, json},
@@ -428,7 +431,9 @@ impl Runner {
             }
         }
         for key in &self.access.env {
-            if let Some(value) = env::var_os(key) {
+            if !forbidden_env(key)
+                && let Some(value) = env::var_os(key)
+            {
                 built.env(key, value);
             }
         }
