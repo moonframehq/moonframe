@@ -6,7 +6,7 @@
 use {
     super::{
         Cx, Painter, Place,
-        elements::with_extras,
+        extras::with_extras,
         pointer::Sender,
         styling::{LookExt as _, StyleExt as _},
     },

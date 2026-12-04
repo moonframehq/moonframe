@@ -402,14 +402,8 @@ impl Workspace {
         let name = match at.node {
             Node::Text(text) => return cut(&text.text, MAX_TEXT),
             Node::Markdown(markdown) => return cut(&markdown.text, MAX_TEXT),
-            Node::Button(button) if !button.label.is_empty() => button.label.clone(),
-            Node::Button(button) => button
-                .extras
-                .tooltip
-                .clone()
-                .or_else(|| button.icon.as_ref().map(|icon| icon.name().to_owned()))
-                .unwrap_or_default(),
-            Node::Item(item) => item.label.clone(),
+            Node::Button(button) => button.accessible_name(),
+            Node::Item(item) => item.accessible_name(),
             Node::Badge(badge) => badge.text.clone(),
             Node::Panel(panel) => panel.title.clone().unwrap_or_default(),
             Node::Input(input) => input
@@ -421,9 +415,11 @@ impl Workspace {
             Node::Browser(browser) => browser.url.clone().unwrap_or_default(),
             Node::View(view) => view.name.clone(),
             Node::Problem(problem) => problem.clone(),
-            Node::Stack(stack) => match &stack.extras.tooltip {
-                Some(tooltip) => tooltip.clone(),
-                None => self.words(reading, at),
+            Node::Stack(stack) => {
+                match (&stack.extras.accessibility_label, &stack.extras.tooltip) {
+                    (Some(name), _) | (None, Some(name)) => name.clone(),
+                    (None, None) => self.words(reading, at),
+                }
             },
             _ => String::new(),
         };
