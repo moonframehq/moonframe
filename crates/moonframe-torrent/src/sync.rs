@@ -4,8 +4,16 @@
 
 use {
     serde_json::{Map, Value},
-    std::collections::{BTreeMap, BTreeSet},
+    std::{
+        collections::{BTreeMap, BTreeSet},
+        sync::atomic::{AtomicU64, Ordering},
+    },
 };
+
+/// Torrent versions, counted across every `Maindata` this process makes:
+/// one made again on a reconnect never hands out a number an earlier one
+/// gave, so a row built from it is never taken for current.
+static CHANGES: AtomicU64 = AtomicU64::new(1);
 
 /// Everything `sync/maindata` told so far.
 #[derive(Debug, Default)]
@@ -22,9 +30,8 @@ pub(crate) struct Maindata {
     /// Speeds, totals, free space, DHT nodes, connection status.
     pub server: Map<String, Value>,
     /// When each torrent last changed, so its row is built again only
-    /// then (`built.rs`): a count across all answers taken.
+    /// then (`built.rs`): numbers from [`CHANGES`], never reused.
     pub versions: BTreeMap<String, u64>,
-    changes: u64,
 }
 
 impl Maindata {
@@ -49,8 +56,8 @@ impl Maindata {
             for (hash, fields) in torrents {
                 if let Some(fields) = fields.as_object() {
                     merge(self.torrents.entry(hash.clone()).or_default(), fields);
-                    self.changes += 1;
-                    self.versions.insert(hash.clone(), self.changes);
+                    let version = CHANGES.fetch_add(1, Ordering::Relaxed);
+                    self.versions.insert(hash.clone(), version);
                     changed = true;
                 }
             }

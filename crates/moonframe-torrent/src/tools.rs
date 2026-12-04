@@ -25,14 +25,16 @@ const CHECK_LIMIT: Duration = Duration::from_secs(60 * 60);
 /// What became of a cross-seed added to be checked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Checked {
-    /// Not added yet, or still checking.
-    Waiting,
-    /// Checked and stopped with every piece there: start it. Its name.
-    Matched(String),
+    // keep-sorted start
     /// Checked and stopped short: its files are not these. Its name.
     Differs(String),
     /// Gone, or watched too long.
     Gone,
+    /// Checked and stopped with every piece there: start it. Its name.
+    Matched(String),
+    /// Not added yet, or still checking.
+    Waiting,
+    // keep-sorted end
 }
 
 /// Where the cross-seed `hash`, added at `since`, stands.

@@ -229,8 +229,10 @@ fn read(stream: TcpStream, port: u16) -> Result<Option<Request>, Answer> {
 
 /// Why a request was not read through.
 enum Refusal {
-    Forbidden(&'static str),
+    // keep-sorted start
     Bad(String),
+    Forbidden(&'static str),
+    // keep-sorted end
 }
 
 impl From<String> for Refusal {

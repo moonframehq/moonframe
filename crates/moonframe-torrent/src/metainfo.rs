@@ -12,10 +12,12 @@ use {
 /// A bencoded value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Bencode {
-    Int(i64),
+    // keep-sorted start
     Bytes(Vec<u8>),
-    List(Vec<Bencode>),
     Dict(BTreeMap<Vec<u8>, Bencode>),
+    Int(i64),
+    List(Vec<Bencode>),
+    // keep-sorted end
 }
 
 impl Bencode {

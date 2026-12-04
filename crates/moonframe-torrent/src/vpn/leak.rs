@@ -71,15 +71,17 @@ pub(crate) fn parse_ip_route(text: &str) -> Option<String> {
 /// What the check found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Verdict {
-    /// Trackers see an address other than this computer's own.
-    Safe,
+    // keep-sorted start
     /// The VPN carries all traffic, so both are the VPN's.
     FullTunnel,
     /// Trackers see this computer's own address: the VPN is bypassed.
     Leak,
+    /// Trackers see an address other than this computer's own.
+    Safe,
     /// Not known yet: trackers have not answered, or qBittorrent runs on
     /// another machine whose route this one cannot see.
     Unknown,
+    // keep-sorted end
 }
 
 pub(crate) fn verdict(

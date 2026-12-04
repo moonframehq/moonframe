@@ -328,9 +328,11 @@ fn short(text: &str) -> String {
 /// the `native` feature) Riptide's own libtorrent engine, which answers the
 /// same API in process, so everything above works with either.
 pub(crate) enum Client {
-    Remote(Remote),
+    // keep-sorted start
     #[cfg(feature = "native")]
     Native(Box<crate::native::Native>),
+    Remote(Remote),
+    // keep-sorted end
 }
 
 impl Client {

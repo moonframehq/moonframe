@@ -415,3 +415,24 @@ fn forgetting_a_creation_keeps_one_not_yet_over() {
     assert!(provider.creating.is_none(), "over and seeded: it goes");
     let _ = fs::remove_dir_all(folder);
 }
+
+#[test]
+fn rows_built_before_a_reconnect_are_not_taken_for_current() {
+    use crate::{built::Built, sync::Maindata};
+    let answer = |state: &str| {
+        serde_json::json!({ "rid": 1, "full_update": true, "torrents": {
+            "aa": { "name": "Show", "state": state, "progress": 1.0 },
+        } })
+    };
+    let mut built = Built::default();
+    let mut data = Maindata::default();
+    data.apply(&answer("uploading"));
+    built.update(&data);
+    assert_eq!(built.torrents()[0].state, "uploading");
+    // Connected again: a new Maindata, the torrent stopped meanwhile.
+    let mut data = Maindata::default();
+    data.apply(&answer("stoppedUP"));
+    built.update(&data);
+    assert_eq!(built.torrents()[0].state, "stoppedUP");
+    assert_eq!(built.row(&built.torrents()[0])["status"], "Stopped");
+}
