@@ -8,7 +8,7 @@
 
 use {
     super::{Icon, Line, Look},
-    moonframe_core::{Chord, Data},
+    moonframe_core::{Chord, Data, MAX_DROPPED},
     objc2::{
         AnyThread as _, DefinedClass as _, MainThreadMarker, MainThreadOnly as _, define_class,
         msg_send,
@@ -104,8 +104,8 @@ fn takes_drops(item: &NSStatusItem, owner: &str, drop: Option<Data>, main: MainT
     }
 }
 
-/// What was dropped, read from the drag's pasteboard: the files' paths,
-/// else its text and HTML.
+/// What was dropped, read from the drag's pasteboard: the first
+/// [`MAX_DROPPED`] files' paths, else (none being files) its text and HTML.
 #[allow(unsafe_code, reason = "AppKit's pasteboard type names; see SAFETY")]
 fn read_drop(pasteboard: &NSPasteboard) -> (Vec<String>, Option<String>, Option<String>) {
     let items = pasteboard.pasteboardItems().unwrap_or_default();
@@ -117,13 +117,17 @@ fn read_drop(pasteboard: &NSPasteboard) -> (Vec<String>, Option<String>, Option<
             NSPasteboardTypeHTML,
         )
     };
-    let files = items
+    let files: Vec<String> = items
         .iter()
         .filter_map(|item| item.stringForType(file))
         .filter_map(|url| NSURL::URLWithString(&url))
         .filter_map(|url| url.path())
         .map(|path| path.to_string())
+        .take(MAX_DROPPED)
         .collect();
+    if !files.is_empty() {
+        return (files, None, None);
+    }
     let text = |kind| {
         items
             .iter()
@@ -353,10 +357,14 @@ define_class!(
         #[unsafe(method(performDragOperation:))]
         fn perform(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> Bool {
             let (files, text, html) = read_drop(&sender.draggingPasteboard());
+            let (owner, msg) = self.ivars();
+            // The files the user dropped are the mod's to show and hand
+            // on, as those dropped on its window are.
+            let paths: Vec<std::path::PathBuf> = files.iter().map(Into::into).collect();
+            crate::render::images::grant(owner, &paths);
             let Some(fields) = super::dropped(files, text, html) else {
                 return Bool::NO;
             };
-            let (owner, msg) = self.ivars();
             super::clicked(owner.clone(), moonframe_core::with_fields(msg, fields));
             Bool::YES
         }
