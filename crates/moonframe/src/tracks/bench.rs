@@ -87,7 +87,7 @@ fn frames_idle_and_scrubbing() {
         };
         // 100 values a second, as the media engine's peaks come.
         let values: Vec<f32> = (0..2_000_000)
-            .map(|i| ((i as f32 * 0.37).sin() * 0.5 + 0.5))
+            .map(|i| (i as f32 * 0.37).sin() * 0.5 + 0.5)
             .collect();
         let peaks = HashMap::from([("m".to_owned(), Peaks {
             rate: 100.0,

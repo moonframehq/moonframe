@@ -166,7 +166,7 @@ pub(crate) fn paint(
                 let (x0, x1) = (cam.x(clip.start), cam.x(clip.end()));
                 if x1 - x0 < SLIVER && !moving && !selected {
                     run = match run {
-                        Some((a, b)) if x0 <= b + 1.0 => Some((a, x1.max(b))),
+                        Some((a, b)) if x0 >= a && x0 <= b + 1.0 => Some((a, x1.max(b))),
                         other => {
                             flush(other, window);
                             Some((x0, x1))
