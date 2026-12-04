@@ -396,3 +396,31 @@ fn the_shared_edit_reads_past_a_requests_limit() {
         .is_none()
     );
 }
+
+#[test]
+fn a_file_named_with_an_edit_action_is_refused() {
+    let mut edits = fresh();
+    edits.files = moonframe_providers::Mods::from_settings(
+        &moonframe_core::Data::map([(
+            "files".to_owned(),
+            moonframe_core::Data::List(vec!["bin".into()]),
+        )]),
+        "files",
+    );
+    for mixed in [
+        json!({ "open": "/x/y.json", "undo": true }),
+        json!({ "save": "/x/y.json", "apply": [] }),
+    ] {
+        assert!(
+            edits
+                .allowed("bin", &mixed)
+                .unwrap_err()
+                .contains("carries nothing else")
+        );
+    }
+    assert!(
+        edits
+            .allowed("bin", &json!({ "open": "/x/y.json" }))
+            .is_ok()
+    );
+}
