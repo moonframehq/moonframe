@@ -1,7 +1,8 @@
 //! `app:variants`: a live variant opened from the Variants tab's Try live.
 //! A mod may mount its own copy of the tab's mod and send what the tab
 //! sends, so the window never opens one on a mod's word alone: it asks the
-//! user first, in a system dialog no mod can answer, one at a time.
+//! user first, in a system dialog no mod can answer, one at a time and at
+//! most two in ten seconds.
 
 use {
     super::*,
@@ -30,6 +31,14 @@ impl MoonframeApp {
                 Ok(label) => label,
                 Err(problem) => return refuse(self, problem),
             };
+        // One dialog at a time, and only a few in a while, however often
+        // a mod asks.
+        if !self.alerts.may_ask_to_try() {
+            return refuse(
+                self,
+                "asked too often; try again in a few seconds".to_owned(),
+            );
+        }
         if ASKING.swap(true, Ordering::SeqCst) {
             return refuse(
                 self,
