@@ -187,6 +187,9 @@ pub struct Locks {
     pub properties: Vec<String>,
     pub entries: BTreeMap<String, LinkLocks>,
     pub sections: Vec<String>,
+    /// Whether the text outside every `##` section (a note with none: all of
+    /// it) was last written by a person.
+    pub preamble: bool,
 }
 
 impl Locks {

@@ -552,4 +552,72 @@ fn an_agent_mod_cannot_rewrite_what_a_person_wrote() {
         json!({ "set_prop": { "path": "notes/Mine.md", "key": "status", "value": "done" } }),
     );
     assert_eq!(theirs["ok"], true, "{theirs}");
+
+    // A save rewriting the person's prose (no `^anchor` on it) is refused
+    // once, and not kept to be tried forever.
+    let vault_text =
+        |provider: &Provider, path: &str| provider.vault.as_ref().unwrap().read(path).unwrap();
+    let current = vault_text(&provider, "notes/Mine.md");
+    let rewritten = current.replace("My own words.", "Other words.");
+    save(
+        &mut provider,
+        &host,
+        "agent",
+        "notes/Mine.md",
+        &rewritten,
+        Some(&current),
+    );
+    thread::sleep(QUIET + Duration::from_millis(50));
+    provider.tick(&host);
+    let refused = last(&seen, "agent", |msg| msg["action"] == "save").unwrap();
+    assert_eq!(
+        (refused["ok"].clone(), refused["kept"].clone()),
+        (json!(false), json!(false)),
+        "{refused}"
+    );
+    assert!(provider.pending.is_empty());
+    assert!(vault_text(&provider, "notes/Mine.md").contains("My own words."));
+
+    // An agent's edit of its own text from an older base merges with the
+    // person's edit made meanwhile, and passes.
+    let mixed = "## Person\n\nTheirs.\n\n## Agent\n\nDraft.\n";
+    answer(
+        &mut provider,
+        "agent",
+        "g",
+        json!({ "create": { "path": "wiki/Mixed.md", "text": mixed } }),
+    );
+    let base = vault_text(&provider, "wiki/Mixed.md");
+    let person = base.replace("Theirs.", "Theirs, edited.");
+    save(
+        &mut provider,
+        &host,
+        "library",
+        "wiki/Mixed.md",
+        &person,
+        Some(&base),
+    );
+    thread::sleep(QUIET + Duration::from_millis(50));
+    provider.tick(&host);
+    let agent = base.replace("Draft.", "Final.");
+    save(
+        &mut provider,
+        &host,
+        "agent",
+        "wiki/Mixed.md",
+        &agent,
+        Some(&base),
+    );
+    thread::sleep(QUIET + Duration::from_millis(50));
+    provider.tick(&host);
+    let merged = last(&seen, "agent", |msg| {
+        msg["action"] == "save" && msg["path"] == "wiki/Mixed.md"
+    })
+    .unwrap();
+    assert_eq!(merged["ok"], true, "{merged}");
+    let text = vault_text(&provider, "wiki/Mixed.md");
+    assert!(
+        text.contains("Theirs, edited.") && text.contains("Final."),
+        "{text}"
+    );
 }

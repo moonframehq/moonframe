@@ -43,7 +43,8 @@ pub(super) fn walk_authorship(
         properties: current.props.keys().map(|k| (k.clone(), None)).collect(),
         entries: BTreeMap::new(),
         lists: current.link_lists.keys().cloned().collect(),
-        sections: current.sections.iter().map(|s| (s.clone(), None)).collect(),
+        // Every `##` section, and the text outside them under `PREAMBLE`.
+        sections: current.prose.keys().map(|s| (s.clone(), None)).collect(),
     };
     for (key, links) in &current.link_lists {
         let entry_map = authorship.entries.entry(key.clone()).or_default();
@@ -135,14 +136,14 @@ pub(super) fn walk_authorship(
             }
         }
 
-        // `##` sections: first commit that introduced or renamed the section owns it.
+        // `##` sections: first commit that introduced, renamed or rewrote the
+        // section's text owns it, so prose with no `^anchor` is attributed too.
         for (title, slot) in &mut authorship.sections {
             if slot.is_some() {
                 continue;
             }
-            let in_after = after.sections.contains(title);
-            let in_before = before.sections.contains(title);
-            if in_after && !in_before {
+            let now = after.prose.get(title);
+            if now.is_some() && now != before.prose.get(title) {
                 *slot = Some(who.clone());
             }
         }
@@ -198,10 +199,11 @@ impl Authorship {
             }
         }
 
+        let preamble = self.sections.get(PREAMBLE).is_some_and(locked);
         let sections: Vec<String> = self
             .sections
             .iter()
-            .filter(|(_, by)| locked(by))
+            .filter(|(title, by)| title.as_str() != PREAMBLE && locked(by))
             .map(|(title, _)| title.clone())
             .collect();
 
@@ -210,6 +212,7 @@ impl Authorship {
             properties,
             entries,
             sections,
+            preamble,
         }
     }
 }
@@ -250,9 +253,12 @@ impl Locks {
         if let Some(title) = self
             .sections
             .iter()
-            .find(|title| old.sections.contains(*title) && !new.sections.contains(*title))
+            .find(|title| old.prose.get(*title) != new.prose.get(*title))
         {
             return refuse(format!("section {title:?}"));
+        }
+        if self.preamble && old.prose.get(PREAMBLE) != new.prose.get(PREAMBLE) {
+            return refuse("the text outside its sections".to_string());
         }
         Ok(())
     }
@@ -263,8 +269,13 @@ struct Snapshot {
     blocks: BTreeMap<String, String>,
     props: BTreeMap<String, String>,
     link_lists: BTreeMap<String, BTreeSet<String>>,
-    sections: BTreeSet<String>,
+    /// Each `##` section's text by title, and the body outside every section
+    /// under [`PREAMBLE`] (when there is any).
+    prose: BTreeMap<String, String>,
 }
+
+/// The key of a note's text outside its `##` sections (none has an empty title).
+const PREAMBLE: &str = "";
 
 impl Snapshot {
     fn of(source: &str) -> Self {
@@ -289,15 +300,26 @@ impl Snapshot {
                 }
             }
         }
-        let sections = parse::sections(source)
-            .into_iter()
-            .map(|s| s.title)
-            .collect();
+        let mut prose = BTreeMap::new();
+        let mut outside = String::new();
+        let mut at = parse::body_start(source);
+        for section in parse::sections(source) {
+            outside.push_str(source.get(at..section.start).unwrap_or(""));
+            at = at.max(section.end);
+            let body = source.get(section.body_start..section.end).unwrap_or("");
+            prose
+                .entry(section.title)
+                .or_insert_with(|| body.trim().to_string());
+        }
+        outside.push_str(source.get(at..).unwrap_or(""));
+        if !outside.trim().is_empty() {
+            prose.insert(PREAMBLE.to_string(), outside.trim().to_string());
+        }
         Self {
             blocks,
             props,
             link_lists,
-            sections,
+            prose,
         }
     }
 }

@@ -262,3 +262,31 @@ fn an_automated_edit_may_not_touch_locked_content() {
         Err(Error::Locked(_))
     ));
 }
+
+#[test]
+fn prose_without_anchors_is_locked_by_section() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut vault = vault_in(&temp);
+    vault
+        .create("notes/R.md", "# R\n\nIntro.\n\n## Verdict\n\nShip it.\n")
+        .unwrap();
+    let locks = vault.node_locks("notes/R.md").unwrap();
+    assert!(
+        locks.is_section_locked("Verdict") && locks.preamble,
+        "{locks:?}"
+    );
+    let before = vault.read("notes/R.md").unwrap();
+    for after in [
+        before.replace("Ship it.", "Do not ship."),
+        before.replace("Intro.", "Spin."),
+        before.replace("## Verdict\n\nShip it.\n", ""),
+    ] {
+        assert!(matches!(
+            locks.check_edit("notes/R.md", &before, &after),
+            Err(Error::Locked(_))
+        ));
+    }
+    // Text an agent adds in a section of its own is fine.
+    let added = format!("{before}\n## Agent\n\nNotes.\n");
+    assert!(locks.check_edit("notes/R.md", &before, &added).is_ok());
+}

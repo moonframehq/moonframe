@@ -143,6 +143,11 @@ impl Provider {
                     }
                     answers.push((from, answer));
                 },
+                // Refused for rewriting what a person wrote: trying again
+                // would be refused again, so the edit is dropped and said so.
+                Err(problem @ crate::Error::Locked(_)) => {
+                    answers.push((from, json!({ "reply": pending.reply, "action": "save", "ok": false, "path": path, "kept": false, "error": problem.to_string() })));
+                },
                 Err(problem) => {
                     tracing::warn!(target: "commonplace", %path, %problem, failures = pending.failures + 1, "save failed; kept for another try");
                     answers.push((from, failed(&pending, &path, &problem.to_string())));

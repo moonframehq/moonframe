@@ -137,7 +137,7 @@ impl VaultSession {
 
     /// Refuses an agent's change of `path` to `after` that would rewrite
     /// what a person wrote; a person's own change always passes.
-    fn guard(&self, path: &str, after: &str) -> Result<(), Error> {
+    fn guard(&self, path: &str, after: &str, base: Option<&str>) -> Result<(), Error> {
         #[cfg(feature = "history")]
         if !self.actor().is_human()
             && let Some(history) = &self.history
@@ -149,9 +149,14 @@ impl VaultSession {
                 Err(Error::NotFound(_)) => return Ok(()),
                 Err(error) => return Err(error),
             };
+            // Judged as it would be saved: merged with what changed since `base`.
+            let merged = base
+                .filter(|base| *base != before)
+                .and_then(|base| write::merge(base, after, &before));
+            let after = merged.as_deref().unwrap_or(after);
             return history.locks(path)?.check_edit(path, &before, after);
         }
-        let _ = (path, after);
+        let _ = (path, after, base);
         Ok(())
     }
 
@@ -165,7 +170,7 @@ impl VaultSession {
         stamp: &str,
     ) -> Result<(Saved, Vec<String>), Error> {
         vault_file(&self.root, path)?;
-        self.guard(path, text)?;
+        self.guard(path, text, base)?;
         let saved = write::save(&self.root, &self.journal, path, text, base, stamp)?;
         let mut dirty = vec![path.to_string()];
         if let Saved::Conflict { copy, .. } = &saved {
@@ -255,7 +260,7 @@ impl VaultSession {
     /// Moves a note to `.commonplace/trash/` and updates the index on
     /// `write_high`.
     pub(super) fn trash(&self, path: &str) -> Result<(), Error> {
-        self.guard(path, "")?;
+        self.guard(path, "", None)?;
         trash_note_file(&self.root, path)?;
         self.refresh_paths_high("trash_refresh", &[path.to_string()])?;
         #[cfg(feature = "history")]
@@ -429,7 +434,7 @@ impl VaultSession {
             return Err(Error::Invalid("vault history not initialized".to_string()));
         };
         let text = crate::read_at_oid(history, path, oid)?;
-        self.guard(path, &text)?;
+        self.guard(path, &text, None)?;
         let short = &oid[..oid.len().min(7)];
         let message = format!("Restore {} ({short})", stem(path));
         self.write_as(path, &text, None, "restore", actor, &message)
