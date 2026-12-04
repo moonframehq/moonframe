@@ -7965,6 +7965,7 @@ tab_view { tab = state.tab, kinds = app.kinds, scope = "tabs:main", movable = ap
 | `show` | "bar" draws only the strip, its content drawn elsewhere from the `tabs/<id>` topic with `tab-view` or `split-tree`; "both" (default) draws the content under it |
 | `start` | kind of the first tab, as `app.kinds` names it ("component:terminal"), and of a new one whenever the last closes: the bar is never left empty |
 | `variant` | the strip's look, as `tabs` takes it; by default the stylesheet's `looks.tabs`, else "classic" |
+| `viewer` | optional mod name (such as `editor`) receiving the full selected tab directly so split pane records and props stay off the shared `tabs/<id>` topic |
 
 ```lua
 local tabbed = use "tabbed"

@@ -110,7 +110,7 @@ return mod {
 			cell(tool("panel-left", "toggle-left", state.left)),
 			cell(tool("panel-bottom", "toggle-bottom", state.bottom)),
 			-- The main tab strip; its content fills the main area (mods/editor).
-			tabbed { id = "main", show = "bar", start = "component:terminal", variant = tabs_look },
+			tabbed { id = "main", show = "bar", viewer = "editor", start = "component:terminal", variant = tabs_look },
 			ui.spacer(),
 			cell(tool("square-split-horizontal", { split = "row" }, false, if mac then "Split right (hold ⌘ to move panes)" else "Split right (hold Ctrl to move panes)")),
 			cell(tool("square-split-vertical", { split = "column" }, false, "Split down")),

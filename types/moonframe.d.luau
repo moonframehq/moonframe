@@ -7684,6 +7684,7 @@ type UseTabbedProps = {
 	read offer: { string }?,
 	read variant: string?,
 	read show: string?,
+	read viewer: string?,
 }
 type UseTabbedReport = any
 type UseTableColumn = any

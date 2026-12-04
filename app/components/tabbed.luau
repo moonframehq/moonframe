@@ -101,6 +101,9 @@ type Props = {
 	-- "bar" draws only the strip; the content is drawn elsewhere, from the
 	-- `tabs/<id>` topic. "both" (the default) draws it under the strip.
 	show: string?,
+	-- Optional mod (e.g. `"editor"`) receiving the full selected tab directly
+	-- so split panes and pane props never land on the shared `tabs/<id>` topic.
+	viewer: string?,
 }
 
 -- What a tab's content reports. A browser sends its page; a shell sends
@@ -255,27 +258,20 @@ end
 -- Finds the tab and pane record owning `pane_id`.
 local function find_pane(state: State, pane_id: string): (Tab?, Pane?, number?)
 	for index, tab in state.tabs do
-		if tab.panes and tab.panes[pane_id] then
-			return tab, tab.panes[pane_id], index
-		elseif not tab.root and tab.id == pane_id then
-			return tab, tab :: any, index
-		end
+		if tab.panes and tab.panes[pane_id] then return tab, tab.panes[pane_id], index end
+		if not tab.root and tab.id == pane_id then return tab, tab :: any, index end
 	end
 	return nil, nil, nil
 end
 
--- Puts the tab `id` on show. Every selection comes through here, however it
--- came about, as showing a tab is what answers its dot.
+-- Puts the tab `id` on show, clearing its attention dot.
 local function show_tab(state: State, id: string?)
 	state.selected = id
 	local shown: Tab? = find(state.tabs, "id", id)
-	if shown then
-		shown.attention = nil
-		if shown.panes then
-			for _, pane in shown.panes do
-				pane.attention = nil
-			end
-		end
+	if not shown then return end
+	shown.attention = nil
+	if shown.panes then
+		for _, pane in shown.panes do pane.attention = nil end
 	end
 end
 
@@ -285,19 +281,14 @@ local function fresh_id(state: State, props: Props?, prefix: string?): string
 	return id
 end
 
--- A new tab of `kind`, selected.
 local function open(state: State, props: Props, kind: string)
 	local id = fresh_id(state, props, nil)
 	table.insert(state.tabs, { id = id, kind = kind, props = {} })
 	show_tab(state, id)
 end
 
--- A bar with a `start` is never left empty: a window with nothing in it, and
--- no shell, is no place to begin.
 local function ensure_one(state: State, props: Props?)
-	if props and props.start and #state.tabs == 0 then
-		open(state, props, props.start)
-	end
+	if props and props.start and #state.tabs == 0 then open(state, props, props.start) end
 end
 
 -- A tab another mod asked for: the open one of that kind, path and root
@@ -339,19 +330,41 @@ local function open_asked(state: State, props: Props, asked: any)
 	return true
 end
 
--- What the strip shows, published for subscribers: with the selected tab's
--- record, for a `tab-view` or `split-tree` drawn elsewhere.
-local function report(state: State, props: Props)
+local function public_title(pane: any): string?
+	if pane.kind == "component:terminal" or pane.kind == "component:ghostty-terminal" then return pane.folder end
+	return pane.title
+end
+
+local function public_tab(tab: Tab?, private_viewer: boolean): any
+	if not tab then return nil end
+	local src: any = (tab.root and tab.panes and tab.focus and tab.panes[tab.focus]) or tab
+	local out: { [string]: any } = { id = tab.id, kind = src.kind, title = public_title(src) }
+	if private_viewer then return out end
+	out.props = src.props
+	if tab.root and tab.panes then
+		local panes: { [string]: any } = {}
+		for id, pane in tab.panes do
+			panes[id] = { id = pane.id, kind = pane.kind, title = public_title(pane), props = pane.props }
+		end
+		out.root, out.panes, out.focus, out.zoom = tab.root, panes, tab.focus, tab.zoom
+	end
+	return out
+end
+
+-- Announces the selected tab: a trimmed public summary on `tabs/<id>`, plus
+-- the full record directly to `props.viewer` when set so background panes and
+-- pane props stay off the shared persisted topic.
+local function reports(state: State, props: Props): { any }
 	local selected = find(state.tabs, "id", state.selected)
-	return {
-		to = `topic:tabs/{props.id or "main"}`,
-		msg = {
-			count = #state.tabs,
-			selected = state.selected,
-			title = selected and selected.title,
-			tab = selected,
-		},
+	local viewer = if type(props.viewer) == "string" and props.viewer ~= "" then props.viewer else nil
+	local pub = public_tab(selected, viewer ~= nil)
+	local effects: { any } = {
+		{ to = `topic:tabs/{props.id or "main"}`, msg = { count = #state.tabs, selected = state.selected, title = pub and pub.title, tab = pub, private = if viewer then true else nil } },
 	}
+	if viewer then
+		table.insert(effects, { to = viewer, msg = { tabs_view = { count = #state.tabs, selected = state.selected, title = selected and selected.title, tab = selected } } })
+	end
+	return effects
 end
 
 -- Closes the tab `id`, selecting its neighbour if it was selected.
@@ -378,28 +391,20 @@ end
 
 -- Splits `at` (or the focused pane) of the selected tab into `dir` ("row" | "column").
 local function split_pane(state: State, props: Props, dir: string, at: string?, kind_opt: string?): boolean
-	if dir ~= "row" and dir ~= "column" then
-		return false
-	end
+	if dir ~= "row" and dir ~= "column" then return false end
 	local tab: Tab? = find(state.tabs, "id", state.selected)
-	if not tab or #all_leaf_ids(tab) >= MAX_PANES_PER_TAB then
-		return false
-	end
+	if not tab or #all_leaf_ids(tab) >= MAX_PANES_PER_TAB then return false end
 	ensure_split(tab)
 	local panes = tab.panes :: { [string]: Pane }
 	local target_id = if type(at) == "string" and panes[at] then at else (tab.focus or tab.id)
 	local base = panes[target_id]
-	if not base then
-		return false
-	end
+	if not base then return false end
 	local new_id = fresh_id(state, props, nil)
 	local new_props: { [string]: any } = if base.props and base.props.cwd ~= nil then { cwd = base.props.cwd } else {}
 	local kind = if type(kind_opt) == "string" and kind_opt ~= "" then kind_opt else (base.kind or props.start or "component:terminal")
 	panes[new_id] = { id = new_id, kind = kind, props = new_props }
 	local next_root = insert_split(state, props, tab.root :: SplitNode, target_id, { id = new_id, kind = "leaf" }, if dir == "row" then "right" else "bottom")
-	if not next_root then
-		return false
-	end
+	if not next_root then return false end
 	tab.root, tab.focus, tab.zoom = next_root, new_id, nil
 	sync_tab_summary(tab)
 	return true
@@ -700,8 +705,7 @@ end
 -- What to do about a report: the bar announced again only if it changed, so
 -- a prompt in an unchanged folder costs nothing.
 local function report_effects(state: State, props: Props, changed: boolean, notice: any): { any }
-	local effects = {}
-	if changed then table.insert(effects, report(state, props)) end
+	local effects = if changed then reports(state, props) else {}
 	if notice then table.insert(effects, { to = "app:notify", msg = notice }) end
 	return effects
 end
@@ -724,6 +728,7 @@ return component {
 		["offer"] = "kinds the + menu offers; all of `app.kinds` when unset",
 		["variant"] = "the strip's look, as `tabs` takes it; by default the stylesheet's `looks.tabs`, else \"classic\"",
 		["show"] = "\"bar\" draws only the strip, its content drawn elsewhere from the `tabs/<id>` topic with `tab-view` or `split-tree`; \"both\" (default) draws the content under it",
+		["viewer"] = "optional mod name (such as `editor`) receiving the full selected tab directly so split pane records and props stay off the shared `tabs/<id>` topic",
 	},
 	example = { id = "example", start = "component:terminal" },
 
@@ -733,21 +738,16 @@ return component {
 	init = function(previous: State?, props: Props, restored: boolean)
 		local state: State = previous or { tabs = {}, next = 1, menu = false }
 		state.menu, state.respawned, state.over_tab, state.drop = false, nil, nil, nil
-		-- Nothing is known of an earlier run's shells: they say again as they
-		-- run. A reload leaves them running, and they will not say it twice.
 		if restored then
 			for _, tab in state.tabs do
 				tab.running, tab.attention = nil, nil
 				if tab.panes then
-					for _, pane in tab.panes do
-						pane.running, pane.attention = nil, nil
-					end
+					for _, pane in tab.panes do pane.running, pane.attention = nil, nil end
 				end
 			end
 		end
 		ensure_one(state, props)
-		-- Announced as it starts, so content drawn elsewhere has its tab.
-		return state, { report(state, props or {}) }
+		return state, reports(state, props or {})
 	end,
 
 	update = function(state: State, msg, props: Props)
@@ -893,29 +893,21 @@ return component {
 			state.drop = nil
 			return
 		elseif msg.tab_report then
-			-- What its own content reported: a browser's page and title.
 			local changed, notice = keep_report(state, props, msg)
 			local effects = report_effects(state, props, changed, notice)
-			if #effects == 0 then
-				return
-			end
+			if #effects == 0 then return end
 			return state, effects
 		elseif msg.topic == `tabs/{props.id or "main"}/open` then
-			if not open_asked(state, props, msg.value) then
-				return
-			end
+			if not open_asked(state, props, msg.value) then return end
 		elseif msg.topic == `tabs/{props.id or "main"}/report` and type(msg.value) == "table" then
-			-- The same, from content drawn elsewhere.
 			local changed, notice = keep_report(state, props, msg.value)
 			local effects = report_effects(state, props, changed, notice)
-			if #effects == 0 then
-				return
-			end
+			if #effects == 0 then return end
 			return state, effects
 		else
 			return
 		end
-		return state, { report(state, props) }
+		return state, reports(state, props)
 	end,
 
 	build = function(props: Props, kept: any, app)

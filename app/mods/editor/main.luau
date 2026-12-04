@@ -244,10 +244,19 @@ return mod {
 		if type(msg) ~= "table" then
 			return
 		end
-		if msg.topic == "tabs/main" then
-			state.tab = msg.value and msg.value.tab
-			state.count = msg.value and msg.value.count or 0
-			state.drop = nil
+		if type(msg.tabs_view) == "table" then
+			local v = msg.tabs_view
+			if (v.tab == nil or type(v.tab) == "table") and (v.count == nil or type(v.count) == "number") then
+				state.tab = v.tab
+				state.count = v.count or 0
+				state.drop = nil
+			end
+		elseif msg.topic == "tabs/main" then
+			if type(msg.value) == "table" and not msg.value.private then
+				state.tab = msg.value.tab
+				state.count = msg.value.count or 0
+				state.drop = nil
+			end
 		elseif msg.topic == "looks" then
 			state.looks = msg.value
 		elseif msg.tab_report then

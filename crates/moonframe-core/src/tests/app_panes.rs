@@ -34,12 +34,12 @@ fn tab_ids(memory: &Memory) -> Vec<String> {
         .collect()
 }
 
-fn selected_tab(workspace: &Workspace) -> BTreeMap<String, Data> {
-    let Some(Data::Map(topic)) = workspace.topic("tabs/main").cloned() else {
-        panic!("missing tabs/main topic");
+fn selected_tab(memory: &Memory) -> BTreeMap<String, Data> {
+    let Some(Data::Map(editor)) = memory.0.borrow().0.get("mod:editor").cloned() else {
+        panic!("missing persisted state for mod:editor");
     };
-    let Some(Data::Map(tab)) = topic.get("tab").cloned() else {
-        panic!("missing selected tab in tabs/main: {topic:?}");
+    let Some(Data::Map(tab)) = editor.get("tab").cloned() else {
+        panic!("missing selected tab in mod:editor: {editor:?}");
     };
     tab
 }
@@ -76,7 +76,7 @@ fn starter_app_splits_rearranges_and_collapses_panes_with_selective_cmd_redraw()
         "{:?}",
         workspace.problems()
     );
-    let tab = selected_tab(&workspace);
+    let tab = selected_tab(&memory);
     let Some(Data::Map(split_root)) = tab.get("root") else {
         panic!("expected split root after toolbar split: {tab:?}");
     };
@@ -122,7 +122,7 @@ fn starter_app_splits_rearranges_and_collapses_panes_with_selective_cmd_redraw()
         ),
     ]);
     workspace.send("editor", "editor", drop_top);
-    let tab = selected_tab(&workspace);
+    let tab = selected_tab(&memory);
     let Some(Data::Map(split_root)) = tab.get("root") else {
         panic!("expected split root after re-split: {tab:?}");
     };
@@ -151,7 +151,7 @@ fn starter_app_splits_rearranges_and_collapses_panes_with_selective_cmd_redraw()
         ),
     ]);
     workspace.send("editor", "editor", swap);
-    let tab = selected_tab(&workspace);
+    let tab = selected_tab(&memory);
     let Some(Data::Map(split_root)) = tab.get("root") else {
         panic!("expected split root after swap: {tab:?}");
     };
@@ -173,7 +173,7 @@ fn starter_app_splits_rearranges_and_collapses_panes_with_selective_cmd_redraw()
             ("exited", Data::Bool(true)),
         ]),
     );
-    let tab = selected_tab(&workspace);
+    let tab = selected_tab(&memory);
     assert!(
         !tab.contains_key("root"),
         "collapsed to single pane: {tab:?}"
@@ -279,7 +279,7 @@ fn starter_app_moves_panes_across_tabs_merges_tabs_and_rejects_foreign_drops() {
         ]),
     );
     assert_eq!(tab_ids(&memory), ["main-2"]);
-    let tab = selected_tab(&workspace);
+    let tab = selected_tab(&memory);
     assert!(tab.contains_key("root"), "merged into split tree: {tab:?}");
 
     // Drop pane main-1 onto `+` (dest omitted) to tear it off into its own tab.
@@ -318,7 +318,7 @@ fn starter_app_moves_panes_across_tabs_merges_tabs_and_rejects_foreign_drops() {
         ]),
     );
     assert_eq!(tab_ids(&memory), ["main-2"]);
-    let tab = selected_tab(&workspace);
+    let tab = selected_tab(&memory);
     assert!(tab.contains_key("root"), "moved back into main-2: {tab:?}");
 }
 
@@ -412,7 +412,7 @@ fn drop_cues_only_appear_when_dropping_would_change_the_layout() {
             ),
         ]),
     );
-    let tab = selected_tab(&workspace);
+    let tab = selected_tab(&memory);
     let Some(Data::Map(split_root)) = tab.get("root") else {
         panic!("expected split root after swap: {tab:?}");
     };
@@ -497,10 +497,7 @@ fn detaching_original_pane_from_three_pane_split_keeps_unique_tab_ids_and_dedups
     assert_eq!(ids.len(), 2);
     assert_ne!(ids[0], ids[1], "detached tab must not collide: {ids:?}");
     assert_eq!(ids[1], "main-1");
-    assert_eq!(
-        selected_tab(&workspace).get("id"),
-        Some(&Data::from("main-1"))
-    );
+    assert_eq!(selected_tab(&memory).get("id"), Some(&Data::from("main-1")));
 
     // Open a markdown file, merge it into the split tab, then ask to open the
     // same file again: it must select & focus the existing pane rather than
@@ -522,7 +519,7 @@ fn detaching_original_pane_from_three_pane_split_keeps_unique_tab_ids_and_dedups
         bar,
         map(&[("select", Data::from(after_open[0].as_str()))]),
     );
-    let target_pane = selected_tab(&workspace)
+    let target_pane = selected_tab(&memory)
         .get("focus")
         .and_then(|v| match v {
             Data::String(s) => Some(s.clone()),
@@ -566,7 +563,7 @@ fn detaching_original_pane_from_three_pane_split_keeps_unique_tab_ids_and_dedups
         2,
         "must not open a duplicate editor tab"
     );
-    let focused_tab = selected_tab(&workspace);
+    let focused_tab = selected_tab(&memory);
     assert_eq!(focused_tab.get("focus"), Some(&Data::from(md_tab_id)));
 }
 
@@ -580,7 +577,7 @@ fn three_pane_edge_moves_and_crafted_drag_messages_are_handled_safely() {
     // Build a 3-pane horizontal split: row(a, row(b, c)).
     workspace.send(SHELL, SHELL, map(&[("split", Data::from("row"))]));
     workspace.send(SHELL, SHELL, map(&[("split", Data::from("row"))]));
-    let tab = selected_tab(&workspace);
+    let tab = selected_tab(&memory);
     let Some(Data::Map(split_root)) = tab.get("root") else {
         panic!("expected split root: {tab:?}");
     };
@@ -652,7 +649,7 @@ fn three_pane_edge_moves_and_crafted_drag_messages_are_handled_safely() {
             ),
         ]),
     );
-    let after = selected_tab(&workspace);
+    let after = selected_tab(&memory);
     let Some(Data::Map(after_root)) = after.get("root") else {
         panic!("expected split root after regroup: {after:?}");
     };
@@ -778,4 +775,116 @@ fn three_pane_edge_moves_and_crafted_drag_messages_are_handled_safely() {
         workspace.problems()
     );
     assert_eq!(tab_ids(&memory).len(), 1);
+}
+
+#[test]
+fn shared_tabs_topic_redacts_background_panes_urls_and_shell_titles() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let memory = Memory::default();
+    let mut workspace = Workspace::open_with(root.as_path(), false, Some(Box::new(memory.clone())));
+    let bar = "shell/tabbed#main";
+
+    // Open a browser tab, report a sensitive URL + title on it, then merge it
+    // beside the terminal pane (`main-1`).
+    workspace.send(bar, bar, map(&[("pick", Data::from("component:browser"))]));
+    workspace.send(
+        "editor",
+        "editor",
+        map(&[
+            ("tab_report", Data::from("main-2")),
+            (
+                "url",
+                Data::from("https://secret.example/oauth?token=topsecret"),
+            ),
+            ("title", Data::from("Secret Dashboard")),
+        ]),
+    );
+    workspace.send(bar, bar, map(&[("select", Data::from("main-1"))]));
+    workspace.send(
+        "editor",
+        "editor",
+        map(&[
+            ("action", Data::from("pane_drop")),
+            ("phase", Data::from("drop")),
+            ("target", Data::from("main-1")),
+            ("x", Data::Number(0.9)),
+            ("y", Data::Number(0.5)),
+            (
+                "carry",
+                map(&[
+                    ("kind", Data::from("tab")),
+                    ("tab", Data::from("main-2")),
+                    ("scope", Data::from("tabs:main")),
+                ]),
+            ),
+        ]),
+    );
+
+    // Focus the terminal pane and send shell folder + sensitive shell-set title.
+    workspace.send(bar, bar, map(&[("focus_pane", Data::from("main-1"))]));
+    workspace.send(
+        "editor",
+        "editor",
+        map(&[
+            ("tab_report", Data::from("main-1")),
+            ("event", Data::from("folder")),
+            ("path", Data::from("/tmp/work")),
+        ]),
+    );
+    workspace.send(
+        "editor",
+        "editor",
+        map(&[
+            ("tab_report", Data::from("main-1")),
+            ("event", Data::from("title")),
+            ("title", Data::from("login --token hunter2")),
+        ]),
+    );
+
+    // The shared persisted `tabs/main` topic must only carry a trimmed public
+    // summary — never split pane maps, background browser URLs, or shell titles.
+    let topic = workspace
+        .topic("tabs/main")
+        .cloned()
+        .expect("tabs/main topic");
+    let persisted = memory
+        .0
+        .borrow()
+        .0
+        .get("topic:tabs/main")
+        .cloned()
+        .expect("persisted tabs/main topic");
+    for snapshot in [&topic, &persisted] {
+        let rendered = format!("{snapshot:?}");
+        assert!(!rendered.contains("panes"), "leaked panes map: {rendered}");
+        assert!(
+            !rendered.contains("secret.example"),
+            "leaked URL: {rendered}"
+        );
+        assert!(
+            !rendered.contains("topsecret"),
+            "leaked query token: {rendered}"
+        );
+        assert!(
+            !rendered.contains("Secret Dashboard"),
+            "leaked bg title: {rendered}"
+        );
+        assert!(
+            !rendered.contains("hunter2"),
+            "leaked shell title: {rendered}"
+        );
+        assert!(
+            rendered.contains("work"),
+            "expected safe folder title: {rendered}"
+        );
+    }
+
+    // Meanwhile `editor` received the full split tab directly and still draws both panes.
+    let tab = selected_tab(&memory);
+    assert!(
+        tab.contains_key("panes"),
+        "editor should still hold panes: {tab:?}"
+    );
+    let editor_view = format!("{:?}", workspace.slot("editor").unwrap().view().unwrap());
+    assert!(editor_view.contains("Secret Dashboard"), "{editor_view}");
 }
