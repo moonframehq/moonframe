@@ -350,8 +350,20 @@ mod tests {
     }
 }
 
-/// Drops the links a person removed (`refused`) from the locks in `answer`.
+/// What an agent is not told: the links a person removed (`refused`) from
+/// the locks in `answer`, and the messages and past paths of history rows,
+/// which name notes as they were before a person renamed or removed them.
 pub(super) fn forget_refused(answer: &mut Value) {
+    for rows in ["rows", "history"] {
+        if let Some(rows) = answer.get_mut(rows).and_then(Value::as_array_mut) {
+            for row in rows.iter_mut().filter_map(Value::as_object_mut) {
+                if row.contains_key("oid") {
+                    row.remove("message");
+                    row.remove("path");
+                }
+            }
+        }
+    }
     if let Some(entries) = answer
         .pointer_mut("/locks/entries")
         .and_then(Value::as_object_mut)
@@ -367,6 +379,13 @@ pub(super) fn forget_refused(answer: &mut Value) {
 #[cfg(test)]
 mod forget_tests {
     use {super::forget_refused, serde_json::json};
+
+    #[test]
+    fn old_names_are_left_out_of_history_for_agents() {
+        let mut answer = json!({ "rows": [{ "oid": "a", "message": "Rename notes/Old.md -> notes/New.md", "path": "notes/Old.md", "actor": "you" }] });
+        forget_refused(&mut answer);
+        assert_eq!(answer["rows"][0], json!({ "oid": "a", "actor": "you" }));
+    }
 
     #[test]
     fn removed_links_are_left_out_for_agents() {
