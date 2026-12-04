@@ -40,6 +40,7 @@ pub(crate) fn natives() -> Natives {
         ("shell", shell),
         ("speech", speech),
         ("terminals", terminals),
+        ("torrent", torrent),
         ("usage", usage),
         ("words", words),
         // keep-sorted end
@@ -141,6 +142,11 @@ fn speech() -> Box<dyn Native> {
 #[cfg(feature = "terminals")]
 fn terminals() -> Box<dyn Native> {
     moonframe_terminals::native()
+}
+
+#[cfg(feature = "torrent")]
+fn torrent() -> Box<dyn Native> {
+    moonframe_torrent::native()
 }
 
 #[cfg(feature = "usage")]
@@ -263,6 +269,11 @@ fn terminals() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 
+#[cfg(not(feature = "torrent"))]
+fn torrent() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
 #[cfg(not(feature = "usage"))]
 fn usage() -> Box<dyn Native> {
     Box::new(LeftOut)
@@ -294,6 +305,7 @@ fn words() -> Box<dyn Native> {
         feature = "shell",
         feature = "speech",
         feature = "terminals",
+        feature = "torrent",
         feature = "tracks",
         feature = "usage",
         feature = "words"
@@ -364,6 +376,7 @@ mod tests {
             "repo",
             "shell",
             "terminals",
+            "torrent",
             "usage",
             "words",
         ] {

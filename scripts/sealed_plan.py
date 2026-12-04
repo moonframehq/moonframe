@@ -9,7 +9,7 @@ import tomllib
 from sealed_luau import references
 
 NATIVES = {"acp": "acp", "chat": "chat", "diagrams": "diagram", "docs": "docs", "edit": "tracks", "git": "git",
-           "github": "forge", "gitlab": "forge", "history": "transcripts", "library": "documents", "media": "media", "pi": "pi", "planner": "planner", "procs": "procs", "projects": "projects", "repo": "pi", "shell": "shell", "speech": "speech", "terminals": "terminals", "usage": "usage", "words": "words"}
+           "github": "forge", "gitlab": "forge", "history": "transcripts", "library": "documents", "media": "media", "pi": "pi", "planner": "planner", "procs": "procs", "projects": "projects", "repo": "pi", "shell": "shell", "speech": "speech", "terminals": "terminals", "torrent": "torrent", "usage": "usage", "words": "words"}
 FEATURES = set(NATIVES.values()) | {
     # keep-sorted start
     "alacritty",
@@ -49,6 +49,7 @@ FEATURES = set(NATIVES.values()) | {
     "tcp",
     "terminal",
     "tokio",
+    "torrent-native",
     "updates",
     "video",
     "wasm",

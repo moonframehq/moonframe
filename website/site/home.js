@@ -38,6 +38,7 @@ const APPS = [
   ["chorus","Chorus","a team chat with channels, threads and voice huddles","Needs Python 3, on macOS or Linux."],
   ["relay","Relay","a private 1-to-1 messenger with voice notes, maps, safety numbers and calls","Needs Python 3, on macOS or Linux."],
   ["commonplace","Commonplace","a second brain of notes, sources and a wiki an LLM keeps, in markdown","Its agent chat needs Claude Code, Codex or Gemini, signed in."],
+  ["riptide","Riptide","a BitTorrent client for private trackers that keeps every torrent on your VPN","Needs qBittorrent with its Web UI on, or a build with Riptide's own engine."],
 ];
 // The apps that ship on their own (a [release] table in their moonframe.toml),
 // each a Homebrew cask moonframe-<id> and an asset of the apps-v release.
