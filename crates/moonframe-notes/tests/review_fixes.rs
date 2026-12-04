@@ -471,3 +471,57 @@ fn a_persons_lines_keep_their_place_and_plain_list_values_lock() {
         );
     }
 }
+
+#[test]
+fn an_agent_may_reorder_its_own_lines_around_a_persons() {
+    let locks = moonframe_notes::Locks {
+        lines: vec!["Human.".to_string()],
+        ..Default::default()
+    };
+    let before = "A\nB\nHuman.\nC\nD\n";
+    assert!(
+        locks
+            .check_edit("n.md", before, "C\nD\nHuman.\nA\nB\n")
+            .is_ok()
+    );
+}
+
+#[test]
+fn history_leaves_out_files_too_large_to_read_whole() {
+    let temp = tempfile::tempdir().unwrap();
+    let big = fs::File::create(temp.path().join("backup.zip")).unwrap();
+    big.set_len(5 * 1024 * 1024).unwrap();
+    fs::write(temp.path().join("open.md"), "# Open\n").unwrap();
+    let mut vault = vault_in(&temp);
+    vault.absorb_external().unwrap();
+    let tracked = git(temp.path(), &["ls-tree", "-r", "--name-only", "HEAD"]);
+    assert!(
+        tracked.contains("open.md") && !tracked.contains("backup.zip"),
+        "{tracked}"
+    );
+}
+
+#[test]
+fn hidden_copies_and_plain_values_never_stand_in_for_a_persons() {
+    let locks = moonframe_notes::Locks {
+        lines: vec!["Ship it.".to_string()],
+        ..Default::default()
+    };
+    let with_hidden = "Ship it.\n\n%%\nShip it.\n%%\n";
+    assert!(
+        locks
+            .check_edit("n.md", with_hidden, "%%\nShip it.\n%%\n")
+            .is_err()
+    );
+    assert!(locks.check_edit("n.md", with_hidden, "Ship it.\n").is_ok());
+
+    let temp = tempfile::tempdir().unwrap();
+    let mut vault = vault_in(&temp);
+    vault
+        .create("notes/J.md", "---\nfriends: [\"[[Jane]]\"]\n---\n\nText.\n")
+        .unwrap();
+    let locks = vault.node_locks("notes/J.md").unwrap();
+    let text = vault.read("notes/J.md").unwrap();
+    let plain = text.replace("\"[[Jane]]\"", "\"[[Other]]\", \"jane\"");
+    assert!(locks.check_edit("notes/J.md", &text, &plain).is_err());
+}

@@ -103,7 +103,7 @@ impl Provider {
                 continue;
             };
             let (from, path) = key.clone();
-            let automated = self.assistants.contains(&from);
+            let automated = self.automated(&from);
             let Some(vault) = &mut self.vault else {
                 // No vault to write to: keep it, and say so.
                 answers.push((from, failed(&pending, &path, "no vault is open")));

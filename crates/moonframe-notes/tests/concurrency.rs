@@ -341,6 +341,7 @@ fn provider_latest_query_wins_search_coalescing_and_unwatch() {
         "vault": vault_root.display().to_string(),
         "index": index_path.display().to_string(),
         "writers": ["library"],
+        "editors": ["library"],
     }))
     .unwrap();
     let provider_dir = dir.path().join("provider");
@@ -488,6 +489,7 @@ fn provider_refuses_rename_before_initial_scan_finishes() {
         "vault": vault_root.display().to_string(),
         "index": index_path.display().to_string(),
         "writers": ["library"],
+        "editors": ["library"],
     }))
     .unwrap();
     let provider_dir = dir.path().join("provider");

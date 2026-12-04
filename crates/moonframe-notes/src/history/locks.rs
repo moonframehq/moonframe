@@ -269,7 +269,7 @@ impl Locks {
             let has = |shot: &Snapshot, target: &str| {
                 shot.link_lists
                     .get(key)
-                    .is_some_and(|links| links.contains(&text::key(target)))
+                    .is_some_and(|links| links.contains(target))
             };
             let dropped = lock.kept.iter().find(|t| has(&old, t) && !has(&new, t));
             let returned = lock.refused.iter().find(|t| !has(&old, t) && has(&new, t));
@@ -291,8 +291,12 @@ impl Locks {
     }
 }
 
-/// One list item's entries, as the link edits see them: its links' targets,
-/// or the item itself when it holds none.
+/// Marks a plain list value apart from a link target, so `Jane` written as
+/// text never stands in for `[[Jane]]` (no link target starts with it).
+const PLAIN: char = '\u{1}';
+
+/// One list item's entries: its links' targets (as link keys), or the item
+/// itself, exactly as written, when it holds none.
 fn list_entries(item: &Value) -> Vec<String> {
     let raw = match item {
         Value::String(text) => text.clone(),
@@ -300,7 +304,7 @@ fn list_entries(item: &Value) -> Vec<String> {
     };
     let targets = parse::property_link_targets(&Value::String(raw.clone()));
     if targets.is_empty() {
-        vec![text::key(raw.trim())]
+        vec![format!("{PLAIN}{}", raw.trim())]
     } else {
         targets.iter().map(|target| text::key(target)).collect()
     }
@@ -397,8 +401,22 @@ fn dropped_line<'a>(
     old: &[(String, bool)],
     new: &[(String, bool)],
 ) -> Option<&'a str> {
-    let mut gone: BTreeMap<&str, usize> = BTreeMap::new();
-    for op in capture_diff_slices(Algorithm::Myers, old, new) {
+    let mut owned: BTreeMap<&str, usize> = BTreeMap::new();
+    for line in locked {
+        *owned.entry(line.as_str()).or_insert(0) += 1;
+    }
+    // Only the texts the person owns are aligned, so moving anyone else's
+    // lines around them cannot make the alignment give theirs up.
+    let theirs = |lines: &[(String, bool)]| -> Vec<(String, bool)> {
+        lines
+            .iter()
+            .filter(|(line, _)| owned.contains_key(line.as_str()))
+            .cloned()
+            .collect()
+    };
+    let (old, new) = (theirs(old), theirs(new));
+    let mut gone: BTreeMap<(&str, bool), usize> = BTreeMap::new();
+    for op in capture_diff_slices(Algorithm::Myers, &old, &new) {
         let (start, len) = match op {
             DiffOp::Delete {
                 old_index, old_len, ..
@@ -408,20 +426,29 @@ fn dropped_line<'a>(
             } => (old_index, old_len),
             DiffOp::Equal { .. } | DiffOp::Insert { .. } => continue,
         };
-        for (line, _) in &old[start..start + len] {
-            *gone.entry(line.as_str()).or_insert(0) += 1;
+        for (line, shown) in &old[start..start + len] {
+            *gone.entry((line.as_str(), *shown)).or_insert(0) += 1;
         }
     }
-    let mut owned: BTreeMap<&str, usize> = BTreeMap::new();
-    for line in locked {
-        *owned.entry(line.as_str()).or_insert(0) += 1;
-    }
+    // Copies of `line` still there at visibility `shown`.
+    let left = |line: &str, shown: bool| {
+        let copies = old
+            .iter()
+            .filter(|(text, visible)| text == line && *visible == shown)
+            .count();
+        copies.saturating_sub(gone.get(&(line, shown)).copied().unwrap_or(0))
+    };
     owned
         .into_iter()
         .find(|(line, theirs)| {
-            let copies = old.iter().filter(|(text, _)| text == line).count();
-            let lost = gone.get(line).copied().unwrap_or(0);
-            copies.saturating_sub(lost) < *theirs
+            // Enough copies stay, and a hidden one never stands in for a
+            // shown one: as many stay shown as could have been theirs.
+            let shown_before = old
+                .iter()
+                .filter(|(text, shown)| text == line && *shown)
+                .count();
+            let (shown, hidden) = (left(line, true), left(line, false));
+            shown + hidden < *theirs || shown < (*theirs).min(shown_before)
         })
         .map(|(line, _)| line)
 }

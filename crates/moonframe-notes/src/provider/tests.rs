@@ -12,7 +12,10 @@ use {
 type Seen = Arc<Mutex<Vec<(String, Value)>>>;
 
 fn host(vault: &Path) -> (Handle, Seen) {
-    host_with(vault, json!({ "writers": ["library", "workspace"] }))
+    host_with(
+        vault,
+        json!({ "writers": ["library", "workspace"], "editors": ["library", "workspace"] }),
+    )
 }
 
 /// A host whose settings add `extra` (such as `writers`) to the vault's.
@@ -479,7 +482,7 @@ fn an_agent_mod_cannot_rewrite_what_a_person_wrote() {
     let root = temp.path().join("Vault");
     let (host, seen) = host_with(
         &root,
-        json!({ "writers": ["library", "agent"], "assistants": ["agent"] }),
+        json!({ "writers": ["library", "agent"], "editors": ["library"] }),
     );
     let mut provider = Provider::default();
     provider.start(&host).unwrap();

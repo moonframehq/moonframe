@@ -166,6 +166,10 @@ pub(super) fn commit_disk_paths(
         // A symlink (or a path through one) may lead outside the vault: never
         // read through it, record the path as absent instead.
         if is_vault_file(root, &disk) {
+            // Too large to keep: left as history last had it.
+            if !small_enough(&disk) {
+                continue;
+            }
             let bytes = fs::read(&disk)?;
             let blob_id = repo
                 .write_blob(&bytes)
@@ -595,6 +599,13 @@ pub(super) fn is_trackable_path(rel: &str) -> bool {
     true
 }
 
+/// Whether history may read `disk` whole: no larger than the index reads a
+/// note, so a video or an archive kept in the vault is never hashed or copied
+/// into `.git` again and again.
+fn small_enough(disk: &Path) -> bool {
+    fs::metadata(disk).is_ok_and(|meta| meta.len() <= scan::MAX_FILE)
+}
+
 /// Whether `disk` is a regular file that really lives inside `root`, with no symlink on the way.
 fn is_vault_file(root: &Path, disk: &Path) -> bool {
     let plain = fs::symlink_metadata(disk).is_ok_and(|meta| meta.is_file());
@@ -691,7 +702,10 @@ fn collect_trackable_paths(root: &Path) -> Vec<String> {
         let Some(rel) = scan::relative(root, entry.path()) else {
             continue;
         };
-        if is_trackable_path(&rel) && !ignore.is_ignored(&rel) {
+        let small = entry
+            .metadata()
+            .is_ok_and(|meta| meta.len() <= scan::MAX_FILE);
+        if small && is_trackable_path(&rel) && !ignore.is_ignored(&rel) {
             out.push(rel);
         }
     }

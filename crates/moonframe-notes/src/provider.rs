@@ -12,9 +12,10 @@
 //! again whenever the answer changes; `{ unwatch = id }` stops it. Anyone
 //! may watch.
 //!
-//! Changes, only from the mods in `[settings] writers`; those also in
-//! `[settings] assistants` are agents, whose changes are committed as theirs
-//! and refused where they would rewrite what a person wrote. Each answered
+//! Changes, only from the mods in `[settings] writers`. Those also in
+//! `[settings] editors` are a person's; every other writer is an agent, whose
+//! changes are committed as the assistant's and refused where they would
+//! rewrite what a person wrote. Each answered
 //! `{ reply = id, action, ok, ... | error }` (see `actions`):
 //! `save = { path, text, base? }` (written once typing stops, merged with
 //! changes made elsewhere since `base`, the text the edit changed, else
@@ -109,8 +110,8 @@ pub(crate) struct Provider {
     /// Bumped each time the index changes.
     version: u64,
     views: BTreeMap<(String, String), View>,
-    /// `[settings] assistants`, read when the provider starts.
-    assistants: BTreeSet<String>,
+    /// `[settings] editors`, read when the provider starts.
+    editors: BTreeSet<String>,
     /// Edits waiting to be written, by editor and note.
     pending: BTreeMap<save::Key, Pending>,
     /// The hash of what this provider last wrote to each note and the
@@ -144,10 +145,10 @@ impl Provider {
         Self::mods_in(host, "writers")
     }
 
-    /// Whether `from` is one of `[settings] assistants`: an agent, whose
-    /// changes are its own and may not rewrite what a person wrote.
+    /// Whether `from` is an agent: any writer not in `[settings] editors`,
+    /// so a mod nobody said is a person's is held to the authorship locks.
     fn automated(&self, from: &str) -> bool {
-        self.assistants.contains(from)
+        !self.editors.contains(from)
     }
 
     fn mods_in(host: &Handle, setting: &str) -> Vec<String> {
@@ -347,14 +348,7 @@ impl Provider {
 
 impl Native for Provider {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
-        self.assistants = Self::mods_in(host, "assistants").into_iter().collect();
-        let people: Vec<String> = Self::writers(host)
-            .into_iter()
-            .filter(|writer| !self.assistants.contains(writer))
-            .collect();
-        if to_json(host.settings()).get("assistants").is_none() && !people.is_empty() {
-            tracing::warn!(target: "commonplace", writers = ?people, "no [settings] assistants: every writer's changes count as a person's and pass the authorship locks; list agent mods there");
-        }
+        self.editors = Self::mods_in(host, "editors").into_iter().collect();
         let root = vault_folder(host);
         self.open(host, root, false);
         self.publish(host);
