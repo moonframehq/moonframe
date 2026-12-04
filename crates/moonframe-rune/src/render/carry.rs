@@ -6,8 +6,8 @@
 use {
     super::{Painter, Place},
     crate::Ui,
-    moonframe_core::{CarryPhase, Data, Pointer, Token, Travel},
-    rune::{Drag, El, Phase, Tx, el},
+    moonframe_core::{CarryEndPhase, CarryPhase, Data, Pointer, Token, Travel},
+    rune::{Drag, El, Phase, Tx, el, text},
 };
 
 /// How faint a row is while it is carried.
@@ -30,6 +30,7 @@ pub(crate) struct Carrying {
     data: Data,
     from: String,
     path: String,
+    pointer: Pointer,
     /// The carried row's size, and where in it the pointer took it.
     size: [f32; 2],
     grip: [f32; 2],
@@ -82,6 +83,7 @@ impl Ui {
         from: &str,
         at: [f32; 2],
     ) {
+        let held = self.workspace().modifiers();
         let said = {
             let targets = self.carry_targets.borrow();
             targets.get(index).and_then(|target| {
@@ -90,10 +92,14 @@ impl Ui {
                     .to
                     .clone()
                     .unwrap_or_else(|| target.owner.clone());
-                let msg =
-                    target
-                        .pointer
-                        .accept_message(phase, data, from, &within(target.rect, at))?;
+                let msg = target.pointer.accept_message(
+                    phase,
+                    data,
+                    from,
+                    &within(target.rect, at),
+                    held,
+                    false,
+                )?;
                 Some((target.owner.clone(), to, msg))
             })
         };
@@ -146,6 +152,15 @@ impl Ui {
         *self.carrying.get_mut() = Some(carrying);
     }
 
+    /// Cancels an active carry (e.g. on Escape), returning whether one was live.
+    pub(crate) fn cancel_carry(&mut self) -> bool {
+        if self.carrying.get_mut().is_none() {
+            return false;
+        }
+        self.put_down(true);
+        true
+    }
+
     /// The button came up: a drop on the target under it, unless cancelled.
     fn put_down(&mut self, cancelled: bool) {
         let Some(carrying) = self.carrying.get_mut().take() else {
@@ -162,6 +177,28 @@ impl Ui {
                 CarryPhase::Drop
             };
             self.tell_target(index, phase, &carrying.data, &carrying.from, carrying.at);
+        }
+        let end_phase = if cancelled {
+            CarryEndPhase::Cancel
+        } else if target.is_some() {
+            CarryEndPhase::Drop
+        } else {
+            CarryEndPhase::Outside
+        };
+        let held = self.workspace().modifiers();
+        if let Some(msg) = carrying.pointer.carry_end_message(
+            end_phase,
+            &carrying.data,
+            carrying.at[0],
+            carrying.at[1],
+            held,
+        ) {
+            let to = carrying
+                .pointer
+                .to
+                .clone()
+                .unwrap_or_else(|| carrying.from.clone());
+            self.send(&carrying.from, &to, msg);
         }
     }
 }
@@ -184,6 +221,7 @@ impl<'w> Painter<'w> {
             return element;
         };
         let carried = self.ui.carrying.borrow();
+        let active_drag = carried.is_some();
         let lifted = carried
             .as_ref()
             .filter(|carrying| carrying.path == place.path);
@@ -191,7 +229,20 @@ impl<'w> Painter<'w> {
             let [x, y] = carrying.at;
             let [gx, gy] = carrying.grip;
             let [width, height] = carrying.size;
-            self.floating.borrow_mut().push(
+            let ghost = if let Some(label) = &pointer.carry_label {
+                el().key("carried")
+                    .pin(Some(x + 12.), Some(y + 12.), None, None)
+                    .pt(4.)
+                    .pb(4.)
+                    .pl(10.)
+                    .pr(10.)
+                    .radius(RADIUS)
+                    .fill(self.palette.token(Token::Card).alpha(0.95))
+                    .border(1., self.palette.token(Token::Accent))
+                    .shadow(8., 24., rune::Color::BLACK.alpha(0.2))
+                    .child(text(label.clone()).color(self.palette.token(Token::Foreground)))
+                    .inert()
+            } else {
                 el().key("carried")
                     .pin(Some(x - gx), Some(y - gy), None, None)
                     .size(width, height)
@@ -199,25 +250,38 @@ impl<'w> Painter<'w> {
                     .fill(self.palette.token(Token::Card).alpha(0.9))
                     .border(1., self.palette.token(Token::Accent))
                     .shadow(8., 24., rune::Color::BLACK.alpha(0.2))
-                    .inert(),
-            );
+                    .inert()
+            };
+            self.floating.borrow_mut().push(ghost);
         }
-        let element = if lifted.is_some() {
+        let is_lifted = lifted.is_some();
+        drop(carried);
+        let element = if is_lifted {
             element.opacity(CARRIED)
         } else {
             element
         };
-        drop(carried);
-        let (from, path) = (place.owner.to_owned(), place.path.clone());
-        element.on_drag(move |ui: &mut Ui, drag: &mut Drag, _: &mut Tx| {
+        let held = self.ui.workspace().modifiers();
+        let armed = pointer.carry_on.is_none_or(|modifier| modifier.held(held));
+        if !armed && !is_lifted {
+            return element;
+        }
+        let (from, path, source) = (place.owner.to_owned(), place.path.clone(), pointer.clone());
+        let drag_handler = move |ui: &mut Ui, drag: &mut Drag, _: &mut Tx| {
             let origin = rect.map_or([0., 0.], |[x, y, ..]| [x, y]);
             let at = [origin[0] + drag.x, origin[1] + drag.y];
             match drag.phase {
                 Phase::Down => {
+                    if let Some(required) = source.carry_on
+                        && !required.held(ui.workspace().modifiers())
+                    {
+                        return;
+                    }
                     *ui.carrying.get_mut() = Some(Carrying {
                         data: data.clone(),
                         from: from.clone(),
                         path: path.clone(),
+                        pointer: source.clone(),
                         size: [drag.w, drag.h],
                         grip: [drag.x, drag.y],
                         at,
@@ -230,6 +294,19 @@ impl<'w> Painter<'w> {
                     ui.put_down(drag.cancelled());
                 },
             }
-        })
+        };
+        if pointer.carry_on.is_some() {
+            if !active_drag || is_lifted {
+                let shield = el()
+                    .key(format!("{}/carry-shield", place.path))
+                    .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                    .on_drag(drag_handler);
+                element.child(shield)
+            } else {
+                element
+            }
+        } else {
+            element.on_drag(drag_handler)
+        }
     }
 }
