@@ -526,6 +526,14 @@ fn rewrite_heading_links(
 fn mask_links_and_code(body: &str) -> String {
     let bytes = body.as_bytes();
     let mut out = bytes.to_vec();
+    // Each search goes on from where the last found its match, so a body of
+    // endless `[` costs one pass, not one pass per `[`.
+    let (mut wiki_close, mut link_mid, mut link_close, mut newline) = (
+        NextFind::new("]]"),
+        NextFind::new("]("),
+        NextFind::new(")"),
+        NextFind::new("\n"),
+    );
     let mut i = 0;
     let mut in_fence = false;
     let mut line_start = true;
@@ -568,9 +576,9 @@ fn mask_links_and_code(body: &str) -> String {
         }
         if bytes[i..].starts_with(b"[[") {
             let start = i;
-            if let Some(close) = body[i + 2..].find("]]") {
-                let end = i + 2 + close + 2;
-                if !body[start..end].contains('\n') {
+            if let Some(close) = wiki_close.from(body, i + 2) {
+                let end = close + 2;
+                if newline.from(body, start).is_none_or(|at| at >= end) {
                     for slot in &mut out[start..end] {
                         *slot = b' ';
                     }
@@ -582,11 +590,11 @@ fn mask_links_and_code(body: &str) -> String {
         }
         if bytes[i] == b'[' {
             let start = i;
-            if let Some(mid) = body[i + 1..].find("](")
-                && let Some(close) = body[i + 1 + mid + 2..].find(')')
+            if let Some(mid) = link_mid.from(body, i + 1)
+                && let Some(close) = link_close.from(body, mid + 2)
             {
-                let end = i + 1 + mid + 2 + close + 1;
-                if !body[start..end].contains('\n') {
+                let end = close + 1;
+                if newline.from(body, start).is_none_or(|at| at >= end) {
                     for slot in &mut out[start..end] {
                         *slot = b' ';
                     }
@@ -600,6 +608,39 @@ fn mask_links_and_code(body: &str) -> String {
         i += 1;
     }
     String::from_utf8(out).unwrap_or_else(|_| body.to_string())
+}
+
+/// `pattern`'s next place in a text searched from ever later starts: the last
+/// match is kept and reused while it still lies ahead, and a search that
+/// found nothing is not run again.
+struct NextFind {
+    pattern: &'static str,
+    /// `None`: not searched yet; `Some(None)`: nothing to the end.
+    found: Option<Option<usize>>,
+}
+
+impl NextFind {
+    fn new(pattern: &'static str) -> Self {
+        Self {
+            pattern,
+            found: None,
+        }
+    }
+
+    /// The first match at or after `start` (searching from `start` on).
+    fn from(&mut self, text: &str, start: usize) -> Option<usize> {
+        match self.found {
+            Some(None) => return None,
+            Some(Some(at)) if at >= start => return Some(at),
+            _ => {},
+        }
+        let at = text
+            .get(start..)
+            .and_then(|rest| rest.find(self.pattern))
+            .map(|at| start + at);
+        self.found = Some(at);
+        at
+    }
 }
 
 /// The first whole-word, case-insensitive match of `needle` in `haystack`,
@@ -664,6 +705,15 @@ mod tests {
         assert_eq!(&text[start..end], "Xy");
         assert_eq!(find_whole_word("Café au lait", "CAFÉ"), Some((0, 5)));
         assert_eq!(find_whole_word("cafés", "café"), None);
+        // Endless `[` with nothing closing them masks in one pass.
+        let brackets = "[".repeat(1024 * 1024);
+        let started = std::time::Instant::now();
+        assert_eq!(super::mask_links_and_code(&brackets).len(), brackets.len());
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        assert_eq!(
+            super::mask_links_and_code("a [[B]] c [d](e) f"),
+            "a       c        f"
+        );
         // Long near-misses stay linear: no rescanning from every position.
         let hay = "a".repeat(64 * 1024);
         let needle = format!("{}b", "a".repeat(4096));

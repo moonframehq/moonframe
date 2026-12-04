@@ -520,6 +520,9 @@ fn load_tree_map(
         let entry = entry.map_err(|e| Error::Invalid(format!("git tree entry: {e}")))?;
         let name = entry.filename().to_str_lossy().into_owned();
         map.insert(name, (entry.mode(), entry.oid().to_owned()));
+        if map.len() > MAX_TREE_FILES {
+            return Err(too_many());
+        }
     }
     Ok(map)
 }
@@ -534,6 +537,14 @@ fn flatten_tree(repo: &Repository, tree_id: ObjectId) -> Result<BTreeMap<String,
 /// trees without end, and walking them one call per level would overflow the
 /// stack and take the app down.
 const MAX_TREE_DEPTH: usize = 128;
+
+/// More files than any vault keeps, in one folder or the whole tree: a
+/// `.git` from elsewhere may list millions, each held in memory as a path.
+const MAX_TREE_FILES: usize = 200_000;
+
+fn too_many() -> Error {
+    Error::Invalid(format!("a git tree holds more than {MAX_TREE_FILES} files"))
+}
 
 fn too_deep(prefix: &str) -> Result<(), Error> {
     if prefix.split('/').count() > MAX_TREE_DEPTH {
@@ -561,6 +572,9 @@ fn flatten_rec(
             flatten_rec(repo, &full, oid, out)?;
         } else {
             out.insert(full, oid);
+            if out.len() > MAX_TREE_FILES {
+                return Err(too_many());
+            }
         }
     }
     Ok(())
