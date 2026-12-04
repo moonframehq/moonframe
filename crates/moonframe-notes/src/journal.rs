@@ -212,7 +212,8 @@ mod history_journal {
                         }
                     },
                     ChangeKind::Deleted => {
-                        push_unique(&mut deleted, title);
+                        // By full path: two notes sharing a name are two.
+                        push_unique(&mut deleted, changed.path.clone());
                     },
                 }
                 if changed.change != ChangeKind::Deleted
