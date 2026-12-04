@@ -42,7 +42,14 @@ pub(super) fn check_location(root: &Path, repo: &Repository) -> Result<(), Error
 /// for links instead.
 pub(super) fn check_quickly(root: &Path, repo: &Repository) -> Result<(), Error> {
     let git_dir = repo.git_dir();
-    for top in ["objects", "refs", "index", "HEAD", "config"] {
+    for top in [
+        "objects",
+        "refs",
+        "index",
+        "HEAD",
+        "config",
+        "moonbase-write.lock",
+    ] {
         if fs::symlink_metadata(git_dir.join(top)).is_ok_and(|meta| meta.file_type().is_symlink()) {
             return Err(Error::Invalid(format!("the vault's .git/{top} is a link")));
         }

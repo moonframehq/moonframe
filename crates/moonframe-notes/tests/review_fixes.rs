@@ -770,3 +770,15 @@ fn a_git_link_that_is_no_repository_is_never_written_into() {
     );
     assert!(!outside.path().join("HEAD").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_planted_gitignore_link_is_never_written_through() {
+    let temp = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let target = outside.path().join("made");
+    std::os::unix::fs::symlink(&target, temp.path().join(".gitignore")).unwrap();
+    let index = temp.path().with_extension("index.sqlite");
+    let _ = Vault::open_with_index(temp.path(), &index);
+    assert!(!target.exists());
+}

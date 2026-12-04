@@ -15,6 +15,7 @@ use {
     std::{
         collections::BTreeMap,
         fs::{self, OpenOptions},
+        io::Write as _,
         path::{Path, PathBuf},
         thread,
         time::{Duration, SystemTime, UNIX_EPOCH},
@@ -45,11 +46,13 @@ pub(super) struct WriteLock {
 
 impl WriteLock {
     pub(super) fn acquire(git_dir: &Path) -> Result<Self, Error> {
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(git_dir.join(LOCK_FILE))?;
+        let mut options = OpenOptions::new();
+        options.create(true).truncate(false).write(true);
+        // Never through a link: one planted here would take the lock (or a
+        // new file) anywhere.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NOFOLLOW);
+        let file = options.open(git_dir.join(LOCK_FILE))?;
         for _ in 0..LOCK_ATTEMPTS {
             match file.try_lock() {
                 Ok(()) => return Ok(Self { _file: file }),
@@ -91,9 +94,15 @@ pub(super) fn open_or_init_repo(root: &Path) -> Result<(PathBuf, Option<String>)
     {
         let _ = fs::write(&head_file, "ref: refs/heads/main\n");
     }
+    // Made only where nothing is, not even a link (which would put it
+    // wherever the link points).
     let ignore_path = root.join(".gitignore");
-    if !ignore_path.exists() {
-        fs::write(&ignore_path, DEFAULT_GITIGNORE)?;
+    if fs::symlink_metadata(&ignore_path).is_err() {
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&ignore_path)?
+            .write_all(DEFAULT_GITIGNORE.as_bytes())?;
     }
     // Commit existing non-ignored vault files (and `.gitignore`) as the initial snapshot.
     super::trust::check_location(root, &repo)?;
