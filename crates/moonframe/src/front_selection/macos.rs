@@ -237,6 +237,32 @@ fn press_copy(pid: i32) -> Result<(), String> {
 /// Every item on the pasteboard, each type's data.
 type Saved = Vec<Vec<(Retained<NSString>, Retained<NSData>)>>;
 
+/// The clipboard as it was before a helper read the selection.
+pub(crate) struct Clipboard {
+    saved: Saved,
+    count: isize,
+}
+
+impl Clipboard {
+    pub(crate) fn save() -> Self {
+        let pasteboard = NSPasteboard::generalPasteboard();
+        Self {
+            count: pasteboard.changeCount(),
+            saved: save(&pasteboard),
+        }
+    }
+
+    /// Puts the clipboard back if a helper ended between the app's copy
+    /// and its own putting back: exactly one write since, unmarked. Any
+    /// other write is someone else's, theirs to keep.
+    pub(crate) fn put_back_after_copy(self) {
+        let pasteboard = NSPasteboard::generalPasteboard();
+        if pasteboard.changeCount() == self.count + 1 && !marked(&pasteboard) {
+            restore(&pasteboard, self.saved);
+        }
+    }
+}
+
 fn save(pasteboard: &NSPasteboard) -> Saved {
     pasteboard
         .pasteboardItems()

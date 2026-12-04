@@ -45,9 +45,31 @@ pub(crate) fn trusted(prompt: bool) -> bool {
     }
 }
 
-/// What the app in front has selected, and where. Blocks a moment while it
-/// copies: run it off the window's thread.
+/// How long a read may take before its helper is stopped: Accessibility's
+/// answers and the app's copy, with room to spare.
+const DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// What the app in front has selected, and where, read in a helper (see
+/// `crate::helper`): a hang or crash in another app's Accessibility ends
+/// the helper, not this app. Should the helper end after the app copied
+/// and before it put the clipboard back, this app puts it back. Blocks a
+/// moment while it copies: run it off the window's thread.
 pub(crate) fn read() -> Result<FrontSelection, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let clipboard = macos::Clipboard::save();
+        let found = crate::helper::selection(DEADLINE);
+        if found.is_err() {
+            clipboard.put_back_after_copy();
+        }
+        found
+    }
+    #[cfg(not(target_os = "macos"))]
+    Err("reading another app's selection is macOS's alone, so far".into())
+}
+
+/// The same, read here: what the helper runs.
+pub(crate) fn read_here() -> Result<FrontSelection, String> {
     #[cfg(target_os = "macos")]
     return macos::read();
     #[cfg(not(target_os = "macos"))]
