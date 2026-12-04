@@ -1782,7 +1782,11 @@ under the pointer (styled by the `tooltip` rule, whose `transition` eases
 it in and whose delay, `"slide-fade fast ease-out 400ms"`, is how long the
 pointer rests before it shows); `context = <data>` is sent
 on a right-click, to open a context menu (with `to` like `msg`);
-`copy = "text"` puts the text on the clipboard when clicked. `selected =
+`copy = "text"` puts the text on the clipboard when clicked;
+`accessibility_label = "text"` (row, column, button, item) names the
+control for VoiceOver and UI checks, else an icon-only button takes its
+`tooltip` and a clickable row or column its `tooltip` or the words inside
+it. `selected =
 true` on a row or column matches `:selected` rules, for tabs and segments.
 
 **Actions:** `msg = <data>` calls `update(state, msg)` on the mod that drew the

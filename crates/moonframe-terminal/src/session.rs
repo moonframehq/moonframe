@@ -6,6 +6,12 @@
 //! window's, which reads the latest [`Screen`] and writes keys straight to
 //! the pane. The emulator thread drains every chunk waiting before it
 //! publishes, so a burst of output costs one snapshot.
+//!
+//! A session not on screen ([`Session::set_shown`]) wakes the window only
+//! for what the shell reports or its end, so a busy terminal in a hidden tab
+//! does not redraw the window, and copies its screen at most every
+//! [`HIDDEN_COPY`] while output keeps coming; showing it again asks for a
+//! fresh copy at once.
 
 use {
     crate::{Ansi, Engine, Opened, Pane, Screen, Signal, Size, signals::Scanner},
@@ -14,7 +20,8 @@ use {
         path::PathBuf,
         sync::{
             Arc, Mutex, Weak,
-            mpsc::{self, Receiver, Sender},
+            atomic::{AtomicBool, Ordering},
+            mpsc::{self, Receiver, RecvTimeoutError, Sender},
         },
         thread,
         time::{Duration, Instant},
@@ -25,6 +32,10 @@ use {
 /// so the oldest go first.
 const MAX_SIGNALS: usize = 64;
 
+/// How often a hidden session copies its screen while output keeps coming:
+/// nobody reads it until it shows, and showing asks for a fresh one.
+const HIDDEN_COPY: Duration = Duration::from_millis(250);
+
 pub struct Session {
     engine: Engine,
     commands: Sender<Command>,
@@ -32,6 +43,7 @@ pub struct Session {
     screen: Arc<Mutex<Screen>>,
     signals: Arc<Mutex<VecDeque<Signal>>>,
     size: Mutex<Size>,
+    shown: Arc<AtomicBool>,
 }
 
 /// Asks a session's program which folder it is in; see [`Session::folder`].
@@ -57,7 +69,11 @@ enum Command {
     Resize(Size),
     Scroll(i32),
     Palette(Option<Ansi>),
-    Ended { exited: bool },
+    Ended {
+        exited: bool,
+    },
+    /// Shown again: copy the screen now.
+    Refresh,
 }
 
 impl Session {
@@ -81,6 +97,7 @@ impl Session {
         let (commands, received) = mpsc::channel();
         let screen = Arc::new(Mutex::new(Screen::default()));
         let signals = Arc::new(Mutex::new(VecDeque::new()));
+        let shown = Arc::new(AtomicBool::new(true));
 
         let sender = commands.clone();
         let program = Arc::downgrade(&pane);
@@ -107,6 +124,7 @@ impl Session {
             answers: (!pane.answers_queries()).then(|| Arc::downgrade(&pane)),
             screen: screen.clone(),
             signals: signals.clone(),
+            shown: shown.clone(),
             wake,
         };
         thread::Builder::new()
@@ -121,7 +139,19 @@ impl Session {
             screen,
             signals,
             size: Mutex::new(size),
+            shown,
         })
+    }
+
+    /// Whether a window shows it (as it starts, it does). Hidden, new
+    /// output still reaches its screen, read when it shows again, but
+    /// only what the shell reports and its end wake the window.
+    pub fn set_shown(&self, shown: bool) {
+        if shown && !self.shown.swap(shown, Ordering::Relaxed) {
+            let _ = self.commands.send(Command::Refresh);
+        } else {
+            self.shown.store(shown, Ordering::Relaxed);
+        }
     }
 
     pub fn engine(&self) -> Engine {
@@ -252,6 +282,7 @@ struct Emulate {
     answers: Option<Weak<dyn Pane>>,
     screen: Arc<Mutex<Screen>>,
     signals: Arc<Mutex<VecDeque<Signal>>>,
+    shown: Arc<AtomicBool>,
     wake: Arc<dyn Fn() + Send + Sync>,
 }
 
@@ -264,8 +295,30 @@ impl Emulate {
         let mut found = Vec::new();
         let mut exited = false;
         let mut disconnected = false;
-        while let Ok(first) = self.received.recv() {
-            for command in std::iter::once(first).chain(self.received.try_iter()) {
+        // When the screen was last copied, and whether output came since
+        // that a hidden session left for later.
+        let mut copied: Option<Instant> = None;
+        let mut behind = false;
+        loop {
+            let first = if behind {
+                let due = copied.map_or_else(Instant::now, |at| at + HIDDEN_COPY);
+                match self
+                    .received
+                    .recv_timeout(due.saturating_duration_since(Instant::now()))
+                {
+                    Ok(command) => Some(command),
+                    Err(RecvTimeoutError::Timeout) => None,
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
+            } else {
+                match self.received.recv() {
+                    Ok(command) => Some(command),
+                    Err(_) => return,
+                }
+            };
+            let mut ended = false;
+            let mut refresh = false;
+            for command in first.into_iter().chain(self.received.try_iter()) {
                 match command {
                     Command::Output(bytes) => {
                         scanner.feed(&bytes, &mut found);
@@ -277,7 +330,9 @@ impl Emulate {
                     Command::Ended { exited: confirmed } => {
                         exited = confirmed;
                         disconnected = !confirmed;
+                        ended = true;
                     },
+                    Command::Refresh => refresh = true,
                 }
             }
             let replies = emulator.replies();
@@ -286,14 +341,25 @@ impl Emulate {
             {
                 pane.write(&replies);
             }
+            let reported = !found.is_empty();
             self.keep(&mut found);
+            let shown = self.shown.load(Ordering::Relaxed);
+            let due = copied.is_none_or(|at| at.elapsed() >= HIDDEN_COPY);
+            if !(shown || reported || ended || refresh || due) {
+                behind = true;
+                continue;
+            }
+            copied = Some(Instant::now());
+            behind = false;
             let mut screen = emulator.screen();
             screen.exited = exited;
             screen.disconnected = disconnected;
             if let Ok(mut shared) = self.screen.lock() {
                 *shared = screen;
             }
-            (self.wake)();
+            if reported || ended || shown {
+                (self.wake)();
+            }
         }
     }
 

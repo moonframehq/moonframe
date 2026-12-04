@@ -10,6 +10,7 @@ use {
 };
 
 // keep-sorted start
+mod accessible_names;
 mod agent_chat;
 mod app_icons;
 mod browser_folder;
@@ -40,6 +41,7 @@ mod font_size;
 mod gestures;
 mod history;
 mod input_caret;
+mod instance_cost;
 mod lightbox;
 mod list_scoped;
 mod list_scroll;

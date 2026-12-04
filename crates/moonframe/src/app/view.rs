@@ -10,6 +10,8 @@ impl Render for MoonframeApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(feature = "capture")]
         crate::capture::schedule(window, cx);
+        #[cfg(feature = "profiler")]
+        crate::frame_log::schedule(window, cx);
         let started = std::time::Instant::now();
         let gallery_open = self.gallery.is_some_and(|gallery| {
             cx.windows()
@@ -100,6 +102,8 @@ impl Render for MoonframeApp {
         crate::render::dividers_closed(&open, window.window_handle().window_id());
         self.focus_keys.retain(|id, _| open.contains(id));
         crate::render::focus_keys_closed(&open);
+        #[cfg(feature = "terminal")]
+        self.terminals.windows_closed(&open);
         crate::render::list_sync_closed(&open);
         self.after_frame(frame, window, cx);
         // A terminal that just appeared (a new tab, or one selected) takes

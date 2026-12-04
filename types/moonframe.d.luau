@@ -21,7 +21,7 @@ export type Edge = "none" | "all" | "top" | "bottom" | "left" | "right"
 export type Border = boolean | Edge
 export type Direction = "row" | "column"
 export type Variant = "normal" | "primary" | "ghost" | "outline" | "danger"
-export type Command = "quit" | "relaunch" | "reload" | "toggle-theme" | "show-themes" | "inspect" | "minimize" | "maximize" | "close-window" | "check-for-updates" | "new-window" | "activate" | BrowserCommand
+export type Command = "quit" | "relaunch" | "reload" | "toggle-theme" | "show-themes" | "inspect" | "minimize" | "maximize" | "toggle-fullscreen" | "close-window" | "check-for-updates" | "new-window" | "activate" | BrowserCommand
 -- Run on the `ui.browser` the control's `browser` key names.
 export type BrowserCommand = "browser-back" | "browser-forward" | "browser-reload" | "browser-stop" | "browser-open"
 
@@ -331,6 +331,9 @@ export type StackProps = {
 	tooltip: string?,
 	context: Data,
 	copy: string?,
+	-- With `msg`, `command` or `copy`: what a screen reader calls it, over
+	-- its tooltip, else the words inside it.
+	accessibility_label: string?,
 	-- Moves the window when dragged and zooms it on a double click, like a
 	-- title bar; buttons and clickable stacks inside still take clicks.
 	drag: boolean?,
@@ -531,6 +534,9 @@ export type ButtonProps = {
 	tooltip: string?,
 	context: Data,
 	copy: string?,
+	-- What a screen reader calls it, over its label, else its tooltip, else
+	-- its icon's name.
+	accessibility_label: string?,
 	[number]: string,
 }
 
@@ -550,6 +556,8 @@ export type ItemProps = {
 	tooltip: string?,
 	context: Data,
 	copy: string?,
+	-- What a screen reader calls it, over its label.
+	accessibility_label: string?,
 	[number]: string,
 }
 
@@ -3209,7 +3217,7 @@ export type VideoProps = {
 	zoom: number?,
 	center: { number }?,
 	filter: ("auto" | "nearest" | "linear")?,
-	color: ("srgb" | "display-p3" | "rec709" | "rec2020" | "linear-srgb" | "linear-p3" | "none")?,
+	color: ("srgb" | "display-p3" | "rec709" | "rec2020" | "rec2100-pq" | "rec2100-hlg" | "linear-srgb" | "linear-p3" | "none")?,
 	extended: boolean?,
 	-- Code values, then what multiplies and encodes them, in this order.
 	black: number?,

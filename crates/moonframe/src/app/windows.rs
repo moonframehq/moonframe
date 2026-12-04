@@ -224,6 +224,10 @@ impl MoonframeApp {
         // Inspect Element picks here too, once the pointer comes here.
         let inspected = self.inspector.in_window(id);
         let sink = inspected.then(|| self.inspector.sink()).flatten();
+        // What this window draws now replaces what it drew last.
+        #[cfg(feature = "terminal")]
+        self.terminals
+            .begin_window_frame(window.window_handle().window_id());
         let mut painter = Painter::new(
             &self.workspace,
             &mut self.motion,
@@ -237,6 +241,8 @@ impl MoonframeApp {
         .in_window(window.window_handle().window_id());
         let content = painter.window(name, cx);
         let frame = painter.finish();
+        #[cfg(feature = "terminal")]
+        self.terminals.end_window_frame();
         let animating = self.after_frame(frame, window, cx);
         let inspector = if inspected {
             self.inspector_layers(window.viewport_size(), cx)

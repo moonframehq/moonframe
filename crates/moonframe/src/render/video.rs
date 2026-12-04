@@ -3,7 +3,7 @@
 use {
     super::{
         Cx, Draw, Painter, Place,
-        elements::with_extras,
+        extras::with_extras,
         styling::{LookExt as _, StyleExt as _},
     },
     gpui_kit::{component::ActiveTheme, *},

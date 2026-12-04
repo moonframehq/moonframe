@@ -15,6 +15,7 @@ mod divider;
 mod document;
 mod elements;
 mod ends;
+mod extras;
 mod floating;
 mod focus_keys;
 mod gallery;
@@ -27,6 +28,7 @@ mod list;
 mod map;
 #[cfg_attr(not(feature = "markdown"), path = "render/markdown_left_out.rs")]
 mod markdown;
+mod named;
 #[cfg(feature = "markdown")]
 pub(crate) use markdown::picking as markdown_blocks;
 mod outside;

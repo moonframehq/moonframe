@@ -127,8 +127,11 @@ guard = []
 # `app:hotkey`: system-wide shortcuts for mods (macOS). Off by default; the
 # starter turns it on.
 hotkey = []
-# The `files` capability: wasm providers read files the user picked, once a
-# mod hands them over with `app:allow-files`. Off by default.
+# The `exec` capability: wasm providers run allowlisted external commands
+# listed in `[exec] commands`. Off by default.
+exec = ["moonframe-providers/exec"]
+# The `files` capability: wasm providers read files the user picked (`grants`),
+# and read/write any declared `[files] read` / `write` roots. Off by default.
 files = ["moonframe-providers/files"]
 # The `http` capability: wasm providers reach the hosts their provider.toml
 # names, or a mod grants them with `app:allow-http`, over https. Off by
@@ -179,6 +182,10 @@ procs = ["dep:moonframe-procs"]
 # starter turns it on.
 projects = ["dep:moonframe-projects"]
 prose    = []
+# GPUI's frame statistics, and `MOONFRAME_FRAME_LOG=/abs/file.jsonl` to log
+# them four times a second for benchmarks (`just tabbench`). Off by default, also
+# in the starter: it times every frame.
+profiler = ["dep:hdrhistogram", "gpui-kit/profiler"]
 # `app:restart`, and `restart = "on-failure"` for process providers. Off by
 # default; the starter turns it on.
 restart = ["moonframe-providers/restart"]
@@ -248,6 +255,9 @@ status-item = []
 # The `system` capability (this machine's load) for providers compiled in
 # with `Portable`; wasm providers have it with `wasm`.
 system = ["moonframe-providers/system"]
+# The `tcp` capability: wasm providers open TLS or plaintext TCP connections to
+# hosts listed in `[tcp]`. Off by default.
+tcp = ["moonframe-providers/tcp"]
 # Terminal rendering and local/tmux sessions. Engines enable this too.
 terminal = ["dep:moonframe-mux", "dep:moonframe-terminal", "moonframe-mux/terminal"]
 # Native providers written with `async fn` (`.native_async`), and a tokio
@@ -276,6 +286,7 @@ gpui-capture                  = { default-features = false, features = ["test-su
 gpui-kit.workspace            = true
 gpui-maps                     = { features = ["sprite_http_fetch"], optional = true, workspace = true }
 gpui-platform-capture         = { default-features = false, features = ["test-support"], optional = true, package = "gpui-pre-platform", version = "=0.3.12" }
+hdrhistogram                  = { default-features = false, optional = true, version = "7" }
 image                         = { optional = true, workspace = true }
 imagesize.workspace           = true
 keepawake                     = { optional = true, workspace = true }

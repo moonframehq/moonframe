@@ -720,7 +720,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             .as_ref()
             .and_then(|_| crate::persist::open(&backends, folders.profile.as_deref()));
         // The shell says what window it wants, so it loads first.
-        let mut workspace = crate::capabilities::open(
+        let mut workspace = crate::capabilities::open_for_window(
             launch.entries.apply(folders.roots()),
             cx.theme().is_dark(),
             persist,
@@ -806,6 +806,8 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             show: !panel,
             ..framed(chrome)
         };
+        #[cfg(feature = "profiler")]
+        let options = crate::frame_log::window_options(options);
         let opened = cx.open_window(options, |window, cx| {
             if panel {
                 crate::panel::attach(window, cx);

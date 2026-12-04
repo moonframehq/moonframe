@@ -37,6 +37,7 @@ default = [
   "dock",
   "docs",
   "documents",
+  "exec",
   "files",
   "forge",
   "ghostty",
@@ -66,6 +67,7 @@ default = [
   "status-item",
   "storage",
   "studio",
+  "tcp",
   "terminals",
   "tokio",
   "tracks",
@@ -101,6 +103,7 @@ displays           = ["moonframe/displays"]
 dock               = ["moonframe/dock"]
 docs               = ["moonframe/docs"]
 documents          = ["moonframe/documents"]
+exec               = ["moonframe/exec"]
 files              = ["moonframe/files"]
 forge              = ["moonframe/forge"]
 ghostty            = ["moonframe/ghostty"]
@@ -125,6 +128,7 @@ notes         = ["moonframe/notes"]
 pi            = ["moonframe/pi"]
 planner       = ["moonframe/planner"]
 procs         = ["moonframe/procs"]
+profiler      = ["moonframe/profiler"]
 projects      = ["moonframe/projects"]
 prose         = ["moonframe/prose"]
 restart       = ["moonframe/restart"]
@@ -140,6 +144,7 @@ storage       = ["moonframe/storage"]
 studio        = ["moonframe/studio"]
 syntax        = ["moonframe/syntax"]
 system        = ["moonframe/system"]
+tcp           = ["moonframe/tcp"]
 terminal      = ["moonframe/terminal"]
 terminals     = ["moonframe/terminals"]
 tokio         = ["moonframe/tokio"]
