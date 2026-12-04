@@ -22,6 +22,9 @@ use {
 
 pub use locks::LOCK_HISTORY_DEPTH;
 
+/// Most note text one search of a commit's tree reads (see `read_by_id`).
+const MAX_SEARCH_BYTES: usize = 64 * 1024 * 1024;
+
 /// The message of the commit snapshotting what a vault held when its history began.
 pub(crate) const INITIAL_MESSAGE: &str = "Initialize vault history";
 
@@ -474,14 +477,22 @@ impl History {
     ) -> Result<Option<String>, Error> {
         let commit = gix::ObjectId::from_hex(oid.as_bytes())
             .map_err(|error| Error::Invalid(format!("invalid oid {oid}: {error}")))?;
+        // A tree from elsewhere may hold endless notes: the search reads at
+        // most `MAX_SEARCH_BYTES`, and gives up past it.
+        let mut read = 0_usize;
         for path in repo::paths_at(repo, commit)? {
             if !crate::is_note(&path) {
                 continue;
             }
             if let Some(bytes) = repo::blob_at(repo, commit, &path) {
-                let text = String::from_utf8_lossy(&bytes).into_owned();
-                if crate::parse(&path, &text).id.as_deref() == Some(id) {
-                    return Ok(Some(text));
+                read += bytes.len();
+                if read > MAX_SEARCH_BYTES {
+                    return Err(Error::Invalid(format!(
+                        "too much to search at {oid} for the note with id {id}"
+                    )));
+                }
+                if log::frontmatter_id(&bytes).as_deref() == Some(id) {
+                    return Ok(Some(String::from_utf8_lossy(&bytes).into_owned()));
                 }
             }
         }

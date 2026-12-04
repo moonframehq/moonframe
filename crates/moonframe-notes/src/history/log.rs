@@ -115,9 +115,10 @@ fn find_renamed_source(
     Ok(None)
 }
 
-fn frontmatter_id(bytes: &[u8]) -> Option<String> {
+/// The `id:` in a note's frontmatter, parsing the frontmatter alone.
+pub(super) fn frontmatter_id(bytes: &[u8]) -> Option<String> {
     let text = std::str::from_utf8(bytes).ok()?;
-    crate::parse("note.md", text).id
+    crate::parse("note.md", &text[..crate::parse::body_start(text)]).id
 }
 
 fn resolve_start(repo: &Repository, before_oid: Option<&str>) -> Result<Option<ObjectId>, Error> {

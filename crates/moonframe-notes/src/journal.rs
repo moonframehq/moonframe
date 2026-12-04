@@ -116,6 +116,8 @@ mod history_journal {
     const LOG_PAGE: usize = 500;
     /// Pages of [`LOG_PAGE`] commits a day's summary reads at most.
     const MAX_LOG_PAGES: usize = 10;
+    /// Most note text a day's summary reads looking for thumbnails.
+    const MAX_SUMMARY_BYTES: usize = 32 * 1024 * 1024;
 
     impl Vault {
         /// Synthesizes a concise summary of vault changes that occurred on `date` (`YYYY-MM-DD`).
@@ -174,6 +176,7 @@ mod history_journal {
         let mut thumbnails: Vec<String> = Vec::new();
         let mut seen_thumbs: BTreeSet<String> = BTreeSet::new();
 
+        let mut read = 0_usize;
         for entry in entries.iter().rev() {
             if local_day(entry.at_ms) != date {
                 continue;
@@ -214,8 +217,12 @@ mod history_journal {
                 }
                 if changed.change != ChangeKind::Deleted
                     && thumbnails.len() < 8
+                    && read < MAX_SUMMARY_BYTES
                     && let Ok(Some(content)) = history.read(&entry.oid, &changed.path)
                 {
+                    // A history from elsewhere may change endless large notes
+                    // in a day: thumbnails come from the first so much text.
+                    read += content.len();
                     let parsed = parse(&changed.path, &content);
                     for file in parsed.kept_files {
                         if file.kind == parse::KeptFileKind::Image
