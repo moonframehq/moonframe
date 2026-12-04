@@ -1,7 +1,10 @@
 //! Menu bar items with AppKit: an `NSStatusItem` per mod, its menu's lines
 //! calling one shared target. Each line carries what it sends (its
 //! represented object), so a menu still open while the mod replaces it
-//! sends what it showed.
+//! sends what it showed. An item with a `drop` message takes files and
+//! text dropped on it: its menu bar window, registered for them, hands
+//! the drag to a delegate of the mod's, as `NSWindow` does when none of
+//! its views takes it.
 
 use {
     super::{Icon, Line, Look},
@@ -10,15 +13,16 @@ use {
         AnyThread as _, DefinedClass as _, MainThreadMarker, MainThreadOnly as _, define_class,
         msg_send,
         rc::Retained,
-        runtime::{NSObject, NSObjectProtocol},
+        runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject},
         sel,
     },
     objc2_app_kit::{
-        NSCellImagePosition, NSControlStateValueOff, NSControlStateValueOn, NSEventModifierFlags,
-        NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
-        NSWindow,
+        NSCellImagePosition, NSControlStateValueOff, NSControlStateValueOn, NSDragOperation,
+        NSDraggingInfo, NSEventModifierFlags, NSImage, NSMenu, NSMenuItem, NSPasteboard,
+        NSPasteboardTypeFileURL, NSPasteboardTypeHTML, NSPasteboardTypeString, NSStatusBar,
+        NSStatusItem, NSVariableStatusItemLength, NSWindow, NSWindowDelegate,
     },
-    objc2_foundation::{NSData, NSPoint, NSSize, NSString},
+    objc2_foundation::{NSArray, NSData, NSPoint, NSSize, NSString, NSURL},
     std::{cell::RefCell, collections::BTreeMap},
 };
 
@@ -30,6 +34,10 @@ thread_local! {
     static ITEMS: RefCell<BTreeMap<String, Retained<NSStatusItem>>> =
         const { RefCell::new(BTreeMap::new()) };
     static TARGET: RefCell<Option<Retained<Target>>> = const { RefCell::new(None) };
+    /// The drop delegate of each mod's item that takes drops: a window
+    /// holds its delegate weakly.
+    static DROPS: RefCell<BTreeMap<String, Retained<Dropping>>> =
+        const { RefCell::new(BTreeMap::new()) };
 }
 
 fn main_thread() -> Result<MainThreadMarker, String> {
@@ -60,8 +68,69 @@ pub(super) fn show(owner: &str, look: Look) -> Result<(), String> {
     }
     let menu = (!look.menu.is_empty()).then(|| menu(&look.menu, main));
     item.setMenu(menu.as_deref());
+    takes_drops(&item, owner, look.drop, main);
     ITEMS.with_borrow_mut(|items| items.insert(owner.to_owned(), item));
     Ok(())
+}
+
+/// Lets `item` take files and text dropped on it, telling the mod `owner`
+/// `drop`; or no longer, without one.
+#[allow(unsafe_code, reason = "AppKit's pasteboard type names; see SAFETY")]
+fn takes_drops(item: &NSStatusItem, owner: &str, drop: Option<Data>, main: MainThreadMarker) {
+    let Some(window) = item.button(main).and_then(|button| button.window()) else {
+        return;
+    };
+    match drop {
+        Some(msg) => {
+            let dropping = Dropping::new(owner.to_owned(), msg, main);
+            // SAFETY: AppKit's own pasteboard type names.
+            let types = unsafe {
+                NSArray::from_slice(&[
+                    NSPasteboardTypeFileURL,
+                    NSPasteboardTypeString,
+                    NSPasteboardTypeHTML,
+                ])
+            };
+            window.registerForDraggedTypes(&types);
+            window.setDelegate(Some(ProtocolObject::from_ref(&*dropping)));
+            DROPS.with_borrow_mut(|drops| drops.insert(owner.to_owned(), dropping));
+        },
+        None => {
+            if DROPS.with_borrow_mut(|drops| drops.remove(owner)).is_some() {
+                window.unregisterDraggedTypes();
+                window.setDelegate(None);
+            }
+        },
+    }
+}
+
+/// What was dropped, read from the drag's pasteboard: the files' paths,
+/// else its text and HTML.
+#[allow(unsafe_code, reason = "AppKit's pasteboard type names; see SAFETY")]
+fn read_drop(pasteboard: &NSPasteboard) -> (Vec<String>, Option<String>, Option<String>) {
+    let items = pasteboard.pasteboardItems().unwrap_or_default();
+    // SAFETY: AppKit's own pasteboard type names.
+    let (file, string, html) = unsafe {
+        (
+            NSPasteboardTypeFileURL,
+            NSPasteboardTypeString,
+            NSPasteboardTypeHTML,
+        )
+    };
+    let files = items
+        .iter()
+        .filter_map(|item| item.stringForType(file))
+        .filter_map(|url| NSURL::URLWithString(&url))
+        .filter_map(|url| url.path())
+        .map(|path| path.to_string())
+        .collect();
+    let text = |kind| {
+        items
+            .iter()
+            .find_map(|item| item.stringForType(kind))
+            .map(|text| text.to_string())
+    };
+    (files, text(string), text(html))
 }
 
 pub(super) fn popup(owner: &str, lines: Vec<Line>) -> Result<(), String> {
@@ -79,6 +148,7 @@ pub(super) fn popup(owner: &str, lines: Vec<Line>) -> Result<(), String> {
 }
 
 pub(super) fn remove(owner: &str) {
+    DROPS.with_borrow_mut(|drops| drops.remove(owner));
     let removed = ITEMS.with_borrow_mut(|items| items.remove(owner));
     if let Some(removed) = removed {
         NSStatusBar::systemStatusBar().removeStatusItem(&removed);
@@ -249,6 +319,55 @@ impl Target {
     #[allow(unsafe_code, reason = "NSObject's init; see SAFETY")]
     fn new(main: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(main).set_ivars(());
+        // SAFETY: NSObject's `init`, on a freshly allocated object.
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+define_class!(
+    // SAFETY: NSObject has no subclassing requirements, and the delegate
+    // implements no `Drop`.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = objc2::MainThreadOnly]
+    #[name = "MoonframeStatusItemDrop"]
+    #[ivars = (String, Data)]
+    struct Dropping;
+
+    unsafe impl NSObjectProtocol for Dropping {}
+
+    unsafe impl NSWindowDelegate for Dropping {}
+
+    impl Dropping {
+        /// Files or text came over the item: it would copy them.
+        #[unsafe(method(draggingEntered:))]
+        fn entered(&self, _: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            NSDragOperation::Copy
+        }
+
+        #[unsafe(method(draggingUpdated:))]
+        fn updated(&self, _: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            NSDragOperation::Copy
+        }
+
+        /// They were dropped on it: its mod hears what they were.
+        #[unsafe(method(performDragOperation:))]
+        fn perform(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> Bool {
+            let (files, text, html) = read_drop(&sender.draggingPasteboard());
+            let Some(fields) = super::dropped(files, text, html) else {
+                return Bool::NO;
+            };
+            let (owner, msg) = self.ivars();
+            super::clicked(owner.clone(), moonframe_core::with_fields(msg, fields));
+            Bool::YES
+        }
+    }
+);
+
+impl Dropping {
+    /// The drop delegate of the mod `owner`'s item, telling it `msg`.
+    #[allow(unsafe_code, reason = "NSObject's init; see SAFETY")]
+    fn new(owner: String, msg: Data, main: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(main).set_ivars((owner, msg));
         // SAFETY: NSObject's `init`, on a freshly allocated object.
         unsafe { msg_send![super(this), init] }
     }

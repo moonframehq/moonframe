@@ -82,6 +82,7 @@ impl MoonframeApp {
             title: look.title,
             tooltip: look.tooltip,
             menu: lines(from, look.items),
+            drop: look.drop,
         })
     }
 
@@ -330,6 +331,7 @@ mod tests {
                 title: Some("1".to_owned()),
                 tooltip: None,
                 items: Vec::new(),
+                drop: None,
             })),
         )
     }

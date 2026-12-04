@@ -1143,7 +1143,7 @@ ui.button { icon = "share", tooltip = "Share", to = "app:share",
 ```
 
 - `app:status-item`, `msg` `{ symbol | image, template?, title?, tooltip?,
-  items? }`: the mod's item in the menu bar (macOS), beside the clock. One
+  items?, drop? }`: the mod's item in the menu bar (macOS), beside the clock. One
   per mod: asking again changes it (send it only when what it shows
   changes, not every frame), `false` takes it away, and so does the mod
   going (reloaded without it, its package removed). A reload keeps it only
@@ -1157,7 +1157,11 @@ ui.button { icon = "share", tooltip = "Share", to = "app:share",
   menu: `"-"`, or `{ label, msg?, to?, enabled?, checked?, shortcut? }`; a
   click sends `msg` to the mod (or `to`), as a menu item's does; a line
   without `msg` is a heading, never clickable; `shortcut` only shows a key
-  beside the label (a hotkey's, say). `{ popup = items }` drops a menu down
+  beside the label (a hotkey's, say). `drop = <msg>` takes what is dragged
+  onto the icon: files (Finder) arrive as `{ ..., files = { paths } }` (at
+  most 20), else text as `text` and `html` (each at most 1 MiB), added to
+  `msg` as a drop on a window's `drop` is, so a menu bar capture keeps
+  them. `{ popup = items }` drops a menu down
   from the mod's item at once, as if clicked: what else there is when the
   hotkey's action has nothing to work on. Elsewhere than macOS it does
   nothing. What it sends goes to the front main window's mod, and the app
