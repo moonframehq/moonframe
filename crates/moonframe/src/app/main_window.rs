@@ -77,6 +77,9 @@ impl Render for MainWindow {
                 "MoonframeApp developer"
             })
             .track_focus(&focus)
+            .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
+                this.with_app(cx, |app, cx| app.sync_modifiers(event.modifiers, cx));
+            }))
             .on_action(cx.listener(|this, _: &ToggleTheme, window, cx| {
                 this.with_app(cx, |app, cx| app.run(Command::ToggleTheme, window, cx));
             }))

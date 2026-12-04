@@ -220,12 +220,21 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   shape (`crosshair`, `grab`, `grabbing`, `ew-resize`, `ns-resize`,
   `nwse-resize`, `nesw-resize`, `move`, `pointer`, `text`, `not-allowed`).
 - **Drag and drop** (`row`, `column`): `carry = <data>` lets the user drag
-  it (a card, a row, a calendar event); a box of its size, the `carry`
+  it (a card, a row, a pane); a box of its size, the `carry`
   rule, follows the pointer while it dims, and a click still clicks.
+  `carry_on = "cmd" | "secondary" | "alt" | "ctrl" | "shift"` gates
+  dragging behind a modifier key so unmodified drags pass through to
+  inner controls (such as terminals or text inputs); `carry_label = <text>`
+  draws a compact chip beside the pointer instead of a full-sized box;
+  `carry_end = <msg>` fires when the drag finishes (`phase = "drop" | "outside" | "cancel"`
+  with window `x`, `y`, `carry`, and held modifiers). `app.modifiers`
+  exposes live `{ cmd, secondary, alt, ctrl, shift }` booleans (redrawing
+  only views that read it).
   `accept = <msg>` on another row or column is sent as it moves over it
   (`phase = "over"`), off it (`"leave"`) and is dropped on it (`"drop"`),
-  with `carry` (the data), `from` (the mod that drew it), and `x`, `y`
-  (fractions of the target's box: before or after a row's middle) added.
+  with `carry` (the data), `from` (the mod that drew it), `x`, `y`
+  (fractions of the target's box), held modifier booleans, and
+  `other_window = true` when dragged from another window added.
   The innermost target takes the drop; nothing follows a drop, so clear
   what `over` showed then. Other entered targets hear `leave` when the
   drag ends, including cancellation. Not with `pointer` or `drag`.
@@ -513,6 +522,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`pane-frame`](#pane-frame) | Layout | Framing each pane of a tiled workspace (a terminal, an agent, a log) with its own header and controls. The panes' sizes come from `ui.hsplit`/`ui.vsplit` (see `split-view`); this only draws the frame inside one. For a titled box of content use `card`; for a sidebar panel use `ui.panel`. |
 | [`settings-page`](#settings-page) | Layout | A whole preferences window or settings tab. It is made of `settings-nav` (the page list) and `settings-row` (each setting); use those directly for a different arrangement, `section` for a plain heading, `card` to box a group. |
 | [`side-panels`](#side-panels) | Layout | A three-column app (notes, mail, writing) whose sidebar and list the user hides to focus on the main area. The mod keeps `left` and `middle` and flips them from buttons in the panes' headers. For resizable panes, an inspector or a bottom panel use `split-view`; for a switcher over the list use `pill-tabs`. |
+| [`split-tree`](#split-tree) | Layout | A tiled workspace of movable panes — Ghostty terminals, agent chats, diffs, browsers — where users split, zoom and rearrange panes with Cmd-drag. For a fixed sidebar + main + inspector layout use `split-view`; for a single pane's chrome use `pane-frame`. |
 | [`split-view`](#split-view) | Layout | The body of a shell or a large mod: a sidebar, the main content and optional inspector and bottom panes the user can resize and toggle. It is plain `ui.hsplit`/`ui.vsplit` with `ui.pane` children; write those directly for any other arrangement. For framing each pane use `pane-frame`; for a scrolling page inside the main area use `page`. |
 | [`activity-feed`](#activity-feed) | Lists | An inbox of conversation activity (mentions, thread replies, reactions, invites, pins) in a chat or workspace app. For system error/success/info alerts use `notification-drawer`; for email rows use `mail-row`; for chronological audit events use `timeline`. |
 | [`board-card`](#board-card) | Lists | Items in a `kanban-column`: deals, tickets, tasks, candidates. For a row in a list use `task-row` or `list`; for a pull request use `pr-row`. |
@@ -5578,9 +5588,16 @@ A whole mod using it, with state: `app/components/demos/page.luau`.
 | Prop | Meaning |
 | --- | --- |
 | `[children]` | the body: a `ui.terminal`, a log, any content |
+| `accept` | msg sent when another carried pane moves over, leaves or drops on this pane |
 | `actions` | more elements before the built-in buttons |
+| `carry` | data carried when dragging this pane (from the header, and from anywhere in the pane when `carry_on` is set) |
+| `carry_end` | msg sent when a drag of this pane ends (`drop`, `outside` or `cancel`) |
+| `carry_label` | compact chip text under the pointer while dragged (defaults to `title`) |
+| `carry_on` | modifier key (`cmd`, `secondary`, `alt`, `ctrl`, `shift`) that lets the whole pane be dragged without fighting text selection |
 | `click_focus` | a click anywhere in the body that no control takes sends `focus` too |
 | `close` | msg for the close button (omit to hide it) |
+| `drop_zone` | drop preview highlight over this pane: `left`, `right`, `top`, `bottom` or `center` |
+| `float_pane` | msg for a float/pop-out button (omit to hide it) |
 | `focus` | msg sent when the header's title is clicked |
 | `focused` | accent border: the pane that takes keys |
 | `header` | "top" (default) or "bottom" |
@@ -5588,6 +5605,7 @@ A whole mod using it, with state: `app/components/demos/page.luau`.
 | `icon` | icon before the title (agent-claude, terminal, git-branch...) |
 | `leading` | elements before the icon (a status dot) |
 | `menu` | msg for a chevron after the title (a menu of what the pane shows); omit for none |
+| `movable` | highlights the frame and shows a grip handle while a move modifier (such as Cmd) is held |
 | `split_down` | msg for the split-down button (omit to hide it) |
 | `split_right` | msg for the split-right button (omit to hide it) |
 | `status` | working (spinner), blocked (a "Needs you" chip), done or idle (a dot) |
@@ -5597,7 +5615,7 @@ A whole mod using it, with state: `app/components/demos/page.luau`.
 | `zoom` | msg for the zoom button (omit to hide it) |
 | `zoomed` | the zoom button shows restore |
 
-**Styles:** `.pane-frame` `.pane-frame-body` `.pane-frame-chevron` `.pane-frame-focus` `.pane-frame-focused` `.pane-frame-header` `.pane-frame-header-bottom` `.pane-frame-header-top` `.pane-frame-icon` `.pane-frame-menu` `.pane-frame-menu:hover` `.pane-frame-subtitle` `.pane-frame-title`
+**Styles:** `.pane-frame` `.pane-frame-body` `.pane-frame-chevron` `.pane-frame-drop` `.pane-frame-focus` `.pane-frame-focused` `.pane-frame-header` `.pane-frame-header-bottom` `.pane-frame-header-top` `.pane-frame-icon` `.pane-frame-menu` `.pane-frame-menu:hover` `.pane-frame-movable` `.pane-frame-subtitle` `.pane-frame-title`
 
 ```lua
 local pane_frame = use "pane-frame"
@@ -5686,6 +5704,51 @@ side_panels {
 ```
 
 A whole mod using it, with state: `app/components/demos/side-panels.luau`.
+
+#### `split-tree`
+
+**Split tree.** Resizable binary split tree of panes with modifier-gated drag-to-move (Cmd-drag over any pane, including terminals) and 5-zone drop preview.
+
+**When:** A tiled workspace of movable panes — Ghostty terminals, agent chats, diffs, browsers — where users split, zoom and rearrange panes with Cmd-drag. For a fixed sidebar + main + inspector layout use `split-view`; for a single pane's chrome use `pane-frame`.
+
+| Prop | Meaning |
+| --- | --- |
+| `accept` | string, table template, or `(leaf) -> msg` for each leaf's `accept` drop handler |
+| `carry_end` | msg sent when a pane drag finishes (`drop`, `outside`, `cancel`) |
+| `carry_on` | modifier key gating whole-pane drag (`secondary` default, `cmd`, `alt`, `ctrl`, `shift`, or `false`) |
+| `divider` | false hides hairlines until hovered (default true) |
+| `drop_target` | leaf `id` currently hovered by a carried pane |
+| `drop_zone` | highlighted zone on `drop_target`: `left`, `right`, `top`, `bottom`, or `center` |
+| `height` | fixed height in pixels; leave unset to grow |
+| `labels` | optional map of leaf `id` -> compact drag chip text |
+| `min_height` | minimum height in pixels for vertical splits (default 90) |
+| `min_width` | minimum width in pixels for horizontal splits (default 160) |
+| `movable` | highlights leaves while the move modifier is held (`app.modifiers.secondary`) |
+| `panes` | map of leaf `id` -> element to draw inside each leaf |
+| `render` | optional `(leaf) -> Element` builder for leaves not in `panes` |
+| `root` | binary tree `{ id, kind = 'row' \| 'column' \| 'leaf', a?, b?, title? }` |
+| `scope` | optional scope tag added to carried payloads so targets can ignore foreign drags |
+| `to` | mod to send `accept` and `carry_end` msgs to |
+| `zoomed` | leaf `id` shown full-bleed instead of the full tree |
+
+**Styles:** `.split-tree-drop` `.split-tree-leaf` `.split-tree-movable`
+
+```lua
+local split_tree = use "split-tree"
+
+split_tree {
+	root = state.root,
+	panes = panes,
+	zoomed = state.zoom,
+	carry_on = "secondary",
+	accept = "pane_drop",
+	drop_target = state.drop and state.drop.target,
+	drop_zone = state.drop and state.drop.zone,
+	movable = app.modifiers.secondary,
+}
+```
+
+A whole mod using it, with state: `app/components/demos/split-tree.luau`.
 
 #### `split-view`
 

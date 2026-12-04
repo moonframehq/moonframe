@@ -147,6 +147,10 @@ impl Render for ModWindow {
         div()
             .key_context("ModWindow")
             .track_focus(&self.focus)
+            .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
+                this.app
+                    .update(cx, |app, cx| app.sync_modifiers(event.modifiers, cx));
+            }))
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
                 // Escape stops picking, or drops a selection shown here,
                 // before it closes the window.

@@ -9,6 +9,7 @@
 // keep-sorted start
 mod agent_chat;
 mod both_backends;
+mod carry_modifiers;
 mod chat_toolbar;
 mod composer_field;
 mod divider_keys;

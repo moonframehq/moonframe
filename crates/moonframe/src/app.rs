@@ -724,11 +724,25 @@ impl MoonframeApp {
         if window.is_window_active() {
             let id = self.id;
             self.hub.update(cx, |hub, _| hub.raise(id));
+        } else {
+            // Leaving the window (e.g. Cmd-Tab) clears held modifiers so
+            // `app.modifiers` and `carry_on` never stay stuck.
+            self.workspace
+                .set_modifiers(crate::render::held_modifiers(&Modifiers::none()));
         }
         self.workspace
             .set_window(window_state(self.chrome.titlebar, window, cx));
         // What the views mounted for it may want providers, or have sent.
         self.flush("window", cx);
+    }
+
+    /// Shares held modifier keys as `app.modifiers` and wakes the window so
+    /// modifier-gated `carry_on` elements arm or disarm immediately.
+    pub(crate) fn sync_modifiers(&mut self, modifiers: Modifiers, cx: &mut Context<Self>) {
+        let held = crate::render::held_modifiers(&modifiers);
+        if self.workspace.set_modifiers(held) {
+            self.flush("modifiers", cx);
+        }
     }
 
     /// Starts the providers the views now want, and passes on what the mods
