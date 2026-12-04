@@ -1,15 +1,19 @@
 //! A column that scrolls keeps what is being read in place: while it is
 //! scrolled down, its first keyed child showing stays where it is on screen
 //! as children arrive, go or move above it, as a `ui.list`'s first row
-//! does. At the top nothing is kept: arrivals join the top.
+//! does. The child kept is the first that starts on screen (one cut by the
+//! top only when none does, a child taller than the view), as that is what
+//! is being read; should it go itself (a view that drops the steps between
+//! its messages), the next one that showed and is still there stays
+//! instead. At the top nothing is kept: arrivals join the top.
 //!
 //! Each keyed child, as the column draws it, is wrapped so that its layout
 //! (the box the column lays out, clipped while it grows in) is noted as the
 //! window lays out; one leaving is not. The column itself is wrapped
 //! so that, once laid out and before it places its children, it scrolls by
 //! as much as the kept child moved: the frame shows it in place, with no
-//! frame in between. After the children are placed, it notes the first
-//! keyed child showing, and how far below the column's top it is.
+//! frame in between. After the children are placed, it notes each keyed
+//! child showing, in order, and how far below the column's top it is.
 
 use {
     super::{Painter, Place},
@@ -27,18 +31,20 @@ use {
 const SLACK: Pixels = px(0.5);
 /// How long a column not drawn is remembered.
 const FORGET: Duration = Duration::from_secs(60);
+/// Most children showing a column notes: more than a screen holds.
+const MOST_SHOWING: usize = 64;
 
 thread_local! {
     /// The child each column keeps in place, by window and place.
     static KEPT: RefCell<HashMap<String, Kept>> = RefCell::new(HashMap::new());
 }
 
-/// The first keyed child a column showed.
+/// The keyed children a column showed, the first first.
 #[derive(Clone, Debug, PartialEq)]
 struct Kept {
-    key: String,
-    /// How far its top was below the column's top, on screen.
-    below: Pixels,
+    /// Each child's key, and how far its top was below the column's top on
+    /// screen.
+    showing: Vec<(String, Pixels)>,
     /// How far the column was scrolled then (GPUI's offset, at or below 0):
     /// a wheel since moves the child with everything else.
     offset: Pixels,
@@ -136,21 +142,29 @@ pub(super) fn note(
     }
 }
 
-/// How far to scroll (GPUI's offset) so that the child `kept` showed, now
-/// laid out with its top at `top`, is as far below `column_top` as it was;
-/// `offset` is how far the column is scrolled now. `None` when it is there.
-fn kept_in_place(kept: &Kept, top: Pixels, column_top: Pixels, offset: Pixels) -> Option<Pixels> {
+/// How far to scroll (GPUI's offset) so that a child `kept` showed `below`
+/// the column's top, now laid out with its top at `top`, is as far below
+/// `column_top` as it was; `offset` is how far the column is scrolled now.
+/// `None` when it is there.
+fn kept_in_place(
+    kept: &Kept,
+    below: Pixels,
+    top: Pixels,
+    column_top: Pixels,
+    offset: Pixels,
+) -> Option<Pixels> {
     // A wheel since moved it with everything else.
-    let below = kept.below + (offset - kept.offset);
+    let below = below + (offset - kept.offset);
     let wanted = (column_top + below - top).min(px(0.));
     ((wanted - offset).abs() > SLACK).then_some(wanted)
 }
 
-/// The first of `laid` (each child's key and top and height, not scrolled)
-/// any part of which shows in a column from `column_top` to `column_bottom`
-/// scrolled by `offset`; none at the top, where arrivals join it, nor when
-/// no keyed child shows (one further down moves with what is read).
-fn first_showing(
+/// Each of `laid` (each child's key and top and height, not scrolled) any
+/// part of which shows in a column from `column_top` to `column_bottom`
+/// scrolled by `offset`: those starting on screen in order, then the one
+/// the top cuts; none at the top, where arrivals join it, nor when no
+/// keyed child shows (one further down moves with what is read).
+fn showing(
     laid: impl IntoIterator<Item = (String, Pixels, Pixels)>,
     (column_top, column_bottom): (Pixels, Pixels),
     offset: Pixels,
@@ -159,14 +173,29 @@ fn first_showing(
     if offset > -SLACK {
         return None;
     }
-    laid.into_iter().find_map(|(key, top, height)| {
-        let top = top + offset;
-        (top + height > column_top + SLACK && top < column_bottom - SLACK).then(|| Kept {
-            key,
-            below: top - column_top,
-            offset,
-            seen: now,
+    let (whole, cut): (Vec<(String, Pixels)>, Vec<(String, Pixels)>) = laid
+        .into_iter()
+        .filter_map(|(key, top, height)| {
+            let top = top + offset;
+            (top + height > column_top + SLACK && top < column_bottom - SLACK)
+                .then(|| (key, top - column_top))
         })
+        .take(MOST_SHOWING)
+        .partition(|(_, below)| *below > -SLACK);
+    let showing: Vec<(String, Pixels)> = whole.into_iter().chain(cut).collect();
+    (!showing.is_empty()).then_some(Kept {
+        showing,
+        offset,
+        seen: now,
+    })
+}
+
+/// Which child to keep in place of those `kept` showed: the first still
+/// laid out, as `laid` (each key and its layout) has them.
+fn still_there<'a, T>(kept: &'a Kept, laid: &'a [(String, T)]) -> Option<(Pixels, &'a T)> {
+    kept.showing.iter().find_map(|(key, below)| {
+        let (_, id) = laid.iter().find(|(laid, _)| laid == key)?;
+        Some((*below, id))
     })
 }
 
@@ -228,9 +257,10 @@ impl Element for Keeper {
             .as_ref()
             .filter(|_| offset.y < -SLACK)
             .and_then(|kept| {
-                let (_, id) = laid.iter().find(|(key, _)| *key == kept.key)?;
+                let (below, id) = still_there(kept, &laid)?;
                 kept_in_place(
                     kept,
+                    below,
                     window.layout_bounds(*id).top(),
                     bounds.top(),
                     offset.y,
@@ -241,7 +271,7 @@ impl Element for Keeper {
         }
         self.inner.prepaint(window, cx);
         let offset = self.handle.offset().y;
-        let showing = first_showing(
+        let showing = showing(
             laid.into_iter().map(|(key, id)| {
                 let laid = window.layout_bounds(id);
                 (key, laid.top(), laid.size.height)

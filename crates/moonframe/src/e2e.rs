@@ -44,6 +44,8 @@ mod secret_input;
 mod spinner;
 mod split_resize;
 mod stack_anchor;
+mod stack_anchor_bench;
+mod stack_anchor_steps;
 mod stack_measure;
 mod view_access;
 mod window_size;

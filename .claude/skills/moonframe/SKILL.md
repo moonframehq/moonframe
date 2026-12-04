@@ -1727,9 +1727,12 @@ Text-like elements take their main value positionally:
   `"both"` pick the axes (long code lines that scroll sideways). Give the container
   `grow = true` or a fixed size so it has something to overflow.
 - A column that scrolls keeps what is being read in place: scrolled down,
-  its first child with a `key` showing stays where it is on screen as
-  children arrive, go or move above it (a feed a provider republishes); at
-  the top, arrivals join the top. Give the rows a `key` (`ui.row { key =
+  its first child with a `key` that starts on screen (one cut by the top
+  only when none does) stays where it is as children arrive, go or move
+  above it (a feed a provider republishes). Should that child go itself
+  (a chat dropping the steps between its messages), the next keyed child
+  that showed and is still there stays instead, so the message being read
+  stays put both ways. At the top, arrivals join the top. Give the rows a `key` (`ui.row { key =
   item.id, ... }`); a `table`'s rows take their `id` as one. `ui.list` does
   the same with its keyed rows. The GPUI window's, so far.
 - `follow = true`, with `scroll`, keeps it at its end while it is there:
