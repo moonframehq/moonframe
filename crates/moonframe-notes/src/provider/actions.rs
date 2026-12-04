@@ -478,12 +478,7 @@ pub(super) fn act(vault: &mut impl VaultOps, message: &Value, today: &str) -> Re
         return Ok(json!({ "action": "restore", "ok": true, "path": path, "saved": saved }));
     }
     if let Some(ingest) = message.get("ingest") {
-        let file_path = &importable_file(vault.root(), text(ingest, "file_path"))?;
-        let bytes = fs::read(file_path)?;
-        let name = file_path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "file.bin".to_string());
+        let (bytes, name) = importable_file(vault.root(), text(ingest, "file_path"))?;
         let title = ingest.get("title").and_then(Value::as_str);
         let mime = ingest.get("mime").and_then(Value::as_str);
         let extracted = ingest.get("extracted_text").and_then(Value::as_str);
@@ -493,12 +488,7 @@ pub(super) fn act(vault: &mut impl VaultOps, message: &Value, today: &str) -> Re
         );
     }
     if let Some(attach) = message.get("attach") {
-        let file_path = &importable_file(vault.root(), text(attach, "file_path"))?;
-        let bytes = fs::read(file_path)?;
-        let name = file_path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "file.bin".to_string());
+        let (bytes, name) = importable_file(vault.root(), text(attach, "file_path"))?;
         let stored = vault.store_attachment(&bytes, &name, None)?;
         return Ok(json!({ "action": "attach", "ok": true, "attachment": stored }));
     }
@@ -523,10 +513,13 @@ pub(super) fn act(vault: &mut impl VaultOps, message: &Value, today: &str) -> Re
 /// hashed and copied.
 const MAX_IMPORT: u64 = 64 * 1024 * 1024;
 
-/// Resolves `raw` to a regular file inside the vault, outside hidden folders.
-/// Imports read bytes on the caller's behalf, so they never reach host files
-/// beyond the vault (SSH keys, tokens, other apps' state).
-fn importable_file(root: &Path, raw: &str) -> Result<PathBuf, Error> {
+/// Reads `raw`, a regular file inside the vault outside hidden folders, and
+/// gives its bytes and name. Imports read bytes on the caller's behalf, so
+/// they never reach host files beyond the vault (SSH keys, tokens, other
+/// apps' state). The file is opened once and read through that handle; the
+/// path is resolved again after opening and must still be that same file, so
+/// swapping in a link between the check and the read is caught.
+fn importable_file(root: &Path, raw: &str) -> Result<(Vec<u8>, String), Error> {
     let refuse = || Error::Invalid(format!("{raw} is not a file inside the vault"));
     let root = fs::canonicalize(root)?;
     let candidate = if Path::new(raw).is_absolute() {
@@ -534,21 +527,45 @@ fn importable_file(root: &Path, raw: &str) -> Result<PathBuf, Error> {
     } else {
         root.join(raw)
     };
-    let file = fs::canonicalize(candidate).map_err(|_| refuse())?;
+    let file = fs::canonicalize(&candidate).map_err(|_| refuse())?;
     let rel = file.strip_prefix(&root).map_err(|_| refuse())?;
     let hidden = rel
         .components()
         .any(|part| part.as_os_str().to_string_lossy().starts_with('.'));
-    if hidden || !file.is_file() {
+    if hidden {
         return Err(refuse());
     }
-    let size = fs::metadata(&file)?.len();
-    if size > MAX_IMPORT {
-        return Err(Error::Invalid(format!(
-            "{raw} is {size} bytes; imports take at most {MAX_IMPORT}"
-        )));
+    let handle = fs::File::open(&file).map_err(|_| refuse())?;
+    let opened = handle.metadata()?;
+    if !opened.is_file() || fs::canonicalize(&file).ok().as_ref() != Some(&file) {
+        return Err(refuse());
     }
-    Ok(file)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let now = fs::symlink_metadata(&file).map_err(|_| refuse())?;
+        if (now.dev(), now.ino()) != (opened.dev(), opened.ino()) {
+            return Err(refuse());
+        }
+    }
+    let too_big = || {
+        Error::Invalid(format!(
+            "{raw} is larger than imports take ({MAX_IMPORT} bytes at most)"
+        ))
+    };
+    if opened.len() > MAX_IMPORT {
+        return Err(too_big());
+    }
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(handle, MAX_IMPORT + 1), &mut bytes)?;
+    if bytes.len() as u64 > MAX_IMPORT {
+        return Err(too_big());
+    }
+    let name = file
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file.bin".to_string());
+    Ok((bytes, name))
 }
 
 fn read_or_empty(vault: &impl VaultOps, path: &str) -> Result<String, Error> {
@@ -911,5 +928,11 @@ mod tests {
         fs::write(temp.path().join("small.bin"), b"ok").unwrap();
         assert!(importable_file(temp.path(), "big.bin").is_err());
         assert!(importable_file(temp.path(), "small.bin").is_ok());
+        #[cfg(unix)]
+        {
+            let outside = tempfile::NamedTempFile::new().unwrap();
+            std::os::unix::fs::symlink(outside.path(), temp.path().join("link.bin")).unwrap();
+            assert!(importable_file(temp.path(), "link.bin").is_err());
+        }
     }
 }

@@ -383,6 +383,12 @@ impl History {
         let repo = self.open_repo()?;
         let id = gix::ObjectId::from_hex(oid.as_bytes())
             .map_err(|error| Error::Invalid(format!("invalid oid {oid}: {error}")))?;
+        // A version too large to read is an error, never taken for none.
+        if !repo::blob_fits(&repo, id, path) {
+            return Err(Error::Invalid(format!(
+                "{path} at {oid} is too large to read"
+            )));
+        }
         Ok(
             repo::blob_at(&repo, id, path)
                 .map(|bytes| String::from_utf8_lossy(&bytes).into_owned()),

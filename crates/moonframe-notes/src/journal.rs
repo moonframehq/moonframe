@@ -114,6 +114,8 @@ mod history_journal {
 
     const NAMES_SHOWN: usize = 3;
     const LOG_PAGE: usize = 500;
+    /// Pages of [`LOG_PAGE`] commits a day's summary reads at most.
+    const MAX_LOG_PAGES: usize = 10;
 
     impl Vault {
         /// Synthesizes a concise summary of vault changes that occurred on `date` (`YYYY-MM-DD`).
@@ -257,16 +259,19 @@ mod history_journal {
         date: &str,
     ) -> Result<Vec<crate::history::HistoryEntry>, Error> {
         let mut all: Vec<crate::history::HistoryEntry> = Vec::new();
-        loop {
+        // At most `MAX_LOG_PAGES` pages: a history from elsewhere may hold
+        // endless commits none older than `date` (or dated in the future).
+        for _ in 0..MAX_LOG_PAGES {
             let before = all.last().map(|entry| entry.oid.clone());
             let page = history.log_all(LOG_PAGE, before.as_deref())?;
             let done =
                 page.len() < LOG_PAGE || page.iter().any(|e| local_day(e.at_ms).as_str() < date);
             all.extend(page);
             if done {
-                return Ok(all);
+                break;
             }
         }
+        Ok(all)
     }
 
     /// Lines of the `## Changes` section as the journal last wrote them, to tell
