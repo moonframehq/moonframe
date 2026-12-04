@@ -2156,7 +2156,10 @@ return mod {
 The shell (`main.luau` only) can add menus to the menu bar and say what the
 About panel shows. The host puts its app menu first (About <App>, Quit, named
 after the app's title), then the shell's menus, then View (a shell menu titled
-"View" merges into it), and the shell's Window and Help last. In Developer
+"View" merges into it), and the shell's Window and Help last. A shell menu
+titled `"app"` is no menu of its own: its items join the app menu right after
+About, between lines (an app's own Check for Updates…, Include Beta Releases
+with `checked = { beta = true }`, Changelog), in a host's bar too. In Developer
 Mode, **View > Components…** opens the Components gallery.
 
 ```lua

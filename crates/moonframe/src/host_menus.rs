@@ -5,8 +5,8 @@
 //! app, appearance and theme items are left out, as the host has its own.
 
 use {
-    crate::actions::{developer_menu, shell_menu},
-    gpui_kit::{App, Menu},
+    crate::actions::{APP_MENU, app_menu_items, developer_menu, shell_menu},
+    gpui_kit::{App, Menu, MenuItem},
     moonframe_core::AppMenu,
     std::{cell::RefCell, rc::Rc},
 };
@@ -44,14 +44,31 @@ pub fn refresh_menus(cx: &mut App) {
 }
 
 /// The host's bar with the shell's menus and the Developer menu before
-/// Window and Help, as macOS orders them.
+/// Window and Help, as macOS orders them, and the shell's `app` menu's
+/// items in the host's app menu (its first), after its first item, About.
 fn merge(mut host: Vec<Menu>, shell: &[AppMenu]) -> Vec<Menu> {
+    let own = app_menu_items(shell);
+    if !own.is_empty()
+        && let Some(app) = host.first_mut()
+    {
+        let at = app.items.len().min(1);
+        // A line on each side, where the host has none already.
+        let after = app
+            .items
+            .get(at)
+            .is_some_and(|item| !matches!(item, MenuItem::Separator));
+        let rows = std::iter::once(MenuItem::separator())
+            .chain(own)
+            .chain(after.then(MenuItem::separator));
+        app.items.splice(at..at, rows);
+    }
     let at = host
         .iter()
         .position(|menu| matches!(menu.name.as_ref(), "Window" | "Help"))
         .unwrap_or(host.len());
     let added: Vec<Menu> = shell
         .iter()
+        .filter(|menu| menu.title != APP_MENU)
         .map(shell_menu)
         .chain(developer_menu())
         .collect();
@@ -80,5 +97,66 @@ mod tests {
         assert_eq!(&bar[bar.len() - 2..], ["Window", "Help"]);
         // Moonframe's own app menu is not added beside the host's.
         assert!(!bar.iter().any(|name| name == &crate::title()));
+    }
+
+    fn app_menu() -> AppMenu {
+        AppMenu {
+            title: APP_MENU.to_owned(),
+            items: vec![moonframe_core::MenuEntry::Item(
+                moonframe_core::MenuCommand {
+                    label: "Changelog".to_owned(),
+                    action: moonframe_core::Action::Send {
+                        to: None,
+                        msg: moonframe_core::Data::from("changelog"),
+                    },
+                    shortcut: None,
+                    checked: false,
+                    check: None,
+                },
+            )],
+        }
+    }
+
+    fn labels(menu: &Menu) -> Vec<String> {
+        menu.items
+            .iter()
+            .map(|item| match item {
+                MenuItem::Separator => "-".to_owned(),
+                MenuItem::Action { name, .. } => name.to_string(),
+                _ => "?".to_owned(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_shells_app_rows_join_the_app_menu_after_about() {
+        let host = vec![
+            Menu::new("Acme").items([
+                MenuItem::action("About Acme", crate::actions::AboutApp),
+                MenuItem::action("Quit Acme", crate::actions::Quit),
+            ]),
+            Menu::new("Help").items([MenuItem::separator()]),
+        ];
+        let bar = merge(host, &[app_menu()]);
+        assert_eq!(labels(&bar[0]), [
+            "About Acme",
+            "-",
+            "Changelog",
+            "-",
+            "Quit Acme"
+        ]);
+        // Never a menu of its own.
+        assert!(!names(&bar).iter().any(|name| name == APP_MENU));
+        // Moonframe's own bar: right after About, before New Window.
+        let own = crate::actions::menus(&[app_menu()]);
+        let app = labels(&own[0]);
+        assert_eq!(&app[..4], [
+            "About moonframe".replace("moonframe", &crate::title()),
+            "-".into(),
+            "Changelog".into(),
+            "-".into()
+        ]);
+        assert_eq!(app[4], "New Window");
+        assert!(!names(&own).iter().any(|name| name == APP_MENU));
     }
 }

@@ -120,8 +120,9 @@ pub(crate) fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// The menu bar: the app menu (About, Check for Updates and Beta Releases
-/// when the app names its repository, Quit), the shell's `menus`, then
+/// The menu bar: the app menu (About, the shell's `app` menu's items,
+/// Check for Updates and Beta Releases when the app names its repository,
+/// Quit), the shell's other `menus`, then
 /// View, into which a shell menu called View merges, and the shell's
 /// Window and Help. View's Components… opens the gallery, which lists
 /// every component itself.
@@ -133,8 +134,14 @@ pub(crate) fn menus(shell: &[AppMenu]) -> Vec<Menu> {
     let mut app_items = vec![
         MenuItem::action(format!("About {title}"), AboutApp),
         MenuItem::separator(),
-        MenuItem::action("New Window", NewWindow),
     ];
+    // The shell's own rows for the app menu, right after About.
+    let own = app_menu_items(shell);
+    if !own.is_empty() {
+        app_items.extend(own);
+        app_items.push(MenuItem::separator());
+    }
+    app_items.push(MenuItem::action("New Window", NewWindow));
     // An app that names the GitHub repository it is released from.
     #[cfg(feature = "updates")]
     if crate::update::source().is_some() {
@@ -167,7 +174,7 @@ pub(crate) fn menus(shell: &[AppMenu]) -> Vec<Menu> {
     let mut view_items = Vec::new();
     // Window and Help go last, after View, as macOS orders them.
     let mut last = Vec::new();
-    for menu in shell {
+    for menu in shell.iter().filter(|menu| menu.title != APP_MENU) {
         let items = shell_items(menu);
         if menu.title == "View" {
             view_items.extend(items);
@@ -210,6 +217,19 @@ pub(crate) fn menus(shell: &[AppMenu]) -> Vec<Menu> {
     bar.push(Menu::new("View").items(view_items));
     bar.extend(last);
     bar
+}
+
+/// The title of the shell menu whose items join the app menu, after
+/// About, rather than standing as a menu of their own.
+pub(crate) const APP_MENU: &str = "app";
+
+/// The items of the shell's `app` menus, for the app menu.
+pub(crate) fn app_menu_items(shell: &[AppMenu]) -> Vec<MenuItem> {
+    shell
+        .iter()
+        .filter(|menu| menu.title == APP_MENU)
+        .flat_map(shell_items)
+        .collect()
 }
 
 /// A shell menu's items, each sending its id when chosen.
