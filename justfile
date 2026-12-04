@@ -88,6 +88,19 @@ pilot: (app "pilot")
 test-pilot:
     cargo test --locked -p moonframe-pi -- --include-ignored
 
+# Time switching between ten tabs of live terminals, each frame against
+# 120 Hz (examples/tabbench). The window must be on screen: pass
+# --foreground, or run it in a VM; `-- --help` lists the options.
+tabbench *args:
+    cargo build --quiet --release -p moonframe-app --features profiler
+    python3 -B scripts/tabbench.py {{args}}
+
+# What apps cost while nobody touches them: frames, slow frames and CPU of
+# each idle (`app` for the starter, example names, or --all).
+idlebench *args:
+    cargo build --quiet --release -p moonframe-app --features profiler
+    python3 -B scripts/idlebench.py {{args}}
+
 # Browse reusable patterns in their own app, alongside the app being built.
 patterns:
     python3 scripts/patterns-data.py

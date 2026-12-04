@@ -24,6 +24,13 @@ RELAY_ONLY = ("backend_event", "outbox_ack", "backend_signing_in", "backend_disc
 BUILT_IN = ("demo", "campfire", "irc")
 
 
+def _fall_back(rt):
+    """Back to another open connection (IRC, Campfire), or Demo Mode."""
+    import connections  # imported here: connections reaches the runtime, which owns Plugins
+
+    connections.fall_back(rt)
+
+
 class Plugins:
     def __init__(self, resume_file):
         self.backends = {}
@@ -121,10 +128,7 @@ class Plugins:
             backend.notices = []
             if backend.just_connected:
                 backend.just_connected = False
-                if rt.campfire.connected:
-                    rt.campfire.disconnect(clear_saved=False)
-                if rt.active_backend == "irc":
-                    rt.irc.disconnect()
+                # IRC networks and Campfire stay open beside it (connections.py).
                 previous = self.known(rt.active_backend)
                 if previous is not None and previous is not backend and previous.connected:
                     # One plug-in at a time: the one left stops, so it neither
@@ -138,9 +142,8 @@ class Plugins:
             if backend.dropped:
                 backend.dropped = False
                 if rt.active_backend == backend.id:
-                    rt.active_backend = "demo"
-                    rt.demo_store["demo_mode"] = True
-                    rt.set_toast(f"{backend.title}: {backend.error or 'signed out'} — back in Demo Mode", "muted")
+                    _fall_back(rt)
+                    rt.set_toast(f"{backend.title}: {backend.error or 'signed out'}", "muted")
                 changed = True
         return changed
 
@@ -176,17 +179,12 @@ class Plugins:
         elif cmd == "backend_disconnect":
             backend.disconnect(clear_saved=bool(msg.get("forget")))
             if rt.active_backend == backend.id:
-                rt.active_backend = "demo"
-                rt.demo_store["demo_mode"] = True
+                _fall_back(rt)
             self.remember(None)
-            rt.set_toast(f"Signed out of {backend.title} — back in Demo Mode", "muted")
+            rt.set_toast(f"Signed out of {backend.title}", "muted")
         elif cmd == "switch_backend":
             if rt.active_backend not in ("demo", backend.id):
                 self.leave(rt)
-            if rt.campfire.connected:
-                rt.campfire.disconnect(clear_saved=False)
-            if rt.active_backend == "irc":
-                rt.irc.disconnect()
             if backend.connected:
                 rt.active_backend = backend.id
                 self.remember(backend.id)

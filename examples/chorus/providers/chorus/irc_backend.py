@@ -44,7 +44,18 @@ def parse_server(text, tls=True, port=None):
         port = int(maybe_port.lstrip("+"))
         raw = host
     raw = raw.strip("[]")
-    return raw, int(port or DEFAULT_PORTS[bool(tls)]), bool(tls)
+    try:
+        port = int(port) if port not in (None, "") else DEFAULT_PORTS[bool(tls)]
+    except (TypeError, ValueError):
+        port = 0  # not a number: rejected by `valid_port`
+    return raw, port, bool(tls)
+
+
+def valid_port(port):
+    return isinstance(port, int) and 1 <= port <= 65535
+
+
+PORT_ERROR = "Enter a port between 1 and 65535, such as 6697"
 
 
 def split_channels(text):
@@ -85,6 +96,8 @@ class IrcBackend:
         self._failure = None
         self._save_needed = False
         self.saved = self._load_saved()
+        # False while another connection is on screen (set by the runtime each step).
+        self.visible = True
 
     # -- status -----------------------------------------------------------------------------------
 
@@ -112,6 +125,7 @@ class IrcBackend:
         cfg = self.config
         saved = self.saved
         return {
+            "id": getattr(self, "net_id", ""),
             "connected": self.connected,
             "status": self.status,
             "error": self.error,
@@ -153,12 +167,10 @@ class IrcBackend:
     def request_save(self):
         self._save_needed = True
 
-    def save(self):
-        self._save_needed = False
-        if self.config is None:
-            return
+    def settings(self):
+        """What is saved for this network: never the password."""
         cfg = self.config
-        payload = {
+        return {
             "host": cfg.host,
             "port": cfg.port,
             "tls": cfg.tls,
@@ -166,7 +178,14 @@ class IrcBackend:
             "realname": cfg.realname,
             "account": cfg.sasl_account or "",
             "channels": list(self.autojoin[:CHANNEL_LIMIT]),
+            "network": self.network,
         }
+
+    def save(self):
+        self._save_needed = False
+        if self.config is None:
+            return
+        payload = self.settings()
         if payload == self.saved:
             return
         try:
@@ -213,6 +232,8 @@ class IrcBackend:
         nick = (nick or "").strip()
         if not host:
             return False, "Enter an IRC server, such as irc.libera.chat"
+        if not valid_port(port):
+            return False, PORT_ERROR
         if not nick or " " in nick or nick[0].isdigit() or nick[0] == "-":
             return False, "Enter a nickname without spaces that starts with a letter"
         if account and not password:
