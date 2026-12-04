@@ -6798,6 +6798,7 @@ version = "1.10.0"
 dependencies = [
  "anstream",
  "anstyle",
+ "base64 0.23.1",
  "block2 0.6.2",
  "core-graphics-types 0.2.0",
  "dispatch2",
@@ -6813,6 +6814,7 @@ dependencies = [
  "keepawake",
  "latex-rust",
  "lb-wry",
+ "libc",
  "markdown",
  "metal",
  "moonframe-acp",

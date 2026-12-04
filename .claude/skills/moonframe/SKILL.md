@@ -1102,7 +1102,8 @@ end,
   permissions) given 60 s: a Vision hang or crash answers `error` and
   never touches the app. So does `app:selection`'s read, given 10 s: should
   its helper end between the copy and putting the clipboard back, the app
-  puts it back.
+  puts it back (a clipboard over 48 MB, a large picture, is never copied
+  over: the selection is then Accessibility's selected text).
 - `app:selection`, `msg` `{ reply }`: what the app in front has selected
   (macOS), for a capture from a hotkey or the menu bar: the app is sent
   ⌘C, its rich copy is read (HTML, RTF, Safari's web archive, text) and
