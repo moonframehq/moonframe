@@ -2,7 +2,7 @@
 //! `profiler` feature.
 //!
 //! `MOONFRAME_FRAME_LOG=/absolute/file.jsonl` appends the main window's
-//! statistics once a second, each line the totals since launch: a reader
+//! statistics four times a second, each line the totals since launch: a reader
 //! subtracts two lines to get what happened between them. Histograms are
 //! `[[nanoseconds, count], ...]`, one pair per recorded bucket.
 //! `MOONFRAME_FRAME_OVERLAY=minimal|full` paints GPUI's own frame-time panel
@@ -29,7 +29,7 @@ use {
 static SCHEDULED: AtomicBool = AtomicBool::new(false);
 
 /// How often a line is appended.
-const EVERY: Duration = Duration::from_secs(1);
+const EVERY: Duration = Duration::from_millis(250);
 
 fn log_path() -> Option<PathBuf> {
     std::env::var_os("MOONFRAME_FRAME_LOG")

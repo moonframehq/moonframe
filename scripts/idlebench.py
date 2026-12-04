@@ -123,7 +123,8 @@ def main():
     names = list(args.apps) or ["app"]
     if args.all:
         names = ["app"] + sorted(path.parent.name for path in (REPO / "examples").glob("*/moonframe.toml"))
-    out = Path(args.out) if args.out else Path(tempfile.mkdtemp(prefix="idlebench-"))
+    # Absolute: the app takes only an absolute MOONFRAME_FRAME_LOG.
+    out = Path(args.out).resolve() if args.out else Path(tempfile.mkdtemp(prefix="idlebench-"))
     out.mkdir(parents=True, exist_ok=True)
     rows = []
     for name in names:

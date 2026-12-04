@@ -4,7 +4,7 @@
 Runs examples/tabbench in a window of its own, with its own folders, tmux
 server and herdr-core server, so nothing of the user's is touched. The app's
 driver opens ten terminal tabs, gives their shells work, and switches tabs on
-a schedule; the app logs GPUI's frame statistics once a second
+a schedule; the app logs GPUI's frame statistics four times a second
 (`MOONFRAME_FRAME_LOG`). This lines the two up and reports each phase
 against a 120 Hz frame (8.33 ms), whatever the display runs at:
 
@@ -216,9 +216,14 @@ def merged_refresh(snapshot, key):
 
 
 def bounds(frames, start_ms, end_ms):
-    """The frame-log lines just inside [start_ms, end_ms]."""
-    first = next((line for line in frames if line["unix_ms"] >= start_ms), None)
-    last = next((line for line in reversed(frames) if line["unix_ms"] <= end_ms), None)
+    """The frame-log lines around [start_ms, end_ms]: the last at or before
+    its start and the first at or after its end, so none of its frames is
+    left out. What they take in beyond it is at most a log step (250 ms) of
+    the gaps the driver leaves between phases."""
+    # Each line counts from launch: before the first one, nothing was.
+    launched = {"unix_ms": start_ms, "dirty_to_present": [], "draw": [], "by_refresh": []}
+    first = next((line for line in reversed(frames) if line["unix_ms"] <= start_ms), launched)
+    last = next((line for line in frames if line["unix_ms"] >= end_ms), None)
     if first is None or last is None or last["unix_ms"] <= first["unix_ms"]:
         return None
     return first, last
@@ -242,7 +247,7 @@ def summarize(phases, frames, cpu, load=()):
         end = ends[name]["unix_ms"]
         span = bounds(frames, start, end)
         if span is None:
-            summary["phases"].append({"phase": name, "error": "shorter than the frame log's 1 s step"})
+            summary["phases"].append({"phase": name, "error": "not covered by the frame log"})
             continue
         first, last = span
         seconds = (last["unix_ms"] - first["unix_ms"]) / 1000
@@ -340,7 +345,8 @@ def main():
     binary = Path(args.binary)
     if not binary.exists():
         sys.exit(f"tabbench: no {binary}; build it with: cargo build --release -p moonframe-app --features profiler")
-    out = Path(args.out) if args.out else Path(tempfile.mkdtemp(prefix="tabbench-"))
+    # Absolute: the app takes only an absolute MOONFRAME_FRAME_LOG.
+    out = Path(args.out).resolve() if args.out else Path(tempfile.mkdtemp(prefix="tabbench-"))
     out.mkdir(parents=True, exist_ok=True)
     for stale in ("phases.jsonl", "frames.jsonl"):
         (out / stale).unlink(missing_ok=True)

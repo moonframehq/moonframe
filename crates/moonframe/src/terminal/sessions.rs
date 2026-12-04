@@ -74,6 +74,10 @@ pub(crate) struct TerminalView {
     /// A window other than the main one drew it. Only the main window's
     /// frames are counted, so such a terminal is never taken for gone.
     elsewhere: Cell<bool>,
+    /// A painter that says no window drew it (neither the main window nor
+    /// a mod's): it may be on screen whatever the frames say, so it is
+    /// never taken for hidden.
+    untracked: Cell<bool>,
     /// The text chosen with the pointer, in the visible screen's cells.
     pub(crate) selection: RefCell<Option<Selection>>,
     /// The left button went down on the grid and is still held.
@@ -95,6 +99,7 @@ impl TerminalView {
             shell: RefCell::new(None),
             told: Cell::new(false),
             elsewhere: Cell::new(false),
+            untracked: Cell::new(false),
             selection: RefCell::new(None),
             selecting: Cell::new(false),
             grid: Cell::new(None),
@@ -194,6 +199,10 @@ pub(crate) struct Terminals {
     /// as drawn, so one in a mod window that missed a frame of the main
     /// window's is not taken to have appeared again.
     in_main_frame: bool,
+    /// The mod window whose frame is being drawn, and what each mod window
+    /// drew in its last frame: a terminal one of them shows is not hidden.
+    window_frame: Option<WindowId>,
+    drawn_in: HashMap<WindowId, HashSet<String>>,
     /// The terminals refused for being over a limit, warned of once: they
     /// are asked for again every frame.
     refused: HashSet<String>,
@@ -224,6 +233,8 @@ impl Terminals {
             drawn: HashSet::new(),
             appeared: None,
             in_main_frame: false,
+            window_frame: None,
+            drawn_in: HashMap::new(),
             refused: HashSet::new(),
             typed: HashMap::new(),
             kept,
@@ -399,6 +410,15 @@ impl Terminals {
         }
         if !self.in_main_frame {
             view.elsewhere.set(true);
+            match self
+                .window_frame
+                .and_then(|window| self.drawn_in.get_mut(&window))
+            {
+                Some(drawn) => {
+                    drawn.insert(key.to_owned());
+                },
+                None => view.untracked.set(true),
+            }
         }
         if self.in_main_frame && self.drawn.insert(key.to_owned()) && !self.last_drawn.contains(key)
         {
@@ -407,19 +427,37 @@ impl Terminals {
     }
 
     /// Ends the main window's frame: the terminal that appeared in it, to
-    /// focus. Those it did not draw (a hidden tab) stop waking the window
-    /// for each output, unless another window draws them.
+    /// focus. Those no window drew in its last frame (a hidden tab) stop
+    /// waking the window for each output.
     pub(crate) fn end_frame(&mut self) -> Option<FocusHandle> {
         self.in_main_frame = false;
         for (key, view) in &self.views {
             if let Some(session) = view.session()
-                && !view.elsewhere.get()
+                && !view.untracked.get()
                 && !self.drawn.contains(key)
+                && !self.drawn_in.values().any(|drawn| drawn.contains(key))
             {
                 session.set_shown(false);
             }
         }
         self.appeared.take()
+    }
+
+    /// Starts a frame of the mod window `window`: what it draws replaces
+    /// what it drew last.
+    pub(crate) fn begin_window_frame(&mut self, window: WindowId) {
+        self.window_frame = Some(window);
+        self.drawn_in.insert(window, HashSet::new());
+    }
+
+    /// Ends the mod window's frame begun last.
+    pub(crate) fn end_window_frame(&mut self) {
+        self.window_frame = None;
+    }
+
+    /// Forgets what windows no longer open drew.
+    pub(crate) fn windows_closed(&mut self, open: &[WindowId]) {
+        self.drawn_in.retain(|window, _| open.contains(window));
     }
 
     /// What each shell reported, as `(mod, message)`, oldest first. Nothing
@@ -524,8 +562,9 @@ impl MoonframeApp {
             return false;
         };
         let Some(session) = view.session() else {
-            // Still opening: nothing to type into yet, and keys stay its.
-            return true;
+            // Still opening: nothing to type into yet. Keys stay its, but
+            // the app's ⌘ shortcuts still work.
+            return !keystroke.modifiers.platform;
         };
         let modifiers = keystroke.modifiers;
         let screen = session.screen();

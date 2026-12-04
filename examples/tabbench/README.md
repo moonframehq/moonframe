@@ -25,7 +25,7 @@ and the state it keeps never mix with yours, and are gone when it ends.
   static screen, a pager, then holds tab 1 and switches on a schedule
   (every 250 ms, then every 33 ms, as a held key repeats).
 - The app appends the window's frame statistics to
-  `MOONFRAME_FRAME_LOG` once a second; the script subtracts the lines at
+  `MOONFRAME_FRAME_LOG` four times a second; the script subtracts the lines at
   each phase's ends.
 
 ## Reading the table
