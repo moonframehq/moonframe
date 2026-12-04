@@ -658,3 +658,29 @@ fn a_git_folder_borrowing_objects_is_refused() {
     let index = temp.path().with_extension("index.sqlite");
     assert!(Vault::open_with_index(temp.path(), &index).is_err());
 }
+
+#[test]
+fn a_trust_list_inside_the_vault_believes_nothing() {
+    let temp = tempfile::tempdir().unwrap();
+    let index = temp.path().join("index.sqlite");
+    let mut vault = Vault::open_with_index(temp.path(), &index).unwrap();
+    vault
+        .create_as("n.md", "# N\n\nBot.\n", Actor::Assistant)
+        .unwrap();
+    assert!(!temp.path().join("index.sqlite.history-made").exists());
+    let locks = vault.node_locks("n.md").unwrap();
+    assert!(locks.lines.iter().any(|line| line == "Bot."), "{locks:?}");
+}
+
+#[test]
+fn commits_another_app_made_are_believed_once_recorded() {
+    let temp = tempfile::tempdir().unwrap();
+    let index = temp.path().with_extension("index.sqlite");
+    let mut first = Vault::open_with_index(temp.path(), &index).unwrap();
+    let second = Vault::open_with_index(temp.path(), &index).unwrap();
+    first
+        .create_as("n.md", "# N\n\nBot.\n", Actor::Assistant)
+        .unwrap();
+    let locks = second.node_locks("n.md").unwrap();
+    assert!(!locks.lines.iter().any(|line| line == "Bot."), "{locks:?}");
+}

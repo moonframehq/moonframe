@@ -17,6 +17,10 @@ use {
 /// Maximum number of commits inspected when computing per-node locks.
 pub const LOCK_HISTORY_DEPTH: usize = 200;
 
+/// Most text one walk parses (every version it reads, before and after), so
+/// a large note saved often cannot keep the provider busy for minutes.
+const MAX_WALK_BYTES: usize = 32 * 1024 * 1024;
+
 /// Walks `path`'s commit history (following renames by `id:`) and attributes
 /// every anchored block, frontmatter key, link-list entry, and `##` section.
 pub(super) fn walk_authorship(
@@ -60,6 +64,9 @@ pub(super) fn walk_authorship(
 
     // Each commit's line counts, newest first, replayed oldest first below.
     let mut steps: Vec<LineStep> = Vec::new();
+    // Text read so far: past `MAX_WALK_BYTES` the walk stops, and what it
+    // has not reached stays unattributed, so locked.
+    let mut walked = 0_usize;
     for (idx, entry) in entries.iter().enumerate() {
         let oid = ObjectId::from_hex(entry.oid.as_bytes())
             .map_err(|e| Error::Invalid(format!("oid: {e}")))?;
@@ -87,6 +94,11 @@ pub(super) fn walk_authorship(
             None => None,
         };
 
+        walked += after_text.as_ref().map_or(0, String::len)
+            + before_text.as_ref().map_or(0, String::len);
+        if walked > MAX_WALK_BYTES {
+            break;
+        }
         let after = after_text.as_deref().map(Snapshot::of).unwrap_or_default();
         let before = before_text.as_deref().map(Snapshot::of).unwrap_or_default();
         let who = ChangedBy {

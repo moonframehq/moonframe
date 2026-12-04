@@ -349,3 +349,33 @@ mod tests {
         ]);
     }
 }
+
+/// Drops the links a person removed (`refused`) from the locks in `answer`.
+pub(super) fn forget_refused(answer: &mut Value) {
+    if let Some(entries) = answer
+        .pointer_mut("/locks/entries")
+        .and_then(Value::as_object_mut)
+    {
+        for lock in entries.values_mut() {
+            if let Some(lock) = lock.as_object_mut() {
+                lock.remove("refused");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod forget_tests {
+    use {super::forget_refused, serde_json::json};
+
+    #[test]
+    fn removed_links_are_left_out_for_agents() {
+        let mut answer =
+            json!({ "locks": { "entries": { "related": { "kept": ["a"], "refused": ["b"] } } } });
+        forget_refused(&mut answer);
+        assert_eq!(
+            answer["locks"]["entries"]["related"],
+            json!({ "kept": ["a"] })
+        );
+    }
+}

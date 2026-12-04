@@ -69,30 +69,47 @@ pub(super) fn check_location(root: &Path, repo: &Repository) -> Result<(), Error
 /// authorship: one oid per line in a file beside the index, outside the
 /// vault. A commit found in the repository but not listed (someone else's,
 /// or the app's from before this record) is nobody's, so its text stays
-/// locked. With no file to keep the list in, nothing is believed.
+/// locked. With no file to keep the list in, or one inside the vault (where
+/// whatever syncs it could add to it), nothing is believed.
 #[derive(Default)]
 pub(super) struct Made {
     file: Option<PathBuf>,
-    oids: Mutex<HashSet<String>>,
+    /// The oids, and the file's length when they were read: another app
+    /// on the same vault appends its own, read again when it grows.
+    oids: Mutex<(HashSet<String>, u64)>,
 }
 
 impl Made {
-    /// The list kept for the vault indexed at `index_file`.
-    pub(super) fn load(index_file: Option<&Path>) -> Self {
-        let file = index_file.map(|index| {
-            let mut name = index.as_os_str().to_owned();
-            name.push(".history-made");
-            PathBuf::from(name)
-        });
-        let oids = file
-            .as_deref()
-            .and_then(|file| fs::read_to_string(file).ok())
-            .map(|text| text.lines().map(str::to_string).collect())
-            .unwrap_or_default();
-        Self {
+    /// The list kept for the vault at `root` indexed at `index_file`.
+    pub(super) fn load(root: &Path, index_file: Option<&Path>) -> Self {
+        let file = index_file
+            .filter(|index| !inside_vault(root, index))
+            .map(|index| {
+                let mut name = index.as_os_str().to_owned();
+                name.push(".history-made");
+                PathBuf::from(name)
+            });
+        let made = Self {
             file,
-            oids: Mutex::new(oids),
+            oids: Mutex::default(),
+        };
+        made.refresh();
+        made
+    }
+
+    /// Reads the list again if it changed on disk; says whether it did.
+    pub(super) fn refresh(&self) -> bool {
+        let Some(file) = &self.file else {
+            return false;
+        };
+        let len = fs::metadata(file).map_or(0, |meta| meta.len());
+        let mut kept = self.oids.lock().unwrap_or_else(PoisonError::into_inner);
+        if kept.1 == len {
+            return false;
         }
+        let text = fs::read_to_string(file).unwrap_or_default();
+        *kept = (text.lines().map(str::to_string).collect(), len);
+        true
     }
 
     /// Notes `oid` as made by the app.
@@ -105,10 +122,9 @@ impl Made {
         }
         let mut out = OpenOptions::new().create(true).append(true).open(file)?;
         writeln!(out, "{oid}")?;
-        self.oids
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(oid.to_string());
+        let mut kept = self.oids.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.0.insert(oid.to_string());
+        kept.1 = fs::metadata(file).map_or(0, |meta| meta.len());
         Ok(())
     }
 
@@ -117,6 +133,18 @@ impl Made {
         self.oids
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .0
             .contains(oid)
+    }
+}
+
+/// Whether `file` lies inside the vault at `root` (judged by its folder,
+/// which exists by the time history opens).
+fn inside_vault(root: &Path, file: &Path) -> bool {
+    let folder = file.parent().unwrap_or(file);
+    match (fs::canonicalize(root), fs::canonicalize(folder)) {
+        (Ok(root), Ok(folder)) => folder.starts_with(root),
+        // Unsure where it is: not a place to trust.
+        _ => true,
     }
 }

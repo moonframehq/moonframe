@@ -263,7 +263,7 @@ impl History {
     /// beside `index_file`, outside the vault.
     pub fn open_or_init(root: &Path, index_file: Option<&Path>) -> Result<Self, Error> {
         let (git_dir, initial) = repo::open_or_init_repo(root)?;
-        let made = trust::Made::load(index_file);
+        let made = trust::Made::load(root, index_file);
         if let Some(oid) = initial {
             made.record(&oid)?;
         }
@@ -483,6 +483,10 @@ impl History {
     /// Kept until `HEAD` moves, since walking the history is the costly part.
     pub fn locks(&self, path: &str) -> Result<Locks, Error> {
         let head = self.head_oid()?;
+        // Commits another app on this vault made since: believe them now.
+        if self.made.refresh() {
+            self.cache.clear();
+        }
         if let Some(locks) = self.cache.locks(head.as_deref(), path) {
             return Ok(locks);
         }

@@ -39,6 +39,14 @@ impl WalkCache {
         f(&mut kept)
     }
 
+    /// Forgets everything kept, as when which commits are believed changes.
+    pub(super) fn clear(&self) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Kept::default();
+    }
+
     pub(super) fn locks(&self, head: Option<&str>, path: &str) -> Option<Locks> {
         self.at(head, |kept| kept.locks.get(path).cloned())
     }

@@ -292,6 +292,12 @@ impl Provider {
                 Ok(data) => data,
                 Err(problem) => json!({ "error": problem.to_string() }),
             };
+            // Links a person took out are what they removed: an agent is not
+            // told of them.
+            let mut answer = answer;
+            if !self.editors.contains(&view.owner) {
+                views::forget_refused(&mut answer);
+            }
             slow(
                 "view",
                 &format!("{}/{} {kind}", view.owner, view.id),
