@@ -520,11 +520,13 @@ impl StreamResampler {
 
         let ch_count = chunk.len();
         let mut out = vec![Vec::new(); ch_count];
+        let next_total_in = self.total_in + n;
+        let max_total_out = ((next_total_in as f64) / self.step).floor() as usize;
 
         if let Some(prev) = &self.prev {
             // Window has `n + 1` samples: index 0 is `prev`, indices 1..=n are `chunk`.
             let limit = n as f64;
-            while self.pos < limit {
+            while self.pos < limit && self.total_out < max_total_out {
                 let idx = self.pos.floor() as usize;
                 let frac = (self.pos - idx as f64) as f32;
                 for ch in 0..ch_count {
@@ -543,7 +545,7 @@ impl StreamResampler {
         } else {
             // First chunk: window has `n` samples `0..n`, last index is `n - 1`.
             let limit = (n - 1) as f64;
-            while self.pos < limit {
+            while self.pos < limit && self.total_out < max_total_out {
                 let idx = self.pos.floor() as usize;
                 let frac = (self.pos - idx as f64) as f32;
                 for ch in 0..ch_count {
@@ -559,7 +561,7 @@ impl StreamResampler {
 
         let last: Vec<f32> = chunk.iter().map(|c| c[n - 1]).collect();
         self.prev = Some(last);
-        self.total_in += n;
+        self.total_in = next_total_in;
         out
     }
 

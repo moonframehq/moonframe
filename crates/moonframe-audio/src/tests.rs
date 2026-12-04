@@ -390,7 +390,7 @@ fn provider_record_live_loop_bit_depth_folder_confinement_and_privacy() {
     );
     assert_eq!(provider.playhead_frame, 0);
 
-    // Saving outside allowed folders or to non-.wav extension is refused.
+    // Saving outside allowed folders (existing or missing) returns one uniform error.
     let outside_wav = outside.path().join("escape.wav");
     provider.receive(
         &host,
@@ -398,6 +398,15 @@ fn provider_record_live_loop_bit_depth_folder_confinement_and_privacy() {
         from_json(&json!({ "action": "save", "path": outside_wav.to_string_lossy() })).unwrap(),
     );
     assert!(!outside_wav.exists());
+    let save_err_existing = provider.error.clone();
+
+    let missing_dir_wav = outside.path().join("no-such-dir").join("probe.wav");
+    provider.receive(
+        &host,
+        "recorder",
+        from_json(&json!({ "action": "save", "path": missing_dir_wav.to_string_lossy() })).unwrap(),
+    );
+    assert_eq!(save_err_existing, provider.error);
 
     let non_wav = dir.path().join("script.sh");
     provider.receive(
@@ -535,8 +544,24 @@ fn opening_multiple_files_invalidates_cached_waveforms() {
 
 #[test]
 fn stream_resampler_matches_continuous_resampling_across_uneven_chunks() {
-    for (from_rate, to_rate) in [(44_100, 48_000), (48_000, 44_100)] {
-        let total_frames = 2_400;
+    for (from_rate, to_rate, total_frames, chunk_sizes) in [
+        (
+            44_100u32,
+            48_000u32,
+            2_400usize,
+            &[137usize, 293, 511, 73, 419, 199, 601, 167][..],
+        ),
+        (
+            48_000,
+            44_100,
+            2_400,
+            &[137, 293, 511, 73, 419, 199, 601, 167][..],
+        ),
+        // Short take with 4x downsampling (14 frames -> exactly 3 frames, no extra sample).
+        (192_000, 48_000, 14, &[5, 4, 5][..]),
+        (192_000, 48_000, 14, &[14][..]),
+        (48_000, 192_000, 14, &[3, 6, 5][..]),
+    ] {
         let left: Vec<f32> = (0..total_frames)
             .map(|i| (i as f32 * 0.031).sin() * 0.8)
             .collect();
@@ -549,7 +574,6 @@ fn stream_resampler_matches_continuous_resampling_across_uneven_chunks() {
 
         let mut resampler = StreamResampler::new(from_rate, to_rate);
         let mut streamed = [Vec::new(), Vec::new()];
-        let chunk_sizes = [137usize, 293, 511, 73, 419, 199, 601, 167];
         let mut cursor = 0;
         let mut idx = 0;
         while cursor < total_frames {
@@ -573,7 +597,7 @@ fn stream_resampler_matches_continuous_resampling_across_uneven_chunks() {
         assert_eq!(
             streamed[0].len(),
             expected[0].len(),
-            "{from_rate}->{to_rate}: length mismatch"
+            "{from_rate}->{to_rate} ({total_frames} frames): length mismatch"
         );
         for ch in 0..2 {
             for (i, (&a, &b)) in streamed[ch].iter().zip(&expected[ch]).enumerate() {

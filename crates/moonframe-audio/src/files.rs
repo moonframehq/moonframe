@@ -13,6 +13,8 @@ use {
 
 /// Uniform error for open failures so `open` cannot act as an existence oracle.
 pub(crate) const OPEN_FAILED: &str = "Could not open WAV file";
+/// Uniform error for save path failures so `save` cannot probe folder or target existence.
+const SAVE_FAILED: &str = "Could not save WAV file";
 
 pub(crate) fn read_allowed_folders(settings: &Data) -> Vec<PathBuf> {
     let json = to_json(settings);
@@ -75,39 +77,37 @@ pub(crate) fn resolve_save_path(
     roots: &[PathBuf],
 ) -> Result<(PathBuf, PathBuf), String> {
     if roots.is_empty() {
-        return Err("No allowed audio folders configured in providers/audio/provider.toml".into());
+        return Err(SAVE_FAILED.into());
     }
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err("Empty save path".into());
+        return Err(SAVE_FAILED.into());
     }
     let mut path = expand_tilde(trimmed);
     if !path.is_absolute() {
-        return Err("Audio file paths must be absolute".into());
+        return Err(SAVE_FAILED.into());
     }
     if path.extension().is_none() {
         path.set_extension("wav");
     } else if !has_wav_extension(&path) {
-        return Err("Only .wav files may be saved".into());
+        return Err(SAVE_FAILED.into());
     }
     let file_name = path
         .file_name()
         .and_then(|name| name.to_str())
         .filter(|name| !name.is_empty() && *name != "." && *name != "..")
-        .ok_or("Invalid WAV file name")?
+        .ok_or_else(|| SAVE_FAILED.to_owned())?
         .to_owned();
-    let parent = path.parent().ok_or("Invalid save directory")?;
-    let canonical_parent = parent
-        .canonicalize()
-        .map_err(|_| "Save folder does not exist or is not allowed".to_owned())?;
+    let parent = path.parent().ok_or_else(|| SAVE_FAILED.to_owned())?;
+    let canonical_parent = parent.canonicalize().map_err(|_| SAVE_FAILED.to_owned())?;
     if !within_allowed(&canonical_parent, roots) {
-        return Err("Save path is outside the audio provider's allowed folders".into());
+        return Err(SAVE_FAILED.into());
     }
     let target = canonical_parent.join(file_name);
     if let Ok(meta) = fs::symlink_metadata(&target)
         && (meta.file_type().is_symlink() || meta.is_dir())
     {
-        return Err("Cannot overwrite a symlink or directory".into());
+        return Err(SAVE_FAILED.into());
     }
     Ok((canonical_parent, target))
 }
