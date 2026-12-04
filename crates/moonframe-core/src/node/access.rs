@@ -49,8 +49,10 @@ impl Stack {
     }
 }
 
-/// The text, badges and labels inside `nodes`, joined, through nested
-/// stacks; components and mounted mods drawn inside are not read.
+/// The text, badges and labels inside `nodes`, joined, through the
+/// containers the provider view reads through too: stacks, panels, shown
+/// panes, open popovers and dialogs, lists and image overlays. Components
+/// and mounted mods drawn inside are not read.
 fn words(nodes: &[Node]) -> String {
     fn gather(nodes: &[Node], words: &mut String) {
         for node in nodes {
@@ -64,6 +66,38 @@ fn words(nodes: &[Node]) -> String {
                 Node::Item(item) => item.label.as_str(),
                 Node::Stack(stack) => {
                     gather(&stack.children, words);
+                    continue;
+                },
+                Node::Panel(panel) => {
+                    gather(&panel.actions, words);
+                    gather(&panel.children, words);
+                    continue;
+                },
+                Node::Split(split) => {
+                    for pane in split.panes.iter().filter(|pane| pane.visible) {
+                        gather(&pane.children, words);
+                    }
+                    continue;
+                },
+                Node::Popover(popover) => {
+                    gather(&popover.anchor, words);
+                    if popover.open {
+                        gather(std::slice::from_ref(&popover.content), words);
+                    }
+                    continue;
+                },
+                Node::Overlay(overlay) => {
+                    if overlay.open {
+                        gather(std::slice::from_ref(&overlay.content), words);
+                    }
+                    continue;
+                },
+                Node::List(list) => {
+                    gather(&list.rows, words);
+                    continue;
+                },
+                Node::Image(image) => {
+                    gather(&image.overlay, words);
                     continue;
                 },
                 _ => continue,

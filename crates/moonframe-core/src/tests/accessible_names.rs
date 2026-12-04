@@ -46,6 +46,7 @@ fn a_clickable_stack_is_named_by_its_label_its_tooltip_or_the_words_inside() {
           ui.column { msg = "open", tooltip = "Open", accessibility_label = "Open node build", ui.text "build" },
           ui.row { copy = "abc", ui.text "Copy" },
           ui.row { ui.text "Plain" },
+          ui.row { msg = "open", ui.panel { ui.text "Inbox" } },
         }"#,
     );
     let stacks: Vec<(bool, String)> = children(&view)
@@ -61,6 +62,7 @@ fn a_clickable_stack_is_named_by_its_label_its_tooltip_or_the_words_inside() {
         (true, "Open node build".to_owned()),
         (true, "Copy".to_owned()),
         (false, "Plain".to_owned()),
+        (true, "Inbox".to_owned()),
     ]);
 }
 
