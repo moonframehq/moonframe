@@ -847,7 +847,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             None => (width, height),
         };
         // A live variant's cell in the grid; else where the window last
-        // was, if it still fits a screen; else the shell's size, centered.
+        // was, kept on a screen; else the shell's size, centered.
         let cell =
             crate::variants::place(cx.primary_display().map(|display| display.visible_bounds()));
         let (window_bounds, display_id) = match cell {
@@ -871,7 +871,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         let smallest = if cell.is_some() || crate::variants::hidden() {
             (160., 100.)
         } else {
-            (640., 400.)
+            crate::placement::SMALLEST
         };
         let options = WindowOptions {
             window_bounds: Some(window_bounds),
