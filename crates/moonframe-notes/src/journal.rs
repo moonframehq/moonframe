@@ -176,10 +176,10 @@ mod history_journal {
             if local_day(entry.at_ms) != date {
                 continue;
             }
-            // Skip initial seed and journal self-updates.
-            if entry.actor == Some(Actor::Seed)
-                && (entry.message.starts_with("Journal for ")
-                    || entry.message == "Initialize vault history")
+            // Skip the first snapshot of an existing vault (whoever it is
+            // credited to: it is not that day's work) and journal self-updates.
+            if entry.message == crate::history::INITIAL_MESSAGE
+                || (entry.actor == Some(Actor::Seed) && entry.message.starts_with("Journal for "))
             {
                 continue;
             }

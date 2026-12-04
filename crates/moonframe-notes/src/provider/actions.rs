@@ -519,6 +519,10 @@ pub(super) fn act(vault: &mut impl VaultOps, message: &Value, today: &str) -> Re
     )))
 }
 
+/// The largest file `ingest` or `attach` reads: each is held whole in memory,
+/// hashed and copied.
+const MAX_IMPORT: u64 = 64 * 1024 * 1024;
+
 /// Resolves `raw` to a regular file inside the vault, outside hidden folders.
 /// Imports read bytes on the caller's behalf, so they never reach host files
 /// beyond the vault (SSH keys, tokens, other apps' state).
@@ -537,6 +541,12 @@ fn importable_file(root: &Path, raw: &str) -> Result<PathBuf, Error> {
         .any(|part| part.as_os_str().to_string_lossy().starts_with('.'));
     if hidden || !file.is_file() {
         return Err(refuse());
+    }
+    let size = fs::metadata(&file)?.len();
+    if size > MAX_IMPORT {
+        return Err(Error::Invalid(format!(
+            "{raw} is {size} bytes; imports take at most {MAX_IMPORT}"
+        )));
     }
     Ok(file)
 }
@@ -888,5 +898,18 @@ mod tests {
             assert!(temp.path().join(path).is_file(), "{path}");
         }
         assert!(vault.index().count("").unwrap() >= 5);
+    }
+
+    #[test]
+    fn imports_refuse_files_too_large_to_hold() {
+        let temp = tempfile::tempdir().unwrap();
+        let big = temp.path().join("big.bin");
+        fs::File::create(&big)
+            .unwrap()
+            .set_len(MAX_IMPORT + 1)
+            .unwrap();
+        fs::write(temp.path().join("small.bin"), b"ok").unwrap();
+        assert!(importable_file(temp.path(), "big.bin").is_err());
+        assert!(importable_file(temp.path(), "small.bin").is_ok());
     }
 }

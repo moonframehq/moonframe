@@ -44,10 +44,9 @@ pub(super) fn walk_authorship(
         entries: BTreeMap::new(),
         lists: current.link_lists.keys().cloned().collect(),
         sections: current.sections.iter().map(|s| (s.clone(), None)).collect(),
-        lines: current
-            .lines
-            .iter()
-            .map(|(line, _)| (line.clone(), None))
+        lines: line_counts(&current.lines)
+            .into_iter()
+            .map(|(line, copies)| (line.to_string(), vec![None; copies]))
             .collect(),
     };
     for (key, links) in &current.link_lists {
@@ -160,11 +159,18 @@ pub(super) fn walk_authorship(
         // Lines, so prose with no `^anchor` is a person's too: each belongs to
         // the newest commit that added it. A line someone else only added text
         // beside keeps its author.
+        // With n copies before and m after, this commit added copies n..m.
         let (added, kept) = (line_counts(&after.lines), line_counts(&before.lines));
-        for (line, slot) in &mut authorship.lines {
+        for (line, copies) in &mut authorship.lines {
             let line = line.as_str();
-            if slot.is_none() && added.get(line) > kept.get(line) {
-                *slot = Some(who.clone());
+            let (from, to) = (
+                kept.get(line).copied().unwrap_or(0),
+                added.get(line).copied().unwrap_or(0),
+            );
+            for slot in copies.iter_mut().take(to).skip(from) {
+                if slot.is_none() {
+                    *slot = Some(who.clone());
+                }
             }
         }
     }
@@ -228,8 +234,12 @@ impl Authorship {
         let lines: Vec<String> = self
             .lines
             .iter()
-            .filter(|(_, by)| locked(by))
-            .map(|(line, _)| line.clone())
+            .flat_map(|(line, copies)| {
+                copies
+                    .iter()
+                    .filter(|by| locked(by))
+                    .map(move |_| line.clone())
+            })
             .collect();
 
         Locks {
@@ -311,10 +321,19 @@ fn dropped_line<'a>(
     old: &'a [(String, bool)],
     new: &[(String, bool)],
 ) -> Option<&'a str> {
-    let locked: BTreeSet<&str> = locked.iter().map(String::as_str).collect();
+    // As many copies of each line as the person wrote must stay.
+    let mut owed: BTreeMap<&str, usize> = BTreeMap::new();
+    for line in locked {
+        *owed.entry(line.as_str()).or_insert(0) += 1;
+    }
     let mut rest = new.iter();
     old.iter()
-        .filter(|(line, _)| locked.contains(line.as_str()))
+        .filter(|(line, _)| {
+            owed.get_mut(line.as_str())
+                .filter(|left| **left > 0)
+                .map(|left| *left -= 1)
+                .is_some()
+        })
         .find(|wanted| !rest.any(|line| line == *wanted))
         .map(|(line, _)| line.as_str())
 }

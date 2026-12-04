@@ -21,6 +21,9 @@ use {
 
 pub use locks::LOCK_HISTORY_DEPTH;
 
+/// The message of the commit snapshotting what a vault held when its history began.
+pub(crate) const INITIAL_MESSAGE: &str = "Initialize vault history";
+
 /// The trailer marking a commit that only moved a note and rewrote the links
 /// to it: such a commit does not take authorship of the text it touched.
 const MOVE_TRAILER: &str = "Moonbase-Change: move";
@@ -184,9 +187,10 @@ pub struct Authorship {
     pub entries: BTreeMap<String, BTreeMap<String, (Option<ChangedBy>, bool)>>,
     pub lists: Vec<String>,
     pub sections: BTreeMap<String, Option<ChangedBy>>,
-    /// Who added each line of the body, by its text.
+    /// Who added each line of the body, by its text: one entry per copy, so
+    /// a copy someone adds takes nothing from the one already there.
     #[serde(skip)]
-    pub lines: BTreeMap<String, Option<ChangedBy>>,
+    pub lines: BTreeMap<String, Vec<Option<ChangedBy>>>,
 }
 
 /// Effective locks derived from [`Authorship`].
@@ -196,7 +200,7 @@ pub struct Locks {
     pub properties: Vec<String>,
     pub entries: BTreeMap<String, LinkLocks>,
     pub sections: Vec<String>,
-    /// The body's lines a person wrote, by their text.
+    /// The body's lines a person wrote, by their text, once per copy of theirs.
     #[serde(skip)]
     pub lines: Vec<String>,
 }

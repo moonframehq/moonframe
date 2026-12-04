@@ -15,7 +15,6 @@ use {
     std::{
         collections::BTreeMap,
         fs::{self, OpenOptions},
-        io::Write as _,
         path::{Path, PathBuf},
         thread,
         time::{Duration, SystemTime, UNIX_EPOCH},
@@ -24,7 +23,6 @@ use {
 };
 
 const LOCK_FILE: &str = "moonbase-write.lock";
-const LOCK_STALE_SECS: u64 = 30;
 const LOCK_ATTEMPTS: usize = 40;
 const LOCK_BACKOFF: Duration = Duration::from_millis(50);
 
@@ -38,50 +36,29 @@ attachments/
 raw/assets/
 ";
 
-/// Cross-process `O_EXCL` write lock under `.git/moonbase-write.lock`.
+/// Cross-process write lock: an OS lock on `.git/moonbase-write.lock`. The
+/// system lets it go when the holder's file closes, even when the process
+/// dies, so there is no stale lock to judge or steal.
 pub(super) struct WriteLock {
-    path: PathBuf,
+    _file: fs::File,
 }
 
 impl WriteLock {
     pub(super) fn acquire(git_dir: &Path) -> Result<Self, Error> {
-        let path = git_dir.join(LOCK_FILE);
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(git_dir.join(LOCK_FILE))?;
         for _ in 0..LOCK_ATTEMPTS {
-            match OpenOptions::new().write(true).create_new(true).open(&path) {
-                Ok(mut file) => {
-                    let _ = writeln!(file, "{} {}", std::process::id(), now_secs());
-                    return Ok(Self { path });
-                },
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                    if is_stale_lock(&path) {
-                        let _ = fs::remove_file(&path);
-                        continue;
-                    }
-                    thread::sleep(LOCK_BACKOFF);
-                },
-                Err(error) => return Err(error.into()),
+            match file.try_lock() {
+                Ok(()) => return Ok(Self { _file: file }),
+                Err(fs::TryLockError::WouldBlock) => thread::sleep(LOCK_BACKOFF),
+                Err(fs::TryLockError::Error(error)) => return Err(error.into()),
             }
         }
         Err(Error::Invalid("vault git write lock busy".to_string()))
     }
-}
-
-impl Drop for WriteLock {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
-    }
-}
-
-fn is_stale_lock(path: &Path) -> bool {
-    let Ok(meta) = fs::metadata(path) else {
-        return false;
-    };
-    let Ok(modified) = meta.modified() else {
-        return false;
-    };
-    SystemTime::now()
-        .duration_since(modified)
-        .is_ok_and(|age| age.as_secs() >= LOCK_STALE_SECS)
 }
 
 /// Opens an existing `.git` repo in `root`, or auto-initializes one on `main`
@@ -118,7 +95,7 @@ pub(super) fn open_or_init_repo(root: &Path) -> Result<PathBuf, Error> {
             &path_refs,
             // What the vault held before history began is a person's.
             Actor::External,
-            "Initialize vault history",
+            super::INITIAL_MESSAGE,
             now_secs(),
         )?;
     }

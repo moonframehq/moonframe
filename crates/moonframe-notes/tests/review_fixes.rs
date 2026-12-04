@@ -352,3 +352,40 @@ fn a_note_has_one_spelling() {
         assert!(matches!(vault.read(path), Err(Error::Invalid(_))), "{path}");
     }
 }
+
+#[test]
+fn a_copy_an_agent_adds_takes_nothing_from_the_persons_line() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut vault = vault_in(&temp);
+    vault.create("notes/D.md", "# D\n\nKeep me.\n").unwrap();
+    let before = vault.read("notes/D.md").unwrap();
+    let copied = format!("{before}\nKeep me.\n");
+    vault
+        .write_as(
+            "notes/D.md",
+            &copied,
+            Some(&before),
+            "t",
+            Actor::Assistant,
+            "Copy",
+        )
+        .unwrap();
+    let locks = vault.node_locks("notes/D.md").unwrap();
+    assert_eq!(locks.lines.iter().filter(|l| *l == "Keep me.").count(), 1);
+    // Dropping its own copy is fine; dropping both is not.
+    assert!(locks.check_edit("notes/D.md", &copied, &before).is_ok());
+    let gone = copied.replace("Keep me.\n", "");
+    assert!(matches!(
+        locks.check_edit("notes/D.md", &copied, &gone),
+        Err(Error::Locked(_))
+    ));
+}
+
+#[test]
+fn backslashes_never_name_a_kept_file() {
+    assert!(moonframe_notes::is_kept_path("attachments/a.png"));
+    assert!(!moonframe_notes::is_kept_path(
+        "attachments/..\\..\\secret.png"
+    ));
+    assert!(!moonframe_notes::is_kept_path("attachments/a\nb.png"));
+}

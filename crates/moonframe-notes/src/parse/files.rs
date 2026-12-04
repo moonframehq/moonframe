@@ -38,7 +38,10 @@ pub struct KeptFile {
 /// Whether `vault_path` lies inside one of the vault's binary attachment roots.
 pub fn is_kept_path(vault_path: &str) -> bool {
     let lower = vault_path.to_ascii_lowercase();
+    // `\\` would be a separator on Windows, so `..\\` could climb out.
     (lower.starts_with("attachments/") || lower.starts_with("raw/assets/"))
+        && !vault_path.contains('\\')
+        && !vault_path.chars().any(char::is_control)
         && !vault_path
             .split('/')
             .any(|part| part.is_empty() || part == ".." || part == ".")
