@@ -296,7 +296,10 @@ impl History {
     }
 
     fn open_repo(&self) -> Result<gix::Repository, Error> {
-        gix::open(&self.root).map_err(|error| Error::Invalid(format!("git open: {error}")))
+        let repo =
+            gix::open(&self.root).map_err(|error| Error::Invalid(format!("git open: {error}")))?;
+        trust::check_quickly(&self.root, &repo)?;
+        Ok(repo)
     }
 
     /// Current `HEAD` commit hash, or `None` if the repository has no commits yet.

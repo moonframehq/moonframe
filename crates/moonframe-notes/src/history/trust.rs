@@ -22,9 +22,31 @@ use {
 /// Refuses a repository whose `.git` is not a plain folder in `root`, holds
 /// a link leading anywhere, borrows objects or a common dir from elsewhere,
 /// or names another worktree, so nothing is read from or written outside the
-/// vault.
+/// vault. Checked in full when the vault opens.
 pub(super) fn check_location(root: &Path, repo: &Repository) -> Result<(), Error> {
+    check_quickly(root, repo)?;
+    for entry in WalkDir::new(root.join(".git")).follow_links(false) {
+        let entry = entry.map_err(|error| Error::Invalid(format!("the vault's .git: {error}")))?;
+        if entry.path_is_symlink() {
+            return Err(Error::Invalid(
+                "the vault's .git holds a link out of it".to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The part of [`check_location`] cheap enough for every time the repository
+/// is opened, so a `.git` swapped in while the vault is open is refused too:
+/// everything but the walk through every object, with its top folders checked
+/// for links instead.
+pub(super) fn check_quickly(root: &Path, repo: &Repository) -> Result<(), Error> {
     let git_dir = repo.git_dir();
+    for top in ["objects", "refs", "index", "HEAD", "config"] {
+        if fs::symlink_metadata(git_dir.join(top)).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            return Err(Error::Invalid(format!("the vault's .git/{top} is a link")));
+        }
+    }
     for borrowed in [
         "commondir",
         "objects/info/alternates",
@@ -55,12 +77,6 @@ pub(super) fn check_location(root: &Path, repo: &Repository) -> Result<(), Error
     };
     if !plain || !same {
         return refuse("is not a folder inside it");
-    }
-    for entry in WalkDir::new(&dot_git).follow_links(false) {
-        let entry = entry.map_err(|error| Error::Invalid(format!("the vault's .git: {error}")))?;
-        if entry.path_is_symlink() {
-            return refuse("holds a link out of it");
-        }
     }
     Ok(())
 }

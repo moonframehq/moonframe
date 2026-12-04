@@ -727,3 +727,30 @@ fn a_cut_short_walk_refuses_new_relations() {
     assert!(locks.check_edit("n.md", before, after).is_err());
     assert!(locks.check_edit("n.md", before, before).is_ok());
 }
+
+#[test]
+fn a_note_with_more_history_than_the_window_is_partial() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut vault = vault_in(&temp);
+    vault.create("n.md", "# N\n").unwrap();
+    let mut text = vault.read("n.md").unwrap();
+    for n in 0..=moonframe_notes::LOCK_HISTORY_DEPTH {
+        let next = format!("{text}\nLine {n}.\n");
+        vault.write("n.md", &next, Some(&text), "t").unwrap();
+        text = next;
+    }
+    assert!(vault.node_locks("n.md").unwrap().partial);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_git_folder_swapped_while_open_is_refused() {
+    let temp = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let mut vault = vault_in(&temp);
+    vault.create("a.md", "# A\n").unwrap();
+    let objects = temp.path().join(".git/objects");
+    fs::rename(&objects, outside.path().join("objects")).unwrap();
+    std::os::unix::fs::symlink(outside.path().join("objects"), &objects).unwrap();
+    assert!(vault.write("a.md", "# A2\n", Some("# A\n"), "t").is_err());
+}

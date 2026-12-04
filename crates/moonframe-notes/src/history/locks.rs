@@ -83,6 +83,11 @@ pub(super) fn walk_authorship(
             .and_then(|parent| ObjectId::from_hex(parent.as_bytes()).ok())
             .and_then(|parent| blob_at(repo, parent, commit_path))
             .map(|b| String::from_utf8_lossy(&b).into_owned());
+        // The oldest commit in view had the note before it: history goes on
+        // past the window, where removals may lie unread.
+        if idx + 1 == entries.len() && parent_text.is_some() {
+            authorship.partial = true;
+        }
         let before_text = match entries.get(idx + 1) {
             _ if parent_text.is_some() => parent_text,
             Some(prev) => {
