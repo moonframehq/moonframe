@@ -274,8 +274,10 @@ struct Field {
     caret: Option<moonframe_core::Caret>,
     /// The mod's `focus` when last drawn, so it takes focus as it turns true.
     focus: bool,
-    /// The frame it was last drawn in.
-    seen: u64,
+    /// The frame of each open window it was last drawn in: a mod drawn in
+    /// a region and in its own window draws the same field in both.
+    seen: HashMap<WindowId, u64>,
+    /// The window it was drawn in last.
     window: WindowId,
     selection: (std::ops::Range<usize>, usize),
     scrolling: moonframe_core::ScrollFollow,
@@ -311,7 +313,11 @@ impl Inputs {
 
     /// Forgets the frames of windows no longer `open`.
     pub(crate) fn windows_closed(&self, open: &[WindowId]) {
-        self.0.borrow_mut().frames.retain(|id, _| open.contains(id));
+        let mut registry = self.0.borrow_mut();
+        registry.frames.retain(|id, _| open.contains(id));
+        for field in registry.fields.values_mut() {
+            field.seen.retain(|id, _| open.contains(id));
+        }
     }
 
     /// The editor at `key`, made now if it is new, with the mod's latest
@@ -374,7 +380,7 @@ impl Inputs {
                 line: None,
                 caret: None,
                 focus: false,
-                seen: frame,
+                seen: HashMap::from([(here, frame)]),
                 window: here,
                 scrolling: moonframe_core::ScrollFollow::default(),
                 recall: None,
@@ -384,12 +390,13 @@ impl Inputs {
             });
         }
         let field = registry.fields.get_mut(key)?;
-        // Gone from its window for a frame or more, or drawn in another one:
-        // it appears again, as if new.
-        if field.window != here || field.seen + 1 < frame {
+        // Gone for a frame or more from every window that drew it: it
+        // appears again, as if new. Each window counts its own frames, as a
+        // mod's window draws only when it changes.
+        if age(&field.seen, &registry.frames) > 1 {
             field.focus = false;
         }
-        field.seen = frame;
+        field.seen.insert(here, frame);
         field.mounted = mounted.downgrade();
         field.window = here;
         field.wiring = wiring;
@@ -654,6 +661,16 @@ fn observe_selection(
     .ok()
 }
 
+/// How many frames ago the window that drew a field most lately drew it,
+/// from the frame of each window it was `seen` in: 0 in a window's latest
+/// frame, the most when no open window drew it.
+fn age(seen: &HashMap<WindowId, u64>, frames: &HashMap<WindowId, u64>) -> u64 {
+    seen.iter()
+        .filter_map(|(id, seen)| Some(frames.get(id)?.saturating_sub(*seen)))
+        .min()
+        .unwrap_or(u64::MAX)
+}
+
 /// Makes room for one more field: drops those drawn the most frames of
 /// their window ago (first those of closed windows), never one with focus.
 fn prune(
@@ -662,12 +679,7 @@ fn prune(
     window: &Window,
     cx: &App,
 ) {
-    // How many frames ago its window drew it.
-    let age = |field: &Field| {
-        frames
-            .get(&field.window)
-            .map_or(u64::MAX, |frame| frame.saturating_sub(field.seen))
-    };
+    let age = |field: &Field| age(&field.seen, frames);
     while fields.len() >= MAX_FIELDS {
         // Never one drawn in its window's latest frame: its text would be
         // lost as it is typed. A frame's fields are bounded by what a view
@@ -917,5 +929,41 @@ mod chord_tests {
     fn a_bare_character_is_no_shortcut() {
         assert_eq!(named("a"), None);
         assert_eq!(named("shift-a"), None);
+    }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use {super::age, gpui_kit::WindowId, std::collections::HashMap};
+
+    const MAIN: u64 = 1;
+    const PANE: u64 = 2;
+
+    fn map(entries: &[(u64, u64)]) -> HashMap<WindowId, u64> {
+        entries
+            .iter()
+            .map(|&(id, frame)| (WindowId::from(id), frame))
+            .collect()
+    }
+
+    #[test]
+    fn a_window_drawing_nothing_new_keeps_its_fields_young() {
+        // The main window drew 40 frames; the pane drew its 3rd last time.
+        let frames = map(&[(MAIN, 40), (PANE, 4)]);
+        assert_eq!(age(&map(&[(PANE, 3)]), &frames), 1);
+        assert_eq!(age(&map(&[(PANE, 2)]), &frames), 2);
+    }
+
+    #[test]
+    fn a_field_in_two_windows_is_as_young_as_its_latest_draw() {
+        let frames = map(&[(MAIN, 40), (PANE, 4)]);
+        assert_eq!(age(&map(&[(MAIN, 10), (PANE, 4)]), &frames), 0);
+        assert_eq!(age(&map(&[(MAIN, 40), (PANE, 1)]), &frames), 0);
+    }
+
+    #[test]
+    fn a_field_only_in_closed_windows_is_the_oldest() {
+        assert_eq!(age(&map(&[(PANE, 4)]), &map(&[(MAIN, 40)])), u64::MAX);
+        assert_eq!(age(&HashMap::new(), &map(&[(MAIN, 40)])), u64::MAX);
     }
 }
