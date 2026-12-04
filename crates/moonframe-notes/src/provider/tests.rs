@@ -563,6 +563,38 @@ fn an_agent_mod_cannot_rewrite_what_a_person_wrote() {
     );
     assert_eq!(theirs["ok"], true, "{theirs}");
 
+    // Renaming a section other notes link to would rewrite their text; a
+    // note history does not hold as it is cannot be judged: both refused.
+    answer(
+        &mut provider,
+        "agent",
+        "h1",
+        json!({ "create": { "path": "wiki/Linked.md", "text": "## Old\n\nText.\n" } }),
+    );
+    answer(
+        &mut provider,
+        "library",
+        "h2",
+        json!({ "create": { "path": "notes/Links.md", "text": "See [[Linked#Old]].\n" } }),
+    );
+    let root = provider.vault.as_ref().unwrap().root().to_path_buf();
+    fs::write(root.join(".gitignore"), "private/\n").unwrap();
+    fs::create_dir_all(root.join("private")).unwrap();
+    fs::write(root.join("private/secret.md"), "## Plan\n\nMine.\n").unwrap();
+    for (id, path, from) in [
+        ("h3", "wiki/Linked.md", "Old"),
+        ("h4", "private/secret.md", "Plan"),
+    ] {
+        let refused = answer(
+            &mut provider,
+            "agent",
+            id,
+            json!({ "rename_section": { "path": path, "from": from, "to": "New" } }),
+        );
+        assert_eq!(refused["ok"], false, "{refused}");
+    }
+    assert!(vault_text_of(&provider, "notes/Links.md").contains("[[Linked#Old]]"));
+
     // A save rewriting the person's prose (no `^anchor` on it) is refused
     // once, and not kept to be tried forever.
     let vault_text =
@@ -630,4 +662,9 @@ fn an_agent_mod_cannot_rewrite_what_a_person_wrote() {
         text.contains("Theirs, edited.") && text.contains("Final."),
         "{text}"
     );
+}
+
+#[cfg(feature = "history")]
+fn vault_text_of(provider: &Provider, path: &str) -> String {
+    provider.vault.as_ref().unwrap().read(path).unwrap()
 }

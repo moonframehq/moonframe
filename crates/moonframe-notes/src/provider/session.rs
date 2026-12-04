@@ -139,31 +139,67 @@ impl VaultSession {
     /// what a person wrote; a person's own change always passes.
     fn guard(&self, path: &str, after: &str, base: Option<&str>) -> Result<(), Error> {
         #[cfg(feature = "history")]
-        if !self.actor().is_human()
-            && let Some(history) = &self.history
-        {
-            // Edits made elsewhere and not yet recorded are the person's too.
-            self.absorb_external()?;
-            let before = match self.read(path) {
-                Ok(text) => text,
-                Err(Error::NotFound(_)) => return Ok(()),
-                Err(error) => return Err(error),
+        if !self.actor().is_human() {
+            let Some((before, locks)) = self.judged(path)? else {
+                return Ok(());
             };
-            // A note on disk with no history under this exact name (another
-            // spelling of a tracked one, or one kept out of history) cannot be
-            // judged: refuse rather than take it as nobody's.
-            if history.log_path(path, 1, None)?.is_empty() {
-                return Err(Error::Locked(format!("{path} has no history to judge by")));
-            }
             // Judged as it would be saved: merged with what changed since `base`.
             let merged = base
                 .filter(|base| *base != before)
                 .and_then(|base| write::merge(base, after, &before));
             let after = merged.as_deref().unwrap_or(after);
-            return history.locks(path)?.check_edit(path, &before, after);
+            return locks.check_edit(path, &before, after);
         }
         let _ = (path, after, base);
         Ok(())
+    }
+
+    /// For an agent's change: `path`'s text on disk and the locks history
+    /// gives it, or `None` when there is no such note. Edits made elsewhere
+    /// are recorded first, as the person's. A note history does not hold as
+    /// it is on disk (another spelling of a tracked one, one kept out of
+    /// history, one too large to record) cannot be judged, so is refused
+    /// rather than taken as nobody's.
+    #[cfg(feature = "history")]
+    fn judged(&self, path: &str) -> Result<Option<(String, crate::Locks)>, Error> {
+        let Some(history) = &self.history else {
+            return Ok(None);
+        };
+        self.absorb_external()?;
+        let before = match self.read(path) {
+            Ok(text) => text,
+            Err(Error::NotFound(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let recorded = match history.head_oid()? {
+            Some(head) if !history.log_path(path, 1, None)?.is_empty() => {
+                history.read(&head, path)?
+            },
+            _ => None,
+        };
+        if recorded.as_deref() != Some(before.as_str()) {
+            return Err(Error::Locked(format!(
+                "{path} is not in history as it is on disk, so cannot be judged"
+            )));
+        }
+        Ok(Some((before, history.locks(path)?)))
+    }
+
+    /// For an agent's rename: refused while other notes link to `path`, since
+    /// renaming rewrites those links, in text that may be a person's.
+    #[cfg(feature = "history")]
+    fn unlinked(&self, path: &str) -> Result<(), Error> {
+        let index = self
+            .reader
+            .as_ref()
+            .ok_or_else(|| Error::Invalid("vault session closed".to_string()))?;
+        if index.backlinks(path, 0, 1)?.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::Locked(format!(
+                "other notes link to {path}; renaming would rewrite them"
+            )))
+        }
     }
 
     /// Saves `text` to disk (journaled + merged) without touching the index
@@ -284,15 +320,13 @@ impl VaultSession {
         // An agent moves only notes it wrote all of; links to the note are
         // rewritten in a commit marked as a move, so no one's text changes hands.
         #[cfg(feature = "history")]
-        if !self.actor().is_human()
-            && let Some(history) = &self.history
-        {
+        if !self.actor().is_human() {
             vault_file(&self.root, from)?;
-            self.absorb_external()?;
-            let mine = !history.log_path(from, 1, None)?.is_empty() && !history.locks(from)?.any();
-            if !mine {
+            let held = self.judged(from)?.is_some_and(|(_, locks)| locks.any());
+            if held {
                 return Err(Error::Locked(format!("{from} holds a person's writing")));
             }
+            self.unlinked(from)?;
         }
         let writer = self
             .writer
@@ -397,13 +431,15 @@ impl VaultSession {
         new_heading: &str,
     ) -> Result<SectionRenamed, Error> {
         #[cfg(feature = "history")]
-        if !self.actor().is_human()
-            && let Some(history) = &self.history
-        {
-            self.absorb_external()?;
-            if history.locks(path)?.is_section_locked(old_heading) {
+        if !self.actor().is_human() {
+            vault_file(&self.root, path)?;
+            let held = self
+                .judged(path)?
+                .is_some_and(|(_, locks)| locks.is_section_locked(old_heading));
+            if held {
                 return Err(Error::Locked(format!("section {old_heading:?} in {path}")));
             }
+            self.unlinked(path)?;
         }
         let writer = self
             .writer
