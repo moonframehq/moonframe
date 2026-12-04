@@ -70,11 +70,13 @@ fn compiled() -> std::collections::BTreeMap<String, bool> {
         "terminal",
         "terminals",
         "tokio",
+        "tracks",
         "transcripts",
         "updates",
         "usage",
         "video",
         "wasm",
+        "words",
         // keep-sorted end
     ]
 }

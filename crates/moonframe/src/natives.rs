@@ -24,6 +24,7 @@ pub(crate) fn natives() -> Natives {
         ("demos", crate::demos::native),
         ("diagrams", diagrams),
         ("docs", docs),
+        ("edit", edit),
         ("git", git),
         ("github", github),
         ("gitlab", gitlab),
@@ -40,6 +41,7 @@ pub(crate) fn natives() -> Natives {
         ("speech", speech),
         ("terminals", terminals),
         ("usage", usage),
+        ("words", words),
         // keep-sorted end
     ];
     built_in
@@ -146,6 +148,11 @@ fn usage() -> Box<dyn Native> {
     moonframe_usage::native()
 }
 
+#[cfg(feature = "words")]
+fn words() -> Box<dyn Native> {
+    moonframe_speech::words()
+}
+
 #[cfg(not(feature = "acp"))]
 fn acp() -> Box<dyn Native> {
     Box::new(LeftOut)
@@ -158,6 +165,16 @@ fn chat() -> Box<dyn Native> {
 
 #[cfg(not(feature = "shell"))]
 fn shell() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
+#[cfg(feature = "tracks")]
+fn edit() -> Box<dyn Native> {
+    moonframe_edits::native()
+}
+
+#[cfg(not(feature = "tracks"))]
+fn edit() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 
@@ -251,6 +268,11 @@ fn usage() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 
+#[cfg(not(feature = "words"))]
+fn words() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
 /// A built-in provider this build leaves out: it publishes nothing.
 // With every feature on, only the tests make one.
 #[cfg_attr(
@@ -272,7 +294,9 @@ fn usage() -> Box<dyn Native> {
         feature = "shell",
         feature = "speech",
         feature = "terminals",
-        feature = "usage"
+        feature = "tracks",
+        feature = "usage",
+        feature = "words"
     ),
     allow(dead_code)
 )]
@@ -327,6 +351,7 @@ mod tests {
             "chat",
             "diagrams",
             "docs",
+            "edit",
             "git",
             "github",
             "gitlab",
@@ -340,6 +365,7 @@ mod tests {
             "shell",
             "terminals",
             "usage",
+            "words",
         ] {
             assert!(natives.contains_key(name), "{name}");
         }

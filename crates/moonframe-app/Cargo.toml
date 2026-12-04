@@ -68,11 +68,13 @@ default = [
   "studio",
   "terminals",
   "tokio",
+  "tracks",
   "transcripts",
   "updates",
   "usage",
   "video",
   "wasm",
+  "words",
   # keep-sorted end
 ]
 # keep-sorted start
@@ -141,11 +143,13 @@ system        = ["moonframe/system"]
 terminal      = ["moonframe/terminal"]
 terminals     = ["moonframe/terminals"]
 tokio         = ["moonframe/tokio"]
+tracks        = ["moonframe/tracks"]
 transcripts   = ["moonframe/transcripts"]
 updates       = ["moonframe/updates"]
 usage         = ["moonframe/usage"]
 video         = ["moonframe/video"]
 wasm          = ["moonframe/wasm"]
+words         = ["moonframe/words"]
 # keep-sorted end
 # A separate developer app. Its catalog and sources never enter the starter
 # or an app built on the moonframe library.
