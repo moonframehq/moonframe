@@ -5,8 +5,13 @@
 //! app waits for it no longer than a deadline and kills it then, so a hang
 //! or a crash ends the helper, never the app. macOS holds the helper to
 //! the app's own permissions (Accessibility, Screen Recording): it is the
-//! app's child. So a helper serves only this program, its parent: started
-//! by any other, it would read through the app's permissions.
+//! app's child, and macOS answers for the app that is responsible for it.
+//! A helper also serves only when its parent runs this same program, so
+//! running the program as a helper from a terminal or a script does
+//! nothing. That check is no boundary of its own (a process can start a
+//! helper and then become this program): what guards the permissions is
+//! macOS, which grants them only to processes the app is responsible for,
+//! and those can use them directly anyway.
 //!
 //! The helper prints a line of JSON per thing it says: for a selection,
 //! first the clipboard it found (right before it sends ⌘C, see
@@ -17,7 +22,7 @@ use {
     moonframe_core::{FrontApp, FrontSelection},
     serde::{Deserialize, Serialize, de::DeserializeOwned},
     std::{
-        io::{Read as _, Write as _},
+        io::{BufRead as _, Read as _, Write as _},
         path::{Path, PathBuf},
         process::{Command, ExitCode, Stdio},
         time::{Duration, Instant},
@@ -32,6 +37,9 @@ const PICTURE: &str = "MOONFRAME_HELPER_PICTURE";
 /// The most a helper may print: the clipboard it hands over (base64), then
 /// a selection's text, HTML and RTF.
 const MOST_OUTPUT: usize = 96 * 1024 * 1024;
+/// How long the app still listens once the helper ended: what it said is
+/// in the pipe by then, unless something it started holds the pipe open.
+const LAST_WORDS: Duration = Duration::from_millis(500);
 
 /// A job for the helper.
 pub(crate) enum Job<'a> {
@@ -248,12 +256,17 @@ fn run<T: DeserializeOwned>(
         return (Err("the helper has no output".to_owned()), None);
     };
     // Read as it is written, so a full pipe never holds the helper up.
-    let reader = std::thread::spawn(move || {
-        let mut output = Vec::new();
-        let _ = (&mut stdout)
-            .take(MOST_OUTPUT as u64 + 1)
-            .read_to_end(&mut output);
-        output
+    let (said, lines) = std::sync::mpsc::channel::<Vec<u8>>();
+    std::thread::spawn(move || {
+        let mut stdout = std::io::BufReader::new((&mut stdout).take(MOST_OUTPUT as u64 + 1));
+        loop {
+            let mut line = Vec::new();
+            match stdout.read_until(b'\n', &mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) if said.send(line).is_err() => break,
+                Ok(_) => {},
+            }
+        }
     });
     let started = Instant::now();
     let ended = loop {
@@ -275,8 +288,13 @@ fn run<T: DeserializeOwned>(
             },
         }
     };
-    // Its end closed the pipe, so the reader is done.
-    let output = reader.join().unwrap_or_default();
+    // What it said, line by line, until the pipe closes: never waiting
+    // past a moment for one that something it started holds open.
+    let mut output = Vec::new();
+    let listened = Instant::now();
+    while let Ok(line) = lines.recv_timeout(LAST_WORDS.saturating_sub(listened.elapsed())) {
+        output.extend(line);
+    }
     let heard = hear::<T>(&output);
     let answer = match (ended, heard.answer) {
         (Err(why), _) => Err(why),
@@ -380,6 +398,12 @@ mod tests {
     fn a_helper_that_hangs_or_dies_never_holds_the_app() {
         let started = Instant::now();
         let said = run::<String>(shell("sleep 30"), Duration::from_millis(300));
+        assert!(said.0.unwrap_err().contains("was stopped"));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        // Something the helper started still holds the pipe once it is
+        // stopped (as `sh` leaves its command on Linux): not waited for.
+        let started = Instant::now();
+        let said = run::<String>(shell("(sleep 30); true"), Duration::from_millis(300));
         assert!(said.0.unwrap_err().contains("was stopped"));
         assert!(started.elapsed() < Duration::from_secs(5));
         let said = run::<String>(shell("kill -SEGV $$"), Duration::from_secs(5));
