@@ -486,3 +486,43 @@ fn a_big_edit_is_published_as_text() {
         2000
     );
 }
+
+#[test]
+fn an_edit_past_the_bounds_is_not_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    // More clips than an edit may hold.
+    let clips: Vec<serde_json::Value> = (0..=moonframe_edit::ops::MOST_CLIPS)
+        .map(|n| json!({ "id": format!("c{n}"), "start": n, "duration": 1, "text": "x" }))
+        .collect();
+    let many = dir.path().join("many.json");
+    std::fs::write(
+        &many,
+        json!({ "tracks": [{ "id": "CC", "kind": "caption", "clips": clips }] }).to_string(),
+    )
+    .unwrap();
+    let mut edits = fresh();
+    edits.handle(&json!({ "open": many.to_str().unwrap() }), "bin");
+    assert!(
+        edits.published()["error"]
+            .as_str()
+            .unwrap()
+            .contains("at most")
+    );
+    assert_eq!(edits.editor.document.clip_count(), 0);
+    // A file bigger than any edit is not read at all.
+    let big = dir.path().join("big.json");
+    let file = std::fs::File::create(&big).unwrap();
+    file.set_len(40 << 20).unwrap();
+    edits.handle(&json!({ "open": big.to_str().unwrap() }), "bin");
+    assert!(edits.published()["error"].as_str().unwrap().contains("MB"));
+    // Nor is a document loaded past them.
+    let doc = json!({ "tracks": [{ "id": "CC", "kind": "caption", "clips": (0..=moonframe_edit::ops::MOST_CLIPS)
+        .map(|n| json!({ "id": format!("c{n}"), "start": n, "duration": 1, "text": "x" })).collect::<Vec<_>>() }] });
+    edits.handle(&json!({ "load": doc }), "bin");
+    assert!(
+        edits.published()["error"]
+            .as_str()
+            .unwrap()
+            .contains("at most")
+    );
+}

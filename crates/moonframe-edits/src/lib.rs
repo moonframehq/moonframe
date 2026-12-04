@@ -362,7 +362,9 @@ impl Edits {
             self.error = None;
             return;
         } else if let Some(doc) = message.get("load") {
-            match Document::from_value(doc.clone()) {
+            match Document::from_value(doc.clone())
+                .and_then(|doc| doc.within_bounds().map(|()| doc))
+            {
                 Ok(doc) => {
                     // Another edit: it is saved nowhere until saved as, so
                     // it never lands on the file of the one it replaces.

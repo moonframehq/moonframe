@@ -28,7 +28,22 @@ pub(crate) fn checked(path: &Path) -> Result<PathBuf, String> {
     Ok(path.to_path_buf())
 }
 
+/// The largest edit file read: room for an edit of the most clips, and no
+/// more, as an edit file may come from anyone.
+const MOST_FILE: u64 = 32 << 20;
+
 pub(crate) fn read(path: &Path) -> Result<Document, String> {
+    let size = std::fs::metadata(path)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?
+        .len();
+    if size > MOST_FILE {
+        return Err(format!(
+            "{} is {} MB; an edit file is at most {} MB",
+            path.display(),
+            size >> 20,
+            MOST_FILE >> 20
+        ));
+    }
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let value: serde_json::Value =
@@ -41,7 +56,10 @@ pub(crate) fn read(path: &Path) -> Result<Document, String> {
     }
     // Read from the text, not the value: the empty-list repair Luau tables
     // need would change an app's own empty lists in what is kept.
-    Document::from_json(&text)
+    let doc = Document::from_json(&text)?;
+    doc.within_bounds()
+        .map_err(|why| format!("{}: {why}", path.display()))?;
+    Ok(doc)
 }
 
 /// Whether the file holds an edit: a JSON object with a list of tracks.

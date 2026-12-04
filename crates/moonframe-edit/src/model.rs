@@ -99,6 +99,25 @@ impl Document {
         serde_json::to_string_pretty(self).unwrap_or_default()
     }
 
+    /// How many clips it holds, all tracks together.
+    pub fn clip_count(&self) -> usize {
+        self.tracks.iter().map(|track| track.clips.len()).sum()
+    }
+
+    /// Whether it is within the most an edit may hold
+    /// ([`MOST_CLIPS`](crate::ops::MOST_CLIPS)): an edit from a file or a
+    /// mod is refused past it, as operations are.
+    pub fn within_bounds(&self) -> Result<(), String> {
+        let clips = self.clip_count();
+        if clips > crate::ops::MOST_CLIPS {
+            return Err(format!(
+                "this edit holds {clips} clips; an edit holds at most {}",
+                crate::ops::MOST_CLIPS
+            ));
+        }
+        Ok(())
+    }
+
     /// Where the last clip ends: the sequence's length.
     pub fn duration(&self) -> f64 {
         self.tracks
