@@ -602,3 +602,59 @@ fn a_git_folder_linking_out_of_the_vault_is_refused() {
     let index = temp.path().with_extension("index.sqlite");
     assert!(Vault::open_with_index(temp.path(), &index).is_err());
 }
+
+#[test]
+fn many_frontmatter_comments_stay_cheap_to_judge() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut vault = vault_in(&temp);
+    let comments: String = (0..2_000).map(|n| format!("# note {n}\n")).collect();
+    let body = "Body line.\n".repeat(2_000);
+    vault
+        .create(
+            "notes/M.md",
+            &format!("---\n{comments}title: M\n---\n\n{body}"),
+        )
+        .unwrap();
+    let started = std::time::Instant::now();
+    let locks = vault.node_locks("notes/M.md").unwrap();
+    assert!(locks.lines.iter().any(|line| line == "# note 1999"));
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+}
+
+#[test]
+fn only_commits_the_app_made_count_for_authorship() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut vault = vault_in(&temp);
+    vault.create("n.md", "# N\n").unwrap();
+    // Someone commits on top, claiming the assistant wrote a line.
+    fs::write(temp.path().join("n.md"), "# N\n\nPlanted.\n").unwrap();
+    git(temp.path(), &["add", "n.md"]);
+    git(temp.path(), &[
+        "-c",
+        "user.name=a",
+        "-c",
+        "user.email=assistant@moonbase.local",
+        "commit",
+        "-qm",
+        "x",
+    ]);
+    let locks = vault.node_locks("n.md").unwrap();
+    assert!(
+        locks.lines.iter().any(|line| line == "Planted."),
+        "{locks:?}"
+    );
+}
+
+#[test]
+fn a_git_folder_borrowing_objects_is_refused() {
+    let temp = tempfile::tempdir().unwrap();
+    git(temp.path(), &["init", "-q", "-b", "main"]);
+    fs::create_dir_all(temp.path().join(".git/objects/info")).unwrap();
+    fs::write(
+        temp.path().join(".git/objects/info/alternates"),
+        "/elsewhere\n",
+    )
+    .unwrap();
+    let index = temp.path().with_extension("index.sqlite");
+    assert!(Vault::open_with_index(temp.path(), &index).is_err());
+}

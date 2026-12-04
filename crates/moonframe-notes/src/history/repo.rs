@@ -63,12 +63,11 @@ impl WriteLock {
 
 /// Opens an existing `.git` repo in `root`, or auto-initializes one on `main`
 /// with a safe `.gitignore` and an initial commit of existing tracked files.
-/// Also says whether it made the repository now.
-pub(super) fn open_or_init_repo(root: &Path) -> Result<(PathBuf, bool), Error> {
+/// Also gives the oid of the snapshot commit when it made the repository now.
+pub(super) fn open_or_init_repo(root: &Path) -> Result<(PathBuf, Option<String>), Error> {
     if let Ok(repo) = gix::open(root) {
-        let git_dir = repo.git_dir().to_path_buf();
-        super::trust::check_location(root, &git_dir)?;
-        return Ok((git_dir, false));
+        super::trust::check_location(root, &repo)?;
+        return Ok((repo.git_dir().to_path_buf(), None));
     }
     let repo = gix::init(root).map_err(|e| Error::Invalid(format!("git init: {e}")))?;
     let git_dir = repo.git_dir().to_path_buf();
@@ -91,8 +90,9 @@ pub(super) fn open_or_init_repo(root: &Path) -> Result<(PathBuf, bool), Error> {
     let _lock = WriteLock::acquire(&git_dir)?;
     let initial_paths = collect_trackable_paths(root);
     let path_refs: Vec<&str> = initial_paths.iter().map(String::as_str).collect();
+    let mut initial = None;
     if !path_refs.is_empty() {
-        let _ = commit_disk_paths(
+        initial = commit_disk_paths(
             &repo,
             root,
             &path_refs,
@@ -102,7 +102,7 @@ pub(super) fn open_or_init_repo(root: &Path) -> Result<(PathBuf, bool), Error> {
             now_secs(),
         )?;
     }
-    Ok((git_dir, true))
+    Ok((git_dir, initial))
 }
 
 pub(super) fn head_commit_id(repo: &Repository) -> Option<ObjectId> {
@@ -325,6 +325,7 @@ fn diff_trees_rec(
     if old_id == new_id {
         return Ok(());
     }
+    too_deep(prefix)?;
     let old_entries = load_tree_map(repo, old_id)?;
     let new_entries = load_tree_map(repo, new_id)?;
     let mut names: BTreeMap<String, ()> = BTreeMap::new();
@@ -489,12 +490,27 @@ fn flatten_tree(repo: &Repository, tree_id: ObjectId) -> Result<BTreeMap<String,
     Ok(out)
 }
 
+/// Folders deeper than any vault keeps: a `.git` from elsewhere may nest
+/// trees without end, and walking them one call per level would overflow the
+/// stack and take the app down.
+const MAX_TREE_DEPTH: usize = 128;
+
+fn too_deep(prefix: &str) -> Result<(), Error> {
+    if prefix.split('/').count() > MAX_TREE_DEPTH {
+        return Err(Error::Invalid(format!(
+            "a git tree nests deeper than {MAX_TREE_DEPTH} folders"
+        )));
+    }
+    Ok(())
+}
+
 fn flatten_rec(
     repo: &Repository,
     prefix: &str,
     tree_id: ObjectId,
     out: &mut BTreeMap<String, ObjectId>,
 ) -> Result<(), Error> {
+    too_deep(prefix)?;
     for (name, (mode, oid)) in load_tree_map(repo, Some(tree_id))? {
         let full = if prefix.is_empty() {
             name

@@ -11,7 +11,7 @@ use {
     gix::{ObjectId, Repository},
     serde_json::Value,
     similar::{Algorithm, DiffOp, capture_diff_slices},
-    std::collections::{BTreeMap, BTreeSet, HashSet},
+    std::collections::{BTreeMap, BTreeSet},
 };
 
 /// Maximum number of commits inspected when computing per-node locks.
@@ -23,7 +23,7 @@ pub(super) fn walk_authorship(
     repo: &Repository,
     path: &str,
     depth: usize,
-    untrusted: &HashSet<String>,
+    believes: &dyn Fn(&str) -> bool,
 ) -> Result<Authorship, Error> {
     let entries = log_path(repo, path, depth.min(LOCK_HISTORY_DEPTH), None)?;
     if entries.is_empty() {
@@ -94,9 +94,9 @@ pub(super) fn walk_authorship(
             author_name: entry.author_name.clone(),
             at_ms: entry.at_ms,
         };
-        // A commit from before the app took the repository on is not
-        // believed: what it changed stays unattributed, so locked.
-        let believed = !untrusted.contains(&entry.oid);
+        // A commit the app did not make is not believed: what it changed
+        // stays unattributed, so locked.
+        let believed = believes(&entry.oid);
         steps.push(LineStep {
             // A move takes no one's text: what it adds stays unattributed.
             by: (believed && !entry.moved).then(|| who.clone()),
@@ -314,27 +314,50 @@ fn list_entries(item: &Value) -> Vec<String> {
     entries
 }
 
+/// Frontmatter `#` lines checked one by one when they are not all comments.
+const MAX_COMMENT_CHECKS: usize = 32;
+
 /// The `# comment` lines of `source`'s frontmatter, which no property holds,
-/// as lines a person may have written. A `#` line counts only when taking it
-/// out leaves every property as it was: inside a multi-line string it is
-/// part of a value (locked with it), not a comment.
+/// as lines a person may have written. A `#` line counts when taking it out
+/// leaves every property as it was: inside a multi-line string it is part of
+/// a value (locked with it). Only the frontmatter is parsed: once with every
+/// `#` line out, which settles the usual case where all are comments, else
+/// once per line for the first few, the rest counted as comments (kept).
 fn frontmatter_comments(source: &str) -> Vec<(String, bool)> {
-    let end = parse::body_start(source);
-    let props = &parse("note.md", source).props;
-    let mut out = Vec::new();
+    let front = &source[..parse::body_start(source)];
+    let mut candidates: Vec<(usize, usize)> = Vec::new();
     let mut at = 0;
-    for line in source[..end].split_inclusive('\n') {
-        let (start, next) = (at, at + line.len());
-        at = next;
-        if !line.trim_start().starts_with('#') {
-            continue;
+    for line in front.split_inclusive('\n') {
+        if line.trim_start().starts_with('#') {
+            candidates.push((at, at + line.len()));
         }
-        let without = format!("{}{}", &source[..start], &source[next..]);
-        if &parse("note.md", &without).props == props {
-            out.push((line.trim_end().to_string(), true));
-        }
+        at += line.len();
     }
-    out
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    let props = |text: &str| parse("note.md", text).props;
+    let all = props(front);
+    let without = |skip: &[(usize, usize)]| {
+        let mut text = String::with_capacity(front.len());
+        let mut from = 0;
+        for (start, end) in skip {
+            text.push_str(&front[from..*start]);
+            from = *end;
+        }
+        text.push_str(&front[from..]);
+        text
+    };
+    let line = |(start, end): (usize, usize)| (front[start..end].trim_end().to_string(), true);
+    if props(&without(&candidates)) == all {
+        return candidates.into_iter().map(line).collect();
+    }
+    candidates
+        .iter()
+        .enumerate()
+        .filter(|(n, span)| *n >= MAX_COMMENT_CHECKS || props(&without(&[**span])) == all)
+        .map(|(_, span)| line(*span))
+        .collect()
 }
 
 fn count(titles: &[String], title: &str) -> usize {
