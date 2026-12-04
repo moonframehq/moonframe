@@ -36,8 +36,18 @@ pub fn folder(path: &str) -> Result<PathBuf, String> {
         .map_or(0, |since| since.as_nanos());
     let key = fnv(format!("{path}\0{}\0{changed}", meta.len()).as_bytes());
     let dir = root().join(format!("{key:016x}"));
-    fs::create_dir_all(&dir).map_err(|error| format!("{}: {error}", dir.display()))?;
+    private_dirs(&dir).map_err(|error| format!("{}: {error}", dir.display()))?;
     Ok(dir)
+}
+
+/// Makes `dir` and the folders above it that are missing readable by this
+/// user alone (0700): thumbnails and peaks show what a user films.
+fn private_dirs(dir: &Path) -> std::io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)
 }
 
 /// FNV-1a: stable across builds, unlike the standard hasher.
@@ -66,9 +76,12 @@ pub fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".{}.partial", unique()));
     let partial = path.with_file_name(name);
-    let written = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    // Readable by this user alone.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let written = options
         .open(&partial)
         .and_then(|mut file| file.write_all(bytes))
         .and_then(|()| fs::rename(&partial, path));

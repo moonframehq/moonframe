@@ -251,3 +251,17 @@ fn a_huge_line_to_the_mcp_server_is_refused_without_holding_it() {
     assert!(text.contains("request too large"), "{text}");
     assert!(text.contains(r#""id":1"#), "{text}");
 }
+
+#[cfg(unix)]
+#[test]
+fn the_mailbox_is_this_users_alone() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("edit").join("app-1");
+    let file = folder.join("current.json");
+    crate::mailbox::write(&file, &json!({ "a": 1 })).unwrap();
+    let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&file), 0o600);
+    assert_eq!(mode(&folder), 0o700);
+    assert_eq!(mode(&dir.path().join("edit")), 0o700);
+}

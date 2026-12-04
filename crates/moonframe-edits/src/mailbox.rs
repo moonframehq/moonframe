@@ -96,14 +96,27 @@ pub(crate) fn inbox(dir: &Path) -> PathBuf {
 }
 
 /// Writes `value` to `path` whole: beside it first, then in its place.
+/// The edit, its captions and media paths, and an agent's requests are this
+/// user's alone: folders 0700, files 0600.
 pub(crate) fn write(path: &Path, value: &Value) -> std::io::Result<()> {
+    use std::io::Write as _;
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(parent)?;
     }
     let mut temp = path.as_os_str().to_owned();
     temp.push(".writing");
     let temp = PathBuf::from(temp);
-    std::fs::write(&temp, value.to_string())?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&temp)?;
+    file.write_all(value.to_string().as_bytes())?;
+    drop(file);
     std::fs::rename(&temp, path)
 }
 
