@@ -128,6 +128,7 @@ fn usage() -> &'static str {
 }
 
 fn parse_args(
+    argv: Vec<String>,
     host: Option<&AppSource>,
     keep: &[String],
     project: Option<&Path>,
@@ -150,7 +151,7 @@ fn parse_args(
     let mut bundle = None;
     let mut panes = None;
     let mut profile = None;
-    let mut args = std::env::args().skip(1).collect::<Vec<_>>().into_iter();
+    let mut args = argv.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--check" => check = true,
@@ -435,6 +436,16 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
     if let Some(code) = crate::mcp::run_if_asked() {
         return code;
     }
+    // The app's own options, before logging, the lock or any state: they
+    // may choose where those go. The rest is Moonframe's to read.
+    let argv = std::env::args().skip(1).collect();
+    let argv = match crate::launch::take_options(&mut launch, argv) {
+        Ok(argv) => argv,
+        Err(message) => {
+            eprintln!("{message}");
+            return ExitCode::from(2);
+        },
+    };
     #[cfg(all(feature = "diagram", any(feature = "acp", feature = "chat")))]
     crate::mcp::offer();
     {
@@ -497,7 +508,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         eprintln!("{name}: the app names no folder: call `Moonframe::app_dir` or `embedded_app`");
         return ExitCode::from(2);
     }
-    let args = match parse_args(host, &launch.keep, launch.project.as_deref()) {
+    let args = match parse_args(argv, host, &launch.keep, launch.project.as_deref()) {
         Ok(Some(args)) => args,
         Ok(None) => {
             println!("{}", branded(usage()));
