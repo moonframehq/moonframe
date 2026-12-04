@@ -248,9 +248,12 @@ fn screen_frame(visible: Bounds<Pixels>) -> Frame {
     frame
 }
 
-/// What `window` is now, to save.
+/// What `window` is now, to save. Its inner bounds, without the shadow band
+/// a client-decorated Linux window draws around itself: a window opens with
+/// that band outside the size it is given, so the outer bounds would reopen
+/// it larger by the band each launch.
 fn snapshot(window: &Window, cx: &App) -> Saved {
-    let (state, bounds) = match window.window_bounds() {
+    let (state, bounds) = match window.inner_window_bounds() {
         WindowBounds::Windowed(bounds) if window.is_maximized() => (State::Maximized, bounds),
         WindowBounds::Windowed(bounds) => (State::Windowed, bounds),
         WindowBounds::Maximized(bounds) => (State::Maximized, bounds),
