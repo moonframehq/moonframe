@@ -94,36 +94,37 @@ pub(crate) fn tracker_name(url: &str) -> String {
     host
 }
 
-/// A tracker address safe to show: the scheme, host and path, with any
-/// passkey (a long run of letters and digits in the path, or a key's
-/// value in the query) replaced by dots. Private trackers put the user's
-/// secret in the announce URL, and screenshots get shared.
+/// A tracker or feed address safe to show: the scheme, host and port, and
+/// the path with only known public words kept (`announce`, `rss`,
+/// `torrents.xml`); every other path part, any `user:pass@`, and every
+/// query value become dots. Private trackers put the user's secret in the
+/// address, in any of those places and of any length, and screenshots and
+/// mods get shared: it errs on hiding too much.
 pub(crate) fn mask_tracker(url: &str) -> String {
     let Some((scheme, rest)) = url.split_once("://") else {
         return url.to_owned();
     };
-    let (path, query) = match rest.split_once('?') {
-        Some((path, query)) => (path, Some(query)),
+    let (rest, query) = match rest.split_once('?') {
+        Some((rest, query)) => (rest, Some(query)),
         None => (rest, None),
     };
-    let path: Vec<String> = path
-        .split('/')
-        .enumerate()
-        .map(|(index, part)| {
-            if index > 0 && secret(part) {
-                "••••••".to_owned()
-            } else {
-                part.to_owned()
-            }
-        })
-        .collect();
-    let mut out = format!("{scheme}://{}", path.join("/"));
+    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let authority = match authority.rsplit_once('@') {
+        Some((_, host)) => format!("{MASK}@{host}"),
+        None => authority.to_owned(),
+    };
+    let mut out = format!("{scheme}://{authority}");
+    if !path.is_empty() || rest.contains('/') {
+        let parts: Vec<String> = path.split('/').map(mask_part).collect();
+        out.push('/');
+        out.push_str(&parts.join("/"));
+    }
     if let Some(query) = query {
         let pairs: Vec<String> = query
             .split('&')
             .map(|pair| match pair.split_once('=') {
-                Some((key, _)) => format!("{key}=••••••"),
-                None => pair.to_owned(),
+                Some((key, _)) => format!("{key}={MASK}"),
+                None => MASK.to_owned(),
             })
             .collect();
         out.push('?');
@@ -132,14 +133,55 @@ pub(crate) fn mask_tracker(url: &str) -> String {
     out
 }
 
-/// A path part that may be a key: 12 or more letters, digits, `-` or `_`,
-/// digits or not (base32 keys, hex keys of a–f only). `announce`,
-/// `announce.php` and the like are shorter, or have a dot.
-fn secret(part: &str) -> bool {
-    part.len() >= 12
-        && part
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+/// What a hidden part shows.
+const MASK: &str = "••••••";
+
+/// Path words trackers and feeds use that carry no secret.
+const PUBLIC: &[&str] = &[
+    // keep-sorted start
+    "a",
+    "ann",
+    "announce",
+    "api",
+    "dl",
+    "download",
+    "downloads",
+    "feed",
+    "feeds",
+    "index",
+    "news",
+    "rss",
+    "scrape",
+    "torrent",
+    "torrents",
+    "tracker",
+    "v1",
+    "v2",
+    // keep-sorted end
+];
+
+/// Endings kept after a hidden name (`KEY.xml` shows `••••••.xml`).
+const ENDINGS: &[&str] = &["json", "php", "rss", "torrent", "xml"];
+
+/// One path part: kept when it is a public word (with a known ending or
+/// none), else dots, keeping a known ending.
+fn mask_part(part: &str) -> String {
+    if part.is_empty() {
+        return String::new();
+    }
+    let (stem, ending) = match part.rsplit_once('.') {
+        Some((stem, ending)) if ENDINGS.contains(&ending.to_ascii_lowercase().as_str()) => {
+            (stem, Some(ending))
+        },
+        _ => (part, None),
+    };
+    if PUBLIC.contains(&stem.to_ascii_lowercase().as_str()) {
+        return part.to_owned();
+    }
+    match ending {
+        Some(ending) => format!("{MASK}.{ending}"),
+        None => MASK.to_owned(),
+    }
 }
 
 /// How long ago `then` was, from `now` (both Unix seconds): `just now`,
@@ -166,16 +208,36 @@ mod tests {
             "https://t.example/announce/ABCDEFGHIJKLMNOPQRSTUVWX",
             "https://t.example/abcdefabcdefabcd/announce",
             "https://t.example/rss/0123456789ab",
+            "https://t.example/announce/ab12cd34ef",
+            "https://t.example/ab.12/announce",
+            "https://t.example/rss/k3y.xml",
         ] {
             assert!(mask_tracker(url).contains("••••••"), "{url}");
         }
+        assert_eq!(
+            mask_tracker("https://t.example/announce/ab12cd34ef"),
+            "https://t.example/announce/••••••"
+        );
+        assert_eq!(
+            mask_tracker("https://t.example/rss/k3y.xml"),
+            "https://t.example/rss/••••••.xml"
+        );
+        assert_eq!(
+            mask_tracker("https://me:secret@t.example:8443/announce"),
+            "https://••••••@t.example:8443/announce"
+        );
         assert_eq!(
             mask_tracker("udp://tracker.opentrackr.org:1337/announce"),
             "udp://tracker.opentrackr.org:1337/announce"
         );
         assert_eq!(
-            mask_tracker("https://t.example/announce.php?passkey=abc"),
-            "https://t.example/announce.php?passkey=••••••"
+            mask_tracker("https://distrowatch.com/news/torrents.xml"),
+            "https://distrowatch.com/news/torrents.xml"
         );
+        assert_eq!(
+            mask_tracker("https://t.example/announce.php?passkey=abc&key"),
+            "https://t.example/announce.php?passkey=••••••&••••••"
+        );
+        assert_eq!(mask_tracker("http://t.example"), "http://t.example");
     }
 }
