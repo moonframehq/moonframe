@@ -192,3 +192,62 @@ fn a_deleted_clip_leaves_the_selection() {
     edits.handle(&json!({ "split_playhead": true }), "app");
     assert!(edits.editor.document.clip("b-1").is_some());
 }
+
+#[test]
+fn only_listed_mods_change_the_edit_and_name_files() {
+    let mut edits = fresh();
+    edits.editors = moonframe_providers::Mods::from_settings(
+        &moonframe_core::Data::map([(
+            "editors".to_owned(),
+            moonframe_core::Data::List(vec!["timeline".into()]),
+        )]),
+        "editors",
+    );
+    edits.files = moonframe_providers::Mods::from_settings(
+        &moonframe_core::Data::map([(
+            "files".to_owned(),
+            moonframe_core::Data::List(vec!["bin".into()]),
+        )]),
+        "files",
+    );
+    let open = json!({ "open": "/Users/me/.netlify/config.json" });
+    assert!(
+        edits
+            .allowed("timeline", &open)
+            .unwrap_err()
+            .contains("files")
+    );
+    assert!(edits.allowed("bin", &open).is_ok());
+    assert!(
+        edits
+            .allowed("bin", &json!({ "save": "/x/y.json" }))
+            .is_ok()
+    );
+    assert!(edits.allowed("timeline", &json!({ "save": true })).is_ok());
+    assert!(
+        edits
+            .allowed("stranger", &json!({ "undo": true }))
+            .unwrap_err()
+            .contains("editors")
+    );
+    assert!(
+        edits
+            .allowed("timeline/tracks#main", &json!({ "undo": true }))
+            .is_ok()
+    );
+}
+
+#[test]
+fn a_huge_line_to_the_mcp_server_is_refused_without_holding_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut server = crate::mcp::Server::new(dir.path(), None);
+    let mut input = vec![b'x'; (4 << 20) + 100];
+    input.push(b'\n');
+    input.extend_from_slice(br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#);
+    input.push(b'\n');
+    let mut output = Vec::new();
+    server.serve(&input[..], &mut output).unwrap();
+    let text = String::from_utf8(output).unwrap();
+    assert!(text.contains("request too large"), "{text}");
+    assert!(text.contains(r#""id":1"#), "{text}");
+}

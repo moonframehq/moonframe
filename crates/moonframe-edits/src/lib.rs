@@ -14,7 +14,9 @@
 //! - `playhead`, `selected`: where the user is and the clips chosen, shared
 //!   so every mod (and an agent) sees the same
 //!
-//! Messages:
+//! Messages, only from mods in `[settings] editors`; one naming a file to
+//! open or save, only from mods in `[settings] files` (give it paths the
+//! user picked):
 //! - `{ apply = op or { ops }, label?, by? }` applies operations as one
 //!   step, all or none (`by` defaults to "you")
 //! - `{ undo = true }`, `{ redo = true }`
@@ -50,7 +52,7 @@ mod tests;
 use {
     moonframe_core::Data,
     moonframe_edit::{Document, Editor, Track, TrackKind, ops},
-    moonframe_providers::{Handle, Native},
+    moonframe_providers::{Handle, Mods, Native},
     serde_json::{Value, json},
     std::path::PathBuf,
 };
@@ -60,6 +62,11 @@ const HISTORY: usize = 30;
 
 #[derive(Default)]
 pub struct Edits {
+    /// The mods that may change the edit (`[settings] editors`).
+    editors: Mods,
+    /// The mods that may name a file to open or save (`[settings] files`):
+    /// a path the user picked, as the media bin's panels give it.
+    files: Mods,
     editor: Editor,
     path: Option<PathBuf>,
     dirty: bool,
@@ -116,6 +123,8 @@ impl Native for Edits {
             Some(dir) if !dir.is_empty() => file::expand(dir),
             _ => mailbox::own_dir(),
         };
+        self.editors = Mods::from_settings(host.settings(), "editors");
+        self.files = Mods::from_settings(host.settings(), "files");
         // The agents this app starts are offered this folder.
         mailbox::set_dir(&self.mailbox);
         if let Some(path) = host
@@ -171,7 +180,10 @@ impl Native for Edits {
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
         let json = moonframe_providers::to_json(&message);
-        self.handle(&json, from);
+        match self.allowed(from, &json) {
+            Ok(()) => self.handle(&json, from),
+            Err(why) => self.fail(why),
+        }
         self.publish(host);
     }
 }
@@ -187,6 +199,26 @@ impl Drop for Edits {
 }
 
 impl Edits {
+    /// Whether the mod `from` may send `message`: a file named to open or
+    /// save takes a mod in `files`, anything else one in `editors`.
+    pub(crate) fn allowed(&self, from: &str, message: &Value) -> Result<(), String> {
+        let names_a_file =
+            message.get("open").is_some() || message.get("save").is_some_and(Value::is_string);
+        let (list, name) = if names_a_file {
+            (&self.files, "files")
+        } else {
+            (&self.editors, "editors")
+        };
+        if list.allows(from) {
+            Ok(())
+        } else {
+            Err(format!(
+                "`{}` isn't in the edit provider's {name}",
+                moonframe_providers::owner(from)
+            ))
+        }
+    }
+
     fn fail(&mut self, why: impl Into<String>) {
         self.error = Some(why.into());
         self.error_seq += 1;

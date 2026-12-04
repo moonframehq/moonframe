@@ -84,12 +84,41 @@ impl Server {
         mut input: impl BufRead,
         mut output: impl Write,
     ) -> std::io::Result<()> {
-        let mut line = String::new();
+        use std::io::Read as _;
+        let mut raw = Vec::new();
         loop {
-            line.clear();
-            if input.read_line(&mut line)? == 0 {
+            raw.clear();
+            // Never more than a request's worth held: a longer line is
+            // drained a little at a time and refused.
+            let read = input
+                .by_ref()
+                .take((MOST_LINE + 2) as u64)
+                .read_until(b'\n', &mut raw)?;
+            if read == 0 {
                 break;
             }
+            if raw.len() > MOST_LINE && !raw.ends_with(b"\n") {
+                let mut discard = Vec::new();
+                loop {
+                    discard.clear();
+                    let n = input.by_ref().take(8192).read_until(b'\n', &mut discard)?;
+                    if n == 0 || discard.ends_with(b"\n") {
+                        break;
+                    }
+                }
+                writeln!(
+                    output,
+                    "{}",
+                    error(Value::Null, -32600, "request too large")
+                )?;
+                output.flush()?;
+                continue;
+            }
+            let Ok(line) = std::str::from_utf8(&raw) else {
+                writeln!(output, "{}", error(Value::Null, -32700, "not UTF-8"))?;
+                output.flush()?;
+                continue;
+            };
             let text = line.trim_end_matches(['\r', '\n']);
             if text.trim().is_empty() {
                 continue;

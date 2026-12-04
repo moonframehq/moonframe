@@ -333,7 +333,11 @@ impl Words {
 
     /// Stops waiting for what `from` asked as `id` (or for the path `id`).
     fn cancel(&mut self, host: &Handle, from: &str, id: &Value) {
-        let mine = |asker: &Asker| owner(&asker.from) == owner(from) && asker.id == *id;
+        // Only the asking window's requests: providers are shared across
+        // windows, which may run the same mod.
+        let origin = host.origin();
+        let same = |asker: &Asker| owner(&asker.from) == owner(from) && asker.origin == origin;
+        let mine = |asker: &Asker| same(asker) && asker.id == *id;
         let mut dropped = Vec::new();
         let jobs = self
             .running
@@ -345,7 +349,7 @@ impl Words {
             let (gone, kept): (Vec<_>, Vec<_>) = job
                 .askers
                 .drain(..)
-                .partition(|asker| mine(asker) || (whole && owner(&asker.from) == owner(from)));
+                .partition(|asker| mine(asker) || (whole && same(asker)));
             job.askers = kept;
             dropped.extend(gone.into_iter().map(|asker| (asker, job.path.clone())));
         }
