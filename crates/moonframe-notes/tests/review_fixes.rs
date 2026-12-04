@@ -684,3 +684,46 @@ fn commits_another_app_made_are_believed_once_recorded() {
     let locks = second.node_locks("n.md").unwrap();
     assert!(!locks.lines.iter().any(|line| line == "Bot."), "{locks:?}");
 }
+
+#[test]
+fn a_property_someone_else_changed_is_not_handed_back_to_the_agent() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut vault = vault_in(&temp);
+    vault
+        .create_as(
+            "n.md",
+            "---\nstatus: doing\n---\n\nBody.\n",
+            Actor::Assistant,
+        )
+        .unwrap();
+    // The person changes it elsewhere, and that commit is not the app's.
+    fs::write(
+        temp.path().join("n.md"),
+        "---\nstatus: done\n---\n\nBody.\n",
+    )
+    .unwrap();
+    git(temp.path(), &["add", "n.md"]);
+    git(temp.path(), &[
+        "-c",
+        "user.name=p",
+        "-c",
+        "user.email=you@moonbase.local",
+        "commit",
+        "-qm",
+        "x",
+    ]);
+    let locks = vault.node_locks("n.md").unwrap();
+    assert!(locks.is_property_locked("status"), "{locks:?}");
+}
+
+#[test]
+fn a_cut_short_walk_refuses_new_relations() {
+    let locks = moonframe_notes::Locks {
+        partial: true,
+        ..Default::default()
+    };
+    let before = "---\nrelated: [\"[[A]]\"]\n---\n";
+    let after = "---\nrelated: [\"[[A]]\", \"[[B]]\"]\n---\n";
+    assert!(locks.check_edit("n.md", before, after).is_err());
+    assert!(locks.check_edit("n.md", before, before).is_ok());
+}

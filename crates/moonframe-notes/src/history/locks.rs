@@ -50,6 +50,7 @@ pub(super) fn walk_authorship(
         entries: BTreeMap::new(),
         lists: current.link_lists.keys().cloned().collect(),
         sections: current.sections.iter().map(|s| (s.clone(), None)).collect(),
+        partial: false,
         lines: line_counts(&current.lines)
             .into_iter()
             .map(|(line, copies)| (line.to_string(), vec![None; copies]))
@@ -97,18 +98,20 @@ pub(super) fn walk_authorship(
         walked += after_text.as_ref().map_or(0, String::len)
             + before_text.as_ref().map_or(0, String::len);
         if walked > MAX_WALK_BYTES {
+            authorship.partial = true;
             break;
         }
         let after = after_text.as_deref().map(Snapshot::of).unwrap_or_default();
         let before = before_text.as_deref().map(Snapshot::of).unwrap_or_default();
+        // A commit the app did not make is not believed: what it changed is
+        // credited to no known actor, which locks it like a person's, rather
+        // than passed over to whoever touched it before.
+        let believed = believes(&entry.oid);
         let who = ChangedBy {
-            actor: entry.actor,
+            actor: entry.actor.filter(|_| believed),
             author_name: entry.author_name.clone(),
             at_ms: entry.at_ms,
         };
-        // A commit the app did not make is not believed: what it changed
-        // stays unattributed, so locked.
-        let believed = believes(&entry.oid);
         steps.push(LineStep {
             // A move takes no one's text: what it adds stays unattributed.
             by: (believed && !entry.moved).then(|| who.clone()),
@@ -116,7 +119,7 @@ pub(super) fn walk_authorship(
             after: owned_counts(&after.lines),
         });
         // Pure rename/link-rewrite commits should not steal authorship of blocks.
-        if entry.moved || !believed {
+        if entry.moved {
             continue;
         }
 
@@ -256,6 +259,7 @@ impl Authorship {
             entries,
             sections,
             lines,
+            partial: self.partial,
         }
     }
 }
@@ -280,6 +284,21 @@ impl Locks {
             .find(|key| old.props.get(*key) != new.props.get(*key))
         {
             return refuse(format!("property {key:?}"));
+        }
+        // A walk cut short never reached links a person may have removed:
+        // no relation may be added then.
+        if self.partial
+            && let Some(key) = new.link_lists.iter().find_map(|(key, links)| {
+                let had = old.link_lists.get(key);
+                links
+                    .iter()
+                    .any(|link| !had.is_some_and(|had| had.contains(link)))
+                    .then_some(key)
+            })
+        {
+            return refuse(format!(
+                "a relation added to {key:?} (its history is too long to judge)"
+            ));
         }
         for (key, lock) in &self.entries {
             let has = |shot: &Snapshot, target: &str| {
