@@ -574,3 +574,20 @@ fn a_file_past_max_hours_is_refused() {
     );
     assert_eq!(runs(&dir), 0);
 }
+
+#[cfg(unix)]
+#[test]
+fn the_transcript_folder_is_the_users_alone() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("moonframe").join("words");
+    let cache = Cache::new(folder.clone());
+    let stamp = Stamp {
+        size: 1,
+        modified: 1,
+    };
+    let transcript = Transcript::new("test", None, 1.0, Vec::new());
+    cache.write("/tmp/a.wav", stamp, &transcript).unwrap();
+    let mode = std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700);
+}

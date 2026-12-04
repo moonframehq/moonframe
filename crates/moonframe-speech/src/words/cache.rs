@@ -92,7 +92,13 @@ impl Cache {
         transcript: &Transcript,
     ) -> Result<PathBuf, String> {
         let failed = |error: &dyn std::fmt::Display| format!("Could not keep the words: {error}");
-        fs::create_dir_all(&self.dir).map_err(|error| failed(&error))?;
+        // What recordings say is the user's alone: the folder 0700, as the
+        // edit mailbox and the media cache keep theirs (files are 0600).
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(&self.dir).map_err(|error| failed(&error))?;
         let entry = Entry {
             path: path.to_owned(),
             stamp,
