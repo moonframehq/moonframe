@@ -302,7 +302,10 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   mod sizes it with `mod { window = { size = { width, height }, min_size
   = { width, height } } }`. `{ open = "/abs/folder", state = "scratch",
   title?, closed? }` opens the mod in a folder outside the app in a window
-  of its own whose state is thrown away as it closes.
+  of its own whose state is thrown away as it closes. `{ open = "<mod>",
+  panel = true }` opens it as a panel just below the pointer, over every
+  Space and full-screen app, without bringing the app forward, closed once
+  another window takes the keyboard.
 - **Extras** (`row`, `column`, `button`, `item`, `text`, `icon`, `image`,
   `badge`):
   - `tooltip = "text"` shows under the pointer, styled by the `tooltip` rule.
