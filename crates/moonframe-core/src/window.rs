@@ -160,12 +160,17 @@ pub struct ModWindowSize {
 }
 
 /// Where a mod's window opens: on which screen, whether it fills it, and
-/// at which of its corners (else centered).
+/// at which of its corners (else centered); or as a panel at the pointer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WindowPlace {
     pub display: Option<Display>,
     pub fullscreen: bool,
     pub corner: Option<ScreenCorner>,
+    /// A panel (`app:window` with `panel = true`): just below the pointer,
+    /// kept on its screen, over every Space and full-screen app, taking
+    /// the keyboard without bringing the app forward, and closed when
+    /// another window takes the keyboard.
+    pub panel: bool,
 }
 
 /// A corner of a screen.
@@ -292,6 +297,7 @@ impl Read for ModWindowSize {
                 display,
                 fullscreen,
                 corner: None,
+                panel: false,
             },
             titlebar: fields.get("titlebar")?.unwrap_or_default(),
             traffic_lights: traffic_lights(&fields, cx)?,

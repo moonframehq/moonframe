@@ -1277,9 +1277,16 @@ end,
   ordinary message, so nothing new crosses. The shell is the main window
   and is never opened this way. `open` takes `display` (`"primary"`,
   `"external"` or an `id` from `app.displays`) and `fullscreen`, as a
-  mod's `window` key does. Close a mod's own window from its
-  `update` with `{ close = "<mod>" }`: `app:command` `close-window` runs in
-  the main window and would close that.
+  mod's `window` key does. `panel = true` opens it as a panel instead (a
+  capture card a global shortcut brings up): just below the pointer, its
+  left edge at it, kept whole on the pointer's screen (above it when there
+  is no room below); over every Space and full-screen app; taking the
+  keyboard without bringing the app forward (a non-activating panel on
+  macOS, where the pointer is read; elsewhere it opens centred); and
+  closed once another window takes the keyboard, so a click elsewhere puts
+  it away. Not with `display` or `fullscreen`. Close a mod's own window
+  from its `update` with `{ close = "<mod>" }`: `app:command`
+  `close-window` runs in the main window and would close that.
 - `app:window` with a folder, `{ open = "/abs/path/to/mod", state =
   "scratch", title?, closed?, send?, size?, display?, fullscreen? }`: the
   mod in that folder (its `main.luau`, outside the app's folders, read and

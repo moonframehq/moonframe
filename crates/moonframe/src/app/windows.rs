@@ -33,6 +33,12 @@ impl MoonframeApp {
                 .any(|handle| handle.window_id() == id)
     }
 
+    /// The window open on the mod `name`, if any.
+    #[cfg(all(test, unix, feature = "markdown"))]
+    pub(crate) fn mod_window_handle(&self, name: &str) -> Option<WindowHandle<component::Root>> {
+        self.mod_windows.get(name).copied()
+    }
+
     /// The main window, the one this app draws.
     #[cfg(all(test, unix, feature = "markdown"))]
     pub(crate) fn main_window_id(&self) -> WindowId {
@@ -110,13 +116,16 @@ impl MoonframeApp {
                 .min_size
                 .map(|min| (min.0.min(size.0), min.1.min(size.1)));
         }
-        // A corner is the app's own placing (`app:corner`), not a mod's
-        // choice of screen.
+        // A corner is the app's own placing (`app:corner`), and a panel
+        // goes where the pointer is: neither is a mod's choice of screen.
         if sizing.place.corner.is_none()
-            && sizing.place != moonframe_core::WindowPlace::default()
+            && (sizing.place.display.is_some() || sizing.place.fullscreen)
             && !self.built_with(name, cfg!(feature = "displays"), "displays")
         {
-            sizing.place = moonframe_core::WindowPlace::default();
+            sizing.place = moonframe_core::WindowPlace {
+                panel: sizing.place.panel,
+                ..moonframe_core::WindowPlace::default()
+            };
         }
         // After this update, as for the components window: the click may
         // have come from that window, which is busy until it returns.

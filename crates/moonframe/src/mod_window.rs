@@ -3,6 +3,13 @@
 //! [`MoonframeApp`] draws its content through the same painter as the main
 //! window, and it draws again whenever the app changes, so what it sends
 //! shows in both at once.
+//!
+//! A panel (`panel = true`) opens just below the pointer, over every Space
+//! and full-screen app, taking the keyboard without bringing the app
+//! forward (a non-activating panel on macOS), and closes once another
+//! window takes the keyboard from it.
+
+mod panel;
 
 use {
     crate::{
@@ -30,6 +37,10 @@ pub(crate) struct ModWindow {
     focus: FocusHandle,
     /// The zoom `app.window` was last told at.
     zoomed: f32,
+    /// A panel, and whether it has had the keyboard: it closes as it
+    /// loses it.
+    panel: bool,
+    keyed: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -57,13 +68,19 @@ impl ModWindow {
             .corner
             .zip(display.clone().or_else(|| cx.primary_display()));
         let display_id = display.map(|display| display.id());
-        let (display_id, bounds) = match cornered {
-            Some((corner, screen)) => (
+        let at_pointer = sizing.place.panel.then(|| panel::pointer(cx)).flatten();
+        let (display_id, bounds) = match (cornered, at_pointer) {
+            (Some((corner, screen)), _) => (
                 Some(screen.id()),
                 at_corner(screen.visible_bounds(), opens, corner),
             ),
-            None => (display_id, Bounds::centered(display_id, opens, cx)),
+            (None, Some((pointer, screen))) => (
+                Some(screen.id()),
+                panel::below(pointer, opens, screen.visible_bounds()),
+            ),
+            (None, None) => (display_id, Bounds::centered(display_id, opens, cx)),
         };
+        let panel = sizing.place.panel;
         let options = WindowOptions {
             focus: !crate::background(),
             display_id,
@@ -84,6 +101,11 @@ impl ModWindow {
             window_decorations: hidden.then_some(WindowDecorations::Client),
             app_owns_titlebar_drag: hidden,
             app_id: Some(crate::APP_ID.into()),
+            kind: if panel {
+                WindowKind::PopUp
+            } else {
+                WindowKind::Normal
+            },
             ..Default::default()
         };
         cx.open_window(options, |window, cx| {
@@ -97,6 +119,14 @@ impl ModWindow {
                     }),
                     cx.observe_window_activation(window, |this, window, cx| {
                         this.sync_window(window, cx);
+                        // A panel goes once another window takes the keyboard.
+                        if this.panel {
+                            if window.is_window_active() {
+                                this.keyed = true;
+                            } else if this.keyed {
+                                window.remove_window();
+                            }
+                        }
                     }),
                     cx.on_release(|this, cx| {
                         this.app.update(cx, |app, cx| {
@@ -111,6 +141,8 @@ impl ModWindow {
                     titlebar: sizing.titlebar,
                     focus,
                     zoomed: crate::zoom::scale(),
+                    panel,
+                    keyed: window.is_window_active(),
                 };
                 this.sync_window(window, cx);
                 this
