@@ -31,7 +31,15 @@ pub(crate) fn checked(path: &Path) -> Result<PathBuf, String> {
 pub(crate) fn read(path: &Path) -> Result<Document, String> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    Document::from_json(&text)
+    let value: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("{} is not JSON: {e}", path.display()))?;
+    // Only an edit is opened: any JSON object would read as a document
+    // (every key has a default, others are kept), and what is opened is
+    // shared with every mod and the app's agents.
+    if !value.get("tracks").is_some_and(serde_json::Value::is_array) {
+        return Err(format!("{} is not an edit", path.display()));
+    }
+    Document::from_value(value)
 }
 
 /// Whether the file holds an edit: a JSON object with a list of tracks.

@@ -265,3 +265,15 @@ fn the_mailbox_is_this_users_alone() {
     assert_eq!(mode(&folder), 0o700);
     assert_eq!(mode(&dir.path().join("edit")), 0o700);
 }
+
+#[test]
+fn only_an_edit_is_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let hosts = dir.path().join("hosts.json");
+    std::fs::write(&hosts, r#"{ "github.com": { "oauth_token": "secret" } }"#).unwrap();
+    let mut edits = fresh();
+    edits.handle(&json!({ "open": hosts.to_str().unwrap() }), "bin");
+    let out = edits.published();
+    assert!(out["error"].as_str().unwrap().contains("not an edit"));
+    assert!(!out.to_string().contains("secret"));
+}
