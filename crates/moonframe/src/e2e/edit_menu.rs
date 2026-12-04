@@ -3,7 +3,7 @@
 
 use {
     super::*,
-    gpui_kit::{ClipboardItem, base::input},
+    gpui_kit::{ClipboardItem, Menu, MenuItem},
 };
 
 const FIELD: &str = r##"
@@ -27,23 +27,55 @@ return mod {
 }
 "##;
 
+/// Picks the item labelled `label` from the menu bar's Edit menu, as a
+/// click on it does: its own action goes to the focused window.
+fn pick(window: &mut Window<'_>, bar: &[Menu], label: &str) {
+    let edit = bar
+        .iter()
+        .find(|menu| menu.name.as_ref() == crate::edit_menu::TITLE)
+        .expect("the bar has an Edit menu");
+    let action = edit
+        .items
+        .iter()
+        .find_map(|item| match item {
+            MenuItem::Action { name, action, .. } if name.as_ref() == label => {
+                Some(action.boxed_clone())
+            },
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("the Edit menu has {label}"));
+    window
+        .cx
+        .update(|window, cx| window.dispatch_action(action, cx));
+    window.settle();
+}
+
 #[gpui_kit::test]
 fn the_edit_menu_acts_on_the_focused_field(cx: &mut TestAppContext) {
+    let bar = crate::actions::menus(&[]);
     let mut window = open(cx, FIELD);
     window.click("focus");
     window
         .cx
         .write_to_clipboard(ClipboardItem::new_string("acme".to_owned()));
-    window.cx.dispatch_action(input::Paste);
-    window.settle();
+    pick(&mut window, &bar, "Paste");
     assert!(window.log().ends_with("|typed acme"), "{}", window.log());
-    window.cx.dispatch_action(input::SelectAll);
-    window.cx.dispatch_action(input::Cut);
-    window.settle();
+    pick(&mut window, &bar, "Select All");
+    window
+        .cx
+        .write_to_clipboard(ClipboardItem::new_string(String::new()));
+    pick(&mut window, &bar, "Copy");
+    let copied = window.cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("acme"));
+    window
+        .cx
+        .write_to_clipboard(ClipboardItem::new_string(String::new()));
+    pick(&mut window, &bar, "Cut");
     assert!(window.log().ends_with("|typed "), "{}", window.log());
     let copied = window.cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(copied.as_deref(), Some("acme"));
-    window.cx.dispatch_action(input::Undo);
-    window.settle();
+    pick(&mut window, &bar, "Undo");
     assert!(window.log().ends_with("|typed acme"), "{}", window.log());
+    pick(&mut window, &bar, "Redo");
+    assert!(window.log().ends_with("|typed "), "{}", window.log());
 }
