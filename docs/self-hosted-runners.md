@@ -33,8 +33,9 @@ the small jobs), Windows, and `package.yml` and `release.yml`, which sign.
 | Anyone else's pull request (`CONTRIBUTOR`, `NONE`, ...) | Hosted |
 
 Unset or empty, a variable leaves its legs hosted, so deleting it is the way
-back. A variable that is not a JSON list (or string) fails the `changes`
-job rather than queueing jobs for a runner that never comes.
+back. A variable that is not one label or a nonempty JSON list of labels
+fails the `changes` job rather than queueing jobs for a runner that never
+comes.
 `scripts/test_ci_runners.py` (`just test-ci-runners`) pins this table
 against the workflow's own expressions.
 
@@ -48,6 +49,25 @@ author must be one GitHub lists as `OWNER`, `MEMBER`, or `COLLABORATOR` on
 the pull request; a member whose organization membership is private may be
 listed otherwise, and then runs hosted. Bots' branches live here too but
 bring in new dependencies' build scripts, so they stay hosted as well.
+
+The table above only binds this repository's copy of `ci.yml`. A fork's
+pull request runs the fork's own copy, which can name our runners' labels,
+and a runner group that allows public repositories would take it. So the
+runners hold the line themselves, and both of these come before either
+variable is set:
+
+- **The job-start hook.** Each runner keeps a copy of
+  `scripts/ci-runner-job-started.sh` outside its work directory and names
+  it in `ACTIONS_RUNNER_HOOK_JOB_STARTED` in its `.env`. Before any step it
+  fails every job but a push, a manual run, or a members' pull request,
+  judged from the event itself, and it resets the checkout's `.git`
+  (hooks removed, settings down to the origin's URL), so nothing an
+  earlier job planted there runs during checkout.
+  `scripts/ci-clean-self-hosted.sh` fails on a runner without a hook, so a
+  variable naming one fails its jobs instead of running them.
+- **Approval for every outside contributor.** Settings > Actions > General
+  > "Require approval for all external contributors", so no fork's run
+  starts unseen.
 
 ## Runner groups and a public repository
 
@@ -69,14 +89,15 @@ The Mac minis' Tart VMs are managed from herdr-gpui
   Rust through `rustup` on the runner's `PATH` (`~/actions-runner/.path`),
   Python 3, and swap: one compiler process of the app takes several GB.
 - Zig comes from `mlugg/setup-zig` in the job itself.
+- The job-start hook above, with `jq` and Git, on both.
 
 One runner takes one job at a time.
 
 ## The build directory
 
-A self-hosted job checks out without `git clean` and runs
-`scripts/ci-clean-self-hosted.sh`, which removes everything Git does not
-track except `target/`, so the next build compiles only what changed. The
+A self-hosted job checks out without `git clean`, into the `.git` the
+job-start hook reset, and runs `scripts/ci-clean-self-hosted.sh`, which
+removes everything Git does not track except `target/`, so the next build compiles only what changed. The
 hosted Rust cache is skipped there.
 
 `target/` keeps every feature set, profile, and dependency version any

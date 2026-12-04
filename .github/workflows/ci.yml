@@ -66,9 +66,11 @@ jobs:
       # '["self-hosted", "macOS", "ARM64", "tart"]', move them to our own
       # machines, for members' code only: main, a manual run, and a pull
       # request from a branch here that the owner, a member, or a
-      # collaborator opened. A fork's or a bot's pull request stays hosted,
-      # so its build scripts never run where the next job will. Unset, every
-      # leg is hosted (docs/self-hosted-runners.md).
+      # collaborator opened. A fork's or a bot's pull request stays hosted.
+      # This only binds this repository's copy of the workflow: a fork's
+      # pull request runs its own, so the runners' job-start hook
+      # (scripts/ci-runner-job-started.sh) enforces the same rule. Unset,
+      # every leg is hosted (docs/self-hosted-runners.md).
       - name: Pick the runners
         id: runners
         env:
@@ -86,8 +88,10 @@ jobs:
           pick() {
             local labels=$2
             [[ $MEMBERS == true && -n $labels ]] || labels="\"$3\""
-            # One line, and a malformed variable fails here, not in runs-on.
-            labels=$(jq -ce 'if type == "array" or type == "string" then . else error("not labels") end' <<<"$labels")
+            # One line, and a malformed variable (not a label or a nonempty
+            # list of labels) fails here, not in runs-on.
+            labels=$(jq -ce 'def name: type == "string" and length > 0;
+              if name or (type == "array" and length > 0 and all(.[]; name)) then . else error("not labels") end' <<<"$labels")
             echo "$1=$labels"
           }
           { pick macos "$MACOS" macos-15; pick linux_arm "$LINUX_ARM" ubuntu-24.04-arm; } | tee -a "$GITHUB_OUTPUT"

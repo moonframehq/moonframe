@@ -142,8 +142,12 @@ class RunnerChoice(unittest.TestCase):
     def test_a_malformed_variable_fails_the_step(self):
         with self.assertRaises(subprocess.CalledProcessError):
             picked({"github.event_name": "push"}, macos="self-hosted, macOS")
-        with self.assertRaises(subprocess.CalledProcessError):
-            picked({"github.event_name": "push"}, macos='{"label": "tart"}')
+        for malformed in ('{"label": "tart"}', "[]", "[null]", '[["tart"]]', '[""]', '""', "3"):
+            with self.subTest(malformed), self.assertRaises(subprocess.CalledProcessError):
+                picked({"github.event_name": "push"}, macos=malformed)
+
+    def test_a_single_label_is_taken(self):
+        self.assertEqual(picked({"github.event_name": "push"}, macos='"tart"')["needs.changes.outputs.macos"], '"tart"')
 
     def test_self_hosted_jobs_clean_their_checkout_and_skip_the_hosted_cache(self):
         for job in ("checks", "rune"):
@@ -152,6 +156,66 @@ class RunnerChoice(unittest.TestCase):
             self.assertIn("run: scripts/ci-clean-self-hosted.sh", text, job)
             for cache in re.findall(r"- uses: Swatinem/rust-cache@.*\n(.*)\n", text):
                 self.assertEqual(cache.strip(), "if: runner.environment != 'self-hosted'", job)
+
+
+def hook(event_name, payload, workspace):
+    """Runs the runners' job-start hook for an event; whether it let the job
+    run."""
+    with tempfile.NamedTemporaryFile("w", suffix=".json") as event:
+        json.dump(payload, event)
+        event.flush()
+        env = {**os.environ, "GITHUB_EVENT_NAME": event_name, "GITHUB_EVENT_PATH": event.name,
+               "GITHUB_REPOSITORY": REPO, "GITHUB_WORKSPACE": str(workspace)}
+        return subprocess.run([ROOT / "scripts/ci-runner-job-started.sh"], env=env,
+                              capture_output=True).returncode == 0
+
+
+def pull_request_event(association="MEMBER", repo=REPO, user="User"):
+    return {"pull_request": {"head": {"repo": {"full_name": repo}}, "user": {"type": user},
+                             "author_association": association}}
+
+
+class JobStartHook(unittest.TestCase):
+    """A fork's pull request runs its own ci.yml, so the runners apply the
+    member rule themselves, and reset what earlier jobs left in .git."""
+
+    def setUp(self):
+        self.workspace = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def test_members_code_runs(self):
+        self.assertTrue(hook("push", {}, self.workspace))
+        self.assertTrue(hook("workflow_dispatch", {}, self.workspace))
+        for association in ("OWNER", "MEMBER", "COLLABORATOR"):
+            self.assertTrue(hook("pull_request", pull_request_event(association), self.workspace))
+
+    def test_forks_bots_outsiders_and_other_events_are_turned_away(self):
+        for payload in (pull_request_event(repo="someone/moonframe"),
+                        pull_request_event(repo="someone/moonframe", association="OWNER"),
+                        pull_request_event(user="Bot"),
+                        pull_request_event("CONTRIBUTOR"), pull_request_event("NONE"), {}):
+            self.assertFalse(hook("pull_request", payload, self.workspace), payload)
+        for event in ("pull_request_target", "issue_comment", "workflow_run"):
+            self.assertFalse(hook(event, pull_request_event(), self.workspace), event)
+
+    def test_what_an_earlier_job_left_in_git_is_reset(self):
+        git = lambda *args: subprocess.run(["git", "-C", self.workspace, *args], check=True,
+                                           capture_output=True, text=True).stdout.strip()
+        git("init", "-q")
+        git("remote", "add", "origin", f"https://github.com/{REPO}")
+        git("config", "core.fsmonitor", "touch planted")
+        git("config", "core.hooksPath", "/tmp")
+        (self.workspace / ".git/hooks/post-checkout").write_text("#!/bin/sh\ntouch planted\n")
+        self.assertTrue(hook("push", {}, self.workspace))
+        self.assertFalse((self.workspace / ".git/hooks").exists())
+        self.assertEqual(git("config", "--local", "--list").splitlines(), [
+            "core.repositoryformatversion=0", "core.bare=false", f"remote.origin.url=https://github.com/{REPO}"])
+        git("status")
+        self.assertFalse((self.workspace / "planted").exists())
+
+    def test_a_git_link_is_removed(self):
+        (self.workspace / ".git").symlink_to(self.workspace)
+        self.assertTrue(hook("push", {}, self.workspace))
+        self.assertFalse((self.workspace / ".git").exists(follow_symlinks=False))
 
 
 if __name__ == "__main__":

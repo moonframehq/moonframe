@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # A self-hosted runner's checkout, cleaned like a fresh one but for `target/`,
 # so the next build reuses what the last one compiled
-# (docs/self-hosted-runners.md).
+# (docs/self-hosted-runners.md). Its .git was reset before checkout by the
+# runner's job-start hook, scripts/ci-runner-job-started.sh, which also turns
+# away everyone else's code; a runner without that hook fails here, so the
+# runner variables cannot send work to one.
 #
 # Feature sets, profiles, targets, and every dependency version a branch ever
 # built pile up in `target/`, so it is pruned before it fills the disk: once
@@ -11,6 +14,12 @@
 # read in MOONFRAME_CI_STALE_DAYS (default 3). Cargo rebuilds whatever it
 # finds missing. Only when that is not enough is the whole directory dropped.
 set -euo pipefail
+
+hook=${ACTIONS_RUNNER_HOOK_JOB_STARTED:-}
+[[ -n $hook && -x $hook ]] || {
+  echo "::error::This runner has no job-start hook: set ACTIONS_RUNNER_HOOK_JOB_STARTED to a copy of scripts/ci-runner-job-started.sh (docs/self-hosted-runners.md)." >&2
+  exit 1
+}
 
 # Runner service updates can replace .path, hiding the toolchain the VM's
 # setup installed. GITHUB_PATH applies to all later steps in this job.
