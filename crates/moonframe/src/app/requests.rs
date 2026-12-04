@@ -4,6 +4,12 @@
 use super::*;
 
 impl MoonframeApp {
+    /// Whether a mod may bring another app forward now (`app:open`,
+    /// System Settings for `app:privacy`): a few times in a burst at most.
+    pub(crate) fn may_open(&mut self) -> bool {
+        self.alerts.may_open()
+    }
+
     fn play(&mut self, from: &str, sound: &Sound) {
         let file = match sound {
             Sound::Chime => None,
@@ -82,7 +88,7 @@ impl MoonframeApp {
             Request::Text(request) => self.text_request(from, request, cx),
             Request::Zoom(scale) => self.set_zoom(from, scale, cx),
             Request::Open(url) => {
-                if self.alerts.may_open() {
+                if self.may_open() {
                     cx.open_url(&url);
                 } else {
                     tracing::warn!("{from}: `app:open` asked too often; {url} not opened");

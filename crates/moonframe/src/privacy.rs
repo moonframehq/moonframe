@@ -6,7 +6,7 @@
 
 use {
     crate::app::MoonframeApp,
-    gpui_kit::Context,
+    gpui_kit::{AppContext as _, Context},
     moonframe_core::{PrivacyPane, PrivacyRequest},
 };
 
@@ -19,13 +19,26 @@ impl MoonframeApp {
         cx: &mut Context<Self>,
     ) {
         match request {
+            // Off the window's thread: with `prompt`, macOS may wait for the
+            // user to answer its dialog.
             PrivacyRequest::Check {
                 pane,
                 prompt,
                 reply,
             } => {
-                let answer = PrivacyRequest::answer(pane, &reply, allowed(pane, prompt));
-                self.deliver(from, answer, cx);
+                let from = from.to_owned();
+                cx.spawn(async move |this, cx| {
+                    let allowed = cx
+                        .background_spawn(async move { allowed(pane, prompt) })
+                        .await;
+                    let answer = PrivacyRequest::answer(pane, &reply, allowed);
+                    let _ = this.update(cx, |app, cx| app.deliver(&from, answer, cx));
+                })
+                .detach();
+            },
+            // Brings System Settings forward, so held to `app:open`'s pace.
+            PrivacyRequest::Open(_) if !self.may_open() => {
+                tracing::warn!("{from}: `app:privacy` asked to open too often; not opened");
             },
             PrivacyRequest::Open(pane) => {
                 if let Err(problem) = open(pane) {

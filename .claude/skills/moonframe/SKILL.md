@@ -1122,8 +1122,9 @@ end,
   Security, for a mod's permissions page. `check` answers with `reply`
   plus `allowed` (and `check`, the pane), read without asking unless
   `prompt = true` (then macOS asks, and the app may need opening again
-  once allowed); `open` opens System Settings at that pane, where the user
-  turns it on. Panes: `"accessibility"` (reading other apps, as
+  once allowed; the answer comes back later, never holding the window);
+  `open` opens System Settings at that pane, where the user turns it on,
+  held to `app:open`'s pace (a few in a burst, then refused). Panes: `"accessibility"` (reading other apps, as
   `app:selection` does; the same as `app:accessibility`) and
   `"screen-recording"` (reading the screen, as `app:capture` does). Only
   those: `app:open` takes web addresses alone. Off macOS nothing is
