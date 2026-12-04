@@ -748,7 +748,13 @@ fn take_panes(folders: &Folders, cx: &mut App) {
                 let requests = crate::panes::take(&inbox);
                 app.update(cx, |app, cx| {
                     for request in requests {
-                        app.open_pane(request, cx);
+                        if request.forward {
+                            // Another launch of this app, which runs once.
+                            app.come_forward(cx);
+                            links::opened(request.links);
+                        } else {
+                            app.open_pane(request, cx);
+                        }
                     }
                 });
             });

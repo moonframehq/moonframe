@@ -174,6 +174,8 @@ fn parse_args(
                 profile = Some(name);
             },
             "-h" | "--help" => return Ok(None),
+            // A link to the app's scheme, as Windows passes one: the window's.
+            link if crate::instance::is_link(link) => {},
             flag if flag.starts_with('-') => return Err(format!("unknown option: {flag}")),
             "mod" | "mods" if builtin.is_none() => {
                 packages = Some(args.by_ref().collect());
@@ -680,9 +682,30 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         let saved = crate::placement::load(&path);
         (path, saved)
     });
+    // Links on the command line (Windows hands one to the app this way).
+    let (links, _) = crate::instance::take_links(std::env::args().skip(1).collect());
+    // An app that runs once: a second launch hands over and quits.
+    if launch.single_instance
+        && let Some(user) = &folders.user
+    {
+        let inbox = crate::panes::inbox(user, folders.profile.as_deref());
+        if crate::instance::claim(&inbox) == crate::instance::Claim::Running {
+            return match crate::instance::hand_over(&inbox, links) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!(
+                        "{} is running, but cannot be told to come forward: {error}",
+                        paths::name()
+                    );
+                    ExitCode::FAILURE
+                },
+            };
+        }
+    }
     let application =
         gpui_kit::application().with_assets(crate::assets::Assets::new(launch.assets));
     crate::app::links::listen(&application, folders.schemes());
+    crate::app::links::opened(links);
     if panel.is_some() {
         crate::panel::listen(&application);
     }

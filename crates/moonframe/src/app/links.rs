@@ -37,6 +37,9 @@ const WAIT: Duration = Duration::from_millis(100);
 static SCHEMES: OnceLock<Vec<String>> = OnceLock::new();
 /// The links the system opened, until the app starts taking them.
 static OPENED: Mutex<Option<mpsc::UnboundedReceiver<String>>> = Mutex::new(None);
+/// Where links come in from elsewhere than the system: the command line,
+/// another launch of an app that runs once.
+static SENDER: OnceLock<mpsc::UnboundedSender<String>> = OnceLock::new();
 
 /// Hears the links the system opens with this app, from now on: call it
 /// before the application runs, so the link that starts it is heard.
@@ -49,11 +52,24 @@ pub(crate) fn listen(application: &Application, schemes: Vec<String>) {
     if let Ok(mut slot) = OPENED.lock() {
         *slot = Some(opened);
     }
+    let _ = SENDER.set(sender.clone());
     application.on_open_urls(move |urls| {
         for url in urls {
             let _ = sender.unbounded_send(url);
         }
     });
+}
+
+/// Takes `links` as the system's: a link on the command line (as Windows
+/// hands the app a link to its scheme), or one another launch handed over.
+/// Each is checked as any opened link is; none when the app claims no
+/// scheme.
+pub(crate) fn opened(links: Vec<String>) {
+    if let Some(sender) = SENDER.get() {
+        for link in links {
+            let _ = sender.unbounded_send(link);
+        }
+    }
 }
 
 /// Hands each link opened to the front main window, once there is one.

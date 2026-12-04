@@ -33,6 +33,8 @@ pub struct Moonframe {
     /// Where `moonframe.view` calls reach the app's main windows.
     pub(crate) windows: crate::app::Windows,
     pub(crate) errors: Vec<String>,
+    /// One instance at a time (see `crate::instance`).
+    pub(crate) single_instance: bool,
     pub(crate) identity: Identity,
     pub(crate) app: Option<AppSource>,
     pub(crate) assets: Option<Arc<dyn AssetSource>>,
@@ -111,6 +113,7 @@ impl Moonframe {
             providers,
             windows,
             errors,
+            single_instance: false,
             log: format!("error,moonframe=info,{}=info", name.replace('-', "_")),
             identity,
             app: None,
@@ -127,6 +130,14 @@ impl Moonframe {
             #[cfg(feature = "speech")]
             speech_engines: Vec::new(),
         }
+    }
+
+    /// Runs one instance at a time, per user folder and profile: a second
+    /// launch brings the running window forward, hands it the links its
+    /// command line carried (to `app/url`, as an opened link), and quits.
+    pub fn single_instance(mut self) -> Self {
+        self.single_instance = true;
+        self
     }
 
     /// The starter app: `moonframe`, on the `app/` folder of this
