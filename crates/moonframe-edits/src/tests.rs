@@ -424,3 +424,65 @@ fn a_file_named_with_an_edit_action_is_refused() {
             .is_ok()
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn a_save_never_follows_a_link_left_beside_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let victim = dir.path().join("victim.txt");
+    std::fs::write(&victim, "keep me").unwrap();
+    let path = dir.path().join("cut.json");
+    // The names a save once wrote through first.
+    for planted in ["cut.json.saving", ".cut.json.saving"] {
+        std::os::unix::fs::symlink(&victim, dir.path().join(planted)).unwrap();
+    }
+    let mut edits = fresh();
+    edits.handle(&json!({ "save": path.to_str().unwrap() }), "bin");
+    assert_eq!(edits.published()["dirty"], false);
+    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep me");
+    assert!(std::fs::read_to_string(&path).unwrap().contains("tracks"));
+}
+
+#[test]
+fn a_big_edit_is_published_as_text() {
+    let mut edits = fresh();
+    let ops: Vec<serde_json::Value> = (0..400)
+        .map(|n| json!({ "op": "insert", "track": "CC", "clip": { "id": format!("c{n}"), "start": n, "duration": 1, "text": "word" } }))
+        .collect();
+    for chunk in ops.chunks(200) {
+        edits.handle(&json!({ "apply": chunk }), "app");
+    }
+    for chunk in ops.chunks(200) {
+        let moved: Vec<serde_json::Value> = chunk
+            .iter()
+            .map(|op| {
+                let mut op = op.clone();
+                op["track"] = json!("T1");
+                op["clip"]["id"] = json!(format!("t{}", op["clip"]["id"].as_str().unwrap()));
+                op
+            })
+            .collect();
+        edits.handle(&json!({ "apply": moved }), "app");
+    }
+    let small = crate::fit(edits.published());
+    assert!(
+        small["document"].is_object(),
+        "400 clips each fit as a table"
+    );
+    let mut many = fresh();
+    let ops: Vec<serde_json::Value> = (0..2000)
+        .map(|n| json!({ "op": "insert", "track": "CC", "clip": { "id": format!("c{n}"), "start": n, "duration": 1, "text": "word" } }))
+        .collect();
+    for chunk in ops.chunks(500) {
+        many.handle(&json!({ "apply": chunk }), "app");
+    }
+    let big = crate::fit(many.published());
+    assert!(big.get("document").is_none());
+    let text = big["document_json"].as_str().unwrap();
+    assert_eq!(
+        moonframe_edit::Document::from_json(text).unwrap().tracks[0]
+            .clips
+            .len(),
+        2000
+    );
+}

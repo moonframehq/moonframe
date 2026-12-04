@@ -29,15 +29,38 @@ const WINDOW: f64 = 0.02;
 const LOOK_BACK: f64 = 0.3;
 
 /// Writes the sound of `media` to `out` as 16 kHz mono 16-bit WAV.
-pub(crate) fn extract(media: &Path, out: &Path, cancel: &Cancel) -> Result<(), String> {
+/// A file longer than `most` seconds is refused before anything is written
+/// (by its WAV header, or `afinfo` on macOS), and `ffmpeg` writes at most a
+/// second past it, so a file that will be refused never fills the disk.
+pub(crate) fn extract(media: &Path, out: &Path, cancel: &Cancel, most: f64) -> Result<(), String> {
+    let too_long = || {
+        format!(
+            "{} is longer than the {} hours a file may be (`max_hours`)",
+            media.display(),
+            most / 3600.0
+        )
+    };
     // Already as engines want it: nothing to convert.
-    if Wav::open(media).is_ok_and(|wav| wav.rate == crate::audio::RATE) {
+    if let Ok(wav) = Wav::open(media)
+        && wav.rate == crate::audio::RATE
+    {
+        if wav.seconds() > most {
+            return Err(too_long());
+        }
         return std::fs::copy(media, out)
             .map(drop)
             .map_err(|error| format!("Could not read {}: {error}", media.display()));
     }
     let (input, output) = (media.as_os_str(), out.as_os_str());
     let mut tried = Vec::new();
+    if cfg!(target_os = "macos")
+        && let Some(seconds) = afinfo_seconds(media, cancel)
+        && seconds > most
+    {
+        return Err(too_long());
+    }
+    // A second past the limit: enough to tell the file is too long.
+    let cap = format!("{:.0}", most + 1.0);
     if cfg!(target_os = "macos")
         && let Some(afconvert) = find("afconvert")
     {
@@ -73,6 +96,8 @@ pub(crate) fn extract(media: &Path, out: &Path, cancel: &Cancel) -> Result<(), S
             CONTAINERS.as_ref(),
             "-i".as_ref(),
             input,
+            "-t".as_ref(),
+            cap.as_ref(),
             "-vn".as_ref(),
             "-ac".as_ref(),
             "1".as_ref(),
@@ -99,6 +124,28 @@ pub(crate) fn extract(media: &Path, out: &Path, cancel: &Cancel) -> Result<(), S
 /// The single-file containers ffmpeg may read here, as the media engine
 /// allows (crates/moonframe-media/engine/src/input.rs).
 const CONTAINERS: &str = "mov,matroska,avi,mpegts,mpeg,mxf,wav,w64,aiff,caf,mp3,flac,ogg,aac";
+
+/// How long `media` is, as Core Audio's `afinfo` estimates it; None when it
+/// cannot tell.
+fn afinfo_seconds(media: &Path, cancel: &Cancel) -> Option<f64> {
+    let afinfo = find("afinfo")?;
+    let output = run::run(
+        "afinfo",
+        &afinfo,
+        [media.as_os_str()],
+        cancel,
+        Duration::from_secs(60),
+        &|_| {},
+    )
+    .ok()?
+    .ok("afinfo")
+    .ok()?;
+    output
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("estimated duration:"))
+        .and_then(|rest| rest.split_whitespace().next())
+        .and_then(|seconds| seconds.parse().ok())
+}
 
 fn find(name: &str) -> Option<PathBuf> {
     ["/usr/bin", "/opt/homebrew/bin", "/usr/local/bin"]

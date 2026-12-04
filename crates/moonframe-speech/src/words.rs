@@ -603,7 +603,7 @@ impl Work {
             .tempdir()
             .map_err(|error| format!("Could not make a folder for the sound: {error}"))?;
         let sound = folder.path().join("sound.wav");
-        audio::extract(&self.path, &sound, cancel)?;
+        audio::extract(&self.path, &sound, cancel, self.max_seconds)?;
         let wav = Wav::open(&sound)?;
         if wav.seconds() > self.max_seconds {
             return Err(format!(

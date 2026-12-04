@@ -110,7 +110,7 @@ return mod<<State>> {
 			toolbar(state, edit),
 			ui.tracks {
 				id = "main",
-				document = edit.document,
+				document = edit.document or edit.document_json or "",
 				playhead = edit.playhead,
 				selected = edit.selected,
 				tool = state.tool,

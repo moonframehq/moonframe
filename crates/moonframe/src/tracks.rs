@@ -15,6 +15,10 @@
 //! } }`, `{ play = true }`, `{ open = id }`, `{ tool = name }`, `{ zoom =
 //! pixels per second }`.
 
+#[cfg(all(test, feature = "capture"))]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod bench;
+
 use {
     crate::hosted::{HostView, Messenger, Registry, ViewInit},
     gpui_kit::{component::ActiveTheme as _, *},
@@ -90,9 +94,13 @@ fn message(event: &TimelineEvent) -> Data {
     }
 }
 
-/// The document a mod gave, read through JSON.
+/// The document a mod gave, read through JSON: a table, or JSON text (as
+/// the `edit` provider shares an edit too big for a table).
 pub(crate) fn document(data: &Data) -> Result<Document, String> {
-    Document::from_value(moonframe_providers::to_json(data))
+    match data {
+        Data::String(text) => Document::from_json(text),
+        _ => Document::from_value(moonframe_providers::to_json(data)),
+    }
 }
 
 fn peaks(data: &Data) -> HashMap<String, Peaks> {
@@ -256,6 +264,13 @@ mod tests {
         let doc = document(&doc).unwrap();
         assert_eq!(doc.tracks[0].clips[0].duration, 2.5);
         assert_eq!(doc.duration(), 2.5);
+    }
+
+    #[test]
+    fn a_document_reads_from_json_text_too() {
+        let text = r#"{ "tracks": [ { "id": "V1", "kind": "video", "clips": [ { "id": "v", "start": 0, "duration": 3, "text": "x" } ] } ] }"#;
+        let doc = document(&Data::String(text.to_owned())).unwrap();
+        assert_eq!(doc.duration(), 3.0);
     }
 
     #[test]

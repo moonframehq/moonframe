@@ -591,3 +591,32 @@ fn the_transcript_folder_is_the_users_alone() {
     let mode = std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o700);
 }
+
+#[test]
+fn a_recording_too_long_is_refused_before_it_is_copied() {
+    let dir = tempfile::tempdir().unwrap();
+    let media = dir.path().join("long.wav");
+    // Three seconds of 16 kHz mono silence: already as engines want it.
+    let samples: u32 = 16_000 * 3;
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + samples * 2).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&16_000u32.to_le_bytes());
+    bytes.extend_from_slice(&32_000u32.to_le_bytes());
+    bytes.extend_from_slice(&2u16.to_le_bytes());
+    bytes.extend_from_slice(&16u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&(samples * 2).to_le_bytes());
+    bytes.resize(bytes.len() + samples as usize * 2, 0);
+    std::fs::write(&media, bytes).unwrap();
+    let out = dir.path().join("out.wav");
+    let refused = audio::extract(&media, &out, &Cancel::default(), 2.0).unwrap_err();
+    assert!(refused.contains("max_hours"), "{refused}");
+    assert!(!out.exists());
+    audio::extract(&media, &out, &Cancel::default(), 10.0).unwrap();
+    assert!(out.exists());
+}

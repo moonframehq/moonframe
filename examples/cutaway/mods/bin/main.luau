@@ -186,8 +186,8 @@ return mod<<State>> {
 
 	view = function(state, app)
 		local edit = app.edit
-		if not edit then
-			return ui.column { grow = true }
+		if not edit or not edit.document then
+			return ui.column { grow = true, padding = "normal", ui.text { if edit then "This edit is too big to list its media here." else "", tone = "muted", size = "small" } }
 		end
 		local media = edit.document.media or {}
 		local used: { [string]: number } = {}

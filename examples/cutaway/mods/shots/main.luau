@@ -33,7 +33,7 @@ return mod<<State>> {
 	view = function(_, app)
 		local edit = app.edit
 		local cards: { any } = {}
-		local track = if edit then camera(edit.document) else nil
+		local track = if edit and edit.document then camera(edit.document) else nil
 		if edit and track then
 			local at = edit.playhead or 0
 			for n, clip in track.clips do

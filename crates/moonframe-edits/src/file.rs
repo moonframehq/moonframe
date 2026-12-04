@@ -73,9 +73,6 @@ fn writable(path: &Path) -> Result<(), String> {
 pub(crate) fn write(path: &Path, doc: &Document) -> Result<(), String> {
     writable(path)?;
     let text = doc.to_json_pretty() + "\n";
-    let mut temp = path.as_os_str().to_owned();
-    temp.push(".saving");
-    let temp = PathBuf::from(temp);
     // The user's own: folders made 0700, the file 0600, as the mailbox's.
     if let Some(parent) = path.parent() {
         let mut builder = std::fs::DirBuilder::new();
@@ -86,13 +83,36 @@ pub(crate) fn write(path: &Path, doc: &Document) -> Result<(), String> {
             .create(parent)
             .map_err(|e| format!("cannot make {}: {e}", parent.display()))?;
     }
+    replace(path, text.as_bytes()).map_err(|e| format!("cannot save {}: {e}", path.display()))
+}
+
+/// Puts `bytes` at `path` whole: written first to a file beside it that is
+/// made new (never one already there, nor a link someone left), 0600, then
+/// moved into place.
+pub(crate) fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let mut name = std::ffi::OsString::from(".");
+    name.push(path.file_name().unwrap_or_default());
+    name.push(format!(
+        ".{}-{}-{nanos}.tmp",
+        std::process::id(),
+        COUNT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let temp = path.with_file_name(name);
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options
+    let written = options
         .open(&temp)
-        .and_then(|mut file| std::io::Write::write_all(&mut file, text.as_bytes()))
-        .and_then(|()| std::fs::rename(&temp, path))
-        .map_err(|e| format!("cannot save {}: {e}", path.display()))
+        .and_then(|mut file| std::io::Write::write_all(&mut file, bytes))
+        .and_then(|()| std::fs::rename(&temp, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    written
 }

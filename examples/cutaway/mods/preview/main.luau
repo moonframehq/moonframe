@@ -58,6 +58,9 @@ return mod<<State>> {
 			return ui.column { grow = true }
 		end
 		local doc = edit.document
+		if not doc then
+			return ui.column { grow = true, justify = "center", align = "center", ui.text { "This edit is too big to preview by name here.", tone = "muted" } }
+		end
 		local at = edit.playhead or 0
 		local video, title, caption = under(doc, at)
 		local frame = ui.column {

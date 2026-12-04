@@ -3,7 +3,9 @@
 //! `ui.tracks`, a mod's button and an agent's tool call all go through the
 //! same path and undo the same way. Shared as `app.edit`:
 //!
-//! - `document`: the edit, as `ui.tracks` takes it
+//! - `document`: the edit, as `ui.tracks` takes it; for an edit too big to
+//!   publish as a table (thousands of clips), nil, and `document_json`
+//!   holds it as JSON text, which `ui.tracks` takes as well
 //! - `revision`: bumped by every change, undo and redo
 //! - `path`, `dirty` (changed since it was last saved or opened)
 //! - `can_undo`, `can_redo`, `undo_label`, `redo_label`
@@ -185,6 +187,36 @@ impl Native for Edits {
             Err(why) => self.fail(why),
         }
         self.publish(host);
+    }
+}
+
+/// The most values `app.edit` holds with its document as a table: a
+/// publish may hold 10,000 in all, and an edit of a couple of thousand
+/// clips holds more.
+const DOCUMENT_BUDGET: usize = 9_000;
+
+/// `published` as `app.edit` can carry it: past the budget, the document
+/// goes as JSON text, `document_json` (one value, which `ui.tracks` takes as
+/// its `document`), and `document` is nil, so the edit keeps updating.
+pub(crate) fn fit(mut published: Value) -> Value {
+    if values(&published) > DOCUMENT_BUDGET
+        && let Some(map) = published.as_object_mut()
+        && let Some(document) = map.remove("document")
+    {
+        map.insert(
+            "document_json".to_owned(),
+            Value::String(document.to_string()),
+        );
+    }
+    published
+}
+
+/// How many values a publish of `value` counts.
+fn values(value: &Value) -> usize {
+    1 + match value {
+        Value::Array(items) => items.iter().map(values).sum(),
+        Value::Object(map) => map.values().map(values).sum(),
+        _ => 0,
     }
 }
 
@@ -425,6 +457,6 @@ impl Edits {
             let _ = mailbox::write(&self.mailbox.join("current.json"), &published);
             self.shared = Some(published.clone());
         }
-        host.publish_json(&published);
+        host.publish_json(&fit(published));
     }
 }

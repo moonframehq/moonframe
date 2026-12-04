@@ -17,6 +17,10 @@ use {
     std::{collections::HashMap, sync::Arc},
 };
 
+/// Pixels below which a clip is a sliver, drawn merged with its
+/// neighbours.
+const SLIVER: f32 = 4.0;
+
 /// What a frame needs from the view, owned so the paint closure can keep
 /// it.
 pub(crate) struct Shown {
@@ -135,13 +139,44 @@ pub(crate) fn paint(
         }
         let visible = (cam.t(HEADER), cam.t(width));
         for (row, track) in shown.doc.tracks.iter().enumerate() {
+            // Clips too narrow to read, touching one another, draw as one
+            // run: thousands of slivers cost one quad, not one each.
+            let mut run: Option<(f32, f32)> = None;
+            let (fill_c, line, _) = palette.clip(track.kind, track.muted || track.hidden);
+            let top = shown.rows.screen_top(row, cam.top) + 3.0;
+            let h = shown.rows.heights[row] - 6.0;
+            let flush = |run: Option<(f32, f32)>, window: &mut Window| {
+                if let Some((x0, x1)) = run {
+                    window.paint_quad(quad(
+                        rect(o, x0, top, (x1 - x0).max(1.0), h),
+                        px(2.0),
+                        fill_c,
+                        px(1.0),
+                        line.opacity(0.8),
+                        BorderStyle::Solid,
+                    ));
+                }
+            };
             for clip in &track.clips {
                 let moving = shown.preview.contains_key(&clip.id);
                 if (clip.end() < visible.0 || clip.start > visible.1) && !moving {
                     continue;
                 }
+                let selected = shown.selected.contains(&clip.id);
+                let (x0, x1) = (cam.x(clip.start), cam.x(clip.end()));
+                if x1 - x0 < SLIVER && !moving && !selected {
+                    run = match run {
+                        Some((a, b)) if x0 <= b + 1.0 => Some((a, x1.max(b))),
+                        other => {
+                            flush(other, window);
+                            Some((x0, x1))
+                        },
+                    };
+                    continue;
+                }
+                flush(run.take(), window);
                 let look = Look {
-                    selected: shown.selected.contains(&clip.id),
+                    selected,
                     hover: shown.hover.as_deref() == Some(clip.id.as_str()) && !shown.blade,
                     ghost: moving,
                     off: track.muted || track.hidden,
@@ -160,6 +195,7 @@ pub(crate) fn paint(
                     cx,
                 );
             }
+            flush(run, window);
         }
         // A drag's clips where they would land, over the rest.
         for (id, (start, duration, row)) in &shown.preview {

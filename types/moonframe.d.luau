@@ -2951,7 +2951,8 @@ export type TracksProps = {
 	id: string?,
 	class: Class?,
 	style: Style?,
-	document: EditDocument | { [string]: any },
+	-- A table, or the same as JSON text (`app.edit.document_json`).
+	document: EditDocument | { [string]: any } | string,
 	playhead: number?,
 	selected: { string }?,
 	-- Loudness per media id, 0 to 1, `rate` values a second of it.

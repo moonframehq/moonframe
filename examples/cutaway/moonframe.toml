@@ -7,3 +7,8 @@ keep     = ["feedback"]
 name     = "cutaway"
 requires = []
 title    = "Cutaway"
+
+# The agent-chat component reads `app.chat` through a variable: the chat
+# provider is all it reaches.
+[bundle.dynamic]
+providers = ["chat"]
