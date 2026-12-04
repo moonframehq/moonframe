@@ -81,6 +81,11 @@ impl AudioSource {
         if self.at.is_none_or(|stands| (at - stands).abs() > tolerance) {
             self.seek(at);
         }
+        // After a seek, the first frame decoded says whether the sound
+        // starts later: that gap is heard before anything in the buffer.
+        while self.aligning && !self.drained {
+            self.decode()?;
+        }
         let channels = usize::from(self.channels);
         let quiet = self.silence.min(frames);
         self.silence -= quiet;
@@ -102,10 +107,7 @@ impl AudioSource {
     }
 
     fn seek(&mut self, at: f64) {
-        let stamp = ((at + self.origin).max(0.) * f64::from(ffmpeg::ffi::AV_TIME_BASE)) as i64;
-        if let Err(error) = self.input.seek(stamp, ..stamp) {
-            eprintln!("seek to {at:.3}: {error}");
-        }
+        crate::video::seek(&mut self.input, self.stream, self.base, at + self.origin);
         self.decoder.flush();
         self.resampler = None;
         self.buffer.clear();

@@ -383,3 +383,59 @@ fn plays_composites_and_exports_a_document() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn late_picture_and_sound_keep_their_place() {
+    let Some(dir) = fixtures("late") else {
+        return;
+    };
+    // The picture starts 2.5 s in, the sound 1 s in.
+    let late = dir.join("late.mp4");
+    let status = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y"])
+        .args(["-itsoffset", "2.5", "-i"])
+        .arg(dir.join("pattern.mp4"))
+        .args(["-itsoffset", "1", "-i"])
+        .arg(dir.join("red.mp4"))
+        .args(["-map", "0:v", "-map", "1:a", "-c", "copy"])
+        .arg(&late)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let cache = dir.join("cache");
+    let (found, _) = loudest(&late, &cache);
+    let thumbs = &found["thumbs"];
+    let count = thumbs["count"].as_u64().unwrap();
+    assert!(
+        count >= 4,
+        "times before the picture keep their number: {thumbs:#}"
+    );
+    let pattern = thumbs["pattern"].as_str().unwrap();
+    for index in 0..count {
+        assert!(
+            Path::new(&pattern.replace("%02d", &format!("{index:02}"))).exists(),
+            "{index}"
+        );
+    }
+    let peaks: Value = serde_json::from_str(
+        &std::fs::read_to_string(found["peaks"]["file"].as_str().unwrap()).unwrap(),
+    )
+    .unwrap();
+    let peaks: Vec<f64> = peaks["peaks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|peak| peak.as_f64().unwrap())
+        .collect();
+    assert!(
+        peaks[..90].iter().all(|peak| *peak < 0.01),
+        "silence first: {:?}",
+        &peaks[..100]
+    );
+    assert!(
+        peaks[120..200].iter().all(|peak| *peak > 0.1),
+        "then the tone: {:?}",
+        &peaks[100..200]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

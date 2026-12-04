@@ -109,7 +109,9 @@ pub(super) fn build(source: &Path) -> Result<PathBuf, String> {
     ]);
     let path = std::env::join_paths(dirs).map_err(|error| error.to_string())?;
     let output = Command::new("cargo")
-        .args(["build", "--quiet", "--release", "--manifest-path"])
+        // `--locked`: never a dependency version the lock file doesn't
+        // name, built with nobody watching.
+        .args(["build", "--quiet", "--locked", "--release", "--manifest-path"])
         .arg(source.join("Cargo.toml"))
         .arg("--target-dir")
         .arg(&target)

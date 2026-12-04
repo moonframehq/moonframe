@@ -108,7 +108,12 @@ ui.video { source = app.media and app.media.ring or "", color = "rec709" }
   `document.media[id]`.
 - The thumbnail for `t` seconds into a file is
   `string.format(thumbs.pattern, math.min(math.floor(t / thumbs.every), thumbs.count - 1))`.
-  They are PNGs in the user's caches, for `ui.image`.
+  They are PNGs in the user's caches, for `ui.image`; a `%` in the cache's
+  path comes as `%%`, so the pattern formats as it is. Times before a
+  file's picture starts show its first picture.
+- Times are the file's own: in a QuickTime, MP4 or Matroska file a stream
+  that starts late (sound 1 s in) keeps its delay; an MPEG stream counts
+  from its first timestamp.
 - `peaks.file` is JSON, `{ "rate": 100, "peaks": [0.12, ...] }`, each the
   loudest sample of its hundredth of a second, 0 to 1. Ask with `peaks` for
   values in Luau.

@@ -341,10 +341,7 @@ impl VideoSource {
     }
 
     fn seek(&mut self, at: f64) {
-        let stamp = ((at + self.origin) * f64::from(ffi::AV_TIME_BASE)) as i64;
-        if let Err(error) = self.input.seek(stamp, ..stamp) {
-            eprintln!("seek to {at:.3}: {error}");
-        }
+        seek(&mut self.input, self.stream, self.base, at + self.origin);
         self.decoder.flush();
         self.current = None;
         self.next = None;
@@ -393,14 +390,54 @@ impl VideoSource {
     }
 }
 
-/// Where a container's timeline starts, seconds: subtracted from every
-/// time read, so a file runs from 0.
-pub fn origin(input: &ffmpeg::format::context::Input) -> f64 {
+/// Moves `input` to the keyframe of `stream` at or before `at` seconds of
+/// the file's own time: by that stream, as FFmpeg's default stream (the
+/// picture) may start later than the sound, and seeking by it would skip
+/// the sound before it.
+pub fn seek(input: &mut ffmpeg::format::context::Input, stream: usize, base: f64, at: f64) {
+    let stamp = (at.max(0.) / base.max(f64::MIN_POSITIVE)) as i64;
+    // SAFETY: the context is open; the stream index is one of its own.
+    let sought = unsafe {
+        ffi::av_seek_frame(
+            input.as_mut_ptr(),
+            stream as i32,
+            stamp,
+            ffi::AVSEEK_FLAG_BACKWARD,
+        )
+    };
+    if sought < 0 {
+        // Before its first keyframe: the file's start.
+        let start = (at.max(0.) * f64::from(ffi::AV_TIME_BASE)) as i64;
+        if let Err(error) = input.seek(start, ..start) {
+            eprintln!("seek to {at:.3}: {error}");
+        }
+    }
+}
+
+/// Where a container's timeline starts, seconds, as FFmpeg reports it.
+pub fn start(input: &ffmpeg::format::context::Input) -> f64 {
     // SAFETY: a plain field of an open context.
     let start = unsafe { (*input.as_ptr()).start_time };
     if start == ffi::AV_NOPTS_VALUE {
         0.
     } else {
         start as f64 / f64::from(ffi::AV_TIME_BASE)
+    }
+}
+
+/// What is subtracted from every time read so a file runs from 0. Movie
+/// files (QuickTime, MP4, Matroska) already count from 0, and a stream
+/// that starts late (sound 1 s in, an edit list) must keep its delay; MPEG
+/// streams count from wherever their clock stood, so their start goes.
+pub fn origin(input: &ffmpeg::format::context::Input) -> f64 {
+    let format = input.format();
+    if format
+        .name()
+        .split(',')
+        .any(|name| matches!(name, "mpegts" | "mpeg"))
+    {
+        start(input)
+    } else {
+        0.
     }
 }

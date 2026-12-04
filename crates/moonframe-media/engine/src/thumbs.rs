@@ -40,16 +40,24 @@ pub fn thumbs(path: &str, dir: &Path, duration: f64) -> Result<Value, String> {
         & !1)
         .max(2);
     let mut encoder = png_encoder(width, HEIGHT)?;
-    let pattern = dir.join("thumb-%02d.png").to_string_lossy().into_owned();
+    // The folder may hold a `%`: escaped, so formatting the pattern only
+    // fills in the number.
+    let folder = dir.to_string_lossy().replace('%', "%%");
+    let pattern = format!("{folder}/thumb-%02d.png");
+    // Times before the picture starts (video that begins after the sound)
+    // take the first picture there is, so each time keeps its number.
+    let mut waiting = Vec::new();
     let mut made = 0;
-    for at in (0..count).map(|i| i as f64 * every) {
+    for (number, at) in (0..count).map(|i| (i, i as f64 * every)) {
         let Some(frame) = source.rgba_at(at, width, HEIGHT)? else {
-            break;
+            waiting.push(number);
+            continue;
         };
-        let rgb = drop_alpha(frame);
-        let file = dir.join(format!("thumb-{made:02}.png"));
-        cache::write(&file, &encode(&mut encoder, &rgb)?)?;
-        made += 1;
+        let png = encode(&mut encoder, &drop_alpha(frame))?;
+        for number in waiting.drain(..).chain([number]) {
+            cache::write(&dir.join(format!("thumb-{number:02}.png")), &png)?;
+        }
+        made = number + 1;
     }
     let value = json!({ "every": every, "width": width, "height": HEIGHT, "count": made, "pattern": pattern });
     cache::write(&index, value.to_string().as_bytes())?;

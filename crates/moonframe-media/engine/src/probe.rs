@@ -9,8 +9,11 @@ use {
 
 pub fn probe(path: &str) -> Result<Value, String> {
     let input = crate::input::open(path)?;
+    // FFmpeg's duration runs from the first stream's start; the file's own
+    // timeline, which clips read by, may start before it.
+    let start = crate::video::start(&input) - crate::video::origin(&input);
     let duration = (input.duration() > 0)
-        .then(|| input.duration() as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE));
+        .then(|| input.duration() as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE) + start.max(0.));
     let mut found = json!({
         "duration": duration,
         "video": false,
