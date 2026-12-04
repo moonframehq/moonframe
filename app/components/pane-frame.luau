@@ -41,7 +41,7 @@ local DROP_AREAS: { [string]: Area } = {
 	right = { left = 0.5, top = 0, width = 0.5, height = 1 },
 	top = { left = 0, top = 0, width = 1, height = 0.5 },
 	bottom = { left = 0, top = 0.5, width = 1, height = 0.5 },
-	center = { left = 0.04, top = 0.04, width = 0.92, height = 0.92 },
+	center = { left = 0, top = 0, width = 1, height = 1 },
 }
 
 -- The children in order. `ipairs` and `#` stop at the first `nil`, which a
@@ -100,7 +100,7 @@ return component {
 		[".pane-frame"] = { background = "background", border = "all", border_color = "border", radius = 8, gap = 0 },
 		[".pane-frame-focused"] = { border_color = "accent/70" },
 		[".pane-frame-movable"] = { border_color = "accent/45" },
-		[".pane-frame-drop"] = { background = "accent/16", border = "all", border_color = "accent", radius = 6 },
+		[".pane-frame-drop"] = { background = "accent/16", border = "all", border_color = "accent", radius = 8 },
 		[".pane-frame-header"] = { padding = { 3, 6, 3, 10 }, gap = 8, size = "small" },
 		[".pane-frame-header-top"] = { border = "bottom", border_color = "border" },
 		[".pane-frame-header-bottom"] = { border = "top", border_color = "border" },
