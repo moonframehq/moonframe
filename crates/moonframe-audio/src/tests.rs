@@ -560,6 +560,10 @@ fn stream_resampler_matches_continuous_resampling_across_uneven_chunks() {
         // Short take with 4x downsampling (14 frames -> exactly 3 frames, no extra sample).
         (192_000, 48_000, 14, &[5, 4, 5][..]),
         (192_000, 48_000, 14, &[14][..]),
+        // Chunks that hit the output cap and continue across subsequent drains.
+        (192_000, 48_000, 4, &[2, 2][..]),
+        (192_000, 48_000, 2_052, &[1_026, 1_026][..]),
+        (192_000, 48_000, 20, &[1, 2, 1, 3, 2, 1][..]),
         (48_000, 192_000, 14, &[3, 6, 5][..]),
     ] {
         let left: Vec<f32> = (0..total_frames)
@@ -608,4 +612,18 @@ fn stream_resampler_matches_continuous_resampling_across_uneven_chunks() {
             }
         }
     }
+
+    // Explicit regression check: [0, 1, 0, 0] at 192 kHz -> 48 kHz in two 2-frame chunks -> [0.0].
+    let mut r = StreamResampler::new(192_000, 48_000);
+    let mut out = Vec::new();
+    for part in [
+        r.push(&[vec![0.0, 1.0]]),
+        r.push(&[vec![0.0, 0.0]]),
+        r.flush(),
+    ] {
+        if let Some(ch) = part.first() {
+            out.extend_from_slice(ch);
+        }
+    }
+    assert_eq!(out, vec![0.0]);
 }

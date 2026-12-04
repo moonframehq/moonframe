@@ -473,22 +473,21 @@ pub fn peak_db(samples: &[f32]) -> f32 {
     (20.0 * peak.log10()).clamp(FLOOR_DB, 0.0)
 }
 
-/// Stateful linear resampler preserving fractional sample phase and boundary
-/// samples continuously across drained recording chunks.
+/// Stateful linear resampler preserving fractional sample phase and every
+/// unconsumed input sample continuously across drained recording chunks.
 #[derive(Clone, Debug)]
 pub struct StreamResampler {
     from_rate: u32,
     to_rate: u32,
     step: f64,
-    /// Fractional read cursor relative to the start of the active window:
-    /// index `0` is `prev` once initialized, and indices `1..=chunk_len` are
-    /// the current chunk's samples.
+    /// Fractional read cursor relative to `pending[ch][0]`; always >= 0.0.
     pos: f64,
-    /// Last input sample per channel from the preceding chunk.
-    prev: Option<Vec<f32>>,
-    /// Total input frames fed so far, used on [`Self::flush`] to emit any
-    /// remaining tail sample matching continuous resampling.
+    /// Unconsumed input tail retained across chunks (only samples at or after
+    /// `floor(pos)` are kept).
+    pending: Vec<Vec<f32>>,
+    /// Total input frames fed so far.
     total_in: usize,
+    /// Total output frames emitted so far.
     total_out: usize,
 }
 
@@ -501,7 +500,7 @@ impl StreamResampler {
             to_rate: to,
             step: f64::from(from) / f64::from(to),
             pos: 0.0,
-            prev: None,
+            pending: Vec::new(),
             total_in: 0,
             total_out: 0,
         }
@@ -519,73 +518,73 @@ impl StreamResampler {
         }
 
         let ch_count = chunk.len();
-        let mut out = vec![Vec::new(); ch_count];
-        let next_total_in = self.total_in + n;
-        let max_total_out = ((next_total_in as f64) / self.step).floor() as usize;
+        if self.pending.len() != ch_count {
+            self.pending = vec![Vec::new(); ch_count];
+        }
+        for (dst, src) in self.pending.iter_mut().zip(chunk) {
+            dst.extend_from_slice(src);
+        }
+        self.total_in += n;
 
-        if let Some(prev) = &self.prev {
-            // Window has `n + 1` samples: index 0 is `prev`, indices 1..=n are `chunk`.
-            let limit = n as f64;
-            while self.pos < limit && self.total_out < max_total_out {
-                let idx = self.pos.floor() as usize;
-                let frac = (self.pos - idx as f64) as f32;
-                for ch in 0..ch_count {
-                    let s0 = if idx == 0 {
-                        prev.get(ch).copied().unwrap_or(0.0)
-                    } else {
-                        chunk[ch][idx - 1]
-                    };
-                    let s1 = chunk[ch][idx];
-                    out[ch].push(s0 + (s1 - s0) * frac);
-                }
-                self.pos += self.step;
-                self.total_out += 1;
+        let max_total_out = ((self.total_in as f64) / self.step).floor() as usize;
+        let avail = self.pending.first().map_or(0, Vec::len);
+        let mut out = vec![Vec::new(); ch_count];
+
+        while self.total_out < max_total_out {
+            let idx = self.pos.floor() as usize;
+            if idx + 1 >= avail {
+                break;
             }
-            self.pos -= limit;
-        } else {
-            // First chunk: window has `n` samples `0..n`, last index is `n - 1`.
-            let limit = (n - 1) as f64;
-            while self.pos < limit && self.total_out < max_total_out {
-                let idx = self.pos.floor() as usize;
-                let frac = (self.pos - idx as f64) as f32;
-                for ch in 0..ch_count {
-                    let s0 = chunk[ch][idx];
-                    let s1 = chunk[ch][idx + 1];
-                    out[ch].push(s0 + (s1 - s0) * frac);
-                }
-                self.pos += self.step;
-                self.total_out += 1;
+            let frac = (self.pos - idx as f64) as f32;
+            for (dst, src) in out.iter_mut().zip(&self.pending) {
+                let s0 = src[idx];
+                let s1 = src[idx + 1];
+                dst.push(s0 + (s1 - s0) * frac);
             }
-            self.pos -= limit;
+            self.pos += self.step;
+            self.total_out += 1;
         }
 
-        let last: Vec<f32> = chunk.iter().map(|c| c[n - 1]).collect();
-        self.prev = Some(last);
-        self.total_in = next_total_in;
+        // Discard only samples strictly before `floor(pos)`, keeping at least
+        // the sample at `floor(pos)` (or the last sample) so `pos` never goes negative.
+        let drop_count = (self.pos.floor() as usize).min(avail.saturating_sub(1));
+        if drop_count > 0 {
+            for ch in &mut self.pending {
+                ch.drain(..drop_count);
+            }
+            self.pos -= drop_count as f64;
+        }
         out
     }
 
     /// Emits any final boundary sample(s) owed at the end of the take so total
-    /// length matches continuous single-shot resampling.
+    /// length and values match continuous single-shot resampling.
     pub fn flush(&mut self) -> Vec<Vec<f32>> {
-        if self.from_rate == self.to_rate || self.total_in == 0 {
+        if self.from_rate == self.to_rate || self.total_in == 0 || self.pending.is_empty() {
+            self.pending.clear();
             return Vec::new();
         }
-        let Some(prev) = self.prev.take() else {
+        let avail = self.pending.first().map_or(0, Vec::len);
+        if avail == 0 {
+            self.pending.clear();
             return Vec::new();
-        };
+        }
         let target_total = ((self.total_in as f64) / self.step).floor() as usize;
         let remaining = target_total.saturating_sub(self.total_out);
-        if remaining == 0 {
-            return vec![Vec::new(); prev.len()];
-        }
-        let mut out = vec![Vec::with_capacity(remaining); prev.len()];
-        for _ in 0..remaining {
-            for (dst, &sample) in out.iter_mut().zip(&prev) {
-                dst.push(sample);
+        let mut out = vec![Vec::with_capacity(remaining); self.pending.len()];
+        let last = avail - 1;
+        while self.total_out < target_total {
+            let raw_idx = self.pos.floor() as usize;
+            let first = raw_idx.min(last);
+            let next = (first + 1).min(last);
+            let frac = (self.pos - raw_idx as f64) as f32;
+            for (dst, src) in out.iter_mut().zip(&self.pending) {
+                dst.push(src[first] + (src[next] - src[first]) * frac);
             }
+            self.pos += self.step;
             self.total_out += 1;
         }
+        self.pending.clear();
         out
     }
 }
