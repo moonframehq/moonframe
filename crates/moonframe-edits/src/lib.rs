@@ -204,6 +204,15 @@ impl Edits {
     pub(crate) fn allowed(&self, from: &str, message: &Value) -> Result<(), String> {
         let names_a_file =
             message.get("open").is_some() || message.get("save").is_some_and(Value::is_string);
+        // A message naming a file carries that alone, so the `files` gate
+        // never lets an edit action through with it.
+        if names_a_file
+            && message
+                .as_object()
+                .is_some_and(|map| map.keys().any(|key| key != "open" && key != "save"))
+        {
+            return Err("a message naming a file to open or save carries nothing else".to_owned());
+        }
         let (list, name) = if names_a_file {
             (&self.files, "files")
         } else {
