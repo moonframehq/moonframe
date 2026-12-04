@@ -29,6 +29,9 @@ pub(crate) struct Base {
     /// Laid under every variant: blank stand-ins for the throwaway mods
     /// that show variants and mockups, so no variant draws them.
     quiet: Option<PathBuf>,
+    /// Developer Mode off: a variant starts with no saved choice of its
+    /// own, so it is told the one this run has.
+    release: bool,
 }
 
 impl Base {
@@ -41,7 +44,14 @@ impl Base {
             exe,
             args: app_options(words),
             quiet: None,
+            release: false,
         })
+    }
+
+    /// These, with each variant in Developer Mode unless `release`.
+    pub(crate) fn in_mode(mut self, release: bool) -> Self {
+        self.release = release;
+        self
     }
 
     /// These, quieting the throwaway mods the user's folder `own` holds.
@@ -55,6 +65,12 @@ impl Base {
         let exe = variant.binary.as_deref().unwrap_or(&self.exe);
         let mut command = Command::new(exe);
         command.args(&self.args);
+        // `--dev` only where the build has Developer Mode at all.
+        command.arg(if self.release || !cfg!(feature = "studio") {
+            "--release"
+        } else {
+            "--dev"
+        });
         if let Some(quiet) = &self.quiet {
             command.arg(child::OVERLAY).arg(quiet);
         }

@@ -66,6 +66,12 @@ body { margin: 0; font: 13px/1.4 -apple-system, system-ui, sans-serif; }
 
 const SCRIPT: &str = r#"
 const state = { look: "auto", hidden: new Set(), at: -1, stamp: VARIANTS.stamp };
+// What the user chose before the page reloaded with new variants.
+const kept = JSON.parse(sessionStorage.getItem("variants") || "{}");
+if (kept.dir === VARIANTS.dir) {
+  state.look = kept.look || "auto";
+  (kept.hidden || []).forEach((id) => state.hidden.add(id));
+}
 const dark = () => state.look === "dark" || (state.look === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
 const src = (v) => { const file = dark() ? (v.dark || v.light) : (v.light || v.dark); return file ? `${file}?${state.stamp}` : null; };
 const grid = document.getElementById("grid");
@@ -160,11 +166,17 @@ document.querySelectorAll("[data-look]").forEach((button) => {
     tiles(); if (state.at >= 0) zoom(state.at);
   };
 });
+document.querySelectorAll("[data-look]").forEach((other) =>
+  other.setAttribute("aria-pressed", String(other.dataset.look === state.look)));
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (state.look === "auto") tiles(); });
-// While `moonframe variants watch` runs it rewrites stamp.txt: redraw then.
+// While `moonframe variants watch` runs it rewrites the page and stamp.txt:
+// load the page again then, for new variants, names and notes.
 setInterval(() => {
   fetch(`stamp.txt?${Date.now()}`).then((reply) => reply.ok ? reply.text() : null).then((stamp) => {
-    if (stamp && stamp.trim() !== state.stamp) { state.stamp = stamp.trim(); tiles(); if (state.at >= 0) zoom(state.at); }
+    if (stamp && stamp.trim() !== state.stamp) {
+      sessionStorage.setItem("variants", JSON.stringify({ dir: VARIANTS.dir, look: state.look, hidden: [...state.hidden] }));
+      location.reload();
+    }
   }).catch(() => {});
 }, 1500);
 tiles();

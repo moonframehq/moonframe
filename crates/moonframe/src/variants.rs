@@ -76,8 +76,8 @@ changes, laid out like the app's folder. Put --profile and --user before
 
 /// Runs `moonframe variants <words>` over the app's `roots`, with `own` the
 /// user's (or the profile's) folder.
-pub(crate) fn run(roots: &Roots, own: Option<&Path>, words: &[String]) -> ExitCode {
-    match command(roots, own, words) {
+pub(crate) fn run(roots: &Roots, own: Option<&Path>, release: bool, words: &[String]) -> ExitCode {
+    match command(roots, own, release, words) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("{message}");
@@ -86,7 +86,12 @@ pub(crate) fn run(roots: &Roots, own: Option<&Path>, words: &[String]) -> ExitCo
     }
 }
 
-fn command(roots: &Roots, own: Option<&Path>, words: &[String]) -> Result<(), String> {
+fn command(
+    roots: &Roots,
+    own: Option<&Path>,
+    release: bool,
+    words: &[String],
+) -> Result<(), String> {
     if words
         .iter()
         .any(|word| word == "--profile" || word == "--user")
@@ -96,7 +101,9 @@ fn command(roots: &Roots, own: Option<&Path>, words: &[String]) -> Result<(), St
                 .to_owned(),
         );
     }
-    let base = || Base::from_words(std::env::args().skip(1)).map(|base| base.quieting(own));
+    let base = || {
+        Base::from_words(std::env::args().skip(1)).map(|base| base.quieting(own).in_mode(release))
+    };
     match words {
         [command] if command == "help" => {
             println!("{USAGE}");
@@ -526,6 +533,11 @@ fn watch(base: &Base, dir: &Path, own: Option<&Path>, flags: &Flags) -> Result<(
             seen = now;
             changed
         };
+        // Only what was asked for with --only, however much changed.
+        let changed: Vec<String> = changed
+            .into_iter()
+            .filter(|key| flags.only.as_ref().is_none_or(|only| only.contains(key)))
+            .collect();
         if changed.is_empty() {
             continue;
         }
@@ -577,7 +589,9 @@ pub(crate) fn try_from_window(
             variant.key()
         ));
     }
-    let base = Base::from_words(std::env::args().skip(1))?.quieting(own);
+    let base = Base::from_words(std::env::args().skip(1))?
+        .quieting(own)
+        .in_mode(false);
     try_live(&base, &spec, letter)
 }
 

@@ -33,6 +33,22 @@ fn files(dir: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(found)
 }
 
+/// The mod or provider `file` belongs to (`mods/status`), with the file
+/// that marks its folder: those load whole from one folder, so their files
+/// go together.
+fn unit(file: &Path) -> Option<(PathBuf, &'static str)> {
+    let mut parts = file.components();
+    let kind = parts.next()?.as_os_str().to_str()?;
+    let name = parts.next()?;
+    parts.next()?;
+    let marker = match kind {
+        "mods" => "main.luau",
+        "providers" => "provider.toml",
+        _ => return None,
+    };
+    Some((Path::new(kind).join(name), marker))
+}
+
 /// Where each of `files` goes: `(relative, destination)`.
 fn destinations(
     roots: &Roots,
@@ -45,11 +61,21 @@ fn destinations(
             .map(|file| (file.clone(), into.join(file)))
             .collect());
     }
-    let found: Vec<(PathBuf, Option<PathBuf>)> = files
-        .iter()
-        .map(|file| (file.clone(), roots.file(&file.to_string_lossy())))
-        .collect();
-    // The folder of the files it replaces, for the ones it adds.
+    // A file of a mod or provider goes to the folder the app loads that
+    // mod or provider from now; any other file where the app reads it.
+    let now = |file: &Path| -> Option<PathBuf> {
+        match unit(file) {
+            Some((unit, marker)) => {
+                let marked = roots.file(&unit.join(marker).to_string_lossy())?;
+                let folder = marked.parent()?;
+                Some(folder.join(file.strip_prefix(&unit).ok()?))
+            },
+            None => roots.file(&file.to_string_lossy()),
+        }
+    };
+    let found: Vec<(PathBuf, Option<PathBuf>)> =
+        files.iter().map(|file| (file.clone(), now(file))).collect();
+    // The app folder of the files it replaces, for the ones it adds.
     let home = found.iter().find_map(|(file, now)| {
         let now = now.as_ref()?;
         let mut folder = now.as_path();
@@ -166,6 +192,22 @@ mod tests {
             destinations(&roots, &files[1..], None).is_err(),
             "nothing to place it beside"
         );
+        // A mod the user overrides takes every file of the variant's mod,
+        // its helpers included, though only the built-in mod has them.
+        let user = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let theirs = user.path().join("mods/status");
+        std::fs::create_dir_all(&theirs).map_err(|error| error.to_string())?;
+        std::fs::write(theirs.join("main.luau"), "").map_err(|error| error.to_string())?;
+        std::fs::write(status.join("helper.luau"), "").map_err(|error| error.to_string())?;
+        let layered = Roots::new([app.path().to_owned(), user.path().to_owned()]);
+        let mod_files = [
+            PathBuf::from("mods/status/main.luau"),
+            PathBuf::from("mods/status/helper.luau"),
+        ];
+        for (_, placed) in destinations(&layered, &mod_files, None)? {
+            let folder = placed.parent().unwrap_or(&placed);
+            assert_eq!(real(folder), real(&theirs), "{}", placed.display());
+        }
         let into = destinations(&roots, &files[1..], Some(Path::new("/x")))?;
         assert_eq!(into[0].1, PathBuf::from("/x/components/pill.luau"));
         Ok(())

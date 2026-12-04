@@ -21,9 +21,14 @@ pub(super) fn mod_file(own: Option<&Path>) -> Result<PathBuf, String> {
 
 /// Where this folder's pictures are copied for the window to show.
 fn cache_for(spec: &Spec) -> PathBuf {
+    pictures_of(&spec.dir)
+}
+
+/// Where the pictures of the variants folder `dir` are copied.
+fn pictures_of(dir: &Path) -> PathBuf {
     paths::images()
         .join("variants")
-        .join(super::folder_key(&spec.dir))
+        .join(super::folder_key(dir))
 }
 
 /// A Luau string literal of `text`.
@@ -202,6 +207,27 @@ pub(super) fn wrote_for(own: Option<&Path>, dir: &Path) -> bool {
     text.starts_with("-- Written by `moonframe variants open") && text.contains(&line)
 }
 
+/// The variants folder the mod `text` shows, from its `local DIR = "..."`
+/// line, which [`quoted`] wrote.
+fn shown_folder(text: &str) -> Option<PathBuf> {
+    let line = text
+        .lines()
+        .find_map(|line| line.strip_prefix("local DIR = "))?;
+    let inner = line.strip_prefix('"')?.strip_suffix('"')?;
+    let mut dir = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => match chars.next()? {
+                'n' => dir.push('\n'),
+                other => dir.push(other),
+            },
+            c => dir.push(c),
+        }
+    }
+    Some(PathBuf::from(dir))
+}
+
 /// The mod `text` with its tab closing; `None` when no mod [`open`] wrote.
 pub(super) fn closing(text: &str) -> Option<String> {
     let at = text.rfind(DONE_FALSE)?;
@@ -229,7 +255,10 @@ pub(super) fn close(own: Option<&Path>) -> Result<(), String> {
     if let Some(dir) = file.parent() {
         std::fs::remove_dir_all(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
     }
-    let _ = std::fs::remove_dir_all(paths::images().join("variants"));
+    // Only this tab's pictures: another profile's tab may show its own.
+    if let Some(dir) = shown_folder(&text) {
+        let _ = std::fs::remove_dir_all(pictures_of(&dir));
+    }
     println!("closed the Variants tab and removed its mod");
     Ok(())
 }
@@ -263,6 +292,11 @@ mod tests {
         assert!(wrote_for(Some(&own), &spec.dir));
         assert!(!wrote_for(Some(&own), Path::new("/elsewhere")));
         assert!(!wrote_for(None, &spec.dir));
+        assert_eq!(shown_folder(&open), Some(spec.dir.clone()));
+        assert_eq!(
+            shown_folder("local DIR = \"/a \\\"b\\\"\\\\c\"\n"),
+            Some(PathBuf::from("/a \"b\"\\c"))
+        );
         Ok(())
     }
 }

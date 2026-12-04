@@ -76,17 +76,19 @@ mod tests {
 
     #[test]
     fn the_overlay_goes_on_top_and_the_other_app_replaces_the_builtin() {
-        let folders = folders(Path::new("/app"), Path::new("/user"));
+        // Absolute on every platform: `/app` is not on Windows.
+        let at = |name: &str| std::env::temp_dir().join("variant-test").join(name);
+        let folders = folders(&at("app"), &at("user"));
         let roots = folders.changed_by(folders.own_roots(), &Variant {
-            overlays: vec!["/quiet".into(), "/variants/b".into()],
-            app: Some("/other/app".into()),
+            overlays: vec![at("quiet"), at("b")],
+            app: Some(at("other")),
         });
         let layers: Vec<&Path> = roots.layers().collect();
         assert_eq!(layers, [
-            Path::new("/other/app"),
-            Path::new("/user"),
-            Path::new("/quiet"),
-            Path::new("/variants/b")
+            at("other").as_path(),
+            at("user").as_path(),
+            at("quiet").as_path(),
+            at("b").as_path()
         ]);
     }
 

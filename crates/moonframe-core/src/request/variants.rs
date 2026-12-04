@@ -70,8 +70,11 @@ mod tests {
 
     #[test]
     fn takes_a_folder_and_a_letter() {
-        let asked = ask(&[("try", "/v/bar.variants"), ("variant", "b")]).unwrap();
-        assert_eq!(asked.dir, "/v/bar.variants");
+        // Absolute on every platform: `/v` is not on Windows.
+        let folder = std::env::temp_dir().join("bar.variants");
+        let folder = folder.to_str().unwrap();
+        let asked = ask(&[("try", folder), ("variant", "b")]).unwrap();
+        assert_eq!(asked.dir, folder);
         assert_eq!(asked.variant, "b");
         assert!(
             ask(&[("try", "bar.variants"), ("variant", "b")]).is_err(),

@@ -322,6 +322,14 @@ fn parse_args(
     }))
 }
 
+/// Where Developer Mode's choice is kept, the profile's own.
+fn developer_file(profile: Option<&str>) -> PathBuf {
+    paths::state(profile).with_file_name(match profile {
+        Some(profile) => format!("developer-{profile}"),
+        None => "developer".to_owned(),
+    })
+}
+
 /// Runs `run` with the stack views are read on: 8 MiB, the main thread's
 /// on macOS and Linux. Windows gives its main thread 1 MiB, which a debug
 /// build's frames reading a deep view (an example app, in CI) outgrow.
@@ -645,7 +653,12 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         && let Some(words) = args.variants
     {
         let roots = launch.entries.apply(folders.roots());
-        return crate::variants::run(&roots, folders.own().as_deref(), &words);
+        // Each variant runs in the Developer Mode this run would.
+        let release = args
+            .release
+            .or(crate::developer_choice(&developer_file(folders.profile.as_deref())).map(|on| !on))
+            .unwrap_or_default();
+        return crate::variants::run(&roots, folders.own().as_deref(), release, &words);
     }
     if args.check {
         let roots = launch.entries.apply(folders.roots());
@@ -670,11 +683,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
     // in every build: changing the app as it runs is what Moonframe is
     // for. `--release` and `--dev` override the choice for this run. An
     // app that must never show the tools leaves out the `studio` feature.
-    let developer_file =
-        paths::state(folders.profile.as_deref()).with_file_name(match &folders.profile {
-            Some(profile) => format!("developer-{profile}"),
-            None => "developer".to_owned(),
-        });
+    let developer_file = developer_file(folders.profile.as_deref());
     let chosen = crate::developer_choice(&developer_file).map(|on| !on);
     let _ = crate::DEVELOPER_FILE.set(developer_file);
     crate::RELEASE.store(
@@ -829,7 +838,8 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             .or(chrome.size)
             .unwrap_or((1280., 820.));
         let screen = cx.primary_display().map(|display| display.bounds().size);
-        let (width, height) = match screen {
+        // A variant drawn hidden keeps the size it asked for.
+        let (width, height) = match screen.filter(|_| !crate::variants::hidden()) {
             Some(screen) => (
                 width.min(f32::from(screen.width) - 40.),
                 height.min(f32::from(screen.height) - 60.),
@@ -856,8 +866,9 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
                     |(bounds, display)| (bounds, Some(display)),
                 ),
         };
-        // A live variant's cell can be smaller than an app window may be.
-        let smallest = if cell.is_some() {
+        // A live variant's cell, or a variant drawn hidden, can be smaller
+        // than an app window may be.
+        let smallest = if cell.is_some() || crate::variants::hidden() {
             (160., 100.)
         } else {
             (640., 400.)
