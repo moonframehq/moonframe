@@ -33,6 +33,18 @@ impl MoonframeApp {
                 .any(|handle| handle.window_id() == id)
     }
 
+    /// The miniapps outside the app's layers, for a test to add one.
+    #[cfg(all(test, unix, feature = "markdown"))]
+    pub(crate) fn entries_for_tests(&self, cx: &App) -> moonframe_core::entries::Entries {
+        self.hub.read(cx).entries().clone()
+    }
+
+    /// The window open on the mod `name`, if any.
+    #[cfg(all(test, unix, feature = "markdown"))]
+    pub(crate) fn mod_window_handle(&self, name: &str) -> Option<WindowHandle<component::Root>> {
+        self.mod_windows.get(name).copied()
+    }
+
     /// The main window, the one this app draws.
     #[cfg(all(test, unix, feature = "markdown"))]
     pub(crate) fn main_window_id(&self) -> WindowId {
@@ -110,13 +122,16 @@ impl MoonframeApp {
                 .min_size
                 .map(|min| (min.0.min(size.0), min.1.min(size.1)));
         }
-        // A corner is the app's own placing (`app:corner`), not a mod's
-        // choice of screen.
+        // A corner is the app's own placing (`app:corner`), and a panel
+        // goes where the pointer is: neither is a mod's choice of screen.
         if sizing.place.corner.is_none()
-            && sizing.place != moonframe_core::WindowPlace::default()
+            && (sizing.place.display.is_some() || sizing.place.fullscreen)
             && !self.built_with(name, cfg!(feature = "displays"), "displays")
         {
-            sizing.place = moonframe_core::WindowPlace::default();
+            sizing.place = moonframe_core::WindowPlace {
+                panel: sizing.place.panel,
+                ..moonframe_core::WindowPlace::default()
+            };
         }
         // After this update, as for the components window: the click may
         // have come from that window, which is busy until it returns.
@@ -168,6 +183,23 @@ impl MoonframeApp {
         cx: &mut Context<Self>,
     ) {
         if from.starts_with(moonframe_core::DEMO) {
+            return;
+        }
+        // A panel lies over every app and takes the keyboard without the
+        // app coming forward: only the app's own mods may open one, never
+        // a package's, an embedder's entry or a scratch window.
+        let panel = match &request {
+            WindowRequest::Open { place, .. } => place.is_some_and(|place| place.panel),
+            WindowRequest::Scratch(request) => request.place.is_some_and(|place| place.panel),
+            WindowRequest::Close(_) => false,
+        };
+        if panel
+            && (matches!(request, WindowRequest::Scratch(_)) || !self.workspace.own_module(from))
+        {
+            self.workspace.refuse(
+                from,
+                Error::new("`app:window`: only the app's own mods open panels"),
+            );
             return;
         }
         match request {
@@ -224,6 +256,10 @@ impl MoonframeApp {
         // Inspect Element picks here too, once the pointer comes here.
         let inspected = self.inspector.in_window(id);
         let sink = inspected.then(|| self.inspector.sink()).flatten();
+        // What this window draws now replaces what it drew last.
+        #[cfg(feature = "terminal")]
+        self.terminals
+            .begin_window_frame(window.window_handle().window_id());
         let mut painter = Painter::new(
             &self.workspace,
             &mut self.motion,
@@ -237,6 +273,8 @@ impl MoonframeApp {
         .in_window(window.window_handle().window_id());
         let content = painter.window(name, cx);
         let frame = painter.finish();
+        #[cfg(feature = "terminal")]
+        self.terminals.end_window_frame();
         let animating = self.after_frame(frame, window, cx);
         let inspector = if inspected {
             self.inspector_layers(window.viewport_size(), cx)

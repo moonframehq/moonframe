@@ -40,9 +40,11 @@
 //! instructions, and a run's `warning` says what it was stopped from doing
 //! or that the bundle's signature broke.
 
+// keep-sorted start
 mod agents;
 mod allow;
 mod brief;
+mod fit;
 mod guard;
 mod keeper;
 mod launch;
@@ -50,6 +52,7 @@ mod place;
 mod run;
 mod tree;
 mod verify;
+// keep-sorted end
 
 pub use keeper::{Keeper, set_keeper};
 use {
@@ -710,14 +713,19 @@ impl Acp {
         }
         state.dirty = false;
         let unsaved = std::mem::take(&mut state.unsaved);
-        let runs: Vec<Value> = state.runs.iter().rev().map(Run::to_json).collect();
+        let runs: Vec<(bool, Value)> = state
+            .runs
+            .iter()
+            .rev()
+            .map(|run| (run.status.finished(), run.to_json()))
+            .collect();
         let running = state
             .runs
             .iter()
             .filter(|run| !run.status.finished())
             .count();
         drop(state);
-        let value = json!({
+        let mut value = json!({
             "available": true,
             "agents": self.agents,
             "agent": self.default_agent,
@@ -748,8 +756,11 @@ impl Acp {
             // The window's process, for an agent to screenshot its work.
             "pid": std::process::id(),
             "running": running,
-            "runs": runs,
         });
+        let room = fit::PUBLISH_LIMIT.saturating_sub(fit::values(&value));
+        if let Value::Object(fields) = &mut value {
+            fields.insert("runs".to_owned(), fit::runs(runs, room));
+        }
         if unsaved {
             self.save();
         }

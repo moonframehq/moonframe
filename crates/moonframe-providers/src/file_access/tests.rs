@@ -29,24 +29,83 @@ fn a_manifest_names_the_mods_that_hand_it_files() {
     assert_eq!(
         manifest.files,
         Some(FileAccess {
-            grants: vec!["import".to_owned()]
+            grants: vec!["import".to_owned()],
+            read: Vec::new(),
+            write: Vec::new(),
         })
     );
+    #[cfg(windows)]
+    let write_root = "C:\\moonframe-out";
+    #[cfg(not(windows))]
+    let write_root = "/tmp/moonframe-out";
+    let declared = provider(
+        dir.path(),
+        "imsg",
+        &format!(
+            "capabilities = ['files']\n[files]\nread = ['~/Library/Messages']\nwrite = ['{write_root}']\n"
+        ),
+    );
+    let declared = Manifest::load("imsg", &declared).unwrap();
+    assert_eq!(
+        declared.files,
+        Some(FileAccess {
+            grants: Vec::new(),
+            read: vec!["~/Library/Messages".to_owned()],
+            write: vec![write_root.to_owned()],
+        })
+    );
+    #[cfg(windows)]
+    let root_only = "C:\\\\";
+    #[cfg(not(windows))]
+    let root_only = "/";
     for (name, toml, problem) in [
-        ("a", "capabilities = ['files']", "needs `[files]`"),
         (
-            "b",
-            "capabilities = ['files']\n[files]\ngrants = []",
+            "a",
+            "capabilities = ['files']".to_owned(),
             "needs `[files]`",
         ),
-        ("c", "[files]\ngrants = ['import']", "is for a provider"),
+        (
+            "b",
+            "capabilities = ['files']\n[files]\ngrants = []".to_owned(),
+            "needs `[files]`",
+        ),
+        (
+            "c",
+            "[files]\ngrants = ['import']".to_owned(),
+            "is for a provider",
+        ),
         (
             "d",
-            "capabilities = ['files']\n[files]\ngrants = ['a b']",
+            "capabilities = ['files']\n[files]\ngrants = ['a b']".to_owned(),
             "not one",
         ),
+        (
+            "e",
+            format!("capabilities = ['files']\n[files]\nread = ['{root_only}']"),
+            "too wide",
+        ),
+        (
+            "f",
+            "capabilities = ['files']\n[files]\nread = ['~/']".to_owned(),
+            "too wide",
+        ),
+        (
+            "g",
+            "capabilities = ['files']\n[files]\nwrite = ['~/a/../b']".to_owned(),
+            "may not contain `..`",
+        ),
+        (
+            "h",
+            "capabilities = ['files']\n[files]\nread = ['relative/path']".to_owned(),
+            "absolute path or start with `~/`",
+        ),
+        (
+            "i",
+            "capabilities = ['files']\n[files]\nread = ['~//etc/passwd']".to_owned(),
+            "leading `/`",
+        ),
     ] {
-        let folder = provider(dir.path(), name, toml);
+        let folder = provider(dir.path(), name, &toml);
         let error = Manifest::load(name, &folder).unwrap_err().to_string();
         assert!(error.contains(problem), "{toml}: {error}");
     }

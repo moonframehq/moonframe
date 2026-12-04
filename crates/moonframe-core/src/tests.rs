@@ -10,8 +10,10 @@ use {
 };
 
 // keep-sorted start
+mod accessible_names;
 mod agent_chat;
 mod app_icons;
+mod app_panes;
 mod browser_folder;
 mod chat_activity;
 mod chat_composer;
@@ -34,12 +36,14 @@ mod drawn_text;
 mod elements;
 mod entries;
 mod entry_scopes;
+mod feedback_variants;
 mod flow_diagram;
 mod focus_keys;
 mod font_size;
 mod gestures;
 mod history;
 mod input_caret;
+mod instance_cost;
 mod lightbox;
 mod list_scoped;
 mod list_scroll;

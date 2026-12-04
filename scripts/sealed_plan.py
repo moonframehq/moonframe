@@ -9,7 +9,7 @@ import tomllib
 from sealed_luau import references
 
 NATIVES = {"acp": "acp", "chat": "chat", "docs": "docs", "git": "git",
-           "github": "forge", "gitlab": "forge", "history": "transcripts", "library": "documents", "pi": "pi", "planner": "planner", "procs": "procs", "projects": "projects", "repo": "pi", "shell": "shell", "speech": "speech", "terminals": "terminals", "usage": "usage"}
+           "github": "forge", "gitlab": "forge", "history": "transcripts", "library": "documents", "pi": "pi", "planner": "planner", "procs": "procs", "projects": "projects", "repo": "pi", "shell": "shell", "speech": "speech", "terminals": "terminals", "torrent": "torrent", "usage": "usage"}
 FEATURES = set(NATIVES.values()) | {
     # keep-sorted start
     "alacritty",
@@ -27,6 +27,7 @@ FEATURES = set(NATIVES.values()) | {
     "crash",
     "displays",
     "dock",
+    "exec",
     "files",
     "ghostty",
     "guard",
@@ -45,15 +46,17 @@ FEATURES = set(NATIVES.values()) | {
     "status-item",
     "storage",
     "syntax",
+    "tcp",
     "terminal",
     "tokio",
+    "torrent-native",
     "updates",
     "video",
     "wasm",
     # keep-sorted end
 }
 # The capabilities a wasm provider lists that are features of the same name.
-WASM_CAPABILITIES = {"files", "http", "secrets", "storage"}
+WASM_CAPABILITIES = {"exec", "files", "http", "secrets", "storage", "tcp"}
 SKIP = {".git", ".claude", ".DS_Store", ".moonframe-embedded", "target", "types",
         "__pycache__", ".luaurc"}
 # The URL schemes no app may claim: RESERVED_SCHEMES in

@@ -86,7 +86,7 @@ impl<'w> Draw<'w> for Terminal {
         let view = painter
             .terminals
             .open(&key, engine, preference, self.cwd.as_deref(), cx);
-        if let Err(error) = &view.session {
+        if let Some(error) = view.problem() {
             return problem(format!("terminal `{}`: {error}", self.id), cx);
         }
         painter.terminals.drawn(&key, &view);
@@ -95,7 +95,7 @@ impl<'w> Draw<'w> for Terminal {
         let press_view = view.clone();
         let scroll_view = view.clone();
         let selection = theme.primary.opacity(SELECTION_ALPHA);
-        let hint = hint(view.backend, theme.muted_foreground);
+        let hint = hint(view.backend(), theme.muted_foreground);
         let line = typeface.line;
         frame
             .relative()
@@ -103,6 +103,12 @@ impl<'w> Draw<'w> for Terminal {
             .track_focus(&view.focus)
             .cursor(CursorStyle::IBeam)
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                // Leave Cmd-presses alone so Cmd-dragging a pane (or a
+                // future Cmd-click link) never starts a text selection or
+                // overwrites the clipboard on mouse-up.
+                if event.modifiers.platform {
+                    return;
+                }
                 press_view.focus.focus(window, cx);
                 press(&press_view, event, window);
             })
@@ -111,7 +117,7 @@ impl<'w> Draw<'w> for Terminal {
                 let lines = moved.trunc();
                 scroll_view.scrolled.set(moved - lines);
                 if lines != 0.
-                    && let Ok(session) = &scroll_view.session
+                    && let Some(session) = scroll_view.session()
                 {
                     // The text moves from under the selection.
                     scroll_view.clear_selection();
@@ -152,7 +158,7 @@ fn grid(
             let metrics = Metrics::measure(typeface, window);
             // A new grid moves text between rows and columns, so the
             // selection's cells no longer hold what was chosen.
-            if let Ok(session) = &resize.session
+            if let Some(session) = resize.session()
                 && session.resize(metrics.fit(bounds))
             {
                 resize.clear_selection();
@@ -160,7 +166,8 @@ fn grid(
             metrics
         },
         move |bounds, metrics, window, cx| {
-            let Ok(session) = &view.session else {
+            // Still opening: its background alone, until the shell is there.
+            let Some(session) = view.session() else {
                 return;
             };
             let screen = session.screen();
@@ -215,7 +222,7 @@ fn spot_at(view: &TerminalView, screen: &Screen, position: Point<Pixels>) -> Opt
 /// A left press on the grid starts a selection: one click at a cell, two
 /// its word, three its line.
 fn press(view: &TerminalView, event: &MouseDownEvent, window: &mut Window) {
-    let Ok(session) = &view.session else {
+    let Some(session) = view.session() else {
         return;
     };
     let screen = session.screen();
@@ -240,7 +247,7 @@ fn follow_pointer(view: &Rc<TerminalView>, window: &mut Window) {
             moved.selecting.set(false);
             return;
         }
-        let Ok(session) = &moved.session else {
+        let Some(session) = moved.session() else {
             return;
         };
         let screen = session.screen();

@@ -10,6 +10,7 @@ pub(super) const BUILT: &[&str] = &[
     "dark",
     "kinds",
     "looks",
+    "modifiers",
     "mods",
     "regions",
     "window",
@@ -168,6 +169,10 @@ impl Workspace {
                 SharedData::new(Data::Map(appearance))
             }),
             ("window".to_owned(), SharedData::new(self.window.data())),
+            (
+                "modifiers".to_owned(),
+                SharedData::new(self.modifiers.data()),
+            ),
             (
                 "zoom".to_owned(),
                 // In hundredths, as a percent reads, not as an f32 holds it.

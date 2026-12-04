@@ -86,6 +86,13 @@ before a change, use the **moonframe-mockups** skill
 the app's components, checked and shown by `moonframe mockup` (PNGs in a
 Sheprd tab, or live in a Mockups tab), applied only once the user picks one.
 
+**"Give me 10 variations."** For versions of the whole app (its layout,
+several mods, the style, or two branches), use the same skill's
+**variants**: a folder per variant with only the files it changes, each
+opened live as the real app by `moonframe variants show` in a grid of
+windows you can use and zoom (or drawn to pictures in a Sheprd tab and a
+Variants tab), then `variants apply` for the pick.
+
 **"Add X here."** Read `~/.cache/moonframe/selection.md`
 (see "Here: the user's selection"). Open the file at the line it gives,
 use a component if one fits, `just check`, and tell the user what you added
@@ -1277,9 +1284,19 @@ end,
   ordinary message, so nothing new crosses. The shell is the main window
   and is never opened this way. `open` takes `display` (`"primary"`,
   `"external"` or an `id` from `app.displays`) and `fullscreen`, as a
-  mod's `window` key does. Close a mod's own window from its
-  `update` with `{ close = "<mod>" }`: `app:command` `close-window` runs in
-  the main window and would close that.
+  mod's `window` key does. `panel = true` opens it as a panel instead (a
+  capture card a global shortcut brings up): just below the pointer, its
+  left edge at it, kept whole on the pointer's screen (above it when there
+  is no room below); over every Space and full-screen app; taking the
+  keyboard without bringing the app forward (a non-activating panel on
+  macOS, where the pointer is read; elsewhere it opens centred); and
+  closed once another window takes the keyboard, so a click elsewhere puts
+  it away. Not with `display` or `fullscreen`. Only the app's own mods
+  (the built-in app, the user's folder, a profile's app package) may open
+  a panel: never an installed package's, an embedder's entry or a scratch
+  window, since a panel lies over every app and takes the keyboard. Close a mod's own window
+  from its `update` with `{ close = "<mod>" }`: `app:command`
+  `close-window` runs in the main window and would close that.
 - `app:window` with a folder, `{ open = "/abs/path/to/mod", state =
   "scratch", title?, closed?, send?, size?, display?, fullscreen? }`: the
   mod in that folder (its `main.luau`, outside the app's folders, read and
@@ -1710,9 +1727,12 @@ Text-like elements take their main value positionally:
   `"both"` pick the axes (long code lines that scroll sideways). Give the container
   `grow = true` or a fixed size so it has something to overflow.
 - A column that scrolls keeps what is being read in place: scrolled down,
-  its first child with a `key` showing stays where it is on screen as
-  children arrive, go or move above it (a feed a provider republishes); at
-  the top, arrivals join the top. Give the rows a `key` (`ui.row { key =
+  its first child with a `key` that starts on screen (one cut by the top
+  only when none does) stays where it is as children arrive, go or move
+  above it (a feed a provider republishes). Should that child go itself
+  (a chat dropping the steps between its messages), the next keyed child
+  that showed and is still there stays instead, so the message being read
+  stays put both ways. At the top, arrivals join the top. Give the rows a `key` (`ui.row { key =
   item.id, ... }`); a `table`'s rows take their `id` as one. `ui.list` does
   the same with its keyed rows. The GPUI window's, so far.
 - `follow = true`, with `scroll`, keeps it at its end while it is there:
@@ -1782,7 +1802,11 @@ under the pointer (styled by the `tooltip` rule, whose `transition` eases
 it in and whose delay, `"slide-fade fast ease-out 400ms"`, is how long the
 pointer rests before it shows); `context = <data>` is sent
 on a right-click, to open a context menu (with `to` like `msg`);
-`copy = "text"` puts the text on the clipboard when clicked. `selected =
+`copy = "text"` puts the text on the clipboard when clicked;
+`accessibility_label = "text"` (row, column, button, item) names the
+control for VoiceOver and UI checks, else an icon-only button takes its
+`tooltip` and a clickable row or column its `tooltip` or the words inside
+it. `selected =
 true` on a row or column matches `:selected` rules, for tabs and segments.
 
 **Actions:** `msg = <data>` calls `update(state, msg)` on the mod that drew the
