@@ -417,52 +417,56 @@ fn provider_record_live_loop_bit_depth_folder_confinement_and_privacy() {
     assert!(!non_wav.exists());
 
     // Saving inside allowed folder succeeds and reloads cleanly.
-    let wav_path = dir.path().join("take.wav");
-    provider.receive(
-        &host,
-        "recorder",
-        from_json(&json!({ "action": "save", "path": wav_path.to_string_lossy() })).unwrap(),
-    );
-    assert!(wav_path.exists());
-    assert!(!provider.buffer.is_edited());
+    #[cfg(unix)]
+    {
+        let wav_path = dir.path().join("take.wav");
+        provider.receive(
+            &host,
+            "recorder",
+            from_json(&json!({ "action": "save", "path": wav_path.to_string_lossy() })).unwrap(),
+        );
+        assert!(wav_path.exists());
+        assert!(!provider.buffer.is_edited());
 
-    // Undo after save marks buffer edited again.
-    provider.receive(
-        &host,
-        "recorder",
-        from_json(&json!({ "action": "undo" })).unwrap(),
-    );
-    assert_eq!(provider.buffer.frames(), 0);
-    assert!(provider.buffer.is_edited());
+        // Undo after save marks buffer edited again.
+        provider.receive(
+            &host,
+            "recorder",
+            from_json(&json!({ "action": "undo" })).unwrap(),
+        );
+        assert_eq!(provider.buffer.frames(), 0);
+        assert!(provider.buffer.is_edited());
 
-    // Open returns uniform error for missing and out-of-root paths.
-    provider.receive(
-        &host,
-        "recorder",
-        from_json(&json!({ "action": "open", "path": outside_wav.to_string_lossy() })).unwrap(),
-    );
-    let err_outside = provider.error.clone();
-    provider.receive(
-        &host,
-        "recorder",
-        from_json(
-            &json!({ "action": "open", "path": dir.path().join("missing.wav").to_string_lossy() }),
-        )
-        .unwrap(),
-    );
-    assert_eq!(err_outside, provider.error);
+        // Open returns uniform error for missing and out-of-root paths.
+        provider.receive(
+            &host,
+            "recorder",
+            from_json(&json!({ "action": "open", "path": outside_wav.to_string_lossy() })).unwrap(),
+        );
+        let err_outside = provider.error.clone();
+        provider.receive(
+            &host,
+            "recorder",
+            from_json(
+                &json!({ "action": "open", "path": dir.path().join("missing.wav").to_string_lossy() }),
+            )
+            .unwrap(),
+        );
+        assert_eq!(err_outside, provider.error);
 
-    // Open allowed WAV file succeeds.
-    provider.receive(
-        &host,
-        "recorder",
-        from_json(&json!({ "action": "open", "path": wav_path.to_string_lossy() })).unwrap(),
-    );
-    assert_eq!(provider.buffer.frames(), 4800);
-    assert_eq!(provider.buffer.depth, BitDepth::Float32);
-    assert!(!provider.buffer.is_edited());
+        // Open allowed WAV file succeeds.
+        provider.receive(
+            &host,
+            "recorder",
+            from_json(&json!({ "action": "open", "path": wav_path.to_string_lossy() })).unwrap(),
+        );
+        assert_eq!(provider.buffer.frames(), 4800);
+        assert_eq!(provider.buffer.depth, BitDepth::Float32);
+        assert!(!provider.buffer.is_edited());
+    }
 }
 
+#[cfg(unix)]
 #[test]
 fn opening_multiple_files_invalidates_cached_waveforms() {
     let dir = tempfile::tempdir().unwrap();
@@ -628,26 +632,103 @@ fn stream_resampler_matches_continuous_resampling_across_uneven_chunks() {
     assert_eq!(out, vec![0.0]);
 }
 
+#[cfg(unix)]
 #[test]
-fn open_rejects_oversized_wav_files() {
+fn open_rejects_oversized_and_symlinked_wav_files() {
     let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
 
-    // Small file: read_bounded accepts at the exact limit and rejects above it.
+    // Small file: open_wav accepts at the exact limit and rejects above it.
     let small = root.join("small.wav");
     fs::write(&small, [0u8; 16]).unwrap();
-    assert_eq!(read_bounded(&small, 16).unwrap().len(), 16);
-    assert_eq!(read_bounded(&small, 15).unwrap_err(), OPEN_FAILED);
+    let (_, bytes) = open_wav(&small.to_string_lossy(), std::slice::from_ref(&root), 16).unwrap();
+    assert_eq!(bytes.len(), 16);
+    assert_eq!(
+        open_wav(&small.to_string_lossy(), std::slice::from_ref(&root), 15).unwrap_err(),
+        OPEN_FAILED
+    );
+
+    // Symlink inside the allowed folder pointing outside is rejected.
+    let secret = outside.path().join("secret.wav");
+    fs::write(&secret, [1u8; 16]).unwrap();
+    let link = root.join("link.wav");
+    std::os::unix::fs::symlink(&secret, &link).unwrap();
+    assert_eq!(
+        open_wav(&link.to_string_lossy(), std::slice::from_ref(&root), 64).unwrap_err(),
+        OPEN_FAILED
+    );
 
     // Sparse file one byte past MAX_WAV_OPEN_BYTES: rejected before reading.
     let giant = root.join("giant.wav");
     let f = fs::File::create(&giant).unwrap();
     f.set_len(MAX_WAV_OPEN_BYTES + 1).unwrap();
     drop(f);
-    let err = resolve_open_path(&giant.to_string_lossy(), &[root]).unwrap_err();
-    assert_eq!(err, OPEN_FAILED);
     assert_eq!(
-        read_bounded(&giant, MAX_WAV_OPEN_BYTES).unwrap_err(),
+        open_wav(&giant.to_string_lossy(), &[root], MAX_WAV_OPEN_BYTES).unwrap_err(),
         OPEN_FAILED
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn save_is_pinned_to_verified_directory_handle() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let sub = root.join("sub");
+    fs::create_dir(&sub).unwrap();
+
+    let target = prepare_save(
+        &sub.join("take.wav").to_string_lossy(),
+        std::slice::from_ref(&root),
+    )
+    .unwrap();
+
+    // Simulate a TOCTOU directory swap after validation: move `sub` aside and
+    // plant a symlink at `sub` pointing outside the allowed folder.
+    let moved = root.join("moved");
+    fs::rename(&sub, &moved).unwrap();
+    std::os::unix::fs::symlink(outside.path(), &sub).unwrap();
+
+    // Writing through the pinned directory handle must land in the original
+    // verified directory (`moved`), never in `outside`.
+    target.write_atomic(b"RIFFdemo").unwrap();
+    assert!(!outside.path().join("take.wav").exists());
+    assert_eq!(fs::read(moved.join("take.wav")).unwrap(), b"RIFFdemo");
+}
+
+#[test]
+fn buffer_caps_undo_history_memory_and_recording_length() {
+    let mut buf = AudioBuffer::from_channels(
+        vec![vec![0.5; 100], vec![0.5; 100]],
+        48_000,
+        BitDepth::Pcm24,
+    );
+    // Stereo buffer: 200 samples total (100 frames). Cap history at 350 samples
+    // so repeated edits must evict old snapshots instead of multiplying memory.
+    buf.set_limits(200, 350);
+
+    for _ in 0..20 {
+        assert!(buf.delete_range(0, 1));
+        assert!(buf.history_sample_count() <= 350);
+    }
+    while buf.undo() {
+        assert!(buf.history_sample_count() <= 350);
+    }
+    while buf.redo() {
+        assert!(buf.history_sample_count() <= 350);
+    }
+
+    // Recording/insertion cannot grow the buffer past `max_frames()`.
+    let chunk = vec![vec![0.25; 500], vec![0.25; 500]];
+    let end = buf.overwrite_at_raw(0, &chunk, 48_000);
+    assert_eq!(end, buf.max_frames());
+    assert_eq!(buf.frames(), 100);
+    let inserted_end = buf.insert_at_raw(0, &chunk, 48_000);
+    assert_eq!(inserted_end, 0);
+    assert_eq!(buf.frames(), 100);
+    let replaced_end = buf.replace_range(10, 20, &chunk, 48_000);
+    assert_eq!(replaced_end, 20);
+    assert_eq!(buf.frames(), 100);
 }

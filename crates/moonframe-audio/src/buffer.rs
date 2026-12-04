@@ -9,6 +9,12 @@ pub const FLOOR_DB: f32 = -60.0;
 pub const DEFAULT_SAMPLE_RATE: u32 = 48_000;
 /// Maximum undo history depth kept in memory.
 const MAX_UNDO: usize = 32;
+/// Maximum total `f32` samples across all channels in a single buffer
+/// (64M samples = 256 MiB, ~11.6 min stereo or ~23 min mono at 48 kHz).
+pub const MAX_BUFFER_SAMPLES: usize = 64 * 1024 * 1024;
+/// Maximum total `f32` samples retained across both undo and redo stacks
+/// (64M samples = 256 MiB), bounding total buffer + history memory to ~512 MiB.
+pub const MAX_HISTORY_SAMPLES: usize = 64 * 1024 * 1024;
 
 /// Downsampled waveform envelope for one channel.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,6 +32,12 @@ pub struct AudioSnapshot {
     pub revision: u64,
 }
 
+impl AudioSnapshot {
+    fn sample_count(&self) -> usize {
+        self.channels.iter().map(Vec::len).sum()
+    }
+}
+
 /// A planar audio buffer (`channels[ch][frame]`, `-1.0..=1.0`) with undo/redo.
 #[derive(Clone, Debug)]
 pub struct AudioBuffer {
@@ -37,6 +49,8 @@ pub struct AudioBuffer {
     saved_revision: Option<u64>,
     undo_stack: Vec<AudioSnapshot>,
     redo_stack: Vec<AudioSnapshot>,
+    max_buffer_samples: usize,
+    max_history_samples: usize,
 }
 
 impl Default for AudioBuffer {
@@ -57,11 +71,17 @@ impl AudioBuffer {
             saved_revision: Some(0),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            max_buffer_samples: MAX_BUFFER_SAMPLES,
+            max_history_samples: MAX_HISTORY_SAMPLES,
         }
     }
 
     pub fn from_channels(channels: Vec<Vec<f32>>, sample_rate: u32, depth: BitDepth) -> Self {
-        let normalized = normalize_channels(channels);
+        let mut normalized = normalize_channels(channels);
+        let max_frames = MAX_BUFFER_SAMPLES / normalized.len().max(1);
+        for channel in &mut normalized {
+            channel.truncate(max_frames);
+        }
         Self {
             channels: normalized,
             sample_rate: sample_rate.max(1),
@@ -71,7 +91,15 @@ impl AudioBuffer {
             saved_revision: Some(0),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            max_buffer_samples: MAX_BUFFER_SAMPLES,
+            max_history_samples: MAX_HISTORY_SAMPLES,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_limits(&mut self, max_buffer_samples: usize, max_history_samples: usize) {
+        self.max_buffer_samples = max_buffer_samples;
+        self.max_history_samples = max_history_samples;
     }
 
     /// Whether the buffer differs from the last saved or opened revision.
@@ -110,13 +138,72 @@ impl AudioBuffer {
         self.revision = snapshot.revision;
     }
 
-    /// Pushes a previously captured [`AudioSnapshot`] onto the undo stack.
+    /// Total `f32` samples retained across both undo and redo stacks.
+    pub fn history_sample_count(&self) -> usize {
+        self.undo_stack
+            .iter()
+            .chain(&self.redo_stack)
+            .map(AudioSnapshot::sample_count)
+            .sum()
+    }
+
+    /// Maximum frames allowed for the current channel count within the sample budget.
+    pub fn max_frames(&self) -> usize {
+        self.max_buffer_samples / self.channel_count()
+    }
+
+    /// Remaining frame capacity before hitting the sample budget.
+    pub fn remaining_frame_capacity(&self) -> usize {
+        self.max_frames().saturating_sub(self.frames())
+    }
+
+    fn trim_history(&mut self, evict_undo_first: bool) {
+        while self.history_sample_count() > self.max_history_samples {
+            let removed = if evict_undo_first {
+                if !self.undo_stack.is_empty() {
+                    self.undo_stack.remove(0);
+                    true
+                } else if self.redo_stack.len() > 1 {
+                    self.redo_stack.remove(0);
+                    true
+                } else {
+                    false
+                }
+            } else if !self.redo_stack.is_empty() {
+                self.redo_stack.remove(0);
+                true
+            } else if self.undo_stack.len() > 1 {
+                self.undo_stack.remove(0);
+                true
+            } else {
+                false
+            };
+            if !removed {
+                self.undo_stack.clear();
+                self.redo_stack.clear();
+                break;
+            }
+        }
+    }
+
+    /// Pushes a previously captured [`AudioSnapshot`] onto the undo stack,
+    /// evicting the oldest entries to stay within `MAX_UNDO` and the history sample budget.
     pub fn push_snapshot(&mut self, snapshot: AudioSnapshot) {
-        if self.undo_stack.len() >= MAX_UNDO {
+        self.redo_stack.clear();
+        let incoming = snapshot.sample_count();
+        if incoming > self.max_history_samples {
+            self.undo_stack.clear();
+            return;
+        }
+        while self.undo_stack.len() >= MAX_UNDO
+            || self.history_sample_count().saturating_add(incoming) > self.max_history_samples
+        {
+            if self.undo_stack.is_empty() {
+                break;
+            }
             self.undo_stack.remove(0);
         }
         self.undo_stack.push(snapshot);
-        self.redo_stack.clear();
     }
 
     pub fn channel_count(&self) -> usize {
@@ -172,6 +259,7 @@ impl AudioBuffer {
             sample_rate: std::mem::replace(&mut self.sample_rate, prev.sample_rate),
             revision: std::mem::replace(&mut self.revision, prev.revision),
         });
+        self.trim_history(true);
         true
     }
 
@@ -184,6 +272,7 @@ impl AudioBuffer {
             sample_rate: std::mem::replace(&mut self.sample_rate, next.sample_rate),
             revision: std::mem::replace(&mut self.revision, next.revision),
         });
+        self.trim_history(false);
         true
     }
 
@@ -225,17 +314,19 @@ impl AudioBuffer {
             self.sample_rate = incoming_rate;
         }
         let incoming = self.match_channels(recorded);
-        let len = incoming.first().map_or(0, Vec::len);
+        let max_frames = self.max_frames();
+        let start = start_frame.min(self.frames()).min(max_frames);
+        let avail = max_frames.saturating_sub(start);
+        let len = incoming.first().map_or(0, Vec::len).min(avail);
         if len == 0 {
-            return start_frame;
+            return start;
         }
-        let start = start_frame.min(self.frames());
         let end = start + len;
         for (dest, src) in self.channels.iter_mut().zip(&incoming) {
             if dest.len() < end {
                 dest.resize(end, 0.0);
             }
-            dest[start..end].copy_from_slice(src);
+            dest[start..end].copy_from_slice(&src[..len]);
         }
         self.bump_revision();
         end
@@ -264,13 +355,14 @@ impl AudioBuffer {
             self.sample_rate = incoming_rate;
         }
         let incoming = self.match_channels(recorded);
-        let len = incoming.first().map_or(0, Vec::len);
+        let avail = self.remaining_frame_capacity();
+        let len = incoming.first().map_or(0, Vec::len).min(avail);
         if len == 0 {
-            return at_frame;
+            return at_frame.min(self.frames());
         }
         let at = at_frame.min(self.frames());
         for (dest, src) in self.channels.iter_mut().zip(&incoming) {
-            dest.splice(at..at, src.iter().copied());
+            dest.splice(at..at, src[..len].iter().copied());
         }
         self.bump_revision();
         at + len
@@ -304,9 +396,11 @@ impl AudioBuffer {
         let incoming = self.match_channels(&recorded);
         let start = start_frame.min(self.frames());
         let end = end_frame.min(self.frames()).max(start);
-        let inserted = incoming.first().map_or(0, Vec::len);
+        let kept_after_remove = self.frames().saturating_sub(end - start);
+        let avail = self.max_frames().saturating_sub(kept_after_remove);
+        let inserted = incoming.first().map_or(0, Vec::len).min(avail);
         for (dest, src) in self.channels.iter_mut().zip(&incoming) {
-            dest.splice(start..end, src.iter().copied());
+            dest.splice(start..end, src[..inserted].iter().copied());
         }
         self.bump_revision();
         start + inserted

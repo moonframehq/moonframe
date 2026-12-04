@@ -27,8 +27,8 @@ mod tests;
 
 pub use {
     buffer::{
-        AudioBuffer, AudioSnapshot, ChannelPeaks, DEFAULT_SAMPLE_RATE, FLOOR_DB, StreamResampler,
-        level_db, peak_db,
+        AudioBuffer, AudioSnapshot, ChannelPeaks, DEFAULT_SAMPLE_RATE, FLOOR_DB,
+        MAX_BUFFER_SAMPLES, MAX_HISTORY_SAMPLES, StreamResampler, level_db, peak_db,
     },
     device::{AudioBackend, CaptureStream, DeviceInfo, PlaybackStream, SystemBackend},
     wav::{BitDepth, DecodedWav, decode as decode_wav, encode as encode_wav},
@@ -36,10 +36,7 @@ pub use {
 
 use {
     buffer::channel_name,
-    files::{
-        MAX_WAV_OPEN_BYTES, OPEN_FAILED, read_allowed_folders, read_bounded, resolve_open_path,
-        resolve_save_path, write_atomic,
-    },
+    files::{MAX_WAV_OPEN_BYTES, OPEN_FAILED, open_wav, prepare_save, read_allowed_folders},
     moonframe_core::Data,
     moonframe_providers::{Handle, Mods, Native, from_json, owner, to_json},
     serde_json::{Value, json},
@@ -409,22 +406,29 @@ impl AudioProvider {
                 let converted = resampler.push(&chunk);
                 let added = converted.first().map_or(0, Vec::len);
                 if added > 0 {
+                    let prev_cursor = *cursor_frame;
                     let end_frame = if *replacing_selection {
                         self.buffer
-                            .insert_at_raw(*cursor_frame, &converted, *target_rate)
+                            .insert_at_raw(prev_cursor, &converted, *target_rate)
                     } else {
                         self.buffer
-                            .overwrite_at_raw(*cursor_frame, &converted, *target_rate)
+                            .overwrite_at_raw(prev_cursor, &converted, *target_rate)
                     };
-                    *cursor_frame = end_frame;
-                    *has_captured = true;
-                    let start_sec = self.buffer.seconds_at(*start_frame);
-                    let end_sec = self.buffer.seconds_at(end_frame);
-                    self.playhead_frame = end_frame.min(self.buffer.frames());
-                    self.recording_range = Some(RangeSec {
-                        start: start_sec,
-                        end: end_sec,
-                    });
+                    let written = end_frame.saturating_sub(prev_cursor);
+                    if written > 0 {
+                        *cursor_frame = end_frame;
+                        *has_captured = true;
+                        self.playhead_frame = end_frame.min(self.buffer.frames());
+                        self.recording_range = Some(RangeSec {
+                            start: self.buffer.seconds_at(*start_frame),
+                            end: self.buffer.seconds_at(end_frame),
+                        });
+                    }
+                    if written < added {
+                        self.error = Some("Recording reached maximum length".into());
+                        self.stop_active(false);
+                        return;
+                    }
                 }
                 self.update_meters(&levels);
                 self.dirty_publish = true;
@@ -666,8 +670,7 @@ impl AudioProvider {
                     .get("path")
                     .and_then(Value::as_str)
                     .ok_or(OPEN_FAILED)?;
-                let path = resolve_open_path(raw, &self.allowed_folders)?;
-                let bytes = read_bounded(&path, MAX_WAV_OPEN_BYTES)?;
+                let (path, bytes) = open_wav(raw, &self.allowed_folders, MAX_WAV_OPEN_BYTES)?;
                 let decoded = wav::decode(&bytes).map_err(|_| OPEN_FAILED.to_owned())?;
                 self.buffer = AudioBuffer::from_channels(
                     decoded.channels,
@@ -695,18 +698,17 @@ impl AudioProvider {
                     .map(PathBuf::from)
                     .or_else(|| self.file_path.clone())
                     .ok_or("Missing destination `path`")?;
-                let (canonical_parent, target_path) =
-                    resolve_save_path(&raw.to_string_lossy(), &self.allowed_folders)?;
+                let target = prepare_save(&raw.to_string_lossy(), &self.allowed_folders)?;
                 let depth = payload
                     .get("depth")
                     .and_then(Value::as_str)
                     .and_then(BitDepth::parse)
                     .unwrap_or(self.buffer.depth);
                 let bytes = wav::encode(&self.buffer.channels, self.buffer.sample_rate, depth)?;
-                write_atomic(&canonical_parent, &target_path, &bytes)?;
+                target.write_atomic(&bytes)?;
                 self.buffer.depth = depth;
                 self.buffer.mark_saved();
-                self.file_path = Some(target_path);
+                self.file_path = Some(target.into_path());
                 self.error = None;
                 self.dirty_publish = true;
                 Ok(())

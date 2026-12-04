@@ -226,6 +226,9 @@ pub fn decode(bytes: &[u8]) -> Result<DecodedWav, String> {
 
     let frame_bytes = channels_usize * bytes_per_sample;
     let frames = payload.len() / frame_bytes;
+    if frames.saturating_mul(channels_usize) > crate::buffer::MAX_BUFFER_SAMPLES {
+        return Err("WAV file exceeds maximum supported length".into());
+    }
     let mut channels = vec![Vec::with_capacity(frames); channels_usize];
 
     for frame in 0..frames {
