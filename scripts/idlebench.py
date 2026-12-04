@@ -42,10 +42,9 @@ def parse_args():
 
 
 def measure(name, args, out):
-    """Runs one app idle; returns its row of the report."""
-    folder = out / name
-    shutil.rmtree(folder, ignore_errors=True)
-    folder.mkdir(parents=True)
+    """Runs one app idle; returns its row of the report. Each run gets a
+    folder of its own, made new in `out`: nothing there is ever deleted."""
+    folder = Path(tempfile.mkdtemp(prefix=f"{name}-", dir=out))
     root = folder / "run"
     env = tabbench.isolated_env(root)
     user = root / "user"
@@ -120,9 +119,12 @@ def main():
     args = parse_args()
     if not Path(args.binary).exists():
         sys.exit(f"idlebench: no {args.binary}; build it with: cargo build --release -p moonframe-app --features profiler")
-    names = list(args.apps) or ["app"]
-    if args.all:
-        names = ["app"] + sorted(path.parent.name for path in (REPO / "examples").glob("*/moonframe.toml"))
+    examples = sorted(path.parent.name for path in (REPO / "examples").glob("*/moonframe.toml"))
+    names = ["app", *examples] if args.all else list(args.apps) or ["app"]
+    # Only names of apps here: never a path, which could reach outside.
+    unknown = [name for name in names if name != "app" and name not in examples]
+    if unknown:
+        sys.exit(f"idlebench: no example app named {', '.join(unknown)}; these are: {', '.join(examples)}")
     # Absolute: the app takes only an absolute MOONFRAME_FRAME_LOG.
     out = Path(args.out).resolve() if args.out else Path(tempfile.mkdtemp(prefix="idlebench-"))
     out.mkdir(parents=True, exist_ok=True)

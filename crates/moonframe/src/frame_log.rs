@@ -72,11 +72,19 @@ pub(crate) fn schedule(window: &mut Window, cx: &App) {
                 let Ok(line) = cx.update(|window, _| snapshot(window)) else {
                     return;
                 };
-                let appended = OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&path)
-                    .and_then(|mut file| writeln!(file, "{line}"));
+                // The file is written off the main thread: a slow disk must
+                // not hold up a frame, least of all the ones being timed.
+                let file = path.clone();
+                let appended = cx
+                    .background_executor()
+                    .spawn(async move {
+                        OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(&file)
+                            .and_then(|mut file| writeln!(file, "{line}"))
+                    })
+                    .await;
                 if let Err(error) = appended {
                     tracing::warn!("frame log {}: {error}", path.display());
                     return;
