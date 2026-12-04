@@ -42,8 +42,17 @@ fn pressed(keystroke: &Keystroke) -> Pressed<'_> {
 pub(crate) fn intercept(cx: &mut Context<MoonframeApp>) -> Subscription {
     let app = cx.entity().downgrade();
     cx.intercept_keystrokes(move |event, window, cx| {
-        if event.keystroke.key == "escape" && cx.stop_active_drag(window) {
-            cx.stop_propagation();
+        if event.keystroke.key == "escape" && cx.has_active_drag() {
+            crate::render::cancel_carry();
+            if cx.stop_active_drag(window) {
+                cx.stop_propagation();
+                return;
+            }
+        }
+        // GPUI synthesizes a bare modifier keystroke when a modifier key is
+        // pressed and released alone; stopping propagation on it skips
+        // `dispatch_modifiers_changed_event` and leaves `app.modifiers` stuck.
+        if event.keystroke.is_modifier_key() {
             return;
         }
         let taken = app

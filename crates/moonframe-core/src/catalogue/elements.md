@@ -8,7 +8,7 @@ Text-like elements take their main value positionally: `ui.text "hi"`,
 
 | Element | Use it for | Keys (besides children) |
 | --- | --- | --- |
-| `ui.row { ... }`, `ui.column { ... }` | any box of children; with `msg`/`command` the whole box is clickable (rows, tabs, tiles); `drag = true` makes it a title bar that moves the window | frame keys, `align`, `justify`, `wrap`, `selected`, `drag`, `key` (names it among its siblings: with a `transition` rule it grows in as it appears and shrinks away as it goes; with `rise` it fills its box and comes up from below it whole, once the one it replaces has sunk away; in a column that scrolls, scrolled down, the first keyed child showing stays where it is on screen as children arrive, go or move above it, in the GPUI window), `msg`/`to`, `command` or `window` (a mod opened in a window of its own), pointer keys, extras |
+| `ui.row { ... }`, `ui.column { ... }` | any box of children; with `msg`/`command` the whole box is clickable (rows, tabs, tiles); `drag = true` makes it a title bar that moves the window | frame keys, `align`, `justify`, `wrap`, `selected`, `drag`, `key` (names it among its siblings: with a `transition` rule it grows in as it appears and shrinks away as it goes; with `rise` it fills its box and comes up from below it whole, once the one it replaces has sunk away; in a column that scrolls, scrolled down, the first keyed child starting on screen stays where it is as children arrive, go or move above it, the next one showing when it goes itself, in the GPUI window), `msg`/`to`, `command` or `window` (a mod opened in a window of its own), pointer keys, extras |
 | `ui.panel { ... }` | a titled section with header actions over a body | frame keys, `title`, `actions = { elements }` |
 | `ui.hsplit { ... }`, `ui.vsplit { ... }` | areas the user resizes by dragging; a clicked divider also moves with the arrow keys (16 px, 64 with Shift), Home and End take the pane before it to its `min` and `max`, and a double-click puts back the `reset` size of a pane beside it (the one before, else after), else a starting `size` the same way; children must be `ui.pane` | `id`, `divider`, `resize` (sent once the user lets go of a divider, or moves it by key or double-click, with `sizes`, each pane's whole pixels in order, 0 for a hidden one: keep them in state and pass them back as the panes' `size`, and they survive a relaunch), `to` |
 | `ui.pane { ... }` | one side of a split; slides in and out when `visible` changes; `lazy = true` starts what it mounts only once it first shows, and keeps it asleep (not run, not drawn) while hidden | `size`, `reset` (the size a double-click on its divider puts it back to, apart from `size`: the app's default when `size` passes back the user's kept one; else the starting `size`), `min`, `max`, `fixed`, `visible`, `lazy`, `gap`, `padding`, `surface`, `scroll` |
@@ -206,12 +206,21 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   shape (`crosshair`, `grab`, `grabbing`, `ew-resize`, `ns-resize`,
   `nwse-resize`, `nesw-resize`, `move`, `pointer`, `text`, `not-allowed`).
 - **Drag and drop** (`row`, `column`): `carry = <data>` lets the user drag
-  it (a card, a row, a calendar event); a box of its size, the `carry`
+  it (a card, a row, a pane); a box of its size, the `carry`
   rule, follows the pointer while it dims, and a click still clicks.
+  `carry_on = "cmd" | "secondary" | "alt" | "ctrl" | "shift"` gates
+  dragging behind a modifier key so unmodified drags pass through to
+  inner controls (such as terminals or text inputs); `carry_label = <text>`
+  draws a compact chip beside the pointer instead of a full-sized box;
+  `carry_end = <msg>` fires when the drag finishes (`phase = "drop" | "outside" | "cancel"`
+  with window `x`, `y`, `carry`, and held modifiers). `app.modifiers`
+  exposes live `{ cmd, secondary, alt, ctrl, shift }` booleans (redrawing
+  only views that read it).
   `accept = <msg>` on another row or column is sent as it moves over it
   (`phase = "over"`), off it (`"leave"`) and is dropped on it (`"drop"`),
-  with `carry` (the data), `from` (the mod that drew it), and `x`, `y`
-  (fractions of the target's box: before or after a row's middle) added.
+  with `carry` (the data), `from` (the mod that drew it), `x`, `y`
+  (fractions of the target's box), held modifier booleans, and
+  `other_window = true` when dragged from another window added.
   The innermost target takes the drop; nothing follows a drop, so clear
   what `over` showed then. Other entered targets hear `leave` when the
   drag ends, including cancellation. Not with `pointer` or `drag`.
@@ -251,6 +260,13 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   every window, 0.8 to 2, kept across launches and read as `app.zoom`:
   text, controls and every length a mod gives grow; what the app tells
   mods about sizes stays in their own pixels.
+- **Variants:** `{ to = "app:variants", msg = { try = "/abs/x.variants",
+  variant = "b" } }` opens one version of the app from a folder
+  `moonframe variants` drew live, in a window of its own that keeps
+  nothing, once the user says yes in a system dialog. Only in Developer
+  Mode, only from the Variants tab's own mod for the folder it shows, and
+  never a variant that names another `binary` or `app` (the
+  `variant-grid` component's Try live).
 - **Text edits:** `{ to = "app:edit", msg = { field = "notes", wrap = {
   "**", "**" } } }` edits the mod's `ui.input` with that `id` around its
   selection, keeping undo and focus: `wrap` puts the two around it (or
@@ -287,7 +303,10 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   mod sizes it with `mod { window = { size = { width, height }, min_size
   = { width, height } } }`. `{ open = "/abs/folder", state = "scratch",
   title?, closed? }` opens the mod in a folder outside the app in a window
-  of its own whose state is thrown away as it closes.
+  of its own whose state is thrown away as it closes. `{ open = "<mod>",
+  panel = true }` opens it as a panel just below the pointer, over every
+  Space and full-screen app, without bringing the app forward, closed once
+  another window takes the keyboard.
 - **Extras** (`row`, `column`, `button`, `item`, `text`, `icon`, `image`,
   `badge`):
   - `tooltip = "text"` shows under the pointer, styled by the `tooltip` rule.

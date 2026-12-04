@@ -91,8 +91,10 @@ impl Workspace {
         asker.is_none_or(|asker| holds(asker, owner) || self.own_module(asker))
     }
 
-    /// Whether the module `name` comes from one of the app's own folders.
-    fn own_module(&self, name: &str) -> bool {
+    /// Whether the module `name` comes from one of the app's own folders
+    /// (the built-in app, the user's folder, a profile's app package):
+    /// never an installed package, an embedder's entry or a scratch mod.
+    pub fn own_module(&self, name: &str) -> bool {
         self.slot(name)
             .and_then(Slot::source)
             .is_some_and(|source| self.roots.in_app_layer(source))
