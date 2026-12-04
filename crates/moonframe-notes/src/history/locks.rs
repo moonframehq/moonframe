@@ -56,11 +56,9 @@ pub(super) fn walk_authorship(
         }
     }
 
+    // Each commit's line counts, newest first, replayed oldest first below.
+    let mut steps: Vec<LineStep> = Vec::new();
     for (idx, entry) in entries.iter().enumerate() {
-        // Pure rename/link-rewrite commits should not steal authorship of blocks.
-        if entry.moved {
-            continue;
-        }
         let oid = ObjectId::from_hex(entry.oid.as_bytes())
             .map_err(|e| Error::Invalid(format!("oid: {e}")))?;
         let commit_path = entry.path.as_deref().unwrap_or(path);
@@ -94,6 +92,16 @@ pub(super) fn walk_authorship(
             author_name: entry.author_name.clone(),
             at_ms: entry.at_ms,
         };
+        steps.push(LineStep {
+            // A move takes no one's text: what it adds stays unattributed.
+            by: (!entry.moved).then(|| who.clone()),
+            before: owned_counts(&before.lines),
+            after: owned_counts(&after.lines),
+        });
+        // Pure rename/link-rewrite commits should not steal authorship of blocks.
+        if entry.moved {
+            continue;
+        }
 
         // Blocks: first commit (newest -> oldest) that changed an anchored block owns it.
         for (id, slot) in &mut authorship.blocks {
@@ -155,26 +163,9 @@ pub(super) fn walk_authorship(
                 *slot = Some(who.clone());
             }
         }
-
-        // Lines, so prose with no `^anchor` is a person's too: each belongs to
-        // the newest commit that added it. A line someone else only added text
-        // beside keeps its author.
-        // With n copies before and m after, this commit added copies n..m.
-        let (added, kept) = (line_counts(&after.lines), line_counts(&before.lines));
-        for (line, copies) in &mut authorship.lines {
-            let line = line.as_str();
-            let (from, to) = (
-                kept.get(line).copied().unwrap_or(0),
-                added.get(line).copied().unwrap_or(0),
-            );
-            for slot in copies.iter_mut().take(to).skip(from) {
-                if slot.is_none() {
-                    *slot = Some(who.clone());
-                }
-            }
-        }
     }
 
+    replay_lines(&mut authorship.lines, &steps);
     Ok(authorship)
 }
 
@@ -303,6 +294,74 @@ fn count(titles: &[String], title: &str) -> usize {
     titles.iter().filter(|t| *t == title).count()
 }
 
+/// One commit's effect on a note's lines: who made it (`None` for a move)
+/// and each line's number of copies before and after.
+struct LineStep {
+    by: Option<ChangedBy>,
+    before: BTreeMap<String, usize>,
+    after: BTreeMap<String, usize>,
+}
+
+fn owned_counts(lines: &[(String, bool)]) -> BTreeMap<String, usize> {
+    line_counts(lines)
+        .into_iter()
+        .map(|(line, n)| (line.to_string(), n))
+        .collect()
+}
+
+/// Lines, so prose with no `^anchor` is a person's too: replays `steps`
+/// (newest first) from the oldest, keeping who added each copy of each line
+/// still in the note. Copies there before the oldest commit in view, or added
+/// by a move, have no author, so stay locked. When copies go, an agent's go
+/// first: whose copy was removed cannot be told, and a person's is kept.
+fn replay_lines(lines: &mut BTreeMap<String, Vec<Option<ChangedBy>>>, steps: &[LineStep]) {
+    for (line, copies) in lines.iter_mut() {
+        let wanted = copies.len();
+        let count = |counts: &BTreeMap<String, usize>| counts.get(line).copied().unwrap_or(0);
+        let mut owners: Vec<Option<ChangedBy>> = match steps.last() {
+            Some(oldest) => vec![None; count(&oldest.before)],
+            None => Vec::new(),
+        };
+        for step in steps.iter().rev() {
+            let (from, to) = (count(&step.before), count(&step.after));
+            fit(&mut owners, from);
+            if to > from {
+                owners.extend(std::iter::repeat_n(step.by.clone(), to - from));
+            } else {
+                drop_copies(&mut owners, from - to);
+            }
+        }
+        fit(&mut owners, wanted);
+        *copies = owners;
+    }
+}
+
+/// Makes `owners` hold `n` copies where history disagrees (merges, edits it
+/// missed): copies it lacks have no author, ones it has too many of go as
+/// [`drop_copies`] picks.
+fn fit(owners: &mut Vec<Option<ChangedBy>>, n: usize) {
+    let extra = owners.len().saturating_sub(n);
+    drop_copies(owners, extra);
+    owners.resize(n, None);
+}
+
+/// Removes `n` copies' owners, an agent's (newest first) before a person's.
+fn drop_copies(owners: &mut Vec<Option<ChangedBy>>, n: usize) {
+    for _ in 0..n {
+        let automated = owners
+            .iter()
+            .rposition(|by| by.as_ref().is_some_and(|by| !by.locks_automated()));
+        match automated {
+            Some(at) => {
+                owners.remove(at);
+            },
+            None => {
+                owners.pop();
+            },
+        }
+    }
+}
+
 fn line_counts(lines: &[(String, bool)]) -> BTreeMap<&str, usize> {
     let mut counts = BTreeMap::new();
     for (line, _) in lines {
@@ -311,31 +370,30 @@ fn line_counts(lines: &[(String, bool)]) -> BTreeMap<&str, usize> {
     counts
 }
 
-/// The first of the person's lines (`locked`) in `old` that `new` no longer
-/// has as it was, if any: each must still be there, in order, word for word
-/// (indentation included) and as visible as before, so wrapping it in a
-/// `%%` comment or a code fence counts as a change. Lines added around or
-/// between them (a captured bullet, a new paragraph) pass.
+/// The first of the person's lines (`locked`, once per copy of theirs) that
+/// `new` no longer has as many copies of, word for word (indentation
+/// included) and as visible as in `old`: wrapping one in a `%%` comment or a
+/// code fence counts as dropping it. Lines added anywhere pass, and so does
+/// removing a copy someone else added, whichever copy came first.
 fn dropped_line<'a>(
-    locked: &[String],
-    old: &'a [(String, bool)],
+    locked: &'a [String],
+    old: &[(String, bool)],
     new: &[(String, bool)],
 ) -> Option<&'a str> {
-    // As many copies of each line as the person wrote must stay.
     let mut owed: BTreeMap<&str, usize> = BTreeMap::new();
     for line in locked {
         *owed.entry(line.as_str()).or_insert(0) += 1;
     }
-    let mut rest = new.iter();
-    old.iter()
-        .filter(|(line, _)| {
-            owed.get_mut(line.as_str())
-                .filter(|left| **left > 0)
-                .map(|left| *left -= 1)
-                .is_some()
+    owed.into_iter()
+        .find(|(line, copies)| {
+            // Judged as it showed: a line that was hidden may stay hidden.
+            let shown = old.iter().any(|(text, shown)| text == line && *shown);
+            new.iter()
+                .filter(|(text, visible)| text == line && *visible == shown)
+                .count()
+                < *copies
         })
-        .find(|wanted| !rest.any(|line| line == *wanted))
-        .map(|(line, _)| line.as_str())
+        .map(|(line, _)| line)
 }
 
 #[derive(Default)]

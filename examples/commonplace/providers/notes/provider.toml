@@ -13,3 +13,8 @@ start    = "always"
 # vault = "~/Commonplace"
 # The mods that may change the vault; any mod may read it.
 writers = ["journal", "library", "shell", "workspace"]
+# Writers that are agents: their changes are committed as the assistant's and
+# refused where they would rewrite or hide what a person wrote. Every other
+# writer is a person's editor. (The chat agent edits files directly; those
+# changes are recorded as made outside the app.)
+assistants = []

@@ -389,3 +389,39 @@ fn backslashes_never_name_a_kept_file() {
     ));
     assert!(!moonframe_notes::is_kept_path("attachments/a\nb.png"));
 }
+
+#[test]
+fn an_agent_may_take_back_its_own_copy_whichever_comes_first() {
+    let locks = moonframe_notes::Locks {
+        lines: vec!["- first".to_string(), "- repeat".to_string()],
+        ..Default::default()
+    };
+    let with_copy = "- repeat\n- first\n- repeat\n";
+    assert!(
+        locks
+            .check_edit("n.md", with_copy, "- first\n- repeat\n")
+            .is_ok()
+    );
+    assert!(
+        locks
+            .check_edit("n.md", with_copy, "- repeat\n- first\n")
+            .is_ok()
+    );
+    assert!(locks.check_edit("n.md", with_copy, "- first\n").is_err());
+}
+
+#[test]
+fn a_removed_copy_is_taken_from_the_agent_not_the_person() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut vault = vault_in(&temp);
+    vault
+        .create_as("notes/C.md", "# C\n\nSame.\n", Actor::Assistant)
+        .unwrap();
+    let one = vault.read("notes/C.md").unwrap();
+    let two = format!("{one}\nSame.\n");
+    vault.write("notes/C.md", &two, Some(&one), "t").unwrap();
+    // A person removes one of the two: whose is unknown, so theirs stays.
+    vault.write("notes/C.md", &one, Some(&two), "t").unwrap();
+    let locks = vault.node_locks("notes/C.md").unwrap();
+    assert!(locks.lines.iter().any(|line| line == "Same."), "{locks:?}");
+}

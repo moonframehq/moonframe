@@ -348,6 +348,13 @@ impl Provider {
 impl Native for Provider {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         self.assistants = Self::mods_in(host, "assistants").into_iter().collect();
+        let people: Vec<String> = Self::writers(host)
+            .into_iter()
+            .filter(|writer| !self.assistants.contains(writer))
+            .collect();
+        if to_json(host.settings()).get("assistants").is_none() && !people.is_empty() {
+            tracing::warn!(target: "commonplace", writers = ?people, "no [settings] assistants: every writer's changes count as a person's and pass the authorship locks; list agent mods there");
+        }
         let root = vault_folder(host);
         self.open(host, root, false);
         self.publish(host);
