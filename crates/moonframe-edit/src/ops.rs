@@ -200,6 +200,13 @@ pub fn from_value(mut value: serde_json::Value) -> Result<Vec<Op>, String> {
         .collect()
 }
 
+/// The most operations one step may carry: each is checked against the
+/// whole edit, so a step of thousands would hold up whoever applies it.
+pub const MOST_OPS: usize = 500;
+/// The most clips an edit may hold, all tracks together: past it an
+/// operation that adds clips is refused.
+pub const MOST_CLIPS: usize = 10_000;
+
 /// Applies `op` to `doc`, returning its inverse. On an error `doc` is as
 /// it was.
 pub fn apply(doc: &mut Document, op: &Op) -> Result<Op, String> {
@@ -208,6 +215,12 @@ pub fn apply(doc: &mut Document, op: &Op) -> Result<Op, String> {
 
 /// Applies `ops` in order, all or none, returning one inverse for them.
 pub fn apply_all(doc: &mut Document, ops: &[Op]) -> Result<Op, String> {
+    if ops.len() > MOST_OPS {
+        return Err(format!(
+            "{} operations in one step; at most {MOST_OPS}: split it into steps",
+            ops.len()
+        ));
+    }
     let inverse = Op::Restore {
         tracks: doc.tracks.clone(),
         markers: doc.markers.clone(),
@@ -235,6 +248,10 @@ pub fn apply_all(doc: &mut Document, ops: &[Op]) -> Result<Op, String> {
         if !new.is_empty() {
             return Err(said(new.join("; ")));
         }
+    }
+    let clips = |d: &Document| d.tracks.iter().map(|t| t.clips.len()).sum::<usize>();
+    if clips(&work) > MOST_CLIPS && clips(&work) > clips(doc) {
+        return Err(format!("an edit holds at most {MOST_CLIPS} clips"));
     }
     *doc = work;
     Ok(inverse)

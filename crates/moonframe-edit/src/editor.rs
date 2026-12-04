@@ -6,15 +6,16 @@ use crate::{
     ops::{Op, apply, apply_all},
 };
 
-/// One change that can be undone: what it was called and how to go back
-/// (and forward again).
+/// One change that can be undone: what it was called, and the edit on the
+/// other side of it (before it, on the undo list; after it, on the redo
+/// list). One copy a step: the other side is the edit as it stands when
+/// the step is taken back or done again.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Step {
     pub label: String,
     /// Who made it: "you", an agent's name.
     pub by: String,
-    back: Op,
-    forth: Op,
+    other: Op,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -44,11 +45,6 @@ impl Editor {
             return Ok(());
         }
         let back = apply_all(&mut self.document, ops)?;
-        let forth = Op::Restore {
-            tracks: self.document.tracks.clone(),
-            markers: self.document.markers.clone(),
-            media: self.document.media.clone(),
-        };
         let label = match label {
             Some(label) => label.to_owned(),
             None if ops.len() == 1 => ops[0].summary(),
@@ -57,8 +53,7 @@ impl Editor {
         self.undo.push(Step {
             label,
             by: by.to_owned(),
-            back,
-            forth,
+            other: back,
         });
         if self.undo.len() > DEPTH {
             self.undo.remove(0);
@@ -71,29 +66,38 @@ impl Editor {
     /// Puts the document back as it was before the last step. False when
     /// there is nothing to undo.
     pub fn undo(&mut self) -> bool {
-        let Some(step) = self.undo.pop() else {
-            return false;
-        };
-        if apply(&mut self.document, &step.back).is_err() {
-            // Restoring cannot fail on a document it came from; should it,
-            // keep the step rather than lose it.
-            self.undo.push(step);
-            return false;
-        }
-        self.redo.push(step);
-        self.revision += 1;
-        true
+        self.cross(true)
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some(step) = self.redo.pop() else {
+        self.cross(false)
+    }
+
+    /// Takes the last step back (or does the last undone one again): the
+    /// edit becomes the step's other side, and the step moves to the other
+    /// list holding the edit as it was.
+    fn cross(&mut self, back: bool) -> bool {
+        let (from, to) = if back {
+            (&mut self.undo, &mut self.redo)
+        } else {
+            (&mut self.redo, &mut self.undo)
+        };
+        let Some(mut step) = from.pop() else {
             return false;
         };
-        if apply(&mut self.document, &step.forth).is_err() {
-            self.redo.push(step);
+        let now = Op::Restore {
+            tracks: self.document.tracks.clone(),
+            markers: self.document.markers.clone(),
+            media: self.document.media.clone(),
+        };
+        if apply(&mut self.document, &step.other).is_err() {
+            // Restoring cannot fail on a document it came from; should it,
+            // keep the step rather than lose it.
+            from.push(step);
             return false;
         }
-        self.undo.push(step);
+        step.other = now;
+        to.push(step);
         self.revision += 1;
         true
     }

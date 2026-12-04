@@ -459,3 +459,21 @@ fn a_locked_track_is_not_removed() {
             .contains("locked")
     );
 }
+
+#[test]
+fn a_step_has_a_bounded_number_of_operations() {
+    let mut doc = sample();
+    let ops: Vec<Op> = (0..crate::ops::MOST_OPS + 1)
+        .map(|n| Op::Mark {
+            marker: crate::Marker {
+                id: format!("k{n}"),
+                at: 1.0,
+                ..Default::default()
+            },
+        })
+        .collect();
+    let err = crate::apply_all(&mut doc, &ops).unwrap_err();
+    assert!(err.contains("at most"), "{err}");
+    assert!(doc.markers.is_empty());
+    assert!(crate::apply_all(&mut doc, &ops[..crate::ops::MOST_OPS]).is_ok());
+}

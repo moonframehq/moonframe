@@ -29,8 +29,9 @@ pub(crate) const ALLOWED: &[&str] = &[
 ];
 /// The most requests read in one look, so a flood cannot hold the provider.
 const MOST: usize = 32;
-/// The largest request read.
-const MOST_BYTES: u64 = 4 << 20;
+/// The largest request read: room for a step of operations (at most
+/// `moonframe_edit::ops::MOST_OPS`) and no more.
+const MOST_BYTES: u64 = 1 << 20;
 
 /// The folder this app's provider listens in, once it has started.
 static CURRENT: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
