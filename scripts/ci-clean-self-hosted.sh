@@ -3,8 +3,9 @@
 # so the next build reuses what the last one compiled
 # (docs/self-hosted-runners.md). Its .git was reset before checkout by the
 # runner's job-start hook, scripts/ci-runner-job-started.sh, which also turns
-# away everyone else's code; a runner without that hook fails here, so the
-# runner variables cannot send work to one.
+# away everyone else's code. A runner whose hook is missing, or is not this
+# checkout's copy, fails here, so the first members' job it takes shows it
+# rather than it quietly taking a fork's work.
 #
 # Feature sets, profiles, targets, and every dependency version a branch ever
 # built pile up in `target/`, so it is pruned before it fills the disk: once
@@ -16,10 +17,10 @@
 set -euo pipefail
 
 hook=${ACTIONS_RUNNER_HOOK_JOB_STARTED:-}
-[[ -n $hook && -x $hook ]] || {
-  echo "::error::This runner has no job-start hook: set ACTIONS_RUNNER_HOOK_JOB_STARTED to a copy of scripts/ci-runner-job-started.sh (docs/self-hosted-runners.md)." >&2
+if ! [[ -n $hook && -x $hook ]] || ! cmp -s "$hook" scripts/ci-runner-job-started.sh; then
+  echo "::error::This runner's job-start hook is missing or out of date: copy scripts/ci-runner-job-started.sh onto it and name the copy in ACTIONS_RUNNER_HOOK_JOB_STARTED (docs/self-hosted-runners.md)." >&2
   exit 1
-}
+fi
 
 # Runner service updates can replace .path, hiding the toolchain the VM's
 # setup installed. GITHUB_PATH applies to all later steps in this job.

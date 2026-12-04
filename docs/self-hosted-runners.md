@@ -31,6 +31,7 @@ the small jobs), Windows, and `package.yml` and `release.yml`, which sign.
 | Pull request from a fork | Hosted |
 | Pull request a bot opened (Dependabot) | Hosted |
 | Anyone else's pull request (`CONTRIBUTOR`, `NONE`, ...) | Hosted |
+| Any other event, should one be added | Hosted |
 
 Unset or empty, a variable leaves its legs hosted, so deleting it is the way
 back. A variable that is not one label or a nonempty JSON list of labels
@@ -63,8 +64,12 @@ variable is set:
   judged from the event itself, and it resets the checkout's `.git`
   (hooks removed, settings down to the origin's URL), so nothing an
   earlier job planted there runs during checkout.
-  `scripts/ci-clean-self-hosted.sh` fails on a runner without a hook, so a
-  variable naming one fails its jobs instead of running them.
+  `scripts/ci-clean-self-hosted.sh` fails unless the runner's hook is this
+  checkout's copy of the script, so a runner that joins without it, or
+  keeps an old one, fails the first members' job it takes instead of
+  quietly taking forks' work. Installing it belongs in the runners'
+  provisioning (herdr-gpui's `scripts/ci-runners/runners.sh`), and a change
+  to the hook means copying it to every runner.
 - **Approval for every outside contributor.** Settings > Actions > General
   > "Require approval for all external contributors", so no fork's run
   starts unseen.

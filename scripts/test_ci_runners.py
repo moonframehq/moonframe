@@ -136,6 +136,10 @@ class RunnerChoice(unittest.TestCase):
         for association in ("CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "NONE"):
             self.assert_hosted(pull_request(association))
 
+    def test_other_events_stay_hosted(self):
+        for event in ("merge_group", "pull_request_target", "schedule", "workflow_run"):
+            self.assert_hosted({**pull_request(), "github.event_name": event})
+
     def test_unset_variables_leave_everything_hosted(self):
         self.assert_hosted({"github.event_name": "push", "github.repository": REPO}, macos="", linux_arm="")
 
@@ -216,6 +220,41 @@ class JobStartHook(unittest.TestCase):
         (self.workspace / ".git").symlink_to(self.workspace)
         self.assertTrue(hook("push", {}, self.workspace))
         self.assertFalse((self.workspace / ".git").exists(follow_symlinks=False))
+
+
+class CleanupNeedsTheHook(unittest.TestCase):
+    """Our own jobs fail on a runner whose hook is missing or stale, so one
+    cannot quietly take forks' work."""
+
+    def cleans(self, hook):
+        with tempfile.TemporaryDirectory() as checkout:
+            checkout = Path(checkout)
+            (checkout / "scripts").mkdir()
+            current = checkout / "scripts/ci-runner-job-started.sh"
+            current.write_bytes((ROOT / "scripts/ci-runner-job-started.sh").read_bytes())
+            current.chmod(0o755)
+            git = ["git", "-C", checkout, "-c", "user.name=CI", "-c", "user.email=ci@example.com"]
+            subprocess.run([*git, "init", "-q"], check=True)
+            subprocess.run([*git, "add", "."], check=True)
+            subprocess.run([*git, "commit", "-q", "--no-gpg-sign", "-m", "checkout"], check=True)
+            env = {**os.environ, "ACTIONS_RUNNER_HOOK_JOB_STARTED": hook(checkout)}
+            return subprocess.run([ROOT / "scripts/ci-clean-self-hosted.sh"], cwd=checkout, env=env,
+                                  capture_output=True).returncode == 0
+
+    def test_a_runner_with_the_current_hook_is_cleaned(self):
+        self.assertTrue(self.cleans(lambda checkout: str(checkout / "scripts/ci-runner-job-started.sh")))
+
+    def test_a_runner_without_the_current_hook_fails(self):
+        self.assertFalse(self.cleans(lambda checkout: ""))
+        self.assertFalse(self.cleans(lambda checkout: str(checkout / "missing.sh")))
+
+        def stale(checkout):
+            old = checkout.parent / f"{checkout.name}-old-hook.sh"
+            self.addCleanup(old.unlink)
+            old.write_text("#!/bin/sh\n")
+            old.chmod(0o755)
+            return str(old)
+        self.assertFalse(self.cleans(stale))
 
 
 if __name__ == "__main__":

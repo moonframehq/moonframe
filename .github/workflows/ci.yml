@@ -66,7 +66,8 @@ jobs:
       # '["self-hosted", "macOS", "ARM64", "tart"]', move them to our own
       # machines, for members' code only: main, a manual run, and a pull
       # request from a branch here that the owner, a member, or a
-      # collaborator opened. A fork's or a bot's pull request stays hosted.
+      # collaborator opened. A fork's or a bot's pull request stays hosted,
+      # and so does any other event, should one be added to `on:`.
       # This only binds this repository's copy of the workflow: a fork's
       # pull request runs its own, so the runners' job-start hook
       # (scripts/ci-runner-job-started.sh) enforces the same rule. Unset,
@@ -75,8 +76,9 @@ jobs:
         id: runners
         env:
           MEMBERS: >-
-            ${{ github.event_name != 'pull_request' ||
-            (github.event.pull_request.head.repo.full_name == github.repository &&
+            ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+            (github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
             github.event.pull_request.user.type != 'Bot' &&
             contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association)) }}
           MACOS: ${{ vars.CI_MACOS_RUNNER }}
