@@ -49,7 +49,10 @@ fn apply(saved: &mut Saved, job: Job) -> bool {
         Job::Seen(mut seen) => {
             // The store lists them in no set order.
             seen.sort();
-            let next = record::merge(&saved.kept, seen, now());
+            // One first seen now is after the last forget, even within its
+            // millisecond.
+            let now = now().max(saved.forgotten.saturating_add(1));
+            let next = record::merge(&saved.kept, seen, now);
             let changed = saved.kept != next;
             saved.kept = next;
             changed
@@ -83,9 +86,13 @@ impl Writer {
                     }
                     if changed {
                         // Another instance of the app may have had them
-                        // forgotten since: that holds here too.
-                        saved.forgotten = saved.forgotten.max(vault.read().forgotten);
-                        vault.write(&saved.kept, saved.forgotten);
+                        // forgotten since: that holds here too. Under the
+                        // lock, so none forgets between the read and the
+                        // save.
+                        vault.locked(|| {
+                            saved.forgotten = saved.forgotten.max(vault.read().forgotten);
+                            vault.write(&saved.kept, saved.forgotten);
+                        });
                     }
                     let (count, settled) = &*done;
                     if let Ok(mut count) = count.lock() {
@@ -194,6 +201,16 @@ mod tests {
             .map(|kept| kept.properties["Name"].clone())
             .collect();
         assert!(!names.contains(&"sid".to_owned()), "{names:?}");
+    }
+
+    /// A sign-in seen right after a forget, within its millisecond, is kept.
+    #[test]
+    fn a_sign_in_after_a_forget_is_kept() {
+        let mut saved = Saved::default();
+        assert!(apply(&mut saved, Job::Forget));
+        assert!(apply(&mut saved, Job::Seen(vec![cookie("sid")])));
+        let text = record::encode(&saved.kept, saved.forgotten, now(), 64 * 1024).unwrap();
+        assert_eq!(record::decode(&text, now()).kept.len(), 1);
     }
 
     #[test]

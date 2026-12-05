@@ -19,12 +19,16 @@ use {
 const SERVICE: &str = "Moonframe browser sign-ins";
 /// The private file's name, in its folder.
 const FILE: &str = "sign-ins.json";
+/// The file every instance of the app locks while it reads and saves.
+const LOCK: &str = "sign-ins.lock";
 
-/// Seconds since the Unix epoch.
+/// Milliseconds since the Unix epoch.
 pub(super) fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs())
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        })
 }
 
 fn validate(text: &SecretString) -> Result<(), herdr_credentials::Error> {
@@ -54,6 +58,27 @@ impl Vault {
             account: folder.to_string_lossy().into_owned(),
             folder,
         }
+    }
+
+    /// Runs `work` while no other instance of the app reads to save or
+    /// saves: one reading what to save, then saving it, is never cut in on.
+    /// Without the lock (no folder can be made), `work` runs all the same.
+    pub(super) fn locked<R>(&self, work: impl FnOnce() -> R) -> R {
+        let lock = std::fs::create_dir_all(&self.folder)
+            .and_then(|()| {
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .truncate(false)
+                    .write(true)
+                    .open(self.folder.join(LOCK))
+            })
+            .and_then(|file| file.lock().map(|()| file));
+        if lock.is_err() {
+            tracing::warn!("browser: kept sign-ins are saved without their lock");
+        }
+        let done = work();
+        drop(lock);
+        done
     }
 
     fn name() -> CString {

@@ -495,6 +495,18 @@ pub(crate) fn sign_ins_folder(profile: Option<&str>) -> PathBuf {
     })
 }
 
+/// Done once pages' sign-ins changed a moment ago are read to be kept (a
+/// second at most; macOS): quitting waits for it.
+pub(crate) fn sign_ins_settled(cx: &App) -> futures::future::LocalBoxFuture<'static, ()> {
+    #[cfg(all(feature = "browser", target_os = "macos"))]
+    return kept_cookies::settled(cx.background_executor());
+    #[cfg(not(all(feature = "browser", target_os = "macos")))]
+    {
+        let _ = cx;
+        Box::pin(async {})
+    }
+}
+
 /// Asks the user whether to sign pages out of the session sign-ins the app
 /// kept, and forget them: whichever mod asks, only the user decides
 /// (macOS; elsewhere none are kept).

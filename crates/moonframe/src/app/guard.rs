@@ -93,7 +93,13 @@ fn leave(closing: Closing, cx: &mut App) {
             tracing::error!("cannot start the app again: {problem}");
             return;
         }
-        cx.quit();
+        // Pages' sign-ins changed a moment ago are read to be kept first.
+        let settled = crate::browser::sign_ins_settled(cx);
+        cx.spawn(async move |cx| {
+            settled.await;
+            cx.update(|cx| cx.quit());
+        })
+        .detach();
     } else if panel::on() {
         // Quit came from the item's menu with the panel hidden: the mod
         // answers in it, so it shows.

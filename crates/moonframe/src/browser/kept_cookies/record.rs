@@ -8,8 +8,8 @@ use {
 };
 
 /// How long a session cookie is kept from when it was first seen: 400 days,
-/// in seconds (Chromium's cap on any cookie's life).
-pub(super) const KEPT: u64 = 400 * 24 * 60 * 60;
+/// in milliseconds (Chromium's cap on any cookie's life).
+pub(super) const KEPT: u64 = 400 * 24 * 60 * 60 * 1000;
 
 /// A cookie's properties, as Foundation names them (`Name`, `Value`,
 /// `Domain`, `Path`, `Secure`, `HttpOnly`, `SameSite`, ...), all strings.
@@ -19,7 +19,7 @@ pub(super) type Properties = BTreeMap<String, String>;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Kept {
-    /// When it was first kept, in seconds since the Unix epoch.
+    /// When it was first kept, in milliseconds since the Unix epoch.
     pub(super) since: u64,
     pub(super) properties: Properties,
 }
@@ -33,7 +33,7 @@ struct Record {
 }
 
 /// What is saved: the cookies kept, and when the user last had them all
-/// forgotten (in seconds since the Unix epoch; 0 for never). Every instance
+/// forgotten (in milliseconds since the Unix epoch; 0 for never). Every instance
 /// of the app reads that time before it saves, and saves no cookie it had
 /// first seen by then, so one instance never brings back what the user had
 /// another forget.

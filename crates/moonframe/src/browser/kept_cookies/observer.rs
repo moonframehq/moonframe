@@ -184,6 +184,8 @@ fn read_later() {
 pub(super) struct State {
     reading: Cell<Reading>,
     writer: Writer,
+    /// Waiting for the store's last change to reach the writer: quitting.
+    settling: RefCell<Vec<oneshot::Sender<()>>>,
 }
 
 define_class!(
@@ -212,6 +214,7 @@ impl Observer {
         let this = Self::alloc(main).set_ivars(State {
             reading: Cell::new(Reading::Idle),
             writer,
+            settling: RefCell::new(Vec::new()),
         });
         // SAFETY: NSObject's `init`, on a freshly allocated object.
         unsafe { msg_send![super(this), init] }
@@ -238,10 +241,16 @@ impl Observer {
     /// left out, so none loses the time it was first seen.
     fn read(&self, store: &WKHTTPCookieStore) {
         let this = self.retain();
+        let target = store.retain();
         let block = RcBlock::new(move |cookies: NonNull<NSArray<NSHTTPCookie>>| {
             let state = this.ivars();
             if !read_back(&state.reading) {
-                read_later();
+                // Quitting waits for it: no waiting its turn then.
+                if state.settling.borrow().is_empty() {
+                    read_later();
+                } else if time_to_read(&state.reading) {
+                    this.read(&target);
+                }
                 return;
             }
             // SAFETY: WebKit hands its completion a valid array.
@@ -251,9 +260,27 @@ impl Observer {
                 .filter_map(|cookie| session_properties(&cookie))
                 .collect();
             state.writer.seen(seen);
+            for settled in state.settling.take() {
+                let _ = settled.send(());
+            }
         });
         // SAFETY: the store's own read, on the main thread.
         unsafe { store.getAllCookies(&block) };
+    }
+
+    /// Quitting: reads now a change still waiting its turn; resolves once the
+    /// store's last change is with the writer, `None` when it is already.
+    pub(super) fn settle(&self, store: &WKHTTPCookieStore) -> Option<oneshot::Receiver<()>> {
+        let state = self.ivars();
+        if state.reading.get() == Reading::Idle {
+            return None;
+        }
+        let (settled, done) = oneshot::channel();
+        state.settling.borrow_mut().push(settled);
+        if time_to_read(&state.reading) {
+            self.read(store);
+        }
+        Some(done)
     }
 
     /// Forgets the saved sign-ins.

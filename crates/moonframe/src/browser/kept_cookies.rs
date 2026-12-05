@@ -158,6 +158,31 @@ fn time_to_read() {
     });
 }
 
+/// How long quitting waits for the store's last change to be read.
+const SETTLING: Duration = Duration::from_secs(1);
+
+/// Done once the store's last change is read and with the writer (a second
+/// at most): quitting waits for it, then for the writer ([`flush`]), so a
+/// change still waiting its turn, such as a site signing its reader out, is
+/// not lost.
+pub(crate) fn settled(executor: &BackgroundExecutor) -> LocalBoxFuture<'static, ()> {
+    let settling = MainThreadMarker::new().and_then(|main| {
+        KEEPER.with(|keeper| {
+            keeper
+                .get()
+                .and_then(|keeper| keeper.observer.get())
+                .and_then(|observer| observer.settle(&store(main)))
+        })
+    });
+    let timer = executor.timer(SETTLING);
+    async move {
+        if let Some(settling) = settling {
+            let _ = select(settling, timer).await;
+        }
+    }
+    .boxed_local()
+}
+
 /// Asks the user, once at a time, whether to sign pages out of their
 /// session sign-ins and forget the kept ones, and does so when they agree.
 pub(crate) fn ask_to_forget(window: &mut Window, cx: &mut App) {
