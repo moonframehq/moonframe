@@ -2196,6 +2196,24 @@ return mod {
   compositor that insists on its own frame keeps it (then
   `app.window.titlebar` says `"system"`). `"system"` (the default) is the
   normal title bar.
+- A mod's own window (not the shell's) also takes `material = "sidebar"`:
+  macOS's translucent sidebar backdrop shows wherever its layout paints no
+  background, light or dark as the app is, and greys while another window
+  is in front. Give the page beside the list a background of its own. Off
+  macOS the theme's background stays.
+
+  ```lua
+  return mod {
+  	title = "Settings",
+  	window = { titlebar = "hidden", traffic_lights = { x = 18, y = 18 }, material = "sidebar" },
+  	view = function(state)
+  		return ui.row { grow = true,
+  			ui.column { drag = true, style = { width = 200, padding = { 52, 10, 10, 10 } }, list(state) },
+  			ui.column { grow = true, style = { background = "background", padding = 24 }, page(state) },
+  		}
+  	end,
+  }
+  ```
 - **It applies when the window opens.** GPUI can't change a window's frame
   later, so after editing `window`, restart the app (the window says so).
 - Give the layout a `drag = true` row: with the title bar hidden it is the

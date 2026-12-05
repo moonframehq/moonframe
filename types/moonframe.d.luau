@@ -4884,6 +4884,10 @@ export type ModWindow = {
 	fullscreen: boolean?,
 	titlebar: Titlebar?,
 	traffic_lights: { x: number?, y: number? }?,
+	-- What shows wherever the layout paints no background: "sidebar" is
+	-- macOS's translucent sidebar backdrop, light or dark as the app is.
+	-- Elsewhere the theme's background stays.
+	material: "sidebar"?,
 }
 
 -- What a mod's `window` takes: a `Window` in main.luau, a `ModWindow` in
@@ -4898,6 +4902,7 @@ export type WindowFrame = {
 	min_size: { width: number, height: number }?,
 	display: ("primary" | "external" | number)?,
 	fullscreen: boolean?,
+	material: "sidebar"?,
 }
 
 -- A menu item in the shell's `menus`: it sends `msg` (to the shell, or to
