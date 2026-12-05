@@ -269,6 +269,9 @@ impl Render for TimelineView {
         if self.fit_pending && width > HEADER && self.doc.duration() > 0.0 {
             self.fit_pending = false;
             self.camera.fit(self.doc.duration(), width);
+            // The owner hears the fitted scale, as after `fit`, so its zoom
+            // buttons start from it.
+            cx.emit(TimelineEvent::Zoom(self.camera.pps));
         }
         let palette = Palette::of(cx);
         let shown = paint::Shown::of(self);

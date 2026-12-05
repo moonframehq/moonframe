@@ -5,7 +5,8 @@
 //!
 //! - `document`: the edit, as `ui.tracks` takes it; for an edit too big to
 //!   publish as a table (thousands of clips), nil, and `document_json`
-//!   holds it as JSON text, which `ui.tracks` takes as well
+//!   holds it as JSON text, which `ui.tracks` takes as well (a selection
+//!   too big for the budget likewise goes as `selected_json`)
 //! - `revision`: bumped by every change, undo and redo
 //! - `path`, `dirty` (changed since it was last saved or opened)
 //! - `can_undo`, `can_redo`, `undo_label`, `redo_label`
@@ -222,11 +223,23 @@ pub(crate) fn fit(mut published: Value) -> Value {
             Value::String(document.to_string()),
         );
     }
+    // The selection counts too: past the budget it goes as JSON text,
+    // `selected_json`, one value, as the document does.
+    if values(&published) > DOCUMENT_BUDGET
+        && let Some(map) = published.as_object_mut()
+        && let Some(selected) = map.remove("selected")
+    {
+        map.insert(
+            "selected_json".to_owned(),
+            Value::String(selected.to_string()),
+        );
+        map.insert("selected".to_owned(), Value::Array(Vec::new()));
+    }
     published
 }
 
 /// How many values a publish of `value` counts.
-fn values(value: &Value) -> usize {
+pub(crate) fn values(value: &Value) -> usize {
     1 + match value {
         Value::Array(items) => items.iter().map(values).sum(),
         Value::Object(map) => map.values().map(values).sum(),

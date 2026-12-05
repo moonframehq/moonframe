@@ -648,3 +648,19 @@ fn a_successful_save_clears_an_earlier_failure() {
     edits.handle(&json!({ "save": true }), "bin");
     assert_eq!(edits.published()["error"], serde_json::Value::Null);
 }
+
+#[test]
+fn a_huge_selection_still_publishes() {
+    let mut edits = fresh();
+    let mut doc = blank("Many", 25.0, 1920, 1080);
+    doc.tracks[0].clips = (0..9_000)
+        .map(|n| moonframe_edit::Clip::text(format!("c{n}"), "x", f64::from(n), 1.0))
+        .collect();
+    edits.editor.replace(doc);
+    let ids: Vec<String> = (0..9_000).map(|n| format!("c{n}")).collect();
+    edits.handle(&json!({ "select": ids }), "app");
+    let out = crate::fit(edits.published());
+    assert!(crate::values(&out) <= 10_000, "{}", crate::values(&out));
+    let chosen: Vec<String> = serde_json::from_str(out["selected_json"].as_str().unwrap()).unwrap();
+    assert_eq!(chosen.len(), 9_000);
+}

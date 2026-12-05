@@ -196,6 +196,14 @@ impl Engine {
         json!({ "path": path, "rate": rate, "from": first as f64 / per_second, "values": values })
     }
 
+    /// Whether anything moves on its own: playing, an export, a file
+    /// being probed. While nothing does, the engine waits for a message.
+    pub fn busy(&self) -> bool {
+        self.player.playing()
+            || self.export.as_ref().is_some_and(Export::running)
+            || self.files.busy()
+    }
+
     pub fn tick(&mut self) {
         self.player.tick();
     }
@@ -256,12 +264,15 @@ impl Engine {
     }
 
     /// Publishes the state if it changed.
-    pub fn publish(&mut self) {
+    /// Publishes the state if it changed, saying whether it did.
+    pub fn publish(&mut self) -> bool {
         let state = self.state();
-        if state != self.told {
-            line(&json!({ "publish": state }));
-            self.told = state;
+        if state == self.told {
+            return false;
         }
+        line(&json!({ "publish": state }));
+        self.told = state;
+        true
     }
 }
 

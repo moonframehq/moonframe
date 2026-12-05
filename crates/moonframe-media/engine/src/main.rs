@@ -40,12 +40,15 @@ use {
         io::BufRead,
         sync::mpsc::{self, RecvTimeoutError},
         thread,
-        time::Duration,
+        time::{Duration, Instant},
     },
 };
 
 /// How often state goes out while something changes.
 const TICK: Duration = Duration::from_millis(50);
+/// How long state keeps going out after the last change, for what the
+/// engine's threads finish on their own.
+const SETTLE: Duration = Duration::from_secs(1);
 
 fn main() {
     if let Err(error) = ffmpeg_next::init() {
@@ -83,11 +86,23 @@ fn main() {
         let _ = sender.send(None);
     });
     engine.publish();
+    let mut changed = Instant::now();
     loop {
-        let first = match messages.recv_timeout(TICK) {
-            Ok(Some(message)) => Some(message),
-            Ok(None) | Err(RecvTimeoutError::Disconnected) => break,
-            Err(RecvTimeoutError::Timeout) => None,
+        // While something moves, state goes out every tick, and for a
+        // moment after the last change (a frame drawn after a seek, from the
+        // preview's own thread); then nothing wakes the engine but a
+        // message.
+        let first = if engine.busy() || changed.elapsed() < SETTLE {
+            match messages.recv_timeout(TICK) {
+                Ok(Some(message)) => Some(message),
+                Ok(None) | Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => None,
+            }
+        } else {
+            match messages.recv() {
+                Ok(Some(message)) => Some(message),
+                Ok(None) | Err(_) => break,
+            }
         };
         // Everything waiting at once: of several seeks, the last is enough.
         let mut batch: Vec<(String, Value, Option<u64>)> = first.into_iter().collect();
@@ -106,8 +121,13 @@ fn main() {
             }
             engine.obey(from, *token, message);
         }
+        if !batch.is_empty() {
+            changed = Instant::now();
+        }
         engine.tick();
-        engine.publish();
+        if engine.publish() {
+            changed = Instant::now();
+        }
         if closed {
             break;
         }

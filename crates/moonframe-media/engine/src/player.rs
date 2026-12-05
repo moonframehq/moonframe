@@ -14,7 +14,7 @@ use {
     moonframe_media::{clock::Clock, picture::preview_size},
     std::{
         sync::{
-            Arc, Mutex, MutexGuard, PoisonError,
+            Arc, Condvar, Mutex, MutexGuard, PoisonError,
             atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         },
         thread,
@@ -50,6 +50,12 @@ pub struct Shared {
     pub written: AtomicU64,
     pub skipped: AtomicU64,
     pub size: Mutex<(u32, u32)>,
+    /// Bumped by anything that changes what is heard or seen (play,
+    /// pause, seek, an edit, a loop, the preview's size, a file read
+    /// afresh, stopping): the threads wait on it, rather than wake on a
+    /// timer, while nothing moves.
+    changes: Mutex<u64>,
+    changed: Condvar,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -74,6 +80,29 @@ impl Shared {
 
     fn looping(&self) -> Option<(f64, f64)> {
         *lock(&self.looping)
+    }
+
+    /// Tells the threads something changed.
+    fn wake(&self) {
+        *lock(&self.changes) += 1;
+        self.changed.notify_all();
+    }
+
+    /// How many changes there have been.
+    fn change_count(&self) -> u64 {
+        *lock(&self.changes)
+    }
+
+    /// Waits until there is a change after `seen`, or `most` passes (with
+    /// none, until a change).
+    fn wait(&self, seen: u64, most: Option<Duration>) {
+        let changes = lock(&self.changes);
+        let unchanged = |count: &mut u64| *count == seen;
+        // A poisoned lock wakes the waiter too, which then looks again.
+        match most {
+            Some(most) => drop(self.changed.wait_timeout_while(changes, most, unchanged)),
+            None => drop(self.changed.wait_while(changes, unchanged)),
+        }
     }
 }
 
@@ -101,6 +130,8 @@ impl Player {
             written: AtomicU64::new(0),
             skipped: AtomicU64::new(0),
             size: Mutex::new((0, 0)),
+            changes: Mutex::new(0),
+            changed: Condvar::new(),
         });
         let mut threads = Vec::new();
         for (name, work) in [("mix", mix as fn(&Shared)), ("draw", draw)] {
@@ -136,6 +167,7 @@ impl Player {
         self.shared.version.fetch_add(1, Ordering::AcqRel);
         let at = self.position();
         self.shared.clock.jump(at);
+        self.shared.wake();
     }
 
     pub fn document(&self) -> Arc<Document> {
@@ -151,10 +183,12 @@ impl Player {
             _ => {},
         }
         self.shared.clock.pause(false);
+        self.shared.wake();
     }
 
     pub fn pause(&self) {
         self.shared.clock.pause(true);
+        self.shared.wake();
     }
 
     pub fn playing(&self) -> bool {
@@ -164,6 +198,7 @@ impl Player {
     pub fn seek(&self, at: f64) {
         let end = self.document().duration();
         self.shared.clock.jump(at.clamp(0., end.max(0.)));
+        self.shared.wake();
     }
 
     pub fn position(&self) -> f64 {
@@ -191,6 +226,7 @@ impl Player {
         self.shared.version.fetch_add(1, Ordering::AcqRel);
         let at = self.position();
         self.shared.clock.jump(at);
+        self.shared.wake();
     }
 
     /// The ring the preview is in now.
@@ -216,6 +252,7 @@ impl Player {
             .longest
             .store(longest.clamp(16, 7680), Ordering::Release);
         self.shared.version.fetch_add(1, Ordering::AcqRel);
+        self.shared.wake();
     }
 
     /// Stops at the end, unless looping. Called often.
@@ -227,6 +264,7 @@ impl Player {
         if self.position() >= end - 1e-3 {
             self.pause();
             self.shared.clock.jump(end);
+            self.shared.wake();
         }
     }
 }
@@ -234,6 +272,7 @@ impl Player {
 impl Drop for Player {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::Release);
+        self.shared.wake();
         for thread in self.threads.drain(..) {
             let _ = thread.join();
         }
@@ -250,6 +289,7 @@ fn mix(shared: &Shared) {
     let mut version = u64::MAX;
     let mut forgotten = 0;
     while !shared.stop.load(Ordering::Acquire) {
+        let mark = shared.change_count();
         let (generation, now) = clock.position();
         if place.is_none_or(|(of, _)| of != generation) {
             place = Some((generation, now));
@@ -265,7 +305,9 @@ fn mix(shared: &Shared) {
             }
         }
         if clock.queued() >= AHEAD {
-            thread::sleep(Duration::from_millis(4));
+            // Playing, the speakers take sound and room comes soon; paused,
+            // none comes until something changes.
+            idle(shared, mark, Duration::from_millis(4));
             continue;
         }
         let document = shared.document();
@@ -280,7 +322,7 @@ fn mix(shared: &Shared) {
         }
         let limit = looping.map_or_else(|| document.duration(), |(_, to)| to);
         if cursor >= limit - 1e-9 {
-            thread::sleep(Duration::from_millis(4));
+            idle(shared, mark, Duration::from_millis(4));
             continue;
         }
         let frames = (((limit - cursor) * rate).ceil() as usize).clamp(1, CHUNK);
@@ -300,6 +342,7 @@ fn draw(shared: &Shared) {
     // What was drawn last: generation, version, frame and size.
     let mut drawn = (u64::MAX, u64::MAX, i64::MIN, (0, 0));
     while !shared.stop.load(Ordering::Acquire) {
+        let mark = shared.change_count();
         let (generation, now) = shared.clock.position();
         let version = shared.version.load(Ordering::Acquire);
         let document = shared.document();
@@ -318,7 +361,13 @@ fn draw(shared: &Shared) {
         let size = preview_size(document.width, document.height, longest);
         let wanted = (generation, version, frame, size);
         if wanted == drawn {
-            thread::sleep(Duration::from_millis(2));
+            // Playing, the next frame is due within a frame's time; paused,
+            // nothing is until something changes.
+            idle(
+                shared,
+                mark,
+                Duration::from_secs_f64((1. / fps).clamp(0.002, 0.05)),
+            );
             continue;
         }
         if (generation, version) == (drawn.0, drawn.1) && frame > drawn.2 + 1 {
@@ -371,6 +420,16 @@ fn draw(shared: &Shared) {
                 Err(error) => eprintln!("frame ring: {error}"),
             }
         }
+    }
+}
+
+/// Waits while nothing moves: while playing, `playing` at most (time moves
+/// on its own); paused, until something changes.
+fn idle(shared: &Shared, mark: u64, playing: Duration) {
+    if shared.clock.is_paused() {
+        shared.wait(mark, None);
+    } else {
+        shared.wait(mark, Some(playing));
     }
 }
 

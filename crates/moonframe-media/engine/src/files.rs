@@ -86,6 +86,13 @@ impl Files {
     }
 
     /// Where `path`'s peaks are kept, once made.
+    /// Whether a file is still being probed.
+    pub fn busy(&self) -> bool {
+        lock(&self.table)
+            .values()
+            .any(|entry| entry.get("pending") == Some(&json!(true)))
+    }
+
     pub fn peaks_file(&self, path: &str) -> Option<String> {
         lock(&self.table)
             .get(path)?

@@ -573,6 +573,9 @@ impl Native for Words {
         } else {
             self.check_engines();
         }
+        // Ticks wait for a quiet interval: a steady stream of messages must
+        // not hold back a finished transcript or the next file.
+        self.finish(host);
         self.publish(host);
     }
 }
