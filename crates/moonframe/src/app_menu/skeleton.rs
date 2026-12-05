@@ -4,6 +4,8 @@
 //! in Latin letters alone, still passes for the host label its ASCII
 //! letters spell.
 
+use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
+
 /// Whether a row labelled `label` would read as the host's row whose label
 /// has the skeleton `host` (see [`key`]):
 /// - its skeleton is `host`;
@@ -38,7 +40,8 @@ pub(super) fn passes_for(label: &str, host: &str) -> bool {
 /// with ligatures spelled out, fullwidth and mathematical forms as ASCII
 /// and letters of Cyrillic, Greek and Latin that look like ASCII ones as
 /// those. Spacing, punctuation, an ellipsis and characters that show
-/// nothing (zero-width, control, format, Hangul fillers) drop out, so "check for
+/// nothing or a speck (zero-width, control, format, marks, Hangul fillers)
+/// drop out, so "check for
 /// updates...", "Quit\u{200b} Acme" and "Quit A\u{441}me" (a Cyrillic es)
 /// read as the host's "Check for Updates…" and "Quit Acme".
 pub(super) fn key(label: &str) -> String {
@@ -62,7 +65,7 @@ pub(super) fn key(label: &str) -> String {
         // Lowercased before marks drop out: `İ` lowercases to `i` and a
         // combining dot.
         .flat_map(char::to_lowercase)
-        .filter(|&c| c.is_alphanumeric() && !blank(c))
+        .filter(|&c| shows(c))
         .collect()
 }
 
@@ -76,10 +79,16 @@ fn latin(c: char) -> bool {
     )
 }
 
-/// Whether `c` is a letter that shows nothing or a blank: the Hangul
-/// fillers, which `char::is_alphanumeric` counts as letters.
-fn blank(c: char) -> bool {
-    matches!(c, '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}')
+/// Whether `c` is a letter or a digit a reader sees on its own. Marks
+/// (combining, enclosing, spacing: U+0345, Hebrew points, Arabic
+/// harakat), which `char::is_alphanumeric` partly counts as letters but
+/// show at most as a speck on the letter before, drop out, and so do the
+/// Hangul fillers, letters that show nothing or a blank.
+fn shows(c: char) -> bool {
+    matches!(
+        c.general_category_group(),
+        GeneralCategoryGroup::Letter | GeneralCategoryGroup::Number
+    ) && !matches!(c, '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}')
 }
 
 /// Whether `c` is a bidirectional control: marks, embeddings, overrides
@@ -238,8 +247,19 @@ mod tests {
             &key("Developer Mode")
         ));
         assert!(passes_for("Qu\u{130}t Acme", &quit));
-        // Hangul fillers are letters that show nothing or a blank.
         let updates = key("Check for Updates…");
+        // Marks that show as a speck at most, Alphabetic or not.
+        for mark in [
+            '\u{345}', '\u{5b0}', '\u{5b1}', '\u{64b}', '\u{670}', '\u{363}', '\u{301}',
+            '\u{20dd}', '\u{903}',
+        ] {
+            assert!(passes_for(&format!("Quit Acme{mark}"), &quit), "{mark:?}");
+            assert!(
+                passes_for(&format!("Check for Updates{mark}…"), &updates),
+                "{mark:?}"
+            );
+        }
+        // Hangul fillers are letters that show nothing or a blank.
         for filler in ['\u{115f}', '\u{1160}', '\u{3164}', '\u{ffa0}'] {
             assert!(passes_for(&format!("Check for Updates…{filler}"), &updates));
             assert!(passes_for(&format!("Quit{filler} Acme"), &quit));
