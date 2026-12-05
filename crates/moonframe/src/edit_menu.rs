@@ -54,6 +54,7 @@ mod tests {
                 shortcut: None,
                 checked: false,
                 check: None,
+                once: false,
             })],
         }
     }

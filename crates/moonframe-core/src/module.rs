@@ -176,6 +176,7 @@ impl Definition {
             "menus",
             "about",
             "keys",
+            "once",
             "paste",
         ]])?;
         Ok(Self {
@@ -192,7 +193,7 @@ impl Definition {
             },
             menus: fields.get("menus")?,
             about: fields.get("about")?,
-            keys: fields.get("keys")?.unwrap_or_default(),
+            keys: Keys::from_fields(&fields, false)?,
             paste: fields.get("paste")?,
             meta: Meta {
                 region: fields.get("region")?,

@@ -349,6 +349,9 @@ export type StackProps = {
 	-- Keys it takes while focus is inside it (a click in it gives it focus)
 	-- and no text field has it, ahead of the mod's own `keys`.
 	keys: Keys?,
+	-- Of `keys`, those that act once per press: a held key's repeats send
+	-- nothing (macOS so far). `once = { "enter" }`.
+	once: { string }?,
 	-- Opens the mod named this in a window of its own (or raises it) when
 	-- clicked: a tool that stays open beside the main window. Takes no `msg`;
 	-- to open it on a page, send `app:window` `{ open = "<mod>", send = ... }`.
@@ -3164,6 +3167,7 @@ export type PopoverProps = {
 	gap: number?,
 	width: number?,
 	keys: Keys?,
+	once: { string }?,
 	-- While open, a click on the anchor reaches it instead of sending
 	-- `dismiss`: a field whose suggestions show under it.
 	anchor_clicks: boolean?,
@@ -3201,6 +3205,8 @@ export type OverlayProps = {
 	width: number?,
 	height: number?,
 	keys: Keys?,
+	-- Of `keys`, those that act once per press, as a row's `once`.
+	once: { string }?,
 	content: Element,
 }
 
@@ -4909,7 +4915,9 @@ export type WindowFrame = {
 -- `to`) or runs `command`; `shortcut` is a key as `keys` take them, such as
 -- "secondary-t". "-" between items draws a line. `checked` ticks it: true,
 -- or `{ key = value }` to tick it while the shell's state has those values
--- (`checked = { layout = "library" }`).
+-- (`checked = { layout = "library" }`). `once = true` runs it once per
+-- press of its shortcut: a held shortcut's repeats run nothing (macOS so
+-- far).
 export type MenuItem = {
 	label: string,
 	msg: Data?,
@@ -4917,6 +4925,7 @@ export type MenuItem = {
 	command: Command?,
 	shortcut: string?,
 	checked: (boolean | { [string]: Data })?,
+	once: boolean?,
 }
 
 -- `items` holds `MenuItem`s and "-"; typed loosely so items with `msg` and
@@ -4976,6 +4985,9 @@ export type Mod<State> = {
 	-- `{ ["secondary-1"] = "histogram" }`; every mounted copy hears them
 	-- too. Keys that type text need ctrl, alt, cmd or secondary.
 	keys: Keys?,
+	-- Of `keys`, those that act once per press: a held key's repeats send
+	-- nothing, and reach nothing else (macOS so far). `once = { "enter" }`.
+	once: { string }?,
 	-- Sent with `files` (paths) and, for a picture, `image = { path, width,
 	-- height }` when files or a picture are pasted while no text field or
 	-- terminal has focus. A paste of text is not.
