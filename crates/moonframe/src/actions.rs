@@ -117,13 +117,15 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-w", Dismiss, Some("ThemePicker")),
     ]);
     cx.bind_keys(
-        CLOSES_MOD_WINDOW.map(|keystroke| KeyBinding::new(keystroke, Dismiss, Some("ModWindow"))),
+        CLOSES_MOD_WINDOW
+            .iter()
+            .map(|keystroke| KeyBinding::new(keystroke, Dismiss, Some("ModWindow"))),
     );
 }
 
 /// The keys that close a mod's window: a shell menu item never takes them
 /// there.
-const CLOSES_MOD_WINDOW: [&str; 2] = ["escape", "cmd-w"];
+const CLOSES_MOD_WINDOW: &[&str] = &["escape", "cmd-w"];
 
 /// The menu bar: the app menu (About, the shell's `app` menu's items,
 /// Check for Updates and Beta Releases when the app names its repository,

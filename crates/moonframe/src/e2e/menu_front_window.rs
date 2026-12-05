@@ -33,6 +33,19 @@ return mod {
 }
 "#;
 
+/// The menu's `secondary-b` and `secondary-shift-k`, as this platform
+/// binds them.
+const BACK: &str = if cfg!(target_os = "macos") {
+    "cmd-b"
+} else {
+    "ctrl-b"
+};
+const FORWARD: &str = if cfg!(target_os = "macos") {
+    "cmd-shift-k"
+} else {
+    "ctrl-shift-k"
+};
+
 fn settle(pane: &mut VisualTestContext) {
     for _ in 0..4 {
         pane.run_until_parked();
@@ -52,8 +65,8 @@ fn menu_items_act_on_the_mod_window_in_front(cx: &mut TestAppContext) {
     std::fs::write(settings.join("main.luau"), SETTINGS).unwrap();
     let mut window = open_in(cx, dir);
     // In the main window, the message is as written.
-    window.keys("cmd-b");
-    window.keys("cmd-shift-k");
+    window.keys(BACK);
+    window.keys(FORWARD);
     assert_eq!(window.log(), "|back|forward in nil");
 
     let main: AnyWindowHandle = window.cx.update(|window, _| window.window_handle());
@@ -72,9 +85,9 @@ fn menu_items_act_on_the_mod_window_in_front(cx: &mut TestAppContext) {
     settle(&mut pane);
     // Its keys, in Settings: a table gains `window`, anything else is
     // wrapped as its `msg`.
-    pane.simulate_keystrokes("cmd-b");
+    pane.simulate_keystrokes(BACK);
     settle(&mut pane);
-    pane.simulate_keystrokes("cmd-shift-k");
+    pane.simulate_keystrokes(FORWARD);
     settle(&mut pane);
     assert_eq!(
         window.log(),
