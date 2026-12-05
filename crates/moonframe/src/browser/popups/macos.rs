@@ -9,6 +9,7 @@
 
 use {
     super::Popups,
+    dispatch2::DispatchQueue,
     objc2::{
         DefinedClass as _, MainThreadMarker, MainThreadOnly, define_class, msg_send,
         rc::Retained,
@@ -199,7 +200,7 @@ define_class!(
             };
             let allowed = match &self.ivars().rule {
                 Some(rule) if main_frame => rule.allows(&url),
-                _ => url == "about:blank" || moonframe_core::is_web_url(&url),
+                _ => url == "about:blank" || super::on_the_web(&url),
             };
             decide.call((if allowed {
                 WKNavigationActionPolicy::Allow
@@ -265,9 +266,9 @@ define_class!(
     unsafe impl NSWindowDelegate for Keeper {
         #[unsafe(method(windowWillClose:))]
         fn will_close(&self, _notification: &NSNotification) {
-            // Let go of on the next window opened, not from inside its own
-            // delegate call.
+            // Let go of once this delegate call returns, not from inside it.
             self.ivars().closed.set(true);
+            DispatchQueue::main().exec_async(prune);
         }
     }
 );

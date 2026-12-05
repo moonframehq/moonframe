@@ -79,7 +79,7 @@ impl Popups {
         if url == "about:blank" {
             return true;
         }
-        let Some(host) = host_of(url).filter(|_| moonframe_core::is_web_url(url)) else {
+        let Some(host) = host_of(url).filter(|_| on_the_web(url)) else {
             return false;
         };
         let Ok(allowed) = self.0.lock() else {
@@ -88,6 +88,15 @@ impl Popups {
         let under = |listed: &String| host == *listed || host.ends_with(&format!(".{listed}"));
         allowed.hosts.iter().any(under) || allowed.page.as_ref().is_some_and(under)
     }
+}
+
+/// Whether `url` is a page on the web, http or https: never a `file:` one,
+/// which a web page must not reach.
+fn on_the_web(url: &str) -> bool {
+    moonframe_core::is_web_url(url)
+        && url.split_once("://").is_some_and(|(scheme, _)| {
+            matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https")
+        })
 }
 
 /// The host `url` names, lowercase: `https://User@Accounts.Example:443/x`'s
@@ -138,6 +147,21 @@ mod tests {
         let none = Popups::new(&[]);
         none.page_at("https://news.example/");
         assert!(!none.opens("https://news.example/x", true));
+    }
+
+    #[test]
+    fn only_http_and_https_pages_are_on_the_web() {
+        for url in ["https://example.com/", "HTTP://example.com"] {
+            assert!(on_the_web(url), "{url}");
+        }
+        for url in [
+            "file:///etc/passwd",
+            "file://localhost/etc/passwd",
+            "about:blank",
+            "data:,x",
+        ] {
+            assert!(!on_the_web(url), "{url}");
+        }
     }
 
     #[test]
