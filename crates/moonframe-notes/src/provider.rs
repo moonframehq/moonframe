@@ -97,6 +97,8 @@ pub(crate) struct ImportState {
     pub reply: Value,
     pub vault: Option<PathBuf>,
     pub finished: bool,
+    /// Every note the import wrote, to commit as [`crate::Actor::Import`]'s.
+    pub written: Vec<String>,
 }
 
 #[derive(Default)]
@@ -473,7 +475,7 @@ impl Provider {
             && let Some(vault) = &self.vault
         {
             self.external_dirty = None;
-            if vault.absorb_external().ok().flatten().is_some() {
+            if !self.importing() && vault.absorb_external().ok().flatten().is_some() {
                 changed = true;
                 self.journal_dirty = Some(Instant::now());
             }
@@ -487,7 +489,7 @@ impl Provider {
             self.journal_dirty = None;
             let today = self.today();
             if let Some(vault) = &self.vault {
-                if vault.absorb_external().ok().flatten().is_some() {
+                if !self.importing() && vault.absorb_external().ok().flatten().is_some() {
                     changed = true;
                 }
                 if vault.sync_journal_day(&today).unwrap_or(false) {
@@ -748,6 +750,16 @@ impl Provider {
         self.publish(host);
     }
 
+    /// Whether an import is writing notes, or wrote them and is not yet
+    /// recorded: the external sweep waits so as not to take them as a
+    /// person's edits.
+    #[cfg(feature = "history")]
+    fn importing(&self) -> bool {
+        self.import
+            .lock()
+            .is_ok_and(|state| state.running || state.finished)
+    }
+
     /// Answers the mod that asked once an import ends; true when it wrote notes.
     fn import_finished(&mut self, host: &Handle) -> bool {
         let Ok(mut state) = self.import.lock() else {
@@ -767,6 +779,8 @@ impl Provider {
         let answer = json!({ "reply": state.reply, "action": "import", "ok": state.error.is_none(), "report": state.report, "error": state.error });
         let owner = state.owner.clone();
         let target_vault = state.vault.clone();
+        #[cfg(feature = "history")]
+        let written = std::mem::take(&mut state.written);
         drop(state);
         send(host, &owner, answer);
         let same_vault = self
@@ -774,6 +788,12 @@ impl Provider {
             .as_ref()
             .is_some_and(|vault| target_vault.as_deref() == Some(vault.root()));
         if same_vault && let Some(vault) = &self.vault {
+            // The import's notes are its own, whichever mod asked: never
+            // left for the external sweep to credit to the person.
+            #[cfg(feature = "history")]
+            if let Err(problem) = vault.record_import(&written) {
+                tracing::warn!(target: "commonplace", "recording the import: {problem}");
+            }
             self.scan_in_flight = true;
             vault.request_scan(false);
         }

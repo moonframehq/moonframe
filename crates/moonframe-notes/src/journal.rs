@@ -119,6 +119,19 @@ mod history_journal {
     /// Most note text a day's summary reads looking for thumbnails.
     const MAX_SUMMARY_BYTES: usize = 32 * 1024 * 1024;
 
+    /// Refuses anything but a real `YYYY-MM-DD` day: the date names a file
+    /// under `journal/` and bounds how far back the log is read, and it may
+    /// come from any writer mod.
+    fn check_day(date: &str) -> Result<(), Error> {
+        let real = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+            .is_ok_and(|day| day.format("%Y-%m-%d").to_string() == date);
+        if real {
+            Ok(())
+        } else {
+            Err(Error::Invalid(format!("{date:?} is not a YYYY-MM-DD day")))
+        }
+    }
+
     impl Vault {
         /// Synthesizes a concise summary of vault changes that occurred on `date` (`YYYY-MM-DD`).
         pub fn day_summary(&self, date: &str) -> Result<DaySummary, Error> {
@@ -136,6 +149,7 @@ mod history_journal {
         /// a human manually edited inside `## Changes` (detected via history locks).
         /// Returns `Ok(true)` if the day file was updated.
         pub fn sync_journal_day(&mut self, date: &str) -> Result<bool, Error> {
+            check_day(date)?;
             let Some(history) = self.history() else {
                 return Ok(false);
             };
@@ -165,6 +179,7 @@ mod history_journal {
         history: &crate::History,
         date: &str,
     ) -> Result<DaySummary, Error> {
+        check_day(date)?;
         let entries = log_through_day(history, date)?;
         let day_path = format!("journal/{date}.md");
 

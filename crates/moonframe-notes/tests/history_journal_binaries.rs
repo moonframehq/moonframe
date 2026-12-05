@@ -273,3 +273,26 @@ fn external_edits_binaries_and_automated_journal_work_together() {
     let standing = vault.standing_points(None).unwrap();
     assert_eq!(standing.inbox_count, 2);
 }
+
+#[test]
+fn journal_days_must_be_real_dates() {
+    let (temp, mut vault) = fresh_vault();
+    vault.create("notes/One.md", "# One\n").unwrap();
+    for bad in [
+        "0",
+        "../notes/One",
+        "2026-13-01",
+        "2026-1-05",
+        "2026-12-05x",
+        "",
+    ] {
+        assert!(
+            matches!(vault.sync_journal_day(bad), Err(Error::Invalid(_))),
+            "{bad:?} was taken as a day"
+        );
+        assert!(vault.day_summary(bad).is_err(), "{bad:?} was summarized");
+    }
+    assert!(!temp.path().join("notes/One.md.md").exists());
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    assert!(vault.sync_journal_day(&today).is_ok());
+}

@@ -734,3 +734,50 @@ fn only_a_persons_editors_may_watch_diffs() {
     ask(&mut provider, &host, "library", diff);
     assert_eq!(provider.views.len(), 1);
 }
+
+#[cfg(feature = "history")]
+#[test]
+fn an_import_is_committed_as_the_imports_not_the_persons() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (mut provider, host, _seen) = started(&root);
+    let vault_root = provider.vault.as_ref().unwrap().root().to_path_buf();
+    fs::write(
+        vault_root.join("notes/Imported.md"),
+        "# Imported\n\nFrom Notes.app.\n",
+    )
+    .unwrap();
+    if let Ok(mut state) = provider.import.lock() {
+        *state = ImportState {
+            running: true,
+            owner: "agent".to_string(),
+            vault: Some(vault_root.clone()),
+            ..ImportState::default()
+        };
+    }
+    // Mid-import, the external sweep leaves the new note alone.
+    provider.external_dirty = Some(Instant::now() - Duration::from_secs(600));
+    provider.tick(&host);
+    let history = provider.vault.as_ref().unwrap().history().unwrap();
+    assert!(
+        history
+            .log_path("notes/Imported.md", 5, None)
+            .unwrap()
+            .is_empty()
+    );
+
+    if let Ok(mut state) = provider.import.lock() {
+        state.running = false;
+        state.finished = true;
+        state.written = vec!["notes/Imported.md".to_string()];
+    }
+    provider.tick(&host);
+    let history = provider.vault.as_ref().unwrap().history().unwrap();
+    let log = history.log_path("notes/Imported.md", 5, None).unwrap();
+    assert!(!log.is_empty());
+    assert!(
+        log.iter()
+            .all(|entry| entry.actor == Some(crate::Actor::Import)),
+        "{log:?}"
+    );
+}

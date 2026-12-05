@@ -753,6 +753,14 @@ pub(super) fn import_apple_notes(
             state.total = total;
         }
     })?;
+    if !dry_run && let Ok(mut state) = state.lock() {
+        state.written = report
+            .created
+            .iter()
+            .chain(&report.updated)
+            .cloned()
+            .collect();
+    }
     // Lists are summed up; a long import names only the first few notes.
     let mut value = serde_json::to_value(&report).unwrap_or(Value::Null);
     if let Some(object) = value.as_object_mut() {

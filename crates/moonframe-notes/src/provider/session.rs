@@ -594,6 +594,25 @@ impl VaultSession {
         Ok(())
     }
 
+    /// Commits the notes an import wrote as [`crate::Actor::Import`]'s.
+    #[cfg(feature = "history")]
+    pub(super) fn record_import(&self, written: &[String]) -> Result<(), Error> {
+        let Some(history) = &self.history else {
+            return Ok(());
+        };
+        if written.is_empty() {
+            return Ok(());
+        }
+        let paths: Vec<&str> = written.iter().map(String::as_str).collect();
+        let notes = if paths.len() == 1 {
+            "note"
+        } else {
+            "notes"
+        };
+        let message = format!("Import {} {notes}", paths.len());
+        self.record(history, &paths, crate::Actor::Import, &message)
+    }
+
     /// Makes the commits that failed before, oldest first.
     #[cfg(feature = "history")]
     fn record_waiting(&self, history: &crate::History) -> Result<(), Error> {
