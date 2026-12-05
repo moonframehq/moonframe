@@ -302,7 +302,7 @@ fn a_saved_edit_shows_without_a_restart() {
 fn every_native_provider_of_the_starter_is_registered() {
     let registered = natives::natives();
     for name in [
-        "acp", "chat", "docs", "git", "github", "gitlab", "shell", "speech", "usage",
+        "acp", "audio", "chat", "docs", "git", "github", "gitlab", "shell", "speech", "usage",
     ] {
         assert!(registered.contains_key(name), "{name}");
     }

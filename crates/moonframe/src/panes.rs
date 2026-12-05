@@ -16,7 +16,6 @@
 use {
     serde::{Deserialize, Serialize},
     std::{
-        ffi::OsString,
         fs,
         path::{Path, PathBuf},
         process::{Command, ExitCode, Stdio},
@@ -388,14 +387,14 @@ fn taken(path: &Path, wait: Duration) -> bool {
 /// was started from does not close it.
 fn launch() -> std::io::Result<()> {
     let exe = std::env::current_exe()?;
-    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    let before = args
-        .iter()
-        .position(|arg| arg == "pane" || arg == "panes")
-        .unwrap_or(args.len());
+    // The app's options and Moonframe's, up to `pane`: a value such as
+    // `--acme-profile pane` is never taken for the command.
+    let (app, rest) = crate::launch::this_run();
+    let before = crate::launch::first_word(&rest);
     let mut command = Command::new(exe);
     command
-        .args(&args[..before])
+        .args(app)
+        .args(&rest[..before])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

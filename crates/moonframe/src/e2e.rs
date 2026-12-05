@@ -9,9 +9,11 @@
 // keep-sorted start
 mod agent_chat;
 mod both_backends;
+mod carry_modifiers;
 mod chat_toolbar;
 mod composer_field;
 mod divider_keys;
+mod edit_menu;
 mod field_frames;
 mod focus_keys;
 mod host_views;
@@ -30,6 +32,7 @@ mod outside;
 mod overlay_letter_keys;
 mod overlay_scroll_to;
 mod page_text;
+mod panel_window;
 mod paste;
 mod pick_block;
 mod regressions;
@@ -44,6 +47,8 @@ mod secret_input;
 mod spinner;
 mod split_resize;
 mod stack_anchor;
+mod stack_anchor_bench;
+mod stack_anchor_steps;
 mod stack_measure;
 mod view_access;
 mod window_size;

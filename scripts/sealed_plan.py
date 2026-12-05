@@ -8,7 +8,7 @@ import tomllib
 
 from sealed_luau import references
 
-NATIVES = {"acp": "acp", "chat": "chat", "docs": "docs", "git": "git",
+NATIVES = {"acp": "acp", "audio": "audio", "chat": "chat", "docs": "docs", "git": "git",
            "github": "forge", "gitlab": "forge", "history": "transcripts", "library": "documents", "pi": "pi", "planner": "planner", "procs": "procs", "projects": "projects", "repo": "pi", "shell": "shell", "speech": "speech", "terminals": "terminals", "torrent": "torrent", "usage": "usage"}
 FEATURES = set(NATIVES.values()) | {
     # keep-sorted start

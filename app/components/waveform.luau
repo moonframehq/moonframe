@@ -33,7 +33,7 @@ return component {
 	category = "Data",
 	icon = "activity",
 	description = "A picture's levels across its width: each column's lowest and highest value per channel, overlaid or as an RGB parade, over graticule lines.",
-	when = "Setting exposure or light against a picture's levels, from values an engine measured and published (a few hundred columns). For the spread of tones with no position use `histogram`; for hue and saturation use `vectorscope`.",
+	when = "Setting exposure or light against a picture's levels, from values an engine measured and published (a few hundred columns). For an interactive audio waveform editor use `waveform-editor`; for the spread of tones with no position use `histogram`; for hue and saturation use `vectorscope`.",
 	props = {
 		["channels"] = "list of { low, high (each 0 to 1, one per column), color?, name? }; or { bands = list of { low, high } } for a real picture, each band a slice of the rows, as one range per column fills in the gaps between its tones",
 		["parade"] = "side by side instead of overlaid",

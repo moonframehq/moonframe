@@ -88,6 +88,7 @@ const COMPILED: &[(&str, bool)] = &[
     // keep-sorted start
     ("acp", true),
     ("alacritty", true),
+    ("audio", true),
     ("browser", cfg!(any(target_os = "macos", windows))),
     ("chat", true),
     ("chat-ui", cfg!(feature = "chat-ui")),

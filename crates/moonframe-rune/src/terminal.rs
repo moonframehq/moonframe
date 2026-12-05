@@ -750,6 +750,10 @@ impl Ui {
 
     /// A key pressed in the terminal `key`, as Rune hands it over.
     pub(crate) fn terminal_key(&mut self, key: &str, event: &KeyEvent, tx: &mut Tx) -> bool {
+        if matches!(event.key, Key::Modifier { .. }) {
+            self.sync_modifiers(event.mods);
+            return false;
+        }
         match event.key {
             // ⌘C copies a selection; without one the key is the app's.
             Key::Command('c') if !event.mods.ctrl => {

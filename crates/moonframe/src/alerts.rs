@@ -37,6 +37,9 @@ const NOTIFY_BURST: usize = 5;
 const NOTIFY_WINDOW: Duration = Duration::from_secs(10);
 /// At most this many web pages opened in [`NOTIFY_WINDOW`].
 const OPEN_BURST: usize = 3;
+/// At most this many dialogs to open a variant live in [`NOTIFY_WINDOW`]:
+/// a mod can ask for them, so it cannot hold the user in a Cancel loop.
+const TRY_BURST: usize = 2;
 /// At most this many asks to allow notifications in [`NOTIFY_WINDOW`].
 const ASK_BURST: usize = 2;
 /// How many of the notifications posted this run with an `id` are kept,
@@ -100,6 +103,7 @@ pub(crate) struct Alerts {
     last_icon: Option<Instant>,
     posted: VecDeque<Instant>,
     opened: VecDeque<Instant>,
+    tried: VecDeque<Instant>,
     asked: VecDeque<Instant>,
     sequence: u64,
     /// The identifiers of the last [`RECENT`] notifications the system
@@ -130,6 +134,12 @@ impl Alerts {
     /// Whether a web page may open now (`app:open`).
     pub(crate) fn may_open(&mut self) -> bool {
         admit(&mut self.opened, OPEN_BURST)
+    }
+
+    /// Whether the user may be asked now to open a variant live
+    /// (`app:variants`).
+    pub(crate) fn may_ask_to_try(&mut self) -> bool {
+        admit(&mut self.tried, TRY_BURST)
     }
 
     /// Whether the app's icon may change now (`app:icon`).
