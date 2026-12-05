@@ -29,6 +29,7 @@ mod list_scrollbar;
 mod markdown_scroll;
 mod markdown_tooltips;
 mod menu_checks;
+mod menu_front_window;
 mod mod_window_focus;
 mod outside;
 mod overlay_letter_keys;

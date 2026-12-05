@@ -2246,6 +2246,23 @@ return mod {
 - `shortcut` is a key named as `keys` names them (`secondary-t` is ⌘T on
   macOS, Ctrl-T elsewhere); it shows in the menu and works while the window
   has focus. A focused terminal keeps plain and Ctrl keys, not ⌘ ones.
+- With a mod's own window in front (Settings), the items act on it, picked
+  or by their shortcuts: a `command` acts on that window (Minimize, Enter
+  Full Screen) and `msg` says it is there, gaining `window = "<mod>"`. A
+  table gains the field; anything else arrives as `{ msg = msg, window =
+  "<mod>" }`. From the main window `msg` is as written. Escape and ⌘W stay
+  the mod window's, closing it, whatever item has them; typing keys work
+  only in the main window.
+
+  ```lua
+  -- { label = "Back", msg = { go = "back" }, shortcut = "secondary-[" }
+  if type(msg) == "table" and msg.go == "back" then
+  	if msg.window == "settings" then
+  		return state, { { to = "settings", msg = "back" } }
+  	end
+  	-- the main window's back
+  end
+  ```
 - A menu `shortcut` may also be one key that types text (`j`, `/`,
   `shift-u`), as a mail client's keys are: it works only while no text
   field or terminal has focus, so typing is never taken, and the menu does

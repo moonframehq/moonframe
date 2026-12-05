@@ -13,7 +13,7 @@ mod panel;
 
 use {
     crate::{
-        actions::Dismiss,
+        actions::{Dismiss, MenuKey, MenuSend},
         app::{MoonframeApp, window_state},
     },
     gpui_kit::{
@@ -222,6 +222,23 @@ impl Render for ModWindow {
                     this.sync_modifiers_if_changed(event.modifiers, cx);
                 }),
             )
+            // The shell's menu items act on this window while it is in
+            // front, their messages saying it is this mod's.
+            .on_action(cx.listener(|this, action: &MenuSend, window, cx| {
+                let front = this.name.clone();
+                this.app.update(cx, |app, cx| {
+                    app.run_menu_item(&action.id, Some(&front), window, cx);
+                });
+            }))
+            .on_action(cx.listener(|this, action: &MenuKey, window, cx| {
+                let front = this.name.clone();
+                let ran = this.app.update(cx, |app, cx| {
+                    app.run_menu_key(&action.keystroke, Some(&front), window, cx)
+                });
+                if !ran {
+                    cx.propagate();
+                }
+            }))
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
                 // Escape stops picking, or drops a selection shown here,
                 // before it closes the window.

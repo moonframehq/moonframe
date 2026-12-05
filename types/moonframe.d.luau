@@ -4741,7 +4741,10 @@ export type WindowFrame = {
 -- `to`) or runs `command`; `shortcut` is a key as `keys` take them, such as
 -- "secondary-t". "-" between items draws a line. `checked` ticks it: true,
 -- or `{ key = value }` to tick it while the shell's state has those values
--- (`checked = { layout = "library" }`).
+-- (`checked = { layout = "library" }`). With a mod's own window in front,
+-- the item acts on it: its `msg` gains `window = "<mod>"` (a table's own
+-- field; anything else arrives as `{ msg = msg, window = "<mod>" }`) and
+-- its `command` acts on that window.
 export type MenuItem = {
 	label: string,
 	msg: Data?,
