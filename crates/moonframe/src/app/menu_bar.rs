@@ -82,6 +82,7 @@ impl MoonframeApp {
             title: look.title,
             tooltip: look.tooltip,
             menu: lines(from, look.items),
+            drop: look.drop,
         })
     }
 
@@ -276,6 +277,7 @@ pub(super) fn listen(cx: &mut App) {
     if let Some(mut clicks) = status_item::listen() {
         cx.spawn(async move |cx| {
             while let Some(click) = clicks.next().await {
+                crate::render::images::grant_resolved(&click.to, click.grant);
                 cx.update(|cx| deliver("app:status-item", &click.to, click.msg, cx));
             }
         })
@@ -330,6 +332,7 @@ mod tests {
                 title: Some("1".to_owned()),
                 tooltip: None,
                 items: Vec::new(),
+                drop: None,
             })),
         )
     }
