@@ -45,7 +45,8 @@ impl Page {
 /// has the keyboard; what was comes back unless the key focused something,
 /// such as a search field, which then takes the keyboard from the page. A
 /// field the key only shows, `ui.input { focus = true }`, takes focus as
-/// the window draws next: the page looks then ([`Page::settle_key`]).
+/// the window draws next: the page looks once that frame is drawn. A
+/// next-frame callback runs before its frame draws, hence two.
 pub(super) fn dispatch(page: Rc<Page>, keystroke: Keystroke, cx: &mut App) {
     let Some(window) = page.window.get() else {
         return;
@@ -64,6 +65,9 @@ pub(super) fn dispatch(page: Rc<Page>, keystroke: Keystroke, cx: &mut App) {
                 window.focus(before, cx);
             }
             page.handoff.wait(before);
+            window.on_next_frame(move |window, _| {
+                window.on_next_frame(move |window, cx| page.settle_key(window, cx));
+            });
         });
     });
 }
@@ -94,11 +98,10 @@ impl Handoff {
 }
 
 impl Page {
-    /// After the window drew: the keyboard goes from the page to a field a
-    /// key it handed back showed focused. Called as the page's window
-    /// paints, every element of it built and laid out.
-    pub(super) fn settle_key(&self, window: &Window, cx: &App) {
-        if self.window.get() == Some(window.window_handle()) && self.handoff.settle(window, cx) {
+    /// Once its window drew after a key it handed back: the keyboard goes
+    /// from the page to a field the key showed focused.
+    fn settle_key(&self, window: &Window, cx: &App) {
+        if self.handoff.settle(window, cx) {
             self.release_keyboard();
         }
     }

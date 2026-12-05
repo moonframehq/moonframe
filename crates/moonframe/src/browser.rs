@@ -15,11 +15,13 @@
 //! they queue it, and the app hands it to the mod as the `navigate` and
 //! `loading` messages it asked for.
 
+// keep-sorted start
 mod app_keys;
 mod document;
 mod folder;
 mod native;
 pub(crate) mod sealed;
+// keep-sorted end
 
 #[cfg(all(feature = "browser", target_os = "macos"))]
 mod keys;
@@ -817,11 +819,8 @@ pub(crate) fn covers(id: WindowId) -> Vec<Bounds<Pixels>> {
 pub(crate) fn presenter(pages: Vec<Rc<Page>>) -> impl IntoElement {
     canvas(
         |_, _, _| (),
-        move |_, _, window, cx| {
+        move |_, _, window, _| {
             let id = window.window_handle().window_id();
-            for page in &pages {
-                page.settle_key(window, cx);
-            }
             let covers: Vec<Bounds<Pixels>> = COVERS.with(|covers| {
                 let mut all = covers.borrow_mut();
                 let mut mine = Vec::new();
