@@ -390,14 +390,58 @@ fn code_mask(source: &str, lines: &Lines, body_start: usize) -> (Mask, Structure
     (mask, structure)
 }
 
-/// `%% ... %%` comments in `source`, outside code and frontmatter.
-pub(crate) fn comment_ranges(source: &str) -> Vec<Range<usize>> {
-    if !source.contains("%%") {
-        return Vec::new();
+/// What `source` hides from a reader: code, math, HTML (comments too),
+/// frontmatter, and `%% ... %%` comments. Parsed only when the text holds
+/// something that can hide a line (fenced code is found line by line).
+pub(crate) fn hidden_mask(source: &str) -> Mask {
+    if !["%%", "<", "$$"].iter().any(|mark| source.contains(mark)) {
+        return Mask::default();
     }
     let lines = Lines::new(source);
-    let (mask, _) = code_mask(source, &lines, body_start(source));
-    inline::comments(source, &mask)
+    let (mut mask, _) = code_mask(source, &lines, body_start(source));
+    for comment in inline::comments(source, &mask) {
+        mask.add(comment);
+    }
+    mask.seal();
+    mask
+}
+
+/// What a mention must never be linked inside, as the Markdown parser reads
+/// `source`: [`hidden_mask`]'s code, math, HTML and comments, and every
+/// link, image, reference (`[Alice][person]`) and definition.
+pub(crate) fn unlinkable_mask(source: &str) -> Mask {
+    fn links(node: &Node, mask: &mut Mask) {
+        if matches!(
+            node,
+            Node::Link(_)
+                | Node::LinkReference(_)
+                | Node::Image(_)
+                | Node::ImageReference(_)
+                | Node::Definition(_)
+                | Node::FootnoteReference(_)
+        ) && let Some(position) = node.position()
+        {
+            mask.add(position.start.offset..position.end.offset);
+            return;
+        }
+        for child in node.children().into_iter().flatten() {
+            links(child, mask);
+        }
+    }
+    let lines = Lines::new(source);
+    let (mut mask, _) = code_mask(source, &lines, body_start(source));
+    for comment in inline::comments(source, &mask) {
+        mask.add(comment);
+    }
+    let mut options = ParseOptions::gfm();
+    options.constructs.frontmatter = true;
+    options.constructs.math_flow = true;
+    options.constructs.math_text = true;
+    if let Ok(root) = to_mdast(source, &options) {
+        links(&root, &mut mask);
+    }
+    mask.seal();
+    mask
 }
 
 /// Each non-blank line of `source`'s body (after its frontmatter), without

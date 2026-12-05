@@ -137,6 +137,16 @@ pub fn remove_property(source: &str, key: &str) -> Result<String, Error> {
     let mut out = String::with_capacity(source.len());
     out.push_str(&source[..abs_start]);
     out.push_str(&source[abs_end..]);
+    // As for a set: a removal that leaves frontmatter YAML cannot read, or
+    // still holding the key, is refused rather than written.
+    let fenced =
+        find(&out).ok_or_else(|| Error::Invalid("edited frontmatter is not fenced".to_string()))?;
+    validate_yaml(fenced.yaml)?;
+    if read(fenced.yaml).contains_key(key) {
+        return Err(Error::Invalid(format!(
+            "could not remove `{key}` from the frontmatter"
+        )));
+    }
     Ok(out)
 }
 
@@ -286,24 +296,36 @@ fn validate_yaml(yaml: &str) -> Result<(), Error> {
 /// Byte span of top-level `key` inside `yaml`, including indented continuation lines.
 fn key_span(yaml: &str, wanted: &str) -> Option<(usize, usize)> {
     let mut offset = 0;
-    let mut found_start: Option<usize> = None;
+    // Where the key's line starts, and where the last line of its value ends.
+    let mut found: Option<(usize, usize)> = None;
     for line in yaml.split_inclusive('\n') {
         let stripped = line.trim_end_matches(['\n', '\r']);
+        let comment = stripped.starts_with('#');
         // An unindented `- item` continues the key above it.
         let is_top = !stripped.is_empty()
             && !stripped.starts_with([' ', '\t'])
-            && !stripped.starts_with('#')
+            && !comment
             && !is_list_item(stripped);
-        if let Some(start) = found_start {
-            if is_top || stripped.starts_with('#') {
-                return Some((start, offset));
-            }
-        } else if is_top && parse_top_key(stripped).is_some_and(|(k, _)| k == wanted) {
-            found_start = Some(offset);
+        match &mut found {
+            Some((start, end)) => {
+                if is_top {
+                    return Some((*start, *end));
+                }
+                // A comment line goes with the value only if the value goes
+                // on after it; else it stays, as the next key's or the end's.
+                if !comment {
+                    *end = offset + line.len();
+                }
+            },
+            None => {
+                if is_top && parse_top_key(stripped).is_some_and(|(k, _)| k == wanted) {
+                    found = Some((offset, offset + line.len()));
+                }
+            },
         }
         offset += line.len();
     }
-    found_start.map(|start| (start, yaml.len()))
+    found
 }
 
 /// A YAML block-sequence entry (`- value`), which YAML allows unindented under its key.
@@ -414,6 +436,23 @@ mod tests {
         let props = read(fenced.yaml);
         assert_eq!(props.get("aliases"), Some(&value));
         assert_eq!(props.get("id"), Some(&json!("01J")));
+    }
+
+    #[test]
+    fn a_comment_inside_a_list_stays_with_it() {
+        let doc = "---\nid: 01J\ntags:\n  - a\n# keep\n  - b\n# about other\nother: x\n---\nBody\n";
+        let removed = remove_property(doc, "tags").unwrap();
+        assert_eq!(
+            removed,
+            "---\nid: 01J\n# about other\nother: x\n---\nBody\n"
+        );
+        let replaced = set_property(doc, "tags", &json!(["c"])).unwrap();
+        assert_eq!(
+            replaced,
+            "---\nid: 01J\ntags: [c]\n# about other\nother: x\n---\nBody\n"
+        );
+        let props = read(find(&replaced).unwrap().yaml);
+        assert_eq!(props.get("other"), Some(&json!("x")));
     }
 
     #[test]

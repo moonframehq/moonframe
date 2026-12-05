@@ -362,7 +362,16 @@ pub(crate) fn link_mention_text(
 
     let body_start = parse::body_start(current);
     let body = &current[body_start..];
-    let masked = mask_links_and_code(body);
+    // The parser's reading masks what the quick scan misses: reference
+    // links, longer code spans, HTML comments.
+    let hidden = parse::unlinkable_mask(current);
+    let mut masked = mask_links_and_code(body).into_bytes();
+    for (at, byte) in masked.iter_mut().enumerate() {
+        if hidden.hides(body_start + at) {
+            *byte = b' ';
+        }
+    }
+    let masked = String::from_utf8(masked).unwrap_or_else(|_| body.to_string());
 
     for candidate in &candidates {
         if candidate.chars().count() < 2 {

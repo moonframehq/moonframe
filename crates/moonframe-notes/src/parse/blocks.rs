@@ -66,8 +66,8 @@ pub fn section_key(title: &str) -> String {
 /// Splits `source`'s body (after frontmatter) into logical Markdown blocks.
 pub fn split_blocks(source: &str) -> Vec<DocumentBlock> {
     let lines = Lines::new(source);
-    let comments = super::comment_ranges(source);
-    let hidden = |offset: usize| comments.iter().any(|range| range.contains(&offset));
+    let hidden_mask = super::hidden_mask(source);
+    let hidden = |offset: usize| hidden_mask.hides(offset);
     let heading_at = |line_no: u32| {
         let raw = lines.text(source, line_no);
         if hidden(lines.start(line_no)) {
@@ -890,6 +890,15 @@ mod tests {
         let replaced = replace_block(&with_id, &id, "```\nnew\n```").unwrap();
         assert!(replaced.contains(&format!("```\n^{id}")));
         assert!(replaced.contains("After the code."));
+    }
+
+    #[test]
+    fn headings_inside_html_comments_are_not_sections() {
+        let doc = "<!--\n## Changes\n-->\n\nKeep me.\n";
+        assert!(sections(doc).is_empty());
+        let updated = replace_section(doc, "Changes", "- new");
+        assert!(updated.starts_with(doc.trim_end()), "{updated}");
+        assert!(updated.contains("-->\n\nKeep me."), "{updated}");
     }
 
     #[test]

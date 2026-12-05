@@ -184,3 +184,27 @@ fn lossless_frontmatter_and_kept_files_work_on_plain_obsidian_notes() {
     assert!(updated.contains("topic: \"[[Transformers]]\""));
     assert!(updated.contains("# Plain"));
 }
+
+#[test]
+fn mention_linking_skips_reference_links_code_and_comments() {
+    let (_temp, mut vault) = fresh_vault();
+    vault
+        .create("notes/Alice.md", "# Alice\n\nA person.\n")
+        .unwrap();
+    vault
+        .create(
+            "notes/Log.md",
+            "# Log\n\nSee [Alice][person] and ``Alice`` and <!-- Alice --> first.\n\nThen Alice herself.\n\n[person]: https://example.org\n",
+        )
+        .unwrap();
+    vault
+        .link_mention("notes/Log.md", "notes/Alice.md", "2026-12-01 1000")
+        .unwrap()
+        .unwrap();
+    let log = vault.read("notes/Log.md").unwrap();
+    assert!(
+        log.contains("See [Alice][person] and ``Alice`` and <!-- Alice --> first."),
+        "{log}"
+    );
+    assert!(log.contains("Then [[Alice]] herself."), "{log}");
+}
