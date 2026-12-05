@@ -97,6 +97,18 @@ impl Popups {
     }
 }
 
+/// Whether a popup's frame, or a web window, may go to `url`: a page on
+/// the web, or the blank and inline documents pages make (`about:srcdoc`,
+/// a `blob:` a script built), as a `ui.browser` page may; never a `file:`
+/// one or another app's scheme.
+#[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
+fn in_a_page(url: &str) -> bool {
+    url == "about:blank"
+        || url.starts_with("about:srcdoc")
+        || url.starts_with("blob:")
+        || on_the_web(url)
+}
+
 /// Whether `url` is a page on the web, http or https: never a `file:` one,
 /// which a web page must not reach.
 fn on_the_web(url: &str) -> bool {
@@ -155,6 +167,21 @@ mod tests {
         let none = Popups::new(&[]);
         none.page_at("https://news.example/");
         assert!(!none.opens("https://news.example/x", true));
+    }
+
+    #[test]
+    fn frames_take_inline_documents_but_no_files() {
+        for url in [
+            "about:blank",
+            "about:srcdoc",
+            "blob:https://accounts.example/5f0c",
+            "https://accounts.example/frame",
+        ] {
+            assert!(in_a_page(url), "{url}");
+        }
+        for url in ["file:///etc/passwd", "about:config", "mailto:a@b.example", "acme://x"] {
+            assert!(!in_a_page(url), "{url}");
+        }
     }
 
     #[test]

@@ -214,7 +214,8 @@ define_class!(
 
     unsafe impl WKNavigationDelegate for Keeper {
         /// A popup's main frame goes only where its rule allows; its
-        /// frames, and a web window, anywhere on the web.
+        /// frames, and a web window, anywhere on the web or to the inline
+        /// documents a page makes, as a `ui.browser` page's do.
         #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
         fn decide(
             &self,
@@ -233,7 +234,7 @@ define_class!(
             };
             let allowed = match &self.ivars().rule {
                 Some(rule) if main_frame => rule.allows(&url),
-                _ => url == "about:blank" || super::on_the_web(&url),
+                _ => super::in_a_page(&url),
             };
             decide.call((if allowed {
                 WKNavigationActionPolicy::Allow
