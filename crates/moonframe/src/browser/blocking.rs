@@ -51,6 +51,8 @@ struct Inner {
     /// What applies changed while more changes waited: reload once they
     /// are in place.
     stale: bool,
+    /// When rules were last compiled for the page (see `macos::GAP`).
+    compiled: Option<std::time::Instant>,
     /// The rules and script the view has now.
     #[cfg(all(feature = "browser", target_os = "macos"))]
     attached: macos::Attached,

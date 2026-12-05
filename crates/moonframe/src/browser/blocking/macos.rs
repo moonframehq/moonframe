@@ -10,6 +10,7 @@
 use {
     super::{PREFIX, Page, identifier, rules, script},
     block2::RcBlock,
+    dispatch2::{DispatchQueue, DispatchTime, MainThreadBound},
     moonframe_core::Blocking,
     objc2::{MainThreadMarker, MainThreadOnly as _, Message as _, rc::Retained},
     objc2_foundation::{NSArray, NSError, NSString},
@@ -22,8 +23,12 @@ use {
         collections::{HashMap, HashSet},
         rc::Rc,
         sync::Arc,
+        time::{Duration, Instant},
     },
 };
+
+/// The least time between two compiles of a page's rules.
+const GAP: Duration = Duration::from_secs(1);
 
 /// How many rule lists the store keeps for later launches beyond those in
 /// use: past that, compiling another forgets the unused ones.
@@ -134,6 +139,20 @@ pub(super) fn settle(page: &Rc<Page>) {
             return;
         }
         inner.settling = true;
+        // Rules not in use yet are compiled (or read from disk), which is
+        // costly: at most once per GAP, so lists a mod changes on every
+        // frame cost a compile a second, of the latest lists.
+        if let Some(id) = &id
+            && !RULES.with_borrow(|kept| kept.contains_key(id))
+        {
+            let since = inner.compiled.map(|at| at.elapsed());
+            if let Some(since) = since.filter(|since| *since < GAP) {
+                drop(inner);
+                later(page, GAP - since, main);
+                return;
+            }
+            inner.compiled = Some(Instant::now());
+        }
         wanted.zip(json.zip(id))
     };
     let page = page.clone();
@@ -174,6 +193,28 @@ fn hosts_only(page: Rc<Page>, lists: Arc<Blocking>, main: MainThreadMarker) {
             tracing::warn!("browser {}: {error}; it loads unblocked", page.outbox.key);
             finish(&page, None, main);
         },
+    });
+}
+
+/// Settles `page` again after `wait`, with whatever its element asks
+/// then. It stays settling meanwhile, so navigation waits (see
+/// `Blocker::hold`) and changes only mark it to look again.
+fn later(page: &Rc<Page>, wait: Duration, main: MainThreadMarker) {
+    let page = MainThreadBound::new(Rc::downgrade(page), main);
+    let when = DispatchTime::try_from(wait).unwrap_or(DispatchTime::NOW);
+    let _ = DispatchQueue::main().after(when, move || {
+        let Some(main) = MainThreadMarker::new() else {
+            return;
+        };
+        let Some(page) = page.into_inner(main).upgrade() else {
+            return;
+        };
+        {
+            let mut inner = page.blocking.0.borrow_mut();
+            inner.settling = false;
+            inner.again = false;
+        }
+        settle(&page);
     });
 }
 
