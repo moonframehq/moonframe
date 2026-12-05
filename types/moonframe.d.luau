@@ -3040,8 +3040,13 @@ export type InputProps = {
 	line: number?,
 	-- Where the caret goes when the field takes a new `value`, or when this
 	-- changes: "start", "end" (after a recalled line), or a byte offset, as
-	-- `change` and `select` count `caret`.
-	caret: ("start" | "end" | number)?,
+	-- `change` and `select` count `caret`; or `{ start, end }`, a range of
+	-- bytes it selects.
+	caret: ("start" | "end" | number | { number })?,
+	-- Tab and shift-Tab select the next and previous `[…]` span in the text
+	-- (Tab moves on as usual past the last), and a new `value` without a
+	-- `caret` selects its first: a prompt's placeholders.
+	placeholders: boolean?,
 	-- With `multiline`: sent as the text scrolls (the wheel, the scrollbar,
 	-- the caret carrying it), with `fraction` added, from 0 (the top) to 1
 	-- (the last line at the bottom). Not sent for `scroll_at`.

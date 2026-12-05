@@ -20,6 +20,7 @@ mod field_frames;
 mod focus_keys;
 mod host_views;
 mod input_caret;
+mod input_placeholders;
 mod inspect_context;
 mod list_leaving;
 mod list_range;

@@ -11,6 +11,7 @@
 //! A multiline field tells and takes how far down it is scrolled (`scrolled`,
 //! `scroll_at`).
 
+mod placeholders;
 #[cfg(feature = "prose")]
 mod prose;
 mod recall;
@@ -218,6 +219,8 @@ pub(crate) struct Wiring {
     pub(crate) scrolled: Option<Data>,
     pub(crate) multiline: bool,
     pub(crate) disabled: bool,
+    /// Tab walks its `[…]` placeholders.
+    pub(crate) placeholders: bool,
     /// The browser it is the address bar of.
     pub(crate) browser: Option<String>,
 }
@@ -239,6 +242,7 @@ impl Wiring {
             scrolled: input.scrolled.clone(),
             multiline: input.multiline,
             disabled: input.disabled,
+            placeholders: input.placeholders,
             browser: input.browser.clone(),
         }
     }
@@ -421,8 +425,12 @@ impl Inputs {
         if let Some(caret) = input.caret
             && (renewed || field.caret != input.caret)
         {
-            let at = caret.offset(&editor.value(cx));
-            editor.select(at..at, cx);
+            editor.select(caret.range(&editor.value(cx)), cx);
+        } else if renewed
+            && input.placeholders
+            && let Some(first) = placeholders::first(&editor.value(cx))
+        {
+            editor.select(first, cx);
         }
         field.caret = input.caret;
         if input.placeholder != field.placeholder {
@@ -825,6 +833,19 @@ impl MoonframeApp {
                 editor.set_value(&address, window, cx);
                 editor.select_all(window, cx);
             }
+            return true;
+        }
+        // Tab and shift-Tab walk the placeholders, until there is none.
+        let tab = |name| KeyChord::parse(name).is_ok_and(|chord| pressed(&chord, keystroke));
+        if msg.is_none()
+            && wiring.placeholders
+            && let Some(forward) = [("tab", true), ("shift-tab", false)]
+                .into_iter()
+                .find_map(|(name, forward)| tab(name).then_some(forward))
+            && let Some(editor) = self.inputs.editor(None, window, cx)
+            && let Some(next) = placeholders::step(&value, &editor.selection(cx), forward)
+        {
+            editor.select(next, cx);
             return true;
         }
         let msg = msg.or_else(|| {
