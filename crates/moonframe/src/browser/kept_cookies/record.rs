@@ -55,23 +55,38 @@ fn identity(properties: &Properties) -> [Option<&str>; 4] {
     ["Name", "Value", "Domain", "Path"].map(|key| properties.get(key).map(String::as_str))
 }
 
+/// Where a cookie lives: a site holds one cookie at a time there, whatever
+/// its value.
+fn slot(properties: &Properties) -> [Option<&str>; 3] {
+    ["Name", "Domain", "Path"].map(|key| properties.get(key).map(String::as_str))
+}
+
+/// Each cookie of `list` by its slot.
+fn by_slot(list: &[Kept]) -> HashMap<[Option<&str>; 3], [Option<&str>; 4]> {
+    list.iter()
+        .map(|kept| (slot(&kept.properties), identity(&kept.properties)))
+        .collect()
+}
+
 /// What is to be saved when another instance of the app may have saved
-/// since: what `disk` holds, less what this one had (`base`, what it last
-/// saved) and no longer has, with what it has (`ours`) in place of its own.
-/// Another instance's sign-ins are left as they are.
+/// since: what `disk` holds, with each cookie slot this instance changed
+/// since it last saved (`base`) as it now has it (`ours`): a new value in
+/// its place, a removed one gone. Slots it left alone keep what is saved,
+/// another instance's sign-ins and newer values included.
 pub(super) fn rebase(disk: &[Kept], base: &[Kept], ours: &[Kept]) -> Vec<Kept> {
-    let held: HashSet<_> = ours.iter().map(|kept| identity(&kept.properties)).collect();
-    let dropped: HashSet<_> = base
-        .iter()
-        .map(|kept| identity(&kept.properties))
-        .filter(|id| !held.contains(id))
+    let (before, now) = (by_slot(base), by_slot(ours));
+    let changed: HashSet<_> = before
+        .keys()
+        .chain(now.keys())
+        .filter(|slot| before.get(*slot) != now.get(*slot))
+        .copied()
         .collect();
     disk.iter()
-        .filter(|kept| {
-            let id = identity(&kept.properties);
-            !held.contains(&id) && !dropped.contains(&id)
-        })
-        .chain(ours)
+        .filter(|kept| !changed.contains(&slot(&kept.properties)))
+        .chain(
+            ours.iter()
+                .filter(|kept| changed.contains(&slot(&kept.properties))),
+        )
         .cloned()
         .collect()
 }
@@ -258,6 +273,28 @@ mod tests {
             .map(|kept| kept.properties["Name"].as_str())
             .collect();
         assert_eq!(names, ["other", "new"]);
+    }
+
+    /// Two instances restore `sid=A`; one rotates it to `B`, the other
+    /// saves something else still holding `A`, then the first signs out:
+    /// no value of `sid` is left to restore.
+    #[test]
+    fn a_sign_out_leaves_no_old_value_of_the_cookie() {
+        let restored = merge(&[], vec![cookie("sid", "A")], 100);
+        // The first rotates and saves.
+        let first = merge(&restored, vec![cookie("sid", "B")], 200);
+        let disk = rebase(&restored, &restored, &first);
+        // The other, untouched `sid=A` and a new cookie, saves.
+        let other = merge(&restored, vec![cookie("sid", "A"), cookie("x", "1")], 300);
+        let disk = rebase(&disk, &restored, &other);
+        let values: Vec<_> = disk
+            .iter()
+            .map(|kept| format!("{}={}", kept.properties["Name"], kept.properties["Value"]))
+            .collect();
+        assert_eq!(values, ["sid=B", "x=1"], "the other left `sid` alone");
+        // The first signs out.
+        let disk = rebase(&disk, &first, &[]);
+        assert!(disk.iter().all(|kept| kept.properties["Name"] != "sid"));
     }
 
     #[test]
