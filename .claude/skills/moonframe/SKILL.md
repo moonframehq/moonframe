@@ -2206,7 +2206,13 @@ return mod {
 The shell (`main.luau` only) can add menus to the menu bar and say what the
 About panel shows. The host puts its app menu first (About <App>, Quit, named
 after the app's title), then the shell's menus, then View (a shell menu titled
-"View" merges into it), and the shell's Window and Help last. An Edit menu
+"View" merges into it), and the shell's Window and Help last. A shell menu
+titled `"app"` is no menu of its own: its items join the app menu right after
+About, between lines (an app's own Check for Updates…, Include Beta Releases
+with `checked = { beta = true }`, Changelog), in a host's bar too. A row
+named like one the app menu already has (Quit, About, Moonframe's Check for
+Updates… when the app names its repository) or Developer Mode is left out,
+shortcut and all: those stay the host's. An Edit menu
 (Undo, Redo, Cut, Copy, Paste, Select All, acting on the field or selectable
 text in focus, each enabled only when that takes it) comes after the shell's
 File, or after the app menu; a shell menu titled "Edit" joins its items after
