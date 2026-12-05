@@ -100,15 +100,33 @@ pub(super) fn restore(store: &WKHTTPCookieStore, kept: &[Kept]) -> oneshot::Rece
     restored
 }
 
+/// Removes every session cookie from `store`, signing pages out of them.
+pub(super) fn sign_out(store: &WKHTTPCookieStore) {
+    let target = store.retain();
+    let block = RcBlock::new(move |cookies: NonNull<NSArray<NSHTTPCookie>>| {
+        // SAFETY: WebKit hands its completion a valid array.
+        for cookie in unsafe { cookies.as_ref() } {
+            if cookie.isSessionOnly() {
+                // SAFETY: a cookie the store holds, on the main thread.
+                unsafe { target.deleteCookie_completionHandler(&cookie, None) };
+            }
+        }
+    });
+    // SAFETY: the store's own read, on the main thread.
+    unsafe { store.getAllCookies(&block) };
+}
+
 /// Where reading the store stands. A read a change overtook (the store
 /// reported a change before the read came back) is stale: it is not
 /// saved, and the store is read again, so the last read saved is one
 /// begun after the last change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Reading {
-    Idle,
+    // keep-sorted start
     Current,
+    Idle,
     Stale,
+    // keep-sorted end
 }
 
 /// The store changed: whether to start reading it now. A read already
@@ -214,24 +232,11 @@ impl Observer {
         unsafe { store.getAllCookies(&block) };
     }
 
-    /// Removes every session cookie from `store`, signing pages out of
-    /// what they kept, and the saved ones.
-    pub(super) fn forget(&self, store: &WKHTTPCookieStore) {
+    /// Forgets the saved sign-ins.
+    pub(super) fn forget(&self) {
         let state = self.ivars();
         state.kept.replace(Vec::new());
         state.writer.save(Vec::new());
-        let target = store.retain();
-        let block = RcBlock::new(move |cookies: NonNull<NSArray<NSHTTPCookie>>| {
-            // SAFETY: WebKit hands its completion a valid array.
-            for cookie in unsafe { cookies.as_ref() } {
-                if cookie.isSessionOnly() {
-                    // SAFETY: a cookie the store holds, on the main thread.
-                    unsafe { target.deleteCookie_completionHandler(&cookie, None) };
-                }
-            }
-        });
-        // SAFETY: the store's own read, on the main thread.
-        unsafe { store.getAllCookies(&block) };
     }
 
     /// Waits a moment for the last save.

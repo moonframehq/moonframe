@@ -18,14 +18,16 @@
     reason = "WebKit's cookie store and Foundation's cookies; each call says why it is sound"
 )]
 
+// keep-sorted start
 mod observer;
 mod record;
 mod vault;
+// keep-sorted end
 
 use {
     futures::{
         FutureExt as _,
-        future::{LocalBoxFuture, Shared},
+        future::{Either, LocalBoxFuture, Shared, select},
     },
     gpui_kit::BackgroundExecutor,
     objc2::{MainThreadMarker, rc::Retained, runtime::ProtocolObject},
@@ -35,7 +37,9 @@ use {
     vault::{Vault, Writer},
 };
 
-/// The longest a page waits for the kept sign-ins to be back.
+/// The longest a page waits for the kept sign-ins to be read and back: past
+/// it, this run neither restores nor saves them, and the saved ones stay for
+/// the next launch.
 const RESTORING: Duration = Duration::from_secs(2);
 
 /// The folder sign-ins are kept in, the app's own for its profile; without
@@ -58,10 +62,11 @@ fn store(main: MainThreadMarker) -> Retained<WKHTTPCookieStore> {
 }
 
 struct Keeper {
-    /// Done once kept sign-ins are back in the store.
+    /// Done once kept sign-ins are back in the store, or the wait is over.
     restored: Shared<LocalBoxFuture<'static, ()>>,
     /// Hearing the store, once they are; the store holds it weakly.
     observer: Rc<OnceCell<Retained<Observer>>>,
+    vault: Option<Vault>,
 }
 
 impl Keeper {
@@ -69,29 +74,46 @@ impl Keeper {
         let vault = FOLDER.get().cloned().map(Vault::new);
         let observer = Rc::new(OnceCell::new());
         let slot = observer.clone();
-        let read = executor.spawn(async move {
-            let kept = vault.as_ref().map(Vault::read).unwrap_or_default();
-            (vault, kept)
-        });
-        let timer = executor.timer(RESTORING);
-        let restored = async move {
-            let (vault, kept) = read.await;
-            let (Some(vault), Some(main)) = (vault, MainThreadMarker::new()) else {
-                return;
-            };
+        let reading = vault.clone();
+        let read = executor.spawn(async move { reading.as_ref().map(Vault::read) });
+        // Reading and restoring, together: dropped unfinished when the wait
+        // is over, so a late read never restores once pages load.
+        let back = async move {
+            let kept = read.await?;
+            let main = MainThreadMarker::new()?;
             let store = store(main);
-            // Pages wait for it, so never longer than a moment.
-            let _ = futures::future::select(observer::restore(&store, &kept), timer).await;
-            let observer = Observer::new(main, kept, Writer::new(vault));
-            // SAFETY: on the main thread; `slot` keeps the observer as long
-            // as this thread, so the store's weak reference never dangles.
-            unsafe { store.addObserver(ProtocolObject::from_ref(&*observer)) };
-            observer.renew(&store);
-            let _ = slot.set(observer);
+            let _ = observer::restore(&store, &kept).await;
+            Some((main, store, kept))
+        };
+        let timer = executor.timer(RESTORING);
+        let saving = vault.clone();
+        let restored = async move {
+            match select(back.boxed_local(), timer).await {
+                Either::Left((Some((main, store, kept)), _)) => {
+                    let Some(vault) = saving else {
+                        return;
+                    };
+                    let observer = Observer::new(main, kept, Writer::new(vault));
+                    // SAFETY: on the main thread; `slot` keeps the observer
+                    // as long as this thread, so the store's weak reference
+                    // never dangles.
+                    unsafe { store.addObserver(ProtocolObject::from_ref(&*observer)) };
+                    observer.renew(&store);
+                    let _ = slot.set(observer);
+                },
+                // None kept: no folder for them.
+                Either::Left((None, _)) => {},
+                Either::Right(_) => {
+                    tracing::warn!(
+                        "browser: kept sign-ins were not back in time; this run keeps none"
+                    );
+                },
+            }
         };
         Self {
             restored: restored.boxed_local().shared(),
             observer,
+            vault,
         }
     }
 }
@@ -111,14 +133,22 @@ pub(crate) fn restored(executor: &BackgroundExecutor) -> Shared<LocalBoxFuture<'
 /// Signs pages out of their session sign-ins and forgets the kept ones.
 pub(crate) fn forget(executor: &BackgroundExecutor) -> LocalBoxFuture<'static, ()> {
     let restored = restored(executor);
-    let observer = KEEPER.with(|keeper| keeper.get().map(|keeper| keeper.observer.clone()));
+    let kept = KEEPER.with(|keeper| {
+        keeper
+            .get()
+            .map(|keeper| (keeper.observer.clone(), keeper.vault.clone()))
+    });
     async move {
         restored.await;
-        let (Some(observer), Some(main)) = (observer, MainThreadMarker::new()) else {
+        let (Some((observer, vault)), Some(main)) = (kept, MainThreadMarker::new()) else {
             return;
         };
-        if let Some(observer) = observer.get() {
-            observer.forget(&store(main));
+        observer::sign_out(&store(main));
+        match (observer.get(), vault) {
+            (Some(observer), _) => observer.forget(),
+            // Not kept this run: the saved ones go all the same.
+            (None, Some(vault)) => Writer::new(vault).save(Vec::new()),
+            (None, None) => {},
         }
     }
     .boxed_local()

@@ -16,7 +16,8 @@ use {
     },
 };
 
-/// The keyring service kept sign-ins are under; the account is the profile's.
+/// The keyring service kept sign-ins are under; the account is the app's
+/// folder for its profile.
 const SERVICE: &str = "Moonframe browser sign-ins";
 /// The private file's name, in its folder.
 const FILE: &str = "sign-ins.json";
@@ -44,21 +45,18 @@ pub(super) struct Vault {
     store: Store,
     /// The private file's folder, when that is the store.
     folder: PathBuf,
-    /// The keyring's account.
+    /// The keyring's account: the folder's whole path, which names the
+    /// app as well as its profile, so no two apps share one.
     account: String,
 }
 
 impl Vault {
-    /// The sign-ins kept in `folder`, or under its name in the keyring.
+    /// The sign-ins kept in `folder`, or under its path in the keyring.
     pub(super) fn new(folder: PathBuf) -> Self {
-        let account = folder.file_name().map_or_else(
-            || "browser".to_owned(),
-            |name| name.to_string_lossy().into_owned(),
-        );
         Self {
             store: Store::for_policy(false),
+            account: folder.to_string_lossy().into_owned(),
             folder,
-            account,
         }
     }
 
@@ -89,7 +87,7 @@ impl Vault {
 
     /// Saves `kept`, or removes the record when there are none. Blocks.
     fn write(&self, kept: &[Kept]) {
-        let text = record::encode(kept, LIMIT).map(SecretString::from);
+        let text = record::encode(kept, now(), LIMIT).map(SecretString::from);
         let written = match self.store {
             Store::Keyring => {
                 keyring_save(SERVICE, SERVICE, text.as_ref(), &self.account).map_err(|_| ())
