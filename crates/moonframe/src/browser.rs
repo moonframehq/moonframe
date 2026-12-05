@@ -601,10 +601,12 @@ impl Browsers {
             // another storage, is made again: its view was built for that.
             let made_for = page.folder.as_ref().map(|app| &app.key);
             if made_for == element.folder.as_ref().map(|_| &element.storage) {
-                page.update(element);
+                // Rules first: an address that changes with them waits
+                // for them (see `Blocker::hold`).
                 if page.blocking.update(element) {
                     blocking::settle(page);
                 }
+                page.update(element);
                 return Ok(page.clone());
             }
             if let Some(removed) = self.pages.remove(&key)

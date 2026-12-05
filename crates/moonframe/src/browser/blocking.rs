@@ -75,16 +75,19 @@ impl Blocker {
         }
     }
 
-    /// Whether the page waits for its rules: then `url` is where it goes
-    /// once they are in place, in place of the address held before.
+    /// Whether the page waits for its rules, first ones or new ones being
+    /// put in place: then `url` is where it goes once they are, in place
+    /// of any address held before, so no load runs ahead of them.
     pub(super) fn hold(&self, url: &str) -> bool {
         let mut inner = self.0.borrow_mut();
-        match &mut inner.held {
-            Some(held) => {
-                url.clone_into(held);
-                true
-            },
-            None => false,
+        if let Some(held) = &mut inner.held {
+            url.clone_into(held);
+            true
+        } else if inner.settling {
+            inner.held = Some(url.to_owned());
+            true
+        } else {
+            false
         }
     }
 

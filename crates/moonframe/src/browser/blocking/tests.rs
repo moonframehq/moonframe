@@ -112,6 +112,13 @@ fn a_page_waits_for_its_rules_only_while_they_apply() {
         "https://news.example/"
     );
     assert!(!none.hold("https://news.example/later"));
+    // While new rules are put in place, an address waits for them too.
+    none.0.borrow_mut().settling = true;
+    assert!(none.hold("https://news.example/next"));
+    assert_eq!(
+        none.0.borrow().held.as_deref(),
+        Some("https://news.example/next")
+    );
 }
 
 #[test]
