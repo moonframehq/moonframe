@@ -177,7 +177,11 @@ mod tests {
         let popups = Popups::new(&["login.example".to_owned()]);
         popups.page_at("https://news.example/");
         assert!(popups.allows("https://news.example/sso"));
-        for url in ["blob:https://evil.example/5f0c", "file://evil.example/x", "about:blank"] {
+        for url in [
+            "blob:https://evil.example/5f0c",
+            "file://evil.example/x",
+            "about:blank",
+        ] {
             popups.page_at(url);
             assert!(!popups.allows("https://evil.example/"), "{url}");
             assert!(!popups.allows("https://news.example/sso"), "{url}");
@@ -195,7 +199,12 @@ mod tests {
         ] {
             assert!(in_a_page(url), "{url}");
         }
-        for url in ["file:///etc/passwd", "about:config", "mailto:a@b.example", "acme://x"] {
+        for url in [
+            "file:///etc/passwd",
+            "about:config",
+            "mailto:a@b.example",
+            "acme://x",
+        ] {
             assert!(!in_a_page(url), "{url}");
         }
     }

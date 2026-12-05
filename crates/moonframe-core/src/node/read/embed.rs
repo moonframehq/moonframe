@@ -54,8 +54,8 @@ pub(super) fn plain_id(value: &Value, cx: &Cx) -> Result<String, Error> {
 
 impl Build for Browser {
     const KEYS: &'static [&'static [&'static str]] = &[TYPE, LOOK, &[
-        "id", "url", "folder", "storage", "zoom", "navigate", "loading", "popups", "block",
-        "hide", "blocking",
+        "id", "url", "folder", "storage", "zoom", "navigate", "loading", "popups", "block", "hide",
+        "blocking",
     ]];
 
     fn build(_: Element, fields: &Fields, _: &mut Tree<'_>) -> Result<Self, Error> {
