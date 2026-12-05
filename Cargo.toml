@@ -98,7 +98,7 @@ cxx-build = "1"
 # Running a provider's page render on the main thread, where WebKit lives.
 dispatch2 = { default-features = false, features = ["block2", "objc2", "std"], version = "0.3" }
 # Session IDs for the Web API Riptide serves (moonframe-torrent).
-getrandom           = "0.3"
+getrandom           = "0.4"
 herdr-chat-protocol = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-chat-protocol", rev = "d68e0cc74f2d54a6e6db43b9f1f5640718e70942" }
 herdr-core-client   = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-core-client", rev = "d68e0cc74f2d54a6e6db43b9f1f5640718e70942" }
 herdr-credentials   = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-credentials", rev = "d68e0cc74f2d54a6e6db43b9f1f5640718e70942" }
@@ -180,7 +180,7 @@ objc2-web-kit              = { default-features = false, features = ["WKWebView"
 pkg-config                 = "0.3"
 portable-pty               = "0.9"
 # Checks the qr-code component's Luau encoder in tests (moonframe-core).
-qrcode            = { default-features = false, version = "0.14" }
+qrcode            = { default-features = false, version = "0.15" }
 raw-window-handle = "0.6"
 # Pre-release: Rune asks apps to pin a revision of `dev`, which is never rewritten.
 rune     = { git = "https://github.com/anomalyco/rune", rev = "a8ca769b944598e179f33cc6843629b90e6ca831" }

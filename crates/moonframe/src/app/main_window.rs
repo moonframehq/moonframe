@@ -124,11 +124,13 @@ impl Render for MainWindow {
                 });
             }))
             .on_action(cx.listener(|this, action: &MenuSend, window, cx| {
-                this.with_app(cx, |app, cx| app.run_menu_item(&action.id, window, cx));
+                this.with_app(cx, |app, cx| {
+                    app.run_menu_item(&action.id, None, window, cx)
+                });
             }))
             .on_action(cx.listener(|this, action: &MenuKey, window, cx| {
                 this.with_app(cx, |app, cx| {
-                    if !app.run_menu_key(&action.keystroke, window, cx) {
+                    if !app.run_menu_key(&action.keystroke, None, window, cx) {
                         cx.propagate();
                     }
                 });

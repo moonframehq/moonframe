@@ -8,9 +8,9 @@
 //! where the rules do not reach (Windows), and with `color-scheme`, so its
 //! defaults follow the app's light or dark look. The host's own script
 //! ([`SCRIPT`]), the only one that runs, reports links, scrolling, the
-//! selection and edits, and hands the app back the keys its element lists
-//! ([`Reported::Key`]); nothing is followed: every navigation but the load
-//! itself is refused.
+//! selection and edits, finds text, and hands the app back the keys its
+//! element lists ([`Reported::Key`]); nothing is followed: every navigation
+//! but the load itself is refused.
 
 #![cfg_attr(
     not(all(feature = "browser", any(target_os = "macos", windows))),
@@ -23,8 +23,15 @@ use {
     serde::Deserialize,
 };
 
-/// The host's script, run in every load before the document's own content.
-pub(crate) const SCRIPT: &str = include_str!("sealed.js");
+/// The host's script, run in every load before the document's own content:
+/// find (`sealed/find.js`) and the rest, in one block keeping their names
+/// to themselves.
+pub(crate) const SCRIPT: &str = concat!(
+    "{\n",
+    include_str!("sealed/find.js"),
+    include_str!("sealed.js"),
+    "}\n"
+);
 
 /// The address a sealed page shows, the only one it may load.
 pub(crate) const BLANK: &str = "about:blank";
@@ -81,6 +88,10 @@ pub(crate) enum Reported {
         html: String,
         #[serde(default)]
         large: bool,
+    },
+    /// How many matches of the element's `find` the document holds now.
+    Found {
+        count: usize,
     },
     /// The document lost the keyboard; `edited` when typed into since the
     /// last `done`, or since it loaded.
@@ -145,6 +156,11 @@ pub(crate) struct State {
     select: Option<Data>,
     change: Option<Data>,
     done: Option<Data>,
+    /// The element's `find` and `find_index` (none: `""` and 0), and what
+    /// the loaded document was last given; `found` to tell its count.
+    find: (String, usize),
+    finding: (String, usize),
+    found: Option<Data>,
 }
 
 /// What the view is to do now.
@@ -168,6 +184,11 @@ impl State {
         self.select.clone_from(&element.select);
         self.change.clone_from(&element.change);
         self.done.clone_from(&element.done);
+        self.found.clone_from(&element.found);
+        self.find = (
+            element.find.clone().unwrap_or_default(),
+            element.find_index.unwrap_or(0),
+        );
         if self.html != html {
             html.clone_into(&mut self.html);
             self.given = true;
@@ -210,6 +231,8 @@ impl State {
             self.shown = Some(self.html.clone());
             self.ready = false;
             self.switched = None;
+            // A new page's script has found nothing yet.
+            self.finding = (String::new(), 0);
             self.handed.clear();
         }
         if self.ready {
@@ -217,6 +240,14 @@ impl State {
                 self.switched = Some(self.editable);
                 work.calls
                     .push(("setEditable", serde_json::Value::Bool(self.editable)));
+            }
+            if self.finding != self.find {
+                self.finding.clone_from(&self.find);
+                let (query, index) = &self.find;
+                work.calls.push((
+                    "setFind",
+                    serde_json::json!({ "query": query, "index": index }),
+                ));
             }
             if self.handed != self.app_keys {
                 self.handed.clone_from(&self.app_keys);
@@ -274,6 +305,10 @@ impl State {
                     .map(|done| with(done, [("edited", Data::Bool(edited))]));
                 self.edited(html, large, done)
             },
+            Reported::Found { count } => Some(with(self.found.as_ref()?, [(
+                "count",
+                Data::Number(count as f64),
+            )])),
             // A key is the app's, never a message: see [`State::app_key`].
             Reported::Change { .. } | Reported::Done { .. } | Reported::Key { .. } => None,
         }

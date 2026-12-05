@@ -184,6 +184,20 @@ pub struct WindowPlace {
     /// the keyboard without bringing the app forward, and closed when
     /// another window takes the keyboard.
     pub panel: bool,
+    /// Above every other app's windows (`on_top = true`), staying there
+    /// while another app is in front.
+    pub on_top: bool,
+    /// Left out of screen captures, recordings and screen sharing
+    /// (`private = true`), where the system allows it.
+    pub private: bool,
+}
+
+impl WindowPlace {
+    /// Whether it asks for what only the app's own mods may: a panel, a
+    /// window above every app, or one hidden from captures.
+    pub fn special(&self) -> bool {
+        self.panel || self.on_top || self.private
+    }
 }
 
 /// A corner of a screen.
@@ -312,6 +326,8 @@ impl Read for ModWindowSize {
                 fullscreen,
                 corner: None,
                 panel: false,
+                on_top: false,
+                private: false,
             },
             titlebar: fields.get("titlebar")?.unwrap_or_default(),
             traffic_lights: traffic_lights(&fields, cx)?,

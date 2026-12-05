@@ -20,6 +20,7 @@ impl Build for Stack {
             "drag",
             "key",
             "keys",
+            "once",
             "scroll_to",
             "measure",
             "outside",
@@ -75,7 +76,7 @@ impl Build for Stack {
             extras: Extras::from_fields(fields)?,
             drag: fields.get("drag")?.unwrap_or(false),
             key: fields.get::<PlainId>("key")?.map(|key| key.0),
-            keys: fields.get("keys")?.unwrap_or_default(),
+            keys: crate::keys::Keys::from_fields(fields, false)?,
             pointer: Some(Pointer::from_fields(fields)?)
                 .filter(|pointer| !pointer.is_empty())
                 .map(Box::new),
@@ -227,6 +228,7 @@ impl Build for Popover {
         "gap",
         "width",
         "keys",
+        "once",
         "anchor_clicks",
         "content",
     ]];
@@ -242,10 +244,7 @@ impl Build for Popover {
             align: fields.get("align")?.unwrap_or(Anchor::Start),
             gap: fields.number("gap", 0.0..=1000.0)?.unwrap_or(6.0),
             width: fields.number("width", PIXELS)?,
-            keys: fields
-                .get::<crate::keys::LayerKeys>("keys")?
-                .map(|keys| keys.0)
-                .unwrap_or_default(),
+            keys: crate::keys::Keys::from_fields(fields, true)?,
             anchor_clicks: fields.get("anchor_clicks")?.unwrap_or(false),
             anchor: tree.children(fields)?,
             content: Box::new(tree.node(content, &fields.cx().nested("content"))?),
@@ -255,7 +254,7 @@ impl Build for Popover {
 
 impl Build for Overlay {
     const KEYS: &'static [&'static [&'static str]] = &[TYPE, LOOK, &[
-        "open", "dismiss", "to", "place", "backdrop", "width", "height", "keys", "content",
+        "open", "dismiss", "to", "place", "backdrop", "width", "height", "keys", "once", "content",
     ]];
 
     fn build(_: Element, fields: &Fields, tree: &mut Tree<'_>) -> Result<Self, Error> {
@@ -269,10 +268,7 @@ impl Build for Overlay {
             backdrop: fields.get("backdrop")?.unwrap_or(false),
             width: fields.number("width", PIXELS)?,
             height: fields.number("height", PIXELS)?,
-            keys: fields
-                .get::<crate::keys::LayerKeys>("keys")?
-                .map(|keys| keys.0)
-                .unwrap_or_default(),
+            keys: crate::keys::Keys::from_fields(fields, true)?,
             content: Box::new(tree.node(content, &fields.cx().nested("content"))?),
         })
     }

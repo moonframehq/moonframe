@@ -123,6 +123,8 @@
   });
   document.addEventListener("DOMContentLoaded", scrolled);
 
+  const setFind = startFind(post, settled);
+
   // Keys handed back to the app (the element's `app_keys`): `{ key, alt,
   // shift }`, the key as the host names it.
   let appKeys = [];
@@ -217,6 +219,7 @@
     value: Object.freeze({
       scrollToY: (y) => window.scrollTo(0, y),
       scrollToId: reveal,
+      setFind,
       setAppKeys: (keys) => {
         appKeys = (Array.isArray(keys) ? keys : [])
           .filter((key) => key && typeof key.key === "string")

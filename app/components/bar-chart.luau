@@ -4,7 +4,8 @@
 -- the chart's palette `c1`..`c6`) or a hex colour. With `ticks`, the
 -- scale labels each step and dashed gridlines run behind the bars; with
 -- `grow`, the buckets share the width they are given; a `dim` bucket (a
--- period still running) is drawn faded.
+-- period still running) is drawn faded. A bucket with `msg` sends it when
+-- its column is clicked (to `to`, if given): a day's bar opens that day.
 
 type Series = {
 	name: string,
@@ -17,6 +18,7 @@ type Bucket = {
 	values: { number },
 	tooltip: string?,
 	dim: boolean?,
+	msg: any,
 }
 
 type Props = {
@@ -34,6 +36,7 @@ type Props = {
 	ticks: number?,
 	grid: boolean?,
 	grow: boolean?,
+	to: string?,
 }
 
 local TONES = {
@@ -62,7 +65,7 @@ return component {
 	description = "Vertical bars per bucket, stacked by series with toned colours, axis labels, an optional scale, and a legend.",
 	when = "Counts over time or per category: tokens per day, runs per hour, alerts per device, stacked by kind. For a tiny live trend in a status bar use `sparkline`; for one fraction use `meter`; for one headline number use `stat-tile`.",
 	props = {
-		["buckets"] = "list of { label, values = { one number per series }, tooltip, dim (drawn faded: a period still running) }",
+		["buckets"] = "list of { label, values = { one number per series }, tooltip, dim (drawn faded: a period still running), msg (sent when its column is clicked, such as { day = \"2026-12-01\" }) }",
 		["series"] = "list of { name, tone (accent|success|warning|danger|muted|c1..c6), color (hex) }; bottom of the stack first",
 		["height"] = "plot height in pixels (default 120)",
 		["bar"] = "bar width in pixels (default 18)",
@@ -76,12 +79,15 @@ return component {
 		["ticks"] = "steps on the scale: labels from 0 to `max` at each step, with dashed gridlines (implies `axis`)",
 		["grid"] = "false hides the gridlines `ticks` draws",
 		["grow"] = "the buckets share the width given instead of taking `slot` pixels each",
+		["to"] = "mod a bucket's `msg` goes to, if not the drawing one",
 	},
 	styles = {
 		[".bar-chart"] = { gap = 8 },
 		[".bar-chart-plot"] = { border = "bottom", border_color = "border" },
 		[".bar-chart-bar"] = { radius = 2 },
 		[".bar-chart-dim"] = { opacity = 0.45 },
+		[".bar-chart-pick"] = { radius = 4 },
+		[".bar-chart-pick:hover"] = { background = "foreground/6" },
 		[".bar-chart-grid"] = { color = "muted-foreground/25" },
 		[".bar-chart-empty"] = { background = "muted-foreground/10", radius = 2 },
 		[".bar-chart-label"] = { size = "small", color = "muted-foreground" },
@@ -195,12 +201,15 @@ bar_chart {
 				tip = `{bucket.label or ""} {format(total, props.unit)}`
 			end
 			columns[index] = ui.row {
+				class = if bucket.msg ~= nil then "bar-chart-pick" else nil,
 				width = if props.grow then nil else slot,
 				grow = props.grow,
 				height = height,
 				justify = "center",
 				align = "end",
 				tooltip = tip,
+				msg = bucket.msg,
+				to = if bucket.msg ~= nil then props.to else nil,
 				ui.column {
 					width = bar,
 					gap = "none",

@@ -214,6 +214,10 @@ tokens! {
         /// Asks the app's GitHub repository for a newer release, as the
         /// app menu's Check for Updates does.
         CheckForUpdates = "check-for-updates",
+        /// Asks the user whether to sign `ui.browser`'s pages out of the
+        /// session sign-ins the app kept across launches, and forget them
+        /// (macOS).
+        ForgetSignIns = "forget-sign-ins",
         /// Opens another main window of the app, with its own copy of the
         /// layout and the same providers.
         NewWindow = "new-window",

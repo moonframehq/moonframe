@@ -27,6 +27,9 @@ pub enum WindowRequest {
         /// `{ width, height }`: the size it opens at, over its `window`
         /// key's; an open window grows to it, never shrinks.
         size: Option<(f32, f32)>,
+        /// What the asking mod hears when the window closes, however it
+        /// closes (its close button or `close`).
+        closed: Option<Data>,
     },
     /// Opens the mod in a folder outside the app's in a window of its own,
     /// with scratch state: `{ open = "/abs/folder", state = "scratch" }`.
@@ -82,6 +85,7 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
                 send: None,
                 place: None,
                 size: None,
+                closed: None,
             });
         },
         Data::Map(fields) => fields,
@@ -95,7 +99,9 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
                 | "close"
                 | "display"
                 | "fullscreen"
+                | "on_top"
                 | "panel"
+                | "private"
                 | "size"
                 | "state"
                 | "title"
@@ -103,7 +109,7 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
         )
     }) {
         return Err(fail(&format!(
-            "unknown key `{key}`; it takes open, send, display, fullscreen, panel, size, state, title, closed and close"
+            "unknown key `{key}`; it takes open, send, display, fullscreen, panel, on_top, private, size, state, title, closed and close"
         )));
     }
     let size = match fields.get("size") {
@@ -134,21 +140,34 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
         Some(Data::Bool(panel)) => *panel,
         Some(_) => return Err(fail("`panel` is true or false")),
     };
+    let flag = |key: &str| match fields.get(key) {
+        None | Some(Data::Nil) => Ok(false),
+        Some(Data::Bool(on)) => Ok(*on),
+        Some(_) => Err(fail(&format!("`{key}` is true or false"))),
+    };
+    let (on_top, private) = (flag("on_top")?, flag("private")?);
     if panel && (display.is_some() || fullscreen == Some(true)) {
         return Err(fail(
             "a panel opens at the pointer, on its screen: not with `display` or `fullscreen`",
         ));
     }
-    let place = (display.is_some() || fullscreen.is_some() || panel).then_some(WindowPlace {
-        display,
-        fullscreen: fullscreen.unwrap_or(false),
-        corner: None,
-        panel,
-    });
+    let place = (display.is_some() || fullscreen.is_some() || panel || on_top || private)
+        .then_some(WindowPlace {
+            display,
+            fullscreen: fullscreen.unwrap_or(false),
+            corner: None,
+            panel,
+            on_top,
+            private,
+        });
     let send = fields
         .get("send")
         .cloned()
         .filter(|send| *send != Data::Nil);
+    let closed = fields
+        .get("closed")
+        .cloned()
+        .filter(|msg| *msg != Data::Nil);
     // A folder, with scratch state.
     if let Some(Data::String(folder)) = fields.get("open")
         && Path::new(folder).is_absolute()
@@ -174,13 +193,10 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
             send,
             place,
             size,
-            closed: fields
-                .get("closed")
-                .cloned()
-                .filter(|msg| *msg != Data::Nil),
+            closed,
         }));
     }
-    if let Some(key) = ["state", "title", "closed"]
+    if let Some(key) = ["state", "title"]
         .into_iter()
         .find(|key| fields.contains_key(*key))
     {
@@ -188,12 +204,16 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
             "`{key}` goes with a folder: {{ open = \"/path/to/mod\", state = \"scratch\" }}"
         )));
     }
+    if closed.is_some() && !fields.contains_key("open") {
+        return Err(fail("`closed` goes with `open`"));
+    }
     match (fields.get("open"), fields.get("close")) {
         (Some(open), None) => Ok(WindowRequest::Open {
             name: name(open)?,
             send,
             place,
             size,
+            closed,
         }),
         (None, Some(close))
             if !fields.contains_key("send") && place.is_none() && size.is_none() =>
@@ -227,6 +247,8 @@ fn window_size(value: &Data) -> Option<(f32, f32)> {
         .then_some((width, height))
 }
 
+#[cfg(test)]
+mod on_top_tests;
 #[cfg(test)]
 mod panel_tests;
 #[cfg(test)]

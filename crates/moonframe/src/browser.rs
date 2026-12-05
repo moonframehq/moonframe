@@ -19,15 +19,16 @@
 mod app_keys;
 mod document;
 mod folder;
+#[cfg(all(feature = "browser", target_os = "macos"))]
+mod kept_cookies;
+#[cfg(all(feature = "browser", target_os = "macos"))]
+mod keys;
 mod native;
 mod popups;
 pub(crate) mod sealed;
 // keep-sorted end
 
 pub(crate) use popups::web_window;
-
-#[cfg(all(feature = "browser", target_os = "macos"))]
-mod keys;
 
 use {
     crate::app::MoonframeApp,
@@ -502,6 +503,37 @@ impl Page {
     }
 }
 
+/// Where pages' session sign-ins are kept, beside the app's state: one for
+/// each profile.
+pub(crate) fn sign_ins_folder(profile: Option<&str>) -> PathBuf {
+    crate::paths::state(profile).with_file_name(match profile {
+        Some(profile) => format!("browser-sign-ins-{profile}"),
+        None => "browser-sign-ins".to_owned(),
+    })
+}
+
+/// Done once pages' sign-ins changed a moment ago are read to be kept (a
+/// second at most; macOS): quitting waits for it.
+pub(crate) fn sign_ins_settled(cx: &App) -> futures::future::LocalBoxFuture<'static, ()> {
+    #[cfg(all(feature = "browser", target_os = "macos"))]
+    return kept_cookies::settled(cx.background_executor());
+    #[cfg(not(all(feature = "browser", target_os = "macos")))]
+    {
+        let _ = cx;
+        Box::pin(async {})
+    }
+}
+
+/// Asks the user whether to sign pages out of the session sign-ins the app
+/// kept, and forget them: whichever mod asks, only the user decides
+/// (macOS; elsewhere none are kept).
+pub(crate) fn forget_sign_ins(window: &mut Window, cx: &mut App) {
+    #[cfg(all(feature = "browser", target_os = "macos"))]
+    kept_cookies::ask_to_forget(window, cx);
+    #[cfg(not(all(feature = "browser", target_os = "macos")))]
+    let _ = (window, cx);
+}
+
 /// Where folder apps' storage is kept, beside the app's state: one for
 /// each profile.
 pub(crate) fn storage_folder(profile: Option<&str>) -> PathBuf {
@@ -582,6 +614,18 @@ impl Browsers {
         self
     }
 
+    /// Keeps pages' session sign-ins across launches in `folder` (macOS);
+    /// none are kept without one.
+    pub(crate) fn keeping_sign_ins(self, folder: Option<PathBuf>) -> Self {
+        #[cfg(all(feature = "browser", target_os = "macos"))]
+        if let Some(folder) = folder {
+            kept_cookies::keep_in(folder);
+        }
+        #[cfg(not(all(feature = "browser", target_os = "macos")))]
+        let _ = folder;
+        self
+    }
+
     /// Saves every folder app's pending storage changes and waits for them
     /// (and any recently-closed folder pages) to reach disk.
     pub(crate) fn flush(&self) {
@@ -593,6 +637,8 @@ impl Browsers {
         for handle in &self.closing {
             handle.flush();
         }
+        #[cfg(all(feature = "browser", target_os = "macos"))]
+        kept_cookies::flush();
     }
 
     /// The page `element` of the mod `owner` shows, made now if it is new,

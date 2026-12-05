@@ -36,6 +36,12 @@ pub struct Document {
     /// Sent, while editable, with `html` added as the document loses the
     /// keyboard.
     pub done: Option<Data>,
+    /// Text to mark wherever it shows, as `ui.markdown`'s `find`.
+    pub find: Option<String>,
+    /// The match to mark as current and scroll to, from 1.
+    pub find_index: Option<usize>,
+    /// Sent with `count` each time the number of matches changes.
+    pub found: Option<Data>,
     /// Keys the document hands back to the app while it has the keyboard:
     /// pressed in it (not while typing in it), each reaches the window as
     /// if typed with nothing focused there, and the document does nothing

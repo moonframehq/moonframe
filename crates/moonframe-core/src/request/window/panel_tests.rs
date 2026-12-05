@@ -26,6 +26,7 @@ fn a_mod_opens_as_a_panel_at_the_pointer() {
                 ..WindowPlace::default()
             }),
             size: None,
+            closed: None,
         })
     );
 }

@@ -31,3 +31,41 @@ fn a_caret_lands_on_a_character_inside_the_text() {
     assert_eq!(Caret::At(3).offset(text), 3);
     assert_eq!(Caret::At(99).offset(text), text.len());
 }
+
+#[test]
+fn a_caret_may_select_a_range_and_a_field_walk_its_placeholders() {
+    let read = |keys: &str| {
+        let source = format!(
+            "return mod {{ view = function() return ui.input {{ value = 'héllo', {keys} }} end }}"
+        );
+        match view_of(&source) {
+            Ok(Node::Input(input)) => Ok(input),
+            Ok(_) => panic!("expected an input"),
+            Err(error) => Err(error),
+        }
+    };
+    assert_eq!(
+        read("caret = { 1, 4 }").unwrap().caret,
+        Some(Caret::Range(1, 4))
+    );
+    assert!(read("placeholders = true").unwrap().placeholders);
+    assert!(!read("").unwrap().placeholders);
+    for bad in ["{ 1 }", "{ 1, 2, 3 }", "{ -1, 2 }", "{ 1.5, 2 }"] {
+        let error = read(&format!("caret = {bad}")).unwrap_err();
+        assert!(
+            error.contains("a range is { start, end }") || error.contains("caret"),
+            "{bad}: {error}"
+        );
+    }
+    // In order, within the text and on characters' edges.
+    let text = "héllo";
+    assert_eq!(Caret::Range(4, 1).range(text), 1..4);
+    assert_eq!(
+        Caret::Range(0, 2).range(text),
+        0..1,
+        "inside `é`, back before it"
+    );
+    assert_eq!(Caret::Range(3, 99).range(text), 3..text.len());
+    assert_eq!(Caret::Range(1, 4).offset(text), 4);
+    assert_eq!(Caret::End.range(text), text.len()..text.len());
+}

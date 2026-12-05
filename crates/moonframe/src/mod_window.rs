@@ -13,7 +13,7 @@ mod panel;
 
 use {
     crate::{
-        actions::Dismiss,
+        actions::{Dismiss, MenuKey, MenuSend},
         app::{MoonframeApp, window_state},
     },
     gpui_kit::{
@@ -91,6 +91,7 @@ impl ModWindow {
             (None, None) => (display_id, Bounds::centered(display_id, opens, cx)),
         };
         let panel = sizing.place.panel;
+        let (on_top, private) = (sizing.place.on_top, sizing.place.private);
         let material = crate::window_material::drawn(sizing.material);
         let dark = app.read(cx).dark();
         let options = WindowOptions {
@@ -126,9 +127,11 @@ impl ModWindow {
             ..Default::default()
         };
         cx.open_window(options, |window, cx| {
+            crate::window_flags::apply(window, on_top, private);
             let view = cx.new(|cx: &mut Context<Self>| {
                 let focus = cx.focus_handle();
                 focus.focus(window, cx);
+                let id = window.window_handle().window_id();
                 let subscriptions = vec![
                     cx.observe(&app, |this: &mut Self, app, cx| {
                         if let Some(backdrop) = &mut this.backdrop {
@@ -150,9 +153,10 @@ impl ModWindow {
                             }
                         }
                     }),
-                    cx.on_release(|this, cx| {
+                    cx.on_release(move |this, cx| {
                         this.app.update(cx, |app, cx| {
                             app.sync_mod_window(&this.name, None, cx);
+                            app.mod_window_gone(id, cx);
                         });
                     }),
                 ];
@@ -250,6 +254,23 @@ impl Render for ModWindow {
                     this.sync_modifiers_if_changed(event.modifiers, cx);
                 }),
             )
+            // The shell's menu items act on this window while it is in
+            // front, their messages saying it is this mod's.
+            .on_action(cx.listener(|this, action: &MenuSend, window, cx| {
+                let front = this.name.clone();
+                this.app.update(cx, |app, cx| {
+                    app.run_menu_item(&action.id, Some(&front), window, cx);
+                });
+            }))
+            .on_action(cx.listener(|this, action: &MenuKey, window, cx| {
+                let front = this.name.clone();
+                let ran = this.app.update(cx, |app, cx| {
+                    app.run_menu_key(&action.keystroke, Some(&front), window, cx)
+                });
+                if !ran {
+                    cx.propagate();
+                }
+            }))
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
                 // Escape stops picking, or drops a selection shown here,
                 // before it closes the window.
