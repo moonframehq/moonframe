@@ -51,6 +51,7 @@ mod doctor;
 mod drop_corner;
 #[cfg(all(test, unix, feature = "markdown"))]
 mod e2e;
+mod edit_menu;
 mod embed;
 #[cfg(feature = "profiler")]
 mod frame_log;
