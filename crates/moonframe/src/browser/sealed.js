@@ -198,10 +198,9 @@
       {
         acceptNode: (node) => {
           if (node.nodeType !== Node.ELEMENT_NODE) return NodeFilter.FILTER_ACCEPT;
-          if (UNSEARCHED.has(node.tagName) || node.hasAttribute("data-moonframe")) {
-            return NodeFilter.FILTER_REJECT;
-          }
-          return styleOf(node).display === "none"
+          // The host adds nothing to the body, so a `data-moonframe` there is
+          // the page's own, searched as the rest.
+          return UNSEARCHED.has(node.tagName) || styleOf(node).display === "none"
             ? NodeFilter.FILTER_REJECT
             : NodeFilter.FILTER_ACCEPT;
         },
@@ -304,15 +303,17 @@
     }
     return found;
   };
+  // The marks' style, known by itself: the page could hold a look-alike.
+  let marks = null;
   const marked = () => {
-    if (document.querySelector("style[data-moonframe-find]") || !document.head) return;
+    if ((marks && marks.isConnected) || !document.head) return;
     const style = document.createElement("style");
     style.setAttribute("data-moonframe", "");
-    style.setAttribute("data-moonframe-find", "");
     style.textContent =
       "::highlight(moonframe-find){background-color:rgba(255,200,0,.4)}" +
       "::highlight(moonframe-found){background-color:rgb(255,150,0);color:#000}";
     document.head.appendChild(style);
+    marks = style;
   };
   // Each closed <details> holding `node` opens, unless `node` is in its
   // own <summary>, which shows anyway.
