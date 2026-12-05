@@ -153,8 +153,12 @@ fn script(hosts: &[String]) -> String {
 fn rules(lists: &Blocking) -> String {
     let mut rules = Vec::new();
     for host in &lists.hosts {
+        // After any user name and password (WebKit matches the address as
+        // serialized, with one `@` at most), the host or a subdomain of it:
+        // labels without `@` or `:`, then at most a port, so the user part
+        // cannot pass for one.
         let filter = format!(
-            "^[a-z][a-z0-9.+-]*://([^/?#]+\\.)?{}[:/?#]",
+            "^[a-z][a-z0-9.+-]*://([^/?#@]*@)?([^/?#@:]+\\.)?{}(:[0-9]+)?[/?#]",
             host.replace('.', "\\.")
         );
         rules.push(serde_json::json!({
