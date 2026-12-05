@@ -100,10 +100,11 @@ fn on_the_web(url: &str) -> bool {
 }
 
 /// The host `url` names, lowercase: `https://User@Accounts.Example:443/x`'s
-/// `accounts.example`.
+/// `accounts.example`. A backslash ends the authority as a slash does, as
+/// WebKit reads http and https addresses, so the two never disagree.
 fn host_of(url: &str) -> Option<String> {
     let (_, rest) = url.split_once("://")?;
-    let authority = rest.split(['/', '?', '#']).next()?;
+    let authority = rest.split(['/', '\\', '?', '#']).next()?;
     let host = authority.rsplit('@').next()?;
     let host = match host.strip_prefix('[') {
         // An IPv6 address, in brackets.
@@ -173,6 +174,10 @@ mod tests {
             ("https://[::1]:8080/", Some("::1")),
             ("about:blank", None),
             ("https:///nothing", None),
+            (
+                r"https://evil.example\@login.acme.example/",
+                Some("evil.example"),
+            ),
         ] {
             assert_eq!(host_of(url).as_deref(), host, "{url}");
         }
