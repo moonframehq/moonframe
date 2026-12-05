@@ -142,6 +142,13 @@ pub(super) fn settle(page: &Rc<Page>) {
         Some((lists, (json, id))) => {
             with_rules(id.clone(), json, main, move |found| match found {
                 Ok(list) => finish(&page, Some(Rules { id, lists, list }), main),
+                Err(error) if !lists.hide.is_empty() && !lists.hosts.is_empty() => {
+                    tracing::warn!(
+                        "browser {}: {error}; it blocks its hosts but hides nothing",
+                        page.outbox.key
+                    );
+                    hosts_only(page, lists, main);
+                },
                 Err(error) => {
                     tracing::warn!("browser {}: {error}; it loads unblocked", page.outbox.key);
                     finish(&page, None, main);
@@ -149,6 +156,25 @@ pub(super) fn settle(page: &Rc<Page>) {
             });
         },
     }
+}
+
+/// Puts `lists`' hosts alone in place, once WebKit would not take their
+/// selectors (it takes a whole list or none of it, and a selector it
+/// cannot read passes the element's checks): a bad selector costs the
+/// hiding, never the refused hosts.
+fn hosts_only(page: Rc<Page>, lists: Arc<Blocking>, main: MainThreadMarker) {
+    let json = rules(&Blocking {
+        hosts: lists.hosts.clone(),
+        hide: Vec::new(),
+    });
+    let id = identifier(&json);
+    with_rules(id.clone(), json, main, move |found| match found {
+        Ok(list) => finish(&page, Some(Rules { id, lists, list }), main),
+        Err(error) => {
+            tracing::warn!("browser {}: {error}; it loads unblocked", page.outbox.key);
+            finish(&page, None, main);
+        },
+    });
 }
 
 /// What a page does once its rules are in place.

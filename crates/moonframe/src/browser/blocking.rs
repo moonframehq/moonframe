@@ -6,9 +6,9 @@
 //! is in the page only while the rules that refuse those hosts are. A page
 //! whose rules apply as it is built waits for them before its first load,
 //! and any address it is sent to meanwhile waits with it; a change to the
-//! lists or to `blocking` swaps them and reloads. Lists WebKit will not
-//! take leave the page unblocked (it fails open). macOS, so far: elsewhere
-//! a page loads as if it had none.
+//! lists or to `blocking` swaps them and reloads. Selectors WebKit will
+//! not take cost the hiding alone: the hosts are still refused. macOS, so
+//! far: elsewhere a page loads as if it had none.
 
 use {
     super::{BLANK, Page},
