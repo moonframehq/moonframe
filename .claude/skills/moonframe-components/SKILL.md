@@ -5709,7 +5709,7 @@ mockups { ask = "a busier status bar", file = "~/.config/moonframe/mods/mockup/m
 | `icon` | icon before the title |
 | `subtitle` | muted line under the title |
 | `title` | page title |
-| `width` | the content's width in pixels, centred (omit to fill the page) |
+| `width` | the most the content takes, in pixels, centred; it shrinks with a narrower pane (omit to fill the page) |
 
 **Styles:** `.page` `.page-content` `.page-footer` `.page-header` `.page-icon` `.page-scroll` `.page-subtitle` `.page-title`
 

@@ -34,6 +34,8 @@ mod outside;
 mod overlay_letter_keys;
 mod overlay_scroll_to;
 mod page_text;
+mod page_width;
+mod page_width_bench;
 mod panel_window;
 mod paste;
 mod pick_block;
