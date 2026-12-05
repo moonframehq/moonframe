@@ -204,6 +204,31 @@ const startFind = (post, settled) => {
       if (!(summary && summary.contains(node))) at.open = true;
     }
   };
+  // How far to scroll a box of `size` so `from`..`to` (in its own
+  // coordinates) shows: none when it does, else a third of the way in.
+  const toward = (from, to, size) => (from < 0 || to > size ? from - size / 3 : 0);
+  // Scrolls `range` into view: each box scrolling it (on either axis,
+  // innermost first), then the window.
+  const shown = (range) => {
+    const page = document.scrollingElement || document.documentElement;
+    for (let at = range.startContainer.parentElement; at && at !== page; at = at.parentElement) {
+      const across = at.scrollWidth > at.clientWidth;
+      const down = at.scrollHeight > at.clientHeight;
+      if (!across && !down) continue;
+      const style = getComputedStyle(at);
+      if (!/auto|scroll|hidden/.test(style.overflowX + style.overflowY)) continue;
+      const box = range.getBoundingClientRect();
+      const frame = at.getBoundingClientRect();
+      const left = frame.left + at.clientLeft;
+      const top = frame.top + at.clientTop;
+      if (across) at.scrollLeft += toward(box.left - left, box.right - left, at.clientWidth);
+      if (down) at.scrollTop += toward(box.top - top, box.bottom - top, at.clientHeight);
+    }
+    const box = range.getBoundingClientRect();
+    const x = toward(box.left, box.right, window.innerWidth);
+    const y = toward(box.top, box.bottom, window.innerHeight);
+    if (x || y) window.scrollTo(window.scrollX + x, window.scrollY + y);
+  };
   // Marks what `finding` names, searching again only once the query or the
   // text changed; `reveal` scrolls to the current match, as asked by a new
   // query or index (not by an edit, which keeps the caret in view).
@@ -224,10 +249,7 @@ const startFind = (post, settled) => {
         CSS.highlights.set("moonframe-found", new Highlight(current));
         if (reveal) {
           opened(current.startContainer);
-          const box = current.getBoundingClientRect();
-          if (box.top < 0 || box.bottom > window.innerHeight) {
-            window.scrollTo(0, window.scrollY + box.top - window.innerHeight / 3);
-          }
+          shown(current);
         }
       } else {
         CSS.highlights.delete("moonframe-found");
