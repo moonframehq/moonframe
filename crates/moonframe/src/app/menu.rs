@@ -32,7 +32,7 @@ impl MoonframeApp {
             cmd: modifiers.platform,
         };
         let mac = cfg!(target_os = "macos");
-        self.run_menu_item_where(Some(&keystroke.key), window, cx, |_, item| {
+        self.run_menu_item_where(None, Some(&keystroke.key), window, cx, |_, item| {
             item.shortcut
                 .as_ref()
                 .is_some_and(|chord| chord.types_text() && chord.matches(&pressed, mac))
@@ -40,10 +40,12 @@ impl MoonframeApp {
     }
 
     /// The shell menu item whose (non-typing) shortcut is `keystroke`, in
-    /// GPUI's spelling, runs. Returns whether one did.
-    pub(super) fn run_menu_key(
+    /// GPUI's spelling, runs, in the window in front: the main one, or the
+    /// mod `front`'s. Returns whether one did.
+    pub(crate) fn run_menu_key(
         &mut self,
         keystroke: &str,
+        front: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -52,25 +54,35 @@ impl MoonframeApp {
             Some("") | None => "-",
             Some(key) => key,
         };
-        self.run_menu_item_where(Some(key), window, cx, |_, item| {
+        self.run_menu_item_where(front, Some(key), window, cx, |_, item| {
             item.shortcut.as_ref().is_some_and(|chord| {
                 !chord.types_text() && crate::actions::keystroke(chord) == keystroke
             })
         })
     }
 
-    /// Runs the shell menu item `id`, as a click from the shell would.
-    pub(super) fn run_menu_item(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.run_menu_item_where(None, window, cx, |title, item| item.id(title) == id) {
+    /// Runs the shell menu item `id`, as a click from the shell would, in
+    /// the window in front: the main one, or the mod `front`'s.
+    pub(crate) fn run_menu_item(
+        &mut self,
+        id: &str,
+        front: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.run_menu_item_where(front, None, window, cx, |title, item| item.id(title) == id) {
             tracing::warn!("no menu item {:?} any more", id.replace('\u{1f}', " > "));
         }
     }
 
     /// Runs the first shell menu item `matches` picks (given its menu's
-    /// title), by its shortcut's `key` when a key ran it. Returns whether
-    /// there was one.
+    /// title) in the window in front, by its shortcut's `key` when a key
+    /// ran it: with a mod's window there, `front`, its message says so as
+    /// `window = "<mod>"` and its command acts on that window. Returns
+    /// whether there was one.
     fn run_menu_item_where(
         &mut self,
+        front: Option<&str>,
         key: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -99,6 +111,16 @@ impl MoonframeApp {
                 if let Some(key) = key.filter(|_| once) {
                     crate::key_repeat::acted_once(key);
                 }
+                let action = match (action, front) {
+                    (Action::Send { to, msg }, Some(front)) => Action::Send {
+                        to,
+                        msg: moonframe_core::with_fields(
+                            &msg,
+                            [("window".to_owned(), Data::from(front))].into(),
+                        ),
+                    },
+                    (action, _) => action,
+                };
                 self.dispatch(SHELL, &action, window, cx);
                 true
             },

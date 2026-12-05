@@ -4929,7 +4929,9 @@ export type WindowFrame = {
 -- or `{ key = value }` to tick it while the shell's state has those values
 -- (`checked = { layout = "library" }`). `once = true` runs it once per
 -- press of its shortcut: a held shortcut's repeats run nothing (macOS so
--- far).
+-- far). With a mod's own window in front, the item acts on it: its `msg`
+-- gains `window = "<mod>"` (a table's own field; anything else arrives as
+-- `{ msg = msg, window = "<mod>" }`) and its `command` acts on that window.
 export type MenuItem = {
 	label: string,
 	msg: Data?,
