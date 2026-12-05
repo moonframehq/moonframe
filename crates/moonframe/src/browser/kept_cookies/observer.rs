@@ -6,6 +6,7 @@
 use {
     super::{
         record::{Kept, Properties},
+        vault::now,
         writer::Writer,
     },
     block2::RcBlock,
@@ -242,6 +243,8 @@ impl Observer {
     fn read(&self, store: &WKHTTPCookieStore) {
         let this = self.retain();
         let target = store.retain();
+        // What it finds is as of now, however late it comes back.
+        let begun = now();
         let block = RcBlock::new(move |cookies: NonNull<NSArray<NSHTTPCookie>>| {
             let state = this.ivars();
             if !read_back(&state.reading) {
@@ -259,7 +262,7 @@ impl Observer {
                 .iter()
                 .filter_map(|cookie| session_properties(&cookie))
                 .collect();
-            state.writer.seen(seen);
+            state.writer.seen(seen, begun);
             for settled in state.settling.take() {
                 let _ = settled.send(());
             }

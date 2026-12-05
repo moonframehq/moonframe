@@ -15,6 +15,9 @@ use {
     },
 };
 
+/// How often a forget saved without the lock is written until it stands.
+const UNLOCKED_TRIES: usize = 5;
+
 /// How long quitting waits for the last save.
 const FLUSH: Duration = Duration::from_secs(1);
 
@@ -25,8 +28,8 @@ enum Job {
     Forget,
     /// What was saved before, restored at launch: nothing to save.
     Restored(Saved),
-    /// The session cookies a read of the store found.
-    Seen(Vec<Properties>),
+    /// The session cookies a read of the store begun at a time found.
+    Seen(Vec<Properties>, u64),
     // keep-sorted end
 }
 
@@ -46,13 +49,12 @@ fn apply(saved: &mut Saved, job: Job) -> bool {
             *saved = restored;
             false
         },
-        Job::Seen(mut seen) => {
+        Job::Seen(mut seen, begun) => {
             // The store lists them in no set order.
             seen.sort();
-            // One first seen now is after the last forget, even within its
-            // millisecond.
-            let now = now().max(saved.forgotten.saturating_add(1));
-            let next = record::merge(&saved.kept, seen, now);
+            // One new is first seen when the read began, not when it came
+            // back: a read begun before a forget never passes it.
+            let next = record::merge(&saved.kept, seen, begun);
             let changed = saved.kept != next;
             saved.kept = next;
             changed
@@ -72,17 +74,28 @@ fn apply(saved: &mut Saved, job: Job) -> bool {
 /// forgets between the read and the save; without it, only a forget is
 /// saved (left unsaved, it would bring them all back).
 fn save(vault: &Vault, saved: &mut Saved, forgetting: bool) {
-    let mut write = || {
-        saved.forgotten = saved.forgotten.max(vault.read().forgotten);
-        vault.write(&saved.kept, saved.forgotten);
-    };
-    if vault.locked(&mut write).is_none() {
-        if forgetting {
-            write();
-        } else {
-            tracing::warn!("browser: kept sign-ins not saved: another instance may be saving");
+    if vault.locked(|| write(vault, saved)).is_some() {
+        return;
+    }
+    if !forgetting {
+        tracing::warn!("browser: kept sign-ins not saved: another instance may be saving");
+        return;
+    }
+    // No lock to keep another instance's save out: write until the forget
+    // stands.
+    for _ in 0..UNLOCKED_TRIES {
+        write(vault, saved);
+        std::thread::sleep(Duration::from_millis(50));
+        if vault.read().forgotten >= saved.forgotten {
+            break;
         }
     }
+}
+
+/// Writes `saved`, after the latest forget any instance saved.
+fn write(vault: &Vault, saved: &mut Saved) {
+    saved.forgotten = saved.forgotten.max(vault.read().forgotten);
+    vault.write(&saved.kept, saved.forgotten);
 }
 
 impl Writer {
@@ -137,9 +150,9 @@ impl Writer {
         self.hand(Job::Restored(saved));
     }
 
-    /// A read of the store found the session cookies `seen`.
-    pub(super) fn seen(&self, seen: Vec<Properties>) {
-        self.hand(Job::Seen(seen));
+    /// A read of the store, `begun` then, found the session cookies `seen`.
+    pub(super) fn seen(&self, seen: Vec<Properties>, begun: u64) {
+        self.hand(Job::Seen(seen, begun));
     }
 
     /// Forgets every sign-in seen until now, saved ones too, in every
@@ -180,7 +193,7 @@ mod tests {
         let vault = Vault::new(dir.path().join("browser-sign-ins"));
         let writer = Writer::new(vault.clone());
         writer.restored(Saved::default());
-        writer.seen(vec![cookie("sid"), cookie("pref")]);
+        writer.seen(vec![cookie("sid"), cookie("pref")], now());
         writer.flush();
         assert_eq!(vault.read().kept.len(), 2);
         writer.forget();
@@ -205,7 +218,7 @@ mod tests {
         }
         one.forget();
         one.flush();
-        other.seen(vec![cookie("sid"), cookie("pref")]);
+        other.seen(vec![cookie("sid"), cookie("pref")], now());
         other.flush();
         let names: Vec<_> = vault
             .read()
@@ -216,12 +229,29 @@ mod tests {
         assert!(!names.contains(&"sid".to_owned()), "{names:?}");
     }
 
+    /// A read begun before a forget and back after it: what it found is not
+    /// saved, as begun before.
+    #[test]
+    fn a_read_begun_before_a_forget_never_passes_it() {
+        let mut saved = Saved::default();
+        let begun = now();
+        assert!(apply(&mut saved, Job::Forget));
+        apply(&mut saved, Job::Seen(vec![cookie("sid")], begun));
+        assert_eq!(
+            record::encode(&saved.kept, saved.forgotten, now(), 64 * 1024),
+            Some(format!(
+                "{{\"cookies\":[],\"forgotten\":{}}}",
+                saved.forgotten
+            ))
+        );
+    }
+
     /// A sign-in seen right after a forget, within its millisecond, is kept.
     #[test]
     fn a_sign_in_after_a_forget_is_kept() {
         let mut saved = Saved::default();
         assert!(apply(&mut saved, Job::Forget));
-        assert!(apply(&mut saved, Job::Seen(vec![cookie("sid")])));
+        assert!(apply(&mut saved, Job::Seen(vec![cookie("sid")], now())));
         let text = record::encode(&saved.kept, saved.forgotten, now(), 64 * 1024).unwrap();
         assert_eq!(record::decode(&text, now()).kept.len(), 1);
     }
@@ -230,8 +260,8 @@ mod tests {
     fn only_a_change_is_saved() {
         let mut saved = Saved::default();
         assert!(!apply(&mut saved, Job::Restored(Saved::default())));
-        assert!(apply(&mut saved, Job::Seen(vec![cookie("sid")])));
-        assert!(!apply(&mut saved, Job::Seen(vec![cookie("sid")])));
+        assert!(apply(&mut saved, Job::Seen(vec![cookie("sid")], now())));
+        assert!(!apply(&mut saved, Job::Seen(vec![cookie("sid")], now())));
         assert!(apply(&mut saved, Job::Forget));
         assert!(apply(&mut saved, Job::Forget), "even with none kept");
     }

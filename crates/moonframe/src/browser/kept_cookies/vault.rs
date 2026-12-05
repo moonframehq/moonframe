@@ -10,6 +10,7 @@ use {
     std::{
         ffi::CString,
         path::PathBuf,
+        sync::atomic::{AtomicU64, Ordering},
         time::{SystemTime, UNIX_EPOCH},
     },
 };
@@ -22,13 +23,23 @@ const FILE: &str = "sign-ins.json";
 /// The file every instance of the app locks while it reads and saves.
 const LOCK: &str = "sign-ins.lock";
 
-/// Milliseconds since the Unix epoch.
+/// Milliseconds since the Unix epoch, never the same twice in this run, so
+/// a read begun after a forget is always stamped after it.
 pub(super) fn now() -> u64 {
-    SystemTime::now()
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let clock = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| {
             u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
-        })
+        });
+    let mut last = LAST.load(Ordering::Relaxed);
+    loop {
+        let next = clock.max(last.saturating_add(1));
+        match LAST.compare_exchange_weak(last, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return next,
+            Err(seen) => last = seen,
+        }
+    }
 }
 
 fn validate(text: &SecretString) -> Result<(), herdr_credentials::Error> {
