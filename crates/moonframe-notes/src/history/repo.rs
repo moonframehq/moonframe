@@ -356,6 +356,17 @@ pub(super) fn tree_diff(
     Ok(out)
 }
 
+/// Records one changed path, refusing a diff that lists more than any
+/// vault holds: one folder named many times over may unfold into endless
+/// paths while each tree stays small.
+fn push_change(out: &mut Vec<ChangedPath>, path: String, change: ChangeKind) -> Result<(), Error> {
+    if out.len() >= MAX_TREE_FILES {
+        return Err(too_many());
+    }
+    out.push(ChangedPath { path, change });
+    Ok(())
+}
+
 fn diff_trees_rec(
     repo: &Repository,
     prefix: &str,
@@ -386,20 +397,14 @@ fn diff_trees_rec(
                 if mode.is_tree() {
                     diff_trees_rec(repo, &full, None, Some(*oid), out, visits)?;
                 } else {
-                    out.push(ChangedPath {
-                        path: full,
-                        change: ChangeKind::Added,
-                    });
+                    push_change(out, full, ChangeKind::Added)?;
                 }
             },
             (Some((mode, oid)), None) => {
                 if mode.is_tree() {
                     diff_trees_rec(repo, &full, Some(*oid), None, out, visits)?;
                 } else {
-                    out.push(ChangedPath {
-                        path: full,
-                        change: ChangeKind::Deleted,
-                    });
+                    push_change(out, full, ChangeKind::Deleted)?;
                 }
             },
             (Some((old_mode, old_oid)), Some((new_mode, new_oid))) => {
@@ -411,23 +416,14 @@ fn diff_trees_rec(
                         diff_trees_rec(repo, &full, Some(*old_oid), Some(*new_oid), out, visits)?;
                     },
                     (false, false) => {
-                        out.push(ChangedPath {
-                            path: full,
-                            change: ChangeKind::Modified,
-                        });
+                        push_change(out, full, ChangeKind::Modified)?;
                     },
                     (true, false) => {
                         diff_trees_rec(repo, &full, Some(*old_oid), None, out, visits)?;
-                        out.push(ChangedPath {
-                            path: full,
-                            change: ChangeKind::Added,
-                        });
+                        push_change(out, full, ChangeKind::Added)?;
                     },
                     (false, true) => {
-                        out.push(ChangedPath {
-                            path: full.clone(),
-                            change: ChangeKind::Deleted,
-                        });
+                        push_change(out, full.clone(), ChangeKind::Deleted)?;
                         diff_trees_rec(repo, &full, None, Some(*new_oid), out, visits)?;
                     },
                 }

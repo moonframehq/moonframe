@@ -67,3 +67,31 @@ fn a_git_with_endless_files_is_refused_at_open() {
     let refused = crate::history::trust::check_location(temp.path(), &repo).unwrap_err();
     assert!(refused.to_string().contains("files"), "{refused}");
 }
+
+#[test]
+fn a_folder_named_many_times_cannot_flood_a_diff() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = gix::init(temp.path()).unwrap();
+    let blob = repo.write_blob(b"x").unwrap().detach();
+    let entries = |count: usize, mode: tree::EntryMode, oid: ObjectId| {
+        let mut entries: Vec<tree::Entry> = (0..count)
+            .map(|n| tree::Entry {
+                mode,
+                filename: BString::from(format!("e{n:04}")),
+                oid,
+            })
+            .collect();
+        entries.sort();
+        Tree { entries }
+    };
+    let folder = repo
+        .write_object(entries(300, tree::EntryKind::Blob.into(), blob))
+        .unwrap()
+        .detach();
+    let top = repo
+        .write_object(entries(1_000, tree::EntryKind::Tree.into(), folder))
+        .unwrap()
+        .detach();
+    let refused = tree_diff(&repo, None, top).unwrap_err();
+    assert!(refused.to_string().contains("files"), "{refused}");
+}
