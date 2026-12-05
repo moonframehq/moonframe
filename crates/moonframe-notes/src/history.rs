@@ -476,13 +476,11 @@ impl History {
             .map(|(_, bytes)| String::from_utf8_lossy(&bytes).into_owned()))
     }
 
-    /// The text of the note now at `path` as it was at commit `oid`: read at
-    /// `path`, or, for a note renamed since, wherever its frontmatter `id:`
-    /// lived then, however far back that is.
+    /// The text of the note now at `path` as it was at commit `oid`: read
+    /// at `path` when that version is the same note (the same frontmatter
+    /// `id:`), or else wherever its `id:` lived then, however far back.
+    /// Another note that once had this path is never taken for it.
     pub fn read_note_at(&self, path: &str, oid: &str) -> Result<Option<String>, Error> {
-        if let Some(text) = self.read(oid, path)? {
-            return Ok(Some(text));
-        }
         let repo = self.open_repo()?;
         let now = crate::vault_file(&self.root, path)
             .ok()
@@ -490,10 +488,22 @@ impl History {
             .or_else(|| {
                 repo::head_commit_id(&repo).and_then(|head| repo::blob_at(&repo, head, path))
             });
-        match now.as_deref().and_then(log::frontmatter_id) {
-            Some(id) => self.read_by_id(&repo, oid, &id),
-            None => Ok(None),
+        let id = now.as_deref().and_then(log::frontmatter_id);
+        let at_path = self.read(oid, path)?;
+        match id {
+            None => Ok(at_path),
+            Some(id) => match at_path {
+                Some(text) if log::frontmatter_id(text.as_bytes()).as_deref() == Some(&id) => {
+                    Ok(Some(text))
+                },
+                _ => self.read_by_id(&repo, oid, &id),
+            },
         }
+    }
+
+    /// Whether the vault holds a note at `path` now.
+    pub(crate) fn holds(&self, path: &str) -> bool {
+        crate::vault_file(&self.root, path).is_ok_and(|file| file.is_file())
     }
 
     /// Walks up to `depth` commits of `path` to attribute blocks, properties,

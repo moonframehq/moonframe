@@ -208,6 +208,12 @@ mod history_journal {
                 if !crate::is_note(&changed.path) || changed.path == day_path {
                     continue;
                 }
+                // Named only by a name it still has: one a person renamed
+                // or removed since is what they took away, and the journal
+                // is a note every mod may read.
+                if changed.change != ChangeKind::Deleted && !history.holds(&changed.path) {
+                    continue;
+                }
                 let title = text::stem(&changed.path).to_string();
                 let link = format!("[[{title}]]");
                 let lower = changed.path.to_ascii_lowercase();

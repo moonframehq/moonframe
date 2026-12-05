@@ -444,8 +444,8 @@ pub fn ensure_block_anchor(source: &str, line: u32) -> Result<(String, String), 
     }
     let id = new_block_id(&taken);
     let mut out = String::with_capacity(source.len() + id.len() + 2);
-    out.push_str(&source[..target.range.end]);
-    out.push_str(&anchor_suffix(&target.text, &id, newline_of(source)));
+    out.push_str(&source[..target.range.start]);
+    out.push_str(&anchored(&target.text, &id, newline_of(source)));
     out.push_str(&source[target.range.end..]);
     Ok((out, id))
 }
@@ -461,9 +461,7 @@ pub fn append_block(
 ) -> String {
     let body = markdown.trim();
     let block = match anchor {
-        Some(id) if inline::anchor(body.lines().last().unwrap_or("")).is_none() => {
-            format!("{body}{}", anchor_suffix(body, id, newline_of(source)))
-        },
+        Some(id) if anchor_of(body).is_none() => anchored(body, id, newline_of(source)),
         _ => body.to_string(),
     };
     let nl = newline_of(source);
@@ -516,13 +514,10 @@ pub fn replace_block(source: &str, anchor: &str, markdown: &str) -> Result<Strin
         .find(|block| block.anchor.as_deref() == Some(anchor))
         .ok_or_else(|| Error::NotFound(format!("block ^{anchor}")))?;
     let trimmed = markdown.trim();
-    let replacement = if inline::anchor(trimmed.lines().last().unwrap_or("")) == Some(anchor) {
+    let replacement = if anchor_of(trimmed) == Some(anchor) {
         trimmed.to_string()
     } else {
-        format!(
-            "{trimmed}{}",
-            anchor_suffix(trimmed, anchor, newline_of(source))
-        )
+        anchored(trimmed, anchor, newline_of(source))
     };
     let mut out = String::with_capacity(source.len() + replacement.len());
     out.push_str(&source[..target.range.start]);
@@ -612,7 +607,7 @@ pub fn rename_section_heading(
         .len()
         + found.start;
     let raw_line = &source[found.start..line_end];
-    let anchor = inline::anchor(raw_line);
+    let anchor = anchor_of(raw_line);
     let replacement = match anchor {
         Some(id) => format!("## {new_heading} ^{id}"),
         None => format!("## {new_heading}"),
@@ -622,6 +617,38 @@ pub fn rename_section_heading(
     out.push_str(&replacement);
     out.push_str(&source[line_end..]);
     Some(out)
+}
+
+/// `block` anchored with `^id`: on the title's last line for a setext
+/// heading (an underline with text after it is no underline), else as
+/// [`anchor_suffix`] puts it.
+fn anchored(block: &str, id: &str, nl: &str) -> String {
+    match setext_title_end(block) {
+        Some(end) => format!("{} ^{id}{}", &block[..end], &block[end..]),
+        None => format!("{block}{}", anchor_suffix(block, id, nl)),
+    }
+}
+
+/// The `^id` a block carries: on its title for a setext heading, else
+/// ending its last line.
+fn anchor_of(block: &str) -> Option<&str> {
+    match setext_title_end(block) {
+        Some(end) => inline::anchor(block[..end].lines().last().unwrap_or("")),
+        None => inline::anchor(block.lines().last().unwrap_or("")),
+    }
+}
+
+/// Where a setext heading's title ends (before the line break ahead of its
+/// underline), or `None` for any other block.
+fn setext_title_end(block: &str) -> Option<usize> {
+    let trimmed = block.trim_end_matches(['\r', '\n']);
+    let (title, underline) = trimmed.rsplit_once('\n')?;
+    let title = title.trim_end_matches('\r');
+    (parse_atx_heading(title).is_none()
+        && fence_marker(title.lines().next().unwrap_or("")).is_none()
+        && !title.trim().is_empty()
+        && setext_level(underline).is_some())
+    .then_some(title.len())
 }
 
 /// What to append to `block` to anchor it: ` ^id` ending its last line, or, after
@@ -878,6 +905,27 @@ mod tests {
             heading_body(doc, "Private notes"),
             Some("Keep me.\n\nNext part\n---\n\nMore.")
         );
+    }
+
+    #[test]
+    fn anchors_go_on_a_setext_title_and_survive_a_rename() {
+        let doc = "## Changes\n\n- one\n\nPrivate notes\n---\n\nKeep me.\n";
+        let (anchored_doc, id) = ensure_block_anchor(doc, 6).unwrap();
+        assert!(
+            anchored_doc.contains(&format!("Private notes ^{id}\n---\n")),
+            "{anchored_doc}"
+        );
+        let titles: Vec<_> = sections(&anchored_doc)
+            .into_iter()
+            .map(|s| s.title)
+            .collect();
+        assert_eq!(titles, ["Changes", "Private notes"]);
+        let replaced = replace_section(&anchored_doc, "Changes", "- two");
+        assert!(replaced.contains("Keep me."), "{replaced}");
+        let renamed = rename_section_heading(&anchored_doc, "Private notes", "Mine").unwrap();
+        assert!(renamed.contains(&format!("## Mine ^{id}\n")), "{renamed}");
+        let again = ensure_block_anchor(&anchored_doc, 5).unwrap();
+        assert_eq!(again, (anchored_doc.clone(), id.clone()));
     }
 
     #[test]

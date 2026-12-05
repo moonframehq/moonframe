@@ -344,3 +344,59 @@ fn history_pages_and_restores_reach_back_past_a_rename() {
         "{restored}"
     );
 }
+
+#[test]
+fn restore_never_takes_another_note_that_once_had_the_path() {
+    let (_temp, mut vault) = fresh_vault();
+    // Final.md is first another note, later trashed.
+    vault
+        .create("notes/Final.md", "# Other\n\nSomeone else.\n")
+        .unwrap();
+    vault
+        .create("notes/Draft.md", "# Draft\n\nMine.\n")
+        .unwrap();
+    let first = vault.node_history("notes/Draft.md", 5, None).unwrap();
+    let draft_oid = first.first().unwrap().oid.clone();
+    vault.trash("notes/Final.md").unwrap();
+    vault.rename("notes/Draft.md", "notes/Final.md").unwrap();
+    let now = vault.read("notes/Final.md").unwrap();
+    vault
+        .write(
+            "notes/Final.md",
+            &format!("{now}\nLater.\n"),
+            Some(&now),
+            "2026-12-01 1000",
+        )
+        .unwrap();
+
+    vault
+        .restore("notes/Final.md", &draft_oid, Actor::You)
+        .unwrap();
+    let restored = vault.read("notes/Final.md").unwrap();
+    assert!(
+        restored.contains("Mine.") && !restored.contains("Someone else."),
+        "{restored}"
+    );
+    assert!(!restored.contains("Later."), "{restored}");
+}
+
+#[test]
+fn the_journal_names_no_note_by_a_name_it_no_longer_has() {
+    let (_temp, mut vault) = fresh_vault();
+    vault.create("notes/Old.md", "# Old\n\nText.\n").unwrap();
+    vault.create("notes/Gone.md", "# Gone\n\nText.\n").unwrap();
+    vault.create("notes/Kept.md", "# Kept\n\nText.\n").unwrap();
+    vault.rename("notes/Old.md", "notes/New.md").unwrap();
+    vault.trash("notes/Gone.md").unwrap();
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let summary = vault.day_summary(&today).unwrap();
+    let points = summary.points.join("\n");
+    assert!(
+        points.contains("[[Kept]]") && points.contains("[[New]]"),
+        "{points}"
+    );
+    assert!(
+        !points.contains("[[Old]]") && !points.contains("Gone"),
+        "{points}"
+    );
+}
