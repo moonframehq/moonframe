@@ -192,7 +192,13 @@ mod history_journal {
         let mut seen_thumbs: BTreeSet<String> = BTreeSet::new();
 
         let mut read = 0_usize;
+        let started = std::time::Instant::now();
         for entry in entries.iter().rev() {
+            if started.elapsed() > crate::history::WALK_DEADLINE {
+                return Err(Error::Invalid(format!(
+                    "too much history to summarize {date}"
+                )));
+            }
             if local_day(entry.at_ms) != date {
                 continue;
             }

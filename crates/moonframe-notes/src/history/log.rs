@@ -67,8 +67,9 @@ pub(super) fn log_path(
     let mut out = Vec::new();
 
     // Walk up to 2,000 commits max to keep pathological histories bounded.
+    let started = std::time::Instant::now();
     for _ in 0..2_000 {
-        if out.len() >= cap {
+        if out.len() >= cap || started.elapsed() > super::WALK_DEADLINE {
             break;
         }
         let commit = repo
@@ -126,7 +127,11 @@ fn path_before(
         return Ok(None);
     };
     let mut active_path = path.to_string();
+    let started = std::time::Instant::now();
     for _ in 0..MAX_FOLLOWED {
+        if started.elapsed() > super::WALK_DEADLINE {
+            return Ok(None);
+        }
         let commit = repo
             .find_commit(current)
             .map_err(|e| Error::Invalid(format!("git commit: {e}")))?;

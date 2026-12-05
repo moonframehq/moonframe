@@ -72,23 +72,40 @@ pub fn property_link_targets(value: &Value) -> Vec<String> {
 /// and comments byte-for-byte. Creates frontmatter if absent; refuses invalid YAML.
 pub fn set_property(source: &str, key: &str, value: &Value) -> Result<String, Error> {
     let out = splice_property(source, key, value)?;
-    check_written(&out, key)?;
+    check_written(source, &out, key, true)?;
     Ok(out)
 }
 
-/// Refuses an edit whose frontmatter no longer parses or lost `key`, so a
-/// value YAML reads differently than intended never reaches the disk.
-fn check_written(out: &str, key: &str) -> Result<(), Error> {
+/// Refuses an edit of `key` that leaves frontmatter YAML cannot read, holds
+/// `key` or not as `kept` says, or reads any other property differently
+/// (a line moved into a neighbour's block scalar, say), so nothing the edit
+/// did not mean to change reaches the disk.
+fn check_written(before: &str, out: &str, key: &str, kept: bool) -> Result<(), Error> {
     let fenced =
         find(out).ok_or_else(|| Error::Invalid("edited frontmatter is not fenced".to_string()))?;
     validate_yaml(fenced.yaml)?;
-    if read(fenced.yaml).contains_key(key) {
-        Ok(())
-    } else {
-        Err(Error::Invalid(format!(
-            "edited frontmatter no longer holds `{key}`"
-        )))
+    let mut after = read(fenced.yaml);
+    if after.contains_key(key) != kept {
+        return Err(Error::Invalid(format!(
+            "could not {} `{key}` in the frontmatter",
+            if kept {
+                "set"
+            } else {
+                "remove"
+            }
+        )));
     }
+    let mut was = find(before)
+        .map(|fenced| read(fenced.yaml))
+        .unwrap_or_default();
+    was.remove(key);
+    after.remove(key);
+    if was != after {
+        return Err(Error::Invalid(format!(
+            "editing `{key}` would change other properties"
+        )));
+    }
+    Ok(())
 }
 
 fn splice_property(source: &str, key: &str, value: &Value) -> Result<String, Error> {
@@ -137,16 +154,7 @@ pub fn remove_property(source: &str, key: &str) -> Result<String, Error> {
     let mut out = String::with_capacity(source.len());
     out.push_str(&source[..abs_start]);
     out.push_str(&source[abs_end..]);
-    // As for a set: a removal that leaves frontmatter YAML cannot read, or
-    // still holding the key, is refused rather than written.
-    let fenced =
-        find(&out).ok_or_else(|| Error::Invalid("edited frontmatter is not fenced".to_string()))?;
-    validate_yaml(fenced.yaml)?;
-    if read(fenced.yaml).contains_key(key) {
-        return Err(Error::Invalid(format!(
-            "could not remove `{key}` from the frontmatter"
-        )));
-    }
+    check_written(source, &out, key, false)?;
     Ok(out)
 }
 
@@ -309,7 +317,7 @@ fn key_span(yaml: &str, wanted: &str) -> Option<(usize, usize)> {
         match &mut found {
             Some((start, end)) => {
                 if is_top {
-                    return Some((*start, *end));
+                    return Some((*start, tail_end(yaml, *end, offset)));
                 }
                 // Comment and blank lines go with the value only if the value
                 // goes on after them; else they stay, as the next key's or
@@ -326,7 +334,19 @@ fn key_span(yaml: &str, wanted: &str) -> Option<(usize, usize)> {
         }
         offset += line.len();
     }
-    found
+    found.map(|(start, end)| (start, tail_end(yaml, end, yaml.len())))
+}
+
+/// Where a value's span ends given the lines between its last value line
+/// (`end`) and what comes next (`next`): only blank lines there go with it,
+/// so none is left to join the property above; with a comment among them
+/// they all stay, around the comment.
+fn tail_end(yaml: &str, end: usize, next: usize) -> usize {
+    if yaml[end..next].trim().is_empty() {
+        next
+    } else {
+        end
+    }
 }
 
 /// A YAML block-sequence entry (`- value`), which YAML allows unindented under its key.
@@ -463,6 +483,12 @@ mod tests {
         assert_eq!(
             set_property(trailing, "tags", &json!(["b"])).unwrap(),
             "---\ntags: [b]\n# about other\n\nother: x\n---\nBody\n"
+        );
+        let kept = "---\na: |+\n  hello\nb: x\n\n---\nBody\n";
+        let removed = remove_property(kept, "b").unwrap();
+        assert_eq!(
+            read(find(&removed).unwrap().yaml).get("a"),
+            Some(&json!("hello\n"))
         );
         let scalar = "---\nnote: |\n  one\n\n  two\nother: x\n---\nBody\n";
         assert_eq!(

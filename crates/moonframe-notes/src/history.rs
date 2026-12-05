@@ -22,6 +22,13 @@ use {
 
 pub use locks::LOCK_HISTORY_DEPTH;
 
+/// Longest one walk down the commit chain may take. Each step is bounded,
+/// but a `.git` from elsewhere may chain thousands of costly ones, and the
+/// walks run on the provider's one thread: past this a log comes back
+/// short, a rename goes unfollowed, authorship is partial (so locked), and a
+/// day's summary is refused.
+pub(crate) const WALK_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Pages of a note's history searched for the path it had at a commit.
 const MAX_MOVED_PAGES: usize = 20;
 

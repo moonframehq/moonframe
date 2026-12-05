@@ -75,7 +75,12 @@ pub(super) fn walk_authorship(
     // Text read so far: past `MAX_WALK_BYTES` the walk stops, and what it
     // has not reached stays unattributed, so locked.
     let mut walked = 0_usize;
+    let started = std::time::Instant::now();
     for (idx, entry) in entries.iter().enumerate() {
+        if started.elapsed() > super::WALK_DEADLINE {
+            authorship.partial = true;
+            break;
+        }
         let oid = ObjectId::from_hex(entry.oid.as_bytes())
             .map_err(|e| Error::Invalid(format!("oid: {e}")))?;
         let commit_path = entry.path.as_deref().unwrap_or(path);
