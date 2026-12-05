@@ -285,6 +285,8 @@ mod tests {
                 folder: None,
                 storage: None,
                 popups: Vec::new(),
+                block: None,
+                blocking: true,
             })
             .unwrap();
         page.window.set(Some(window.into()));

@@ -3,6 +3,7 @@
 //! are refused, so a typo is reported where it is.
 
 // keep-sorted start
+mod blocking;
 mod common;
 mod content;
 mod document;

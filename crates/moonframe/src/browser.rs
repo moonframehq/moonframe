@@ -17,6 +17,7 @@
 
 // keep-sorted start
 mod app_keys;
+mod blocking;
 mod document;
 mod folder;
 #[cfg(all(feature = "browser", target_os = "macos"))]
@@ -233,6 +234,8 @@ pub(crate) struct Page {
     folder: Option<AppFolder>,
     /// Where a web page's sign-in popups may go.
     popups: popups::Popups,
+    /// What a web page blocks, and where that stands.
+    blocking: blocking::Blocker,
     /// The window its view was built in, which a key it hands back reaches.
     window: Cell<Option<AnyWindowHandle>>,
     /// The focus a key it handed back found, until the window draws next.
@@ -269,7 +272,7 @@ impl Page {
             }),
             (None, Some(_)) => Build::Sealed,
             (None, None) => Build::Web {
-                url,
+                url: self.blocking.first(url),
                 local: self.local.clone(),
                 popups: self.popups.clone(),
             },
@@ -349,6 +352,10 @@ impl Page {
     }
 
     fn go(&self, state: &mut State, url: &str) {
+        // Waiting for its rules, the page goes there once they are in place.
+        if self.blocking.hold(url) {
+            return;
+        }
         // The mod's own address may be a file; a page may then follow links
         // among files, which a web page may not.
         self.local
@@ -651,6 +658,11 @@ impl Browsers {
             // another storage, is made again: its view was built for that.
             let made_for = page.folder.as_ref().map(|app| &app.key);
             if made_for == element.folder.as_ref().map(|_| &element.storage) {
+                // Rules first: an address that changes with them waits
+                // for them (see `Blocker::hold`).
+                if page.blocking.update(element) {
+                    blocking::settle(page);
+                }
                 page.update(element);
                 return Ok(page.clone());
             }
@@ -713,6 +725,7 @@ impl Browsers {
             dark: Cell::new(None),
             folder,
             popups: popups::Popups::new(&element.popups),
+            blocking: blocking::Blocker::new(element),
             window: Cell::new(None),
             handoff: app_keys::Handoff::default(),
         });

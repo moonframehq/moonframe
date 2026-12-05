@@ -15,6 +15,7 @@ mod agent_chat;
 mod app_icons;
 mod app_panes;
 mod bar_chart;
+mod browser_blocking;
 mod browser_folder;
 mod browser_popups;
 mod chat_activity;

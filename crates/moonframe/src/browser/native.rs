@@ -325,11 +325,11 @@ mod platform {
         cx: &mut App,
     ) {
         let sealed = matches!(build, Build::Sealed);
+        let web = matches!(build, Build::Web { .. });
         // A web page loads once the sign-ins kept from the last launch are
         // back in the store it shares; sealed and folder pages share none.
         #[cfg(target_os = "macos")]
-        let restored = matches!(build, Build::Web { .. })
-            .then(|| super::super::kept_cookies::restored(cx.background_executor()));
+        let restored = web.then(|| super::super::kept_cookies::restored(cx.background_executor()));
         let builder = match build {
             Build::Sealed => sealed_builder(outbox),
             Build::Web { url, local, popups } => builder(url, outbox, local, popups),
@@ -346,6 +346,9 @@ mod platform {
                     page.built(macos::build(builder, window));
                     if sealed {
                         macos::seal(page.clone());
+                    }
+                    if web {
+                        crate::browser::blocking::settle(&page);
                     }
                     window.refresh();
                 });
@@ -370,6 +373,10 @@ mod platform {
                         if sealed {
                             page.sealed();
                         }
+                        // Blocking is macOS's so far: this settles nothing.
+                        if web {
+                            crate::browser::blocking::settle(&page);
+                        }
                         window.refresh();
                     });
                 }
@@ -378,6 +385,13 @@ mod platform {
     }
 
     impl Native {
+        /// The page's WebKit view.
+        #[cfg(target_os = "macos")]
+        pub(crate) fn web_view(&self) -> objc2::rc::Retained<objc2_web_kit::WKWebView> {
+            use wry::WebViewExtMacOS as _;
+            objc2::rc::Retained::into_super(self.view.webview())
+        }
+
         pub(crate) fn load(&self, url: &str) {
             if let Err(error) = self.view.load_url(url) {
                 tracing::debug!(%error, "browser navigation failed");

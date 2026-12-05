@@ -19,6 +19,8 @@ fn element(id: &str, url: Option<&str>) -> Browser {
         folder: None,
         storage: None,
         popups: Vec::new(),
+        block: None,
+        blocking: true,
     }
 }
 

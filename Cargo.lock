@@ -7630,6 +7630,7 @@ dependencies = [
  "objc2-vision",
  "objc2-web-kit",
  "raw-window-handle",
+ "regex",
  "rust-embed",
  "rustix 1.1.6",
  "secrecy",

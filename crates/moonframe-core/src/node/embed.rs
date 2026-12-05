@@ -77,6 +77,12 @@ pub struct Browser {
     /// size), besides the page's own host: windows of their own sharing
     /// its data store. None for a folder app.
     pub popups: Vec<String>,
+    /// What a web page's view refuses and hides (`block`, `hide`), shared
+    /// as the element is rebuilt each frame; none for a folder app.
+    pub block: Option<std::sync::Arc<Blocking>>,
+    /// Whether `block` applies: `blocking = false` turns it off, and a
+    /// change reloads the page.
+    pub blocking: bool,
 }
 
 /// A view the app on Moonframe writes in Rust and registers by `name`
