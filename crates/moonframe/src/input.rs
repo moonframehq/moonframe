@@ -835,9 +835,11 @@ impl MoonframeApp {
             }
             return true;
         }
-        // Tab and shift-Tab walk the placeholders, until there is none.
+        // Tab and shift-Tab walk the placeholders, until there is none; a
+        // shortcut recorder records them instead.
         let tab = |name| KeyChord::parse(name).is_ok_and(|chord| pressed(&chord, keystroke));
         if msg.is_none()
+            && wiring.capture.is_none()
             && wiring.placeholders
             && let Some(forward) = [("tab", true), ("shift-tab", false)]
                 .into_iter()
