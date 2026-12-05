@@ -598,6 +598,15 @@ ui.input { id = "docs-address", value = state.page.url, browser = "docs" }  -- i
   `.`) for the mod under that key across launches (up to 5 MiB, beside the
   app's state). `sessionStorage` starts empty each page. A new `folder` reloads the page; another `storage` makes a new
   one. `browser-open` does nothing for a folder app.
+- **Sign-in popups** (a web page, macOS so far): `popups = {
+  "login.acme.example" }` lists hosts (with their subdomains) a page may
+  open popups onto, besides its own. A `window.open` that gives a size, as
+  a sign-in button does, opens a window of its own that shares the page's
+  sign-ins and answers its opener (`postMessage`, `window.close()`). It
+  stays hidden and untitled until a page of its own commits, keeps its
+  main frame on those hosts, and closes if its first load ends without
+  one. A link opened in a new tab or window (a middle or modifier click,
+  `target="_blank"`) is the mod's `open` as before.
 - **Address bar:** `ui.input { browser = "<id>" }` (with `to = "mod"` for
   another mod's) drives the page itself, with nothing in `update`: Enter
   loads the text, even the address already shown (`example.com` over
@@ -1130,6 +1139,11 @@ end,
   read other apps (macOS's Accessibility permission, which
   `app:selection` needs), heard back as `trusted`; with `prompt = true`
   macOS asks the user (the app may need opening again once allowed).
+- `app:web-window`, `msg` `{ open = "https://..." }`: opens that address
+  in a window of its own that shares the app's browsers' sign-ins (their
+  data store), not the system's browser: an emailed sign-in link the user
+  Option-clicks signs the app's pages in. https only. Elsewhere than macOS
+  it opens in the system's browser.
 - `app:privacy`, `msg` `{ check = <pane>, prompt?, reply }` or
   `{ open = <pane> }`: what macOS guards in System Settings' Privacy &
   Security, for a mod's permissions page. `check` answers with `reply`

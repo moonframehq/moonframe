@@ -29,6 +29,7 @@ mod share;
 mod status_item;
 mod text;
 mod variants;
+mod web_window;
 mod window;
 mod zoom;
 // keep-sorted end
@@ -158,6 +159,9 @@ pub enum Request {
     /// `app:zoom`: the page zoom of every window, 0.8 to 2 (1 is 100%);
     /// kept across launches and shared as `app.zoom`.
     Zoom(f32),
+    /// `app:web-window`: an https address opened in a window of its own
+    /// that shares the app's browsers' sign-ins.
+    WebWindow(String),
     /// `app:variants`: opens one version of the app from a variants
     /// folder live, in a window of its own (Developer Mode only).
     Variants(TryVariant),
@@ -290,6 +294,7 @@ requests! {
     "text" => |msg| text::text(msg).map(Request::Text),
     "zoom" => |msg| zoom::zoom(msg).map(Request::Zoom),
     "variants" => |msg| variants::variants(msg).map(Request::Variants),
+    "web-window" => |msg| web_window::web_window(msg).map(Request::WebWindow),
 }
 
 /// Longest address `app:open` opens.

@@ -18,6 +18,7 @@ fn element(id: &str, url: Option<&str>) -> Browser {
         loading: Some(Data::String("loading".to_owned())),
         folder: None,
         storage: None,
+        popups: Vec::new(),
     }
 }
 

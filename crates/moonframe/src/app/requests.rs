@@ -87,6 +87,7 @@ impl MoonframeApp {
             Request::Privacy(request) => self.privacy_request(from, request, cx),
             Request::Text(request) => self.text_request(from, request, cx),
             Request::Zoom(scale) => self.set_zoom(from, scale, cx),
+            Request::WebWindow(url) => crate::browser::web_window(&url, cx),
             Request::Variants(asked) => self.variants_request(from, asked, window, cx),
             Request::Open(url) => {
                 if self.may_open() {

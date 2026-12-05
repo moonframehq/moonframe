@@ -17,6 +17,9 @@
 
 mod document;
 mod folder;
+mod popups;
+
+pub(crate) use popups::web_window;
 mod native;
 pub(crate) mod sealed;
 
@@ -48,8 +51,12 @@ use {
     allow(dead_code)
 )]
 pub(crate) enum Build {
-    /// Web pages, from this address.
-    Web { url: String, local: Arc<AtomicBool> },
+    /// Web pages, from this address, and where their popups may go.
+    Web {
+        url: String,
+        local: Arc<AtomicBool>,
+        popups: popups::Popups,
+    },
     /// A `ui.document`'s sealed HTML.
     Sealed,
     /// A folder app.
@@ -220,6 +227,8 @@ pub(crate) struct Page {
     dark: Cell<Option<bool>>,
     /// A folder app's.
     folder: Option<AppFolder>,
+    /// Where a web page's sign-in popups may go.
+    popups: popups::Popups,
 }
 
 impl Page {
@@ -253,6 +262,7 @@ impl Page {
             (None, None) => Build::Web {
                 url,
                 local: self.local.clone(),
+                popups: self.popups.clone(),
             },
         };
         native::start(self.clone(), build, self.outbox.clone(), window, cx);
@@ -303,6 +313,7 @@ impl Page {
         let mut state = self.state.borrow_mut();
         state.navigate = element.navigate.clone();
         state.loading = element.loading.clone();
+        self.popups.set_hosts(&element.popups);
         if state.zoom != element.zoom {
             state.zoom = element.zoom;
             if let Some(view) = &*self.native.borrow() {
@@ -647,6 +658,7 @@ impl Browsers {
             document: None,
             dark: Cell::new(None),
             folder,
+            popups: popups::Popups::new(&element.popups),
         });
         self.pages.insert(key, page.clone());
         Ok(page)
