@@ -27,6 +27,7 @@ default = [
   # keep-sorted start
   "acp",
   "alacritty",
+  "audio",
   "awake",
   "browser",
   "chat",
@@ -80,6 +81,7 @@ default = [
 # keep-sorted start
 acp       = ["moonframe/acp"]
 alacritty = ["moonframe/alacritty"]
+audio     = ["moonframe/audio"]
 awake     = ["moonframe/awake"]
 browser   = ["moonframe/browser"]
 capture   = ["moonframe/capture"]

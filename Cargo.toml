@@ -9,6 +9,7 @@ members = [
   "crates/moonframe",
   "crates/moonframe-acp",
   "crates/moonframe-app",
+  "crates/moonframe-audio",
   "crates/moonframe-chat",
   "crates/moonframe-chat-view",
   "crates/moonframe-core",
@@ -127,6 +128,7 @@ metal               = "0.33"
 mlua                = { features = ["luau"], version = "0.12.2" }
 moonframe           = { path = "crates/moonframe" }
 moonframe-acp       = { path = "crates/moonframe-acp" }
+moonframe-audio     = { path = "crates/moonframe-audio" }
 moonframe-chat      = { path = "crates/moonframe-chat" }
 moonframe-chat-view = { path = "crates/moonframe-chat-view" }
 moonframe-core      = { path = "crates/moonframe-core" }

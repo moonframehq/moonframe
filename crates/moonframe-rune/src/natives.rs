@@ -11,6 +11,7 @@ pub(crate) fn natives() -> Natives {
     let built_in: &[(&str, fn() -> Box<dyn Native>)] = &[
         // keep-sorted start
         ("acp", moonframe_acp::native),
+        ("audio", moonframe_audio::native),
         ("chat", moonframe_chat::native),
         ("docs", moonframe_docs::native),
         ("git", moonframe_git::native),

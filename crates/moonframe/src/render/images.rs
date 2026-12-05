@@ -57,14 +57,40 @@ fn grantee(owner: &str) -> &str {
 /// Lets the mod `owner` show `paths` in `ui.image` (and what is in those
 /// that are folders): the user picked them for it or dropped them on it.
 pub(crate) fn grant(owner: &str, paths: &[PathBuf]) {
+    grant_resolved(owner, find_grants(paths));
+}
+
+/// A path to grant, as the file system has it.
+#[derive(Debug)]
+pub(crate) struct Real {
+    path: PathBuf,
+    folder: bool,
+}
+
+/// `paths` as the file system has them, those it finds: what [`grant`]
+/// asks of it, which a slow disk can hold up, so it can be done off the
+/// window's thread, and [`grant_resolved`] then on it.
+pub(crate) fn find_grants(paths: &[PathBuf]) -> Vec<Real> {
+    paths
+        .iter()
+        .filter_map(|path| path.canonicalize().ok())
+        .map(|path| Real {
+            folder: path.is_dir(),
+            path,
+        })
+        .collect()
+}
+
+/// [`grant`], of paths already [found](find_grants).
+pub(crate) fn grant_resolved(owner: &str, reals: Vec<Real>) {
+    if reals.is_empty() {
+        return;
+    }
     let owner = grantee(owner).to_owned();
     GRANTED.with_borrow_mut(|granted| {
         let grants = granted.entry(owner).or_default();
-        for path in paths {
-            let Ok(path) = path.canonicalize() else {
-                continue;
-            };
-            if path.is_dir() {
+        for Real { path, folder } in reals {
+            if folder {
                 if !grants.folders.contains(&path) {
                     grants.folders.push(path);
                 }
