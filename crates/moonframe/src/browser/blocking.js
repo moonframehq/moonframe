@@ -3,7 +3,8 @@
 // it as a sign. For the hosts it refuses, a script, image or stylesheet
 // that failed loads as empty, and a fetch that failed answers an empty
 // 200. A request that was not refused never fails here, so with blocking
-// off nothing changes.
+// off nothing changes. It defeats simple walls, not a determined page: the
+// replaced fetch, and which hosts answer empty, still show it is there.
 (() => {
   const hosts = /*HOSTS*/ [];
   const listed = (url) => {

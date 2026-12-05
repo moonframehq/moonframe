@@ -602,8 +602,11 @@ ui.input { id = "docs-address", value = state.page.url, browser = "docs" }  -- i
   whose loads are refused, each with its subdomains, and `hide` CSS
   selectors to hide, on every site (`["*"]`) or on one and its subdomains.
   A refused script, picture or stylesheet loads empty and a refused
-  `fetch` answers an empty 200, so a page that watches for an ad blocker
-  sees nothing; other loads (an XHR) fail as refused. `blocking = false`
+  `fetch` answers an empty 200, so a simple ad-blocker wall (one that
+  waits for its bait script to fail) lets the reader through; other loads
+  (an XHR) fail as refused. This is no stealth: a page that looks harder
+  can still tell blocking is on, and probe which hosts are listed, so
+  keep secrets out of `block`. `blocking = false`
   turns both off and a change reloads the page: a switch beside a reader's
   toolbar. The page's first load waits for the rules; rules WebKit will not
   take leave it unblocked. Keep the lists in a module-level table: each

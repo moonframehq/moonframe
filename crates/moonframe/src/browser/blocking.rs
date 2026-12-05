@@ -2,8 +2,11 @@
 //! `blocking`). Its hosts and selectors become WebKit content rules: a load
 //! from a listed host (or a subdomain) is refused, and the selectors are
 //! hidden. The host's script ([`SCRIPT`]) makes a refused load look like an
-//! empty success to the page, so an ad-blocker wall has nothing to see; it
-//! is in the page only while the rules that refuse those hosts are. A page
+//! empty success to the page, so a simple ad-blocker wall (one waiting for
+//! its bait to fail) lets the reader through. That is no stealth: a page
+//! that looks harder (at `fetch` itself, or at which hosts answer empty)
+//! can still tell blocking is on and which hosts are listed. The script is
+//! in the page only while the rules that refuse those hosts are. A page
 //! whose rules apply as it is built waits for them before its first load,
 //! and any address it is sent to meanwhile waits with it; a change to the
 //! lists or to `blocking` swaps them and reloads. Selectors WebKit will
