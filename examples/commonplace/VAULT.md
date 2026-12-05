@@ -15,6 +15,13 @@ The rationale behind it is in `plans/commonplace.md`.
   the cache folder (`~/.cache/commonplace/<hash of the vault's path>/`),
   outside the vault and whatever syncs it, and can be deleted at any time.
 - `.commonplace/` in the vault holds only the write journal and the trash.
+- `.git/` in the vault is the notes' history: every save is a commit, so
+  each past version of each note stays in it, including text later edited
+  out or a note sent to the trash. It is never pruned, and it syncs
+  wherever the vault does. To remove text for good, quit the app and
+  delete `.git/`. The history then starts over from the files as they are
+  on the next launch. Files under `attachments/` and `raw/assets/` are
+  never in it.
 - The engine only ever reads files into the index. It never edits the
   index directly: every change is a file write, which is then indexed
   again.
@@ -34,6 +41,7 @@ raw/           sources: clipped, imported, never rewritten
 raw/assets/    images and PDFs the sources and notes use
 wiki/          pages the LLM writes
 .commonplace/  the write journal and the trash; gitignored
+.git/          every saved version of every note (see section 1)
 ```
 
 - Only `.commonplace/` is required. An imported or existing vault with

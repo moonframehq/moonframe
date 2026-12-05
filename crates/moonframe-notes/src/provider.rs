@@ -12,7 +12,10 @@
 //! again whenever the answer changes; `{ unwatch = id }` stops it. Anyone
 //! may watch.
 //!
-//! Changes, only from the mods in `[settings] writers`, each answered
+//! Changes, only from the mods in `[settings] writers`. Those also in
+//! `[settings] editors` are a person's; every other writer is an agent, whose
+//! changes are committed as the assistant's and refused where they would
+//! rewrite what a person wrote. Each answered
 //! `{ reply = id, action, ok, ... | error }` (see `actions`):
 //! `save = { path, text, base? }` (written once typing stops, merged with
 //! changes made elsewhere since `base`, the text the edit changed, else
@@ -35,6 +38,7 @@
 mod actions;
 mod background;
 mod enhance;
+mod quota;
 mod save;
 mod search;
 mod session;
@@ -65,6 +69,14 @@ use {
 /// How long without a keystroke before an edit is written.
 const QUIET: Duration = Duration::from_millis(500);
 
+/// How long after external edits stop before committing them as `External`.
+#[cfg(feature = "history")]
+const EXTERNAL_QUIET: Duration = Duration::from_secs(2);
+
+/// How long after vault changes stop before refreshing today's `## Changes` in the journal.
+#[cfg(feature = "history")]
+const JOURNAL_QUIET: Duration = Duration::from_secs(3);
+
 /// A whole scan now and then, in case the watcher missed something.
 const RESCAN: Duration = Duration::from_secs(300);
 
@@ -85,6 +97,9 @@ pub(crate) struct ImportState {
     pub reply: Value,
     pub vault: Option<PathBuf>,
     pub finished: bool,
+    /// Every note the import wrote with the digest of what it wrote, to
+    /// commit as [`crate::Actor::Import`]'s.
+    pub written: Vec<(String, String)>,
 }
 
 #[derive(Default)]
@@ -98,6 +113,8 @@ pub(crate) struct Provider {
     /// Bumped each time the index changes.
     version: u64,
     views: BTreeMap<(String, String), View>,
+    /// `[settings] editors`, read when the provider starts.
+    editors: BTreeSet<String>,
     /// Edits waiting to be written, by editor and note.
     pending: BTreeMap<save::Key, Pending>,
     /// The hash of what this provider last wrote to each note and the
@@ -120,12 +137,26 @@ pub(crate) struct Provider {
     last_import: Option<String>,
     scanned: Option<Instant>,
     published: Option<String>,
+    #[cfg(feature = "history")]
+    external_dirty: Option<Instant>,
+    #[cfg(feature = "history")]
+    journal_dirty: Option<Instant>,
 }
 
 impl Provider {
     fn writers(host: &Handle) -> Vec<String> {
+        Self::mods_in(host, "writers")
+    }
+
+    /// Whether `from` is an agent: any writer not in `[settings] editors`,
+    /// so a mod nobody said is a person's is held to the authorship locks.
+    fn automated(&self, from: &str) -> bool {
+        !self.editors.contains(from)
+    }
+
+    fn mods_in(host: &Handle, setting: &str) -> Vec<String> {
         to_json(host.settings())
-            .get("writers")
+            .get(setting)
             .and_then(Value::as_array)
             .map(|list| {
                 list.iter()
@@ -195,7 +226,8 @@ impl Provider {
             "available": true,
             "vault": { "path": vault.root().display().to_string(), "name": vault.root().file_name().map(|name| name.to_string_lossy().into_owned()) },
             "status": if self.indexing { "indexing" } else { "ready" },
-            "counts": { "all": count(""), "notes": count("notes"), "wiki": count("wiki"), "raw": count("raw"), "journal": count("journal") },
+            "counts": { "all": count(""), "notes": count("notes"), "wiki": count("wiki"), "raw": count("raw"), "journal": count("journal"), "files": index.file_count().unwrap_or(0) },
+            "types": index.types(false).unwrap_or_default().into_iter().take(24).collect::<Vec<_>>(),
             "tags": index.tags().unwrap_or_default().into_iter().take(40).collect::<Vec<_>>(),
             "today": today,
             "today_path": format!("journal/{today}.md"),
@@ -252,10 +284,23 @@ impl Provider {
                 continue;
             }
             let started = Instant::now();
-            let answer = match views::run(vault.root(), index, &view.query, &today) {
+            let answer = match views::run(
+                vault.root(),
+                index,
+                #[cfg(feature = "history")]
+                vault.history(),
+                &view.query,
+                &today,
+            ) {
                 Ok(data) => data,
                 Err(problem) => json!({ "error": problem.to_string() }),
             };
+            // Links a person took out are what they removed: an agent is not
+            // told of them.
+            let mut answer = answer;
+            if !self.editors.contains(&view.owner) {
+                views::forget_refused(&mut answer);
+            }
             slow(
                 "view",
                 &format!("{}/{} {kind}", view.owner, view.id),
@@ -280,7 +325,6 @@ impl Provider {
                 && self.written.get(&path).is_some_and(|(written, by)| {
                     Some(written.as_str()) == hash && *by == view.owner
                 });
-            let mut answer = answer;
             if own_write && let Some(object) = answer.as_object_mut() {
                 object.remove("text");
                 object.insert("own".to_string(), Value::Bool(true));
@@ -312,6 +356,7 @@ impl Provider {
 
 impl Native for Provider {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
+        self.editors = Self::mods_in(host, "editors").into_iter().collect();
         let root = vault_folder(host);
         self.open(host, root, false);
         self.publish(host);
@@ -387,7 +432,13 @@ impl Provider {
                 },
             }
         }
-        changed |= self.flush(host, false);
+        if self.flush(host, false) {
+            changed = true;
+            #[cfg(feature = "history")]
+            {
+                self.journal_dirty = Some(Instant::now());
+            }
+        }
         // Past midnight: today's views (the journal, Today) move on.
         if self.day != self.today() {
             changed = true;
@@ -408,11 +459,44 @@ impl Provider {
                     .collect();
                 if !paths.is_empty() {
                     vault.request_refresh(paths);
+                    #[cfg(feature = "history")]
+                    {
+                        self.external_dirty = Some(Instant::now());
+                    }
                 }
             }
         } else if rescan && let Some(vault) = &self.vault {
             self.scan_in_flight = true;
             vault.request_scan(false);
+        }
+        #[cfg(feature = "history")]
+        if self
+            .external_dirty
+            .is_some_and(|at| at.elapsed() >= EXTERNAL_QUIET)
+            && let Some(vault) = &self.vault
+        {
+            self.external_dirty = None;
+            if !self.importing() && vault.absorb_external().ok().flatten().is_some() {
+                changed = true;
+                self.journal_dirty = Some(Instant::now());
+            }
+        }
+        #[cfg(feature = "history")]
+        if self
+            .journal_dirty
+            .is_some_and(|at| at.elapsed() >= JOURNAL_QUIET)
+            && self.pending.is_empty()
+        {
+            self.journal_dirty = None;
+            let today = self.today();
+            if let Some(vault) = &self.vault {
+                if !self.importing() && vault.absorb_external().ok().flatten().is_some() {
+                    changed = true;
+                }
+                if vault.sync_journal_day(&today).unwrap_or(false) {
+                    changed = true;
+                }
+            }
         }
         if self.import_finished(host) {
             changed = true;
@@ -433,10 +517,28 @@ impl Provider {
                 .unwrap_or("view")
                 .to_string();
             let key = (from.to_string(), id.clone());
+            // A diff shows text a person may since have removed: only their
+            // own editors may read it.
+            if watch.get("kind").and_then(Value::as_str) == Some("diff") && self.automated(from) {
+                send(
+                    host,
+                    from,
+                    json!({ "view": id, "data": { "error": "only [settings] editors may watch diffs" } }),
+                );
+                return;
+            }
             let unchanged = self
                 .views
                 .get(&key)
                 .is_some_and(|view| view.query == *watch);
+            if !unchanged && let Some(problem) = quota::refusal(&self.views, &key, watch) {
+                send(
+                    host,
+                    from,
+                    json!({ "view": id, "data": { "error": problem } }),
+                );
+                return;
+            }
             if !unchanged {
                 let was_search = self.views.get(&key).is_some_and(|view| {
                     view.query.get("kind").and_then(Value::as_str) == Some("search")
@@ -460,9 +562,12 @@ impl Provider {
                 .unwrap_or(false)
                 && let Some(view) = self.views.get_mut(&key)
             {
-                // A mod that lost what it had (reloaded): answer again. Asked
-                // the same with no `again`, it already has the answer.
+                // A mod that lost what it had (reloaded): answer again.
                 view.sent = None;
+            } else {
+                // Asked the same with no `again`, it already has the answer:
+                // running the view again would only cost the provider.
+                return;
             }
             self.refresh_views(host, Some(&key));
             return;
@@ -500,6 +605,15 @@ impl Provider {
             return;
         }
         if let Some(path) = message.get("open_vault").and_then(Value::as_str) {
+            // Which folder is the vault is a person's choice, never an agent's.
+            if self.automated(from) {
+                send(
+                    host,
+                    from,
+                    json!({ "reply": reply, "action": "open_vault", "ok": false, "error": "only [settings] editors may open a vault" }),
+                );
+                return;
+            }
             self.flush(host, true);
             if !self.pending.is_empty() {
                 send(
@@ -544,6 +658,7 @@ impl Provider {
             return;
         }
         let today = self.today();
+        let automated = self.automated(from);
         let Some(vault) = &mut self.vault else {
             send(
                 host,
@@ -552,11 +667,18 @@ impl Provider {
             );
             return;
         };
-        let answer = actions::act(vault, &message, &today);
+        let answer = vault.acting_as(automated, |vault| actions::act(vault, &message, &today));
+        let ok = answer.is_ok();
+        let is_journal_sync = message.get("journal_sync").is_some();
         let mut answer = match answer {
             Ok(answer) => answer,
             Err(problem) => json!({ "ok": false, "error": problem.to_string() }),
         };
+        #[cfg(feature = "history")]
+        if ok && !is_journal_sync {
+            self.journal_dirty = Some(Instant::now());
+        }
+        let _ = (ok, is_journal_sync);
         if let Some(object) = answer.as_object_mut() {
             object.insert("reply".to_string(), reply);
         }
@@ -629,6 +751,16 @@ impl Provider {
         self.publish(host);
     }
 
+    /// Whether an import is writing notes, or wrote them and is not yet
+    /// recorded: the external sweep waits so as not to take them as a
+    /// person's edits.
+    #[cfg(feature = "history")]
+    fn importing(&self) -> bool {
+        self.import
+            .lock()
+            .is_ok_and(|state| state.running || state.finished)
+    }
+
     /// Answers the mod that asked once an import ends; true when it wrote notes.
     fn import_finished(&mut self, host: &Handle) -> bool {
         let Ok(mut state) = self.import.lock() else {
@@ -648,6 +780,8 @@ impl Provider {
         let answer = json!({ "reply": state.reply, "action": "import", "ok": state.error.is_none(), "report": state.report, "error": state.error });
         let owner = state.owner.clone();
         let target_vault = state.vault.clone();
+        #[cfg(feature = "history")]
+        let written = std::mem::take(&mut state.written);
         drop(state);
         send(host, &owner, answer);
         let same_vault = self
@@ -655,6 +789,15 @@ impl Provider {
             .as_ref()
             .is_some_and(|vault| target_vault.as_deref() == Some(vault.root()));
         if same_vault && let Some(vault) = &self.vault {
+            // The import's notes are its own, whichever mod asked: never
+            // left for the external sweep to credit to the person.
+            #[cfg(feature = "history")]
+            match vault.record_import(&written) {
+                Ok(()) => self.journal_dirty = Some(Instant::now()),
+                Err(problem) => {
+                    tracing::warn!(target: "commonplace", "recording the import: {problem}");
+                },
+            }
             self.scan_in_flight = true;
             vault.request_scan(false);
         }
