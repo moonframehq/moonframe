@@ -8,8 +8,8 @@
 //! where the rules do not reach (Windows), and with `color-scheme`, so its
 //! defaults follow the app's light or dark look. The host's own script
 //! ([`SCRIPT`]), the only one that runs, reports links, scrolling, the
-//! selection and edits; nothing is followed: every navigation but the load
-//! itself is refused.
+//! selection and edits, and finds text; nothing is followed: every
+//! navigation but the load itself is refused.
 
 #![cfg_attr(
     not(all(feature = "browser", any(target_os = "macos", windows))),
@@ -22,8 +22,15 @@ use {
     serde::Deserialize,
 };
 
-/// The host's script, run in every load before the document's own content.
-pub(crate) const SCRIPT: &str = include_str!("sealed.js");
+/// The host's script, run in every load before the document's own content:
+/// find (`sealed/find.js`) and the rest, in one block keeping their names
+/// to themselves.
+pub(crate) const SCRIPT: &str = concat!(
+    "{\n",
+    include_str!("sealed/find.js"),
+    include_str!("sealed.js"),
+    "}\n"
+);
 
 /// The address a sealed page shows, the only one it may load.
 pub(crate) const BLANK: &str = "about:blank";
