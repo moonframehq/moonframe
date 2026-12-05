@@ -763,6 +763,13 @@ ui.input {
   so the caret lands after the line, ready to edit; without it a new value
   may leave the caret at the start. A value the field already shows (the
   mod echoing what was typed) leaves the caret where the user put it.
+  `caret = { start, end }` selects those bytes instead, so what is typed
+  replaces them.
+- **Placeholders:** `placeholders = true` makes `[…]` spans in the text a
+  prompt's blanks: a new `value` (without a `caret`) selects the first, and
+  Tab and ⇧Tab select the next and the previous; past the last, Tab moves
+  on as usual. A "Try this" link that fills the composer with `Summarize
+  [topic] for [audience]` leaves `[topic]` selected, ready to type over.
 - **A chat's composer** is `multiline` with `enter = "submit"` (Enter
   sends, Shift-Enter makes a new line), `max_rows` (it grows with its
   lines, then scrolls), `history = state.sent` (the prompts sent, oldest
