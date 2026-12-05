@@ -349,6 +349,10 @@ mod platform {
                         if sealed {
                             page.sealed();
                         }
+                        // Blocking is macOS's so far: this settles nothing.
+                        if web {
+                            crate::browser::blocking::settle(&page);
+                        }
                         window.refresh();
                     });
                 }
