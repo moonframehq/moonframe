@@ -662,7 +662,10 @@ mod tests {
         let Ok(left) = moonframe_core::Chord::parse("left") else {
             panic!("a key");
         };
-        shortcuts.keys = moonframe_core::Keys(vec![(left, Data::from("back"))]);
+        shortcuts.keys = moonframe_core::Keys(
+            vec![(left, Data::from("back"))],
+            moonframe_core::Once::default(),
+        );
         for node in [keyed, scrolled, easing, shortcuts] {
             assert_eq!(nodes(&Node::Stack(node)), None);
         }

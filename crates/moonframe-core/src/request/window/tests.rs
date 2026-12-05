@@ -103,6 +103,7 @@ fn update_opens_raises_and_closes_a_mods_window() {
         send: None,
         place: None,
         size: None,
+        closed: None,
     };
     assert_eq!(workspace.take_requests(), [
         ("asker".to_owned(), Request::Window(open.clone())),
@@ -112,6 +113,29 @@ fn update_opens_raises_and_closes_a_mods_window() {
             Request::Window(WindowRequest::Close("settings".to_owned()))
         ),
     ]);
+}
+
+#[test]
+fn a_window_tells_its_opener_what_it_asked_to_hear_on_close() {
+    let (_dir, mut workspace) = workspace();
+    ask(
+        &mut workspace,
+        map(&[
+            ("open", Data::from("settings")),
+            ("closed", Data::from("settings closed")),
+        ]),
+    );
+    assert_eq!(error(&workspace), "");
+    assert_eq!(workspace.take_requests(), [(
+        "asker".to_owned(),
+        Request::Window(WindowRequest::Open {
+            name: "settings".to_owned(),
+            send: None,
+            place: None,
+            size: None,
+            closed: Some(Data::from("settings closed")),
+        })
+    )]);
 }
 
 #[test]
@@ -140,6 +164,7 @@ fn a_window_can_ask_for_a_screen_and_to_fill_it() {
                 private: false,
             }),
             size: None,
+            closed: None,
         })
     )]);
     ask(
@@ -173,6 +198,7 @@ fn a_window_can_ask_for_a_size() {
             send: None,
             place: None,
             size: Some((760., 460.)),
+            closed: None,
         })
     )]);
     ask(
@@ -207,6 +233,7 @@ fn what_a_window_opens_with_reaches_its_mod_first() {
             send: Some(send),
             place: None,
             size: None,
+            closed: None,
         })
     )]);
 }
@@ -258,6 +285,10 @@ fn a_bad_window_request_is_the_senders_error() {
         (
             map(&[("close", Data::from("a")), ("send", Data::from("x"))]),
             "`send` goes with `open`",
+        ),
+        (
+            map(&[("close", Data::from("a")), ("closed", Data::from("x"))]),
+            "`closed` goes with `open`",
         ),
         (
             map(&[("open", Data::from("a")), ("size", Data::Integer(3))]),

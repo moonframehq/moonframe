@@ -27,6 +27,9 @@ pub enum WindowRequest {
         /// `{ width, height }`: the size it opens at, over its `window`
         /// key's; an open window grows to it, never shrinks.
         size: Option<(f32, f32)>,
+        /// What the asking mod hears when the window closes, however it
+        /// closes (its close button or `close`).
+        closed: Option<Data>,
     },
     /// Opens the mod in a folder outside the app's in a window of its own,
     /// with scratch state: `{ open = "/abs/folder", state = "scratch" }`.
@@ -82,6 +85,7 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
                 send: None,
                 place: None,
                 size: None,
+                closed: None,
             });
         },
         Data::Map(fields) => fields,
@@ -160,6 +164,10 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
         .get("send")
         .cloned()
         .filter(|send| *send != Data::Nil);
+    let closed = fields
+        .get("closed")
+        .cloned()
+        .filter(|msg| *msg != Data::Nil);
     // A folder, with scratch state.
     if let Some(Data::String(folder)) = fields.get("open")
         && Path::new(folder).is_absolute()
@@ -185,13 +193,10 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
             send,
             place,
             size,
-            closed: fields
-                .get("closed")
-                .cloned()
-                .filter(|msg| *msg != Data::Nil),
+            closed,
         }));
     }
-    if let Some(key) = ["state", "title", "closed"]
+    if let Some(key) = ["state", "title"]
         .into_iter()
         .find(|key| fields.contains_key(*key))
     {
@@ -199,12 +204,16 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
             "`{key}` goes with a folder: {{ open = \"/path/to/mod\", state = \"scratch\" }}"
         )));
     }
+    if closed.is_some() && !fields.contains_key("open") {
+        return Err(fail("`closed` goes with `open`"));
+    }
     match (fields.get("open"), fields.get("close")) {
         (Some(open), None) => Ok(WindowRequest::Open {
             name: name(open)?,
             send,
             place,
             size,
+            closed,
         }),
         (None, Some(close))
             if !fields.contains_key("send") && place.is_none() && size.is_none() =>

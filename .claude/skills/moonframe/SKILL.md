@@ -1337,7 +1337,20 @@ end,
   leaves it out of screen captures, recordings and screen sharing. Either
   or both, with any other key, as the window opens (macOS, so far:
   elsewhere it opens as any window). The same rule as a panel's: only the
-  app's own mods ask for them. Close a mod's own window
+  app's own mods ask for them.
+  `closed = <msg>` beside `open` sends `<msg>` back to the asking mod,
+  once, when that window closes (its close button or `close`); asking
+  again replaces the message. It belongs to the window it was asked of: a
+  window closed and opened again in one update reports its own close
+  only. The update that hears it may not open a window (it is refused),
+  so no window is kept from closing. GPUI only; Rune refuses `closed`. A
+  Settings window's opener hears it shut and puts its toolbar back:
+
+  ```lua
+  return state, { { to = "app:window", msg = { open = "settings", closed = "settings closed" } } }
+  ```
+
+  Close a mod's own window
   from its `update` with `{ close = "<mod>" }`: `app:command`
   `close-window` runs in the main window and would close that.
 - `app:window` with a folder, `{ open = "/abs/path/to/mod", state =
@@ -1495,6 +1508,24 @@ the page's arrows stay the page's elsewhere:
 
 ```lua
 ui.column { class = "deck", keys = { left = "dismiss", right = "keep" }, ... }
+```
+
+A held key repeats. A key that decides (approve, send) should act once per
+press: name it in `once`, beside `keys` (a mod's, a row's or column's, an
+overlay's or popover's); its repeats send nothing and reach nothing else,
+while the others (arrows that step through a list) repeat as before. A menu
+item's `once = true` does the same for its shortcut. macOS tells repeats
+apart, so far; elsewhere every press acts.
+
+```lua
+return mod {
+	keys = { enter = "decide", down = "next", up = "previous" },
+	once = { "enter" },
+	menus = { { title = "Review", items = {
+		{ label = "Approve", msg = "approve", shortcut = "secondary-enter", once = true },
+	} } },
+	...
+}
 ```
 
 ## Tabs

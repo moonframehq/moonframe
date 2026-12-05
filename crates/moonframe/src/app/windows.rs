@@ -219,8 +219,17 @@ impl MoonframeApp {
                 );
             },
             WindowRequest::Open {
-                name, place, size, ..
-            } => self.show_mod_window(&name, place, size, None, cx),
+                name,
+                place,
+                size,
+                closed,
+                ..
+            } => {
+                self.show_mod_window(&name, place, size, None, cx);
+                if let Some(msg) = closed {
+                    self.tell_on_close(from, &name, msg, cx);
+                }
+            },
             WindowRequest::Scratch(request) => self.scratch_window(from, request, cx),
             WindowRequest::Close(name) => {
                 // After this update: the mod may have asked from its own

@@ -102,8 +102,8 @@ and `preview` to false. Preview cards are noninteractive and stay inside the com
 
 | Element | Use it for | Keys |
 | --- | --- | --- |
-| `ui.popover { ..., content = el }` | content floating beside its anchor (the children): dropdowns, context menus, sheets from a status bar; `side` is `top`, `bottom`, `left` or `right` (it opens on the other side when that one has no room in the window), and `align` (`start`, `end`) the anchor's edge it lines up with; `anchor_clicks = true` keeps the anchor clickable while open (a field with suggestions under it) instead of a click on it sending `dismiss` | `open`, `dismiss`, `to`, `side`, `align`, `gap`, `width`, `content`, `keys`, `anchor_clicks` |
-| `ui.overlay { ..., content = el }` | content over the whole window: dialogs and palettes (`center`, `top`), sheets (`left`, `right`, `bottom`), toasts (`top-end`, `bottom-end`, ...) | `open`, `dismiss`, `to`, `place`, `backdrop`, `width`, `height`, `keys`, `content` |
+| `ui.popover { ..., content = el }` | content floating beside its anchor (the children): dropdowns, context menus, sheets from a status bar; `side` is `top`, `bottom`, `left` or `right` (it opens on the other side when that one has no room in the window), and `align` (`start`, `end`) the anchor's edge it lines up with; `anchor_clicks = true` keeps the anchor clickable while open (a field with suggestions under it) instead of a click on it sending `dismiss` | `open`, `dismiss`, `to`, `side`, `align`, `gap`, `width`, `content`, `keys`, `once`, `anchor_clicks` |
+| `ui.overlay { ..., content = el }` | content over the whole window: dialogs and palettes (`center`, `top`), sheets (`left`, `right`, `bottom`), toasts (`top-end`, `bottom-end`, ...) | `open`, `dismiss`, `to`, `place`, `backdrop`, `width`, `height`, `keys`, `once`, `content` |
 
 **Keys** (`overlay`, `popover`): `keys = { escape = msg, enter = msg, up = msg,
 down = msg, ["secondary-k"] = msg }` while it is open and topmost; nothing
@@ -178,6 +178,10 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   in it keeps it there) and no text field has it, ahead of the mod's own
   `keys`: a deck whose arrows dismiss and keep only once the reader is in
   it. The innermost row or column with the key takes it.
+- **Once per press** (`row`, `column`, `overlay`, `popover`, and a mod's own
+  `keys`): `once = { "enter" }` names keys of `keys` that act once per press:
+  a held key's repeats send nothing and reach nothing else, while the
+  others repeat as before (macOS, so far).
 - **Ends** (`row`, `column` with `scroll`, and `list`): `at_end = <msg>` sends `msg`
   to the drawing mod with `at_end = true` or `false` as it first lays out
   and each time it reaches or leaves its end (its bottom; a row that
@@ -309,7 +313,10 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   of its own whose state is thrown away as it closes. `{ open = "<mod>",
   panel = true }` opens it as a panel just below the pointer, over every
   Space and full-screen app, without bringing the app forward, closed once
-  another window takes the keyboard.
+  another window takes the keyboard. `{ open = "<mod>", closed = <msg> }`
+  sends `<msg>` back to the asking mod once, when that window closes (a
+  settings window's opener clearing its own state); the update hearing it
+  opens no window.
 - **Extras** (`row`, `column`, `button`, `item`, `text`, `icon`, `image`,
   `badge`):
   - `tooltip = "text"` shows under the pointer, styled by the `tooltip` rule.

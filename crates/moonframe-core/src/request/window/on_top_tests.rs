@@ -29,6 +29,7 @@ fn a_window_opens_on_top_and_private() {
                 ..WindowPlace::default()
             }),
             size: None,
+            closed: None,
         })
     );
     // Either alone is a place of its own.

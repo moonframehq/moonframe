@@ -131,6 +131,7 @@ impl ModWindow {
             let view = cx.new(|cx: &mut Context<Self>| {
                 let focus = cx.focus_handle();
                 focus.focus(window, cx);
+                let id = window.window_handle().window_id();
                 let subscriptions = vec![
                     cx.observe(&app, |this: &mut Self, app, cx| {
                         if let Some(backdrop) = &mut this.backdrop {
@@ -152,9 +153,10 @@ impl ModWindow {
                             }
                         }
                     }),
-                    cx.on_release(|this, cx| {
+                    cx.on_release(move |this, cx| {
                         this.app.update(cx, |app, cx| {
                             app.sync_mod_window(&this.name, None, cx);
+                            app.mod_window_gone(id, cx);
                         });
                     }),
                 ];
