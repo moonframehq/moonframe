@@ -1,20 +1,73 @@
 //! A menu label as a reader sees it, so a shell row can't dress up as a
-//! host row: two labels that look alike get the same skeleton.
+//! host row: two labels that look alike get the same skeleton, and a label
+//! that mixes ASCII letters with look-alikes no table lists still passes
+//! for the host label its ASCII letters spell.
+
+/// Whether a row labelled `label` would read as the host's row whose label
+/// has the skeleton `host` (see [`key`]):
+/// - its skeleton is `host`;
+/// - it mixes ASCII letters with other letters, and with those others
+///   taken as any letter at all it spells `host` ("Quit Ac\u{43c}e", a
+///   Cyrillic em);
+/// - it holds a bidirectional control, which shows its letters in another
+///   order than they are written ("\u{202e}emcA tiuQ" shows "Quit Acme"),
+///   and no menu row needs.
+pub(super) fn passes_for(label: &str, host: &str) -> bool {
+    if label.chars().any(reorders) {
+        return true;
+    }
+    let shown = key(label);
+    if shown == host {
+        return true;
+    }
+    let ascii = shown.chars().filter(char::is_ascii_alphanumeric).count();
+    let len = shown.chars().count();
+    ascii > 0
+        && ascii < len
+        && len == host.chars().count()
+        && shown
+            .chars()
+            .zip(host.chars())
+            .all(|(shown, host)| !shown.is_ascii() || shown == host)
+}
 
 /// `label` as a reader takes it: only its letters and digits, lowercased,
-/// with fullwidth and mathematical forms as ASCII and letters of Cyrillic,
-/// Greek and Latin that look like ASCII ones as those. Spacing,
-/// punctuation, an ellipsis and characters that show nothing (zero-width,
-/// control, format) drop out, so "check for updates...", "Quit\u{200b} Acme"
-/// and "Quit A\u{441}me" (a Cyrillic es) read as the host's "Check for
-/// Updates…" and "Quit Acme".
+/// with ligatures spelled out, fullwidth and mathematical forms as ASCII
+/// and letters of Cyrillic, Greek and Latin that look like ASCII ones as
+/// those. Spacing, punctuation, an ellipsis and characters that show
+/// nothing (zero-width, control, format) drop out, so "check for
+/// updates...", "Quit\u{200b} Acme" and "Quit A\u{441}me" (a Cyrillic es)
+/// read as the host's "Check for Updates…" and "Quit Acme".
 pub(super) fn key(label: &str) -> String {
     label
         .chars()
-        .map(ascii)
+        .flat_map(|c| {
+            let spelled: &[char] = match c {
+                'ﬀ' => &['f', 'f'],
+                'ﬁ' => &['f', 'i'],
+                'ﬂ' => &['f', 'l'],
+                'ﬃ' => &['f', 'f', 'i'],
+                'ﬄ' => &['f', 'f', 'l'],
+                'ﬅ' | 'ﬆ' => &['s', 't'],
+                _ => &[],
+            };
+            match spelled {
+                [] => vec![ascii(c)],
+                spelled => spelled.to_vec(),
+            }
+        })
         .filter(|c| c.is_alphanumeric())
         .flat_map(char::to_lowercase)
         .collect()
+}
+
+/// Whether `c` is a bidirectional control: marks, embeddings, overrides
+/// and isolates.
+fn reorders(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+    )
 }
 
 /// The ASCII character `c` passes for, or `c` itself. Case is kept until
@@ -85,6 +138,7 @@ const LOOK_ALIKES: &[(char, char)] = &[
     ('ԁ', 'd'),
     ('һ', 'h'),
     ('ӏ', 'l'),
+    ('м', 'm'),
     ('ԛ', 'q'),
     ('ԝ', 'w'),
     // Greek capitals.
@@ -112,6 +166,7 @@ const LOOK_ALIKES: &[(char, char)] = &[
     ('υ', 'u'),
     // Latin letters that pass for plain ones.
     ('ı', 'i'),
+    ('ſ', 's'),
     ('ȷ', 'j'),
     ('ɡ', 'g'),
     ('ℓ', 'l'),
@@ -120,7 +175,7 @@ const LOOK_ALIKES: &[(char, char)] = &[
 
 #[cfg(test)]
 mod tests {
-    use super::key;
+    use super::{key, passes_for};
 
     #[test]
     fn look_alike_labels_share_a_skeleton() {
@@ -137,6 +192,29 @@ mod tests {
         }
         assert_eq!(key("Quit A\u{441}me"), key("Quit Acme"));
         assert_eq!(key("\u{39d}ew Window"), key("New Window"));
+    }
+
+    #[test]
+    fn mixed_scripts_and_reordering_pass_for_the_host() {
+        let quit = key("Quit Acme");
+        // A Cyrillic small em no table needs: the ASCII letters around it
+        // still spell Quit Acme.
+        assert!(passes_for("Quit Ac\u{43c}e", &quit));
+        // An Armenian letter that is in no table at all.
+        assert!(passes_for("Quit Ac\u{574}e", &quit));
+        assert!(passes_for("\u{202e}emcA tiuQ", &quit));
+        assert!(passes_for("Quit\u{2066} Acme", &key("Changelog")));
+        assert!(passes_for("Check \u{fb01}rst", &key("Check first")));
+        assert!(passes_for("\u{17f}low Animations", &key("Slow Animations")));
+        assert!(passes_for("Developer Mode", &key("Developer Mode")));
+        // Another word, or a label in another script alone, is no copy.
+        assert!(!passes_for("Changelog", &quit));
+        assert!(!passes_for("Quit Acne", &quit));
+        assert!(!passes_for("Quit Ac\u{43c}", &quit));
+        assert!(!passes_for(
+            "\u{412}\u{44b}\u{445}\u{43e}\u{434} \u{438}\u{437} Acme",
+            &quit
+        ));
     }
 
     #[test]

@@ -60,7 +60,11 @@ pub(crate) fn join(app: &mut Menu, shell: &[AppMenu]) {
         // `shell_items` makes one row per entry, in order.
         for (entry, row) in menu.items.iter().zip(shell_items(menu)) {
             match entry {
-                MenuEntry::Item(item) if taken.contains(&key(&item.label)) => {
+                MenuEntry::Item(item)
+                    if taken
+                        .iter()
+                        .any(|host| skeleton::passes_for(&item.label, host)) =>
+                {
                     left_out.insert(item.id(&menu.title));
                 },
                 _ => own.push(row),
