@@ -85,6 +85,7 @@ mod updates;
 mod variant_tries;
 mod view;
 mod watch;
+mod window_closed;
 mod window_state;
 mod windows;
 mod zooming;
@@ -161,6 +162,11 @@ pub(crate) struct MoonframeApp {
     mod_windows: HashMap<String, WindowHandle<component::Root>>,
     /// The scratch windows open (`app:window` with a folder), by mod.
     pub(crate) scratch: HashMap<String, scratch_windows::Scratch>,
+    /// For each mod window, the mods to tell as it closes, and what.
+    pub(crate) window_closed: HashMap<WindowId, Vec<(String, Data)>>,
+    /// Whether the mods are hearing a window close now: what they ask
+    /// opens no window.
+    hearing_closed: bool,
     /// The built-in app, the user's folder, and the profile, from which the
     /// app's layers are found again when the user installs a package.
     folders: Folders,
@@ -367,6 +373,8 @@ impl MoonframeApp {
             themes: None,
             mod_windows: HashMap::new(),
             scratch: HashMap::new(),
+            window_closed: HashMap::new(),
+            hearing_closed: false,
             folders,
             layers: None,
             settings,
@@ -770,6 +778,7 @@ impl MoonframeApp {
         self.hub
             .update(cx, |hub, _| hub.send(id, wanted, outbox, from));
         let mut requests = self.workspace.take_requests();
+        self.refuse_reopening(&mut requests);
         self.sweep_menu_bar(
             matches!(from, "reload" | "packages").then_some(&requests[..]),
             cx,

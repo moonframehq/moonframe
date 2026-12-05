@@ -1331,7 +1331,20 @@ end,
   it away. Not with `display` or `fullscreen`. Only the app's own mods
   (the built-in app, the user's folder, a profile's app package) may open
   a panel: never an installed package's, an embedder's entry or a scratch
-  window, since a panel lies over every app and takes the keyboard. Close a mod's own window
+  window, since a panel lies over every app and takes the keyboard.
+  `closed = <msg>` beside `open` sends `<msg>` back to the asking mod,
+  once, when that window closes (its close button or `close`); asking
+  again replaces the message. It belongs to the window it was asked of: a
+  window closed and opened again in one update reports its own close
+  only. The update that hears it may not open a window (it is refused),
+  so no window is kept from closing. GPUI only; Rune refuses `closed`. A
+  Settings window's opener hears it shut and puts its toolbar back:
+
+  ```lua
+  return state, { { to = "app:window", msg = { open = "settings", closed = "settings closed" } } }
+  ```
+
+  Close a mod's own window
   from its `update` with `{ close = "<mod>" }`: `app:command`
   `close-window` runs in the main window and would close that.
 - `app:window` with a folder, `{ open = "/abs/path/to/mod", state =
