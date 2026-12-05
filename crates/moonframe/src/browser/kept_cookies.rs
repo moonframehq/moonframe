@@ -30,11 +30,20 @@ use {
         FutureExt as _,
         future::{Either, LocalBoxFuture, Shared, select},
     },
-    gpui_kit::BackgroundExecutor,
+    gpui_kit::{App, BackgroundExecutor, PromptLevel, Window},
     objc2::{MainThreadMarker, rc::Retained, runtime::ProtocolObject},
     objc2_web_kit::{WKHTTPCookieStore, WKWebsiteDataStore},
     observer::Observer,
-    std::{cell::OnceCell, path::PathBuf, rc::Rc, sync::OnceLock, time::Duration},
+    std::{
+        cell::OnceCell,
+        path::PathBuf,
+        rc::Rc,
+        sync::{
+            OnceLock,
+            atomic::{AtomicBool, Ordering},
+        },
+        time::Duration,
+    },
     vault::Vault,
     writer::Writer,
 };
@@ -136,8 +145,34 @@ pub(crate) fn restored(executor: &BackgroundExecutor) -> Shared<LocalBoxFuture<'
     })
 }
 
+/// Asks the user, once at a time, whether to sign pages out of their
+/// session sign-ins and forget the kept ones, and does so when they agree.
+pub(crate) fn ask_to_forget(window: &mut Window, cx: &mut App) {
+    static ASKING: AtomicBool = AtomicBool::new(false);
+    if ASKING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let answer = window.prompt(
+        PromptLevel::Warning,
+        "Sign out of the sites kept across launches?",
+        Some("Pages are signed out of the sign-ins this app kept, and they are forgotten."),
+        &["Sign Out", "Cancel"],
+        cx,
+    );
+    let executor = cx.background_executor().clone();
+    cx.foreground_executor()
+        .spawn(async move {
+            let agreed = answer.await.ok() == Some(0);
+            ASKING.store(false, Ordering::SeqCst);
+            if agreed {
+                forget(&executor).await;
+            }
+        })
+        .detach();
+}
+
 /// Signs pages out of their session sign-ins and forgets the kept ones.
-pub(crate) fn forget(executor: &BackgroundExecutor) -> LocalBoxFuture<'static, ()> {
+fn forget(executor: &BackgroundExecutor) -> LocalBoxFuture<'static, ()> {
     let restored = restored(executor);
     let kept = KEEPER.with(|keeper| {
         keeper

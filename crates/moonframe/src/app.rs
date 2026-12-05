@@ -725,7 +725,7 @@ impl MoonframeApp {
             Command::ShowThemes => self.show_themes(cx),
             Command::Inspect => self.inspect_for(SHELL, cx),
             Command::CheckForUpdates => self.check_for_updates(true, cx),
-            Command::ForgetSignIns => crate::browser::forget_sign_ins(cx),
+            Command::ForgetSignIns => crate::browser::forget_sign_ins(window, cx),
             Command::NewWindow => cx.defer(open_main_window),
             Command::Activate => {
                 cx.activate(true);

@@ -574,8 +574,9 @@ ui.input { id = "docs-address", value = state.page.url, browser = "docs" }  -- i
   it keeps its secrets, not in WebKit's cookie file, and puts it back at
   the next launch, so a reader stays signed in across launches and updates.
   Each is kept 400 days from when it was first seen; one tied to a storage
-  partition is left as WebKit holds it. `command = "forget-sign-ins"` signs
-  pages out of them and forgets them: give the user a control for it.
+  partition is left as WebKit holds it. `command = "forget-sign-ins"` asks the
+  user whether to sign pages out of them and forget them: give the user a
+  control for it.
 - **`url`:** the page goes there when the mod passes an address different
   from the last one it passed. Links the user follows stand until then.
   To load the same address again, use `browser-reload`. Only `http://`,

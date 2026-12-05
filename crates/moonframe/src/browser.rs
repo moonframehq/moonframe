@@ -495,15 +495,14 @@ pub(crate) fn sign_ins_folder(profile: Option<&str>) -> PathBuf {
     })
 }
 
-/// Signs pages out of the session sign-ins the app kept, and forgets them
+/// Asks the user whether to sign pages out of the session sign-ins the app
+/// kept, and forget them: whichever mod asks, only the user decides
 /// (macOS; elsewhere none are kept).
-pub(crate) fn forget_sign_ins(cx: &mut App) {
+pub(crate) fn forget_sign_ins(window: &mut Window, cx: &mut App) {
     #[cfg(all(feature = "browser", target_os = "macos"))]
-    cx.foreground_executor()
-        .spawn(kept_cookies::forget(cx.background_executor()))
-        .detach();
+    kept_cookies::ask_to_forget(window, cx);
     #[cfg(not(all(feature = "browser", target_os = "macos")))]
-    let _ = cx;
+    let _ = (window, cx);
 }
 
 /// Where folder apps' storage is kept, beside the app's state: one for

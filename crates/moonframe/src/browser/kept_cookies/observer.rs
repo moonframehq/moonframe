@@ -24,10 +24,6 @@ use {
     },
 };
 
-/// The most session cookies one read hands on: a page may fill the store,
-/// and far fewer fit in what is saved.
-const MOST: usize = 1024;
-
 /// Properties a kept cookie leaves out: it goes back as a session cookie.
 const LIFETIME: [&str; 3] = ["Expires", "Max-Age", "Created"];
 
@@ -205,8 +201,9 @@ impl Observer {
     }
 
     /// Reads the store's session cookies and, unless a change overtook the
-    /// read, hands them to the writer thread, which keeps and saves them:
-    /// only reading them happens here, on the main thread.
+    /// read, hands them all to the writer thread, which keeps and saves
+    /// them: only reading them happens here, on the main thread. None are
+    /// left out, so none loses the time it was first seen.
     fn read(&self, store: &WKHTTPCookieStore) {
         let this = self.retain();
         let target = store.retain();
@@ -221,7 +218,6 @@ impl Observer {
             let seen: Vec<Properties> = cookies
                 .iter()
                 .filter_map(|cookie| session_properties(&cookie))
-                .take(MOST)
                 .collect();
             state.writer.seen(seen);
         });

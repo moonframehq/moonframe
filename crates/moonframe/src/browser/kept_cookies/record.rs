@@ -60,11 +60,12 @@ pub(super) fn merge(previous: &[Kept], seen: Vec<Properties>, now: u64) -> Vec<K
 }
 
 /// Those of `kept` still due at `now`, as saved, within `limit` bytes: the
-/// newest go first when they do not all fit. `None` when there are none to
-/// save.
+/// ones kept longest go first when they do not all fit, so a page that sets
+/// many new cookies never pushes out sign-ins kept before it. `None` when
+/// there are none to save.
 pub(super) fn encode(kept: &[Kept], now: u64, limit: usize) -> Option<String> {
     let mut cookies: Vec<&Kept> = kept.iter().filter(|kept| due(kept, now)).collect();
-    cookies.sort_by_key(|kept| std::cmp::Reverse(kept.since));
+    cookies.sort_by_key(|kept| kept.since);
     // Each written once: `{"cookies":[` and `]}` around them, commas between.
     let mut size = OPEN.len() + CLOSE.len();
     let mut written = Vec::new();
@@ -196,14 +197,19 @@ mod tests {
         assert!(!decode(&text, 200).is_empty());
     }
 
+    /// A page sets many new cookies: the sign-in kept before them is
+    /// saved first, and the newest are left out when all do not fit.
     #[test]
-    fn the_newest_fit_when_all_do_not() {
-        let old = merge(&[], vec![cookie("old", &"x".repeat(200))], 100);
-        let mut kept = merge(&old, vec![cookie("new", "1")], 200);
-        kept.extend(old);
-        let one = encode(&kept[..1], 200, usize::MAX).unwrap().len();
-        let text = encode(&kept, 200, one).unwrap();
-        assert_eq!(decode(&text, 200)[0].properties["Name"], "new");
-        assert_eq!(decode(&text, 200).len(), 1);
+    fn a_page_cannot_push_out_a_kept_sign_in() {
+        let signed_in = merge(&[], vec![cookie("sid", "1")], 100);
+        let mut seen: Vec<_> = (0..50)
+            .map(|n| cookie(&format!("junk{n}"), &"x".repeat(200)))
+            .collect();
+        seen.push(cookie("sid", "1"));
+        let kept = merge(&signed_in, seen, 200);
+        let room = encode(&signed_in, 200, usize::MAX).unwrap().len() + 300;
+        let saved = decode(&encode(&kept, 200, room).unwrap(), 200);
+        assert_eq!(saved[0].properties["Name"], "sid");
+        assert_eq!(saved.len(), 2, "one newest fits beside it");
     }
 }

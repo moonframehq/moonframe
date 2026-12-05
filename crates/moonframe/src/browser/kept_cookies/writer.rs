@@ -20,12 +20,14 @@ const FLUSH: Duration = Duration::from_secs(1);
 
 /// What the thread is handed.
 enum Job {
+    // keep-sorted start
+    /// None are to be kept, saved ones too.
+    Forget,
     /// What was kept before, restored at launch: nothing to save.
     Restored(Vec<Kept>),
     /// The session cookies a read of the store found.
     Seen(Vec<Properties>),
-    /// None are to be kept.
-    Forget,
+    // keep-sorted end
 }
 
 /// The jobs handed to the thread and not yet done.
@@ -49,7 +51,12 @@ fn apply(kept: &mut Vec<Kept>, job: Job) -> bool {
             seen.sort();
             record::merge(kept, seen, now())
         },
-        Job::Forget => Vec::new(),
+        // Always saved: what is saved may not be what was restored, as
+        // when restoring ran out of time.
+        Job::Forget => {
+            kept.clear();
+            return true;
+        },
     };
     let changed = *kept != next;
     *kept = next;
@@ -168,5 +175,6 @@ mod tests {
         assert!(apply(&mut kept, Job::Seen(vec![cookie("sid")])));
         assert!(!apply(&mut kept, Job::Seen(vec![cookie("sid")])));
         assert!(apply(&mut kept, Job::Forget));
+        assert!(apply(&mut kept, Job::Forget), "even with none kept");
     }
 }
