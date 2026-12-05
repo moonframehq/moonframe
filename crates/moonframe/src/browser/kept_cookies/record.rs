@@ -75,19 +75,50 @@ fn by_slot(list: &[Kept]) -> HashMap<[Option<&str>; 3], &Properties> {
 /// its place, a removed one gone. Slots it left alone keep what is saved,
 /// another instance's sign-ins and newer values included.
 pub(super) fn rebase(disk: &[Kept], base: &[Kept], ours: &[Kept]) -> Vec<Kept> {
-    let (before, now) = (by_slot(base), by_slot(ours));
-    let changed: HashSet<_> = before
-        .keys()
-        .chain(now.keys())
-        .filter(|slot| before.get(*slot) != now.get(*slot))
-        .copied()
-        .collect();
+    let changed = changed(base, ours);
     disk.iter()
         .filter(|kept| !changed.contains(&slot(&kept.properties)))
         .chain(
             ours.iter()
                 .filter(|kept| changed.contains(&slot(&kept.properties))),
         )
+        .cloned()
+        .collect()
+}
+
+/// The cookie slots `ours` changed from `base`, any property of them.
+fn changed<'a>(base: &'a [Kept], ours: &'a [Kept]) -> HashSet<[Option<&'a str>; 3]> {
+    let (before, now) = (by_slot(base), by_slot(ours));
+    before
+        .keys()
+        .chain(now.keys())
+        .filter(|slot| before.get(*slot) != now.get(*slot))
+        .copied()
+        .collect()
+}
+
+/// What an instance counts as saved after a save of `ours` over `base`
+/// left `stored`: each slot it changed as `ours` has it where the change
+/// landed, and as `base` had it where it did not (a failed save, the size
+/// limit), so that change is made again next time. Slots it left alone
+/// stay as `base` had them, whatever another instance did to them, so it
+/// never writes them back.
+pub(super) fn advance(base: &[Kept], ours: &[Kept], stored: &[Kept]) -> Vec<Kept> {
+    let changed = changed(base, ours);
+    let (now, on_disk) = (by_slot(ours), by_slot(stored));
+    let landed = |slot: &[Option<&str>; 3]| match now.get(slot) {
+        Some(properties) => on_disk.get(slot) == Some(properties),
+        None => !on_disk.contains_key(slot),
+    };
+    base.iter()
+        .filter(|kept| {
+            let slot = slot(&kept.properties);
+            !changed.contains(&slot) || !landed(&slot)
+        })
+        .chain(ours.iter().filter(|kept| {
+            let slot = slot(&kept.properties);
+            changed.contains(&slot) && landed(&slot)
+        }))
         .cloned()
         .collect()
 }

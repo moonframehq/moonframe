@@ -10,14 +10,14 @@ use {
         vault::{Vault, now},
     },
     std::{
-        collections::HashSet,
         sync::{Arc, Condvar, Mutex, mpsc},
         time::Duration,
     },
 };
 
-/// How often the instance lock is tried when it cannot be taken at all.
-const LOCK_TRIES: usize = 5;
+/// How often the instance lock is tried when it cannot be taken at all, 50
+/// ms apart.
+const LOCK_TRIES: usize = 40;
 
 /// How long quitting waits for the last save.
 const FLUSH: Duration = Duration::from_secs(1);
@@ -73,40 +73,27 @@ fn apply(saved: &mut Saved, job: Job) -> bool {
 /// Saves `saved` under the instance lock, which every instance of the app
 /// takes to read and save, so none saves between another's read and save.
 /// The lock waits while another holds it; one that cannot be taken at all
-/// is tried again a few times, then only a forget is saved without it
-/// (left unsaved, it would bring every sign-in back).
-fn save(vault: &Vault, saved: &mut Saved, base: &mut Vec<Kept>, forgetting: bool) {
+/// is tried again for two seconds, and nothing is ever saved without it.
+fn save(vault: &Vault, saved: &mut Saved, base: &mut Vec<Kept>) {
     for _ in 0..LOCK_TRIES {
         if vault.locked(|| write(vault, saved, base)).is_some() {
             return;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    if forgetting {
-        write(vault, saved, base);
-    } else {
-        tracing::warn!("browser: kept sign-ins not saved: their lock cannot be taken");
-    }
+    tracing::error!("browser: kept sign-ins not saved: their lock cannot be taken");
 }
 
 /// Writes `saved` over what is saved: after the latest forget any
 /// instance saved, keeping the sign-ins other instances saved, less what
-/// this one had (`base`) and no longer has. `base` is then what of its own
-/// reached storage, read back: one a failed save or the size limit left
-/// out stays to be saved next time.
+/// this one had (`base`) and no longer has. `base` then moves on by the
+/// changes that reached storage, read back ([`record::advance`]).
 fn write(vault: &Vault, saved: &mut Saved, base: &mut Vec<Kept>) {
     let disk = vault.read();
     saved.forgotten = saved.forgotten.max(disk.forgotten);
     let kept = record::rebase(&disk.kept, base, &saved.kept);
     vault.write(&kept, saved.forgotten);
-    let stored = vault.read();
-    let stored: HashSet<&Properties> = stored.kept.iter().map(|kept| &kept.properties).collect();
-    *base = saved
-        .kept
-        .iter()
-        .filter(|kept| stored.contains(&kept.properties))
-        .cloned()
-        .collect();
+    *base = record::advance(base, &saved.kept, &vault.read().kept);
 }
 
 impl Writer {
@@ -124,7 +111,6 @@ impl Writer {
                     if let Job::Restored(restored) = &job {
                         base.clone_from(&restored.kept);
                     }
-                    let mut forgetting = matches!(job, Job::Forget(_));
                     let mut changed = apply(&mut saved, job);
                     let mut taken = 1;
                     // A burst is saved once, as it ends.
@@ -132,12 +118,11 @@ impl Writer {
                         if let Job::Restored(restored) = &later {
                             base.clone_from(&restored.kept);
                         }
-                        forgetting |= matches!(later, Job::Forget(_));
                         changed |= apply(&mut saved, later);
                         taken += 1;
                     }
                     if changed {
-                        save(&vault, &mut saved, &mut base, forgetting);
+                        save(&vault, &mut saved, &mut base);
                     }
                     let (count, settled) = &*done;
                     if let Ok(mut count) = count.lock() {
@@ -340,6 +325,38 @@ mod tests {
         writer.seen((350..400).map(big).collect(), now());
         writer.flush();
         assert_eq!(vault.read().kept.len(), 50, "all that is left fits now");
+    }
+
+    /// Two instances restore `sid`; one signs out of it, then the other
+    /// saves twice, about other cookies: `sid` stays gone.
+    #[test]
+    fn another_instance_never_writes_back_a_cookie_one_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::new(dir.path().join("browser-sign-ins"));
+        let one = Writer::new(vault.clone());
+        let other = Writer::new(vault.clone());
+        let restored = record::merge(&[], vec![cookie("sid")], now());
+        vault.write(&restored, 0);
+        for writer in [&one, &other] {
+            writer.restored(Saved {
+                kept: restored.clone(),
+                forgotten: 0,
+            });
+        }
+        one.seen(Vec::new(), now());
+        one.flush();
+        other.seen(vec![cookie("sid"), cookie("a")], now());
+        other.flush();
+        other.seen(vec![cookie("sid"), cookie("a"), cookie("b")], now());
+        other.flush();
+        let names: Vec<_> = vault
+            .read()
+            .kept
+            .iter()
+            .map(|kept| kept.properties["Name"].clone())
+            .collect();
+        assert!(!names.contains(&"sid".to_owned()), "{names:?}");
+        assert!(names.contains(&"b".to_owned()), "{names:?}");
     }
 
     #[test]
