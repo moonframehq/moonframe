@@ -486,6 +486,26 @@ impl Page {
     }
 }
 
+/// Where pages' session sign-ins are kept, beside the app's state: one for
+/// each profile.
+pub(crate) fn sign_ins_folder(profile: Option<&str>) -> PathBuf {
+    crate::paths::state(profile).with_file_name(match profile {
+        Some(profile) => format!("browser-sign-ins-{profile}"),
+        None => "browser-sign-ins".to_owned(),
+    })
+}
+
+/// Signs pages out of the session sign-ins the app kept, and forgets them
+/// (macOS; elsewhere none are kept).
+pub(crate) fn forget_sign_ins(cx: &mut App) {
+    #[cfg(all(feature = "browser", target_os = "macos"))]
+    cx.foreground_executor()
+        .spawn(kept_cookies::forget(cx.background_executor()))
+        .detach();
+    #[cfg(not(all(feature = "browser", target_os = "macos")))]
+    let _ = cx;
+}
+
 /// Where folder apps' storage is kept, beside the app's state: one for
 /// each profile.
 pub(crate) fn storage_folder(profile: Option<&str>) -> PathBuf {
@@ -566,6 +586,18 @@ impl Browsers {
         self
     }
 
+    /// Keeps pages' session sign-ins across launches in `folder` (macOS);
+    /// none are kept without one.
+    pub(crate) fn keeping_sign_ins(self, folder: Option<PathBuf>) -> Self {
+        #[cfg(all(feature = "browser", target_os = "macos"))]
+        if let Some(folder) = folder {
+            kept_cookies::keep_in(folder);
+        }
+        #[cfg(not(all(feature = "browser", target_os = "macos")))]
+        let _ = folder;
+        self
+    }
+
     /// Saves every folder app's pending storage changes and waits for them
     /// (and any recently-closed folder pages) to reach disk.
     pub(crate) fn flush(&self) {
@@ -577,6 +609,8 @@ impl Browsers {
         for handle in &self.closing {
             handle.flush();
         }
+        #[cfg(all(feature = "browser", target_os = "macos"))]
+        kept_cookies::flush();
     }
 
     /// The page `element` of the mod `owner` shows, made now if it is new,

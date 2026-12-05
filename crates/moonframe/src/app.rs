@@ -345,12 +345,19 @@ impl MoonframeApp {
         let mut app = Self {
             #[cfg(feature = "terminal")]
             terminals,
-            browsers: Browsers::new(crate::browser::wake_on_report(cx)).keeping_storage(
-                folders
-                    .user
-                    .as_ref()
-                    .map(|_| crate::browser::storage_folder(folders.profile.as_deref())),
-            ),
+            browsers: Browsers::new(crate::browser::wake_on_report(cx))
+                .keeping_storage(
+                    folders
+                        .user
+                        .as_ref()
+                        .map(|_| crate::browser::storage_folder(folders.profile.as_deref())),
+                )
+                .keeping_sign_ins(
+                    folders
+                        .user
+                        .as_ref()
+                        .map(|_| crate::browser::sign_ins_folder(folders.profile.as_deref())),
+                ),
             inputs: Inputs::default(),
             views,
             workspace,
@@ -718,6 +725,7 @@ impl MoonframeApp {
             Command::ShowThemes => self.show_themes(cx),
             Command::Inspect => self.inspect_for(SHELL, cx),
             Command::CheckForUpdates => self.check_for_updates(true, cx),
+            Command::ForgetSignIns => crate::browser::forget_sign_ins(cx),
             Command::NewWindow => cx.defer(open_main_window),
             Command::Activate => {
                 cx.activate(true);
