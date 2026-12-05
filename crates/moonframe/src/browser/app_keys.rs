@@ -284,6 +284,8 @@ mod tests {
                 loading: None,
                 folder: None,
                 storage: None,
+                block: None,
+                blocking: true,
             })
             .unwrap();
         page.window.set(Some(window.into()));

@@ -54,7 +54,8 @@ pub(super) fn plain_id(value: &Value, cx: &Cx) -> Result<String, Error> {
 
 impl Build for Browser {
     const KEYS: &'static [&'static [&'static str]] = &[TYPE, LOOK, &[
-        "id", "url", "folder", "storage", "zoom", "navigate", "loading",
+        "id", "url", "folder", "storage", "zoom", "navigate", "loading", "block", "hide",
+        "blocking",
     ]];
 
     fn build(_: Element, fields: &Fields, _: &mut Tree<'_>) -> Result<Self, Error> {
@@ -73,11 +74,27 @@ impl Build for Browser {
                 .key("storage")
                 .fail("`storage` keeps a folder app's localStorage: it goes with `folder`"));
         }
+        let block = Blocking {
+            hosts: fields
+                .get::<blocking::BlockedHosts>("block")?
+                .map_or_else(Vec::new, |hosts| hosts.0),
+            hide: fields
+                .get::<blocking::Hidden>("hide")?
+                .map_or_else(Vec::new, |hidden| hidden.0),
+        };
+        if folder.is_some() && !block.is_empty() {
+            return Err(fields
+                .cx()
+                .key("block")
+                .fail("`block` and `hide` are for web pages, not a folder app"));
+        }
         Ok(Self {
             look: Look::from_fields(fields)?,
             id: fields
                 .get::<BrowserId>("id")?
                 .map_or_else(|| "browser".to_owned(), |id| id.0),
+            block: (!block.is_empty()).then(|| std::sync::Arc::new(block)),
+            blocking: fields.get("blocking")?.unwrap_or(true),
             url,
             zoom: fields.number("zoom", 0.25..=5.0)?.unwrap_or(1.0),
             navigate: fields.get("navigate")?,

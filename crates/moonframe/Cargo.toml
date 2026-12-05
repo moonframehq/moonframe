@@ -349,6 +349,8 @@ ureq               = { optional = true, workspace = true }
 url.workspace      = true
 
 [dev-dependencies]
+# Checking a content-blocking rule's filter as WebKit reads it.
+regex = "1"
 # Real windows, headless: `src/e2e.rs` clicks and types in them. As for
 # `capture`, on GPUI itself: gpui-kit's `test-support` can't resolve with the
 # locked taffy.

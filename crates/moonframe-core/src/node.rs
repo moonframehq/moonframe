@@ -10,6 +10,7 @@ use {
 
 // keep-sorted start
 mod access;
+mod blocking;
 mod document;
 mod embed;
 mod ends;
@@ -31,9 +32,9 @@ mod video;
 // keep-sorted end
 
 pub use {
-    document::*, embed::*, ends::*, gesture::*, icon::*, input::*, instance::*, layout::*,
-    list_scroll::*, map::*, pointer::*, revision_timeline::*, rows::*, snapshot::*, tokens::*,
-    video::*,
+    blocking::*, document::*, embed::*, ends::*, gesture::*, icon::*, input::*, instance::*,
+    layout::*, list_scroll::*, map::*, pointer::*, revision_timeline::*, rows::*, snapshot::*,
+    tokens::*, video::*,
 };
 
 pub(crate) use read::{CapturedList, MAX_NODES, element_keys, read, read_list_row, read_view};
