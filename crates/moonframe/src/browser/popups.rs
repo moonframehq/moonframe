@@ -62,10 +62,10 @@ impl Popups {
         }
     }
 
-    /// The page finished loading `url`: its own host may take popups too,
-    /// if it is on the web; a page of no host (a blank or inline one) has
-    /// none. Called only for a load that finished, so a navigation that
-    /// failed before it committed never names the page's host.
+    /// The page's document at `url` committed: its own host may take
+    /// popups too, if it is on the web; a page of no host (a blank or
+    /// inline one) has none. Called only once a load commits, so a
+    /// navigation that failed before then never names the page's host.
     #[cfg_attr(
         not(all(feature = "browser", any(target_os = "macos", windows))),
         allow(dead_code)
