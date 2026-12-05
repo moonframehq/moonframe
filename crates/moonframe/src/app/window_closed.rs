@@ -6,8 +6,9 @@
 
 use super::*;
 
-/// What a close report is flushed as, so [`MoonframeApp::refuse_reopening`]
-/// knows the requests it brought.
+/// What a close report is flushed as, for the logs. The requests it
+/// brought are known by `hearing_closed`, not by this: a mod may be named
+/// so too.
 const TAG: &str = "window-closed";
 
 impl MoonframeApp {
@@ -57,12 +58,14 @@ impl MoonframeApp {
         for (asker, msg) in told {
             self.workspace.send(&asker, &asker, msg);
         }
+        self.hearing_closed = true;
         self.flush(TAG, cx);
+        self.hearing_closed = false;
     }
 
     /// Refuses the windows the updates that heard a close asked to open.
-    pub(super) fn refuse_reopening(&mut self, from: &str, requests: &mut Vec<(String, Request)>) {
-        if from != TAG {
+    pub(super) fn refuse_reopening(&mut self, requests: &mut Vec<(String, Request)>) {
+        if !self.hearing_closed {
             return;
         }
         requests.retain(|(asker, request)| {

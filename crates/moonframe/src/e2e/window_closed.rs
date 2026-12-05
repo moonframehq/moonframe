@@ -145,3 +145,35 @@ fn hearing_a_window_close_opens_no_window(cx: &mut TestAppContext) {
     window.click("settings");
     assert!(opened(&mut window));
 }
+
+/// A mod may be named as the close report is flushed: its own requests
+/// still open windows.
+#[gpui_kit::test]
+fn a_mod_named_window_closed_opens_windows(cx: &mut TestAppContext) {
+    let dir = folder(SHELL);
+    for (name, main) in [
+        ("settings", SETTINGS),
+        (
+            "window-closed",
+            r#"
+return mod {
+	update = function(state, msg)
+		return state, { { to = "app:window", msg = { open = "settings" } } }
+	end,
+	view = function() return ui.text "" end,
+}
+"#,
+        ),
+    ] {
+        let folder = dir.path().join("mods").join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("main.luau"), main).unwrap();
+    }
+    let mut window = open_in(cx, dir);
+    let app = window.app.clone();
+    app.update(window.cx, |app, cx| {
+        app.deliver("window-closed", "open".into(), cx)
+    });
+    window.settle();
+    assert!(opened(&mut window));
+}
