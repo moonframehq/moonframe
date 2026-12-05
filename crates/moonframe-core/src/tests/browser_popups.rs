@@ -30,12 +30,16 @@ fn a_browser_names_the_hosts_its_popups_may_open_onto() {
     let many: Vec<String> = (0..65).map(|n| format!("\"h{n}.example\"")).collect();
     let error = browser(&format!("popups = {{ {} }}", many.join(", "))).unwrap_err();
     assert!(error.contains("more than 64 hosts"), "{error}");
-    // A folder app opens none.
-    let source = r#"return mod { view = function()
-      return ui.browser { id = "app", folder = "/tmp/acme", popups = { "login.example" } } end }"#;
-    assert!(
-        view_of(source)
-            .unwrap_err()
-            .contains("for web pages, not a folder app")
+    // A folder app opens none. An absolute folder: Windows wants a drive.
+    let folder = if cfg!(windows) {
+        "C:/tmp/acme"
+    } else {
+        "/tmp/acme"
+    };
+    let source = format!(
+        r#"return mod {{ view = function()
+          return ui.browser {{ id = "app", folder = "{folder}", popups = {{ "login.example" }} }} end }}"#
     );
+    let error = view_of(&source).unwrap_err();
+    assert!(error.contains("for web pages, not a folder app"), "{error}");
 }
