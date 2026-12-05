@@ -51,6 +51,7 @@ default = [
   "map",
   "markdown",
   "math",
+  "media",
   "messaging",
   "notes",
   "pi",
@@ -71,11 +72,13 @@ default = [
   "terminals",
   "tokio",
   "torrent",
+  "tracks",
   "transcripts",
   "updates",
   "usage",
   "video",
   "wasm",
+  "words",
   # keep-sorted end
 ]
 # keep-sorted start
@@ -122,6 +125,7 @@ map-benchmark  = ["moonframe/map-benchmark"]
 map-vector     = ["moonframe/map-vector"]
 markdown       = ["moonframe/markdown"]
 math           = ["moonframe/math"]
+media          = ["moonframe/media"]
 messaging      = ["moonframe/messaging"]
 notes          = ["moonframe/notes"]
 pi             = ["moonframe/pi"]
@@ -149,11 +153,13 @@ terminals      = ["moonframe/terminals"]
 tokio          = ["moonframe/tokio"]
 torrent        = ["moonframe/torrent"]
 torrent-native = ["moonframe/torrent-native"]
+tracks         = ["moonframe/tracks"]
 transcripts    = ["moonframe/transcripts"]
 updates        = ["moonframe/updates"]
 usage          = ["moonframe/usage"]
 video          = ["moonframe/video"]
 wasm           = ["moonframe/wasm"]
+words          = ["moonframe/words"]
 # keep-sorted end
 # A separate developer app. Its catalog and sources never enter the starter
 # or an app built on the moonframe library.

@@ -100,6 +100,8 @@ mod status_item;
 mod terminal;
 mod theme_picker;
 mod themes;
+#[cfg(feature = "tracks")]
+mod tracks;
 mod variants;
 #[cfg(all(feature = "video", target_os = "macos"))]
 mod video;

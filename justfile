@@ -88,6 +88,19 @@ pilot: (app "pilot")
 test-pilot:
     cargo test --locked -p moonframe-pi -- --include-ignored
 
+# The media engine (crates/moonframe-media/engine), which links FFmpeg and so
+# builds on its own: `brew install ffmpeg pkg-config` first. The `media`
+# provider builds it by itself in a checkout; this is for trying it.
+media-engine:
+    cargo build --locked --release --manifest-path crates/moonframe-media/engine/Cargo.toml
+
+# The engine's lint and tests, on files the `ffmpeg` command makes: `cargo
+# test` leaves it out, as CI has no FFmpeg.
+test-media:
+    cargo clippy --locked --all-targets --manifest-path crates/moonframe-media/engine/Cargo.toml -- -D warnings
+    cargo test --locked --release --manifest-path crates/moonframe-media/engine/Cargo.toml
+    cargo test --locked -p moonframe-media --features native -- --include-ignored
+
 # Time switching between ten tabs of live terminals, each frame against
 # 120 Hz (examples/tabbench). The window must be on screen: pass
 # --foreground, or run it in a VM; `-- --help` lists the options.
@@ -332,11 +345,13 @@ variants *args:
 # Format Rust (nightly rustfmt) and TOML (taplo).
 format:
     cargo +{{nightly_toolchain}} fmt --all
+    cargo +{{nightly_toolchain}} fmt --manifest-path crates/moonframe-media/engine/Cargo.toml
     taplo fmt
 
 # Check Rust and TOML formatting without writing.
 format-check:
     cargo +{{nightly_toolchain}} fmt --all -- --check
+    cargo +{{nightly_toolchain}} fmt --manifest-path crates/moonframe-media/engine/Cargo.toml -- --check
     taplo fmt --check
 
 # Fail when a source file (Rust, Python, shell, Swift, Luau) is over 1,000

@@ -1,6 +1,7 @@
 [workspace]
 exclude = [
   "app/providers",
+  "crates/moonframe-media/engine",
   "crates/moonframe-provider",
   "examples/portable/app/providers",
   "examples/portable/bench/providers",
@@ -17,11 +18,14 @@ members = [
   "crates/moonframe-diagrams",
   "crates/moonframe-docs",
   "crates/moonframe-documents",
+  "crates/moonframe-edit",
+  "crates/moonframe-edits",
   "crates/moonframe-forge",
   "crates/moonframe-frames",
   "crates/moonframe-git",
   "crates/moonframe-history",
   "crates/moonframe-libtorrent",
+  "crates/moonframe-media",
   "crates/moonframe-mux",
   "crates/moonframe-notes",
   "crates/moonframe-packages",
@@ -134,10 +138,13 @@ moonframe-diagram   = { default-features = false, path = "crates/moonframe-diagr
 moonframe-diagrams  = { path = "crates/moonframe-diagrams" }
 moonframe-docs      = { path = "crates/moonframe-docs" }
 moonframe-documents = { path = "crates/moonframe-documents" }
+moonframe-edit      = { default-features = false, path = "crates/moonframe-edit" }
+moonframe-edits     = { path = "crates/moonframe-edits" }
 moonframe-forge     = { path = "crates/moonframe-forge" }
 moonframe-frames    = { path = "crates/moonframe-frames" }
 moonframe-git       = { path = "crates/moonframe-git" }
 moonframe-history   = { path = "crates/moonframe-history" }
+moonframe-media     = { path = "crates/moonframe-media" }
 moonframe-mux       = { default-features = false, path = "crates/moonframe-mux" }
 moonframe-notes     = { path = "crates/moonframe-notes" }
 moonframe-packages  = { path = "crates/moonframe-packages" }

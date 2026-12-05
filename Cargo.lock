@@ -6820,10 +6820,13 @@ dependencies = [
  "moonframe-diagrams",
  "moonframe-docs",
  "moonframe-documents",
+ "moonframe-edit",
+ "moonframe-edits",
  "moonframe-forge",
  "moonframe-frames",
  "moonframe-git",
  "moonframe-history",
+ "moonframe-media",
  "moonframe-mux",
  "moonframe-notes",
  "moonframe-packages",
@@ -6990,6 +6993,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonframe-edit"
+version = "1.10.0"
+dependencies = [
+ "gpui-kit",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "moonframe-edits"
+version = "1.10.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "moonframe-core",
+ "moonframe-edit",
+ "moonframe-providers",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "moonframe-forge"
 version = "1.10.0"
 dependencies = [
@@ -7051,6 +7075,17 @@ dependencies = [
  "cxx-build",
  "pkg-config",
  "sha1_smol",
+]
+
+[[package]]
+name = "moonframe-media"
+version = "1.10.0"
+dependencies = [
+ "moonframe-core",
+ "moonframe-edit",
+ "moonframe-providers",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]
@@ -7273,6 +7308,7 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
  "objc2-speech",
+ "serde",
  "serde_json",
  "tempfile",
  "toml 1.2.0+spec-1.1.0",

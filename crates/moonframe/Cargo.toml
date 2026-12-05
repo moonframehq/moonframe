@@ -163,6 +163,11 @@ markdown = ["dep:markdown", "syntax"]
 # LaTeX in a `ui.markdown`, drawn by latex-rust, which carries its math font.
 # Off by default, as few apps need one; the starter turns it on.
 math = ["dep:latex-rust", "markdown"]
+# The `media` native provider (`app.media`): previews and exports an edit
+# document through Moonframe's media engine (crates/moonframe-media), a
+# program of its own that links FFmpeg. Off by default; the starter turns it
+# on.
+media = ["dep:moonframe-media", "moonframe-media/native"]
 # The `notes` native provider (`app.notes`): a Commonplace vault of markdown
 # notes, indexed and watched. Off by default; the starter turns it on.
 notes = ["dep:moonframe-notes", "moonframe-notes/provider"]
@@ -213,6 +218,10 @@ torrent = ["dep:moonframe-torrent"]
 # moonframe-libtorrent. Off everywhere: it needs libtorrent-rasterbar 2.x
 # installed (`brew install libtorrent-rasterbar`).
 torrent-native = ["moonframe-torrent/native", "torrent"]
+# `ui.tracks`: a multitrack timeline of an edit document (moonframe-edit),
+# and the `edit` native provider that keeps one with undo (`app.edit`),
+# for video and audio editors. Off by default; the starter turns it on.
+tracks = ["dep:moonframe-edit", "dep:moonframe-edits", "moonframe-edit/view"]
 # Socket providers (`kind = "socket"`): a program that runs on its own. Off
 # by default; the starter turns it on.
 socket = ["moonframe-providers/socket"]
@@ -274,6 +283,10 @@ usage = ["dep:moonframe-usage"]
 # `system` and providers users install. An app with none leaves it out to
 # build faster and smaller.
 wasm = ["moonframe-packages/wasm", "moonframe-providers/wasm"]
+# The `words` native provider (`app.words`): the words spoken in a media file
+# with their times, through the speech engines. Off by default; the starter
+# turns it on.
+words = ["dep:moonframe-speech"]
 
 [dependencies]
 anstream.workspace = true
@@ -298,9 +311,12 @@ moonframe-diagram             = { optional = true, workspace = true }
 moonframe-diagrams            = { optional = true, workspace = true }
 moonframe-docs                = { optional = true, workspace = true }
 moonframe-documents           = { optional = true, workspace = true }
+moonframe-edit                = { optional = true, workspace = true }
+moonframe-edits               = { optional = true, workspace = true }
 moonframe-forge               = { optional = true, workspace = true }
 moonframe-git                 = { optional = true, workspace = true }
 moonframe-history.workspace   = true
+moonframe-media               = { optional = true, workspace = true }
 moonframe-mux                 = { optional = true, workspace = true }
 moonframe-notes               = { optional = true, workspace = true }
 moonframe-packages            = { default-features = false, path = "../moonframe-packages" }
