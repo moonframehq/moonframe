@@ -109,14 +109,25 @@ fn picked(path: &Path, ran: &std::process::Output) -> Result<Option<(u32, u32)>,
         .ok_or_else(|| "the screen capture left no picture this app can read".to_owned())
 }
 
-/// The words Vision reads in the picture at `path`, a line each.
-#[cfg(target_os = "macos")]
+/// How long Vision may read a picture before its helper is stopped: its
+/// first read loads its models, which takes a while on a busy machine.
+const TEXT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The words Vision reads in the picture at `path`, a line each, read in a
+/// helper (see `crate::helper`): a hang or crash in Vision ends the helper,
+/// not this app.
 fn read(path: &Path) -> Result<String, String> {
+    crate::helper::text(path, TEXT_DEADLINE)
+}
+
+/// The same, read here: what the helper runs.
+#[cfg(target_os = "macos")]
+pub(crate) fn read_here(path: &Path) -> Result<String, String> {
     vision::text(path)
 }
 
 #[cfg(not(target_os = "macos"))]
-fn read(_: &Path) -> Result<String, String> {
+pub(crate) fn read_here(_: &Path) -> Result<String, String> {
     Err("text recognition is macOS's alone, so far".into())
 }
 

@@ -101,6 +101,7 @@ fn the_shell_names_its_menus_and_about() {
               { label = "New", msg = "new", to = "agent", shortcut = "secondary-t" },
               "-",
               { label = "Minimize", command = "minimize" },
+              { label = "Enter Full Screen", command = "toggle-fullscreen", shortcut = "ctrl-secondary-f" },
             } },
           },
           view = function() return ui.text "shell" end,
@@ -128,6 +129,9 @@ fn the_shell_names_its_menus_and_about() {
     assert_eq!(menus[0].items[1], crate::MenuEntry::Separator);
     assert!(
         matches!(&menus[0].items[2], crate::MenuEntry::Item(item) if item.action == Action::Command(Command::Minimize))
+    );
+    assert!(
+        matches!(&menus[0].items[3], crate::MenuEntry::Item(item) if item.action == Action::Command(Command::ToggleFullscreen))
     );
     assert_eq!(workspace.about().version.as_deref(), Some("1.2"));
 

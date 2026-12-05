@@ -1,7 +1,10 @@
 //! Menu bar items with AppKit: an `NSStatusItem` per mod, its menu's lines
 //! calling one shared target. Each line carries what it sends (its
 //! represented object), so a menu still open while the mod replaces it
-//! sends what it showed.
+//! sends what it showed. An item with a `drop` message takes files and
+//! text dropped on it (see [`drop`]).
+
+mod drop;
 
 use {
     super::{Icon, Line, Look},
@@ -60,6 +63,7 @@ pub(super) fn show(owner: &str, look: Look) -> Result<(), String> {
     }
     let menu = (!look.menu.is_empty()).then(|| menu(&look.menu, main));
     item.setMenu(menu.as_deref());
+    drop::takes_drops(&item, owner, look.drop, main);
     ITEMS.with_borrow_mut(|items| items.insert(owner.to_owned(), item));
     Ok(())
 }
@@ -79,6 +83,7 @@ pub(super) fn popup(owner: &str, lines: Vec<Line>) -> Result<(), String> {
 }
 
 pub(super) fn remove(owner: &str) {
+    drop::forget(owner);
     let removed = ITEMS.with_borrow_mut(|items| items.remove(owner));
     if let Some(removed) = removed {
         NSStatusBar::systemStatusBar().removeStatusItem(&removed);
