@@ -24,8 +24,8 @@ const FLUSH: Duration = Duration::from_secs(1);
 /// What the thread is handed.
 enum Job {
     // keep-sorted start
-    /// None seen until now are to be kept, saved ones too.
-    Forget,
+    /// None seen before a time are to be kept, saved ones too.
+    Forget(u64),
     /// What was saved before, restored at launch: nothing to save.
     Restored(Saved),
     /// The session cookies a read of the store begun at a time found.
@@ -62,8 +62,8 @@ fn apply(saved: &mut Saved, job: Job) -> bool {
         // The cookies stay remembered, with when each was first seen, so
         // none still in the store looks new and is saved again; always
         // saved, as when restoring ran out of time.
-        Job::Forget => {
-            saved.forgotten = now();
+        Job::Forget(asked) => {
+            saved.forgotten = saved.forgotten.max(asked);
             true
         },
     }
@@ -108,12 +108,12 @@ impl Writer {
             .spawn(move || {
                 let mut saved = Saved::default();
                 while let Ok(job) = jobs.recv() {
-                    let mut forgetting = matches!(job, Job::Forget);
+                    let mut forgetting = matches!(job, Job::Forget(_));
                     let mut changed = apply(&mut saved, job);
                     let mut taken = 1;
                     // A burst is saved once, as it ends.
                     while let Ok(later) = jobs.try_recv() {
-                        forgetting |= matches!(later, Job::Forget);
+                        forgetting |= matches!(later, Job::Forget(_));
                         changed |= apply(&mut saved, later);
                         taken += 1;
                     }
@@ -158,7 +158,9 @@ impl Writer {
     /// Forgets every sign-in seen until now, saved ones too, in every
     /// instance of the app.
     pub(super) fn forget(&self) {
-        self.hand(Job::Forget);
+        // When it was asked, not when the thread gets to it: a sign-in read
+        // after the ask counts as after it.
+        self.hand(Job::Forget(now()));
     }
 
     /// Waits, a second at most, for every job handed to be done.
@@ -235,7 +237,7 @@ mod tests {
     fn a_read_begun_before_a_forget_never_passes_it() {
         let mut saved = Saved::default();
         let begun = now();
-        assert!(apply(&mut saved, Job::Forget));
+        assert!(apply(&mut saved, Job::Forget(now())));
         apply(&mut saved, Job::Seen(vec![cookie("sid")], begun));
         assert_eq!(
             record::encode(&saved.kept, saved.forgotten, now(), 64 * 1024),
@@ -246,11 +248,24 @@ mod tests {
         );
     }
 
+    /// The thread gets to a forget late, after a sign-in read once it was
+    /// asked: that sign-in is kept.
+    #[test]
+    fn a_late_forget_keeps_a_sign_in_read_after_it_was_asked() {
+        let mut saved = Saved::default();
+        let asked = now();
+        let begun = now();
+        apply(&mut saved, Job::Seen(vec![cookie("sid")], begun));
+        apply(&mut saved, Job::Forget(asked));
+        let text = record::encode(&saved.kept, saved.forgotten, now(), 64 * 1024).unwrap();
+        assert_eq!(record::decode(&text, now()).kept.len(), 1);
+    }
+
     /// A sign-in seen right after a forget, within its millisecond, is kept.
     #[test]
     fn a_sign_in_after_a_forget_is_kept() {
         let mut saved = Saved::default();
-        assert!(apply(&mut saved, Job::Forget));
+        assert!(apply(&mut saved, Job::Forget(now())));
         assert!(apply(&mut saved, Job::Seen(vec![cookie("sid")], now())));
         let text = record::encode(&saved.kept, saved.forgotten, now(), 64 * 1024).unwrap();
         assert_eq!(record::decode(&text, now()).kept.len(), 1);
@@ -262,7 +277,7 @@ mod tests {
         assert!(!apply(&mut saved, Job::Restored(Saved::default())));
         assert!(apply(&mut saved, Job::Seen(vec![cookie("sid")], now())));
         assert!(!apply(&mut saved, Job::Seen(vec![cookie("sid")], now())));
-        assert!(apply(&mut saved, Job::Forget));
-        assert!(apply(&mut saved, Job::Forget), "even with none kept");
+        assert!(apply(&mut saved, Job::Forget(now())));
+        assert!(apply(&mut saved, Job::Forget(now())), "even with none kept");
     }
 }
