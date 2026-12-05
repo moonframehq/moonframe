@@ -2159,8 +2159,10 @@ after the app's title), then the shell's menus, then View (a shell menu titled
 "View" merges into it), and the shell's Window and Help last. A shell menu
 titled `"app"` is no menu of its own: its items join the app menu right after
 About, between lines (an app's own Check for Updates…, Include Beta Releases
-with `checked = { beta = true }`, Changelog), in a host's bar too. In Developer
-Mode, **View > Components…** opens the Components gallery.
+with `checked = { beta = true }`, Changelog), in a host's bar too. A row
+named like one the app menu already has (Quit, About, Moonframe's Check for
+Updates… when the app names its repository) or Developer Mode is left out:
+those stay the host's. In Developer Mode, **View > Components…** opens the Components gallery.
 
 ```lua
 -- A typed local: items with `msg` and with `command` mix in one list.
