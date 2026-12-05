@@ -81,6 +81,10 @@ pub(crate) enum Reported {
         #[serde(default)]
         large: bool,
     },
+    /// How many matches of the element's `find` the document holds now.
+    Found {
+        count: usize,
+    },
     /// The document lost the keyboard; `edited` when typed into since the
     /// last `done`, or since it loaded.
     Done {
@@ -131,6 +135,11 @@ pub(crate) struct State {
     select: Option<Data>,
     change: Option<Data>,
     done: Option<Data>,
+    /// The element's `find` and `find_index` (none: `""` and 0), and what
+    /// the loaded document was last given; `found` to tell its count.
+    find: (String, usize),
+    finding: (String, usize),
+    found: Option<Data>,
 }
 
 /// What the view is to do now.
@@ -154,6 +163,11 @@ impl State {
         self.select.clone_from(&element.select);
         self.change.clone_from(&element.change);
         self.done.clone_from(&element.done);
+        self.found.clone_from(&element.found);
+        self.find = (
+            element.find.clone().unwrap_or_default(),
+            element.find_index.unwrap_or(0),
+        );
         if self.html != html {
             html.clone_into(&mut self.html);
             self.given = true;
@@ -195,12 +209,22 @@ impl State {
             self.shown = Some(self.html.clone());
             self.ready = false;
             self.switched = None;
+            // A new page's script has found nothing yet.
+            self.finding = (String::new(), 0);
         }
         if self.ready {
             if self.switched != Some(self.editable) {
                 self.switched = Some(self.editable);
                 work.calls
                     .push(("setEditable", serde_json::Value::Bool(self.editable)));
+            }
+            if self.finding != self.find {
+                self.finding.clone_from(&self.find);
+                let (query, index) = &self.find;
+                work.calls.push((
+                    "setFind",
+                    serde_json::json!({ "query": query, "index": index }),
+                ));
             }
             match self.pending.take() {
                 Some(DocumentScroll::Y(y)) => work.calls.push(("scrollToY", serde_json::json!(y))),
@@ -254,6 +278,10 @@ impl State {
                     .map(|done| with(done, [("edited", Data::Bool(edited))]));
                 self.edited(html, large, done)
             },
+            Reported::Found { count } => Some(with(self.found.as_ref()?, [(
+                "count",
+                Data::Number(count as f64),
+            )])),
             Reported::Change { .. } | Reported::Done { .. } => None,
         }
     }

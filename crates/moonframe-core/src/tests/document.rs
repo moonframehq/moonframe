@@ -71,3 +71,16 @@ fn a_document_scrolls_to_a_y_or_an_id() {
         assert!(error.contains(said), "{bad}: {error}");
     }
 }
+
+#[test]
+fn a_document_finds_as_markdown_does() {
+    let read =
+        document(r#"html = "<p></p>", find = "acme", find_index = 2, found = "found""#).unwrap();
+    assert_eq!(read.find.as_deref(), Some("acme"));
+    assert_eq!(read.find_index, Some(2));
+    assert_eq!(read.found, Some(Data::from("found")));
+    for bad in ["0", "1.5", "-1"] {
+        let error = document(&format!(r#"html = "<p></p>", find_index = {bad}"#)).unwrap_err();
+        assert!(error.contains("a match's number, from 1"), "{bad}: {error}");
+    }
+}

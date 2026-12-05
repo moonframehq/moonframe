@@ -123,10 +123,114 @@
   });
   document.addEventListener("DOMContentLoaded", scrolled);
 
+  // Find: the text the element's `find` names, marked wherever it shows
+  // (ignoring case, matches never overlapping, at most MOST_FOUND), the
+  // `find_index`th marked strongly and scrolled to, a closed <details>
+  // holding it opened; the number found told as it changes. CSS highlights
+  // mark without touching the document, which an edit hands back.
+  const MOST_FOUND = 5000;
+  let finding = { query: "", index: 0 };
+  let counted = -1;
+  const searched = (node) => {
+    const parent = node.parentElement;
+    return !parent || !parent.closest("script, style, noscript, template, [data-moonframe]");
+  };
+  const matches = (query) => {
+    const needle = [];
+    for (const c of query) needle.push(...c.toLowerCase());
+    if (!needle.length || !document.body) return [];
+    // Each lower-cased character with where its source character is: a
+    // lower case may be longer than the character it comes from.
+    const folded = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!searched(node)) continue;
+      const text = node.data;
+      for (let at = 0; at < text.length; ) {
+        const c = String.fromCodePoint(text.codePointAt(at));
+        for (const lower of c.toLowerCase()) folded.push([lower, node, at, at + c.length]);
+        at += c.length;
+      }
+    }
+    const found = [];
+    for (let at = 0; at + needle.length <= folded.length && found.length < MOST_FOUND; ) {
+      let same = true;
+      for (let k = 0; k < needle.length; k++) {
+        if (folded[at + k][0] !== needle[k]) {
+          same = false;
+          break;
+        }
+      }
+      if (!same) {
+        at += 1;
+        continue;
+      }
+      const first = folded[at];
+      const last = folded[at + needle.length - 1];
+      const range = document.createRange();
+      range.setStart(first[1], first[2]);
+      range.setEnd(last[1], last[3]);
+      found.push(range);
+      at += needle.length;
+    }
+    return found;
+  };
+  const marked = () => {
+    if (document.querySelector("style[data-moonframe-find]") || !document.head) return;
+    const style = document.createElement("style");
+    style.setAttribute("data-moonframe", "");
+    style.setAttribute("data-moonframe-find", "");
+    style.textContent =
+      "::highlight(moonframe-find){background-color:rgba(255,200,0,.4)}" +
+      "::highlight(moonframe-found){background-color:rgb(255,150,0);color:#000}";
+    document.head.appendChild(style);
+  };
+  // Each closed <details> holding `node` opens, unless `node` is in its
+  // own <summary>, which shows anyway.
+  const opened = (node) => {
+    for (let at = node.parentElement; at; at = at.parentElement) {
+      if (at.tagName !== "DETAILS" || at.open) continue;
+      const summary = at.querySelector(":scope > summary");
+      if (!(summary && summary.contains(node))) at.open = true;
+    }
+  };
+  const find = () => {
+    const found = finding.query ? matches(finding.query) : [];
+    if (typeof Highlight === "function" && CSS.highlights) {
+      marked();
+      CSS.highlights.set("moonframe-find", new Highlight(...found));
+      const current = found[finding.index - 1];
+      if (current) {
+        opened(current.startContainer);
+        CSS.highlights.set("moonframe-found", new Highlight(current));
+        const box = current.getBoundingClientRect();
+        if (box.top < 0 || box.bottom > window.innerHeight) {
+          window.scrollTo(0, window.scrollY + box.top - window.innerHeight / 3);
+        }
+      } else {
+        CSS.highlights.delete("moonframe-found");
+      }
+    }
+    if (found.length !== counted) {
+      counted = found.length;
+      post({ kind: "found", count: counted });
+    }
+  };
+  // Edited, the text moves: find again.
+  document.addEventListener("input", settled(300, () => {
+    if (finding.query) find();
+  }), true);
+
   Object.defineProperty(window, "__moonframeDocument", {
     value: Object.freeze({
       scrollToY: (y) => window.scrollTo(0, y),
       scrollToId: reveal,
+      setFind: (asked) => {
+        const query = asked && typeof asked.query === "string" ? asked.query : "";
+        const index = asked && Number.isInteger(asked.index) ? asked.index : 0;
+        finding = { query, index };
+        find();
+      },
       setEditable: (on) => {
         editable = !!on;
         const body = document.body;

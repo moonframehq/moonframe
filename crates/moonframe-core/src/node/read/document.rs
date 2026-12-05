@@ -21,6 +21,9 @@ impl Build for Document {
         "editable",
         "change",
         "done",
+        "find",
+        "find_index",
+        "found",
     ]];
 
     fn build(_: Element, fields: &Fields, _: &mut Tree<'_>) -> Result<Self, Error> {
@@ -52,6 +55,18 @@ impl Build for Document {
             editable: fields.get("editable")?.unwrap_or(false),
             change: fields.get("change")?,
             done: fields.get("done")?,
+            find: fields.get("find")?,
+            find_index: match fields.get::<f32>("find_index")? {
+                None => None,
+                Some(index) if index.fract() == 0.0 && index >= 1.0 => Some(index as usize),
+                Some(_) => {
+                    return Err(fields
+                        .cx()
+                        .key("find_index")
+                        .fail("`find_index` is a match's number, from 1"));
+                },
+            },
+            found: fields.get("found")?,
         })
     }
 }
