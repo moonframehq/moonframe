@@ -9,10 +9,13 @@
 //! host's always runs the host's. Its shortcut runs nothing either
 //! ([`hidden`]).
 
+mod skeleton;
+
 use {
     crate::actions::shell_items,
     gpui_kit::{Menu, MenuItem},
     moonframe_core::{AppMenu, MenuCommand, MenuEntry},
+    skeleton::key,
     std::{cell::RefCell, collections::BTreeSet},
 };
 
@@ -86,25 +89,9 @@ fn label(item: &MenuItem) -> Option<String> {
     match item {
         MenuItem::Action { name, .. } => Some(name.to_string()),
         MenuItem::Submenu(menu) => Some(menu.name.to_string()),
-        MenuItem::Separator | MenuItem::SystemMenu(_) => None,
+        MenuItem::SystemMenu(menu) => Some(menu.name.to_string()),
+        MenuItem::Separator => None,
     }
-}
-
-/// A label as a reader takes it: only its letters and digits, lowercased,
-/// with fullwidth forms as ASCII. Spacing, punctuation, an ellipsis and
-/// characters that show nothing (zero-width, control, format) drop out, so
-/// "check for updates..." and "Quit\u{200b} Acme" read as the host's
-/// "Check for Updates…" and "Quit Acme".
-fn key(label: &str) -> String {
-    label
-        .chars()
-        .map(|c| match c {
-            '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
-            _ => c,
-        })
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
 }
 
 #[cfg(test)]
