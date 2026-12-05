@@ -4,7 +4,7 @@
 //! so they run off the main thread ([`super::writer`]).
 
 use {
-    super::record::{self, Kept},
+    super::record::{self, Kept, Saved},
     herdr_credentials::{LIMIT, Store, file, keyring_read, keyring_save},
     secrecy::{ExposeSecret as _, SecretString},
     std::{
@@ -60,8 +60,8 @@ impl Vault {
         CString::new(FILE).unwrap_or_default()
     }
 
-    /// The sign-ins still due. Blocks.
-    pub(super) fn read(&self) -> Vec<Kept> {
+    /// What is saved, with the sign-ins still kept. Blocks.
+    pub(super) fn read(&self) -> Saved {
         let read = match self.store {
             Store::Keyring => keyring_read(SERVICE, &self.account).map_err(|_| ()),
             // None saved yet: the folder comes with the first save.
@@ -73,17 +73,18 @@ impl Vault {
         };
         match read {
             Ok(Some(text)) => record::decode(text.expose_secret(), now()),
-            Ok(None) => Vec::new(),
+            Ok(None) => Saved::default(),
             Err(()) => {
                 tracing::warn!("browser: kept sign-ins could not be read");
-                Vec::new()
+                Saved::default()
             },
         }
     }
 
-    /// Saves `kept`, or removes the record when there are none. Blocks.
-    pub(super) fn write(&self, kept: &[Kept]) {
-        let text = record::encode(kept, now(), LIMIT).map(SecretString::from);
+    /// Saves `kept` and when sign-ins were last `forgotten`, or removes the
+    /// record when there is neither. Blocks.
+    pub(super) fn write(&self, kept: &[Kept], forgotten: u64) {
+        let text = record::encode(kept, forgotten, now(), LIMIT).map(SecretString::from);
         let written = match self.store {
             Store::Keyring => {
                 keyring_save(SERVICE, SERVICE, text.as_ref(), &self.account).map_err(|_| ())
@@ -119,16 +120,16 @@ mod tests {
     fn saved_sign_ins_read_back_and_none_removes_them() {
         let dir = tempfile::tempdir().unwrap();
         let vault = vault(dir.path());
-        assert!(vault.read().is_empty());
+        assert_eq!(vault.read(), Saved::default());
         let seen = [("Name", "sid"), ("Value", "1"), ("Domain", "acme.example")]
             .into_iter()
             .map(|(key, value)| (key.to_owned(), value.to_owned()))
             .collect();
         let kept = merge(&[], vec![seen], now());
-        vault.write(&kept);
-        assert_eq!(vault.read(), kept);
-        vault.write(&[]);
-        assert!(vault.read().is_empty());
+        vault.write(&kept, 0);
+        assert_eq!(vault.read().kept, kept);
+        vault.write(&[], 0);
+        assert_eq!(vault.read(), Saved::default());
         assert!(!vault.folder.join(FILE).exists());
     }
 }

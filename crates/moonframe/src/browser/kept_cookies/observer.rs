@@ -9,6 +9,7 @@ use {
         writer::Writer,
     },
     block2::RcBlock,
+    dispatch2::{DispatchQueue, DispatchTime},
     futures::channel::oneshot,
     objc2::{
         DefinedClass as _, MainThreadMarker, MainThreadOnly, Message as _, define_class, msg_send,
@@ -21,6 +22,7 @@ use {
         cell::{Cell, RefCell},
         ptr::NonNull,
         rc::Rc,
+        time::Duration,
     },
 };
 
@@ -116,27 +118,33 @@ pub(super) fn sign_out(store: &WKHTTPCookieStore) {
     unsafe { store.getAllCookies(&block) };
 }
 
-/// Where reading the store stands. A read a change overtook (the store
-/// reported a change before the read came back) is stale: it is not
-/// saved, and the store is read again, so the last read saved is one
-/// begun after the last change.
+/// The least time between two reads of the store: a page that sets
+/// cookies in a loop makes it read four times a second at most.
+const BETWEEN: Duration = Duration::from_millis(250);
+
+/// Where reading the store stands. Changes wait [`BETWEEN`] and are read
+/// together. A read a change overtook (the store reported a change before
+/// the read came back) is stale: it is not saved, and the store is read
+/// again, so the last read saved is one begun after the last change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Reading {
     // keep-sorted start
     Current,
     Idle,
     Stale,
+    Waiting,
     // keep-sorted end
 }
 
-/// The store changed: whether to start reading it now. A read already
-/// under way turns stale instead.
+/// The store changed: whether to set a read going, [`BETWEEN`] from now.
+/// One waiting reads this change too; one under way turns stale.
 pub(super) fn store_changed(reading: &Cell<Reading>) -> bool {
     match reading.get() {
         Reading::Idle => {
-            reading.set(Reading::Current);
+            reading.set(Reading::Waiting);
             true
         },
+        Reading::Waiting => false,
         Reading::Current | Reading::Stale => {
             reading.set(Reading::Stale);
             false
@@ -144,16 +152,33 @@ pub(super) fn store_changed(reading: &Cell<Reading>) -> bool {
     }
 }
 
+/// The wait is over: whether to read now.
+pub(super) fn time_to_read(reading: &Cell<Reading>) -> bool {
+    let waiting = reading.get() == Reading::Waiting;
+    if waiting {
+        reading.set(Reading::Current);
+    }
+    waiting
+}
+
 /// A read came back: whether to save it. When it is stale it is not, and
-/// the store is to be read again, a read now current.
+/// another read waits its turn.
 pub(super) fn read_back(reading: &Cell<Reading>) -> bool {
     match reading.replace(Reading::Idle) {
         Reading::Stale => {
-            reading.set(Reading::Current);
+            reading.set(Reading::Waiting);
             false
         },
-        Reading::Idle | Reading::Current => true,
+        Reading::Current | Reading::Idle | Reading::Waiting => true,
     }
+}
+
+/// Reads the store [`BETWEEN`] from now, on the main thread.
+fn read_later() {
+    let Ok(when) = DispatchTime::try_from(BETWEEN) else {
+        return;
+    };
+    let _ = DispatchQueue::main().after(when, super::time_to_read);
 }
 
 pub(super) struct State {
@@ -192,10 +217,17 @@ impl Observer {
         unsafe { msg_send![super(this), init] }
     }
 
-    /// The store changed: reads it, unless a read is under way, which that
-    /// change makes stale.
-    pub(super) fn renew(&self, store: &WKHTTPCookieStore) {
+    /// The store changed: reads it soon, unless a read waits already, or
+    /// is under way, which that change makes stale.
+    pub(super) fn renew(&self, _store: &WKHTTPCookieStore) {
         if store_changed(&self.ivars().reading) {
+            read_later();
+        }
+    }
+
+    /// The wait for a read is over: reads `store`.
+    pub(super) fn wait_over(&self, store: &WKHTTPCookieStore) {
+        if time_to_read(&self.ivars().reading) {
             self.read(store);
         }
     }
@@ -206,11 +238,10 @@ impl Observer {
     /// left out, so none loses the time it was first seen.
     fn read(&self, store: &WKHTTPCookieStore) {
         let this = self.retain();
-        let target = store.retain();
         let block = RcBlock::new(move |cookies: NonNull<NSArray<NSHTTPCookie>>| {
             let state = this.ivars();
             if !read_back(&state.reading) {
-                this.read(&target);
+                read_later();
                 return;
             }
             // SAFETY: WebKit hands its completion a valid array.
@@ -305,22 +336,40 @@ mod tests {
     #[test]
     fn a_quiet_read_is_saved() {
         let reading = Cell::new(Reading::Idle);
-        assert!(store_changed(&reading));
+        assert!(store_changed(&reading), "a read is set going");
+        assert!(time_to_read(&reading));
         assert!(read_back(&reading));
         assert_eq!(reading.get(), Reading::Idle);
     }
 
+    /// A page sets cookies in a loop: the changes while a read waits are
+    /// read together, once.
+    #[test]
+    fn changes_while_a_read_waits_are_read_once() {
+        let reading = Cell::new(Reading::Idle);
+        assert!(store_changed(&reading));
+        for _ in 0..100 {
+            assert!(!store_changed(&reading), "no read more is set going");
+        }
+        assert!(time_to_read(&reading));
+        assert!(!time_to_read(&reading), "only one read");
+        assert!(read_back(&reading));
+    }
+
     /// A site rotates or removes a cookie while the store is read: that
-    /// read is not saved, and one read more follows, however many changes
-    /// came, so the copy saved last is one read after the last change.
+    /// read is not saved, and one read more waits its turn, however many
+    /// changes came, so the copy saved last is one read after the last
+    /// change.
     #[test]
     fn a_read_overtaken_by_a_change_is_dropped_and_read_again() {
         let reading = Cell::new(Reading::Idle);
         assert!(store_changed(&reading));
+        assert!(time_to_read(&reading));
         assert!(!store_changed(&reading), "rotated");
         assert!(!store_changed(&reading), "removed");
         assert!(!read_back(&reading), "the stale read is not saved");
-        assert_eq!(reading.get(), Reading::Current, "it reads again");
+        assert_eq!(reading.get(), Reading::Waiting, "another read waits");
+        assert!(time_to_read(&reading));
         assert!(read_back(&reading), "the next read is current");
         assert_eq!(reading.get(), Reading::Idle);
     }

@@ -92,22 +92,22 @@ impl Keeper {
         // Reading and restoring, together: dropped unfinished when the wait
         // is over, so a late read never restores once pages load.
         let back = async move {
-            let kept = read.await?;
+            let saved = read.await?;
             let main = MainThreadMarker::new()?;
             let store = store(main);
-            let _ = observer::restore(&store, &kept).await;
-            Some((main, store, kept))
+            let _ = observer::restore(&store, &saved.kept).await;
+            Some((main, store, saved))
         };
         let timer = executor.timer(RESTORING);
         let writer = vault.map(Writer::new);
         let saving = writer.clone();
         let restored = async move {
             match select(back.boxed_local(), timer).await {
-                Either::Left((Some((main, store, kept)), _)) => {
+                Either::Left((Some((main, store, saved)), _)) => {
                     let Some(writer) = saving else {
                         return;
                     };
-                    writer.restored(kept);
+                    writer.restored(saved);
                     let observer = Observer::new(main, writer);
                     // SAFETY: on the main thread; `slot` keeps the observer
                     // as long as this thread, so the store's weak reference
@@ -143,6 +143,19 @@ pub(crate) fn restored(executor: &BackgroundExecutor) -> Shared<LocalBoxFuture<'
             .restored
             .clone()
     })
+}
+
+/// A read of the store waited its turn: reads it now (on the main thread,
+/// where the dispatch queue calls it).
+fn time_to_read() {
+    let Some(main) = MainThreadMarker::new() else {
+        return;
+    };
+    KEEPER.with(|keeper| {
+        if let Some(observer) = keeper.get().and_then(|keeper| keeper.observer.get()) {
+            observer.wait_over(&store(main));
+        }
+    });
 }
 
 /// Asks the user, once at a time, whether to sign pages out of their

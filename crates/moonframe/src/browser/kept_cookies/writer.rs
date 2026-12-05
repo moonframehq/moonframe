@@ -6,7 +6,7 @@
 
 use {
     super::{
-        record::{self, Kept, Properties},
+        record::{self, Properties, Saved},
         vault::{Vault, now},
     },
     std::{
@@ -21,10 +21,10 @@ const FLUSH: Duration = Duration::from_secs(1);
 /// What the thread is handed.
 enum Job {
     // keep-sorted start
-    /// None are to be kept, saved ones too.
+    /// None seen until now are to be kept, saved ones too.
     Forget,
-    /// What was kept before, restored at launch: nothing to save.
-    Restored(Vec<Kept>),
+    /// What was saved before, restored at launch: nothing to save.
+    Restored(Saved),
     /// The session cookies a read of the store found.
     Seen(Vec<Properties>),
     // keep-sorted end
@@ -39,28 +39,29 @@ pub(super) struct Writer {
     pending: Pending,
 }
 
-/// Does `job` to `kept`: whether that changed what is to be saved.
-fn apply(kept: &mut Vec<Kept>, job: Job) -> bool {
-    let next = match job {
+/// Does `job` to `saved`: whether that changed what is to be saved.
+fn apply(saved: &mut Saved, job: Job) -> bool {
+    match job {
         Job::Restored(restored) => {
-            *kept = restored;
-            return false;
+            *saved = restored;
+            false
         },
         Job::Seen(mut seen) => {
             // The store lists them in no set order.
             seen.sort();
-            record::merge(kept, seen, now())
+            let next = record::merge(&saved.kept, seen, now());
+            let changed = saved.kept != next;
+            saved.kept = next;
+            changed
         },
-        // Always saved: what is saved may not be what was restored, as
-        // when restoring ran out of time.
+        // The cookies stay remembered, with when each was first seen, so
+        // none still in the store looks new and is saved again; always
+        // saved, as when restoring ran out of time.
         Job::Forget => {
-            kept.clear();
-            return true;
+            saved.forgotten = now();
+            true
         },
-    };
-    let changed = *kept != next;
-    *kept = next;
-    changed
+    }
 }
 
 impl Writer {
@@ -71,17 +72,20 @@ impl Writer {
         let started = std::thread::Builder::new()
             .name("kept-sign-ins".to_owned())
             .spawn(move || {
-                let mut kept = Vec::new();
+                let mut saved = Saved::default();
                 while let Ok(job) = jobs.recv() {
-                    let mut changed = apply(&mut kept, job);
+                    let mut changed = apply(&mut saved, job);
                     let mut taken = 1;
                     // A burst is saved once, as it ends.
                     while let Ok(later) = jobs.try_recv() {
-                        changed |= apply(&mut kept, later);
+                        changed |= apply(&mut saved, later);
                         taken += 1;
                     }
                     if changed {
-                        vault.write(&kept);
+                        // Another instance of the app may have had them
+                        // forgotten since: that holds here too.
+                        saved.forgotten = saved.forgotten.max(vault.read().forgotten);
+                        vault.write(&saved.kept, saved.forgotten);
                     }
                     let (count, settled) = &*done;
                     if let Ok(mut count) = count.lock() {
@@ -108,9 +112,9 @@ impl Writer {
         }
     }
 
-    /// `kept` were restored at launch, as saved.
-    pub(super) fn restored(&self, kept: Vec<Kept>) {
-        self.hand(Job::Restored(kept));
+    /// `saved` was restored at launch.
+    pub(super) fn restored(&self, saved: Saved) {
+        self.hand(Job::Restored(saved));
     }
 
     /// A read of the store found the session cookies `seen`.
@@ -118,7 +122,8 @@ impl Writer {
         self.hand(Job::Seen(seen));
     }
 
-    /// Forgets every kept sign-in, saved ones too.
+    /// Forgets every sign-in seen until now, saved ones too, in every
+    /// instance of the app.
     pub(super) fn forget(&self) {
         self.hand(Job::Forget);
     }
@@ -154,27 +159,50 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let vault = Vault::new(dir.path().join("browser-sign-ins"));
         let writer = Writer::new(vault.clone());
-        writer.restored(Vec::new());
+        writer.restored(Saved::default());
         writer.seen(vec![cookie("sid"), cookie("pref")]);
         writer.flush();
-        let names: Vec<String> = vault
-            .read()
-            .into_iter()
-            .map(|kept| kept.properties["Name"].clone())
-            .collect();
-        assert_eq!(names.len(), 2, "{names:?}");
+        assert_eq!(vault.read().kept.len(), 2);
         writer.forget();
         writer.flush();
-        assert!(vault.read().is_empty());
+        assert!(vault.read().kept.is_empty());
+    }
+
+    /// Two instances of the app: the user has one forget, and the other,
+    /// still holding the cookie, never saves it back.
+    #[test]
+    fn another_instance_never_brings_back_what_one_forgot() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::new(dir.path().join("browser-sign-ins"));
+        let one = Writer::new(vault.clone());
+        let other = Writer::new(vault.clone());
+        let restored = record::merge(&[], vec![cookie("sid")], now() - 10);
+        for writer in [&one, &other] {
+            writer.restored(Saved {
+                kept: restored.clone(),
+                forgotten: 0,
+            });
+        }
+        one.forget();
+        one.flush();
+        other.seen(vec![cookie("sid"), cookie("pref")]);
+        other.flush();
+        let names: Vec<_> = vault
+            .read()
+            .kept
+            .iter()
+            .map(|kept| kept.properties["Name"].clone())
+            .collect();
+        assert!(!names.contains(&"sid".to_owned()), "{names:?}");
     }
 
     #[test]
     fn only_a_change_is_saved() {
-        let mut kept = Vec::new();
-        assert!(!apply(&mut kept, Job::Restored(Vec::new())));
-        assert!(apply(&mut kept, Job::Seen(vec![cookie("sid")])));
-        assert!(!apply(&mut kept, Job::Seen(vec![cookie("sid")])));
-        assert!(apply(&mut kept, Job::Forget));
-        assert!(apply(&mut kept, Job::Forget), "even with none kept");
+        let mut saved = Saved::default();
+        assert!(!apply(&mut saved, Job::Restored(Saved::default())));
+        assert!(apply(&mut saved, Job::Seen(vec![cookie("sid")])));
+        assert!(!apply(&mut saved, Job::Seen(vec![cookie("sid")])));
+        assert!(apply(&mut saved, Job::Forget));
+        assert!(apply(&mut saved, Job::Forget), "even with none kept");
     }
 }

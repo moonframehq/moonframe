@@ -28,6 +28,25 @@ pub(super) struct Kept {
 #[serde(deny_unknown_fields)]
 struct Record {
     cookies: Vec<Kept>,
+    #[serde(default)]
+    forgotten: u64,
+}
+
+/// What is saved: the cookies kept, and when the user last had them all
+/// forgotten (in seconds since the Unix epoch; 0 for never). Every instance
+/// of the app reads that time before it saves, and saves no cookie it had
+/// first seen by then, so one instance never brings back what the user had
+/// another forget.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Saved {
+    pub(super) kept: Vec<Kept>,
+    pub(super) forgotten: u64,
+}
+
+/// Whether `kept` is to be saved and restored at `now`: still due, and
+/// first seen after the user last had sign-ins `forgotten`.
+fn keeps(kept: &Kept, forgotten: u64, now: u64) -> bool {
+    due(kept, now) && kept.since > forgotten
 }
 
 /// What makes a cookie the same one: a site that sets a new value has
@@ -59,15 +78,20 @@ pub(super) fn merge(previous: &[Kept], seen: Vec<Properties>, now: u64) -> Vec<K
         .collect()
 }
 
-/// Those of `kept` still due at `now`, as saved, within `limit` bytes: the
-/// ones kept longest go first when they do not all fit, so a page that sets
-/// many new cookies never pushes out sign-ins kept before it. `None` when
-/// there are none to save.
-pub(super) fn encode(kept: &[Kept], now: u64, limit: usize) -> Option<String> {
-    let mut cookies: Vec<&Kept> = kept.iter().filter(|kept| due(kept, now)).collect();
+/// Those of `kept` [`keeps`] keeps at `now`, as saved with `forgotten`,
+/// within `limit` bytes: the ones kept longest go first when they do not
+/// all fit, so a page that sets many new cookies never pushes out sign-ins
+/// kept before it. `None` when there is nothing to save.
+pub(super) fn encode(kept: &[Kept], forgotten: u64, now: u64, limit: usize) -> Option<String> {
+    let mut cookies: Vec<&Kept> = kept
+        .iter()
+        .filter(|kept| keeps(kept, forgotten, now))
+        .collect();
     cookies.sort_by_key(|kept| kept.since);
-    // Each written once: `{"cookies":[` and `]}` around them, commas between.
-    let mut size = OPEN.len() + CLOSE.len();
+    // Each written once, as [`Record`] serializes: `{"cookies":[` and
+    // `],"forgotten":N}` around them, commas between.
+    let close = format!("],\"forgotten\":{forgotten}}}");
+    let mut size = OPEN.len() + close.len();
     let mut written = Vec::new();
     for kept in cookies {
         let text = serde_json::to_string(kept).ok()?;
@@ -78,22 +102,27 @@ pub(super) fn encode(kept: &[Kept], now: u64, limit: usize) -> Option<String> {
         size += more;
         written.push(text);
     }
-    (!written.is_empty()).then(|| format!("{OPEN}{}{CLOSE}", written.join(",")))
+    (!written.is_empty() || forgotten > 0).then(|| format!("{OPEN}{}{close}", written.join(",")))
 }
 
-/// A record's text around its cookies, as [`Record`] serializes.
+/// A record's text before its cookies.
 const OPEN: &str = "{\"cookies\":[";
-const CLOSE: &str = "]}";
 
-/// The cookies `text` keeps that are still due at `now`; nothing when it
-/// cannot be read.
-pub(super) fn decode(text: &str, now: u64) -> Vec<Kept> {
-    serde_json::from_str::<Record>(text)
-        .map(|record| record.cookies)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|kept| due(kept, now))
-        .collect()
+/// What `text` saved, with only the cookies [`keeps`] keeps at `now`;
+/// nothing when it cannot be read.
+pub(super) fn decode(text: &str, now: u64) -> Saved {
+    let Ok(record) = serde_json::from_str::<Record>(text) else {
+        return Saved::default();
+    };
+    let forgotten = record.forgotten;
+    Saved {
+        kept: record
+            .cookies
+            .into_iter()
+            .filter(|kept| keeps(kept, forgotten, now))
+            .collect(),
+        forgotten,
+    }
 }
 
 /// Whether `text` is a record this module wrote, within `limit` bytes.
@@ -144,11 +173,11 @@ mod tests {
     #[test]
     fn a_cookie_is_kept_no_longer_than_its_time() {
         let first = merge(&[], vec![cookie("sid", "1")], 100);
-        let text = encode(&first, 100, 64 * 1024).unwrap();
-        assert_eq!(decode(&text, 100 + KEPT - 1), first);
-        assert!(decode(&text, 100 + KEPT).is_empty());
+        let text = encode(&first, 0, 100, 64 * 1024).unwrap();
+        assert_eq!(decode(&text, 100 + KEPT - 1).kept, first);
+        assert!(decode(&text, 100 + KEPT).kept.is_empty());
         let late = merge(&first, vec![cookie("sid", "1")], 100 + KEPT);
-        assert_eq!(encode(&late, 100 + KEPT, 64 * 1024), None, "nor saved");
+        assert_eq!(encode(&late, 0, 100 + KEPT, 64 * 1024), None, "nor saved");
     }
 
     /// A cookie still in the store past its time keeps that time through
@@ -159,7 +188,7 @@ mod tests {
         let late = merge(&first, vec![cookie("sid", "1")], 100 + KEPT);
         let later = merge(&late, vec![cookie("sid", "1")], 200 + KEPT);
         assert_eq!(later[0].since, 100);
-        assert_eq!(encode(&later, 200 + KEPT, 64 * 1024), None);
+        assert_eq!(encode(&later, 0, 200 + KEPT, 64 * 1024), None);
     }
 
     #[test]
@@ -167,20 +196,41 @@ mod tests {
         let kept = merge(&[], vec![cookie("sid", "1"), cookie("pref", "dark")], 100);
         let whole = serde_json::to_string(&Record {
             cookies: kept.clone(),
+            forgotten: 50,
         })
         .unwrap();
-        assert_eq!(encode(&kept, 100, usize::MAX).unwrap(), whole);
+        assert_eq!(encode(&kept, 50, 100, usize::MAX).unwrap(), whole);
+    }
+
+    /// The user had sign-ins forgotten: a cookie first seen before then is
+    /// never saved again, by whichever instance; one seen after is.
+    #[test]
+    fn a_cookie_seen_before_a_forget_is_never_saved_again() {
+        let old = merge(&[], vec![cookie("sid", "1")], 100);
+        let mut kept = merge(&old, vec![cookie("sid", "1"), cookie("new", "1")], 300);
+        kept.sort_by_key(|kept| kept.since);
+        let text = encode(&kept, 200, 300, 64 * 1024).unwrap();
+        let saved = decode(&text, 300);
+        assert_eq!(saved.forgotten, 200);
+        assert_eq!(saved.kept.len(), 1);
+        assert_eq!(saved.kept[0].properties["Name"], "new");
+        let none = encode(&old, 200, 300, 64 * 1024).unwrap();
+        assert!(
+            decode(&none, 300).kept.is_empty(),
+            "the time is saved alone"
+        );
+        assert_eq!(decode(&none, 300).forgotten, 200);
     }
 
     #[test]
     fn a_record_reads_back_and_an_odd_one_reads_as_none() {
         let kept = merge(&[], vec![cookie("sid", "1")], 100);
-        let text = encode(&kept, 100, 64 * 1024).unwrap();
+        let text = encode(&kept, 0, 100, 64 * 1024).unwrap();
         assert!(valid(&text, 64 * 1024));
-        assert_eq!(decode(&text, 100), kept);
-        assert!(decode("{\"other\":1}", 100).is_empty());
+        assert_eq!(decode(&text, 100).kept, kept);
+        assert!(decode("{\"other\":1}", 100).kept.is_empty());
         assert!(!valid("[]", 64 * 1024));
-        assert_eq!(encode(&[], 100, 64 * 1024), None);
+        assert_eq!(encode(&[], 0, 100, 64 * 1024), None);
     }
 
     /// A page that fills the store with cookies: merging and saving stay
@@ -191,10 +241,10 @@ mod tests {
         let first = merge(&[], seen.clone(), 100);
         let again = merge(&first, seen, 200);
         assert!(again.iter().all(|kept| kept.since == 100));
-        let text = encode(&again, 200, 64 * 1024).unwrap();
+        let text = encode(&again, 0, 200, 64 * 1024).unwrap();
         assert!(text.len() <= 64 * 1024);
         assert!(valid(&text, 64 * 1024));
-        assert!(!decode(&text, 200).is_empty());
+        assert!(!decode(&text, 200).kept.is_empty());
     }
 
     /// A page sets many new cookies: the sign-in kept before them is
@@ -207,8 +257,8 @@ mod tests {
             .collect();
         seen.push(cookie("sid", "1"));
         let kept = merge(&signed_in, seen, 200);
-        let room = encode(&signed_in, 200, usize::MAX).unwrap().len() + 300;
-        let saved = decode(&encode(&kept, 200, room).unwrap(), 200);
+        let room = encode(&signed_in, 0, 200, usize::MAX).unwrap().len() + 300;
+        let saved = decode(&encode(&kept, 0, 200, room).unwrap(), 200).kept;
         assert_eq!(saved[0].properties["Name"], "sid");
         assert_eq!(saved.len(), 2, "one newest fits beside it");
     }
