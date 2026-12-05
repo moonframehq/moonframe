@@ -4426,8 +4426,10 @@ export type EditMsg = {
 -- `{ open = "<mod>", send = <msg> }` first delivers `send` to its `update`,
 -- so it opens on a page; `size` opens it at that size over its `window`
 -- key's, and grows it to that size if it is open (never shrinking it);
--- `{ close = "<mod>" }` closes it. Any mod may ask for any mod's window;
--- never the shell's.
+-- `{ close = "<mod>" }` closes it. `closed` is what the asking mod hears,
+-- once, when that window closes (its close button or `close`); asked
+-- again, what it asked last. Any mod may ask for any mod's window; never
+-- the shell's.
 --
 -- `{ open = "/abs/folder", state = "scratch" }` opens the mod in that folder
 -- (outside the app's, read only) in a window of its own as
@@ -4441,7 +4443,13 @@ export type EditMsg = {
 -- another window takes the keyboard (a capture card a shortcut brings up).
 export type WindowMsg =
 	string
-	| { open: string, send: Data?, size: { width: number, height: number }?, panel: boolean? }
+	| {
+		open: string,
+		send: Data?,
+		size: { width: number, height: number }?,
+		panel: boolean?,
+		closed: Data?,
+	}
 	| {
 		open: string,
 		state: "scratch",

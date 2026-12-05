@@ -161,6 +161,8 @@ pub(crate) struct MoonframeApp {
     mod_windows: HashMap<String, WindowHandle<component::Root>>,
     /// The scratch windows open (`app:window` with a folder), by mod.
     pub(crate) scratch: HashMap<String, scratch_windows::Scratch>,
+    /// For each mod window, the mods to tell as it closes, and what.
+    pub(crate) window_closed: HashMap<String, Vec<(String, Data)>>,
     /// The built-in app, the user's folder, and the profile, from which the
     /// app's layers are found again when the user installs a package.
     folders: Folders,
@@ -367,6 +369,7 @@ impl MoonframeApp {
             themes: None,
             mod_windows: HashMap::new(),
             scratch: HashMap::new(),
+            window_closed: HashMap::new(),
             folders,
             layers: None,
             settings,

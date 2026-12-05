@@ -53,6 +53,7 @@ mod stack_anchor_bench;
 mod stack_anchor_steps;
 mod stack_measure;
 mod view_access;
+mod window_closed;
 mod window_size;
 mod windows;
 mod zoom;

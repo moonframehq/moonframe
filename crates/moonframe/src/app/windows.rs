@@ -19,6 +19,10 @@ impl MoonframeApp {
         }
         if closed {
             self.scratch_closed(name, cx);
+            // The mods that asked hear it, once.
+            for (asker, msg) in self.window_closed.remove(name).unwrap_or_default() {
+                self.deliver(&asker, msg, cx);
+            }
         }
     }
 
@@ -210,8 +214,20 @@ impl MoonframeApp {
                 );
             },
             WindowRequest::Open {
-                name, place, size, ..
-            } => self.show_mod_window(&name, place, size, None, cx),
+                name,
+                place,
+                size,
+                closed,
+                ..
+            } => {
+                if let Some(msg) = closed {
+                    // Each mod hears what it asked last.
+                    let told = self.window_closed.entry(name.clone()).or_default();
+                    told.retain(|(asker, _)| asker != from);
+                    told.push((from.to_owned(), msg));
+                }
+                self.show_mod_window(&name, place, size, None, cx);
+            },
             WindowRequest::Scratch(request) => self.scratch_window(from, request, cx),
             WindowRequest::Close(name) => {
                 // After this update: the mod may have asked from its own
