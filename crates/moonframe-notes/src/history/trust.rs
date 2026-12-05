@@ -25,7 +25,16 @@ use {
 /// vault. Checked in full when the vault opens.
 pub(super) fn check_location(root: &Path, repo: &Repository) -> Result<(), Error> {
     check_quickly(root, repo)?;
-    for entry in WalkDir::new(root.join(".git")).follow_links(false) {
+    for (seen, entry) in WalkDir::new(root.join(".git"))
+        .follow_links(false)
+        .into_iter()
+        .enumerate()
+    {
+        if seen >= MAX_FULL_ENTRIES {
+            return Err(Error::Invalid(format!(
+                "the vault's .git holds more than {MAX_FULL_ENTRIES} files"
+            )));
+        }
         let entry = entry.map_err(|error| Error::Invalid(format!("the vault's .git: {error}")))?;
         if entry.path_is_symlink() {
             return Err(Error::Invalid(
@@ -35,6 +44,15 @@ pub(super) fn check_location(root: &Path, repo: &Repository) -> Result<(), Error
     }
     Ok(())
 }
+
+/// Files [`check_location`] looks through at most when the vault opens. A
+/// vault's own history writes a few loose objects a save, so even years of
+/// it stay well under; a `.git` from elsewhere could hold endless ones.
+const MAX_FULL_ENTRIES: usize = if cfg!(test) {
+    5_000
+} else {
+    2_000_000
+};
 
 /// Loose refs and object folders [`check_quickly`] looks through at most. A
 /// vault's own history keeps a handful of refs and 256 object folders; a

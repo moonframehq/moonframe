@@ -14,7 +14,7 @@ use {
     crate::{Error, parse, text},
     gix::{ObjectId, Repository},
     serde_json::Value,
-    similar::{Algorithm, DiffOp, capture_diff_slices},
+    similar::{Algorithm, DiffOp, capture_diff_slices_deadline},
     std::collections::{BTreeMap, BTreeSet},
 };
 
@@ -377,6 +377,15 @@ fn list_entries(item: &Value) -> Vec<String> {
 /// Frontmatter `#` lines checked one by one when they are not all comments.
 const MAX_COMMENT_CHECKS: usize = 32;
 
+/// Frontmatter parsed at most over those checks together: an agent's save
+/// may carry megabytes of it, each check parsing it all again.
+const MAX_COMMENT_CHECK_BYTES: usize = 1024 * 1024;
+
+/// Longest the guard spends aligning a person's lines with an edit. Past
+/// it the alignment comes out coarser, giving up more of their lines, so
+/// an edit is refused more, never allowed more.
+const ALIGN_DEADLINE: std::time::Duration = std::time::Duration::from_millis(200);
+
 /// The `# comment` lines of `source`'s frontmatter, which no property holds,
 /// as lines a person may have written. A `#` line counts when taking it out
 /// leaves every property as it was: inside a multi-line string it is part of
@@ -412,10 +421,11 @@ fn frontmatter_comments(source: &str) -> Vec<(String, bool)> {
     if props(&without(&candidates)) == all {
         return candidates.into_iter().map(line).collect();
     }
+    let checks = MAX_COMMENT_CHECKS.min(MAX_COMMENT_CHECK_BYTES / front.len().max(1));
     candidates
         .iter()
         .enumerate()
-        .filter(|(n, span)| *n >= MAX_COMMENT_CHECKS || props(&without(&[**span])) == all)
+        .filter(|(n, span)| *n >= checks || props(&without(&[**span])) == all)
         .map(|(_, span)| line(*span))
         .collect()
 }
@@ -526,7 +536,8 @@ fn dropped_line<'a>(
     };
     let (old, new) = (theirs(old), theirs(new));
     let mut gone: BTreeMap<(&str, bool), usize> = BTreeMap::new();
-    for op in capture_diff_slices(Algorithm::Myers, &old, &new) {
+    let deadline = std::time::Instant::now() + ALIGN_DEADLINE;
+    for op in capture_diff_slices_deadline(Algorithm::Myers, &old, &new, Some(deadline)) {
         let (start, len) = match op {
             DiffOp::Delete {
                 old_index, old_len, ..
@@ -613,5 +624,32 @@ impl Snapshot {
                 .chain(parse::body_lines(source))
                 .collect(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn huge_frontmatter_is_not_parsed_again_per_hash_line() {
+        // `#` lines inside a block scalar: taking all out changes a value,
+        // so each would be checked alone, re-parsing the whole frontmatter.
+        let mut source = String::from("---\nid: 01J\nnotes: |\n");
+        for n in 0..40 {
+            source.push_str(&format!("  # line {n}\n"));
+        }
+        source.push_str(&"  filler text for a large frontmatter\n".repeat(60_000));
+        source.push_str("---\nBody.\n");
+        let comments = frontmatter_comments(&source);
+        // Past the byte budget none is checked: all are kept as comments.
+        assert_eq!(comments.len(), 40);
+
+        let small = "---\nid: 01J\n# a comment\nnotes: |\n  # in a value\n---\nBody.\n";
+        let lines: Vec<String> = frontmatter_comments(small)
+            .into_iter()
+            .map(|(l, _)| l)
+            .collect();
+        assert_eq!(lines, ["# a comment"]);
     }
 }

@@ -53,3 +53,17 @@ fn a_git_with_endless_loose_refs_is_refused_quickly() {
     let refused = crate::history::trust::check_quickly(temp.path(), &repo).unwrap_err();
     assert!(refused.to_string().contains("refs"), "{refused}");
 }
+
+#[test]
+fn a_git_with_endless_files_is_refused_at_open() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = gix::init(temp.path()).unwrap();
+    assert!(crate::history::trust::check_location(temp.path(), &repo).is_ok());
+    let objects = temp.path().join(".git/objects/ab");
+    fs::create_dir_all(&objects).unwrap();
+    for n in 0..5_001 {
+        fs::write(objects.join(format!("{n:038}")), "").unwrap();
+    }
+    let refused = crate::history::trust::check_location(temp.path(), &repo).unwrap_err();
+    assert!(refused.to_string().contains("files"), "{refused}");
+}
