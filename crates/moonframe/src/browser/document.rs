@@ -48,6 +48,7 @@ impl Browsers {
             document: Some(RefCell::new(document)),
             folder: None,
             dark: Cell::new(None),
+            blocking: super::blocking::Blocker::default(),
         });
         self.pages.insert(key, page.clone());
         Ok(page)

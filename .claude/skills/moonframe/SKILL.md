@@ -598,6 +598,26 @@ ui.input { id = "docs-address", value = state.page.url, browser = "docs" }  -- i
   `.`) for the mod under that key across launches (up to 5 MiB, beside the
   app's state). `sessionStorage` starts empty each page. A new `folder` reloads the page; another `storage` makes a new
   one. `browser-open` does nothing for a folder app.
+- **Content blocking** (a web page, macOS so far): `block` lists hosts
+  whose loads are refused, each with its subdomains, and `hide` CSS
+  selectors to hide, on every site (`["*"]`) or on one and its subdomains.
+  A refused script, picture or stylesheet loads empty and a refused
+  `fetch` answers an empty 200, so a page that watches for an ad blocker
+  sees nothing; other loads (an XHR) fail as refused. `blocking = false`
+  turns both off and a change reloads the page: a switch beside a reader's
+  toolbar. The page's first load waits for the rules; rules WebKit will not
+  take leave it unblocked. Keep the lists in a module-level table: each
+  view reads them again (5,000 hosts cost about a millisecond per view).
+
+```lua
+local ADS = { "doubleclick.net", "ads.acme.example" }   -- read once, at load
+ui.browser {
+	id = "article", url = state.url,
+	block = ADS,
+	hide = { ["*"] = { ".ad-slot" }, ["news.example"] = { "#cookie-dock" } },
+	blocking = state.blocking,
+}
+```
 - **Address bar:** `ui.input { browser = "<id>" }` (with `to = "mod"` for
   another mod's) drives the page itself, with nothing in `update`: Enter
   loads the text, even the address already shown (`example.com` over

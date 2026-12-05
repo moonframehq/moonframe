@@ -69,9 +69,20 @@ mod platform {
 
     /// The builder for a page going to `url`, reporting to `outbox`; `local`
     /// says whether the page shows a file.
-    fn builder(url: String, outbox: Outbox, local: Arc<AtomicBool>) -> WebViewBuilder<'static> {
+    fn builder(
+        url: String,
+        outbox: Outbox,
+        local: Arc<AtomicBool>,
+        script: Option<String>,
+    ) -> WebViewBuilder<'static> {
         let (title, load, open) = (outbox.clone(), outbox.clone(), outbox);
-        WebViewBuilder::new()
+        let builder = WebViewBuilder::new();
+        // In every frame: refused loads from an ad's iframe look empty too.
+        let builder = match script {
+            Some(script) => builder.with_initialization_script_for_main_only(script, false),
+            None => builder,
+        };
+        builder
             .with_url(url)
             // Built hidden and unfocused: it shows where the layout puts it,
             // and takes keys once clicked.
@@ -309,9 +320,10 @@ mod platform {
         cx: &mut App,
     ) {
         let sealed = matches!(build, Build::Sealed);
+        let web = matches!(build, Build::Web { .. });
         let builder = match build {
             Build::Sealed => sealed_builder(outbox),
-            Build::Web { url, local } => builder(url, outbox, local),
+            Build::Web { url, local, script } => builder(url, outbox, local, script),
             Build::Folder(serve) => folder_builder(serve, outbox),
         };
         window
@@ -321,6 +333,9 @@ mod platform {
                     page.built(macos::build(builder, window));
                     if sealed {
                         macos::seal(page.clone());
+                    }
+                    if web {
+                        crate::browser::blocking::settle(&page);
                     }
                     window.refresh();
                 });
@@ -353,6 +368,13 @@ mod platform {
     }
 
     impl Native {
+        /// The page's WebKit view.
+        #[cfg(target_os = "macos")]
+        pub(crate) fn web_view(&self) -> objc2::rc::Retained<objc2_web_kit::WKWebView> {
+            use wry::WebViewExtMacOS as _;
+            objc2::rc::Retained::into_super(self.view.webview())
+        }
+
         pub(crate) fn load(&self, url: &str) {
             if let Err(error) = self.view.load_url(url) {
                 tracing::debug!(%error, "browser navigation failed");

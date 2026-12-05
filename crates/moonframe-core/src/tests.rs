@@ -14,6 +14,7 @@ mod accessible_names;
 mod agent_chat;
 mod app_icons;
 mod app_panes;
+mod browser_blocking;
 mod browser_folder;
 mod chat_activity;
 mod chat_composer;

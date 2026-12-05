@@ -18,6 +18,8 @@ fn element(id: &str, url: Option<&str>) -> Browser {
         loading: Some(Data::String("loading".to_owned())),
         folder: None,
         storage: None,
+        block: None,
+        blocking: true,
     }
 }
 

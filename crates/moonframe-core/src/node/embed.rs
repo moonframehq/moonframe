@@ -73,6 +73,12 @@ pub struct Browser {
     /// host, for this mod, across launches. Without it the storage lasts
     /// while the page is open.
     pub storage: Option<String>,
+    /// What a web page's view refuses and hides (`block`, `hide`), shared
+    /// as the element is rebuilt each frame; none for a folder app.
+    pub block: Option<std::sync::Arc<Blocking>>,
+    /// Whether `block` applies: `blocking = false` turns it off, and a
+    /// change reloads the page.
+    pub blocking: bool,
 }
 
 /// A view the app on Moonframe writes in Rust and registers by `name`

@@ -15,6 +15,7 @@
 //! they queue it, and the app hands it to the mod as the `navigate` and
 //! `loading` messages it asked for.
 
+mod blocking;
 mod document;
 mod folder;
 mod native;
@@ -48,8 +49,13 @@ use {
     allow(dead_code)
 )]
 pub(crate) enum Build {
-    /// Web pages, from this address.
-    Web { url: String, local: Arc<AtomicBool> },
+    /// Web pages, from this address, with the host's script for refused
+    /// loads when it blocks some (see [`blocking`]).
+    Web {
+        url: String,
+        local: Arc<AtomicBool>,
+        script: Option<String>,
+    },
     /// A `ui.document`'s sealed HTML.
     Sealed,
     /// A folder app.
@@ -220,6 +226,8 @@ pub(crate) struct Page {
     dark: Cell<Option<bool>>,
     /// A folder app's.
     folder: Option<AppFolder>,
+    /// What a web page blocks, and where that stands.
+    blocking: blocking::Blocker,
 }
 
 impl Page {
@@ -251,8 +259,9 @@ impl Page {
             }),
             (None, Some(_)) => Build::Sealed,
             (None, None) => Build::Web {
-                url,
+                url: self.blocking.first(url),
                 local: self.local.clone(),
+                script: self.blocking.first_script(),
             },
         };
         native::start(self.clone(), build, self.outbox.clone(), window, cx);
@@ -587,6 +596,9 @@ impl Browsers {
             let made_for = page.folder.as_ref().map(|app| &app.key);
             if made_for == element.folder.as_ref().map(|_| &element.storage) {
                 page.update(element);
+                if page.blocking.update(element) {
+                    blocking::settle(page);
+                }
                 return Ok(page.clone());
             }
             if let Some(removed) = self.pages.remove(&key)
@@ -647,6 +659,7 @@ impl Browsers {
             document: None,
             dark: Cell::new(None),
             folder,
+            blocking: blocking::Blocker::new(element),
         });
         self.pages.insert(key, page.clone());
         Ok(page)
