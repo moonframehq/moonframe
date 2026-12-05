@@ -138,10 +138,10 @@ fn rules(lists: &Blocking) -> String {
     for host in &lists.hosts {
         // After any user name and password (WebKit matches the address as
         // serialized, with one `@` at most), the host or a subdomain of it:
-        // labels without `@` or `:`, then at most a port, so the user part
-        // cannot pass for one.
+        // labels without `@` or `:`, then the root's dot (the same host) and
+        // a port, if any, so the user part cannot pass for one.
         let filter = format!(
-            "^[a-z][a-z0-9.+-]*://([^/?#@]*@)?([^/?#@:]+\\.)?{}(:[0-9]+)?[/?#]",
+            "^[a-z][a-z0-9.+-]*://([^/?#@]*@)?([^/?#@:]+\\.)?{}\\.?(:[0-9]+)?[/?#]",
             host.replace('.', "\\.")
         );
         rules.push(serde_json::json!({

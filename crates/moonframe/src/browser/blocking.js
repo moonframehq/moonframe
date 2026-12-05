@@ -8,7 +8,8 @@
   const hosts = /*HOSTS*/ [];
   const listed = (url) => {
     try {
-      const host = new URL(url, location.href).hostname.toLowerCase();
+      // `ads.example.` (the root's dot) is `ads.example` too.
+      const host = new URL(url, location.href).hostname.toLowerCase().replace(/\.$/, "");
       return hosts.some((listed) => host === listed || host.endsWith("." + listed));
     } catch (_) {
       return false;

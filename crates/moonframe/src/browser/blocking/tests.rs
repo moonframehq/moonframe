@@ -36,7 +36,7 @@ fn the_lists_become_webkits_rules() {
     assert_eq!(
         rules[0],
         serde_json::json!({
-            "trigger": { "url-filter": "^[a-z][a-z0-9.+-]*://([^/?#@]*@)?([^/?#@:]+\\.)?doubleclick\\.net(:[0-9]+)?[/?#]" },
+            "trigger": { "url-filter": "^[a-z][a-z0-9.+-]*://([^/?#@]*@)?([^/?#@:]+\\.)?doubleclick\\.net\\.?(:[0-9]+)?[/?#]" },
             "action": { "type": "block" },
         })
     );
@@ -68,6 +68,10 @@ fn a_hosts_filter_takes_it_and_its_subdomains_alone() {
     // A user name or password in front changes nothing.
     assert!(matches("https://x@doubleclick.net/ad.js"));
     assert!(matches("https://x:y@stats.doubleclick.net/ad.js"));
+    // Nor does the root's trailing dot, which names the same host.
+    assert!(matches("https://doubleclick.net./ad.js"));
+    assert!(matches("https://stats.doubleclick.net.:443/ad.js"));
+    assert!(!matches("https://doubleclick.net.acme.example/"));
     // Nor can one pass for the host.
     assert!(!matches("https://doubleclick.net@acme.example/"));
     assert!(!matches("https://a.doubleclick.net:x@acme.example/"));
