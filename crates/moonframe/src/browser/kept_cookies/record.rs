@@ -61,10 +61,11 @@ fn slot(properties: &Properties) -> [Option<&str>; 3] {
     ["Name", "Domain", "Path"].map(|key| properties.get(key).map(String::as_str))
 }
 
-/// Each cookie of `list` by its slot.
-fn by_slot(list: &[Kept]) -> HashMap<[Option<&str>; 3], [Option<&str>; 4]> {
+/// Each cookie of `list` by its slot, all its properties: a site that
+/// makes a cookie `Secure` or `HttpOnly`, its value the same, changed it.
+fn by_slot(list: &[Kept]) -> HashMap<[Option<&str>; 3], &Properties> {
     list.iter()
-        .map(|kept| (slot(&kept.properties), identity(&kept.properties)))
+        .map(|kept| (slot(&kept.properties), &kept.properties))
         .collect()
 }
 
@@ -295,6 +296,22 @@ mod tests {
         // The first signs out.
         let disk = rebase(&disk, &first, &[]);
         assert!(disk.iter().all(|kept| kept.properties["Name"] != "sid"));
+    }
+
+    /// A site makes a cookie `Secure`, its value the same: the saved one
+    /// takes the flag.
+    #[test]
+    fn a_cookie_made_stricter_is_saved_stricter() {
+        let plain = merge(&[], vec![cookie("sid", "A")], 100);
+        let mut secure = cookie("sid", "A");
+        secure.insert("Secure".to_owned(), "TRUE".to_owned());
+        let stricter = merge(&plain, vec![secure], 200);
+        assert_eq!(stricter[0].since, 100, "the same cookie, kept as long");
+        let disk = rebase(&plain, &plain, &stricter);
+        assert_eq!(
+            disk[0].properties.get("Secure").map(String::as_str),
+            Some("TRUE")
+        );
     }
 
     #[test]

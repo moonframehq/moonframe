@@ -10,6 +10,7 @@ use {
         vault::{Vault, now},
     },
     std::{
+        collections::HashSet,
         sync::{Arc, Condvar, Mutex, mpsc},
         time::Duration,
     },
@@ -90,13 +91,22 @@ fn save(vault: &Vault, saved: &mut Saved, base: &mut Vec<Kept>, forgetting: bool
 
 /// Writes `saved` over what is saved: after the latest forget any
 /// instance saved, keeping the sign-ins other instances saved, less what
-/// this one had (`base`) and no longer has. `base` is then what it saved.
+/// this one had (`base`) and no longer has. `base` is then what of its own
+/// reached storage, read back: one a failed save or the size limit left
+/// out stays to be saved next time.
 fn write(vault: &Vault, saved: &mut Saved, base: &mut Vec<Kept>) {
     let disk = vault.read();
     saved.forgotten = saved.forgotten.max(disk.forgotten);
     let kept = record::rebase(&disk.kept, base, &saved.kept);
     vault.write(&kept, saved.forgotten);
-    base.clone_from(&saved.kept);
+    let stored = vault.read();
+    let stored: HashSet<&Properties> = stored.kept.iter().map(|kept| &kept.properties).collect();
+    *base = saved
+        .kept
+        .iter()
+        .filter(|kept| stored.contains(&kept.properties))
+        .cloned()
+        .collect();
 }
 
 impl Writer {
@@ -308,6 +318,28 @@ mod tests {
         one.seen(Vec::new(), now());
         one.flush();
         assert_eq!(names(&vault), ["theirs"]);
+    }
+
+    /// More sign-ins than fit: those left out are saved once others go
+    /// and there is room, though they never changed.
+    #[test]
+    fn a_sign_in_left_out_is_saved_when_there_is_room() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::new(dir.path().join("browser-sign-ins"));
+        let writer = Writer::new(vault.clone());
+        writer.restored(Saved::default());
+        let big = |n: usize| {
+            let mut cookie = cookie(&format!("big{n:03}"));
+            cookie.insert("Value".to_owned(), "x".repeat(400));
+            cookie
+        };
+        writer.seen((0..400).map(big).collect(), now());
+        writer.flush();
+        let first = vault.read().kept.len();
+        assert!(first < 400, "not all fit: {first}");
+        writer.seen((350..400).map(big).collect(), now());
+        writer.flush();
+        assert_eq!(vault.read().kept.len(), 50, "all that is left fits now");
     }
 
     #[test]
