@@ -97,23 +97,44 @@ fn message(event: &TimelineEvent) -> Data {
 /// The document a mod gave, read through JSON: a table, or JSON text (as
 /// the `edit` provider shares an edit too big for a table).
 pub(crate) fn document(data: &Data) -> Result<Document, String> {
-    match data {
+    // Text past the most an edit weighs is not even parsed.
+    if let Data::String(text) = data
+        && text.len() > moonframe_edit::ops::MOST_BYTES
+    {
+        return Err(format!(
+            "the document is over {} MB",
+            moonframe_edit::ops::MOST_BYTES >> 20
+        ));
+    }
+    let doc = match data {
         Data::String(text) => Document::from_json(text),
         _ => Document::from_value(moonframe_providers::to_json(data)),
-    }
+    }?;
+    // The bounds the edit provider holds every edit to, so no mod can have
+    // the window draw a document of a million clips each frame.
+    doc.within_bounds()?;
+    Ok(doc)
 }
+
+/// The most loudness values `peaks` keeps, all media together: hours of
+/// sound at 100 a second.
+const MOST_PEAKS: usize = 4_000_000;
 
 fn peaks(data: &Data) -> HashMap<String, Peaks> {
     let Data::Map(map) = data else {
         return HashMap::new();
     };
+    let mut left = MOST_PEAKS;
     map.iter()
         .filter_map(|(media, entry)| {
             let rate = entry.get("rate").and_then(Data::as_f64)? as f32;
             let Some(Data::List(values)) = entry.get("values") else {
                 return None;
             };
-            let values = values
+            // Past the budget the rest of a media's sound draws flat.
+            let take = values.len().min(left);
+            left -= take;
+            let values = values[..take]
                 .iter()
                 .map(|v| v.as_f64().unwrap_or(0.0) as f32)
                 .collect();
@@ -264,6 +285,24 @@ mod tests {
         let doc = document(&doc).unwrap();
         assert_eq!(doc.tracks[0].clips[0].duration, 2.5);
         assert_eq!(doc.duration(), 2.5);
+    }
+
+    #[test]
+    fn a_document_past_the_bounds_is_refused() {
+        let clips: Vec<String> = (0..=moonframe_edit::ops::MOST_CLIPS)
+            .map(|n| format!(r#"{{ "id": "c{n}", "start": {n}, "duration": 1, "text": "x" }}"#))
+            .collect();
+        let text = format!(
+            r#"{{ "tracks": [ {{ "id": "CC", "kind": "caption", "clips": [{}] }} ] }}"#,
+            clips.join(",")
+        );
+        assert!(
+            document(&Data::String(text))
+                .unwrap_err()
+                .contains("at most")
+        );
+        let huge = "x".repeat(moonframe_edit::ops::MOST_BYTES + 1);
+        assert!(document(&Data::String(huge)).unwrap_err().contains("MB"));
     }
 
     #[test]
