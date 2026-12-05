@@ -68,9 +68,26 @@ pub(crate) struct Request {
     /// Seconds since the epoch, when the command made it.
     #[serde(default)]
     pub(crate) created: u64,
+    /// Not a tab: a second launch of an app that runs once (see
+    /// `crate::instance`) asking the running one to come forward, and to
+    /// open `links`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) forward: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) links: Vec<String>,
 }
 
 impl Request {
+    /// A second launch's request: come forward, and open `links`.
+    pub(crate) fn forward(links: Vec<String>) -> Self {
+        Self {
+            forward: true,
+            links,
+            created: now(),
+            ..Self::default()
+        }
+    }
+
     /// The tab's title.
     pub(crate) fn title(&self) -> Option<String> {
         self.title.clone().or_else(|| self.agent.clone())
@@ -258,7 +275,7 @@ fn now() -> u64 {
 }
 
 /// Leaves `request` in `inbox`, whole or not at all, and returns its path.
-fn leave(inbox: &Path, request: &Request) -> std::io::Result<PathBuf> {
+pub(crate) fn leave(inbox: &Path, request: &Request) -> std::io::Result<PathBuf> {
     fs::create_dir_all(inbox)?;
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
