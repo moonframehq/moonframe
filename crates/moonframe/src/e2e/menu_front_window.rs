@@ -3,12 +3,14 @@
 
 use {super::*, gpui_kit::AnyWindowHandle};
 
+/// The shortcuts name `cmd` rather than `secondary` (Ctrl off macOS), so
+/// the keys pressed are the same everywhere.
 const SHELL: &str = r##"
 return mod {
 	menus = {
 		{ title = "Go", items = {
-			{ label = "Back", msg = "back", shortcut = "secondary-b" },
-			{ label = "Forward", msg = { go = "forward" }, shortcut = "secondary-shift-k" },
+			{ label = "Back", msg = "back", shortcut = "cmd-b" },
+			{ label = "Forward", msg = { go = "forward" }, shortcut = "cmd-shift-k" },
 			{ label = "Close Tab", msg = "close-tab", shortcut = "cmd-w" },
 		} },
 	},
