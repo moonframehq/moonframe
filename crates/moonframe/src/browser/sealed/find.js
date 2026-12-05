@@ -32,7 +32,15 @@ const startFind = (post, settled) => {
   const WHITE = new Set([0x20, 0x09, 0x0a, 0x0d, 0x0c]);
   const WHITE_RUN = /[ \t\n\r\f]+/g;
   const UNSEARCHED = new Set([
-    "SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "SELECT", "TEXTAREA", "IFRAME",
+    // keep-sorted start
+    "IFRAME",
+    "NOSCRIPT",
+    "SCRIPT",
+    "SELECT",
+    "STYLE",
+    "TEMPLATE",
+    "TEXTAREA",
+    // keep-sorted end
   ]);
   const flowing = (style) => /^(inline|contents|ruby)/.test(style.display);
   // The document's shown text, folded: lower-cased, white space collapsed
