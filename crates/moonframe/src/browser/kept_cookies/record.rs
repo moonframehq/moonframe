@@ -4,7 +4,7 @@
 
 use {
     serde::{Deserialize, Serialize},
-    std::collections::{BTreeMap, HashMap},
+    std::collections::{BTreeMap, HashMap, HashSet},
 };
 
 /// How long a session cookie is kept from when it was first seen: 400 days,
@@ -53,6 +53,27 @@ fn keeps(kept: &Kept, forgotten: u64, now: u64) -> bool {
 /// signed its reader in again, and that one is kept from then.
 fn identity(properties: &Properties) -> [Option<&str>; 4] {
     ["Name", "Value", "Domain", "Path"].map(|key| properties.get(key).map(String::as_str))
+}
+
+/// What is to be saved when another instance of the app may have saved
+/// since: what `disk` holds, less what this one had (`base`, what it last
+/// saved) and no longer has, with what it has (`ours`) in place of its own.
+/// Another instance's sign-ins are left as they are.
+pub(super) fn rebase(disk: &[Kept], base: &[Kept], ours: &[Kept]) -> Vec<Kept> {
+    let held: HashSet<_> = ours.iter().map(|kept| identity(&kept.properties)).collect();
+    let dropped: HashSet<_> = base
+        .iter()
+        .map(|kept| identity(&kept.properties))
+        .filter(|id| !held.contains(id))
+        .collect();
+    disk.iter()
+        .filter(|kept| {
+            let id = identity(&kept.properties);
+            !held.contains(&id) && !dropped.contains(&id)
+        })
+        .chain(ours)
+        .cloned()
+        .collect()
 }
 
 /// Whether `kept` is still to be kept at `now`.
@@ -220,6 +241,23 @@ mod tests {
             "the time is saved alone"
         );
         assert_eq!(decode(&none, 300).forgotten, 200);
+    }
+
+    /// Two instances save in turn: each keeps the other's sign-ins, and
+    /// drops only what it had and no longer has.
+    #[test]
+    fn an_instance_keeps_what_another_saved() {
+        let mine = merge(&[], vec![cookie("sid", "1")], 100);
+        let theirs = merge(&[], vec![cookie("other", "1")], 100);
+        let disk: Vec<Kept> = mine.iter().chain(&theirs).cloned().collect();
+        // This one signed out of `sid`, and in to `new`.
+        let ours = merge(&mine, vec![cookie("new", "1")], 200);
+        let saved = rebase(&disk, &mine, &ours);
+        let names: Vec<&str> = saved
+            .iter()
+            .map(|kept| kept.properties["Name"].as_str())
+            .collect();
+        assert_eq!(names, ["other", "new"]);
     }
 
     #[test]

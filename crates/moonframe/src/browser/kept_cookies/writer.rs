@@ -6,7 +6,7 @@
 
 use {
     super::{
-        record::{self, Properties, Saved},
+        record::{self, Kept, Properties, Saved},
         vault::{Vault, now},
     },
     std::{
@@ -15,8 +15,8 @@ use {
     },
 };
 
-/// How often a forget saved without the lock is written until it stands.
-const UNLOCKED_TRIES: usize = 5;
+/// How often the instance lock is tried when it cannot be taken at all.
+const LOCK_TRIES: usize = 5;
 
 /// How long quitting waits for the last save.
 const FLUSH: Duration = Duration::from_secs(1);
@@ -69,33 +69,34 @@ fn apply(saved: &mut Saved, job: Job) -> bool {
     }
 }
 
-/// Saves `saved`. Another instance of the app may have had sign-ins
-/// forgotten since: that holds here too. Under the instance lock, so none
-/// forgets between the read and the save; without it, only a forget is
-/// saved (left unsaved, it would bring them all back).
-fn save(vault: &Vault, saved: &mut Saved, forgetting: bool) {
-    if vault.locked(|| write(vault, saved)).is_some() {
-        return;
-    }
-    if !forgetting {
-        tracing::warn!("browser: kept sign-ins not saved: another instance may be saving");
-        return;
-    }
-    // No lock to keep another instance's save out: write until the forget
-    // stands.
-    for _ in 0..UNLOCKED_TRIES {
-        write(vault, saved);
-        std::thread::sleep(Duration::from_millis(50));
-        if vault.read().forgotten >= saved.forgotten {
-            break;
+/// Saves `saved` under the instance lock, which every instance of the app
+/// takes to read and save, so none saves between another's read and save.
+/// The lock waits while another holds it; one that cannot be taken at all
+/// is tried again a few times, then only a forget is saved without it
+/// (left unsaved, it would bring every sign-in back).
+fn save(vault: &Vault, saved: &mut Saved, base: &mut Vec<Kept>, forgetting: bool) {
+    for _ in 0..LOCK_TRIES {
+        if vault.locked(|| write(vault, saved, base)).is_some() {
+            return;
         }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if forgetting {
+        write(vault, saved, base);
+    } else {
+        tracing::warn!("browser: kept sign-ins not saved: their lock cannot be taken");
     }
 }
 
-/// Writes `saved`, after the latest forget any instance saved.
-fn write(vault: &Vault, saved: &mut Saved) {
-    saved.forgotten = saved.forgotten.max(vault.read().forgotten);
-    vault.write(&saved.kept, saved.forgotten);
+/// Writes `saved` over what is saved: after the latest forget any
+/// instance saved, keeping the sign-ins other instances saved, less what
+/// this one had (`base`) and no longer has. `base` is then what it saved.
+fn write(vault: &Vault, saved: &mut Saved, base: &mut Vec<Kept>) {
+    let disk = vault.read();
+    saved.forgotten = saved.forgotten.max(disk.forgotten);
+    let kept = record::rebase(&disk.kept, base, &saved.kept);
+    vault.write(&kept, saved.forgotten);
+    base.clone_from(&saved.kept);
 }
 
 impl Writer {
@@ -107,18 +108,26 @@ impl Writer {
             .name("kept-sign-ins".to_owned())
             .spawn(move || {
                 let mut saved = Saved::default();
+                // What this instance last saved, or restored.
+                let mut base = Vec::new();
                 while let Ok(job) = jobs.recv() {
+                    if let Job::Restored(restored) = &job {
+                        base.clone_from(&restored.kept);
+                    }
                     let mut forgetting = matches!(job, Job::Forget(_));
                     let mut changed = apply(&mut saved, job);
                     let mut taken = 1;
                     // A burst is saved once, as it ends.
                     while let Ok(later) = jobs.try_recv() {
+                        if let Job::Restored(restored) = &later {
+                            base.clone_from(&restored.kept);
+                        }
                         forgetting |= matches!(later, Job::Forget(_));
                         changed |= apply(&mut saved, later);
                         taken += 1;
                     }
                     if changed {
-                        save(&vault, &mut saved, forgetting);
+                        save(&vault, &mut saved, &mut base, forgetting);
                     }
                     let (count, settled) = &*done;
                     if let Ok(mut count) = count.lock() {
@@ -269,6 +278,36 @@ mod tests {
         assert!(apply(&mut saved, Job::Seen(vec![cookie("sid")], now())));
         let text = record::encode(&saved.kept, saved.forgotten, now(), 64 * 1024).unwrap();
         assert_eq!(record::decode(&text, now()).kept.len(), 1);
+    }
+
+    /// Two instances, each signed in to its own site: both are saved, and
+    /// one signing out drops only its own.
+    #[test]
+    fn instances_keep_each_others_sign_ins() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::new(dir.path().join("browser-sign-ins"));
+        let one = Writer::new(vault.clone());
+        let other = Writer::new(vault.clone());
+        one.restored(Saved::default());
+        other.restored(Saved::default());
+        one.seen(vec![cookie("mine")], now());
+        one.flush();
+        other.seen(vec![cookie("theirs")], now());
+        other.flush();
+        let names = |vault: &Vault| {
+            let mut names: Vec<_> = vault
+                .read()
+                .kept
+                .iter()
+                .map(|kept| kept.properties["Name"].clone())
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names(&vault), ["mine", "theirs"]);
+        one.seen(Vec::new(), now());
+        one.flush();
+        assert_eq!(names(&vault), ["theirs"]);
     }
 
     #[test]
