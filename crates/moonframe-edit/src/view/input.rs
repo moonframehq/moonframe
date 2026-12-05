@@ -313,39 +313,12 @@ pub(crate) fn down(
                         Edge::End
                     };
                     let linked = doc.linked(&id);
-                    let frame = doc.frame();
-                    // The edge stays within the media of every linked clip
-                    // and leaves each at least a frame long.
-                    let (mut lo, mut hi) = (0.0f64, f64::INFINITY);
-                    for other in &linked {
-                        let Some((_, c)) = doc.clip(other) else {
-                            continue;
-                        };
-                        let length = c
-                            .media
-                            .as_ref()
-                            .and_then(|m| doc.media.get(m))
-                            .and_then(|m| m.duration);
-                        match edge {
-                            Edge::Start => {
-                                if c.media.is_some() {
-                                    lo = lo.max(c.start - c.source_in());
-                                }
-                                hi = hi.min(c.end() - frame);
-                            },
-                            Edge::End => {
-                                lo = lo.max(c.start + frame);
-                                if let Some(length) = length {
-                                    hi = hi.min(c.start + (length - c.source_in()));
-                                }
-                            },
-                        }
-                    }
                     let to = if edge == Edge::Start {
                         clip.start
                     } else {
                         clip.end()
                     };
+                    let (lo, hi) = trim_range(&doc, &linked, edge, to);
                     view.gesture = Some(Gesture::Trim {
                         targets: targets(view, &linked),
                         id,
@@ -528,6 +501,42 @@ fn released(view: &mut TimelineView, _: &MouseUpEvent, cx: &mut Context<Timeline
         },
     }
     cx.notify();
+}
+
+/// Where a trim of `edge` may take it, from `to`: the edges of `linked`
+/// all move by as much (`Op::Trim`), so each clip bounds how far, from its
+/// own edge, and the range is what all of them allow.
+fn trim_range(doc: &Document, linked: &[String], edge: Edge, to: f64) -> (f64, f64) {
+    let frame = doc.frame();
+    // How far each may move, from its own edge: within its media, after
+    // 0, and at least a frame long.
+    let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
+    for other in linked {
+        let Some((_, c)) = doc.clip(other) else {
+            continue;
+        };
+        let length = c
+            .media
+            .as_ref()
+            .and_then(|m| doc.media.get(m))
+            .and_then(|m| m.duration);
+        match edge {
+            Edge::Start => {
+                lo = lo.max(-c.start);
+                if c.media.is_some() {
+                    lo = lo.max(-c.source_in());
+                }
+                hi = hi.min(c.duration - frame);
+            },
+            Edge::End => {
+                lo = lo.max(frame - c.duration);
+                if let Some(length) = length {
+                    hi = hi.min(length - c.source_in() - c.duration);
+                }
+            },
+        }
+    }
+    (to + lo, to + hi)
 }
 
 /// What a drag of `ids` by `delta` says: a `Move` when the grabbed clip
@@ -744,12 +753,46 @@ pub(crate) fn key(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use {
-        super::moves,
+        super::{moves, trim_range},
         crate::{
             Clip, Document, Track, TrackKind,
-            ops::{Op, apply_all},
+            ops::{Edge, Op, apply, apply_all},
         },
     };
+
+    #[test]
+    fn linked_clips_of_other_lengths_trim_as_far_as_both_allow() {
+        // Picture 0–10 s linked to sound 2–12 s: both may end-trim to a
+        // second long, the picture's end then at 1 s.
+        let mut v1 = Track::new("V1", TrackKind::Video, "");
+        let mut a1 = Track::new("A1", TrackKind::Audio, "");
+        let mut v = Clip::text("v", "v", 0.0, 10.0);
+        let mut a = Clip::text("a", "a", 2.0, 10.0);
+        v.link = Some("l".into());
+        a.link = Some("l".into());
+        v1.clips = vec![v];
+        a1.clips = vec![a];
+        let mut doc = Document {
+            fps: 25.0,
+            tracks: vec![v1, a1],
+            ..Document::default()
+        };
+        let linked = doc.linked("v");
+        let (lo, hi) = trim_range(&doc, &linked, Edge::End, 10.0);
+        assert!((lo - 0.04).abs() < 1e-9, "{lo}");
+        assert!(hi.is_infinite());
+        apply(&mut doc, &Op::Trim {
+            clip: "v".into(),
+            edge: Edge::End,
+            to: 1.0,
+            ripple: false,
+        })
+        .unwrap();
+        assert_eq!(doc.clip("a").unwrap().1.duration, 1.0);
+        // From the start, the picture already at 0 holds both back.
+        let (lo, _) = trim_range(&doc, &linked, Edge::Start, 0.0);
+        assert_eq!(lo, 0.0);
+    }
 
     #[test]
     fn a_group_moves_as_one_operation() {

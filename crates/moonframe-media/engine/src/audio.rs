@@ -25,6 +25,11 @@ const DRIFT: f64 = 0.004;
 /// that the timestamps are broken (or made to exhaust memory), and the
 /// sound carries on after this much.
 const LONGEST_GAP: f64 = 60.;
+/// Frames of room past what a resampled frame should make, and a quarter
+/// of each flush's room: more than its filter holds back.
+const SLACK: usize = 256;
+/// The most flushes at a file's end: what is left goes in one or two.
+const FLUSHES: usize = 8;
 
 pub struct AudioSource {
     input: ffmpeg::format::context::Input,
@@ -47,6 +52,9 @@ pub struct AudioSource {
     /// The file time the next decoded sample should have, to keep a gap or
     /// an overlap in the middle of the file in its place.
     expected: Option<f64>,
+    /// The file's end was read: the decoder has all it will get.
+    fed: bool,
+    /// The decoder gave its last frame and the resampler its last sound.
     drained: bool,
 }
 
@@ -77,6 +85,7 @@ impl AudioSource {
             at: None,
             aligning: false,
             expected: None,
+            fed: false,
             drained: false,
         })
     }
@@ -122,6 +131,7 @@ impl AudioSource {
         self.at = Some(at);
         self.aligning = true;
         self.expected = None;
+        self.fed = false;
         self.drained = false;
     }
 
@@ -131,6 +141,12 @@ impl AudioSource {
         while self.decoder.receive_frame(&mut frame).is_err() {
             if self.drained {
                 return Ok(());
+            }
+            if self.fed {
+                // The decoder gave all it held past the file's end: what
+                // the resampler still holds is the last of the sound.
+                self.drained = true;
+                return self.flush();
             }
             self.feed()?;
         }
@@ -201,17 +217,56 @@ impl AudioSource {
                 .map_err(|error| format!("resampler: {error}"))?,
             ),
         };
-        let mut out = Frame::empty();
+        // Room for all the frame makes at the new rate, and some over: a
+        // frame sized for the input alone (as `run` makes one) would leave
+        // the rest of each frame in the resampler, later and later.
+        let room = (frame.samples() as u64 * u64::from(self.rate))
+            .div_ceil(u64::from(frame.rate().max(1))) as usize
+            + SLACK;
+        let mut out = Frame::new(
+            Sample::F32(sample::Type::Packed),
+            room,
+            ChannelLayout::default(i32::from(self.channels)),
+        );
         resampler
             .run(frame, &mut out)
             .map_err(|error| format!("resampler: {error}"))?;
+        Ok(self.samples(&out))
+    }
+
+    /// What the resampler still holds at the file's end, into the buffer:
+    /// its filter's few samples, taken until it gives no more.
+    fn flush(&mut self) -> Result<(), String> {
+        for _ in 0..FLUSHES {
+            let Some(resampler) = &mut self.resampler else {
+                return Ok(());
+            };
+            let mut out = Frame::new(
+                Sample::F32(sample::Type::Packed),
+                SLACK * 4,
+                ChannelLayout::default(i32::from(self.channels)),
+            );
+            resampler
+                .flush(&mut out)
+                .map_err(|error| format!("resampler: {error}"))?;
+            if out.samples() == 0 {
+                break;
+            }
+            let samples = self.samples(&out);
+            self.buffer.extend(samples);
+        }
+        Ok(())
+    }
+
+    /// The packed samples of a resampled frame.
+    fn samples(&self, out: &Frame) -> Vec<f32> {
         let count = out.samples() * usize::from(self.channels);
-        Ok(out.data(0)[..count * 4]
+        out.data(0)[..count * 4]
             .as_chunks::<4>()
             .0
             .iter()
             .map(|word| f32::from_le_bytes(*word))
-            .collect())
+            .collect()
     }
 
     fn feed(&mut self) -> Result<(), String> {
@@ -227,11 +282,62 @@ impl AudioSource {
                 Ok(()) => {},
                 Err(ffmpeg::Error::Eof) => {
                     let _ = self.decoder.send_eof();
-                    self.drained = true;
+                    self.fed = true;
                     return Ok(());
                 },
                 Err(error) => return Err(format!("reading: {error}")),
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::AudioSource;
+
+    /// A second of tone at 44.1 kHz in AAC, which the decoder and the
+    /// resampler (to 48 kHz) each hold some of back; `None` without the
+    /// `ffmpeg` command.
+    fn tone(dir: &std::path::Path) -> Option<String> {
+        let path = dir.join("tone.m4a");
+        let made = std::process::Command::new("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+            ])
+            .arg("sine=frequency=440:duration=1:sample_rate=44100")
+            .args(["-c:a", "aac"])
+            .arg(&path)
+            .status()
+            .ok()?;
+        made.success().then(|| path.to_string_lossy().into_owned())
+    }
+
+    #[test]
+    fn the_last_of_the_sound_is_heard() {
+        ffmpeg_next::init().unwrap();
+        let dir = std::env::temp_dir().join(format!("moonframe-audio-tail-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let Some(path) = tone(&dir) else {
+            eprintln!("no ffmpeg command: skipped");
+            return;
+        };
+        let mut source = AudioSource::open(&path, 48_000, 1).unwrap();
+        let mut out = Vec::new();
+        let mut at = 0.0;
+        while !source.ended() && out.len() < 96_000 {
+            source.read(at, 1024, &mut out).unwrap();
+            at += 1024.0 / 48_000.0;
+        }
+        let last = out.iter().rposition(|s| s.abs() > 1e-3).unwrap();
+        // Heard to within a millisecond of its end.
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(last + 48 >= 48_000, "the sound stops at sample {last}");
     }
 }
