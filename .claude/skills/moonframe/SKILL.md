@@ -1332,6 +1332,12 @@ end,
   (the built-in app, the user's folder, a profile's app package) may open
   a panel: never an installed package's, an embedder's entry or a scratch
   window, since a panel lies over every app and takes the keyboard.
+  `on_top = true` keeps the window above every other app's, there while
+  another app is in front (a meeting's compact window); `private = true`
+  leaves it out of screen captures, recordings and screen sharing. Either
+  or both, with any other key, as the window opens (macOS, so far:
+  elsewhere it opens as any window). The same rule as a panel's: only the
+  app's own mods ask for them.
   `closed = <msg>` beside `open` sends `<msg>` back to the asking mod,
   once, when that window closes (its close button or `close`); asking
   again replaces the message. It belongs to the window it was asked of: a

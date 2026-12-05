@@ -111,6 +111,7 @@ mod video;
 mod video;
 mod view_access;
 mod web_page;
+mod window_flags;
 mod window_material;
 mod zoom;
 

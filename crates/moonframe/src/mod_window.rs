@@ -91,6 +91,7 @@ impl ModWindow {
             (None, None) => (display_id, Bounds::centered(display_id, opens, cx)),
         };
         let panel = sizing.place.panel;
+        let (on_top, private) = (sizing.place.on_top, sizing.place.private);
         let material = crate::window_material::drawn(sizing.material);
         let dark = app.read(cx).dark();
         let options = WindowOptions {
@@ -126,6 +127,7 @@ impl ModWindow {
             ..Default::default()
         };
         cx.open_window(options, |window, cx| {
+            crate::window_flags::apply(window, on_top, private);
             let view = cx.new(|cx: &mut Context<Self>| {
                 let focus = cx.focus_handle();
                 focus.focus(window, cx);
