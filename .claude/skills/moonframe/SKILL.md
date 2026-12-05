@@ -612,7 +612,7 @@ ui.input { id = "docs-address", value = state.page.url, browser = "docs" }  -- i
   sign-ins and answers its opener (`postMessage`, `window.close()`). It
   stays hidden and untitled until a page of its own commits, keeps its
   main frame on those hosts, and closes if its first load ends without
-  one. A link opened in a new tab or window (a middle or modifier click,
+  one. At most four popups are open at once, across the app. A link opened in a new tab or window (a middle or modifier click,
   `target="_blank"`) is the mod's `open` as before.
 - **Content blocking** (a web page, macOS so far): `block` lists hosts
   whose loads are refused, each with its subdomains, and `hide` CSS

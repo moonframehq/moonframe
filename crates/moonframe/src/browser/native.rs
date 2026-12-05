@@ -102,7 +102,11 @@ mod platform {
             .with_download_started_handler(|_, _| false)
             .with_document_title_changed_handler(move |text| title.report(Event::Title(text)))
             .with_on_page_load_handler(move |event, url| {
-                loaded.page_at(&url);
+                // The page's own host, once a load commits and finishes:
+                // never one a failed navigation only started towards.
+                if matches!(event, PageLoadEvent::Finished) {
+                    loaded.page_at(&url);
+                }
                 load.report(match event {
                     PageLoadEvent::Started => Event::Started(url),
                     PageLoadEvent::Finished => Event::Finished(url),

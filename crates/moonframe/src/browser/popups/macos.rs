@@ -38,6 +38,10 @@ const POPUP: (f64, f64) = (500.0, 640.0);
 /// How long a popup may stay hidden on a blank page, loading nothing,
 /// before it goes: its opener never sent it anywhere.
 const BLANK_FOR: Duration = Duration::from_secs(15);
+/// How many popups may be open at once, across the app's pages: a page
+/// that keeps calling `window.open` gets no more windows past it (its
+/// address goes to the mod's `open`, as any refused one does).
+const MAX_POPUPS: usize = 4;
 
 thread_local! {
     /// The windows open now, with their views and delegates: kept until
@@ -62,6 +66,16 @@ pub(crate) fn popup(
     rule: Popups,
 ) -> Option<Retained<WKWebView>> {
     let main = MainThreadMarker::new()?;
+    prune();
+    let popups = OPEN.with_borrow(|open| {
+        open.iter()
+            .filter(|kept| kept.delegate.ivars().rule.is_some())
+            .count()
+    });
+    if popups >= MAX_POPUPS {
+        tracing::warn!("browser: {MAX_POPUPS} popups are open already; this one is refused");
+        return None;
+    }
     let size = features.size.map_or(POPUP, |size| {
         (
             size.width.clamp(200.0, 1600.0),

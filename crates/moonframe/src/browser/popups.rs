@@ -62,14 +62,17 @@ impl Popups {
         }
     }
 
-    /// The page is at `url`: its own host may take popups too.
+    /// The page finished loading `url`: its own host may take popups too,
+    /// if it is on the web; a page of no host (a blank or inline one) has
+    /// none. Called only for a load that finished, so a navigation that
+    /// failed before it committed never names the page's host.
     #[cfg_attr(
         not(all(feature = "browser", any(target_os = "macos", windows))),
         allow(dead_code)
     )]
     pub(super) fn page_at(&self, url: &str) {
-        if let (Ok(mut allowed), Some(host)) = (self.0.lock(), host_of(url)) {
-            allowed.page = Some(host);
+        if let Ok(mut allowed) = self.0.lock() {
+            allowed.page = host_of(url).filter(|_| on_the_web(url));
         }
     }
 
@@ -167,6 +170,19 @@ mod tests {
         let none = Popups::new(&[]);
         none.page_at("https://news.example/");
         assert!(!none.opens("https://news.example/x", true));
+    }
+
+    #[test]
+    fn only_a_page_on_the_web_names_its_own_host() {
+        let popups = Popups::new(&["login.example".to_owned()]);
+        popups.page_at("https://news.example/");
+        assert!(popups.allows("https://news.example/sso"));
+        for url in ["blob:https://evil.example/5f0c", "file://evil.example/x", "about:blank"] {
+            popups.page_at(url);
+            assert!(!popups.allows("https://evil.example/"), "{url}");
+            assert!(!popups.allows("https://news.example/sso"), "{url}");
+        }
+        assert!(popups.allows("https://login.example/"));
     }
 
     #[test]
