@@ -5,6 +5,7 @@
 //! `app::menu_bar`. Only macOS draws them (AppKit's `NSStatusItem`);
 //! elsewhere asking for one does nothing.
 
+mod drop;
 #[cfg(all(feature = "status-item", target_os = "macos"))]
 mod macos;
 
@@ -14,10 +15,12 @@ use {
     std::sync::OnceLock,
 };
 
-/// A menu line's click, for the app to deliver: `msg` for the mod `to`.
+/// A menu line's click, for the app to deliver: `msg` for the mod `to`,
+/// granted `grant` first (the files dropped on its item).
 pub(crate) struct Clicked {
     pub(crate) to: String,
     pub(crate) msg: Data,
+    pub(crate) grant: Vec<crate::render::images::Real>,
 }
 
 /// Where clicks go, once the app listens.
@@ -35,9 +38,7 @@ pub(crate) fn listen() -> Option<mpsc::UnboundedReceiver<Clicked>> {
     allow(dead_code)
 )]
 fn clicked(to: String, msg: Data) {
-    if let Some(clicks) = CLICKS.get() {
-        let _ = clicks.unbounded_send(Clicked { to, msg });
-    }
+    drop::dropped_on(to, msg, Vec::new());
 }
 
 /// An item as the platform draws it: what the mod asked, its files read.
@@ -51,6 +52,8 @@ pub(crate) struct Look {
     pub(crate) title: Option<String>,
     pub(crate) tooltip: Option<String>,
     pub(crate) menu: Vec<Line>,
+    /// What the mod hears when files or text are dropped on the item.
+    pub(crate) drop: Option<Data>,
 }
 
 #[cfg_attr(

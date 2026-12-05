@@ -49,7 +49,7 @@ pub use {
     pick_block::{PickBlock, PickedBlock},
     selection::{AccessibilityRequest, FrontApp, FrontSelection, MAX_SELECTION, SelectionRequest},
     share::Share,
-    status_item::{StatusEntry, StatusIcon, StatusItem, StatusLook},
+    status_item::{MAX_DROPPED, StatusEntry, StatusIcon, StatusItem, StatusLook},
     text::{Selected, TextOf, TextRequest},
     variants::TryVariant,
     window::{ScratchWindow, WindowRequest},

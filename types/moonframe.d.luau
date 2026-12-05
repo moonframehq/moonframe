@@ -4377,6 +4377,9 @@ export type StatusItemMsg = {
 	title: string?,
 	tooltip: string?,
 	items: { StatusLine }?,
+	-- Sent when files or text are dragged onto the icon, with `files` (at
+	-- most 20 paths) or `text` and `html` added.
+	drop: Data,
 }
 
 -- A line of a menu bar item's menu: "-", or an item whose click sends `msg`

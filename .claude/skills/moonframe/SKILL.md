@@ -1156,7 +1156,7 @@ ui.button { icon = "share", tooltip = "Share", to = "app:share",
 ```
 
 - `app:status-item`, `msg` `{ symbol | image, template?, title?, tooltip?,
-  items? }`: the mod's item in the menu bar (macOS), beside the clock. One
+  items?, drop? }`: the mod's item in the menu bar (macOS), beside the clock. One
   per mod: asking again changes it (send it only when what it shows
   changes, not every frame), `false` takes it away, and so does the mod
   going (reloaded without it, its package removed). A reload keeps it only
@@ -1170,7 +1170,11 @@ ui.button { icon = "share", tooltip = "Share", to = "app:share",
   menu: `"-"`, or `{ label, msg?, to?, enabled?, checked?, shortcut? }`; a
   click sends `msg` to the mod (or `to`), as a menu item's does; a line
   without `msg` is a heading, never clickable; `shortcut` only shows a key
-  beside the label (a hotkey's, say). `{ popup = items }` drops a menu down
+  beside the label (a hotkey's, say). `drop = <msg>` takes what is dragged
+  onto the icon: files (Finder) arrive as `{ ..., files = { paths } }` (at
+  most 20), else text as `text` and `html` (each at most 1 MiB), added to
+  `msg` as a drop on a window's `drop` is, so a menu bar capture keeps
+  them. `{ popup = items }` drops a menu down
   from the mod's item at once, as if clicked: what else there is when the
   hotkey's action has nothing to work on. Elsewhere than macOS it does
   nothing. What it sends goes to the front main window's mod, and the app
@@ -2183,8 +2187,13 @@ return mod {
 The shell (`main.luau` only) can add menus to the menu bar and say what the
 About panel shows. The host puts its app menu first (About <App>, Quit, named
 after the app's title), then the shell's menus, then View (a shell menu titled
-"View" merges into it), and the shell's Window and Help last. In Developer
-Mode, **View > Components…** opens the Components gallery.
+"View" merges into it), and the shell's Window and Help last. An Edit menu
+(Undo, Redo, Cut, Copy, Paste, Select All, acting on the field or selectable
+text in focus, each enabled only when that takes it) comes after the shell's
+File, or after the app menu; a shell menu titled "Edit" joins its items after
+those. A menu item names a window command as a button does: `{ label = "Enter
+Full Screen", command = "toggle-fullscreen", shortcut = "ctrl-secondary-f" }`.
+In Developer Mode, **View > Components…** opens the Components gallery.
 
 ```lua
 -- A typed local: items with `msg` and with `command` mix in one list.
