@@ -128,18 +128,19 @@ pub(super) fn settle(page: &Rc<Page>) {
             return;
         }
         let wanted = inner.lists.clone().filter(|_| inner.on);
-        let id = wanted.as_deref().map(identifier);
+        let json = wanted.as_deref().map(rules);
+        let id = json.as_deref().map(identifier);
         if id == inner.applied && inner.held.is_none() && !inner.stale {
             return;
         }
         inner.settling = true;
-        wanted.zip(id)
+        wanted.zip(json.zip(id))
     };
     let page = page.clone();
     match wanted {
         None => finish(&page, None, main),
-        Some((lists, id)) => {
-            with_rules(id.clone(), rules(&lists), main, move |found| match found {
+        Some((lists, (json, id))) => {
+            with_rules(id.clone(), json, main, move |found| match found {
                 Ok(list) => finish(&page, Some(Rules { id, lists, list }), main),
                 Err(error) => {
                     tracing::warn!("browser {}: {error}; it loads unblocked", page.outbox.key);

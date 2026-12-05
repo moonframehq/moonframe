@@ -123,22 +123,26 @@ fn a_change_to_the_lists_or_the_switch_is_noticed_once() {
     assert!(blocker.update(&element(None, false)));
 }
 
+fn identifier_of(lists: &Blocking) -> String {
+    identifier(&rules(lists))
+}
+
 #[test]
 fn the_lists_identifier_changes_with_them() {
-    let id = identifier(&lists());
-    assert_eq!(id, identifier(&lists()));
+    let id = identifier_of(&lists());
+    assert_eq!(id, identifier_of(&lists()));
     assert!(id.starts_with(PREFIX));
     let mut other = lists();
     other.hide[1].1.pop();
-    assert_ne!(id, identifier(&other));
+    assert_ne!(id, identifier_of(&other));
     // Joined differently, the same characters are other lists.
     let hosts = |hosts: &[&str]| Blocking {
         hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
         hide: Vec::new(),
     };
     assert_ne!(
-        identifier(&hosts(&["ab.example"])),
-        identifier(&hosts(&["a", "b.example"]))
+        identifier_of(&hosts(&["ab.example"])),
+        identifier_of(&hosts(&["a", "b.example"]))
     );
 }
 
@@ -157,12 +161,12 @@ fn where_one_sites_selectors_end_is_part_of_the_identifier() {
             .collect(),
     };
     assert_ne!(
-        identifier(&hide(&[("a.example", &[
+        identifier_of(&hide(&[("a.example", &[
             "b.example",
             "c.example",
             "d.example"
         ])])),
-        identifier(&hide(&[
+        identifier_of(&hide(&[
             ("a.example", &["b.example"]),
             ("c.example", &["d.example"])
         ]))

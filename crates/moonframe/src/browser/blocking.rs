@@ -110,31 +110,14 @@ pub(super) fn settle(page: &Rc<Page>) {
     let _ = page;
 }
 
-/// The name WebKit keeps `lists`' rules under: a SHA-256 of them, each
-/// list and item with its length, so different lists never share one.
+/// The name WebKit keeps `rules` (as [`rules`] writes them) under: a
+/// SHA-256 of them, so different rules never share one, and a change to
+/// how lists become rules gives them new names in place of rules saved
+/// by an earlier version.
 #[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
-fn identifier(lists: &Blocking) -> String {
-    let mut hash = Sha256::new();
-    let mut count = |count: usize| hash.update((count as u64).to_le_bytes());
-    count(lists.hosts.len());
-    count(lists.hide.len());
-    let mut eat = |bytes: &[u8]| {
-        hash.update((bytes.len() as u64).to_le_bytes());
-        hash.update(bytes);
-    };
-    for host in &lists.hosts {
-        eat(host.as_bytes());
-    }
-    for (site, selectors) in &lists.hide {
-        // Every site, `*`, is no host name.
-        eat(site.as_deref().unwrap_or("*").as_bytes());
-        eat(&(selectors.len() as u64).to_le_bytes());
-        for selector in selectors {
-            eat(selector.as_bytes());
-        }
-    }
+fn identifier(rules: &str) -> String {
     let mut name = PREFIX.to_owned();
-    for byte in hash.finalize() {
+    for byte in Sha256::digest(rules.as_bytes()) {
         let _ = write!(name, "{byte:02x}");
     }
     name
