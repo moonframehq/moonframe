@@ -168,6 +168,7 @@ pub(crate) fn menus(shell: &[AppMenu]) -> Vec<Menu> {
     crate::app_menu::join(&mut app, shell);
     let mut bar = vec![app];
     let mut view_items = Vec::new();
+    let mut edit_items = Vec::new();
     // Window and Help go last, after View, as macOS orders them.
     let mut last = Vec::new();
     for menu in shell
@@ -178,12 +179,15 @@ pub(crate) fn menus(shell: &[AppMenu]) -> Vec<Menu> {
         if menu.title == "View" {
             view_items.extend(items);
             view_items.push(MenuItem::separator());
+        } else if menu.title == crate::edit_menu::TITLE {
+            edit_items.extend(items);
         } else if matches!(menu.title.as_str(), "Window" | "Help") {
             last.push(Menu::new(menu.title.clone()).items(items));
         } else {
             bar.push(Menu::new(menu.title.clone()).items(items));
         }
     }
+    crate::edit_menu::place(&mut bar, edit_items);
     let shown = APPEARANCE.get();
     let appearances = [
         ("System", Appearance::System),

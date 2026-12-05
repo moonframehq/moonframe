@@ -23,7 +23,7 @@ Text-like elements take their main value positionally: `ui.text "hi"`,
 
 | Element | Use it for | Keys (besides children) |
 | --- | --- | --- |
-| `ui.row { ... }`, `ui.column { ... }` | any box of children; with `msg`/`command` the whole box is clickable (rows, tabs, tiles); `drag = true` makes it a title bar that moves the window | frame keys, `align`, `justify`, `wrap`, `selected`, `drag`, `key` (names it among its siblings: with a `transition` rule it grows in as it appears and shrinks away as it goes; with `rise` it fills its box and comes up from below it whole, once the one it replaces has sunk away; in a column that scrolls, scrolled down, the first keyed child showing stays where it is on screen as children arrive, go or move above it, in the GPUI window), `msg`/`to`, `command` or `window` (a mod opened in a window of its own), pointer keys, extras |
+| `ui.row { ... }`, `ui.column { ... }` | any box of children; with `msg`/`command` the whole box is clickable (rows, tabs, tiles); `drag = true` makes it a title bar that moves the window | frame keys, `align`, `justify`, `wrap`, `selected`, `drag`, `key` (names it among its siblings: with a `transition` rule it grows in as it appears and shrinks away as it goes; with `rise` it fills its box and comes up from below it whole, once the one it replaces has sunk away; in a column that scrolls, scrolled down, the first keyed child starting on screen stays where it is as children arrive, go or move above it, the next one showing when it goes itself, in the GPUI window), `msg`/`to`, `command` or `window` (a mod opened in a window of its own), pointer keys, extras |
 | `ui.panel { ... }` | a titled section with header actions over a body | frame keys, `title`, `actions = { elements }` |
 | `ui.hsplit { ... }`, `ui.vsplit { ... }` | areas the user resizes by dragging; a clicked divider also moves with the arrow keys (16 px, 64 with Shift), Home and End take the pane before it to its `min` and `max`, and a double-click puts back the `reset` size of a pane beside it (the one before, else after), else a starting `size` the same way; children must be `ui.pane` | `id`, `divider`, `resize` (sent once the user lets go of a divider, or moves it by key or double-click, with `sizes`, each pane's whole pixels in order, 0 for a hidden one: keep them in state and pass them back as the panes' `size`, and they survive a relaunch), `to` |
 | `ui.pane { ... }` | one side of a split; slides in and out when `visible` changes; `lazy = true` starts what it mounts only once it first shows, and keeps it asleep (not run, not drawn) while hidden | `size`, `reset` (the size a double-click on its divider puts it back to, apart from `size`: the app's default when `size` passes back the user's kept one; else the starting `size`), `min`, `max`, `fixed`, `visible`, `lazy`, `gap`, `padding`, `surface`, `scroll` |
@@ -220,12 +220,21 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   shape (`crosshair`, `grab`, `grabbing`, `ew-resize`, `ns-resize`,
   `nwse-resize`, `nesw-resize`, `move`, `pointer`, `text`, `not-allowed`).
 - **Drag and drop** (`row`, `column`): `carry = <data>` lets the user drag
-  it (a card, a row, a calendar event); a box of its size, the `carry`
+  it (a card, a row, a pane); a box of its size, the `carry`
   rule, follows the pointer while it dims, and a click still clicks.
+  `carry_on = "cmd" | "secondary" | "alt" | "ctrl" | "shift"` gates
+  dragging behind a modifier key so unmodified drags pass through to
+  inner controls (such as terminals or text inputs); `carry_label = <text>`
+  draws a compact chip beside the pointer instead of a full-sized box;
+  `carry_end = <msg>` fires when the drag finishes (`phase = "drop" | "outside" | "cancel"`
+  with window `x`, `y`, `carry`, and held modifiers). `app.modifiers`
+  exposes live `{ cmd, secondary, alt, ctrl, shift }` booleans (redrawing
+  only views that read it).
   `accept = <msg>` on another row or column is sent as it moves over it
   (`phase = "over"`), off it (`"leave"`) and is dropped on it (`"drop"`),
-  with `carry` (the data), `from` (the mod that drew it), and `x`, `y`
-  (fractions of the target's box: before or after a row's middle) added.
+  with `carry` (the data), `from` (the mod that drew it), `x`, `y`
+  (fractions of the target's box), held modifier booleans, and
+  `other_window = true` when dragged from another window added.
   The innermost target takes the drop; nothing follows a drop, so clear
   what `over` showed then. Other entered targets hear `leave` when the
   drag ends, including cancellation. Not with `pointer` or `drag`.
@@ -265,6 +274,13 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   every window, 0.8 to 2, kept across launches and read as `app.zoom`:
   text, controls and every length a mod gives grow; what the app tells
   mods about sizes stays in their own pixels.
+- **Variants:** `{ to = "app:variants", msg = { try = "/abs/x.variants",
+  variant = "b" } }` opens one version of the app from a folder
+  `moonframe variants` drew live, in a window of its own that keeps
+  nothing, once the user says yes in a system dialog. Only in Developer
+  Mode, only from the Variants tab's own mod for the folder it shows, and
+  never a variant that names another `binary` or `app` (the
+  `variant-grid` component's Try live).
 - **Text edits:** `{ to = "app:edit", msg = { field = "notes", wrap = {
   "**", "**" } } }` edits the mod's `ui.input` with that `id` around its
   selection, keeping undo and focus: `wrap` puts the two around it (or
@@ -301,7 +317,10 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   mod sizes it with `mod { window = { size = { width, height }, min_size
   = { width, height } } }`. `{ open = "/abs/folder", state = "scratch",
   title?, closed? }` opens the mod in a folder outside the app in a window
-  of its own whose state is thrown away as it closes.
+  of its own whose state is thrown away as it closes. `{ open = "<mod>",
+  panel = true }` opens it as a panel just below the pointer, over every
+  Space and full-screen app, without bringing the app forward, closed once
+  another window takes the keyboard.
 - **Extras** (`row`, `column`, `button`, `item`, `text`, `icon`, `image`,
   `badge`):
   - `tooltip = "text"` shows under the pointer, styled by the `tooltip` rule.
@@ -371,6 +390,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`markdown-editor`](#markdown-editor) | Content | Editing a markdown file of the project in a tab or a pane. For showing markdown without editing use `markdown`; for code read-only use `code-view`; for a short text field use `ui.input`. |
 | [`prose-editor`](#prose-editor) | Content | Writing long text: a draft, an article, notes, a journal, where the words are the whole screen. For a markdown file with a preview beside it use `markdown-editor`; for a short field in a form use `ui.input` (with `multiline` for a text area); for a chat box use `composer`. |
 | [`video-viewer`](#video-viewer) | Content | Previewing a camera or scanner, or inspecting a full-resolution frame, with an engine writing a frame ring (`ui.video`). The mod keeps `zoom` and `center`. For a picture in a file use `image-viewer`. |
+| [`waveform-editor`](#waveform-editor) | Content | Audio recording, voiceover capture, podcast editing, or sample trimming paired with `app.audio` (`provider:audio`) and `transport-bar`. For image/video colour exposure scopes use `waveform`; for compact chat voice notes use `audio-clip`. |
 | [`button-group`](#button-group) | Controls | Related actions or view modes side by side in a header: Unified \| Split, Uncommitted \| Branch, zoom − \| +. For a settings choice in a track use `segmented`; for separate quiet buttons use `toolbar`; for back/forward use `nav-buttons`. |
 | [`caffeine`](#caffeine) | Controls | A scan, render or copy that runs unattended: put it in a status bar or toolbar for the user to turn on. A mod that knows when its job starts and ends should send `app:awake` itself instead. |
 | [`chips`](#chips) | Controls | Filters over a list where any number can be on (Open, Mine, Has agent). For exactly one of a few use `segmented`; for read-only labels use `tags`; for a single on/off setting use `switch`. |
@@ -383,9 +403,10 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`segmented`](#segmented) | Controls | A setting with 2 to 4 short, mutually exclusive values (Light / Dark / System, All / Mine). For more or longer options use `dropdown`; for a vertical list with descriptions use `radio-group`; for switching documents or views use `tabs`; for actions rather than a choice use `button-group`. |
 | [`t3-composer`](#t3-composer) | Controls | Draw inside the mod enabled as the T3 writer. Handle project, draft, picker and cancel messages locally and observe app.t3.results[id] for delivery. |
 | [`toolbar`](#toolbar) | Controls | A row of small quiet buttons above a panel or list. For icon-only buttons use `icon-button`; for one-of-many choices use `segmented`. |
+| [`transport-bar`](#transport-bar) | Controls | Along the bottom of an audio recorder, waveform editor, or media studio paired with `waveform-editor` and `app.audio`. For an inline chat audio player use `audio-clip`; for a plain app footer use `status-bar`. |
 | [`agent-chat`](#agent-chat) | Data | Give an app a chat with Claude, Codex, OpenCode, pi or Gemini on the `chat` provider (crates/moonframe-chat) in a few lines; the mod must be in providers/chat's `starters`. For one run of an agent the app starts itself use `agent-run`; for a static message use `chat-message`; for a send box alone use `composer`. |
 | [`audio-clip`](#audio-clip) | Data | Voice notes, recorded clips, or inline audio attachments inside a chat stream. For live recording input levels use `audio-meter`; for image channel scopes use `waveform`. |
-| [`audio-meter`](#audio-meter) | Data | Sound levels while recording or playing, from values an engine published. For a fraction that isn't sound use `vertical-bar` or `meter`. |
+| [`audio-meter`](#audio-meter) | Data | Sound levels while recording or playing, from values an engine or `app.audio` published. Use `orientation = "horizontal"` with `scale = true` inside a `transport-bar`; use the default vertical orientation for a mixer meter bridge. For a fraction that isn't sound use `vertical-bar` or `meter`. |
 | [`avatar`](#avatar) | Data | Stand for a person, space, project or agent by its name: comment authors, chat members, workspace switchers, people lists. Use `comment-card` for an authored message (it draws one), `status-dot` for a state alone. |
 | [`avatar-stack`](#avatar-stack) | Data | Who is in a group, in a card or a row (38 investors, 3 reviewers), when their names matter less than how many. For one person use `avatar`; for a list of people use `list` or `table`. |
 | [`bar-chart`](#bar-chart) | Data | Counts over time or per category: tokens per day, runs per hour, alerts per device, stacked by kind. For a tiny live trend in a status bar use `sparkline`; for one fraction use `meter`; for one headline number use `stat-tile`. |
@@ -455,7 +476,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`usage-bar`](#usage-bar) | Data | A rate limit or quota with a reset (an AI plan's weekly or 5-hour window, an API budget), in a usage sheet or settings page. For a plain fraction use `meter`; for task progress use `progress`; for a single big number use `stat-tile`. |
 | [`vectorscope`](#vectorscope) | Data | Judging colour balance and saturation from points an engine measured and published (up to 480, thinned out; more are left out). For levels across the picture use `waveform`; for tones use `histogram`. |
 | [`vertical-bar`](#vertical-bar) | Data | A fraction in a row with no room for a horizontal bar: a host's CPU or memory beside its name in a sidebar, a queue's depth in a tab. For a bar with room to spread use `meter`; for a history use `sparkline`. |
-| [`waveform`](#waveform) | Data | Setting exposure or light against a picture's levels, from values an engine measured and published (a few hundred columns). For the spread of tones with no position use `histogram`; for hue and saturation use `vectorscope`. |
+| [`waveform`](#waveform) | Data | Setting exposure or light against a picture's levels, from values an engine measured and published (a few hundred columns). For an interactive audio waveform editor use `waveform-editor`; for the spread of tones with no position use `histogram`; for hue and saturation use `vectorscope`. |
 | [`week-calendar`](#week-calendar) | Data | Meetings, bookings or shifts placed in time: a day or week of hours where events span their length and overlapping ones share the column, or a month of them. For picking a day without events use `month-grid` or `day-strip`; for events in order without hours use `timeline`; for a day's list use `task-row`. |
 | [`commit-graph`](#commit-graph) | Developer | A repository's history with its branches. For a file's changes use `diff-view`, for a timeline of events `timeline`. |
 | [`banner`](#banner) | Feedback | A message across the whole window or pane that stays until dealt with: the current worktree's branch, a failed provider, an update ready. For a transient message use a toast (`ui.overlay` at `bottom-end`); for a status inside a row use `status-dot` or `ui.badge`; for an empty pane use `empty-state`. |
@@ -513,7 +534,9 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`pane-frame`](#pane-frame) | Layout | Framing each pane of a tiled workspace (a terminal, an agent, a log) with its own header and controls. The panes' sizes come from `ui.hsplit`/`ui.vsplit` (see `split-view`); this only draws the frame inside one. For a titled box of content use `card`; for a sidebar panel use `ui.panel`. |
 | [`settings-page`](#settings-page) | Layout | A whole preferences window or settings tab. It is made of `settings-nav` (the page list) and `settings-row` (each setting); use those directly for a different arrangement, `section` for a plain heading, `card` to box a group. |
 | [`side-panels`](#side-panels) | Layout | A three-column app (notes, mail, writing) whose sidebar and list the user hides to focus on the main area. The mod keeps `left` and `middle` and flips them from buttons in the panes' headers. For resizable panes, an inspector or a bottom panel use `split-view`; for a switcher over the list use `pill-tabs`. |
+| [`split-tree`](#split-tree) | Layout | A tiled workspace of movable panes — Ghostty terminals, agent chats, diffs, browsers — where users split, zoom and rearrange panes with Cmd-drag. For a fixed sidebar + main + inspector layout use `split-view`; for a single pane's chrome use `pane-frame`. |
 | [`split-view`](#split-view) | Layout | The body of a shell or a large mod: a sidebar, the main content and optional inspector and bottom panes the user can resize and toggle. It is plain `ui.hsplit`/`ui.vsplit` with `ui.pane` children; write those directly for any other arrangement. For framing each pane use `pane-frame`; for a scrolling page inside the main area use `page`. |
+| [`variant-grid`](#variant-grid) | Layout | Showing the user several versions of a whole app or screen at once so they can pick one: `moonframe variants open` builds a throwaway mod around it. For small ideas drawn live from components use `mockups`; for choices inside the app use `choice-cards`. |
 | [`activity-feed`](#activity-feed) | Lists | An inbox of conversation activity (mentions, thread replies, reactions, invites, pins) in a chat or workspace app. For system error/success/info alerts use `notification-drawer`; for email rows use `mail-row`; for chronological audit events use `timeline`. |
 | [`board-card`](#board-card) | Lists | Items in a `kanban-column`: deals, tickets, tasks, candidates. For a row in a list use `task-row` or `list`; for a pull request use `pr-row`. |
 | [`document-row`](#document-row) | Lists | The list of documents in a writing or notes app (drafts, articles, notes), stacked in a scrolling column beside the editor. For mail use `mail-row`; for tasks use `task-row`; for files in folders use `tree` or `file-tree`; for a plain row use `list`. |
@@ -572,7 +595,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`sidebar`](#sidebar) | Navigation | The whole left column of an app: workspaces, agents, settings categories. One group alone is `sidebar-section`; the narrow collapsed form is `rail`; a VS Code style icon strip beside it is `activity-bar`; nested rows are `tree`. |
 | [`sidebar-section`](#sidebar-section) | Navigation | A titled group of rows inside a sidebar ("Spaces", "Agents", "APPEARANCE"). The whole column is `sidebar`; a list heading with a status dot and `+` is `group-header`; a foldable card in a page is `collapsible`; a plain non-folding heading is `section`. |
 | [`tab-view`](#tab-view) | Navigation | Drawing the selected tab of a `tabbed` bar somewhere other than under it, from the `tabs/<id>` topic. `tabbed` uses it for its own content. |
-| [`tabbed`](#tabbed) | Navigation | Several terminals, browsers or tools in one place, opened and closed by the user, remembered across launches. For a strip whose tabs the mod keeps itself use `tabs`. |
+| [`tabbed`](#tabbed) | Navigation | Several terminals, browsers or tools in one place, opened, split, rearranged with Cmd-drag and remembered across launches. For a strip whose tabs the mod keeps itself use `tabs`. |
 | [`tabs`](#tabs) | Navigation | Switch between open documents, terminals or agent sessions, or between views of one panel. For 2 to 4 settings choices use `segmented`; for joined action buttons use `button-group`; for onboarding steps use `pager`. |
 | [`title-bar`](#title-bar) | Navigation | The top row of a window whose shell sets `titlebar = "hidden"`: pass `window = app.window` and it leaves room for macOS's traffic lights or draws its own window buttons elsewhere. Put `tabs` in its content. For a bar along the bottom use `status-bar`; for a path inside a pane use `breadcrumbs`; for a plain row of buttons use `toolbar`. |
 | [`voice-channel-item`](#voice-channel-item) | Navigation | Voice channels and huddles in a chat sidebar, showing who is connected right now, who is speaking, and who is muted, deafened, streaming or on camera. Pair with `huddle-bar` pinned at the bottom of the sidebar and `call-stage` for the main pane. |
@@ -674,6 +697,7 @@ diagram_card { diagram = { agent = "claude", document = { direction = "right", e
 | `to` | mod its own messages go to, if not the drawing one |
 | `undo` | show Undo these changes under an open conversation whose runs changed the app (`changed`, not yet `undone`): it sends `{ undo_thread = id }`; send the provider `{ undo = run }` for each of its runs, newest first |
 | `value` | the text; set it to "" after sending to clear the field |
+| `variants` | show Build variants beside Send, which sends this msg: an agent builds several versions of the attached element (or what the text names) and shows them side by side; usable with text or an attached element |
 
 **Styles:** `.feedback` `.feedback-action` `.feedback-action:hover` `.feedback-attached` `.feedback-body` `.feedback-chip` `.feedback-chip-at` `.feedback-chip-element` `.feedback-detail` `.feedback-done` `.feedback-error` `.feedback-failed` `.feedback-heading` `.feedback-history` `.feedback-item` `.feedback-item-head` `.feedback-item-head:hover` `.feedback-muted` `.feedback-note` `.feedback-reply` `.feedback-request` `.feedback-run` `.feedback-running` `.feedback-said` `.feedback-title` `.feedback-waiting`
 
@@ -1231,6 +1255,66 @@ video_viewer { controls = true, height = 280, source = "preview", width = 420 }
 
 A whole mod using it, with state: `app/components/demos/video-viewer.luau`.
 
+#### `waveform-editor`
+
+**Waveform Editor.** An Adobe Audition-style interactive audio waveform editor with overview minimap, time ruler, stereo/mono lanes, dB scale, playhead, click-to-seek, drag-to-select, recording overwrite colouring, zoom/pan, and file drop.
+
+**When:** Audio recording, voiceover capture, podcast editing, or sample trimming paired with `app.audio` (`provider:audio`) and `transport-bar`. For image/video colour exposure scopes use `waveform`; for compact chat voice notes use `audio-clip`.
+
+| Prop | Meaning |
+| --- | --- |
+| `channels` | list of { name?, min = { -1..0 }, max = { 0..1 }, color? } for the visible viewport (mono or stereo L/R) |
+| `color` | waveform fill colour (default #34d399) |
+| `drop` | message sent when audio files are dropped onto the editor, with `paths` added |
+| `duration` | total audio length in seconds (default 0) |
+| `empty_hint` | subtitle shown when duration is 0 |
+| `empty_title` | headline shown when duration is 0 (default "Press R to record") |
+| `height` | fixed height in pixels (default: fill parent via grow) |
+| `id` | keeps drag state distinct when multiple editors live in one mod (default "main") |
+| `overview` | optional full-clip peak channels for the top minimap strip (defaults to `channels`) |
+| `pan` | message sent on overview scrub or horizontal wheel, with `view_start` and `view_end` added |
+| `playhead` | current playhead position in seconds (default 0) |
+| `recording` | true while actively recording |
+| `recording_color` | active recording / overwrite colour (default #f87171) |
+| `recording_range` | optional active recording / punch-in overwrite range { start, end } in seconds, drawn in `recording_color` |
+| `seek` | message sent on waveform click or ruler click, with `seconds`, `fraction`, and `clear_selection` added |
+| `select` | message sent on drag-to-select, with `start`, `end`, and `phase` (move/up) added |
+| `selection` | optional selected range { start, end } in seconds |
+| `show_db_scale` | show the right-hand dB scale gutter (-6, -∞, -6) (default true) |
+| `show_overview` | show the top overview minimap strip (default true) |
+| `show_ruler` | show the time ruler above the lanes (default true) |
+| `to` | mod to send messages to, if not the drawing one |
+| `view_end` | right edge of the zoomed viewport as a 0..1 fraction of `duration` (default 1) |
+| `view_start` | left edge of the zoomed viewport as a 0..1 fraction of `duration` (default 0) |
+| `zoom` | message sent on wheel zoom, with `factor` and `anchor` (0..1) added |
+
+**Styles:** `.waveform-center-line` `.waveform-channel-tag` `.waveform-db-gutter` `.waveform-db-label` `.waveform-editor` `.waveform-empty-hint` `.waveform-empty-title` `.waveform-guide` `.waveform-lane` `.waveform-lane-last` `.waveform-overview` `.waveform-overview-shade` `.waveform-overview-window` `.waveform-playhead` `.waveform-playhead-cap` `.waveform-ruler` `.waveform-ruler-label` `.waveform-ruler-minor` `.waveform-ruler-tick` `.waveform-selection` `.waveform-selection-end`
+
+```lua
+local waveform_editor = use "waveform-editor"
+
+-- `state.audio` is the private `{ event = "audio", ... }` snapshot sent by
+-- `provider:audio` to mods listed in its `[settings] recorders`.
+waveform_editor {
+	channels = state.audio.waveform,
+	overview = state.audio.overview,
+	duration = state.audio.duration,
+	playhead = state.audio.playhead,
+	selection = state.audio.selection,
+	recording_range = state.audio.recording_range,
+	recording = state.audio.state == "recording",
+	view_start = state.audio.view_start,
+	view_end = state.audio.view_end,
+	seek = "seek",
+	select = "select",
+	pan = "pan",
+	zoom = "zoom",
+	drop = "drop-wav",
+}
+```
+
+A whole mod using it, with state: `app/components/demos/waveform-editor.luau`.
+
 ### Controls
 
 #### `button-group`
@@ -1629,6 +1713,70 @@ toolbar { buttons = { { label = "New", msg = "new" }, { label = "Refresh", msg =
 
 A whole mod using it, with state: `app/components/demos/toolbar.luau`.
 
+#### `transport-bar`
+
+**Transport Bar.** An audio transport bar with tabular timecode, playback/record/loop/zoom buttons, horizontal stereo dBFS meter, and input device selector.
+
+**When:** Along the bottom of an audio recorder, waveform editor, or media studio paired with `waveform-editor` and `app.audio`. For an inline chat audio player use `audio-clip`; for a plain app footer use `status-bar`.
+
+| Prop | Meaning |
+| --- | --- |
+| `can_play` | false dims play/return buttons when nothing is recorded (default true) |
+| `can_zoom` | false dims zoom buttons when nothing is recorded (default true) |
+| `device_event` | message key sent when a device is picked (default "device") |
+| `device_label` | explicit label shown on the device button |
+| `devices` | optional `dropdown` options for the microphone / input device picker |
+| `devices_open` | true while the device menu is open |
+| `dismiss_devices` | message sent when the device menu closes |
+| `levels` | optional list of { name?, level, peak? } in dBFS for the horizontal `audio-meter` |
+| `looping` | true when loop playback is enabled |
+| `meter_tooltip` | tooltip over the level meter (default "Level while recording and playing") |
+| `meter_width` | width of the horizontal level meter in pixels (default 128) |
+| `playing` | true while playing back (shows pause icon) |
+| `recording` | true while recording (highlights timecode and record button in danger) |
+| `return_start` | message sent when Return to Start is clicked |
+| `selected_device` | id of the selected input device |
+| `status` | muted caption under the timecode (e.g. "Recording", "Playing", "No selection") |
+| `time` | current playhead or recording time in seconds, formatted m:ss.mmm (default 0) |
+| `to` | mod to send messages to, if not the drawing one |
+| `toggle_devices` | message sent when the device button is clicked |
+| `toggle_loop` | message sent when Loop is clicked |
+| `toggle_play` | message sent when Play / Pause is clicked |
+| `toggle_record` | message sent when Record / Stop is clicked |
+| `trailing` | optional extra elements on the far right |
+| `zoom_fit` | message sent when Zoom to Fit is clicked |
+| `zoom_in` | message sent when Zoom In is clicked |
+| `zoom_out` | message sent when Zoom Out is clicked |
+
+**Styles:** `.transport-bar` `.transport-btn` `.transport-btn:hover` `.transport-btn:selected` `.transport-btn-dim` `.transport-divider` `.transport-rec` `.transport-rec:hover` `.transport-rec-active` `.transport-rec-dot` `.transport-rec-stop` `.transport-status` `.transport-status-rec` `.transport-time` `.transport-time-rec`
+
+```lua
+local transport_bar = use "transport-bar"
+
+transport_bar {
+	time = state.audio.playhead,
+	playing = state.audio.state == "playing",
+	recording = state.audio.state == "recording",
+	looping = state.audio.looping,
+	can_play = state.audio.duration > 0,
+	return_start = "return-start",
+	toggle_play = "toggle-play",
+	toggle_record = "toggle-record",
+	toggle_loop = "toggle-loop",
+	zoom_out = "zoom-out",
+	zoom_in = "zoom-in",
+	zoom_fit = "zoom-fit",
+	levels = state.audio.levels,
+	devices = device_options,
+	selected_device = state.audio.input_device or "default",
+	devices_open = state.devices_open,
+	toggle_devices = "toggle-devices",
+	dismiss_devices = "close-devices",
+}
+```
+
+A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
+
 ### Data
 
 #### `agent-chat`
@@ -1725,25 +1873,30 @@ A whole mod using it, with state: `app/components/demos/audio-clip.luau`.
 
 #### `audio-meter`
 
-**Audio Meter.** A vertical bar per channel in dBFS, with a held peak and colours near full scale.
+**Audio Meter.** Vertical or horizontal sound level bars per channel in dBFS, with green/amber/red zones, a held peak marker, and an optional dB scale.
 
-**When:** Sound levels while recording or playing, from values an engine published. For a fraction that isn't sound use `vertical-bar` or `meter`.
+**When:** Sound levels while recording or playing, from values an engine or `app.audio` published. Use `orientation = "horizontal"` with `scale = true` inside a `transport-bar`; use the default vertical orientation for a mixer meter bridge. For a fraction that isn't sound use `vertical-bar` or `meter`.
 
 | Prop | Meaning |
 | --- | --- |
-| `bar` | each bar's width in pixels (default 10) |
+| `bar` | each bar's thickness in pixels (default 10 vertical, 5 horizontal) |
 | `channels` | list of { level, peak?, name? }, levels in dBFS (0 is full scale) |
-| `danger` | the level it turns to the danger colour at (default -3) |
-| `floor` | the level at the bottom, in dBFS (default -60) |
-| `height` | pixels (default 140) |
-| `warn` | the level it turns to the warning colour at (default -12) |
+| `danger` | the level where the danger zone starts, in dBFS (default -3) |
+| `floor` | the level at the quiet end, in dBFS (default -60) |
+| `height` | bar length in pixels when vertical (default 140) |
+| `marks` | dB values labelled when `scale` is true (default { -48, -36, -24, -12, 0 }) |
+| `orientation` | "vertical" (default, meter bridge) or "horizontal" (stacked L/R bars for a transport bar) |
+| `scale` | show dB tick labels along the meter (default false) |
+| `tooltip` | hover tooltip text (e.g. "Level while recording and playing") |
+| `warn` | the level where the amber zone starts, in dBFS (default -12) |
+| `width` | bar length in pixels when horizontal (default 140) |
 
-**Styles:** `.audio-meter-danger` `.audio-meter-fill` `.audio-meter-label` `.audio-meter-peak` `.audio-meter-track` `.audio-meter-warn`
+**Styles:** `.audio-meter-danger` `.audio-meter-fill` `.audio-meter-label` `.audio-meter-mark` `.audio-meter-peak` `.audio-meter-track` `.audio-meter-warn`
 
 ```lua
 local audio_meter = use "audio-meter"
 
-audio_meter { channels = { { level = -18, name = "L", peak = -9 }, { level = -14, name = "R", peak = -2 } }, height = 120 }
+audio_meter { channels = { { level = -14, name = "L", peak = -6 }, { level = -8, name = "R", peak = -2 } }, orientation = "horizontal", scale = true, tooltip = "Level while recording and playing", width = 160 }
 ```
 
 A whole mod using it, with state: `app/components/demos/audio-meter.luau`.
@@ -3807,7 +3960,7 @@ vertical_bar { label = "MEM", value = 0.5 }
 
 **Waveform.** A picture's levels across its width: each column's lowest and highest value per channel, overlaid or as an RGB parade, over graticule lines.
 
-**When:** Setting exposure or light against a picture's levels, from values an engine measured and published (a few hundred columns). For the spread of tones with no position use `histogram`; for hue and saturation use `vectorscope`.
+**When:** Setting exposure or light against a picture's levels, from values an engine measured and published (a few hundred columns). For an interactive audio waveform editor use `waveform-editor`; for the spread of tones with no position use `histogram`; for hue and saturation use `vectorscope`.
 
 | Prop | Meaning |
 | --- | --- |
@@ -4872,7 +5025,7 @@ A whole mod using it, with state: `app/components/demos/radio-group.luau`.
 | `recipients` | the chips: addresses, or { name?, email, invalid? } (shown by name, the address under the pointer; `invalid` in the danger colour) |
 | `remove` | key of the message a chip's × sends, default "remove": { remove = index } |
 | `submit` | sent on Enter, with `value`: add the highlighted suggestion or the typed address |
-| `suggestions` | contacts matching the text: { name?, email }; a menu under the field while there are some |
+| `suggestions` | contacts matching the text: { name?, email, src? }, `src` the person's picture (as `avatar`'s: a file, not a URL) shown as a small round avatar instead of the person icon; a menu under the field while there are some |
 | `to` | mod to send its messages to, if not the drawing one |
 | `trailing` | elements at the line's right end (Cc and Bcc buttons) |
 | `value` | the typed text; set it to "" after adding a recipient |
@@ -5578,9 +5731,16 @@ A whole mod using it, with state: `app/components/demos/page.luau`.
 | Prop | Meaning |
 | --- | --- |
 | `[children]` | the body: a `ui.terminal`, a log, any content |
+| `accept` | msg sent when another carried pane moves over, leaves or drops on this pane |
 | `actions` | more elements before the built-in buttons |
+| `carry` | data carried when dragging this pane (from the header, and from anywhere in the pane when `carry_on` is set) |
+| `carry_end` | msg sent when a drag of this pane ends (`drop`, `outside` or `cancel`) |
+| `carry_label` | compact chip text under the pointer while dragged (defaults to `title`) |
+| `carry_on` | modifier key (`cmd`, `secondary`, `alt`, `ctrl`, `shift`) that lets the whole pane be dragged without fighting text selection |
 | `click_focus` | a click anywhere in the body that no control takes sends `focus` too |
 | `close` | msg for the close button (omit to hide it) |
+| `drop_zone` | drop preview highlight over this pane: `left`, `right`, `top`, `bottom` or `center` |
+| `float_pane` | msg for a float/pop-out button (omit to hide it) |
 | `focus` | msg sent when the header's title is clicked |
 | `focused` | accent border: the pane that takes keys |
 | `header` | "top" (default) or "bottom" |
@@ -5588,6 +5748,7 @@ A whole mod using it, with state: `app/components/demos/page.luau`.
 | `icon` | icon before the title (agent-claude, terminal, git-branch...) |
 | `leading` | elements before the icon (a status dot) |
 | `menu` | msg for a chevron after the title (a menu of what the pane shows); omit for none |
+| `movable` | highlights the frame and shows a grip handle while a move modifier (such as Cmd) is held |
 | `split_down` | msg for the split-down button (omit to hide it) |
 | `split_right` | msg for the split-right button (omit to hide it) |
 | `status` | working (spinner), blocked (a "Needs you" chip), done or idle (a dot) |
@@ -5597,7 +5758,7 @@ A whole mod using it, with state: `app/components/demos/page.luau`.
 | `zoom` | msg for the zoom button (omit to hide it) |
 | `zoomed` | the zoom button shows restore |
 
-**Styles:** `.pane-frame` `.pane-frame-body` `.pane-frame-chevron` `.pane-frame-focus` `.pane-frame-focused` `.pane-frame-header` `.pane-frame-header-bottom` `.pane-frame-header-top` `.pane-frame-icon` `.pane-frame-menu` `.pane-frame-menu:hover` `.pane-frame-subtitle` `.pane-frame-title`
+**Styles:** `.pane-frame` `.pane-frame-body` `.pane-frame-chevron` `.pane-frame-drop` `.pane-frame-focus` `.pane-frame-focused` `.pane-frame-header` `.pane-frame-header-bottom` `.pane-frame-header-top` `.pane-frame-icon` `.pane-frame-menu` `.pane-frame-menu:hover` `.pane-frame-movable` `.pane-frame-subtitle` `.pane-frame-title`
 
 ```lua
 local pane_frame = use "pane-frame"
@@ -5687,6 +5848,52 @@ side_panels {
 
 A whole mod using it, with state: `app/components/demos/side-panels.luau`.
 
+#### `split-tree`
+
+**Split tree.** Resizable binary split tree of panes with modifier-gated drag-to-move (Cmd-drag over any pane, including terminals) and 5-zone drop preview.
+
+**When:** A tiled workspace of movable panes — Ghostty terminals, agent chats, diffs, browsers — where users split, zoom and rearrange panes with Cmd-drag. For a fixed sidebar + main + inspector layout use `split-view`; for a single pane's chrome use `pane-frame`.
+
+| Prop | Meaning |
+| --- | --- |
+| `accept` | string, table template, or `(leaf) -> msg` for each leaf's `accept` drop handler |
+| `carry_end` | msg sent when a pane drag finishes (`drop`, `outside`, `cancel`) |
+| `carry_on` | modifier key gating whole-pane drag (`secondary` default, `cmd`, `alt`, `ctrl`, `shift`, or `false`) |
+| `divider` | false hides hairlines until hovered (default true) |
+| `drop_area` | optional tree-wide normalized `{ left, top, width, height }` drop preview overlay |
+| `drop_target` | leaf `id` currently hovered by a carried pane |
+| `drop_zone` | highlighted zone on `drop_target`: `left`, `right`, `top`, `bottom`, or `center` |
+| `height` | fixed height in pixels; leave unset to grow |
+| `labels` | optional map of leaf `id` -> compact drag chip text |
+| `min_height` | minimum height in pixels for vertical splits (default 90) |
+| `min_width` | minimum width in pixels for horizontal splits (default 160) |
+| `movable` | highlights leaves while the move modifier is held (`app.modifiers.secondary`) |
+| `panes` | map of leaf `id` -> element to draw inside each leaf |
+| `render` | optional `(leaf) -> Element` builder for leaves not in `panes` |
+| `root` | binary tree `{ id, kind = 'row' \| 'column' \| 'leaf', a?, b?, title? }` |
+| `scope` | optional scope tag added to carried payloads so targets can ignore foreign drags |
+| `to` | mod to send `accept` and `carry_end` msgs to |
+| `zoomed` | leaf `id` shown full-bleed instead of the full tree |
+
+**Styles:** `.split-tree-drop` `.split-tree-leaf` `.split-tree-movable`
+
+```lua
+local split_tree = use "split-tree"
+
+split_tree {
+	root = state.root,
+	panes = panes,
+	zoomed = state.zoom,
+	carry_on = "secondary",
+	accept = "pane_drop",
+	drop_target = state.drop and state.drop.target,
+	drop_zone = state.drop and state.drop.zone,
+	movable = app.modifiers.secondary,
+}
+```
+
+A whole mod using it, with state: `app/components/demos/split-tree.luau`.
+
 #### `split-view`
 
 **Split view.** Sidebar, main area, inspector and bottom panel in resizable splits, each side shown or hidden by a prop.
@@ -5725,6 +5932,38 @@ split_view {
 ```
 
 A whole mod using it, with state: `app/components/demos/split-view.luau`.
+
+#### `variant-grid`
+
+**Variant grid.** Whole-app variants as a grid of tiles, each a picture of the app with its letter and name; a click zooms one with Try live and Pick.
+
+**When:** Showing the user several versions of a whole app or screen at once so they can pick one: `moonframe variants open` builds a throwaway mod around it. For small ideas drawn live from components use `mockups`; for choices inside the app use `choice-cards`.
+
+| Prop | Meaning |
+| --- | --- |
+| `ask` | what the user asked for, shown on top and quoted in Pick |
+| `dark` | show the dark pictures where there are: pass `app.dark` |
+| `dir` | the variants folder, quoted in Pick |
+| `hidden` | set of variant ids the user closed |
+| `measure` | msg sent with the grid's `width` and `height` as it lays out and resizes |
+| `size` | { width, height } each variant was drawn at; default { 1280, 800 } |
+| `to` | mod the `{ grid = ... }` messages go to: `zoom` (with `index`), `close`, `step` (with `by`), `hide` (with `id`), `show-all`, `try` (with `key`) |
+| `variants` | list of { id, key, title, note?, image?, image_dark? } |
+| `width` | the width to lay the tiles out in (what `measure` said); default 1200 |
+| `zoomed` | index of the variant shown big, or nil |
+
+**Styles:** `.variant-grid-close` `.variant-grid-close:hover` `.variant-grid-head` `.variant-grid-letter` `.variant-grid-more` `.variant-grid-more:hover` `.variant-grid-note` `.variant-grid-shot` `.variant-grid-tile` `.variant-grid-tile:hover` `.variant-grid-zoom`
+
+```lua
+local grid = use "variant-grid"
+
+grid { ask = "a busier status bar", dir = "/repo/design/status.variants", size = { 1280, 800 },
+	width = state.width, measure = "measured", zoomed = state.zoomed, hidden = state.hidden,
+	variants = {
+		{ id = "A", key = "a", title = "Now", note = "Today's app.", image = "~/.cache/moonframe/images/variants/x/a.png" },
+		{ id = "B", key = "b", title = "Pills", note = "Each value in a pill." },
+	} }
+```
 
 ### Lists
 
@@ -7864,35 +8103,44 @@ A whole mod using it, with state: `app/components/demos/sidebar-section.luau`.
 
 #### `tab-view`
 
-**Tab view.** One tab's content from its record: its component with the tab's props, or an instance of its mod.
+**Tab view.** One tab's content from its record (single pane or split tree): its component with the tab's props, or an instance of its mod, with optional Cmd-move pane support.
 
 **When:** Drawing the selected tab of a `tabbed` bar somewhere other than under it, from the `tabs/<id>` topic. `tabbed` uses it for its own content.
 
 | Prop | Meaning |
 | --- | --- |
-| `kind` | its entry in `app.kinds` |
-| `tab` | the tab: { id, kind, title?, props }, as `tabbed` publishes it |
+| `default_cwd` | working directory injected for terminal panes without an explicit `cwd` |
+| `drop_area` | optional tree-wide normalized `{ left, top, width, height }` drop preview overlay |
+| `drop_target` | leaf id currently hovered by a carried pane or tab |
+| `drop_zone` | active drop zone (`left`, `right`, `top`, `bottom`, or `center`) |
+| `kind` | its entry in `app.kinds` (for single-pane callers) |
+| `kinds` | full `app.kinds` list so split tabs resolve each leaf's kind |
+| `movable` | highlights frames while the move modifier is held (`app.modifiers.secondary`) |
+| `scope` | drag scope (such as `tabs:main`) enabling Cmd-drag whole-pane moves and 5-zone drop preview via `split-tree` |
+| `tab` | the tab: { id, kind, title?, props, root?, panes?, focus?, zoom? }, as `tabbed` publishes it |
+| `wait_cwd` | delays starting terminal panes until `default_cwd` is known |
 
 ```lua
 local tab_view = use "tab-view"
 
 -- in a mod that subscribes to "tabs/main":
-tab_view { tab = state.tab, kind = kind_of(app.kinds, state.tab.kind) }
+tab_view { tab = state.tab, kinds = app.kinds, scope = "tabs:main", movable = app.modifiers.secondary }
 ```
 
 #### `tabbed`
 
-**Tabbed.** A tab bar that keeps its tabs, which are saved: + opens a menu of kinds (terminals, browsers, files, any component or mod with a `tab` entry), and each tab shows its kind.
+**Tabbed.** A tab bar that keeps its tabs and split panes, which are saved: + opens a menu of kinds, tabs drag to reorder or split into the workspace, and Cmd-dragging any pane swaps, re-splits, or moves it across tabs.
 
-**When:** Several terminals, browsers or tools in one place, opened and closed by the user, remembered across launches. For a strip whose tabs the mod keeps itself use `tabs`.
+**When:** Several terminals, browsers or tools in one place, opened, split, rearranged with Cmd-drag and remembered across launches. For a strip whose tabs the mod keeps itself use `tabs`.
 
 | Prop | Meaning |
 | --- | --- |
 | `id` | names this tab bar: its tabs are kept under it, and published on `tabs/<id>` |
 | `offer` | kinds the + menu offers; all of `app.kinds` when unset |
-| `show` | "bar" draws only the strip, its content drawn elsewhere from the `tabs/<id>` topic with `tab-view`; "both" (default) draws the content under it |
+| `show` | "bar" draws only the strip, its content drawn elsewhere from the `tabs/<id>` topic with `tab-view` or `split-tree`; "both" (default) draws the content under it |
 | `start` | kind of the first tab, as `app.kinds` names it ("component:terminal"), and of a new one whenever the last closes: the bar is never left empty |
 | `variant` | the strip's look, as `tabs` takes it; by default the stylesheet's `looks.tabs`, else "classic" |
+| `viewer` | optional mod name (such as `editor`) receiving the full selected tab directly so split pane records and props stay off the shared `tabs/<id>` topic |
 
 ```lua
 local tabbed = use "tabbed"
@@ -7909,6 +8157,8 @@ tabbed { id = "example", start = "component:terminal" }
 | Prop | Meaning |
 | --- | --- |
 | `add` | message for a + button after the tabs; no button when unset |
+| `add_accept` | message sent when a carried item moves over, leaves, or drops on the + button |
+| `add_drop_over` | highlights the + button as a live drop target (`.tabs-drop`) |
 | `add_menu` | a menu the + button opens under itself: { open, dismiss (message on a click outside), content, width? } |
 | `closable` | show × on every tab, not only the selected one |
 | `close` | key of the message the × sends, default "close": { close = id } |
@@ -7917,12 +8167,12 @@ tabbed { id = "example", start = "component:terminal" }
 | `grow` | stretch the tabs to share the width equally |
 | `in_bar` | drawn in a title bar or toolbar with its own bottom line: the strip draws no line of its own (`.tabs-in-bar`) |
 | `selected` | id of the selected tab |
-| `tabs` | list of { id, label, icon?, status? ("working" spinner, "blocked", "done", "idle" dot), badge? (count or text), closable? (false: never a ×), tooltip?, msg? (sent instead of the select message) } |
+| `tabs` | list of { id, label, icon?, status? ("working" spinner, "blocked", "done", "idle" dot), badge? (count or text), closable? (false: never a ×), tooltip?, msg? (sent instead of the select message), carry?, carry_label?, carry_end?, accept?, drop_over? } |
 | `to` | mod to send messages to, if not the drawing one |
 | `variant` | "pills" (default), "underline", "outline", "cards", "compact", "classic", "square" "curved" (the selected tab joins what is under the strip: put the strip right on top of a card of the same color) or "browser" (grey fixed-width tabs, the selected one white and raised: give `width`); or any look a stylesheet defines with `.tabs-<look>` and `.tabs-<look>-tab` rules |
 | `width` | each tab's width in pixels: labels truncate and the × sits at the far end, as in a browser |
 
-**Styles:** `.tabs` `.tabs-add` `.tabs-add:hover` `.tabs-badge` `.tabs-browser` `.tabs-browser-idle:hover` `.tabs-browser-tab` `.tabs-browser-tab:selected` `.tabs-cards` `.tabs-cards-idle:hover` `.tabs-cards-tab` `.tabs-cards-tab:selected` `.tabs-classic` `.tabs-classic-idle:hover` `.tabs-classic-tab` `.tabs-classic-tab:selected` `.tabs-close` `.tabs-close:hover` `.tabs-compact` `.tabs-compact-tab` `.tabs-compact-tab:selected` `.tabs-curved` `.tabs-curved-idle:hover` `.tabs-curved-tab` `.tabs-curved-tab:selected` `.tabs-dot` `.tabs-dot-blocked` `.tabs-dot-done` `.tabs-dot-idle` `.tabs-icon` `.tabs-idle:hover` `.tabs-in-bar` `.tabs-label` `.tabs-outline-tab` `.tabs-outline-tab:selected` `.tabs-pills-tab` `.tabs-pills-tab:selected` `.tabs-shoulder` `.tabs-shoulder-left` `.tabs-shoulder-right` `.tabs-spinner` `.tabs-square` `.tabs-square-idle:hover` `.tabs-square-tab` `.tabs-square-tab:selected` `.tabs-tab` `.tabs-tab:selected` `.tabs-underline` `.tabs-underline-idle:hover` `.tabs-underline-tab` `.tabs-underline-tab:selected`
+**Styles:** `.tabs` `.tabs-add` `.tabs-add:hover` `.tabs-badge` `.tabs-browser` `.tabs-browser-idle:hover` `.tabs-browser-tab` `.tabs-browser-tab:selected` `.tabs-cards` `.tabs-cards-idle:hover` `.tabs-cards-tab` `.tabs-cards-tab:selected` `.tabs-classic` `.tabs-classic-idle:hover` `.tabs-classic-tab` `.tabs-classic-tab:selected` `.tabs-close` `.tabs-close:hover` `.tabs-compact` `.tabs-compact-tab` `.tabs-compact-tab:selected` `.tabs-curved` `.tabs-curved-idle:hover` `.tabs-curved-tab` `.tabs-curved-tab:selected` `.tabs-dot` `.tabs-dot-blocked` `.tabs-dot-done` `.tabs-dot-idle` `.tabs-drop` `.tabs-icon` `.tabs-idle:hover` `.tabs-in-bar` `.tabs-label` `.tabs-outline-tab` `.tabs-outline-tab:selected` `.tabs-pills-tab` `.tabs-pills-tab:selected` `.tabs-shoulder` `.tabs-shoulder-left` `.tabs-shoulder-right` `.tabs-spinner` `.tabs-square` `.tabs-square-idle:hover` `.tabs-square-tab` `.tabs-square-tab:selected` `.tabs-tab` `.tabs-tab:selected` `.tabs-underline` `.tabs-underline-idle:hover` `.tabs-underline-tab` `.tabs-underline-tab:selected`
 
 ```lua
 local tabs = use "tabs"
@@ -8374,7 +8624,7 @@ A whole mod using it, with state: `app/components/demos/lightbox.luau`.
 | `expand` | key of the message an item with a submenu sends, default "expand": { expand = id } |
 | `expanded` | id of the item whose submenu shows beside it (on the right, or the left near the window's edge); a click on an item with `items` sends { expand = id } (the mod sets this, or clears it on a second click) |
 | `highlighted` | the keyboard-highlighted row: an item id, or its index in `items` |
-| `items` | list of { id, label, icon?, avatar? (a name: a small round `avatar` instead of the icon), dot? (a colour: a small round dot instead of the icon), shortcut? (kbd keys, "cmd-s"), checked? (true/false shows the check column), danger?, disabled?, detail? (muted text on the right), subtitle? (a muted line under the label, cut to the row's width like it), tooltip? (the row's, under the pointer), items? (a submenu: the same kinds of entries, one level deep), msg? (sent instead of the default) }, the string "separator", or { heading = "Text" } |
+| `items` | list of { id, label, icon?, avatar? (a name: a small round `avatar` instead of the icon), avatar_src? (the person's picture in that avatar, as `avatar`'s `src`; a missing file leaves the coloured circle, without the initial), dot? (a colour: a small round dot instead of the icon), shortcut? (kbd keys, "cmd-s"), checked? (true/false shows the check column), danger?, disabled?, detail? (muted text on the right), subtitle? (a muted line under the label, cut to the row's width like it), tooltip? (the row's, under the pointer), items? (a submenu: the same kinds of entries, one level deep), msg? (sent instead of the default) }, the string "separator", or { heading = "Text" } |
 | `max_height` | cap the menu height in pixels and scroll; changing `highlighted` reveals that row |
 | `submenu_highlighted` | the keyboard-highlighted row of the open submenu: an id or an index |
 | `submenu_width` | the submenu's width in pixels (default 200) |

@@ -9,6 +9,9 @@ pub(super) const POINTER: &[&str] = &[
     "wheel",
     "drop",
     "carry",
+    "carry_on",
+    "carry_label",
+    "carry_end",
     "accept",
     "hover",
     "range",
@@ -29,6 +32,9 @@ impl Pointer {
             wheel: fields.get("wheel")?,
             drop: fields.get("drop")?,
             carry: fields.get("carry")?,
+            carry_on: fields.get("carry_on")?,
+            carry_label: fields.get("carry_label")?,
+            carry_end: fields.get("carry_end")?,
             accept: fields.get("accept")?,
             to: fields.get("to")?,
             hover: fields.get("hover")?.unwrap_or(false),
@@ -53,6 +59,24 @@ impl Pointer {
                 .key("range")
                 .fail("`range` adds a `value` to `pointer` messages; give `pointer` too"));
         }
+        if pointer.carry_on.is_some() && pointer.carry.is_none() {
+            return Err(fields
+                .cx()
+                .key("carry_on")
+                .fail("`carry_on` gates `carry`; give `carry` too"));
+        }
+        if pointer.carry_label.is_some() && pointer.carry.is_none() {
+            return Err(fields
+                .cx()
+                .key("carry_label")
+                .fail("`carry_label` labels a carried drag; give `carry` too"));
+        }
+        if pointer.carry_end.is_some() && pointer.carry.is_none() {
+            return Err(fields
+                .cx()
+                .key("carry_end")
+                .fail("`carry_end` reports the end of a carried drag; give `carry` too"));
+        }
         if pointer.carry.is_some() && pointer.press.is_some() {
             return Err(fields.cx().key("carry").fail(
                 "`carry` and `pointer` both follow a press; a carried row hears its drop through \
@@ -68,6 +92,7 @@ impl Pointer {
             "pointer",
             "wheel",
             "drop",
+            "carry_end",
             "accept",
             "rotate",
             "smart_zoom",

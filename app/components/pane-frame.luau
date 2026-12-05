@@ -13,12 +13,20 @@ type Props = {
 	status: string?,
 	focused: boolean?,
 	zoomed: boolean?,
+	movable: boolean?,
 	header: string?,
 	focus: any,
 	split_right: any,
 	split_down: any,
+	float_pane: any,
 	zoom: any,
 	close: any,
+	carry: any,
+	carry_on: string?,
+	carry_label: string?,
+	carry_end: any,
+	accept: any,
+	drop_zone: string?,
 	actions: { any }?,
 	leading: { any }?,
 	menu: any,
@@ -26,6 +34,14 @@ type Props = {
 	to: string?,
 	height: number?,
 	[number]: any,
+}
+
+local DROP_AREAS: { [string]: Area } = {
+	left = { left = 0, top = 0, width = 0.5, height = 1 },
+	right = { left = 0.5, top = 0, width = 0.5, height = 1 },
+	top = { left = 0, top = 0, width = 1, height = 0.5 },
+	bottom = { left = 0, top = 0.5, width = 1, height = 0.5 },
+	center = { left = 0, top = 0, width = 1, height = 1 },
 }
 
 -- The children in order. `ipairs` and `#` stop at the first `nil`, which a
@@ -58,12 +74,20 @@ return component {
 		["status"] = "working (spinner), blocked (a \"Needs you\" chip), done or idle (a dot)",
 		["focused"] = "accent border: the pane that takes keys",
 		["zoomed"] = "the zoom button shows restore",
+		["movable"] = "highlights the frame and shows a grip handle while a move modifier (such as Cmd) is held",
 		["header"] = "\"top\" (default) or \"bottom\"",
 		["focus"] = "msg sent when the header's title is clicked",
 		["split_right"] = "msg for the split-right button (omit to hide it)",
 		["split_down"] = "msg for the split-down button (omit to hide it)",
+		["float_pane"] = "msg for a float/pop-out button (omit to hide it)",
 		["zoom"] = "msg for the zoom button (omit to hide it)",
 		["close"] = "msg for the close button (omit to hide it)",
+		["carry"] = "data carried when dragging this pane (from the header, and from anywhere in the pane when `carry_on` is set)",
+		["carry_on"] = "modifier key (`cmd`, `secondary`, `alt`, `ctrl`, `shift`) that lets the whole pane be dragged without fighting text selection",
+		["carry_label"] = "compact chip text under the pointer while dragged (defaults to `title`)",
+		["carry_end"] = "msg sent when a drag of this pane ends (`drop`, `outside` or `cancel`)",
+		["accept"] = "msg sent when another carried pane moves over, leaves or drops on this pane",
+		["drop_zone"] = "drop preview highlight over this pane: `left`, `right`, `top`, `bottom` or `center`",
 		["actions"] = "more elements before the built-in buttons",
 		["leading"] = "elements before the icon (a status dot)",
 		["menu"] = "msg for a chevron after the title (a menu of what the pane shows); omit for none",
@@ -75,6 +99,8 @@ return component {
 	styles = {
 		[".pane-frame"] = { background = "background", border = "all", border_color = "border", radius = 8, gap = 0 },
 		[".pane-frame-focused"] = { border_color = "accent/70" },
+		[".pane-frame-movable"] = { border_color = "accent/45" },
+		[".pane-frame-drop"] = { background = "accent/16", border = "all", border_color = "accent", radius = 8 },
 		[".pane-frame-header"] = { padding = { 3, 6, 3, 10 }, gap = 8, size = "small" },
 		[".pane-frame-header-top"] = { border = "bottom", border_color = "border" },
 		[".pane-frame-header-bottom"] = { border = "top", border_color = "border" },
@@ -133,9 +159,14 @@ pane_frame { title = "claude", icon = "agent-claude", subtitle = "~/code/ledger-
 		end
 		add(props.split_right, "square-split-horizontal", "Split right")
 		add(props.split_down, "square-split-vertical", "Split down")
+		add(props.float_pane, "picture-in-picture", "Float pane")
 		add(props.zoom, if props.zoomed then "minimize-2" else "maximize-2", if props.zoomed then "Restore" else "Zoom")
 		add(props.close, "close", "Close")
 
+		local chip = if props.carry ~= nil then (props.carry_label or props.title) else nil
+		local pane_carry = props.carry ~= nil and props.carry_on ~= nil
+		local header_sends = props.focus ~= nil or (props.carry ~= nil and props.carry_end ~= nil)
+		local outer_sends = props.accept ~= nil or (pane_carry and props.carry_end ~= nil)
 		local bottom = props.header == "bottom"
 		local header = ui.row {
 			class = { "pane-frame-header", if bottom then "pane-frame-header-bottom" else "pane-frame-header-top" },
@@ -147,7 +178,12 @@ pane_frame { title = "claude", icon = "agent-claude", subtitle = "~/code/ledger-
 				grow = true,
 				align = "center",
 				msg = props.focus,
-				to = props.to,
+				to = if header_sends then props.to else nil,
+				carry = props.carry,
+				carry_label = chip,
+				carry_end = if props.carry ~= nil then props.carry_end else nil,
+				cursor = if props.carry ~= nil then "grab" else nil,
+				props.movable and ui.icon { name = "grip-vertical", class = "pane-frame-icon", size = "small" },
 				props.leading ~= nil and ui.row { gap = "small", align = "center", shrink = false, table.unpack(props.leading) },
 				props.icon ~= nil and ui.icon { name = props.icon :: any, class = "pane-frame-icon" },
 				if props.menu ~= nil
@@ -173,13 +209,29 @@ pane_frame { title = "claude", icon = "agent-claude", subtitle = "~/code/ledger-
 			to = if props.click_focus then props.to else nil,
 			table.unpack(positional(props)),
 		}
+		local drop_area = if props.drop_zone then DROP_AREAS[props.drop_zone] else nil
+		local drop_overlay = drop_area and ui.row { class = "pane-frame-drop", area = drop_area }
+
+		local classes = { "pane-frame" }
+		if props.focused then
+			classes[#classes + 1] = "pane-frame-focused"
+		elseif props.movable then
+			classes[#classes + 1] = "pane-frame-movable"
+		end
 
 		return ui.column {
-			class = if props.focused then "pane-frame pane-frame-focused" else "pane-frame",
+			class = classes,
 			grow = props.height == nil,
 			height = props.height,
+			carry = if pane_carry then props.carry else nil,
+			carry_on = if pane_carry then props.carry_on :: any else nil,
+			carry_label = if pane_carry then chip else nil,
+			carry_end = if pane_carry then props.carry_end else nil,
+			accept = props.accept,
+			to = if outer_sends then props.to else nil,
 			if bottom then body else header,
 			if bottom then header else body,
+			drop_overlay or false,
 		}
 	end,
 }

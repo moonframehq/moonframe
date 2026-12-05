@@ -372,6 +372,7 @@ pub(crate) fn add(app: &mut App<Ui>, main: &mut Ui) {
         // Made when first opened, not at launch.
         let window = App::new(spec)
             .chrome(chrome)
+            .modifier_keys()
             .windowless()
             .on_close(closed)
             .init(move || ui);
