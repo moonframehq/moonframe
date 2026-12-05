@@ -639,16 +639,18 @@ fn anchor_of(block: &str) -> Option<&str> {
 }
 
 /// Where a setext heading's title ends (before the line break ahead of its
-/// underline), or `None` for any other block.
+/// underline), or `None` for any other block: only text [`split_blocks`]
+/// reads as one heading, never a list item with an underline-like line.
 fn setext_title_end(block: &str) -> Option<usize> {
     let trimmed = block.trim_end_matches(['\r', '\n']);
     let (title, underline) = trimmed.rsplit_once('\n')?;
     let title = title.trim_end_matches('\r');
-    (parse_atx_heading(title).is_none()
-        && fence_marker(title.lines().next().unwrap_or("")).is_none()
-        && !title.trim().is_empty()
-        && setext_level(underline).is_some())
-    .then_some(title.len())
+    let heading = matches!(
+        split_blocks(trimmed).as_slice(),
+        [only] if only.kind == BlockKind::Heading
+    );
+    (heading && parse_atx_heading(title).is_none() && setext_level(underline).is_some())
+        .then_some(title.len())
 }
 
 /// What to append to `block` to anchor it: ` ^id` ending its last line, or, after
@@ -926,6 +928,19 @@ mod tests {
         assert!(renamed.contains(&format!("## Mine ^{id}\n")), "{renamed}");
         let again = ensure_block_anchor(&anchored_doc, 5).unwrap();
         assert_eq!(again, (anchored_doc.clone(), id.clone()));
+    }
+
+    #[test]
+    fn a_list_item_with_an_underline_like_line_is_anchored_at_its_end() {
+        let doc = "- item\n  ---\n";
+        let (anchored_doc, id) = ensure_block_anchor(doc, 1).unwrap();
+        assert!(
+            anchored_doc.ends_with(&format!("  --- ^{id}\n")),
+            "{anchored_doc}"
+        );
+        let again = ensure_block_anchor(&anchored_doc, 1).unwrap();
+        assert_eq!(again, (anchored_doc.clone(), id.clone()));
+        assert!(replace_block(&anchored_doc, &id, "- other").is_ok());
     }
 
     #[test]
