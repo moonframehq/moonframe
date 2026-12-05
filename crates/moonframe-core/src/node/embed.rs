@@ -73,6 +73,10 @@ pub struct Browser {
     /// host, for this mod, across launches. Without it the storage lasts
     /// while the page is open.
     pub storage: Option<String>,
+    /// Hosts its pages may open sign-in popups onto (`window.open` with a
+    /// size), besides the page's own host: windows of their own sharing
+    /// its data store. None for a folder app.
+    pub popups: Vec<String>,
     /// What a web page's view refuses and hides (`block`, `hide`), shared
     /// as the element is rebuilt each frame; none for a folder app.
     pub block: Option<std::sync::Arc<Blocking>>,

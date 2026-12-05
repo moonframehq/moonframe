@@ -48,6 +48,7 @@ impl Browsers {
             document: Some(RefCell::new(document)),
             folder: None,
             dark: Cell::new(None),
+            popups: super::popups::Popups::default(),
             blocking: super::blocking::Blocker::default(),
             window: Cell::new(None),
             handoff: app_keys::Handoff::default(),

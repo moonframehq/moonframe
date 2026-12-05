@@ -25,8 +25,11 @@ mod kept_cookies;
 #[cfg(all(feature = "browser", target_os = "macos"))]
 mod keys;
 mod native;
+mod popups;
 pub(crate) mod sealed;
 // keep-sorted end
+
+pub(crate) use popups::web_window;
 
 use {
     crate::app::MoonframeApp,
@@ -53,8 +56,12 @@ use {
     allow(dead_code)
 )]
 pub(crate) enum Build {
-    /// Web pages, from this address.
-    Web { url: String, local: Arc<AtomicBool> },
+    /// Web pages, from this address, and where their popups may go.
+    Web {
+        url: String,
+        local: Arc<AtomicBool>,
+        popups: popups::Popups,
+    },
     /// A `ui.document`'s sealed HTML.
     Sealed,
     /// A folder app.
@@ -225,6 +232,8 @@ pub(crate) struct Page {
     dark: Cell<Option<bool>>,
     /// A folder app's.
     folder: Option<AppFolder>,
+    /// Where a web page's sign-in popups may go.
+    popups: popups::Popups,
     /// What a web page blocks, and where that stands.
     blocking: blocking::Blocker,
     /// The window its view was built in, which a key it hands back reaches.
@@ -265,6 +274,7 @@ impl Page {
             (None, None) => Build::Web {
                 url: self.blocking.first(url),
                 local: self.local.clone(),
+                popups: self.popups.clone(),
             },
         };
         native::start(self.clone(), build, self.outbox.clone(), window, cx);
@@ -315,6 +325,7 @@ impl Page {
         let mut state = self.state.borrow_mut();
         state.navigate = element.navigate.clone();
         state.loading = element.loading.clone();
+        self.popups.set_hosts(&element.popups);
         if state.zoom != element.zoom {
             state.zoom = element.zoom;
             if let Some(view) = &*self.native.borrow() {
@@ -713,6 +724,7 @@ impl Browsers {
             document: None,
             dark: Cell::new(None),
             folder,
+            popups: popups::Popups::new(&element.popups),
             blocking: blocking::Blocker::new(element),
             window: Cell::new(None),
             handoff: app_keys::Handoff::default(),

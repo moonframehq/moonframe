@@ -23,6 +23,7 @@ fn element(block: Option<Blocking>, blocking: bool) -> Browser {
         loading: None,
         folder: None,
         storage: None,
+        popups: Vec::new(),
         block: block.map(Arc::new),
         blocking,
     }

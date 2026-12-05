@@ -284,6 +284,7 @@ mod tests {
                 loading: None,
                 folder: None,
                 storage: None,
+                popups: Vec::new(),
                 block: None,
                 blocking: true,
             })

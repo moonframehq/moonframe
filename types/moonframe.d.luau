@@ -2823,6 +2823,11 @@ export type BrowserProps = {
 	navigate: Data,
 	-- Sent as a load starts and finishes, with `loading` and `url` added.
 	loading: Data,
+	-- Hosts (with their subdomains) its pages may open sign-in popups onto,
+	-- besides the page's own: a `window.open` with a size opens a window of
+	-- its own that shares the page's sign-ins and answers its opener (macOS).
+	-- At most 64.
+	popups: { string }?,
 	-- Content blocking for a web page (macOS, so far): loads from these hosts
 	-- and their subdomains are refused, and look to the page like empty
 	-- successes (a script or picture loads empty, a fetch answers 200), which
@@ -4394,6 +4399,11 @@ export type ZoomMsg = {
 	scale: number,
 }
 
+-- What `{ to = "app:web-window", msg = ... }` opens: an https address in a
+-- window of its own sharing the app's browsers' sign-ins (macOS; elsewhere
+-- the system's browser).
+export type WebWindowMsg = { open: string }
+
 -- What `{ to = "app:privacy", msg = ... }` asks: whether the app is allowed
 -- what a pane of System Settings' Privacy & Security guards (`reply` comes
 -- back with `allowed` and `check`), read without asking unless `prompt`;
@@ -4599,7 +4609,7 @@ export type DevtoolsMsg =
 -- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
 -- `"app:devtools"` (`msg` a `DevtoolsMsg`), `"app:capture"` (`msg` a `CaptureMsg`), `"app:share"` (`msg` a `ShareMsg`), `"app:selection"` (`msg` a `SelectionMsg`), `"app:accessibility"` (`msg` an `AccessibilityMsg`), `"app:status-item"` (`msg` a
--- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:variants"` (`msg` a `VariantsMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
+-- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
 export type Send = {
 	to: string,
 	msg: Data,

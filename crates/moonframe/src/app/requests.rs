@@ -4,8 +4,9 @@
 use super::*;
 
 impl MoonframeApp {
-    /// Whether a mod may bring another app forward now (`app:open`,
-    /// System Settings for `app:privacy`): a few times in a burst at most.
+    /// Whether a mod may bring another app or window forward now
+    /// (`app:open`, `app:web-window`, System Settings for `app:privacy`): a
+    /// few times in a burst at most.
     pub(crate) fn may_open(&mut self) -> bool {
         self.alerts.may_open()
     }
@@ -87,6 +88,14 @@ impl MoonframeApp {
             Request::Privacy(request) => self.privacy_request(from, request, cx),
             Request::Text(request) => self.text_request(from, request, cx),
             Request::Zoom(scale) => self.set_zoom(from, scale, cx),
+            Request::WebWindow(url) => {
+                if self.may_open() {
+                    crate::browser::web_window(&url, cx);
+                } else {
+                    // Not the address: it may carry a sign-in token.
+                    tracing::warn!("{from}: `app:web-window` asked too often; not opened");
+                }
+            },
             Request::Variants(asked) => self.variants_request(from, asked, window, cx),
             Request::Open(url) => {
                 if self.may_open() {

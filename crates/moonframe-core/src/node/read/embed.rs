@@ -54,8 +54,8 @@ pub(super) fn plain_id(value: &Value, cx: &Cx) -> Result<String, Error> {
 
 impl Build for Browser {
     const KEYS: &'static [&'static [&'static str]] = &[TYPE, LOOK, &[
-        "id", "url", "folder", "storage", "zoom", "navigate", "loading", "block", "hide",
-        "blocking",
+        "id", "url", "folder", "storage", "zoom", "navigate", "loading", "popups", "block",
+        "hide", "blocking",
     ]];
 
     fn build(_: Element, fields: &Fields, _: &mut Tree<'_>) -> Result<Self, Error> {
@@ -73,6 +73,15 @@ impl Build for Browser {
                 .cx()
                 .key("storage")
                 .fail("`storage` keeps a folder app's localStorage: it goes with `folder`"));
+        }
+        let popups = fields
+            .get::<hosts::PopupHosts>("popups")?
+            .map_or_else(Vec::new, |hosts| hosts.0);
+        if folder.is_some() && !popups.is_empty() {
+            return Err(fields
+                .cx()
+                .key("popups")
+                .fail("`popups` is for web pages, not a folder app"));
         }
         let block = Blocking {
             hosts: fields
@@ -93,6 +102,7 @@ impl Build for Browser {
             id: fields
                 .get::<BrowserId>("id")?
                 .map_or_else(|| "browser".to_owned(), |id| id.0),
+            popups,
             block: (!block.is_empty()).then(|| std::sync::Arc::new(block)),
             blocking: fields.get("blocking")?.unwrap_or(true),
             url,

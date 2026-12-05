@@ -370,7 +370,7 @@ moonframe-frames   = { optional = true, workspace = true }
 block2.workspace = true
 objc2.workspace  = true
 objc2-app-kit    = { features = ["NSAppearance", "NSBezierPath", "NSBitmapImageRep", "NSButton", "NSButtonCell", "NSCell", "NSColor", "NSControl", "NSDockTile", "NSDragging", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSImageView", "NSMenu", "NSMenuItem", "NSPanel", "NSPasteboard", "NSPasteboardItem", "NSPrintInfo", "NSPrintOperation", "NSRunningApplication", "NSSavePanel", "NSScreen", "NSSharingService", "NSSound", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace", "block2"], workspace = true }
-objc2-foundation = { features = ["NSArray", "NSData", "NSDate", "NSDictionary", "NSGeometry", "NSHTTPCookie", "NSNotification", "NSOperation", "NSPropertyList", "NSURL", "NSValue"], workspace = true }
+objc2-foundation = { features = ["NSArray", "NSData", "NSDate", "NSDictionary", "NSGeometry", "NSHTTPCookie", "NSNotification", "NSOperation", "NSPropertyList", "NSURL", "NSURLRequest", "NSValue"], workspace = true }
 # Finding the AppKit window a trackpad gesture happened in.
 raw-window-handle.workspace = true
 # `app:notify`: system notifications, and hearing their clicks.
@@ -388,7 +388,7 @@ libc.workspace   = true
 objc2-vision.workspace = true
 # `ui.browser`'s kept sign-ins, where the app keeps its secrets.
 herdr-credentials = { optional = true, workspace = true }
-objc2-web-kit     = { features = ["WKContentRuleList", "WKContentRuleListStore", "WKContentWorld", "WKFrameInfo", "WKHTTPCookieStore", "WKNavigation", "WKNavigationDelegate", "WKPreferences", "WKSnapshotConfiguration", "WKUserContentController", "WKUserScript", "WKWebViewConfiguration", "WKWebpagePreferences", "WKWebsiteDataStore", "block2"], optional = true, workspace = true }
+objc2-web-kit     = { features = ["WKContentRuleList", "WKContentRuleListStore", "WKContentWorld", "WKFrameInfo", "WKHTTPCookieStore", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKPreferences", "WKSnapshotConfiguration", "WKUIDelegate", "WKUserContentController", "WKUserScript", "WKWebViewConfiguration", "WKWebpagePreferences", "WKWebsiteDataStore", "WKWindowFeatures", "block2"], optional = true, workspace = true }
 secrecy           = { optional = true, workspace = true }
 
 # wry has no working GPUI child-view backend on Linux yet; a `ui.browser`

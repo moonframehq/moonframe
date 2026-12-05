@@ -69,8 +69,14 @@ mod platform {
 
     /// The builder for a page going to `url`, reporting to `outbox`; `local`
     /// says whether the page shows a file.
-    fn builder(url: String, outbox: Outbox, local: Arc<AtomicBool>) -> WebViewBuilder<'static> {
+    fn builder(
+        url: String,
+        outbox: Outbox,
+        local: Arc<AtomicBool>,
+        popups: super::super::popups::Popups,
+    ) -> WebViewBuilder<'static> {
         let (title, load, open) = (outbox.clone(), outbox.clone(), outbox);
+        let (opens, loaded) = (popups.clone(), popups);
         WebViewBuilder::new()
             .with_url(url)
             // Built hidden and unfocused: it shows where the layout puts it,
@@ -79,7 +85,16 @@ mod platform {
             .with_focused(false)
             .with_bounds(Rect::default())
             .with_navigation_handler(move |url| navigable(&url, local.load(Ordering::Relaxed)))
-            .with_new_window_req_handler(move |url, _| {
+            .with_new_window_req_handler(move |url, features| {
+                // A sign-in popup onto a host the element lists.
+                #[cfg(target_os = "macos")]
+                if opens.opens(&url, features.size.is_some())
+                    && let Some(webview) = super::super::popups::macos::popup(&features, opens.clone())
+                {
+                    return NewWindowResponse::Create { webview };
+                }
+                #[cfg(not(target_os = "macos"))]
+                let _ = (&opens, features);
                 open.report(Event::Open(url));
                 NewWindowResponse::Deny
             })
@@ -87,6 +102,12 @@ mod platform {
             .with_download_started_handler(|_, _| false)
             .with_document_title_changed_handler(move |text| title.report(Event::Title(text)))
             .with_on_page_load_handler(move |event, url| {
+                // The page's own host, once its document commits: wry's
+                // `Started` comes from WebKit's `didCommitNavigation` and
+                // WebView2's `ContentLoading`, both after the commit, with
+                // the committed address; never one a failed navigation
+                // only started towards.
+                loaded.page_at(&url);
                 load.report(match event {
                     PageLoadEvent::Started => Event::Started(url),
                     PageLoadEvent::Finished => Event::Finished(url),
@@ -316,7 +337,7 @@ mod platform {
         let restored = web.then(|| super::super::kept_cookies::restored(cx.background_executor()));
         let builder = match build {
             Build::Sealed => sealed_builder(outbox),
-            Build::Web { url, local } => builder(url, outbox, local),
+            Build::Web { url, local, popups } => builder(url, outbox, local, popups),
             Build::Folder(serve) => folder_builder(serve, outbox),
         };
         window
