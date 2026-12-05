@@ -21,7 +21,7 @@ export type Edge = "none" | "all" | "top" | "bottom" | "left" | "right"
 export type Border = boolean | Edge
 export type Direction = "row" | "column"
 export type Variant = "normal" | "primary" | "ghost" | "outline" | "danger"
-export type Command = "quit" | "relaunch" | "reload" | "toggle-theme" | "show-themes" | "inspect" | "minimize" | "maximize" | "toggle-fullscreen" | "close-window" | "check-for-updates" | "new-window" | "activate" | BrowserCommand
+export type Command = "quit" | "relaunch" | "reload" | "toggle-theme" | "show-themes" | "inspect" | "minimize" | "maximize" | "toggle-fullscreen" | "close-window" | "check-for-updates" | "forget-sign-ins" | "new-window" | "activate" | BrowserCommand
 -- Run on the `ui.browser` the control's `browser` key names.
 export type BrowserCommand = "browser-back" | "browser-forward" | "browser-reload" | "browser-stop" | "browser-open"
 
@@ -2875,6 +2875,14 @@ export type DocumentProps = {
 	-- and `edited`, whether it was typed into since the last `done` (or
 	-- since it loaded): skip saving a blur that changed nothing.
 	done: Data,
+	-- Text to mark wherever it shows, ignoring case, as `ui.markdown`'s;
+	-- up to 256 bytes.
+	find: string?,
+	-- Which match is current, from 1: marked strongly and scrolled to, a
+	-- closed <details> holding it opened.
+	find_index: number?,
+	-- Sent as the number of matches changes, with `count` added.
+	found: Data,
 	-- Keys the document hands back to the app while it has the keyboard,
 	-- named as a menu's `shortcut` (`"/"`, `"?"`, `"escape"`,
 	-- `"alt-down"`): each reaches the window as if typed with nothing
@@ -3132,8 +3140,13 @@ export type InputProps = {
 	line: number?,
 	-- Where the caret goes when the field takes a new `value`, or when this
 	-- changes: "start", "end" (after a recalled line), or a byte offset, as
-	-- `change` and `select` count `caret`.
-	caret: ("start" | "end" | number)?,
+	-- `change` and `select` count `caret`; or `{ start, end }`, a range of
+	-- bytes it selects.
+	caret: ("start" | "end" | number | { number })?,
+	-- Tab and shift-Tab select the next and previous `[…]` span in the text
+	-- (Tab moves on as usual past the last), and a new `value` without a
+	-- `caret` selects its first: a prompt's placeholders.
+	placeholders: boolean?,
 	-- With `multiline`: sent as the text scrolls (the wheel, the scrollbar,
 	-- the caret carrying it), with `fraction` added, from 0 (the top) to 1
 	-- (the last line at the bottom). Not sent for `scroll_at`.
@@ -4538,6 +4551,8 @@ export type EditMsg = {
 -- pointer and kept on its screen, over every Space and full-screen app,
 -- taking the keyboard without bringing the app forward, and closed once
 -- another window takes the keyboard (a capture card a shortcut brings up).
+-- `on_top = true` keeps it above every other app's windows, and
+-- `private = true` leaves it out of screen captures and sharing (macOS).
 export type WindowMsg =
 	string
 	| {
@@ -4545,6 +4560,8 @@ export type WindowMsg =
 		send: Data?,
 		size: { width: number, height: number }?,
 		panel: boolean?,
+		on_top: boolean?,
+		private: boolean?,
 		closed: Data?,
 	}
 	| {
@@ -4938,7 +4955,9 @@ export type WindowFrame = {
 -- or `{ key = value }` to tick it while the shell's state has those values
 -- (`checked = { layout = "library" }`). `once = true` runs it once per
 -- press of its shortcut: a held shortcut's repeats run nothing (macOS so
--- far).
+-- far). With a mod's own window in front, the item acts on it: its `msg`
+-- gains `window = "<mod>"` (a table's own field; anything else arrives as
+-- `{ msg = msg, window = "<mod>" }`) and its `command` acts on that window.
 export type MenuItem = {
 	label: string,
 	msg: Data?,

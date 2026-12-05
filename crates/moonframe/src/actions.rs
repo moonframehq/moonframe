@@ -115,10 +115,17 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Dismiss, Some("Gallery")),
         KeyBinding::new("cmd-w", Dismiss, Some("Gallery")),
         KeyBinding::new("cmd-w", Dismiss, Some("ThemePicker")),
-        KeyBinding::new("escape", Dismiss, Some("ModWindow")),
-        KeyBinding::new("cmd-w", Dismiss, Some("ModWindow")),
     ]);
+    cx.bind_keys(
+        CLOSES_MOD_WINDOW
+            .iter()
+            .map(|keystroke| KeyBinding::new(keystroke, Dismiss, Some("ModWindow"))),
+    );
 }
+
+/// The keys that close a mod's window: a shell menu item never takes them
+/// there.
+const CLOSES_MOD_WINDOW: &[&str] = &["escape", "cmd-w"];
 
 /// The menu bar: the app menu (About, the shell's `app` menu's items,
 /// Check for Updates and Beta Releases when the app names its repository,
@@ -295,11 +302,22 @@ pub(crate) fn bind_menu_keys(shell: &[AppMenu], cx: &mut App) {
                 // GPUI takes a key's name for the app's life; each is bound
                 // once, so these few strings are all that is kept.
                 let name: &'static str = Box::leak(keystroke.clone().into_boxed_str());
-                bindings.push(KeyBinding::new(
-                    name,
-                    MenuKey { keystroke },
-                    Some("MoonframeApp"),
-                ));
+                // In a mod's window too, acting on it, but for the keys
+                // that close it.
+                let contexts: &[&str] = if CLOSES_MOD_WINDOW.contains(&name) {
+                    &["MoonframeApp"]
+                } else {
+                    &["MoonframeApp", "ModWindow"]
+                };
+                bindings.extend(contexts.iter().map(|context| {
+                    KeyBinding::new(
+                        name,
+                        MenuKey {
+                            keystroke: keystroke.clone(),
+                        },
+                        Some(context),
+                    )
+                }));
             }
         }
     }

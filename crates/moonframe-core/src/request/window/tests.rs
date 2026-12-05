@@ -160,6 +160,8 @@ fn a_window_can_ask_for_a_screen_and_to_fill_it() {
                 fullscreen: true,
                 corner: None,
                 panel: false,
+                on_top: false,
+                private: false,
             }),
             size: None,
             closed: None,

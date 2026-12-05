@@ -36,6 +36,7 @@ impl Build for Input {
         "code",
         "line",
         "caret",
+        "placeholders",
         "scrolled",
         "scroll_at",
     ]];
@@ -188,6 +189,7 @@ impl Build for Input {
             typewriter,
             line: caret_line(fields, code.is_some())?,
             caret: fields.get("caret")?,
+            placeholders: fields.get("placeholders")?.unwrap_or(false),
             code,
             scrolled,
             scroll_at,
@@ -515,14 +517,29 @@ impl Read for Caret {
                     "`{other}` is no caret; use \"start\", \"end\" or a byte offset"
                 ))),
             },
+            Value::Table(_) => {
+                let ends = Vec::<f64>::read(value, cx)?;
+                match ends[..] {
+                    [start, end] if [start, end].iter().all(|at| is_offset(*at)) => {
+                        Ok(Self::Range(start as usize, end as usize))
+                    },
+                    _ => Err(cx.fail("a range is { start, end }: two byte offsets from 0")),
+                }
+            },
             _ => match f64::read(value, cx)? {
-                at if at.fract() == 0.0 && (0.0..=MAX_DOCUMENT as f64).contains(&at) => {
-                    Ok(Self::At(at as usize))
+                at if is_offset(at) => Ok(Self::At(at as usize)),
+                _ => {
+                    Err(cx
+                        .fail("a byte offset from 0, \"start\", \"end\" or a range { start, end }"))
                 },
-                _ => Err(cx.fail("a byte offset from 0, or \"start\" or \"end\"")),
             },
         }
     }
+}
+
+/// A byte offset a caret may be at: a whole number, within a document.
+fn is_offset(at: f64) -> bool {
+    at.fract() == 0.0 && (0.0..=MAX_DOCUMENT as f64).contains(&at)
 }
 
 /// An input's `id`, kept by the mod like a terminal's.

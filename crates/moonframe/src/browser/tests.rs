@@ -277,6 +277,9 @@ fn a_document_hands_back_only_the_keys_it_lists() {
         editable: false,
         change: None,
         done: None,
+        find: None,
+        find_index: None,
+        found: None,
         app_keys: ["/", "alt-down"]
             .into_iter()
             .map(|name| Chord::parse_typed(name).unwrap())

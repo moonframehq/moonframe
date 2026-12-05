@@ -17,6 +17,9 @@ fn element(editable: bool, scroll_to: Option<DocumentScroll>) -> Document {
         editable,
         change: Some(Data::from("change")),
         done: Some(Data::from("done")),
+        find: None,
+        find_index: None,
+        found: Some(Data::from("found")),
         app_keys: Vec::new(),
     }
 }
@@ -250,6 +253,77 @@ fn done_says_whether_the_page_was_typed_into() {
             edited: true
         })
     );
+}
+
+fn finding(query: Option<&str>, index: Option<usize>) -> Document {
+    Document {
+        find: query.map(str::to_owned),
+        find_index: index,
+        ..element(false, None)
+    }
+}
+
+#[test]
+fn the_script_finds_what_the_element_asks_after_each_load() {
+    let mut state = State::default();
+    state.seal();
+    state.update(&finding(Some("acme"), Some(2)), "<p>a</p>", false);
+    let calls = |state: &mut State| state.work(Some(false)).calls;
+    // Not loaded yet: it waits.
+    assert!(calls(&mut state).is_empty());
+    state.loaded();
+    let asked = serde_json::json!({ "query": "acme", "index": 2 });
+    assert!(calls(&mut state).contains(&("setFind", asked.clone())));
+    // Asked once; a new index or query is asked again.
+    assert!(
+        calls(&mut state)
+            .iter()
+            .all(|(function, _)| *function != "setFind")
+    );
+    state.update(&finding(Some("acme"), Some(3)), "<p>a</p>", false);
+    assert_eq!(calls(&mut state), vec![(
+        "setFind",
+        serde_json::json!({ "query": "acme", "index": 3 })
+    )]);
+    // Cleared: told so.
+    state.update(&finding(None, None), "<p>a</p>", false);
+    assert_eq!(calls(&mut state), vec![(
+        "setFind",
+        serde_json::json!({ "query": "", "index": 0 })
+    )]);
+    // A new document starts its script afresh: asked again once it loads.
+    state.update(&finding(Some("acme"), Some(1)), "<p>b</p>", false);
+    let work = state.work(Some(false));
+    assert!(work.load.is_some() && work.calls.is_empty());
+    state.loaded();
+    assert!(
+        calls(&mut state)
+            .iter()
+            .any(|(function, _)| *function == "setFind")
+    );
+}
+
+#[test]
+fn a_document_without_find_asks_nothing_and_tells_its_count() {
+    let mut state = State::default();
+    state.seal();
+    state.update(&element(false, None), "<p>a</p>", false);
+    state.work(Some(false));
+    state.loaded();
+    assert!(
+        state
+            .work(Some(false))
+            .calls
+            .iter()
+            .all(|(function, _)| *function != "setFind")
+    );
+    assert_eq!(
+        read(r#"{"kind":"found","count":3}"#),
+        Some(Reported::Found { count: 3 })
+    );
+    let found = state.report(Reported::Found { count: 3 }).unwrap();
+    assert_eq!(field(&found, "msg"), Some(Data::from("found")));
+    assert_eq!(field(&found, "count"), Some(Data::Number(3.0)));
 }
 
 fn with_keys(names: &[&str]) -> Document {

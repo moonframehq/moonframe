@@ -569,7 +569,14 @@ ui.input { id = "docs-address", value = state.page.url, browser = "docs" }  -- i
 
 - **Lifetime:** the host keeps one page per mod and `id`, like a terminal.
   It survives reloads and hidden panes (hidden, it keeps its place and
-  history) and ends with the app.
+  history) and ends with the app. Its sign-ins outlast it: on macOS, the
+  app keeps each session cookie (a site's sign-in without an expiry) where
+  it keeps its secrets, not in WebKit's cookie file, and puts it back at
+  the next launch, so a reader stays signed in across launches and updates.
+  Each is kept 400 days from when it was first seen; one tied to a storage
+  partition is left as WebKit holds it. `command = "forget-sign-ins"` asks the
+  user whether to sign pages out of them and forget them: give the user a
+  control for it.
 - **`url`:** the page goes there when the mod passes an address different
   from the last one it passed. Links the user follows stand until then.
   To load the same address again, use `browser-reload`. Only `http://`,
@@ -681,6 +688,9 @@ ui.document {
 	editable = state.editing,
 	change = "change",                -- { msg = "change", html }: keep it, give it back as html
 	done = "done",                    -- { msg = "done", html, edited } as it loses the keyboard
+	find = state.query,               -- marked wherever it shows, as ui.markdown's
+	find_index = state.match,         -- the current one, from 1: marked strongly, scrolled to
+	found = "found",                  -- { msg = "found", count } as the number changes
 	app_keys = { "/", "?", "escape", "alt-up", "alt-down" }, -- the app's while it reads
 }
 ```
@@ -717,6 +727,15 @@ ui.document {
   given even untouched). An edit that grows
   the document past the 8 MB `html` takes comes with `error` instead of
   `html`.
+- **Find** works as `ui.markdown`'s (a ⌘F bar over a briefing): `find`
+  (up to 256 bytes) marks the text wherever it shows, as shown: ignoring
+  case, a run of spaces one space, never across a line break or block,
+  nothing hidden, matches never overlapping (at most 5,000), a match split
+  by tags (`<b>AC</b>ME`) included; `find_index` marks the current one
+  strongly and scrolls to it, opening a closed `<details>` that holds it;
+  `found` is sent with `count` as the number changes, after an edit too.
+  The marks are drawn over the page, never written into it, so `change`
+  and `done` never carry them.
 - **App keys:** once clicked, the document has the keyboard, so the app's
   own keys would go dead while the user reads. `app_keys` lists keys it
   hands back, named as a menu's `shortcut` names them (`/`, `?`,
@@ -767,6 +786,13 @@ ui.input {
   so the caret lands after the line, ready to edit; without it a new value
   may leave the caret at the start. A value the field already shows (the
   mod echoing what was typed) leaves the caret where the user put it.
+  `caret = { start, end }` selects those bytes instead, so what is typed
+  replaces them.
+- **Placeholders:** `placeholders = true` makes `[…]` spans in the text a
+  prompt's blanks: a new `value` (without a `caret`) selects the first, and
+  Tab and ⇧Tab select the next and the previous; past the last, Tab moves
+  on as usual. A "Try this" link that fills the composer with `Summarize
+  [topic] for [audience]` leaves `[topic]` selected, ready to type over.
 - **A chat's composer** is `multiline` with `enter = "submit"` (Enter
   sends, Shift-Enter makes a new line), `max_rows` (it grows with its
   lines, then scrolls), `history = state.sent` (the prompts sent, oldest
@@ -1355,6 +1381,12 @@ end,
   (the built-in app, the user's folder, a profile's app package) may open
   a panel: never an installed package's, an embedder's entry or a scratch
   window, since a panel lies over every app and takes the keyboard.
+  `on_top = true` keeps the window above every other app's, there while
+  another app is in front (a meeting's compact window); `private = true`
+  leaves it out of screen captures, recordings and screen sharing. Either
+  or both, with any other key, as the window opens (macOS, so far:
+  elsewhere it opens as any window). The same rule as a panel's: only the
+  app's own mods ask for them.
   `closed = <msg>` beside `open` sends `<msg>` back to the asking mod,
   once, when that window closes (its close button or `close`); asking
   again replaces the message. It belongs to the window it was asked of: a
@@ -1793,7 +1825,7 @@ Text-like elements take their main value positionally:
 | `ui.diagram { id = "flow", document = { nodes = ..., edges = ... } }` | `id`, `shapes`/`links` or `document`, `mode`, `tool`, `selected`, `highlight`, `camera`, `scroll`, `class`, `style` | a diagram drawn and laid out in Rust (the `diagram` feature, in the starter): flows laid out in layers or placed, sequence diagrams, pan and zoom; `mode = "edit"` selects, drags, resizes, connects and creates, sending `selected`, `moved`, `resized`, `created`, `connected`, `deleted`, `edited` to this mod, which keeps the document. See "A diagram" |
 | `ui.view { name = "editor", id = "main", props = {...} }` | `name`, `id`, `props`, `class`, `style` | a view the app writes in Rust (apps on the library only; the starter registers none), kept by mod and `id`, told when `props` change; its messages reach this mod's `update`. See "Extending the host" |
 | `ui.browser { id = "docs", url = "https://example.com" }` | `id`, `url`, `zoom`, `navigate`, `loading`, `class`, `style` | a web page in a native view that fills the space it gets; see "Browsers" |
-| `ui.document { html = state.html }` | `id`, `html` or `src`, `link`, `scroll`, `scroll_to`, `select`, `editable`, `change`, `done`, `app_keys`, `class`, `style` | HTML shown sealed (no script, no network, light or dark as the app), or edited in place; see "Documents" |
+| `ui.document { html = state.html }` | `id`, `html` or `src`, `link`, `scroll`, `scroll_to`, `select`, `editable`, `change`, `done`, `app_keys`, `find`, `find_index`, `found`, `class`, `style` | HTML shown sealed (no script, no network, light or dark as the app), or edited in place; see "Documents" |
 | `ui.markdown "# Notes"` | `text`, `link`, `tooltips`, `to`, `grow`, `scroll`, `width`, `height`, `max_width`, `class`, `style` | markdown the host renders (headings, emphasis, lists, task lists, tables, quotes, highlighted code), up to 1 MiB; a link click sends `link` with `url` added, nothing opens by itself; pictures load only with `images` (from files a `ui.image` could show), except a picture titled `emoji` (`![:party:](~/.cache/moonframe/images/emoji/party.png "emoji")`), drawn inline at the line's height from the image cache alone, its alt text standing in until it loads. A link shows its title (`[text](url "title")`) on hover while every link to that address has the same one, or what `tooltips = { [url] = text }` gives for its address: where a wrapped (scanned) address really leads |
 | `ui.input { id = "q", value = state.q, change = "q" }` | `id`, `value`, `placeholder`, `change`, `submit`, `keys`, `to`, `multiline`, `rows`, `disabled`, `focus`, `mono`, `secret`, `paste`, `width`, `grow`, `browser`, `class`, `style` | a text field the host edits (caret, selection, IME, undo); see "Text input" |
 | `ui.icon "cpu"` | `name`, `tone`, `size`, `spin`, extras | a bundled icon at the text's size and color: Lucide glyphs (`git-branch`, `git-pull-request`, `circle-dot`, `terminal`, `pin`, `trash-2`, ...), agent logos `agent-claude` `agent-codex` `agent-gemini` `agent-cursor` `agent-copilot` `agent-opencode` `agent-amp` `agent-droid` `agent-kiro` `agent-qwen` `agent-grok`, and brands `brand-anthropic` `brand-openai` `brand-mistral` `brand-ollama` `brand-github` `brand-gitlab` `brand-linkedin` `brand-x` `brand-slack` `brand-wikipedia` `brand-google-scholar`. An unknown name is an error that lists them all (also in `types/moonframe.d.luau` as `IconName`). `spin = true` turns it, for loaders |
@@ -2333,6 +2365,23 @@ return mod {
 - `shortcut` is a key named as `keys` names them (`secondary-t` is ⌘T on
   macOS, Ctrl-T elsewhere); it shows in the menu and works while the window
   has focus. A focused terminal keeps plain and Ctrl keys, not ⌘ ones.
+- With a mod's own window in front (Settings), the items act on it, picked
+  or by their shortcuts: a `command` acts on that window (Minimize, Enter
+  Full Screen) and `msg` says it is there, gaining `window = "<mod>"`. A
+  table gains the field; anything else arrives as `{ msg = msg, window =
+  "<mod>" }`. From the main window `msg` is as written. Escape and ⌘W stay
+  the mod window's, closing it, whatever item has them; typing keys work
+  only in the main window.
+
+  ```lua
+  -- { label = "Back", msg = { go = "back" }, shortcut = "secondary-[" }
+  if type(msg) == "table" and msg.go == "back" then
+  	if msg.window == "settings" then
+  		return state, { { to = "settings", msg = "back" } }
+  	end
+  	-- the main window's back
+  end
+  ```
 - A menu `shortcut` may also be one key that types text (`j`, `/`,
   `shift-u`), as a mail client's keys are: it works only while no text
   field or terminal has focus, so typing is never taken, and the menu does

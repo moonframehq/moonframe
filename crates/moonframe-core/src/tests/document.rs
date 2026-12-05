@@ -73,6 +73,23 @@ fn a_document_scrolls_to_a_y_or_an_id() {
 }
 
 #[test]
+fn a_document_finds_as_markdown_does() {
+    let read =
+        document(r#"html = "<p></p>", find = "acme", find_index = 2, found = "found""#).unwrap();
+    assert_eq!(read.find.as_deref(), Some("acme"));
+    assert_eq!(read.find_index, Some(2));
+    assert_eq!(read.found, Some(Data::from("found")));
+    for bad in ["0", "1.5", "-1"] {
+        let error = document(&format!(r#"html = "<p></p>", find_index = {bad}"#)).unwrap_err();
+        assert!(error.contains("a match's number, from 1"), "{bad}: {error}");
+    }
+    let long = "a".repeat(257);
+    let error = document(&format!(r#"html = "<p></p>", find = "{long}""#)).unwrap_err();
+    assert!(error.contains("up to 256 bytes"), "{error}");
+    assert!(document(&format!(r#"html = "<p></p>", find = "{}""#, &long[1..])).is_ok());
+}
+
+#[test]
 fn a_document_hands_back_the_app_keys_it_lists() {
     let keys = |list: &str| {
         document(&format!(r#"html = "<p></p>", app_keys = {list}"#)).map(|d| d.app_keys)
