@@ -131,7 +131,11 @@ impl Engine {
     }
 
     fn open(&mut self, document: &Value) {
-        match Document::from_value(document.clone()) {
+        // Held to an edit's bounds (size, frame rate, times): an edit file
+        // may come from anyone, and the picture and the export follow it.
+        match Document::from_value(document.clone())
+            .and_then(|document| document.within_bounds().map(|()| document))
+        {
             Ok(document) => {
                 for media in document.media.values() {
                     self.files.want(&media.path);

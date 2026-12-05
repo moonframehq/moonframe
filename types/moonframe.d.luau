@@ -2988,7 +2988,8 @@ export type TracksProps = {
 	-- A table, or the same as JSON text (`app.edit.document_json`).
 	document: EditDocument | { [string]: any } | string,
 	playhead: number?,
-	selected: { string }?,
+	-- Clip ids, or the same as JSON text (`app.edit.selected_json`).
+	selected: ({ string } | string)?,
 	-- Loudness per media id, 0 to 1, `rate` values a second of it.
 	peaks: { [string]: { rate: number, values: { number } } }?,
 	tool: ("select" | "blade")?,

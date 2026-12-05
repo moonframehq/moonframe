@@ -212,6 +212,12 @@ pub const MOST_CLIPS: usize = 10_000;
 /// The most an edit may weigh, written as JSON: texts, names and extras have
 /// no length of their own, so the whole is bounded.
 pub const MOST_BYTES: usize = 16 << 20;
+/// The longest an edit may run, seconds: a day.
+pub const MOST_SECONDS: f64 = 24.0 * 3600.0;
+/// The most frames a second an edit may play at.
+pub const MOST_FPS: f64 = 240.0;
+/// The largest picture side an edit may ask for, pixels.
+pub const MOST_SIDE: u32 = 16_384;
 
 /// Applies `op` to `doc`, returning its inverse. On an error `doc` is as
 /// it was.
@@ -256,6 +262,12 @@ pub fn apply_all(doc: &mut Document, ops: &[Op]) -> Result<Op, String> {
         if !new.is_empty() {
             return Err(said(new.join("; ")));
         }
+    }
+    if work.duration() > MOST_SECONDS && work.duration() > doc.duration() {
+        return Err(format!(
+            "an edit runs at most {} hours",
+            MOST_SECONDS / 3600.0
+        ));
     }
     let weight = work.size();
     if weight > MOST_BYTES && weight > doc.size() {

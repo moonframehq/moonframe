@@ -29,7 +29,7 @@ local function toolbar(state: State, edit: any)
 	local per = math.max(1, math.floor(fps + 0.5))
 	local secs = math.floor(frames / per)
 	local timecode = string.format("%02d:%02d:%02d:%02d", secs // 3600, (secs // 60) % 60, secs % 60, frames % per)
-	local chosen = edit and edit.selected and #edit.selected > 0
+	local chosen = edit and ((edit.selected and #edit.selected > 0) or edit.selected_json ~= nil)
 	return ui.row {
 		gap = "small",
 		align = "center",
@@ -112,7 +112,7 @@ return mod<<State>> {
 				id = "main",
 				document = edit.document or edit.document_json or "",
 				playhead = edit.playhead,
-				selected = edit.selected,
+				selected = edit.selected_json or edit.selected,
 				tool = state.tool,
 				snap = state.snap,
 				camera = state.camera,

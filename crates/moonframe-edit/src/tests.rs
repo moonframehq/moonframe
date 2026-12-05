@@ -551,3 +551,26 @@ fn undo_keeps_within_its_budget() {
     assert!(editor.history().len() >= 20);
     assert!(editor.undo());
 }
+
+#[test]
+fn an_edit_has_a_bounded_format_and_times() {
+    let mut doc = sample();
+    assert!(doc.within_bounds().is_ok());
+    let mut fast = doc.clone();
+    fast.fps = 1e308;
+    assert!(fast.within_bounds().is_err());
+    let mut wide = doc.clone();
+    wide.width = u32::MAX;
+    assert!(wide.within_bounds().is_err());
+    let mut late = doc.clone();
+    late.tracks[0].clips[0].start = 1e9;
+    assert!(late.within_bounds().is_err());
+    // An operation cannot take it past a day either.
+    let err = apply(&mut doc, &Op::Move {
+        clip: "c2".into(),
+        start: 1e9,
+        track: None,
+    })
+    .unwrap_err();
+    assert!(err.contains("hours"), "{err}");
+}

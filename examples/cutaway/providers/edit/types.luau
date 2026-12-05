@@ -25,6 +25,9 @@ export type Published = {
 	error_seq: number,
 	playhead: number,
 	selected: { string },
+	-- A selection too big to share as a list, as JSON text; `selected` is
+	-- then empty.
+	selected_json: string?,
 }
 
 export type Message = {

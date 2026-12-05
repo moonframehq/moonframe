@@ -114,6 +114,41 @@ impl Document {
     /// [`MOST_BYTES`](crate::ops::MOST_BYTES) of JSON): an edit from a file
     /// or a mod is refused past it, as operations are.
     pub fn within_bounds(&self) -> Result<(), String> {
+        use crate::ops::{MOST_FPS, MOST_SECONDS, MOST_SIDE};
+        // Its format and times too: what plays or exports it (frames to
+        // allocate, frames to write) is bounded by them.
+        if !(self.fps > 0.0 && self.fps <= MOST_FPS) {
+            return Err(format!(
+                "an edit plays at 0 to {MOST_FPS} frames a second, not {}",
+                self.fps
+            ));
+        }
+        if !(1..=MOST_SIDE).contains(&self.width) || !(1..=MOST_SIDE).contains(&self.height) {
+            return Err(format!("an edit is at most {MOST_SIDE} pixels a side"));
+        }
+        let times = self
+            .tracks
+            .iter()
+            .flat_map(|t| {
+                t.clips
+                    .iter()
+                    .flat_map(|c| [c.start, c.duration, c.source_in()])
+            })
+            .chain(self.markers.iter().map(|m| m.at));
+        for t in times {
+            if !t.is_finite() || t.abs() > MOST_SECONDS {
+                return Err(format!(
+                    "an edit's times are within {} hours",
+                    MOST_SECONDS / 3600.0
+                ));
+            }
+        }
+        if self.duration() > MOST_SECONDS {
+            return Err(format!(
+                "an edit runs at most {} hours",
+                MOST_SECONDS / 3600.0
+            ));
+        }
         if self.size() > crate::ops::MOST_BYTES {
             return Err(format!(
                 "an edit weighs at most {} MB",

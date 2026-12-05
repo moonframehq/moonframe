@@ -146,8 +146,15 @@ fn peaks(data: &Data) -> HashMap<String, Peaks> {
         .collect()
 }
 
+/// A list of strings, or the same as JSON text (`app.edit.selected_json`,
+/// for a selection too big to publish as a list).
 fn strings(data: Option<&Data>) -> Vec<String> {
     match data {
+        Some(Data::String(text)) => serde_json::from_str::<Vec<String>>(text)
+            .unwrap_or_default()
+            .into_iter()
+            .take(moonframe_edit::ops::MOST_CLIPS)
+            .collect(),
         Some(Data::List(items)) => items
             .iter()
             .filter_map(|item| match item {
@@ -303,6 +310,17 @@ mod tests {
         );
         let huge = "x".repeat(moonframe_edit::ops::MOST_BYTES + 1);
         assert!(document(&Data::String(huge)).unwrap_err().contains("MB"));
+    }
+
+    #[test]
+    fn a_selection_reads_from_json_text_too() {
+        let text = Data::String(r#"["a", "b"]"#.to_owned());
+        assert_eq!(super::strings(Some(&text)), vec![
+            "a".to_owned(),
+            "b".to_owned()
+        ]);
+        let list = Data::List(vec![Data::String("c".into())]);
+        assert_eq!(super::strings(Some(&list)), vec!["c".to_owned()]);
     }
 
     #[test]
