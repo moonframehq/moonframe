@@ -136,12 +136,18 @@
   const MAX_FIND = 256;
   let finding = { query: "", index: 0 };
   let counted = -1;
-  // Bumped by each edit: what was found for a query holds until then.
+  // Bumped by each edit and resize (a media query may show other text):
+  // what was found for a query holds until then.
   let version = 0;
   let cached = null;
-  document.addEventListener("input", () => {
+  const changed = () => {
     version += 1;
-  }, true);
+  };
+  document.addEventListener("input", changed, true);
+  window.addEventListener("resize", changed, { passive: true });
+  // Lower case, a final sigma as any other: a whole text lowers `Σ` by
+  // where it stands, so a tag inside a word would change it otherwise.
+  const lower = (text) => text.toLowerCase().replace(/ς/g, "σ");
   // The white space CSS collapses, as code points.
   const WHITE = new Set([0x20, 0x09, 0x0a, 0x0d, 0x0c]);
   const WHITE_RUN = /[ \t\n\r\f]+/g;
@@ -222,7 +228,7 @@
         broken = false;
       }
       const kept = /^(pre|break-spaces)/.test(style.whiteSpace);
-      let text = node.data.toLowerCase();
+      let text = lower(node.data);
       if (!kept) {
         text = text.replace(WHITE_RUN, " ");
         if (space && text.startsWith(" ")) text = text.slice(1);
@@ -236,27 +242,35 @@
     return { text: parts.join(""), runs };
   };
   // Where in `run`'s node its folded text's `at`th unit starts or, with
-  // `end`, where the one before `at` ends: folding its text again.
-  const source = (run, at, end) => {
-    const text = run.node.data;
-    let out = 0;
-    let space = run.space;
-    for (let i = 0; i < text.length; ) {
-      const point = text.codePointAt(i);
-      const size = point > 0xffff ? 2 : 1;
-      let width;
-      if (!run.kept && WHITE.has(point)) {
-        width = space ? 0 : 1;
-        space = true;
-      } else {
-        width = String.fromCodePoint(point).toLowerCase().length;
-        space = false;
+  // `end`, where the one before `at` ends: folding its text again, from
+  // where the last call stopped when asked further on, as matches are.
+  const sourcer = () => {
+    let cursor = null;
+    return (run, at, end) => {
+      const unit = end ? at - 1 : at;
+      if (!cursor || cursor.run !== run || cursor.out > unit) {
+        cursor = { run, i: 0, out: 0, space: run.space };
       }
-      if (width && out + width > (end ? at - 1 : at)) return end ? i + size : i;
-      out += width;
-      i += size;
-    }
-    return text.length;
+      const text = run.node.data;
+      while (cursor.i < text.length) {
+        const point = text.codePointAt(cursor.i);
+        const size = point > 0xffff ? 2 : 1;
+        let width;
+        let space;
+        if (!run.kept && WHITE.has(point)) {
+          width = cursor.space ? 0 : 1;
+          space = true;
+        } else {
+          width = String.fromCodePoint(point).toLowerCase().length;
+          space = false;
+        }
+        if (width && cursor.out + width > unit) return end ? cursor.i + size : cursor.i;
+        cursor.out += width;
+        cursor.i += size;
+        cursor.space = space;
+      }
+      return text.length;
+    };
   };
   // The run holding folded offset `at`.
   const runAt = (runs, at) => {
@@ -271,9 +285,10 @@
   };
   const matches = (query) => {
     // As typed: a `pre` keeps runs of spaces a query may name.
-    const needle = query.toLowerCase();
+    const needle = lower(query);
     if (!needle || !document.body) return [];
     const { text, runs } = folded();
+    const source = sourcer();
     const found = [];
     for (
       let at = text.indexOf(needle);
@@ -342,10 +357,12 @@
       post({ kind: "found", count: counted });
     }
   };
-  // Edited, the text moves: find again, where the reader is.
-  document.addEventListener("input", settled(300, () => {
+  // Edited or resized, the text moves: find again, where the reader is.
+  const refind = settled(300, () => {
     if (finding.query) find(false);
-  }), true);
+  });
+  document.addEventListener("input", refind, true);
+  window.addEventListener("resize", refind, { passive: true });
 
   Object.defineProperty(window, "__moonframeDocument", {
     value: Object.freeze({
