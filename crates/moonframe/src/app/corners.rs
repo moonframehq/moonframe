@@ -209,6 +209,7 @@ fn look(pointer: &mut Pointer, cx: &mut App) -> bool {
             display,
             fullscreen: false,
             corner: Some(corner),
+            panel: false,
         };
         app.update(cx, |app, cx| {
             app.show_mod_window(&window, Some(place), None, None, cx)

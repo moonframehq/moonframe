@@ -95,6 +95,7 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
                 | "close"
                 | "display"
                 | "fullscreen"
+                | "panel"
                 | "size"
                 | "state"
                 | "title"
@@ -102,7 +103,7 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
         )
     }) {
         return Err(fail(&format!(
-            "unknown key `{key}`; it takes open, send, display, fullscreen, size, state, title, closed and close"
+            "unknown key `{key}`; it takes open, send, display, fullscreen, panel, size, state, title, closed and close"
         )));
     }
     let size = match fields.get("size") {
@@ -128,10 +129,21 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
         Some(Data::Bool(fullscreen)) => Some(*fullscreen),
         Some(_) => return Err(fail("`fullscreen` is true or false")),
     };
-    let place = (display.is_some() || fullscreen.is_some()).then_some(WindowPlace {
+    let panel = match fields.get("panel") {
+        None | Some(Data::Nil) => false,
+        Some(Data::Bool(panel)) => *panel,
+        Some(_) => return Err(fail("`panel` is true or false")),
+    };
+    if panel && (display.is_some() || fullscreen == Some(true)) {
+        return Err(fail(
+            "a panel opens at the pointer, on its screen: not with `display` or `fullscreen`",
+        ));
+    }
+    let place = (display.is_some() || fullscreen.is_some() || panel).then_some(WindowPlace {
         display,
         fullscreen: fullscreen.unwrap_or(false),
         corner: None,
+        panel,
     });
     let send = fields
         .get("send")
@@ -188,9 +200,9 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
         {
             Ok(WindowRequest::Close(name(close)?))
         },
-        (None, Some(_)) if place.is_some() || size.is_some() => {
-            Err(fail("`display`, `fullscreen` and `size` go with `open`"))
-        },
+        (None, Some(_)) if place.is_some() || size.is_some() => Err(fail(
+            "`display`, `fullscreen`, `panel` and `size` go with `open`",
+        )),
         (None, Some(_)) => Err(fail("`send` goes with `open`")),
         (Some(_), Some(_)) => Err(fail("takes `open` or `close`, not both")),
         (None, None) => Err(fail(usage)),
@@ -215,6 +227,8 @@ fn window_size(value: &Data) -> Option<(f32, f32)> {
         .then_some((width, height))
 }
 
+#[cfg(test)]
+mod panel_tests;
 #[cfg(test)]
 mod scratch_tests;
 #[cfg(test)]

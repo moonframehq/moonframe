@@ -51,12 +51,14 @@ mod doctor;
 mod drop_corner;
 #[cfg(all(test, unix, feature = "markdown"))]
 mod e2e;
+mod edit_menu;
 mod embed;
 #[cfg(feature = "profiler")]
 mod frame_log;
 mod front_selection;
 mod gallery;
 pub mod gestures;
+mod helper;
 mod history;
 mod host_menus;
 mod hosted;
@@ -95,6 +97,7 @@ mod status_item;
 mod terminal;
 mod theme_picker;
 mod themes;
+mod variants;
 #[cfg(all(feature = "video", target_os = "macos"))]
 mod video;
 #[cfg(not(all(feature = "video", target_os = "macos")))]
@@ -118,7 +121,7 @@ pub use {
     gpui_kit,
     host_menus::refresh_menus,
     hosted::{HostView, Messenger, ViewInit},
-    launch::{EmbeddedEntries, LogLayer, Moonframe},
+    launch::{AppOptions, EmbeddedEntries, LogLayer, Moonframe, OptionTakes, app_options},
     moonframe_core::{
         self, Data, ListSource, SCHEMA_VERSION, Schema, SharedList, ViewDiagnostic, ViewLevel,
         entries::{

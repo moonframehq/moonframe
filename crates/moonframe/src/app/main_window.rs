@@ -45,6 +45,14 @@ impl MainWindow {
     ) {
         self.app.update(cx, f);
     }
+
+    /// Re-syncs `app.modifiers` only when pointer events disagree with what the
+    /// workspace remembers, costing a single comparison in the steady state.
+    fn sync_modifiers_if_changed(&self, modifiers: Modifiers, cx: &mut Context<Self>) {
+        if crate::render::held_modifiers(&modifiers) != self.app.read(cx).workspace.modifiers() {
+            self.with_app(cx, |app, cx| app.sync_modifiers(modifiers, cx));
+        }
+    }
 }
 
 impl Render for MainWindow {
@@ -60,6 +68,12 @@ impl Render for MainWindow {
         // While inspecting, every node notes where it lands in each frame.
         let replayed = layers.replayable() && !app.inspector.in_window(None);
         layers.set_replayed(replayed);
+        // Clicking non-focusable chrome (buttons, tabs, headers, dividers)
+        // blurs the window to `None`; restoring the window's own focus handle
+        // keeps `on_modifiers_changed` and window actions on the dispatch path.
+        if window.focused(cx).is_none() {
+            focus.focus(window, cx);
+        }
         let view = AnyView::from(self.app.clone());
         let content = if replayed {
             let mut style = StyleRefinement::default();
@@ -71,12 +85,31 @@ impl Render for MainWindow {
         };
         div()
             .id("moonframe-window")
-            .key_context(if crate::release() {
-                "MoonframeApp"
-            } else {
-                "MoonframeApp developer"
+            .key_context(match (crate::release(), crate::variants::live()) {
+                (true, false) => "MoonframeApp",
+                (false, false) => "MoonframeApp developer",
+                (true, true) => "MoonframeApp variant",
+                (false, true) => "MoonframeApp developer variant",
             })
             .track_focus(&focus)
+            .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
+                this.with_app(cx, |app, cx| app.sync_modifiers(event.modifiers, cx));
+            }))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                this.sync_modifiers_if_changed(event.modifiers, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    this.sync_modifiers_if_changed(event.modifiers, cx);
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                    this.sync_modifiers_if_changed(event.modifiers, cx);
+                }),
+            )
             .on_action(cx.listener(|this, _: &ToggleTheme, window, cx| {
                 this.with_app(cx, |app, cx| app.run(Command::ToggleTheme, window, cx));
             }))
@@ -100,6 +133,11 @@ impl Render for MainWindow {
                     }
                 });
             }))
+            .on_action(
+                cx.listener(|this, action: &crate::variants::VariantZoom, window, cx| {
+                    this.with_app(cx, |app, cx| app.variant_zoom(action.step, window, cx));
+                }),
+            )
             .on_action(cx.listener(|this, _: &Dismiss, _, cx| {
                 this.with_app(cx, |app, cx| app.dismiss(cx));
             }))
