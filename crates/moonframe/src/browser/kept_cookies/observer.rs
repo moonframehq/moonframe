@@ -5,8 +5,8 @@
 
 use {
     super::{
-        record::{self, Kept, Properties},
-        vault::{Writer, now},
+        record::{Kept, Properties},
+        writer::Writer,
     },
     block2::RcBlock,
     futures::channel::oneshot,
@@ -23,6 +23,10 @@ use {
         rc::Rc,
     },
 };
+
+/// The most session cookies one read hands on: a page may fill the store,
+/// and far fewer fit in what is saved.
+const MOST: usize = 1024;
 
 /// Properties a kept cookie leaves out: it goes back as a session cookie.
 const LIFETIME: [&str; 3] = ["Expires", "Max-Age", "Created"];
@@ -158,8 +162,6 @@ pub(super) fn read_back(reading: &Cell<Reading>) -> bool {
 
 pub(super) struct State {
     reading: Cell<Reading>,
-    /// What was last saved.
-    kept: RefCell<Vec<Kept>>,
     writer: Writer,
 }
 
@@ -184,11 +186,10 @@ define_class!(
 );
 
 impl Observer {
-    /// An observer that has saved `kept`, saving through `writer`.
-    pub(super) fn new(main: MainThreadMarker, kept: Vec<Kept>, writer: Writer) -> Retained<Self> {
+    /// An observer handing what it reads to `writer`.
+    pub(super) fn new(main: MainThreadMarker, writer: Writer) -> Retained<Self> {
         let this = Self::alloc(main).set_ivars(State {
             reading: Cell::new(Reading::Idle),
-            kept: RefCell::new(kept),
             writer,
         });
         // SAFETY: NSObject's `init`, on a freshly allocated object.
@@ -204,7 +205,8 @@ impl Observer {
     }
 
     /// Reads the store's session cookies and, unless a change overtook the
-    /// read, saves them when they differ from what was saved.
+    /// read, hands them to the writer thread, which keeps and saves them:
+    /// only reading them happens here, on the main thread.
     fn read(&self, store: &WKHTTPCookieStore) {
         let this = self.retain();
         let target = store.retain();
@@ -216,17 +218,12 @@ impl Observer {
             }
             // SAFETY: WebKit hands its completion a valid array.
             let cookies = unsafe { cookies.as_ref() };
-            let mut seen: Vec<Properties> = cookies
+            let seen: Vec<Properties> = cookies
                 .iter()
                 .filter_map(|cookie| session_properties(&cookie))
+                .take(MOST)
                 .collect();
-            // The store lists them in no set order.
-            seen.sort();
-            let kept = record::merge(&state.kept.borrow(), seen, now());
-            if *state.kept.borrow() != kept {
-                state.kept.replace(kept.clone());
-                state.writer.save(kept);
-            }
+            state.writer.seen(seen);
         });
         // SAFETY: the store's own read, on the main thread.
         unsafe { store.getAllCookies(&block) };
@@ -234,9 +231,7 @@ impl Observer {
 
     /// Forgets the saved sign-ins.
     pub(super) fn forget(&self) {
-        let state = self.ivars();
-        state.kept.replace(Vec::new());
-        state.writer.save(Vec::new());
+        self.ivars().writer.forget();
     }
 }
 

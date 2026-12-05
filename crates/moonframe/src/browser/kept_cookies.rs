@@ -22,6 +22,7 @@
 mod observer;
 mod record;
 mod vault;
+mod writer;
 // keep-sorted end
 
 use {
@@ -34,7 +35,8 @@ use {
     objc2_web_kit::{WKHTTPCookieStore, WKWebsiteDataStore},
     observer::Observer,
     std::{cell::OnceCell, path::PathBuf, rc::Rc, sync::OnceLock, time::Duration},
-    vault::{Vault, Writer},
+    vault::Vault,
+    writer::Writer,
 };
 
 /// The longest a page waits for the kept sign-ins to be read and back: past
@@ -96,7 +98,8 @@ impl Keeper {
                     let Some(writer) = saving else {
                         return;
                     };
-                    let observer = Observer::new(main, kept, writer);
+                    writer.restored(kept);
+                    let observer = Observer::new(main, writer);
                     // SAFETY: on the main thread; `slot` keeps the observer
                     // as long as this thread, so the store's weak reference
                     // never dangles.
@@ -151,7 +154,7 @@ pub(crate) fn forget(executor: &BackgroundExecutor) -> LocalBoxFuture<'static, (
             (Some(observer), _) => observer.forget(),
             // Not kept this run: the saved ones go all the same, through
             // the writer quitting waits for.
-            (None, Some(writer)) => writer.save(Vec::new()),
+            (None, Some(writer)) => writer.forget(),
             (None, None) => {},
         }
     }

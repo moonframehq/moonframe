@@ -1,8 +1,7 @@
 //! Where kept sign-ins are saved: where the app keeps its secrets (the
 //! system's keyring where the build may use it, else a private `0600`
 //! file), never in WebKit's own cookie file. Reads and writes may block,
-//! so they run off the main thread: one writer thread saves each record
-//! in the order it was handed, so an older one never lands last.
+//! so they run off the main thread ([`super::writer`]).
 
 use {
     super::record::{self, Kept},
@@ -11,8 +10,7 @@ use {
     std::{
         ffi::CString,
         path::PathBuf,
-        sync::{Arc, Condvar, Mutex, mpsc},
-        time::{Duration, SystemTime, UNIX_EPOCH},
+        time::{SystemTime, UNIX_EPOCH},
     },
 };
 
@@ -21,8 +19,6 @@ use {
 const SERVICE: &str = "Moonframe browser sign-ins";
 /// The private file's name, in its folder.
 const FILE: &str = "sign-ins.json";
-/// How long quitting waits for the last save.
-const FLUSH: Duration = Duration::from_secs(1);
 
 /// Seconds since the Unix epoch.
 pub(super) fn now() -> u64 {
@@ -86,7 +82,7 @@ impl Vault {
     }
 
     /// Saves `kept`, or removes the record when there are none. Blocks.
-    fn write(&self, kept: &[Kept]) {
+    pub(super) fn write(&self, kept: &[Kept]) {
         let text = record::encode(kept, now(), LIMIT).map(SecretString::from);
         let written = match self.store {
             Store::Keyring => {
@@ -106,68 +102,6 @@ impl Vault {
     }
 }
 
-/// The records handed to the writer thread and not yet saved.
-type Pending = Arc<(Mutex<usize>, Condvar)>;
-
-/// Saves the records it is handed on a thread of its own, in order; its
-/// copies hand theirs to the same thread.
-#[derive(Clone)]
-pub(super) struct Writer {
-    sender: mpsc::Sender<Vec<Kept>>,
-    pending: Pending,
-}
-
-impl Writer {
-    pub(super) fn new(vault: Vault) -> Self {
-        let (sender, records) = mpsc::channel::<Vec<Kept>>();
-        let pending: Pending = Arc::default();
-        let done = pending.clone();
-        let started = std::thread::Builder::new()
-            .name("kept-sign-ins".to_owned())
-            .spawn(move || {
-                while let Ok(mut kept) = records.recv() {
-                    let mut taken = 1;
-                    // Only the latest of a burst needs saving.
-                    while let Ok(later) = records.try_recv() {
-                        kept = later;
-                        taken += 1;
-                    }
-                    vault.write(&kept);
-                    let (count, settled) = &*done;
-                    if let Ok(mut count) = count.lock() {
-                        *count = count.saturating_sub(taken);
-                        settled.notify_all();
-                    }
-                }
-            });
-        if let Err(error) = started {
-            tracing::warn!(%error, "browser: kept sign-ins cannot be saved");
-        }
-        Self { sender, pending }
-    }
-
-    /// Saves `kept` soon, after every record handed before it.
-    pub(super) fn save(&self, kept: Vec<Kept>) {
-        let (count, _) = &*self.pending;
-        if let Ok(mut count) = count.lock() {
-            *count += 1;
-        }
-        if self.sender.send(kept).is_err()
-            && let Ok(mut count) = count.lock()
-        {
-            *count = count.saturating_sub(1);
-        }
-    }
-
-    /// Waits, a second at most, for every record handed to be saved.
-    pub(super) fn flush(&self) {
-        let (count, settled) = &*self.pending;
-        if let Ok(count) = count.lock() {
-            let _ = settled.wait_timeout_while(count, FLUSH, |count| *count > 0);
-        }
-    }
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -176,7 +110,7 @@ mod tests {
     fn vault(dir: &std::path::Path) -> Vault {
         Vault {
             store: Store::File,
-            folder: dir.join("browser-storage"),
+            folder: dir.join("browser-sign-ins"),
             account: "test".to_owned(),
         }
     }
@@ -191,12 +125,9 @@ mod tests {
             .map(|(key, value)| (key.to_owned(), value.to_owned()))
             .collect();
         let kept = merge(&[], vec![seen], now());
-        let writer = Writer::new(vault.clone());
-        writer.save(kept.clone());
-        writer.flush();
+        vault.write(&kept);
         assert_eq!(vault.read(), kept);
-        writer.save(Vec::new());
-        writer.flush();
+        vault.write(&[]);
         assert!(vault.read().is_empty());
         assert!(!vault.folder.join(FILE).exists());
     }

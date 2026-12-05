@@ -4,7 +4,7 @@
 
 use {
     serde::{Deserialize, Serialize},
-    std::collections::BTreeMap,
+    std::collections::{BTreeMap, HashMap},
 };
 
 /// How long a session cookie is kept from when it was first seen: 400 days,
@@ -32,10 +32,8 @@ struct Record {
 
 /// What makes a cookie the same one: a site that sets a new value has
 /// signed its reader in again, and that one is kept from then.
-fn same(a: &Properties, b: &Properties) -> bool {
-    ["Name", "Value", "Domain", "Path"]
-        .iter()
-        .all(|key| a.get(*key) == b.get(*key))
+fn identity(properties: &Properties) -> [Option<&str>; 4] {
+    ["Name", "Value", "Domain", "Path"].map(|key| properties.get(key).map(String::as_str))
 }
 
 /// Whether `kept` is still to be kept at `now`.
@@ -48,12 +46,14 @@ pub(super) fn due(kept: &Kept, now: u64) -> bool {
 /// their time, so a cookie that outlives it is never seen as new again:
 /// only saving ([`encode`]) and restoring ([`decode`]) leave them out.
 pub(super) fn merge(previous: &[Kept], seen: Vec<Properties>, now: u64) -> Vec<Kept> {
+    // Looked up, not scanned: a page may fill the store with cookies.
+    let first: HashMap<_, u64> = previous
+        .iter()
+        .map(|kept| (identity(&kept.properties), kept.since))
+        .collect();
     seen.into_iter()
         .map(|properties| {
-            let since = previous
-                .iter()
-                .find(|kept| same(&kept.properties, &properties))
-                .map_or(now, |kept| kept.since);
+            let since = first.get(&identity(&properties)).copied().unwrap_or(now);
             Kept { since, properties }
         })
         .collect()
@@ -63,20 +63,26 @@ pub(super) fn merge(previous: &[Kept], seen: Vec<Properties>, now: u64) -> Vec<K
 /// newest go first when they do not all fit. `None` when there are none to
 /// save.
 pub(super) fn encode(kept: &[Kept], now: u64, limit: usize) -> Option<String> {
-    let mut cookies: Vec<Kept> = kept.iter().filter(|kept| due(kept, now)).cloned().collect();
+    let mut cookies: Vec<&Kept> = kept.iter().filter(|kept| due(kept, now)).collect();
     cookies.sort_by_key(|kept| std::cmp::Reverse(kept.since));
-    while !cookies.is_empty() {
-        let text = serde_json::to_string(&Record {
-            cookies: cookies.clone(),
-        })
-        .ok()?;
-        if text.len() <= limit {
-            return Some(text);
+    // Each written once: `{"cookies":[` and `]}` around them, commas between.
+    let mut size = OPEN.len() + CLOSE.len();
+    let mut written = Vec::new();
+    for kept in cookies {
+        let text = serde_json::to_string(kept).ok()?;
+        let more = text.len() + usize::from(!written.is_empty());
+        if size + more > limit {
+            break;
         }
-        cookies.pop();
+        size += more;
+        written.push(text);
     }
-    None
+    (!written.is_empty()).then(|| format!("{OPEN}{}{CLOSE}", written.join(",")))
 }
+
+/// A record's text around its cookies, as [`Record`] serializes.
+const OPEN: &str = "{\"cookies\":[";
+const CLOSE: &str = "]}";
 
 /// The cookies `text` keeps that are still due at `now`; nothing when it
 /// cannot be read.
@@ -156,6 +162,16 @@ mod tests {
     }
 
     #[test]
+    fn a_record_is_written_as_serde_writes_it() {
+        let kept = merge(&[], vec![cookie("sid", "1"), cookie("pref", "dark")], 100);
+        let whole = serde_json::to_string(&Record {
+            cookies: kept.clone(),
+        })
+        .unwrap();
+        assert_eq!(encode(&kept, 100, usize::MAX).unwrap(), whole);
+    }
+
+    #[test]
     fn a_record_reads_back_and_an_odd_one_reads_as_none() {
         let kept = merge(&[], vec![cookie("sid", "1")], 100);
         let text = encode(&kept, 100, 64 * 1024).unwrap();
@@ -164,6 +180,20 @@ mod tests {
         assert!(decode("{\"other\":1}", 100).is_empty());
         assert!(!valid("[]", 64 * 1024));
         assert_eq!(encode(&[], 100, 64 * 1024), None);
+    }
+
+    /// A page that fills the store with cookies: merging and saving stay
+    /// linear, and what is saved fits and reads back.
+    #[test]
+    fn a_stuffed_store_is_kept_within_the_limit() {
+        let seen: Vec<_> = (0..3000).map(|n| cookie(&format!("c{n}"), "x")).collect();
+        let first = merge(&[], seen.clone(), 100);
+        let again = merge(&first, seen, 200);
+        assert!(again.iter().all(|kept| kept.since == 100));
+        let text = encode(&again, 200, 64 * 1024).unwrap();
+        assert!(text.len() <= 64 * 1024);
+        assert!(valid(&text, 64 * 1024));
+        assert!(!decode(&text, 200).is_empty());
     }
 
     #[test]
