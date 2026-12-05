@@ -742,9 +742,12 @@ fn an_import_is_committed_as_the_imports_not_the_persons() {
     let root = temp.path().join("Vault");
     let (mut provider, host, _seen) = started(&root);
     let vault_root = provider.vault.as_ref().unwrap().root().to_path_buf();
+    let imported = "# Imported\n\nFrom Notes.app.\n";
+    fs::write(vault_root.join("notes/Imported.md"), imported).unwrap();
+    // Imported, then edited by the person before the import ended.
     fs::write(
-        vault_root.join("notes/Imported.md"),
-        "# Imported\n\nFrom Notes.app.\n",
+        vault_root.join("notes/Edited.md"),
+        "# Edited\n\nTheirs now.\n",
     )
     .unwrap();
     if let Ok(mut state) = provider.import.lock() {
@@ -769,9 +772,19 @@ fn an_import_is_committed_as_the_imports_not_the_persons() {
     if let Ok(mut state) = provider.import.lock() {
         state.running = false;
         state.finished = true;
-        state.written = vec!["notes/Imported.md".to_string()];
+        state.written = vec![
+            (
+                "notes/Imported.md".to_string(),
+                crate::text::digest(imported),
+            ),
+            (
+                "notes/Edited.md".to_string(),
+                crate::text::digest("# Edited\n"),
+            ),
+        ];
     }
     provider.tick(&host);
+    assert!(provider.journal_dirty.is_some());
     let history = provider.vault.as_ref().unwrap().history().unwrap();
     let log = history.log_path("notes/Imported.md", 5, None).unwrap();
     assert!(!log.is_empty());
@@ -779,5 +792,12 @@ fn an_import_is_committed_as_the_imports_not_the_persons() {
         log.iter()
             .all(|entry| entry.actor == Some(crate::Actor::Import)),
         "{log:?}"
+    );
+    let edited = history.log_path("notes/Edited.md", 5, None).unwrap();
+    assert!(
+        edited
+            .iter()
+            .all(|entry| entry.actor != Some(crate::Actor::Import)),
+        "{edited:?}"
     );
 }

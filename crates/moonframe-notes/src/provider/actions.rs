@@ -754,12 +754,7 @@ pub(super) fn import_apple_notes(
         }
     })?;
     if !dry_run && let Ok(mut state) = state.lock() {
-        state.written = report
-            .created
-            .iter()
-            .chain(&report.updated)
-            .cloned()
-            .collect();
+        state.written.clone_from(&report.written);
     }
     // Lists are summed up; a long import names only the first few notes.
     let mut value = serde_json::to_value(&report).unwrap_or(Value::Null);

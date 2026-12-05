@@ -97,8 +97,9 @@ pub(crate) struct ImportState {
     pub reply: Value,
     pub vault: Option<PathBuf>,
     pub finished: bool,
-    /// Every note the import wrote, to commit as [`crate::Actor::Import`]'s.
-    pub written: Vec<String>,
+    /// Every note the import wrote with the digest of what it wrote, to
+    /// commit as [`crate::Actor::Import`]'s.
+    pub written: Vec<(String, String)>,
 }
 
 #[derive(Default)]
@@ -791,8 +792,11 @@ impl Provider {
             // The import's notes are its own, whichever mod asked: never
             // left for the external sweep to credit to the person.
             #[cfg(feature = "history")]
-            if let Err(problem) = vault.record_import(&written) {
-                tracing::warn!(target: "commonplace", "recording the import: {problem}");
+            match vault.record_import(&written) {
+                Ok(()) => self.journal_dirty = Some(Instant::now()),
+                Err(problem) => {
+                    tracing::warn!(target: "commonplace", "recording the import: {problem}");
+                },
             }
             self.scan_in_flight = true;
             vault.request_scan(false);

@@ -594,16 +594,26 @@ impl VaultSession {
         Ok(())
     }
 
-    /// Commits the notes an import wrote as [`crate::Actor::Import`]'s.
+    /// Commits the notes an import wrote as [`crate::Actor::Import`]'s, each
+    /// only while it still holds the text the import wrote: one changed since
+    /// (a person editing it mid-import) is left for the external sweep, so
+    /// their writing stays theirs.
     #[cfg(feature = "history")]
-    pub(super) fn record_import(&self, written: &[String]) -> Result<(), Error> {
+    pub(super) fn record_import(&self, written: &[(String, String)]) -> Result<(), Error> {
         let Some(history) = &self.history else {
             return Ok(());
         };
-        if written.is_empty() {
+        let paths: Vec<&str> = written
+            .iter()
+            .filter(|(path, digest)| {
+                std::fs::read(self.root.join(path))
+                    .is_ok_and(|bytes| crate::text::digest_bytes(&bytes) == *digest)
+            })
+            .map(|(path, _)| path.as_str())
+            .collect();
+        if paths.is_empty() {
             return Ok(());
         }
-        let paths: Vec<&str> = written.iter().map(String::as_str).collect();
         let notes = if paths.len() == 1 {
             "note"
         } else {

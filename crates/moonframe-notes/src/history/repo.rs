@@ -350,7 +350,8 @@ pub(super) fn tree_diff(
     new_tree: ObjectId,
 ) -> Result<Vec<ChangedPath>, Error> {
     let mut out = Vec::new();
-    diff_trees_rec(repo, "", old_tree, Some(new_tree), &mut out)?;
+    let mut visits = 0;
+    diff_trees_rec(repo, "", old_tree, Some(new_tree), &mut out, &mut visits)?;
     out.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(out)
 }
@@ -361,11 +362,13 @@ fn diff_trees_rec(
     old_id: Option<ObjectId>,
     new_id: Option<ObjectId>,
     out: &mut Vec<ChangedPath>,
+    visits: &mut usize,
 ) -> Result<(), Error> {
     if old_id == new_id {
         return Ok(());
     }
     too_deep(prefix)?;
+    visit(visits)?;
     let old_entries = load_tree_map(repo, old_id)?;
     let new_entries = load_tree_map(repo, new_id)?;
     let mut names: BTreeMap<String, ()> = BTreeMap::new();
@@ -381,7 +384,7 @@ fn diff_trees_rec(
         match (old_entries.get(name), new_entries.get(name)) {
             (None, Some((mode, oid))) => {
                 if mode.is_tree() {
-                    diff_trees_rec(repo, &full, None, Some(*oid), out)?;
+                    diff_trees_rec(repo, &full, None, Some(*oid), out, visits)?;
                 } else {
                     out.push(ChangedPath {
                         path: full,
@@ -391,7 +394,7 @@ fn diff_trees_rec(
             },
             (Some((mode, oid)), None) => {
                 if mode.is_tree() {
-                    diff_trees_rec(repo, &full, Some(*oid), None, out)?;
+                    diff_trees_rec(repo, &full, Some(*oid), None, out, visits)?;
                 } else {
                     out.push(ChangedPath {
                         path: full,
@@ -405,7 +408,7 @@ fn diff_trees_rec(
                 }
                 match (old_mode.is_tree(), new_mode.is_tree()) {
                     (true, true) => {
-                        diff_trees_rec(repo, &full, Some(*old_oid), Some(*new_oid), out)?;
+                        diff_trees_rec(repo, &full, Some(*old_oid), Some(*new_oid), out, visits)?;
                     },
                     (false, false) => {
                         out.push(ChangedPath {
@@ -414,7 +417,7 @@ fn diff_trees_rec(
                         });
                     },
                     (true, false) => {
-                        diff_trees_rec(repo, &full, Some(*old_oid), None, out)?;
+                        diff_trees_rec(repo, &full, Some(*old_oid), None, out, visits)?;
                         out.push(ChangedPath {
                             path: full,
                             change: ChangeKind::Added,
@@ -425,7 +428,7 @@ fn diff_trees_rec(
                             path: full.clone(),
                             change: ChangeKind::Deleted,
                         });
-                        diff_trees_rec(repo, &full, None, Some(*new_oid), out)?;
+                        diff_trees_rec(repo, &full, None, Some(*new_oid), out, visits)?;
                     },
                 }
             },
@@ -529,7 +532,8 @@ fn load_tree_map(
 
 fn flatten_tree(repo: &Repository, tree_id: ObjectId) -> Result<BTreeMap<String, ObjectId>, Error> {
     let mut out = BTreeMap::new();
-    flatten_rec(repo, "", tree_id, &mut out)?;
+    let mut visits = 0;
+    flatten_rec(repo, "", tree_id, &mut out, &mut visits)?;
     Ok(out)
 }
 
@@ -541,6 +545,26 @@ const MAX_TREE_DEPTH: usize = 128;
 /// More files than any vault keeps, in one folder or the whole tree: a
 /// `.git` from elsewhere may list millions, each held in memory as a path.
 const MAX_TREE_FILES: usize = 200_000;
+
+/// More folders than any vault keeps, counted over a whole walk: one tree may
+/// name the same subtree twice, so a few dozen objects from elsewhere can
+/// unfold into billions of folders while staying shallow and holding no file.
+/// (About half a second of loads in a release build; tests walk a smaller cap.)
+const MAX_TREE_VISITS: usize = if cfg!(test) {
+    2_000
+} else {
+    50_000
+};
+
+fn visit(visits: &mut usize) -> Result<(), Error> {
+    *visits += 1;
+    if *visits > MAX_TREE_VISITS {
+        return Err(Error::Invalid(format!(
+            "a git tree holds more than {MAX_TREE_VISITS} folders"
+        )));
+    }
+    Ok(())
+}
 
 fn too_many() -> Error {
     Error::Invalid(format!("a git tree holds more than {MAX_TREE_FILES} files"))
@@ -560,8 +584,10 @@ fn flatten_rec(
     prefix: &str,
     tree_id: ObjectId,
     out: &mut BTreeMap<String, ObjectId>,
+    visits: &mut usize,
 ) -> Result<(), Error> {
     too_deep(prefix)?;
+    visit(visits)?;
     for (name, (mode, oid)) in load_tree_map(repo, Some(tree_id))? {
         let full = if prefix.is_empty() {
             name
@@ -569,7 +595,7 @@ fn flatten_rec(
             format!("{prefix}/{name}")
         };
         if mode.is_tree() {
-            flatten_rec(repo, &full, oid, out)?;
+            flatten_rec(repo, &full, oid, out, visits)?;
         } else {
             out.insert(full, oid);
             if out.len() > MAX_TREE_FILES {
@@ -800,3 +826,6 @@ pub(super) fn commit_timestamp_ms(commit: &gix::Commit<'_>) -> i64 {
                 .unwrap_or(0)
         })
 }
+
+#[cfg(test)]
+mod tests;

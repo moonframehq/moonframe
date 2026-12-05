@@ -1,0 +1,42 @@
+#![allow(clippy::unwrap_used)]
+
+use super::*;
+
+/// Trees that each name the one below twice: `levels` small objects that
+/// would unfold into 2^levels folders, ending in an empty tree.
+fn doubling_trees(repo: &Repository, levels: usize) -> ObjectId {
+    let mut below = repo
+        .write_object(&Tree {
+            entries: Vec::new(),
+        })
+        .unwrap()
+        .detach();
+    for _ in 0..levels {
+        let mut entries: Vec<tree::Entry> = ["a", "b"]
+            .into_iter()
+            .map(|name| tree::Entry {
+                mode: tree::EntryKind::Tree.into(),
+                filename: BString::from(name),
+                oid: below,
+            })
+            .collect();
+        entries.sort();
+        below = repo.write_object(&Tree { entries }).unwrap().detach();
+    }
+    below
+}
+
+#[test]
+fn trees_naming_one_subtree_twice_cannot_stall_a_walk() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = gix::init(temp.path()).unwrap();
+    let top = doubling_trees(&repo, 40);
+    let flattened = flatten_tree(&repo, top).unwrap_err();
+    assert!(flattened.to_string().contains("folders"), "{flattened}");
+    let diffed = tree_diff(&repo, None, top).unwrap_err();
+    assert!(diffed.to_string().contains("folders"), "{diffed}");
+    // A small one still walks.
+    let small = doubling_trees(&repo, 6);
+    assert!(flatten_tree(&repo, small).unwrap().is_empty());
+    assert!(tree_diff(&repo, None, small).unwrap().is_empty());
+}
