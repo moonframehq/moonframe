@@ -8,8 +8,9 @@
 //! where the rules do not reach (Windows), and with `color-scheme`, so its
 //! defaults follow the app's light or dark look. The host's own script
 //! ([`SCRIPT`]), the only one that runs, reports links, scrolling, the
-//! selection and edits, and finds text; nothing is followed: every
-//! navigation but the load itself is refused.
+//! selection and edits, finds text, and hands the app back the keys its
+//! element lists ([`Reported::Key`]); nothing is followed: every navigation
+//! but the load itself is refused.
 
 #![cfg_attr(
     not(all(feature = "browser", any(target_os = "macos", windows))),
@@ -18,7 +19,7 @@
 
 use {
     super::with,
-    moonframe_core::{Data, Document, DocumentScroll, DocumentScrollTo, MAX_HTML},
+    moonframe_core::{Chord, Data, Document, DocumentScroll, DocumentScrollTo, MAX_HTML},
     serde::Deserialize,
 };
 
@@ -102,6 +103,15 @@ pub(crate) enum Reported {
         #[serde(default)]
         edited: bool,
     },
+    /// A key of the element's `app_keys` pressed in the document, as the
+    /// chord names it, for the app to take.
+    Key {
+        key: String,
+        #[serde(default)]
+        alt: bool,
+        #[serde(default)]
+        shift: bool,
+    },
 }
 
 /// What `body`, a message from the page, reports; `None` for anything else.
@@ -133,6 +143,10 @@ pub(crate) struct State {
     /// The view may load: built, and on macOS with its rules in place.
     sealed: bool,
     editable: bool,
+    /// The keys the document hands back to the app.
+    app_keys: Vec<Chord>,
+    /// The keys the loaded document was last given: none as it loads.
+    handed: Vec<Chord>,
     dark: Option<bool>,
     asked: Option<DocumentScrollTo>,
     /// Where to scroll once the document is loaded.
@@ -180,6 +194,7 @@ impl State {
             self.given = true;
         }
         self.editable = element.editable;
+        self.app_keys.clone_from(&element.app_keys);
         self.dark = Some(dark);
         if self.asked != element.scroll_to {
             self.asked.clone_from(&element.scroll_to);
@@ -218,6 +233,7 @@ impl State {
             self.switched = None;
             // A new page's script has found nothing yet.
             self.finding = (String::new(), 0);
+            self.handed.clear();
         }
         if self.ready {
             if self.switched != Some(self.editable) {
@@ -232,6 +248,10 @@ impl State {
                     "setFind",
                     serde_json::json!({ "query": query, "index": index }),
                 ));
+            }
+            if self.handed != self.app_keys {
+                self.handed.clone_from(&self.app_keys);
+                work.calls.push(("setAppKeys", app_keys(&self.app_keys)));
             }
             match self.pending.take() {
                 Some(DocumentScroll::Y(y)) => work.calls.push(("scrollToY", serde_json::json!(y))),
@@ -289,9 +309,35 @@ impl State {
                 "count",
                 Data::Number(count as f64),
             )])),
-            Reported::Change { .. } | Reported::Done { .. } => None,
+            // A key is the app's, never a message: see [`State::app_key`].
+            Reported::Change { .. } | Reported::Done { .. } | Reported::Key { .. } => None,
         }
     }
+
+    /// The chord of `app_keys` a [`Reported::Key`] names, if the element
+    /// lists it: the page's word alone hands the app no key, never one held
+    /// with ctrl or cmd, and none while the document is edited.
+    pub(crate) fn app_key(&self, key: &str, alt: bool, shift: bool) -> Option<&Chord> {
+        if self.editable {
+            return None;
+        }
+        self.app_keys.iter().find(|chord| {
+            chord.key == key
+                && chord.alt == alt
+                && chord.shift == shift
+                && !(chord.ctrl || chord.cmd || chord.secondary)
+        })
+    }
+}
+
+/// `keys` as the host's script takes them: the key, as the chord names it,
+/// and whether alt and shift are held.
+fn app_keys(keys: &[Chord]) -> serde_json::Value {
+    keys.iter()
+        .map(
+            |chord| serde_json::json!({ "key": chord.key, "alt": chord.alt, "shift": chord.shift }),
+        )
+        .collect()
 }
 
 impl State {

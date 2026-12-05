@@ -27,6 +27,12 @@ impl Vault {
         let (renamed, dirty) = rename_files(&self.root, &self.journal, &self.index, from, to)?;
         let (changed, removed) = scan::prepare_refresh_batch(&self.root, &dirty);
         self.index.apply(&changed, &removed, &[])?;
+        #[cfg(feature = "history")]
+        if let Some(history) = &self.history {
+            let touched: Vec<&str> = dirty.iter().map(String::as_str).collect();
+            let message = crate::history::move_message(&renamed.from, &renamed.to);
+            let _ = history.commit_paths(&touched, crate::history::Actor::You, &message)?;
+        }
         Ok(renamed)
     }
 }

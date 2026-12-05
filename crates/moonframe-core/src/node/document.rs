@@ -2,7 +2,7 @@
 //! no network, following the app's light or dark look: a briefing, a
 //! shared file's preview, a note to edit in place.
 
-use crate::{Data, Look};
+use crate::{Chord, Data, Look};
 
 /// The most HTML a document takes, in bytes: pictures in it come inline,
 /// as `data:` addresses, since it loads nothing else.
@@ -42,6 +42,11 @@ pub struct Document {
     pub find_index: Option<usize>,
     /// Sent with `count` each time the number of matches changes.
     pub found: Option<Data>,
+    /// Keys the document hands back to the app while it has the keyboard:
+    /// pressed in it (not while typing in it), each reaches the window as
+    /// if typed with nothing focused there, and the document does nothing
+    /// with it. None holds ctrl, cmd or secondary.
+    pub app_keys: Vec<Chord>,
 }
 
 /// What a document shows.

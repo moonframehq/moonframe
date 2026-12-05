@@ -1,6 +1,8 @@
 use {
     super::{Reported, State, Work, read, sealed},
-    moonframe_core::{Data, Document, DocumentScroll, DocumentScrollTo, DocumentSource, Look},
+    moonframe_core::{
+        Chord, Data, Document, DocumentScroll, DocumentScrollTo, DocumentSource, Look,
+    },
 };
 
 fn element(editable: bool, scroll_to: Option<DocumentScroll>) -> Document {
@@ -18,6 +20,7 @@ fn element(editable: bool, scroll_to: Option<DocumentScroll>) -> Document {
         find: None,
         find_index: None,
         found: Some(Data::from("found")),
+        app_keys: Vec::new(),
     }
 }
 
@@ -321,4 +324,131 @@ fn a_document_without_find_asks_nothing_and_tells_its_count() {
     let found = state.report(Reported::Found { count: 3 }).unwrap();
     assert_eq!(field(&found, "msg"), Some(Data::from("found")));
     assert_eq!(field(&found, "count"), Some(Data::Number(3.0)));
+}
+
+fn with_keys(names: &[&str]) -> Document {
+    Document {
+        app_keys: names
+            .iter()
+            .map(|name| Chord::parse_typed(name).unwrap())
+            .collect(),
+        ..element(false, None)
+    }
+}
+
+fn calls(state: &mut State) -> Vec<(&'static str, serde_json::Value)> {
+    state.work(Some(false)).calls
+}
+
+#[test]
+fn the_script_is_given_the_app_keys_after_each_load_and_as_they_change() {
+    let mut state = State::default();
+    state.seal();
+    state.update(&with_keys(&["/", "alt-down", "shift-j"]), "<p>a</p>", false);
+    // Not loaded yet: the keys wait.
+    assert!(calls(&mut state).is_empty());
+    state.loaded();
+    let keys = serde_json::json!([
+        { "key": "/", "alt": false, "shift": false },
+        { "key": "down", "alt": true, "shift": false },
+        { "key": "j", "alt": false, "shift": true },
+    ]);
+    assert!(calls(&mut state).contains(&("setAppKeys", keys.clone())));
+    // Given once.
+    assert!(calls(&mut state).is_empty());
+    state.update(&with_keys(&["/", "alt-down", "shift-j"]), "<p>a</p>", false);
+    assert!(calls(&mut state).is_empty());
+    // A changed list is given again; none at all, as an empty one.
+    state.update(&with_keys(&["escape"]), "<p>a</p>", false);
+    assert_eq!(calls(&mut state), vec![(
+        "setAppKeys",
+        serde_json::json!([{ "key": "escape", "alt": false, "shift": false }])
+    )]);
+    state.update(&with_keys(&[]), "<p>a</p>", false);
+    assert_eq!(calls(&mut state), vec![(
+        "setAppKeys",
+        serde_json::json!([])
+    )]);
+    // A new load starts the script without them: it is given them again.
+    state.update(&with_keys(&["escape"]), "<p>b</p>", false);
+    let work = state.work(Some(false));
+    assert!(work.load.is_some() && work.calls.is_empty());
+    state.loaded();
+    assert!(
+        calls(&mut state)
+            .iter()
+            .any(|(function, _)| *function == "setAppKeys")
+    );
+}
+
+#[test]
+fn a_document_without_app_keys_gives_the_script_none() {
+    let mut state = State::default();
+    state.seal();
+    state.update(&element(false, None), "<p>a</p>", false);
+    state.work(Some(false));
+    state.loaded();
+    assert!(
+        calls(&mut state)
+            .iter()
+            .all(|(function, _)| *function != "setAppKeys")
+    );
+}
+
+#[test]
+fn a_key_is_read_from_the_script_and_taken_only_if_listed() {
+    let key = |key: &str, alt, shift| Reported::Key {
+        key: key.into(),
+        alt,
+        shift,
+    };
+    assert_eq!(
+        read(r#"{"kind":"key","key":"down","alt":true,"shift":false}"#),
+        Some(key("down", true, false))
+    );
+    assert_eq!(
+        read(r#"{"kind":"key","key":"/"}"#),
+        Some(key("/", false, false))
+    );
+    assert_eq!(read(r#"{"kind":"key","key":"/","ctrl":true}"#), None);
+    assert_eq!(read(r#"{"kind":"key"}"#), None);
+
+    let mut state = State::default();
+    state.update(&with_keys(&["/", "?", "alt-down", "shift-j"]), "", false);
+    let taken = |state: &State, key: &str, alt, shift| state.app_key(key, alt, shift).cloned();
+    let chord = |name: &str| Some(Chord::parse_typed(name).unwrap());
+    assert_eq!(taken(&state, "/", false, false), chord("/"));
+    assert_eq!(taken(&state, "?", false, false), chord("?"));
+    assert_eq!(taken(&state, "down", true, false), chord("alt-down"));
+    assert_eq!(taken(&state, "j", false, true), chord("shift-j"));
+    // Not listed, or not with these modifiers: the page's word is not enough.
+    assert_eq!(taken(&state, "down", false, false), None);
+    assert_eq!(taken(&state, "j", false, false), None);
+    assert_eq!(taken(&state, "/", true, false), None);
+    assert_eq!(taken(&state, "escape", false, false), None);
+    // A key is never a message for the mod.
+    assert_eq!(state.report(key("/", false, false)), None);
+    // A chord held with cmd, which a host could give in Rust, is never taken.
+    state.update(&with_keys(&["cmd-k"]), "", false);
+    assert_eq!(taken(&state, "k", false, false), None);
+}
+
+#[test]
+fn an_edited_document_hands_the_app_no_key() {
+    let mut state = State::default();
+    state.update(
+        &Document {
+            editable: true,
+            ..with_keys(&["/", "escape"])
+        },
+        "",
+        false,
+    );
+    assert_eq!(state.app_key("/", false, false), None);
+    assert_eq!(state.app_key("escape", false, false), None);
+    state.update(&with_keys(&["/", "escape"]), "", false);
+    assert_eq!(
+        state.app_key("/", false, false),
+        Some(&Chord::parse_typed("/").unwrap())
+    );
 }

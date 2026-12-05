@@ -63,6 +63,10 @@ pub struct ImportReport {
     pub pictures: usize,
     /// How a Markdown export and Notes.app came together, when one was given.
     pub joined: Option<export::Joined>,
+    /// Each note written (created or updated) with the digest of the text
+    /// written, to tell it from a later edit.
+    #[serde(skip)]
+    pub written: Vec<(String, String)>,
 }
 
 /// How far an import is.
@@ -609,6 +613,7 @@ pub fn write(
             continue;
         };
         report.pictures += pictures;
+        report.written.push((job.path.clone(), hash.clone()));
         manifest.notes.insert(note.id.clone(), Imported {
             path: job.path.clone(),
             hash,
