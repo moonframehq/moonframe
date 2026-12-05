@@ -67,8 +67,107 @@ pub(super) fn dispatch(page: Rc<Page>, keystroke: Keystroke, cx: &mut App) {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
-    use super::*;
+    use {
+        super::*,
+        crate::browser::Browsers,
+        gpui_kit::{
+            Context, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+            Styled as _, TestAppContext, Window, div,
+        },
+        moonframe_core::{Browser, Look},
+        std::{cell::RefCell, sync::Arc},
+    };
+
+    /// A window's view: what was focused, and a field a key may focus.
+    struct Keys {
+        root: FocusHandle,
+        field: FocusHandle,
+    }
+
+    impl Render for Keys {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .track_focus(&self.root)
+                .child(div().size_full().track_focus(&self.field))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_handed_back_key_reaches_the_window_unfocused_and_focus_comes_back(
+        cx: &mut TestAppContext,
+    ) {
+        let window = cx.add_window(|_, cx| Keys {
+            root: cx.focus_handle(),
+            field: cx.focus_handle(),
+        });
+        let mut browsers = Browsers::new(Arc::new(|| {}));
+        let page = browsers
+            .open("reader", &Browser {
+                look: Look::default(),
+                id: "brief".to_owned(),
+                url: None,
+                zoom: 1.0,
+                navigate: None,
+                loading: None,
+                folder: None,
+                storage: None,
+            })
+            .unwrap();
+        page.window.set(Some(window.into()));
+        let (root, field) = window
+            .read_with(cx, |keys, _| (keys.root.clone(), keys.field.clone()))
+            .unwrap();
+        let field_for_keys = field.clone();
+        let focused = |cx: &mut TestAppContext| {
+            window
+                .update(cx, |_, window, cx| window.focused(cx))
+                .unwrap()
+        };
+        window
+            .update(cx, |_, window, cx| window.focus(&root, cx))
+            .unwrap();
+        // The app takes keys as it does (`crate::keys`), whatever is
+        // focused; `?` here focuses the field, as a search key would.
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let heard = seen.clone();
+        let _keys = cx.update(|cx| {
+            cx.intercept_keystrokes(move |event, window, cx| {
+                let key = event.keystroke.key.clone();
+                heard
+                    .borrow_mut()
+                    .push((key.clone(), window.focused(cx).is_some()));
+                if key == "?" {
+                    window.focus(&field_for_keys, cx);
+                }
+            })
+        });
+        cx.run_until_parked();
+        // Typed with nothing focused; what was focused comes back.
+        cx.update(|cx| {
+            dispatch(
+                page.clone(),
+                keystroke(&Chord::parse_typed("/").unwrap()),
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        assert_eq!(*seen.borrow(), [("/".to_owned(), false)]);
+        assert_eq!(focused(cx), Some(root.clone()));
+        // A key that focuses a field leaves it focused.
+        cx.update(|cx| {
+            dispatch(
+                page.clone(),
+                keystroke(&Chord::parse_typed("?").unwrap()),
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        assert_eq!(seen.borrow().last(), Some(&("?".to_owned(), false)));
+        assert_eq!(focused(cx), Some(field));
+    }
 
     fn chord(name: &str) -> Chord {
         Chord::parse_typed(name).unwrap_or_else(|problem| panic!("{name}: {problem}"))
