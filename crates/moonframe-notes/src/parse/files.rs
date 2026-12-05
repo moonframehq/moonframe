@@ -57,7 +57,8 @@ pub(crate) fn extract(
 ) -> Vec<KeptFile> {
     let mut out = Vec::new();
     for (span, raw_target, label, is_image) in markdown_links {
-        if let Some(normalized) = normalize_kept(raw_target, note_path) {
+        // A Markdown link is a URL (`My%20Paper.pdf`); a wikilink is literal.
+        if let Some(normalized) = normalize_kept(&super::percent_decode(raw_target), note_path) {
             let display = clean_label(label, &normalized);
             let kind = if *is_image || is_image_ext(&normalized) {
                 KeptFileKind::Image
@@ -148,5 +149,25 @@ mod tests {
             normalize_kept("../attachments/2026/12/a.pdf", "notes/Demo.md").as_deref(),
             Some("attachments/2026/12/a.pdf")
         );
+    }
+
+    #[test]
+    fn markdown_links_are_decoded_and_wikilinks_kept_literal() {
+        let source =
+            "[Paper](../attachments/2026/12/My%20Paper.pdf)\n![[attachments/2026/12/100%25.png]]\n";
+        let lines = Lines::new(source);
+        let markdown = vec![(
+            0..10,
+            "../attachments/2026/12/My%20Paper.pdf".to_string(),
+            "Paper".to_string(),
+            false,
+        )];
+        let wiki = super::super::inline::wikilinks(source, &super::super::inline::Mask::default());
+        let found = extract("notes/Demo.md", source, &lines, &markdown, &wiki);
+        let paths: Vec<&str> = found.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(paths, [
+            "attachments/2026/12/My Paper.pdf",
+            "attachments/2026/12/100%25.png"
+        ]);
     }
 }

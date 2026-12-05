@@ -40,3 +40,16 @@ fn trees_naming_one_subtree_twice_cannot_stall_a_walk() {
     assert!(flatten_tree(&repo, small).unwrap().is_empty());
     assert!(tree_diff(&repo, None, small).unwrap().is_empty());
 }
+
+#[test]
+fn a_git_with_endless_loose_refs_is_refused_quickly() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = gix::init(temp.path()).unwrap();
+    assert!(crate::history::trust::check_quickly(temp.path(), &repo).is_ok());
+    let tags = temp.path().join(".git/refs/tags");
+    for n in 0..10_001 {
+        fs::write(tags.join(format!("t{n}")), "").unwrap();
+    }
+    let refused = crate::history::trust::check_quickly(temp.path(), &repo).unwrap_err();
+    assert!(refused.to_string().contains("refs"), "{refused}");
+}

@@ -36,6 +36,11 @@ pub(super) fn check_location(root: &Path, repo: &Repository) -> Result<(), Error
     Ok(())
 }
 
+/// Loose refs and object folders [`check_quickly`] looks through at most. A
+/// vault's own history keeps a handful of refs and 256 object folders; a
+/// `.git` from elsewhere could hold millions, walked on every open.
+const MAX_QUICK_ENTRIES: usize = 10_000;
+
 /// The part of [`check_location`] cheap enough for every time the repository
 /// is opened, so a `.git` swapped in while the vault is open is refused too:
 /// everything but the walk through every object, with its top folders checked
@@ -59,7 +64,12 @@ pub(super) fn check_quickly(root: &Path, repo: &Repository) -> Result<(), Error>
     let objects = WalkDir::new(git_dir.join("objects"))
         .follow_links(false)
         .max_depth(1);
-    for entry in refs.into_iter().chain(objects) {
+    for (seen, entry) in refs.into_iter().chain(objects).enumerate() {
+        if seen >= MAX_QUICK_ENTRIES {
+            return Err(Error::Invalid(format!(
+                "the vault's .git holds more than {MAX_QUICK_ENTRIES} refs and object folders"
+            )));
+        }
         if entry.is_ok_and(|entry| entry.path_is_symlink()) {
             return Err(Error::Invalid(
                 "the vault's .git holds a link out of it".to_string(),

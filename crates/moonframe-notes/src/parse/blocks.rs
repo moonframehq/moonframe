@@ -271,14 +271,22 @@ pub fn split_blocks(source: &str) -> Vec<DocumentBlock> {
             continue;
         }
 
-        // Paragraph run.
+        // Paragraph run, or a setext heading: its lines underlined by a run
+        // of `=` or `-`.
         let block_start = line_start;
         let first_line = line_no;
         let mut end_line = line_no;
+        let mut setext = None;
         line_no += 1;
         while line_no <= total {
             let next = lines.text(source, line_no);
             let next_trimmed = next.trim();
+            if let Some(level) = setext_level(next).filter(|_| !hidden(lines.start(line_no))) {
+                setext = Some(level);
+                end_line = line_no;
+                line_no += 1;
+                break;
+            }
             if next_trimmed.is_empty()
                 || fence_marker(next).is_some()
                 || heading_at(line_no).is_some()
@@ -293,6 +301,25 @@ pub fn split_blocks(source: &str) -> Vec<DocumentBlock> {
             line_no += 1;
         }
         let block_end = line_end_offset(source, &lines, end_line);
+        if let Some(level) = setext {
+            let text = &source[block_start..block_end];
+            let anchor = inline::anchor(lines.text(source, end_line - 1)).map(str::to_string);
+            if level <= 2 {
+                current_section = (level == 2)
+                    .then(|| heading_of(text).map(|(_, title)| title))
+                    .flatten()
+                    .map(|title| strip_anchor(&title, anchor.as_deref()));
+            }
+            blocks.push(DocumentBlock {
+                kind: BlockKind::Heading,
+                anchor,
+                range: block_start..block_end,
+                line: first_line,
+                section: current_section.clone(),
+                text: text.to_string(),
+            });
+            continue;
+        }
         let anchor = inline::anchor(lines.text(source, end_line)).map(str::to_string);
         blocks.push(DocumentBlock {
             kind: BlockKind::Paragraph,
@@ -327,7 +354,7 @@ fn heading_sections(source: &str) -> Vec<Section> {
             if block.kind != BlockKind::Heading {
                 return None;
             }
-            let (level, raw_title) = parse_atx_heading(&block.text)?;
+            let (level, raw_title) = heading_of(&block.text)?;
             let title = match &block.anchor {
                 Some(id) => raw_title
                     .strip_suffix(&format!("^{id}"))
@@ -658,6 +685,45 @@ fn closes_fence(line: &str, (marker, min_count): (u8, usize)) -> bool {
     count >= min_count && trimmed[count..].trim().is_empty()
 }
 
+/// The level and title of a heading block, ATX (`## Title`) or setext
+/// (`Title` underlined by `===` or `---`).
+fn heading_of(text: &str) -> Option<(u8, String)> {
+    if let Some(found) = parse_atx_heading(text) {
+        return Some(found);
+    }
+    let mut lines: Vec<&str> = text.lines().collect();
+    let level = setext_level(lines.pop()?)?;
+    let title: Vec<&str> = lines.iter().map(|line| line.trim()).collect();
+    (!title.is_empty()).then(|| (level, title.join(" ")))
+}
+
+fn strip_anchor(title: &str, anchor: Option<&str>) -> String {
+    match anchor {
+        Some(id) => title
+            .strip_suffix(&format!("^{id}"))
+            .map_or(title, str::trim)
+            .to_string(),
+        None => title.to_string(),
+    }
+}
+
+/// A setext underline: up to three spaces, then only `=` (level 1) or only
+/// `-` (level 2), with trailing spaces allowed.
+fn setext_level(line: &str) -> Option<u8> {
+    let trimmed = line.trim_start();
+    if line.len() - trimmed.len() > 3 {
+        return None;
+    }
+    let run = trimmed.trim_end();
+    if !run.is_empty() && run.bytes().all(|b| b == b'=') {
+        Some(1)
+    } else if !run.is_empty() && run.bytes().all(|b| b == b'-') {
+        Some(2)
+    } else {
+        None
+    }
+}
+
 fn parse_atx_heading(line: &str) -> Option<(u8, String)> {
     let trimmed = line.trim_start();
     if line.len() - trimmed.len() > 3 {
@@ -671,7 +737,17 @@ fn parse_atx_heading(line: &str) -> Option<(u8, String)> {
     if !rest.is_empty() && !rest.starts_with([' ', '\t']) {
         return None;
     }
-    let title = rest.trim().trim_end_matches('#').trim();
+    // A closing run of `#` is dropped only when a space comes before it (or
+    // it is all there is): `## C#` is titled `C#`.
+    let content = rest.trim();
+    let open = content.trim_end_matches('#');
+    let title = if open.is_empty() {
+        ""
+    } else if open.len() < content.len() && open.ends_with([' ', '\t']) {
+        open.trim_end()
+    } else {
+        content
+    };
     Some((hashes as u8, title.to_string()))
 }
 
@@ -785,6 +861,36 @@ mod tests {
         let replaced = replace_block(&with_id, &id, "```\nnew\n```").unwrap();
         assert!(replaced.contains(&format!("```\n^{id}")));
         assert!(replaced.contains("After the code."));
+    }
+
+    #[test]
+    fn setext_headings_end_sections() {
+        let doc = "## Changes\n\n- old\n\nPrivate notes\n=============\n\nKeep me.\n\nNext part\n---\n\nMore.\n";
+        let updated = replace_section(doc, "Changes", "- new");
+        assert!(
+            updated.contains("Keep me.") && updated.contains("More."),
+            "{updated}"
+        );
+        assert!(!updated.contains("- old"), "{updated}");
+        let titles: Vec<_> = sections(doc).into_iter().map(|s| s.title).collect();
+        assert_eq!(titles, ["Changes", "Next part"]);
+        assert_eq!(
+            heading_body(doc, "Private notes"),
+            Some("Keep me.\n\nNext part\n---\n\nMore.")
+        );
+    }
+
+    #[test]
+    fn closing_hashes_need_a_space_before_them() {
+        assert_eq!(parse_atx_heading("## C#"), Some((2, "C#".to_string())));
+        assert_eq!(
+            parse_atx_heading("## Title ##"),
+            Some((2, "Title".to_string()))
+        );
+        assert_eq!(parse_atx_heading("## ##"), Some((2, String::new())));
+        let doc = "## C#\n\nSharp.\n\n## C\n\nPlain.\n";
+        assert_eq!(heading_body(doc, "C#"), Some("Sharp."));
+        assert_eq!(heading_body(doc, "C"), Some("Plain."));
     }
 
     #[test]

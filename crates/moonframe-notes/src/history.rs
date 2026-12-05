@@ -46,52 +46,47 @@ pub(crate) fn moved(summary: &str) -> String {
 /// Default author email domain when a host app does not override it.
 pub const AUTHOR_DOMAIN: &str = "moonbase.local";
 
-/// Who made a change: stored as the git commit author and used to derive locks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Actor {
+/// Declares [`Actor`] once: each variant with its key and display name, from
+/// which the enum, [`Actor::ALL`] and both lookups are generated.
+macro_rules! actors {
+    ($($variant:ident => $key:literal, $name:literal;)+) => {
+        /// Who made a change: stored as the git commit author and used to derive locks.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+        #[serde(rename_all = "lowercase")]
+        pub enum Actor {
+            $($variant,)+
+        }
+
+        impl Actor {
+            pub const ALL: &[Actor] = &[$(Actor::$variant,)+];
+
+            pub fn key(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $key,)+
+                }
+            }
+
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $name,)+
+                }
+            }
+        }
+    };
+}
+
+actors! {
     // keep-sorted start
-    Assistant,
-    Capture,
-    External,
-    Import,
-    Seed,
-    You,
+    Assistant => "assistant", "Assistant";
+    Capture => "capture", "Capture";
+    External => "external", "You (external editor)";
+    Import => "import", "Import";
+    Seed => "seed", "Seed";
+    You => "you", "You";
     // keep-sorted end
 }
 
 impl Actor {
-    pub const ALL: [Actor; 6] = [
-        Actor::You,
-        Actor::External,
-        Actor::Assistant,
-        Actor::Capture,
-        Actor::Import,
-        Actor::Seed,
-    ];
-
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::You => "you",
-            Self::External => "external",
-            Self::Assistant => "assistant",
-            Self::Capture => "capture",
-            Self::Import => "import",
-            Self::Seed => "seed",
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::You => "You",
-            Self::External => "You (external editor)",
-            Self::Assistant => "Assistant",
-            Self::Capture => "Capture",
-            Self::Import => "Import",
-            Self::Seed => "Seed",
-        }
-    }
-
     pub fn email(self) -> String {
         format!("{}@{AUTHOR_DOMAIN}", self.key())
     }
@@ -102,7 +97,7 @@ impl Actor {
     }
 
     pub fn from_key(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|actor| actor.key() == key)
+        Self::ALL.iter().copied().find(|actor| actor.key() == key)
     }
 
     /// Parses a commit author email into an [`Actor`] when it matches `<key>@<domain>`
@@ -477,26 +472,28 @@ impl History {
     ) -> Result<Option<String>, Error> {
         let commit = gix::ObjectId::from_hex(oid.as_bytes())
             .map_err(|error| Error::Invalid(format!("invalid oid {oid}: {error}")))?;
-        // A tree from elsewhere may hold endless notes: the search reads at
-        // most `MAX_SEARCH_BYTES`, and gives up past it.
-        let mut read = 0_usize;
-        for path in repo::paths_at(repo, commit)? {
-            if !crate::is_note(&path) {
-                continue;
-            }
-            if let Some(bytes) = repo::blob_at(repo, commit, &path) {
-                read += bytes.len();
-                if read > MAX_SEARCH_BYTES {
-                    return Err(Error::Invalid(format!(
-                        "too much to search at {oid} for the note with id {id}"
-                    )));
-                }
-                if log::frontmatter_id(&bytes).as_deref() == Some(id) {
-                    return Ok(Some(String::from_utf8_lossy(&bytes).into_owned()));
-                }
-            }
+        Ok(log::find_by_id(repo, commit, id)?
+            .map(|(_, bytes)| String::from_utf8_lossy(&bytes).into_owned()))
+    }
+
+    /// The text of the note now at `path` as it was at commit `oid`: read at
+    /// `path`, or, for a note renamed since, wherever its frontmatter `id:`
+    /// lived then, however far back that is.
+    pub fn read_note_at(&self, path: &str, oid: &str) -> Result<Option<String>, Error> {
+        if let Some(text) = self.read(oid, path)? {
+            return Ok(Some(text));
         }
-        Ok(None)
+        let repo = self.open_repo()?;
+        let now = crate::vault_file(&self.root, path)
+            .ok()
+            .and_then(|file| std::fs::read(file).ok())
+            .or_else(|| {
+                repo::head_commit_id(&repo).and_then(|head| repo::blob_at(&repo, head, path))
+            });
+        match now.as_deref().and_then(log::frontmatter_id) {
+            Some(id) => self.read_by_id(&repo, oid, &id),
+            None => Ok(None),
+        }
     }
 
     /// Walks up to `depth` commits of `path` to attribute blocks, properties,

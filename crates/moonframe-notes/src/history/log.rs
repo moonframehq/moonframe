@@ -3,8 +3,10 @@
 
 use {
     super::{
-        Actor, ChangeKind, DiffLine, HistoryEntry, NodeDiff,
-        repo::{blob_at, commit_changes, commit_timestamp_ms, entry_oid_at, head_commit_id},
+        Actor, ChangeKind, DiffLine, HistoryEntry, MAX_SEARCH_BYTES, NodeDiff,
+        repo::{
+            blob_at, commit_changes, commit_timestamp_ms, entry_oid_at, head_commit_id, paths_at,
+        },
     },
     crate::Error,
     gix::{ObjectId, Repository, bstr::ByteSlice},
@@ -53,6 +55,19 @@ pub(super) fn log_path(
     let mut active_path = path.to_string();
     let mut tracked_id: Option<String> =
         blob_at(repo, current, &active_path).and_then(|bytes| frontmatter_id(&bytes));
+    // A later page may start before a rename: the note lived elsewhere then.
+    // Find it there by the `id:` it has at `HEAD`.
+    if tracked_id.is_none()
+        && before_oid.is_some()
+        && let Some(id) = head_commit_id(repo)
+            .and_then(|head| blob_at(repo, head, path))
+            .and_then(|bytes| frontmatter_id(&bytes))
+    {
+        if let Some((old_path, _)) = find_by_id(repo, current, &id)? {
+            active_path = old_path;
+        }
+        tracked_id = Some(id);
+    }
     let mut out = Vec::new();
 
     // Walk up to 2,000 commits max to keep pathological histories bounded.
@@ -92,6 +107,34 @@ pub(super) fn log_path(
     }
 
     Ok(out)
+}
+
+/// The path and bytes of the note carrying frontmatter `id` at `commit`. A
+/// tree from elsewhere may hold endless notes: the search reads at most
+/// `MAX_SEARCH_BYTES`, and gives up past it.
+pub(super) fn find_by_id(
+    repo: &Repository,
+    commit: ObjectId,
+    id: &str,
+) -> Result<Option<(String, Vec<u8>)>, Error> {
+    let mut read = 0_usize;
+    for path in paths_at(repo, commit)? {
+        if !crate::is_note(&path) {
+            continue;
+        }
+        if let Some(bytes) = blob_at(repo, commit, &path) {
+            read += bytes.len();
+            if read > MAX_SEARCH_BYTES {
+                return Err(Error::Invalid(format!(
+                    "too much to search at {commit} for the note with id {id}"
+                )));
+            }
+            if frontmatter_id(&bytes).as_deref() == Some(id) {
+                return Ok(Some((path, bytes)));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Finds a path deleted in `commit_id` whose blob in `parent_id` carries `wanted_id`.

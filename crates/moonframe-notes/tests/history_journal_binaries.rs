@@ -296,3 +296,51 @@ fn journal_days_must_be_real_dates() {
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     assert!(vault.sync_journal_day(&today).is_ok());
 }
+
+#[test]
+fn history_pages_and_restores_reach_back_past_a_rename() {
+    let (_temp, mut vault) = fresh_vault();
+    vault.create("notes/Draft.md", "# Draft\n\nOne.\n").unwrap();
+    let v1 = vault.read("notes/Draft.md").unwrap();
+    let v2 = format!("{v1}\nTwo.\n");
+    vault
+        .write("notes/Draft.md", &v2, Some(&v1), "2026-12-01 1000")
+        .unwrap();
+    vault.rename("notes/Draft.md", "notes/Final.md").unwrap();
+    let mut text = v2.clone();
+    for n in 0..205 {
+        let next = format!("{text}\nEdit {n}.\n");
+        vault
+            .write("notes/Final.md", &next, Some(&text), "2026-12-01 1001")
+            .unwrap();
+        text = next;
+    }
+
+    // One entry a page, all the way back to the note's first name.
+    let mut paths = Vec::new();
+    let mut before: Option<String> = None;
+    loop {
+        let page = vault
+            .node_history("notes/Final.md", 1, before.as_deref())
+            .unwrap();
+        let Some(entry) = page.into_iter().next() else {
+            break;
+        };
+        paths.push(entry.path.clone().unwrap_or_default());
+        before = Some(entry.oid);
+    }
+    let all = vault.node_history("notes/Final.md", 500, None).unwrap();
+    assert_eq!(paths.len(), all.len());
+    assert_eq!(paths.last().map(String::as_str), Some("notes/Draft.md"));
+
+    // The first version, more than 200 changes ago and under its old name.
+    let first = all.last().unwrap();
+    vault
+        .restore("notes/Final.md", &first.oid, Actor::You)
+        .unwrap();
+    let restored = vault.read("notes/Final.md").unwrap();
+    assert!(
+        restored.contains("One.") && !restored.contains("Two."),
+        "{restored}"
+    );
+}

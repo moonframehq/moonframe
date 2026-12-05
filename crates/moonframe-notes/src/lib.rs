@@ -521,15 +521,9 @@ pub(crate) fn create_note_file(
 
 #[cfg(feature = "history")]
 pub(crate) fn read_at_oid(history: &History, path: &str, oid: &str) -> Result<String, Error> {
-    let mut historical = history.read(oid, path)?;
-    if historical.is_none()
-        && let Ok(entries) = history.log_path(path, 200, None)
-        && let Some(entry) = entries.into_iter().find(|e| e.oid == oid)
-        && let Some(old_path) = entry.path
-    {
-        historical = history.read(oid, &old_path)?;
-    }
-    historical.ok_or_else(|| Error::NotFound(format!("{path} at {oid}")))
+    history
+        .read_note_at(path, oid)?
+        .ok_or_else(|| Error::NotFound(format!("{path} at {oid}")))
 }
 
 pub(crate) fn trash_note_file(root: &Path, path: &str) -> Result<(), Error> {
