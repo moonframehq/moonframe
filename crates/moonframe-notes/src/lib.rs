@@ -19,31 +19,57 @@
 //! ```
 
 // keep-sorted start
+mod attachments;
+mod embed;
+#[cfg(feature = "history")]
+mod history;
 mod import;
 mod index;
+mod journal;
+mod ops;
 mod parse;
 #[cfg(feature = "provider")]
 mod provider;
 mod rename;
 mod scan;
 mod text;
+mod visits;
 mod write;
 mod writer;
 // keep-sorted end
 
+#[cfg(feature = "history")]
+pub use history::{
+    AUTHOR_DOMAIN, Actor, Authorship, ChangeKind, ChangedBy, ChangedPath, DiffLine, History,
+    HistoryEntry, LOCK_HISTORY_DEPTH, LinkLocks, Locks, NodeDiff,
+};
 #[cfg(feature = "provider")]
 pub use provider::native;
 
 pub use {
+    attachments::{IngestedSource, StoredAttachment},
+    embed::ResolvedEmbed,
     import::{ImportReport, Progress, SourceNote},
     index::{
-        Backlink, Hit, Index, Listed, MATCH_END, MATCH_START, Mention, NoteInfo, Order, Outgoing,
-        TagCount, TaskRow, Unresolved, WalCheckpoint,
+        Backlink, CitationRow, EmbedRef, GlossaryTerm, GraphNode, Hit, Index, KNOWN_RELATIONS,
+        KeptFileRow, Listed, LocalGraph, MATCH_END, MATCH_START, Mention, NoteInfo, Order,
+        Outgoing, RelationGroup, RelationLink, RelationWords, TagCount, TagSuggestion, TaskRow,
+        TypeCount, Unresolved, WalCheckpoint, relation_words,
     },
-    parse::{Block, Heading, Link, LinkKind, Note, Owner, Task, parse},
+    journal::{DAY_CHANGES, DaySummary, StandingPoints},
+    ops::SectionRenamed,
+    parse::{
+        Block, BlockKind, Citation, DocumentBlock, EmbedMode, Heading, KeptFile, KeptFileKind,
+        Link, LinkKind, Note, Owner, Section, Task, add_link_entry, append_block,
+        ensure_block_anchor, heading_body, is_kept_path, new_block_id, parse,
+        property_link_targets, remove_block, remove_link_entry, remove_property,
+        rename_section_heading, replace_block, replace_section, section_body, section_key,
+        sections, set_property, split_blocks,
+    },
     rename::Renamed,
     scan::{MAX_FILE, Report, is_note},
     text::{digest, key, stem, ulid},
+    visits::Visits,
     write::{Saved, merge},
     writer::{IndexWriter, IndexWriterHandle},
 };
@@ -86,15 +112,19 @@ pub enum Error {
     NotFound(String),
     #[error("{0} already exists")]
     Exists(String),
+    #[error("locked: {0}")]
+    Locked(String),
     #[error("{0}")]
     Invalid(String),
 }
 
-/// A vault: its folder and the index of it.
+/// A vault: its folder, derived SQLite index, atomic write journal, and gitoxide history.
 pub struct Vault {
     root: PathBuf,
     index: Index,
     journal: Journal,
+    #[cfg(feature = "history")]
+    history: Option<History>,
 }
 
 impl Vault {
@@ -119,10 +149,14 @@ impl Vault {
     pub fn open_with_index(root: impl AsRef<Path>, index_file: &Path) -> Result<Self, Error> {
         let (root, journal) = prepare_vault_root(root.as_ref(), index_file)?;
         let index = Index::open(index_file)?;
+        #[cfg(feature = "history")]
+        let history = Some(History::open_or_init(&root, Some(index_file))?);
         Ok(Self {
             root,
             index,
             journal,
+            #[cfg(feature = "history")]
+            history,
         })
     }
 
@@ -130,10 +164,14 @@ impl Vault {
     pub fn open_in_memory(root: impl AsRef<Path>) -> Result<Self, Error> {
         let root = root.as_ref().to_path_buf();
         let journal = Journal::new(root.join(STATE).join("journal"));
+        #[cfg(feature = "history")]
+        let history = History::open_existing(&root);
         Ok(Self {
             root,
             index: Index::in_memory()?,
             journal,
+            #[cfg(feature = "history")]
+            history,
         })
     }
 
@@ -171,11 +209,46 @@ impl Vault {
         base: Option<&str>,
         stamp: &str,
     ) -> Result<Saved, Error> {
+        #[cfg(feature = "history")]
+        {
+            let message = format!("Edit {}", stem(path));
+            self.write_as(path, text, base, stamp, Actor::You, &message)
+        }
+        #[cfg(not(feature = "history"))]
+        {
+            vault_file(&self.root, path)?;
+            let saved = write::save(&self.root, &self.journal, path, text, base, stamp)?;
+            scan::refresh(&self.root, &mut self.index, path)?;
+            if let Saved::Conflict { copy, .. } = &saved {
+                scan::refresh(&self.root, &mut self.index, copy)?;
+            }
+            Ok(saved)
+        }
+    }
+
+    /// Writes `text` to `path` and records a git commit attributed to `actor`.
+    #[cfg(feature = "history")]
+    pub fn write_as(
+        &mut self,
+        path: &str,
+        text: &str,
+        base: Option<&str>,
+        stamp: &str,
+        actor: Actor,
+        message: &str,
+    ) -> Result<Saved, Error> {
         vault_file(&self.root, path)?;
         let saved = write::save(&self.root, &self.journal, path, text, base, stamp)?;
         scan::refresh(&self.root, &mut self.index, path)?;
+        let mut touched = vec![path];
         if let Saved::Conflict { copy, .. } = &saved {
             scan::refresh(&self.root, &mut self.index, copy)?;
+            touched.push(copy.as_str());
+        }
+        if !matches!(saved, Saved::Unchanged { .. })
+            && let Some(history) = &self.history
+        {
+            let _ = history.commit_paths(&touched, actor, message)?;
         }
         Ok(saved)
     }
@@ -183,16 +256,128 @@ impl Vault {
     /// Creates a note at `path` holding `text`, with a new `id` in its
     /// frontmatter. Refused when the file exists.
     pub fn create(&mut self, path: &str, text: &str) -> Result<String, Error> {
+        #[cfg(feature = "history")]
+        {
+            self.create_as(path, text, Actor::You)
+        }
+        #[cfg(not(feature = "history"))]
+        {
+            let text = create_note_file(&self.root, &self.journal, path, text)?;
+            scan::refresh(&self.root, &mut self.index, path)?;
+            Ok(text)
+        }
+    }
+
+    /// Creates a note at `path` and commits it under `actor`.
+    #[cfg(feature = "history")]
+    pub fn create_as(&mut self, path: &str, text: &str, actor: Actor) -> Result<String, Error> {
         let text = create_note_file(&self.root, &self.journal, path, text)?;
         scan::refresh(&self.root, &mut self.index, path)?;
+        if let Some(history) = &self.history {
+            let message = format!("Create {}", stem(path));
+            let _ = history.commit_paths(&[path], actor, &message)?;
+        }
         Ok(text)
     }
 
     /// Moves a note out of the vault's notes: to the system's trash is the
     /// app's business; here it goes to `.commonplace/trash/`, keeping its path.
     pub fn trash(&mut self, path: &str) -> Result<(), Error> {
+        #[cfg(feature = "history")]
+        {
+            self.trash_as(path, Actor::You)
+        }
+        #[cfg(not(feature = "history"))]
+        {
+            trash_note_file(&self.root, path)?;
+            scan::refresh(&self.root, &mut self.index, path)
+        }
+    }
+
+    /// Moves `path` to `.commonplace/trash/` and records the deletion under `actor`.
+    #[cfg(feature = "history")]
+    pub fn trash_as(&mut self, path: &str, actor: Actor) -> Result<(), Error> {
         trash_note_file(&self.root, path)?;
-        scan::refresh(&self.root, &mut self.index, path)
+        scan::refresh(&self.root, &mut self.index, path)?;
+        if let Some(history) = &self.history {
+            let message = format!("Delete {}", stem(path));
+            let _ = history.commit_paths(&[path], actor, &message)?;
+        }
+        Ok(())
+    }
+
+    /// Handle to the vault's gitoxide history, if initialized.
+    #[cfg(feature = "history")]
+    pub fn history(&self) -> Option<&History> {
+        self.history.as_ref()
+    }
+
+    /// Per-node commit log, following renames by frontmatter `id:`.
+    #[cfg(feature = "history")]
+    pub fn node_history(
+        &self,
+        path: &str,
+        limit: usize,
+        before: Option<&str>,
+    ) -> Result<Vec<HistoryEntry>, Error> {
+        let Some(history) = &self.history else {
+            return Ok(Vec::new());
+        };
+        history.log_path(path, limit, before)
+    }
+
+    /// Line diff of `path` between `from_oid` and `to_oid` (or working tree if `None`).
+    #[cfg(feature = "history")]
+    pub fn node_diff(
+        &self,
+        path: &str,
+        from_oid: &str,
+        to_oid: Option<&str>,
+    ) -> Result<NodeDiff, Error> {
+        let Some(history) = &self.history else {
+            return Err(Error::Invalid("vault history not initialized".to_string()));
+        };
+        history.diff_node(path, from_oid, to_oid)
+    }
+
+    /// History-derived locks for `path`.
+    #[cfg(feature = "history")]
+    pub fn node_locks(&self, path: &str) -> Result<Locks, Error> {
+        let Some(history) = &self.history else {
+            return Ok(Locks::default());
+        };
+        history.locks(path)
+    }
+
+    /// Restores `path` to its contents at commit `oid`, recording a new commit
+    /// (`Restore <title>`) without rewriting git history.
+    #[cfg(feature = "history")]
+    pub fn restore(&mut self, path: &str, oid: &str, actor: Actor) -> Result<Saved, Error> {
+        let Some(history) = &self.history else {
+            return Err(Error::Invalid("vault history not initialized".to_string()));
+        };
+        let text = read_at_oid(history, path, oid)?;
+        let short = &oid[..oid.len().min(7)];
+        let message = format!("Restore {} ({short})", stem(path));
+        self.write_as(path, &text, None, "restore", actor, &message)
+    }
+
+    /// Commits external edits made outside Moonbase (Obsidian, Vim, sync) as
+    /// [`Actor::External`] and refreshes every changed note in the SQLite index.
+    #[cfg(feature = "history")]
+    pub fn absorb_external(&mut self) -> Result<Option<(String, Vec<ChangedPath>)>, Error> {
+        let Some(history) = &self.history else {
+            return Ok(None);
+        };
+        let Some((oid, changes)) = history.absorb_external()? else {
+            return Ok(None);
+        };
+        for changed in &changes {
+            if is_note(&changed.path) {
+                scan::refresh(&self.root, &mut self.index, &changed.path)?;
+            }
+        }
+        Ok(Some((oid, changes)))
     }
 
     /// Imports every note in Notes.app into the vault folder `into`
@@ -284,8 +469,22 @@ pub(crate) fn prepare_vault_root(
 /// `path` checked as a note's place in `root` (no `..`, no hidden folders,
 /// `.md`), as a file path.
 pub(crate) fn vault_file(root: &Path, path: &str) -> Result<PathBuf, Error> {
-    let valid =
-        is_note(path) && !path.split('/').any(|part| part == "..") && !path.starts_with('/');
+    // One spelling per note: no `.`, `..` or empty parts and no control
+    // characters, so history, locks and commit messages all name it alike.
+    let valid = is_note(path)
+        && !path
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+        && !path.contains('\\')
+        && !path.chars().any(char::is_control)
+        // Only plain names: no drive (`C:`) or root, which `join` would put
+        // in place of the vault on Windows.
+        && Path::new(path)
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+        && !path.split('/').next().is_some_and(|first| {
+            first.len() == 2 && first.ends_with(':') && first.starts_with(|c: char| c.is_ascii_alphabetic())
+        });
     if !valid {
         return Err(Error::Invalid(format!(
             "{path} is not a note's place in the vault"
@@ -318,6 +517,13 @@ pub(crate) fn create_note_file(
     let text = parse::with_id(text, &ulid());
     write::write_journaled(root, journal, path, &text, None)?;
     Ok(text)
+}
+
+#[cfg(feature = "history")]
+pub(crate) fn read_at_oid(history: &History, path: &str, oid: &str) -> Result<String, Error> {
+    history
+        .read_note_at(path, oid)?
+        .ok_or_else(|| Error::NotFound(format!("{path} at {oid}")))
 }
 
 pub(crate) fn trash_note_file(root: &Path, path: &str) -> Result<(), Error> {

@@ -71,3 +71,44 @@ fn a_document_scrolls_to_a_y_or_an_id() {
         assert!(error.contains(said), "{bad}: {error}");
     }
 }
+
+#[test]
+fn a_document_hands_back_the_app_keys_it_lists() {
+    let keys = |list: &str| {
+        document(&format!(r#"html = "<p></p>", app_keys = {list}"#)).map(|d| d.app_keys)
+    };
+    assert_eq!(keys("{}"), Ok(Vec::new()));
+    assert_eq!(
+        document(r#"html = "<p></p>""#).unwrap().app_keys,
+        Vec::new()
+    );
+    let read = keys(r#"{ "/", "?", "escape", "alt-down", "shift-j" }"#).unwrap();
+    let names: Vec<(&str, bool, bool)> = read
+        .iter()
+        .map(|chord| (chord.key.as_str(), chord.alt, chord.shift))
+        .collect();
+    assert_eq!(names, [
+        ("/", false, false),
+        ("?", false, false),
+        ("escape", false, false),
+        ("down", true, false),
+        ("j", false, true),
+    ]);
+    for (bad, said) in [
+        (r#"{ "hyper-k" }"#, "unknown modifier"),
+        (r#"{ "J" }"#, "shift-j"),
+        (r#"{ "nope" }"#, "unknown key"),
+        (r#"{ "cmd-k" }"#, "ctrl, cmd or secondary"),
+        (r#"{ "ctrl-/" }"#, "ctrl, cmd or secondary"),
+        (r#"{ "secondary-f" }"#, "ctrl, cmd or secondary"),
+        (r#"{ "/", "/" }"#, "the same key"),
+        (r#"{ 1 }"#, "key name"),
+        (r#""/""#, "expected a list"),
+    ] {
+        let error = keys(bad).unwrap_err();
+        assert!(error.contains(said), "{bad}: {error}");
+    }
+    // Each problem says which key it is.
+    let error = keys(r#"{ "/", "nope" }"#).unwrap_err();
+    assert!(error.contains("app_keys[2]"), "{error}");
+}

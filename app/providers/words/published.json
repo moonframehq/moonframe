@@ -1,0 +1,36 @@
+{
+  "available": true,
+  "engine": "whisper",
+  "engines": [
+    {
+      "name": "apple",
+      "title": "Apple (on device)",
+      "kind": "apple",
+      "remote": false,
+      "ready": true
+    },
+    {
+      "name": "whisper",
+      "title": "Whisper (local)",
+      "kind": "command",
+      "remote": false,
+      "ready": true
+    }
+  ],
+  "media": {
+    "/Users/me/Movies/take3.mov": {
+      "path": "/Users/me/Movies/take3.mov",
+      "state": "done",
+      "engine": "whisper",
+      "language": "en",
+      "duration": 7.5,
+      "count": 7
+    },
+    "/Users/me/Movies/take4.mov": {
+      "path": "/Users/me/Movies/take4.mov",
+      "state": "transcribing",
+      "engine": "whisper",
+      "progress": 0.4
+    }
+  }
+}

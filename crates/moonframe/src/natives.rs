@@ -25,11 +25,13 @@ pub(crate) fn natives() -> Natives {
         ("demos", crate::demos::native),
         ("diagrams", diagrams),
         ("docs", docs),
+        ("edit", edit),
         ("git", git),
         ("github", github),
         ("gitlab", gitlab),
         ("history", history),
         ("library", library),
+        ("media", media),
         ("notes", notes),
         ("pi", pi),
         ("planner", planner),
@@ -41,6 +43,7 @@ pub(crate) fn natives() -> Natives {
         ("terminals", terminals),
         ("torrent", torrent),
         ("usage", usage),
+        ("words", words),
         // keep-sorted end
     ];
     built_in
@@ -95,6 +98,11 @@ fn history() -> Box<dyn Native> {
 #[cfg(feature = "documents")]
 fn library() -> Box<dyn Native> {
     moonframe_documents::native()
+}
+
+#[cfg(feature = "media")]
+fn media() -> Box<dyn Native> {
+    moonframe_media::native()
 }
 
 #[cfg(feature = "notes")]
@@ -152,6 +160,11 @@ fn usage() -> Box<dyn Native> {
     moonframe_usage::native()
 }
 
+#[cfg(feature = "words")]
+fn words() -> Box<dyn Native> {
+    moonframe_speech::words()
+}
+
 #[cfg(not(feature = "acp"))]
 fn acp() -> Box<dyn Native> {
     Box::new(LeftOut)
@@ -169,6 +182,16 @@ fn chat() -> Box<dyn Native> {
 
 #[cfg(not(feature = "shell"))]
 fn shell() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
+#[cfg(feature = "tracks")]
+fn edit() -> Box<dyn Native> {
+    moonframe_edits::native()
+}
+
+#[cfg(not(feature = "tracks"))]
+fn edit() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 
@@ -209,6 +232,11 @@ fn history() -> Box<dyn Native> {
 
 #[cfg(not(feature = "documents"))]
 fn library() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
+#[cfg(not(feature = "media"))]
+fn media() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 
@@ -262,6 +290,11 @@ fn usage() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 
+#[cfg(not(feature = "words"))]
+fn words() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
 /// A built-in provider this build leaves out: it publishes nothing.
 // With every feature on, only the tests make one.
 #[cfg_attr(
@@ -274,6 +307,7 @@ fn usage() -> Box<dyn Native> {
         feature = "documents",
         feature = "forge",
         feature = "git",
+        feature = "media",
         feature = "notes",
         feature = "pi",
         feature = "planner",
@@ -284,7 +318,9 @@ fn usage() -> Box<dyn Native> {
         feature = "speech",
         feature = "terminals",
         feature = "torrent",
-        feature = "usage"
+        feature = "tracks",
+        feature = "usage",
+        feature = "words"
     ),
     allow(dead_code)
 )]
@@ -340,10 +376,12 @@ mod tests {
             "chat",
             "diagrams",
             "docs",
+            "edit",
             "git",
             "github",
             "gitlab",
             "library",
+            "media",
             "notes",
             "pi",
             "procs",
@@ -353,6 +391,7 @@ mod tests {
             "terminals",
             "torrent",
             "usage",
+            "words",
         ] {
             assert!(natives.contains_key(name), "{name}");
         }

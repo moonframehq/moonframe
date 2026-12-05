@@ -4,11 +4,14 @@
 
 use {
     super::{ImportState, session::VaultSession},
-    crate::{Error, Renamed, Saved, import, write::atomic_write},
+    crate::{
+        Error, IngestedSource, Renamed, Saved, SectionRenamed, StoredAttachment, import,
+        write::atomic_write,
+    },
     serde_json::{Value, json},
     std::{
         fs,
-        path::Path,
+        path::{Path, PathBuf},
         sync::{Arc, Mutex},
     },
 };
@@ -26,6 +29,59 @@ pub(super) trait VaultOps {
     fn create(&mut self, path: &str, text: &str) -> Result<String, Error>;
     fn rename(&mut self, from: &str, to: &str) -> Result<Renamed, Error>;
     fn trash(&mut self, path: &str) -> Result<(), Error>;
+    fn link(
+        &mut self,
+        path: &str,
+        property: &str,
+        target: &str,
+        stamp: &str,
+    ) -> Result<Saved, Error>;
+    fn unlink(
+        &mut self,
+        path: &str,
+        property: &str,
+        target: &str,
+        stamp: &str,
+    ) -> Result<Saved, Error>;
+    fn set_property(
+        &mut self,
+        path: &str,
+        key: &str,
+        value: &Value,
+        stamp: &str,
+    ) -> Result<Saved, Error>;
+    fn remove_property(&mut self, path: &str, key: &str, stamp: &str) -> Result<Saved, Error>;
+    fn link_mention(
+        &mut self,
+        src_path: &str,
+        target_path: &str,
+        stamp: &str,
+    ) -> Result<Option<Saved>, Error>;
+    fn rename_section(
+        &mut self,
+        path: &str,
+        old_heading: &str,
+        new_heading: &str,
+    ) -> Result<SectionRenamed, Error>;
+    #[cfg(feature = "history")]
+    fn restore(&mut self, path: &str, oid: &str, actor: crate::Actor) -> Result<Saved, Error>;
+    fn store_attachment(
+        &self,
+        bytes: &[u8],
+        original_name: &str,
+        year_month: Option<(i32, u32)>,
+    ) -> Result<StoredAttachment, Error>;
+    fn ingest_binary(
+        &mut self,
+        bytes: &[u8],
+        original_name: &str,
+        title: Option<&str>,
+        mime: Option<&str>,
+        extracted_text: Option<&str>,
+        date: &str,
+    ) -> Result<IngestedSource, Error>;
+    #[cfg(feature = "history")]
+    fn sync_journal_day(&mut self, date: &str) -> Result<bool, Error>;
 }
 
 impl VaultOps for VaultSession {
@@ -57,6 +113,103 @@ impl VaultOps for VaultSession {
 
     fn trash(&mut self, path: &str) -> Result<(), Error> {
         VaultSession::trash(self, path)
+    }
+
+    fn link(
+        &mut self,
+        path: &str,
+        property: &str,
+        target: &str,
+        stamp: &str,
+    ) -> Result<Saved, Error> {
+        VaultSession::link(self, path, property, target, stamp)
+    }
+
+    fn unlink(
+        &mut self,
+        path: &str,
+        property: &str,
+        target: &str,
+        stamp: &str,
+    ) -> Result<Saved, Error> {
+        VaultSession::unlink(self, path, property, target, stamp)
+    }
+
+    fn set_property(
+        &mut self,
+        path: &str,
+        key: &str,
+        value: &Value,
+        stamp: &str,
+    ) -> Result<Saved, Error> {
+        VaultSession::set_property(self, path, key, value, stamp)
+    }
+
+    fn remove_property(&mut self, path: &str, key: &str, stamp: &str) -> Result<Saved, Error> {
+        VaultSession::remove_property(self, path, key, stamp)
+    }
+
+    fn link_mention(
+        &mut self,
+        src_path: &str,
+        target_path: &str,
+        stamp: &str,
+    ) -> Result<Option<Saved>, Error> {
+        VaultSession::link_mention(self, src_path, target_path, stamp)
+    }
+
+    fn rename_section(
+        &mut self,
+        path: &str,
+        old_heading: &str,
+        new_heading: &str,
+    ) -> Result<SectionRenamed, Error> {
+        VaultSession::rename_section(self, path, old_heading, new_heading)
+    }
+
+    #[cfg(feature = "history")]
+    fn restore(&mut self, path: &str, oid: &str, actor: crate::Actor) -> Result<Saved, Error> {
+        // The session knows whether this change is a person's or an agent's.
+        let actor = if actor.is_human() {
+            self.actor()
+        } else {
+            actor
+        };
+        VaultSession::restore(self, path, oid, actor)
+    }
+
+    fn store_attachment(
+        &self,
+        bytes: &[u8],
+        original_name: &str,
+        year_month: Option<(i32, u32)>,
+    ) -> Result<StoredAttachment, Error> {
+        VaultSession::store_attachment(self, bytes, original_name, year_month)
+    }
+
+    fn ingest_binary(
+        &mut self,
+        bytes: &[u8],
+        original_name: &str,
+        title: Option<&str>,
+        mime: Option<&str>,
+        extracted_text: Option<&str>,
+        date: &str,
+    ) -> Result<IngestedSource, Error> {
+        VaultSession::ingest_binary(
+            self,
+            bytes,
+            original_name,
+            title,
+            mime,
+            extracted_text,
+            date,
+        )
+    }
+
+    #[cfg(feature = "history")]
+    fn sync_journal_day(&mut self, date: &str) -> Result<bool, Error> {
+        VaultSession::sync_journal_day(self, date)
     }
 }
 
@@ -90,6 +243,97 @@ impl VaultOps for crate::Vault {
 
     fn trash(&mut self, path: &str) -> Result<(), Error> {
         crate::Vault::trash(self, path)
+    }
+
+    fn link(
+        &mut self,
+        path: &str,
+        property: &str,
+        target: &str,
+        stamp: &str,
+    ) -> Result<Saved, Error> {
+        crate::Vault::link(self, path, property, target, stamp)
+    }
+
+    fn unlink(
+        &mut self,
+        path: &str,
+        property: &str,
+        target: &str,
+        stamp: &str,
+    ) -> Result<Saved, Error> {
+        crate::Vault::unlink(self, path, property, target, stamp)
+    }
+
+    fn set_property(
+        &mut self,
+        path: &str,
+        key: &str,
+        value: &Value,
+        stamp: &str,
+    ) -> Result<Saved, Error> {
+        crate::Vault::set_property(self, path, key, value, stamp)
+    }
+
+    fn remove_property(&mut self, path: &str, key: &str, stamp: &str) -> Result<Saved, Error> {
+        crate::Vault::remove_property(self, path, key, stamp)
+    }
+
+    fn link_mention(
+        &mut self,
+        src_path: &str,
+        target_path: &str,
+        stamp: &str,
+    ) -> Result<Option<Saved>, Error> {
+        crate::Vault::link_mention(self, src_path, target_path, stamp)
+    }
+
+    fn rename_section(
+        &mut self,
+        path: &str,
+        old_heading: &str,
+        new_heading: &str,
+    ) -> Result<SectionRenamed, Error> {
+        crate::Vault::rename_section(self, path, old_heading, new_heading)
+    }
+
+    #[cfg(feature = "history")]
+    fn restore(&mut self, path: &str, oid: &str, actor: crate::Actor) -> Result<Saved, Error> {
+        crate::Vault::restore(self, path, oid, actor)
+    }
+
+    fn store_attachment(
+        &self,
+        bytes: &[u8],
+        original_name: &str,
+        year_month: Option<(i32, u32)>,
+    ) -> Result<StoredAttachment, Error> {
+        crate::Vault::store_attachment(self, bytes, original_name, year_month)
+    }
+
+    fn ingest_binary(
+        &mut self,
+        bytes: &[u8],
+        original_name: &str,
+        title: Option<&str>,
+        mime: Option<&str>,
+        extracted_text: Option<&str>,
+        date: &str,
+    ) -> Result<IngestedSource, Error> {
+        crate::Vault::ingest_binary(
+            self,
+            bytes,
+            original_name,
+            title,
+            mime,
+            extracted_text,
+            date,
+        )
+    }
+
+    #[cfg(feature = "history")]
+    fn sync_journal_day(&mut self, date: &str) -> Result<bool, Error> {
+        crate::Vault::sync_journal_day(self, date)
     }
 }
 
@@ -188,9 +432,153 @@ pub(super) fn act(vault: &mut impl VaultOps, message: &Value, today: &str) -> Re
         }
         return Ok(json!({ "action": "today", "ok": true, "path": path }));
     }
+    if let Some(link) = message.get("link") {
+        let path = text(link, "path");
+        let property = text(link, "property");
+        let target = text(link, "target");
+        let saved = vault.link(path, property, target, &stamp())?;
+        return Ok(json!({ "action": "link", "ok": true, "path": path, "saved": saved }));
+    }
+    if let Some(unlink) = message.get("unlink") {
+        let path = text(unlink, "path");
+        let property = text(unlink, "property");
+        let target = text(unlink, "target");
+        let saved = vault.unlink(path, property, target, &stamp())?;
+        return Ok(json!({ "action": "unlink", "ok": true, "path": path, "saved": saved }));
+    }
+    if let Some(prop) = message.get("set_prop") {
+        let path = text(prop, "path");
+        let key = text(prop, "key");
+        let value = prop.get("value").cloned().unwrap_or(Value::Null);
+        let saved = vault.set_property(path, key, &value, &stamp())?;
+        return Ok(json!({ "action": "set_prop", "ok": true, "path": path, "saved": saved }));
+    }
+    if let Some(prop) = message.get("remove_prop") {
+        let path = text(prop, "path");
+        let key = text(prop, "key");
+        let saved = vault.remove_property(path, key, &stamp())?;
+        return Ok(json!({ "action": "remove_prop", "ok": true, "path": path, "saved": saved }));
+    }
+    if let Some(mention) = message.get("link_mention") {
+        let path = text(mention, "path");
+        let target = text(mention, "target");
+        let saved = vault.link_mention(path, target, &stamp())?;
+        return Ok(json!({ "action": "link_mention", "ok": saved.is_some(), "path": path }));
+    }
+    if let Some(sec) = message.get("rename_section") {
+        let renamed =
+            vault.rename_section(text(sec, "path"), text(sec, "from"), text(sec, "to"))?;
+        return Ok(json!({ "action": "rename_section", "ok": true, "renamed": renamed }));
+    }
+    #[cfg(feature = "history")]
+    if let Some(restore) = message.get("restore") {
+        let path = text(restore, "path");
+        let oid = text(restore, "oid");
+        let saved = vault.restore(path, oid, crate::Actor::You)?;
+        return Ok(json!({ "action": "restore", "ok": true, "path": path, "saved": saved }));
+    }
+    if let Some(ingest) = message.get("ingest") {
+        let (bytes, name) = importable_file(vault.root(), text(ingest, "file_path"))?;
+        let title = ingest.get("title").and_then(Value::as_str);
+        let mime = ingest.get("mime").and_then(Value::as_str);
+        let extracted = ingest.get("extracted_text").and_then(Value::as_str);
+        let result = vault.ingest_binary(&bytes, &name, title, mime, extracted, today)?;
+        return Ok(
+            json!({ "action": "ingest", "ok": true, "source_path": result.source_path, "attachment": result.attachment }),
+        );
+    }
+    if let Some(attach) = message.get("attach") {
+        let (bytes, name) = importable_file(vault.root(), text(attach, "file_path"))?;
+        let stored = vault.store_attachment(&bytes, &name, None)?;
+        return Ok(json!({ "action": "attach", "ok": true, "attachment": stored }));
+    }
+    #[cfg(feature = "history")]
+    if let Some(sync) = message.get("journal_sync") {
+        let date = sync
+            .get("date")
+            .and_then(Value::as_str)
+            .filter(|d| !d.is_empty())
+            .unwrap_or(today);
+        let updated = vault.sync_journal_day(date)?;
+        return Ok(
+            json!({ "action": "journal_sync", "ok": true, "date": date, "updated": updated }),
+        );
+    }
     Err(Error::Invalid(format!(
         "not something the notes provider does: {message}"
     )))
+}
+
+/// The largest file `ingest` or `attach` reads: each is held whole in memory,
+/// hashed and copied.
+const MAX_IMPORT: u64 = 64 * 1024 * 1024;
+
+/// Reads `raw`, a regular file inside the vault outside hidden folders, and
+/// gives its bytes and name. Imports read bytes on the caller's behalf, so
+/// they never reach host files beyond the vault (SSH keys, tokens, other
+/// apps' state). The file is opened once and read through that handle; the
+/// path is resolved again after opening and must still be that same file, so
+/// swapping in a link between the check and the read is caught.
+fn importable_file(root: &Path, raw: &str) -> Result<(Vec<u8>, String), Error> {
+    let refuse = || Error::Invalid(format!("{raw} is not a file inside the vault"));
+    let root = fs::canonicalize(root)?;
+    let candidate = if Path::new(raw).is_absolute() {
+        PathBuf::from(raw)
+    } else {
+        root.join(raw)
+    };
+    let file = fs::canonicalize(&candidate).map_err(|_| refuse())?;
+    let rel = file.strip_prefix(&root).map_err(|_| refuse())?;
+    let hidden = rel
+        .components()
+        .any(|part| part.as_os_str().to_string_lossy().starts_with('.'));
+    if hidden {
+        return Err(refuse());
+    }
+    // Only a regular file, checked before opening: a named pipe or a device
+    // would block the open, or never end. The open itself does not block
+    // either, should one be swapped in between.
+    if !fs::symlink_metadata(&file).is_ok_and(|meta| meta.is_file()) {
+        return Err(refuse());
+    }
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(
+        &mut options,
+        libc::O_NONBLOCK | libc::O_NOFOLLOW,
+    );
+    let handle = options.open(&file).map_err(|_| refuse())?;
+    let opened = handle.metadata()?;
+    if !opened.is_file() || fs::canonicalize(&file).ok().as_ref() != Some(&file) {
+        return Err(refuse());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let now = fs::symlink_metadata(&file).map_err(|_| refuse())?;
+        if (now.dev(), now.ino()) != (opened.dev(), opened.ino()) {
+            return Err(refuse());
+        }
+    }
+    let too_big = || {
+        Error::Invalid(format!(
+            "{raw} is larger than imports take ({MAX_IMPORT} bytes at most)"
+        ))
+    };
+    if opened.len() > MAX_IMPORT {
+        return Err(too_big());
+    }
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(handle, MAX_IMPORT + 1), &mut bytes)?;
+    if bytes.len() as u64 > MAX_IMPORT {
+        return Err(too_big());
+    }
+    let name = file
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file.bin".to_string());
+    Ok((bytes, name))
 }
 
 fn read_or_empty(vault: &impl VaultOps, path: &str) -> Result<String, Error> {
@@ -365,6 +753,9 @@ pub(super) fn import_apple_notes(
             state.total = total;
         }
     })?;
+    if !dry_run && let Ok(mut state) = state.lock() {
+        state.written.clone_from(&report.written);
+    }
     // Lists are summed up; a long import names only the first few notes.
     let mut value = serde_json::to_value(&report).unwrap_or(Value::Null);
     if let Some(object) = value.as_object_mut() {
@@ -540,5 +931,30 @@ mod tests {
             assert!(temp.path().join(path).is_file(), "{path}");
         }
         assert!(vault.index().count("").unwrap() >= 5);
+    }
+
+    #[test]
+    fn imports_refuse_files_too_large_to_hold() {
+        let temp = tempfile::tempdir().unwrap();
+        let big = temp.path().join("big.bin");
+        fs::File::create(&big)
+            .unwrap()
+            .set_len(MAX_IMPORT + 1)
+            .unwrap();
+        fs::write(temp.path().join("small.bin"), b"ok").unwrap();
+        assert!(importable_file(temp.path(), "big.bin").is_err());
+        assert!(importable_file(temp.path(), "small.bin").is_ok());
+        #[cfg(unix)]
+        {
+            let outside = tempfile::NamedTempFile::new().unwrap();
+            std::os::unix::fs::symlink(outside.path(), temp.path().join("link.bin")).unwrap();
+            assert!(importable_file(temp.path(), "link.bin").is_err());
+            let made = std::process::Command::new("mkfifo")
+                .arg(temp.path().join("pipe"))
+                .status()
+                .unwrap();
+            assert!(made.success());
+            assert!(importable_file(temp.path(), "pipe").is_err());
+        }
     }
 }
