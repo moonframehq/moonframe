@@ -358,3 +358,23 @@ fn a_key_is_read_from_the_script_and_taken_only_if_listed() {
     state.update(&with_keys(&["cmd-k"]), "", false);
     assert_eq!(taken(&state, "k", false, false), None);
 }
+
+#[test]
+fn an_edited_document_hands_the_app_no_key() {
+    let mut state = State::default();
+    state.update(
+        &Document {
+            editable: true,
+            ..with_keys(&["/", "escape"])
+        },
+        "",
+        false,
+    );
+    assert_eq!(state.app_key("/", false, false), None);
+    assert_eq!(state.app_key("escape", false, false), None);
+    state.update(&with_keys(&["/", "escape"]), "", false);
+    assert_eq!(
+        state.app_key("/", false, false),
+        Some(&Chord::parse_typed("/").unwrap())
+    );
+}

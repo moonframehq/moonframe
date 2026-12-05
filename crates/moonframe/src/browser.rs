@@ -223,6 +223,8 @@ pub(crate) struct Page {
     folder: Option<AppFolder>,
     /// The window its view was built in, which a key it hands back reaches.
     window: Cell<Option<AnyWindowHandle>>,
+    /// The focus a key it handed back found, until the window draws next.
+    handoff: app_keys::Handoff,
 }
 
 impl Page {
@@ -652,6 +654,7 @@ impl Browsers {
             dark: Cell::new(None),
             folder,
             window: Cell::new(None),
+            handoff: app_keys::Handoff::default(),
         });
         self.pages.insert(key, page.clone());
         Ok(page)
@@ -814,8 +817,11 @@ pub(crate) fn covers(id: WindowId) -> Vec<Bounds<Pixels>> {
 pub(crate) fn presenter(pages: Vec<Rc<Page>>) -> impl IntoElement {
     canvas(
         |_, _, _| (),
-        move |_, _, window, _| {
+        move |_, _, window, cx| {
             let id = window.window_handle().window_id();
+            for page in &pages {
+                page.settle_key(window, cx);
+            }
             let covers: Vec<Bounds<Pixels>> = COVERS.with(|covers| {
                 let mut all = covers.borrow_mut();
                 let mut mine = Vec::new();

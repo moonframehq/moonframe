@@ -280,9 +280,12 @@ impl State {
     }
 
     /// The chord of `app_keys` a [`Reported::Key`] names, if the element
-    /// lists it: the page's word alone hands the app no key, and never one
-    /// held with ctrl or cmd.
+    /// lists it: the page's word alone hands the app no key, never one held
+    /// with ctrl or cmd, and none while the document is edited.
     pub(crate) fn app_key(&self, key: &str, alt: bool, shift: bool) -> Option<&Chord> {
+        if self.editable {
+            return None;
+        }
         self.app_keys.iter().find(|chord| {
             chord.key == key
                 && chord.alt == alt

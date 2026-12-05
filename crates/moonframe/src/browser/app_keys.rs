@@ -7,9 +7,9 @@
 
 use {
     super::{Event, Page, sealed},
-    gpui_kit::{App, Keystroke, Modifiers},
+    gpui_kit::{App, FocusHandle, Keystroke, Modifiers, Window},
     moonframe_core::Chord,
-    std::rc::Rc,
+    std::{cell::RefCell, rc::Rc},
 };
 
 /// The keystroke `chord` is, as the window reports it typed: `?` is its
@@ -43,7 +43,9 @@ impl Page {
 /// app's handlers it reaches update the app, which is being updated now.
 /// Nothing in the window is focused while it is handled, as nothing there
 /// has the keyboard; what was comes back unless the key focused something,
-/// such as a search field, which then takes the keyboard from the page.
+/// such as a search field, which then takes the keyboard from the page. A
+/// field the key only shows, `ui.input { focus = true }`, takes focus as
+/// the window draws next: the page looks then ([`Page::settle_key`]).
 pub(super) fn dispatch(page: Rc<Page>, keystroke: Keystroke, cx: &mut App) {
     let Some(window) = page.window.get() else {
         return;
@@ -53,17 +55,59 @@ pub(super) fn dispatch(page: Rc<Page>, keystroke: Keystroke, cx: &mut App) {
             let before = window.focused(cx);
             window.blur(cx);
             window.dispatch_keystroke(keystroke, cx);
-            match (window.focused(cx), before) {
-                (Some(_), _) => {
-                    if let Some(view) = &*page.native.borrow() {
-                        view.blur();
-                    }
-                },
-                (None, Some(before)) => window.focus(&before, cx),
-                (None, None) => {},
+            if window.focused(cx).is_some() {
+                page.handoff.clear();
+                page.release_keyboard();
+                return;
             }
+            if let Some(before) = &before {
+                window.focus(before, cx);
+            }
+            page.handoff.wait(before);
         });
     });
+}
+
+/// The focus a window had before a key a page handed it, kept until the
+/// window draws next: if focus has moved by then, a field the key showed
+/// took it.
+#[derive(Default)]
+pub(super) struct Handoff(RefCell<Option<Option<FocusHandle>>>);
+
+impl Handoff {
+    fn wait(&self, before: Option<FocusHandle>) {
+        *self.0.borrow_mut() = Some(before);
+    }
+
+    fn clear(&self) {
+        self.0.borrow_mut().take();
+    }
+
+    /// Whether the window drawn since the key focused something other than
+    /// what was focused before it. Answers once per key.
+    fn settle(&self, window: &Window, cx: &App) -> bool {
+        let Some(before) = self.0.borrow_mut().take() else {
+            return false;
+        };
+        window.focused(cx).is_some_and(|now| Some(now) != before)
+    }
+}
+
+impl Page {
+    /// After the window drew: the keyboard goes from the page to a field a
+    /// key it handed back showed focused. Called as the page's window
+    /// paints, every element of it built and laid out.
+    pub(super) fn settle_key(&self, window: &Window, cx: &App) {
+        if self.window.get() == Some(window.window_handle()) && self.handoff.settle(window, cx) {
+            self.release_keyboard();
+        }
+    }
+
+    fn release_keyboard(&self) {
+        if let Some(view) = &*self.native.borrow() {
+            view.blur();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -74,20 +118,27 @@ mod tests {
         crate::browser::Browsers,
         gpui_kit::{
             Context, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-            Styled as _, TestAppContext, Window, div,
+            Styled as _, TestAppContext, Window, WindowHandle, div,
         },
         moonframe_core::{Browser, Look},
-        std::{cell::RefCell, sync::Arc},
+        std::{cell::Cell, sync::Arc},
     };
 
-    /// A window's view: what was focused, and a field a key may focus.
+    /// A window's view: what was focused, and a field a key may focus, or
+    /// show, focused as it draws, as `ui.input { focus = true }` is.
     struct Keys {
         root: FocusHandle,
         field: FocusHandle,
+        show: Rc<Cell<bool>>,
+        shown: bool,
     }
 
     impl Render for Keys {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            if self.show.get() && !self.shown {
+                self.shown = true;
+                window.focus(&self.field, cx);
+            }
             div()
                 .size_full()
                 .track_focus(&self.root)
@@ -102,21 +153,10 @@ mod tests {
         let window = cx.add_window(|_, cx| Keys {
             root: cx.focus_handle(),
             field: cx.focus_handle(),
+            show: Rc::new(Cell::new(false)),
+            shown: false,
         });
-        let mut browsers = Browsers::new(Arc::new(|| {}));
-        let page = browsers
-            .open("reader", &Browser {
-                look: Look::default(),
-                id: "brief".to_owned(),
-                url: None,
-                zoom: 1.0,
-                navigate: None,
-                loading: None,
-                folder: None,
-                storage: None,
-            })
-            .unwrap();
-        page.window.set(Some(window.into()));
+        let page = page(window, cx);
         let (root, field) = window
             .read_with(cx, |keys, _| (keys.root.clone(), keys.field.clone()))
             .unwrap();
@@ -166,7 +206,85 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(seen.borrow().last(), Some(&("?".to_owned(), false)));
-        assert_eq!(focused(cx), Some(field));
+        assert_eq!(focused(cx), Some(field.clone()));
+    }
+
+    /// The page's word, once the window drew since its key: whether the
+    /// keyboard goes to a field.
+    fn settled(page: &Page, window: WindowHandle<Keys>, cx: &mut TestAppContext) -> bool {
+        window
+            .update(cx, |_, window, cx| page.handoff.settle(window, cx))
+            .unwrap()
+    }
+
+    #[gpui_kit::test]
+    fn a_handed_back_key_that_shows_a_focused_field_gives_it_the_keyboard(cx: &mut TestAppContext) {
+        let show = Rc::new(Cell::new(false));
+        let shows = show.clone();
+        let window = cx.add_window(|_, cx| Keys {
+            root: cx.focus_handle(),
+            field: cx.focus_handle(),
+            show: shows,
+            shown: false,
+        });
+        let page = page(window, cx);
+        let (root, field) = window
+            .read_with(cx, |keys, _| (keys.root.clone(), keys.field.clone()))
+            .unwrap();
+        window
+            .update(cx, |_, window, cx| window.focus(&root, cx))
+            .unwrap();
+        let _keys = cx.update(|cx| {
+            cx.intercept_keystrokes(move |event, window, _| {
+                if event.keystroke.key == "s" {
+                    show.set(true);
+                    window.refresh();
+                }
+            })
+        });
+        cx.run_until_parked();
+        // A key that shows nothing new leaves the keyboard with the page.
+        let key = |name: &str| keystroke(&Chord::parse_typed(name).unwrap());
+        cx.update(|cx| dispatch(page.clone(), key("/"), cx));
+        cx.run_until_parked();
+        assert_eq!(
+            window
+                .update(cx, |_, window, cx| window.focused(cx))
+                .unwrap(),
+            Some(root)
+        );
+        assert!(!settled(&page, window, cx));
+        // One whose field takes focus as the window draws gives it the
+        // keyboard, once.
+        cx.update(|cx| dispatch(page.clone(), key("s"), cx));
+        cx.run_until_parked();
+        assert_eq!(
+            window
+                .update(cx, |_, window, cx| window.focused(cx))
+                .unwrap(),
+            Some(field)
+        );
+        assert!(settled(&page, window, cx));
+        assert!(!settled(&page, window, cx));
+    }
+
+    /// A page in `window`, as a `ui.document`'s would be.
+    fn page(window: WindowHandle<Keys>, _: &mut TestAppContext) -> Rc<Page> {
+        let mut browsers = Browsers::new(Arc::new(|| {}));
+        let page = browsers
+            .open("reader", &Browser {
+                look: Look::default(),
+                id: "brief".to_owned(),
+                url: None,
+                zoom: 1.0,
+                navigate: None,
+                loading: None,
+                folder: None,
+                storage: None,
+            })
+            .unwrap();
+        page.window.set(Some(window.into()));
+        page
     }
 
     fn chord(name: &str) -> Chord {

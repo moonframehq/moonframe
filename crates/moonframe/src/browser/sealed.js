@@ -186,8 +186,11 @@
       return !!document.querySelector("dialog[open]");
     }
   };
-  // The key of `appKeys` `event` is, if the app is to take it.
+  // The key of `appKeys` `event` is, if the app is to take it: never
+  // while the document is edited, which keeps every key, even in a part
+  // of it that is not editable.
   const appKey = (event) => {
+    if (editable) return null;
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return null;
     if (event.metaKey || event.ctrlKey) return null;
     if (typing(event.target) || typing(document.activeElement)) return null;
