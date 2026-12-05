@@ -1,14 +1,17 @@
 //! A menu label as a reader sees it, so a shell row can't dress up as a
 //! host row: two labels that look alike get the same skeleton, and a label
-//! that mixes ASCII letters with look-alikes no table lists still passes
-//! for the host label its ASCII letters spell.
+//! that mixes ASCII letters with look-alikes no table lists, or is written
+//! in Latin letters alone, still passes for the host label its ASCII
+//! letters spell.
 
 /// Whether a row labelled `label` would read as the host's row whose label
 /// has the skeleton `host` (see [`key`]):
 /// - its skeleton is `host`;
-/// - it mixes ASCII letters with other letters, and with those others
-///   taken as any letter at all it spells `host` ("Quit Ac\u{43c}e", a
-///   Cyrillic em);
+/// - it mixes ASCII letters with other letters, or its letters are all
+///   Latin ones (accented, IPA, small capitals), and with each non-ASCII
+///   letter taken as any letter at all it spells `host` ("Quit Ac\u{43c}e"
+///   with a Cyrillic em, "\u{1eb}\u{1d1c}\u{26a}\u{1d1b} \u{1d00}\u{1d04}\u{1d0d}\u{1d07}" in small capitals). A
+///   label in another script alone (Cyrillic, Greek, Han) is its own.
 /// - it holds a bidirectional control, which shows its letters in another
 ///   order than they are written ("\u{202e}emcA tiuQ" shows "Quit Acme"),
 ///   and no menu row needs.
@@ -22,7 +25,7 @@ pub(super) fn passes_for(label: &str, host: &str) -> bool {
     }
     let ascii = shown.chars().filter(char::is_ascii_alphanumeric).count();
     let len = shown.chars().count();
-    ascii > 0
+    (ascii > 0 || shown.chars().all(latin))
         && ascii < len
         && len == host.chars().count()
         && shown
@@ -56,9 +59,21 @@ pub(super) fn key(label: &str) -> String {
                 spelled => spelled.to_vec(),
             }
         })
-        .filter(|&c| c.is_alphanumeric() && !blank(c))
+        // Lowercased before marks drop out: `İ` lowercases to `i` and a
+        // combining dot.
         .flat_map(char::to_lowercase)
+        .filter(|&c| c.is_alphanumeric() && !blank(c))
         .collect()
+}
+
+/// Whether `c` is ASCII or a Latin letter beyond it: Latin-1, Extended A
+/// to E, IPA, phonetic extensions (small capitals), Latin Extended
+/// Additional.
+fn latin(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x00..=0x2af | 0x1d00..=0x1dbf | 0x1e00..=0x1eff | 0x2c60..=0x2c7f | 0xa720..=0xa7ff | 0xab30..=0xab6f
+    )
 }
 
 /// Whether `c` is a letter that shows nothing or a blank: the Hangul
@@ -213,6 +228,16 @@ mod tests {
         assert!(passes_for("Check \u{fb01}rst", &key("Check first")));
         assert!(passes_for("\u{17f}low Animations", &key("Slow Animations")));
         assert!(passes_for("Developer Mode", &key("Developer Mode")));
+        // Small capitals, with no ASCII letter left, and a dotted capital I.
+        assert!(passes_for(
+            "\u{1eb}\u{1d1c}\u{26a}\u{1d1b} \u{1d00}\u{1d04}\u{1d0d}\u{1d07}",
+            &quit
+        ));
+        assert!(passes_for(
+            "\u{1d05}\u{1d07}\u{1d20}\u{1d07}\u{29f}\u{1d0f}\u{1d18}\u{1d07}\u{280} \u{1d0d}\u{1d0f}\u{1d05}\u{1d07}",
+            &key("Developer Mode")
+        ));
+        assert!(passes_for("Qu\u{130}t Acme", &quit));
         // Hangul fillers are letters that show nothing or a blank.
         let updates = key("Check for Updates…");
         for filler in ['\u{115f}', '\u{1160}', '\u{3164}', '\u{ffa0}'] {
@@ -223,6 +248,12 @@ mod tests {
         assert!(!passes_for("Changelog", &quit));
         assert!(!passes_for("Quit Acne", &quit));
         assert!(!passes_for("Quit Ac\u{43c}", &quit));
+        assert!(!passes_for("Quitter Acme", &quit));
+        // Greek alone, as long as the host label, is a label of its own.
+        assert!(!passes_for(
+            "\u{3b5}\u{3be}\u{3bf}\u{3b4}\u{3bf}\u{3c2}\u{3c3}\u{3c4}",
+            &quit
+        ));
         assert!(!passes_for(
             "\u{412}\u{44b}\u{445}\u{43e}\u{434} \u{438}\u{437} Acme",
             &quit
