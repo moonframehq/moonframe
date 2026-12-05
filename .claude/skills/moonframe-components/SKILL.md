@@ -1973,7 +1973,7 @@ avatar_stack { count = 38, people = { { name = "Cole Bennett" }, { name = "Imani
 | --- | --- |
 | `axis` | show the top value and 0 on the left |
 | `bar` | bar width in pixels (default 18) |
-| `buckets` | list of { label, values = { one number per series }, tooltip, dim (drawn faded: a period still running) } |
+| `buckets` | list of { label, values = { one number per series }, tooltip, dim (drawn faded: a period still running), msg (sent when its column is clicked, such as { day = "2026-12-01" }) } |
 | `every` | label every Nth bucket (default 1) |
 | `gap` | pixels between bucket slots (default 4) |
 | `grid` | false hides the gridlines `ticks` draws |
@@ -1984,9 +1984,10 @@ avatar_stack { count = 38, people = { { name = "Cole Bennett" }, { name = "Imani
 | `series` | list of { name, tone (accent\|success\|warning\|danger\|muted\|c1..c6), color (hex) }; bottom of the stack first |
 | `slot` | pixels each bucket takes, bar plus room for its label (default 30) |
 | `ticks` | steps on the scale: labels from 0 to `max` at each step, with dashed gridlines (implies `axis`) |
+| `to` | mod a bucket's `msg` goes to, if not the drawing one |
 | `unit` | suffix for the scale, e.g. "k" or "%" |
 
-**Styles:** `.bar-chart` `.bar-chart-accent` `.bar-chart-bar` `.bar-chart-c1` `.bar-chart-c2` `.bar-chart-c3` `.bar-chart-c4` `.bar-chart-c5` `.bar-chart-c6` `.bar-chart-danger` `.bar-chart-dim` `.bar-chart-empty` `.bar-chart-grid` `.bar-chart-key` `.bar-chart-label` `.bar-chart-legend` `.bar-chart-muted` `.bar-chart-plot` `.bar-chart-scale` `.bar-chart-success` `.bar-chart-swatch` `.bar-chart-warning`
+**Styles:** `.bar-chart` `.bar-chart-accent` `.bar-chart-bar` `.bar-chart-c1` `.bar-chart-c2` `.bar-chart-c3` `.bar-chart-c4` `.bar-chart-c5` `.bar-chart-c6` `.bar-chart-danger` `.bar-chart-dim` `.bar-chart-empty` `.bar-chart-grid` `.bar-chart-key` `.bar-chart-label` `.bar-chart-legend` `.bar-chart-muted` `.bar-chart-pick` `.bar-chart-pick:hover` `.bar-chart-plot` `.bar-chart-scale` `.bar-chart-success` `.bar-chart-swatch` `.bar-chart-warning`
 
 ```lua
 local bar_chart = use "bar-chart"

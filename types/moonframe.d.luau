@@ -5265,6 +5265,7 @@ type UseBarChartProps = {
 	read ticks: number?,
 	read grid: boolean?,
 	read grow: boolean?,
+	read to: string?,
 }
 type UseBoardCardProps = {
 	read title: string,
