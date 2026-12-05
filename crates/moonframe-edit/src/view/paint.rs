@@ -583,7 +583,7 @@ fn waveform(
         let t1 = cam.t(x + 2.0).min(start + duration) - start + source_in;
         let (i0, i1) = (
             (t0 * rate) as usize,
-            ((t1 * rate).ceil() as usize).max((t0 * rate) as usize + 1),
+            ((t1 * rate).ceil() as usize).max(((t0 * rate) as usize).saturating_add(1)),
         );
         let level = values
             .get(i0..i1.min(values.len()))

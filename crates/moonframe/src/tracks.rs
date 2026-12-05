@@ -131,6 +131,8 @@ pub(crate) fn document(data: &Data) -> Result<Document, String> {
 /// The most loudness values `peaks` keeps, all media together: hours of
 /// sound at 100 a second.
 const MOST_PEAKS: usize = 4_000_000;
+/// The most loudness values a second of sound may have: one a sample.
+const MOST_PEAK_RATE: f64 = 192_000.0;
 
 fn peaks(data: &Data) -> HashMap<String, Peaks> {
     let Data::Map(map) = data else {
@@ -139,7 +141,14 @@ fn peaks(data: &Data) -> HashMap<String, Peaks> {
     let mut left = MOST_PEAKS;
     map.iter()
         .filter_map(|(media, entry)| {
-            let rate = entry.get("rate").and_then(Data::as_f64)? as f32;
+            // A rate a waveform can have: values a second, as many as a
+            // second of sound has samples at most. Any other is dropped, so
+            // no mod's prop makes the drawing index out of range.
+            let rate = entry
+                .get("rate")
+                .and_then(Data::as_f64)
+                .filter(|rate| rate.is_finite() && *rate > 0.0 && *rate <= MOST_PEAK_RATE)?
+                as f32;
             let Some(Data::List(values)) = entry.get("values") else {
                 return None;
             };
@@ -148,7 +157,7 @@ fn peaks(data: &Data) -> HashMap<String, Peaks> {
             left -= take;
             let values = values[..take]
                 .iter()
-                .map(|v| v.as_f64().unwrap_or(0.0) as f32)
+                .map(|v| v.as_f64().filter(|v| v.is_finite()).unwrap_or(0.0) as f32)
                 .collect();
             Some((media.clone(), Peaks {
                 rate,
@@ -327,6 +336,25 @@ mod tests {
             Data::String("x".repeat(moonframe_edit::ops::MOST_BYTES / 2 + 1)),
         ]);
         assert!(document(&halves).unwrap_err().contains("MB"));
+    }
+
+    #[test]
+    fn peaks_of_no_sane_rate_are_dropped() {
+        let entry = |rate: f64| {
+            Data::map([
+                ("rate".to_owned(), Data::Number(rate)),
+                (
+                    "values".to_owned(),
+                    Data::List(vec![Data::Number(f64::NAN)]),
+                ),
+            ])
+        };
+        for bad in [f64::INFINITY, f64::NAN, 0.0, -1.0, 1e30] {
+            let given = Data::map([("m".to_owned(), entry(bad))]);
+            assert!(super::peaks(&given).is_empty(), "rate {bad}");
+        }
+        let kept = super::peaks(&Data::map([("m".to_owned(), entry(100.0))]));
+        assert_eq!(kept["m"].values.as_slice(), &[0.0]);
     }
 
     #[test]
