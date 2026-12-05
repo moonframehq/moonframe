@@ -18,6 +18,7 @@ pub(crate) fn natives() -> Natives {
     let built_in: &[(&str, fn() -> Box<dyn Native>)] = &[
         // keep-sorted start
         ("acp", acp),
+        ("audio", audio),
         ("chat", chat),
         // The demo gallery's (examples/demo): it opens apps on this binary.
         #[cfg(feature = "studio")]
@@ -54,6 +55,11 @@ pub(crate) fn natives() -> Natives {
 #[cfg(feature = "acp")]
 fn acp() -> Box<dyn Native> {
     moonframe_acp::native()
+}
+
+#[cfg(feature = "audio")]
+fn audio() -> Box<dyn Native> {
+    moonframe_audio::native()
 }
 
 #[cfg(feature = "chat")]
@@ -148,6 +154,11 @@ fn usage() -> Box<dyn Native> {
 
 #[cfg(not(feature = "acp"))]
 fn acp() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
+#[cfg(not(feature = "audio"))]
+fn audio() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 
@@ -256,6 +267,7 @@ fn usage() -> Box<dyn Native> {
 #[cfg_attr(
     all(
         feature = "acp",
+        feature = "audio",
         feature = "chat",
         feature = "diagram",
         feature = "docs",
@@ -324,6 +336,7 @@ mod tests {
         let natives = natives();
         for name in [
             "acp",
+            "audio",
             "chat",
             "diagrams",
             "docs",

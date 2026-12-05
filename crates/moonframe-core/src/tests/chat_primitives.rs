@@ -76,6 +76,12 @@ fn collect_images(node: &Node, out: &mut Vec<String>) {
                 collect_images(child, out);
             }
         },
+        Node::Popover(popover) => {
+            for child in &popover.anchor {
+                collect_images(child, out);
+            }
+            collect_images(&popover.content, out);
+        },
         _ => {},
     }
 }
@@ -269,4 +275,35 @@ return mod {
             .count(),
         1
     );
+}
+
+#[test]
+fn a_recipient_suggestion_with_a_picture_shows_the_persons_face() {
+    let source = r#"
+local recipient_field = use "recipient-field"
+
+return mod {
+  view = function()
+    return recipient_field {
+      label = "To",
+      value = "da",
+      suggestions = {
+        { name = "Dana Holt", email = "dana@acme.example", src = "faces/dana.jpg" },
+        { name = "Daniel Reyes", email = "daniel@acme.example" },
+      },
+    }
+  end,
+}
+"#;
+    let workspace = with_builtin_components(source);
+    let tree = workspace.slot(SHELL).unwrap().view().unwrap();
+    let mut images = Vec::new();
+    collect_images(tree, &mut images);
+    // Dana's face, read from the mod's folder; Daniel keeps the person icon.
+    assert_eq!(images.len(), 1, "{images:?}");
+    assert!(images[0].ends_with("faces/dana.jpg"), "{images:?}");
+    let mut texts = Vec::new();
+    collect_texts(tree, &mut texts);
+    assert!(texts.iter().any(|text| text == "Dana Holt"), "{texts:?}");
+    assert!(texts.iter().any(|text| text == "Daniel Reyes"), "{texts:?}");
 }

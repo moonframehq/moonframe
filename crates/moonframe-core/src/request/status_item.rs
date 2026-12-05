@@ -41,7 +41,13 @@ pub struct StatusLook {
     pub title: Option<String>,
     pub tooltip: Option<String>,
     pub items: Vec<StatusEntry>,
+    /// What the mod hears when files or text are dropped on the item, with
+    /// `files` (paths, at most [`MAX_DROPPED`]) or `text` and `html` added.
+    pub drop: Option<Data>,
 }
+
+/// Most files a drop on an item hands its mod.
+pub const MAX_DROPPED: usize = 20;
 
 /// The item's icon.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,12 +104,12 @@ pub(super) fn status_item(msg: &Data) -> Result<StatusItem, Error> {
     if let Some(key) = fields.keys().find(|key| {
         !matches!(
             key.as_str(),
-            "symbol" | "image" | "template" | "title" | "tooltip" | "items"
+            "symbol" | "image" | "template" | "title" | "tooltip" | "items" | "drop"
         )
     }) {
         return Err(fail(&format!(
-            "unknown key `{key}`; it takes symbol, image, template, title, tooltip, items \
-             and popup"
+            "unknown key `{key}`; it takes symbol, image, template, title, tooltip, items, \
+             drop and popup"
         )));
     }
     let text = |key: &str, max: usize| match fields.get(key) {
@@ -156,6 +162,7 @@ pub(super) fn status_item(msg: &Data) -> Result<StatusItem, Error> {
         title,
         tooltip: text("tooltip", MAX_TOOLTIP)?.filter(|tooltip| !tooltip.is_empty()),
         items,
+        drop: fields.get("drop").cloned().filter(|msg| *msg != Data::Nil),
     }))
 }
 
@@ -249,6 +256,25 @@ mod tests {
 
     fn item(fields: &[(&str, Data)]) -> Data {
         map(fields)
+    }
+
+    #[test]
+    fn an_item_takes_what_is_dropped_on_it_when_asked() {
+        let request = status_item(&map(&[
+            ("symbol", Data::from("tray.and.arrow.down")),
+            ("drop", Data::from("dropped")),
+        ]))
+        .unwrap();
+        let StatusItem::Show(look) = request else {
+            panic!("{request:?}");
+        };
+        assert_eq!(look.drop, Some(Data::from("dropped")));
+        let StatusItem::Show(look) =
+            status_item(&map(&[("symbol", Data::from("tray.and.arrow.down"))])).unwrap()
+        else {
+            panic!("an item");
+        };
+        assert_eq!(look.drop, None);
     }
 
     #[test]

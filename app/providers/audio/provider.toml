@@ -1,0 +1,16 @@
+# Studio audio recording, playback, waveform peaks, stereo dBFS metering,
+# punch-in/crop/delete editing with undo, and lossless 16/24/32-bit float
+# WAV I/O (see crates/moonframe-audio, the `audio` feature).
+# Public `app.audio` publishes only `{ available, state, owner? }`; full
+# studio state (`event = "audio"`) is sent directly to the active mod listed
+# in `recorders`.
+interval = 0.1
+kind     = "native"
+
+[settings]
+# Canonical directories where `open` and `save` may read or write `.wav`
+# files. Empty by default so disk access fails closed until configured.
+folders = []
+# The mods allowed to record, play, edit, and read/write WAV files through
+# this provider. Any other mod is refused.
+recorders = []

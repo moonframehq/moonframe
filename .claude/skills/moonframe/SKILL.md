@@ -1104,7 +1104,13 @@ end,
   machine (Apple's Vision), a line each. The mod hears `reply` back with
   `path`, `width` and `height` (and `text`), with `cancelled = true` when
   the user pressed Escape, or with `error`. One capture at a time; macOS
-  asks for the Screen Recording permission the first time.
+  asks for the Screen Recording permission the first time. The words are
+  read in a helper (this program, started apart, held to the app's own
+  permissions) given 60 s: a Vision hang or crash answers `error` and
+  never touches the app. So does `app:selection`'s read, given 10 s: should
+  its helper end between the copy and putting the clipboard back, the app
+  puts it back (a clipboard over 48 MB, a large picture, is never copied
+  over: the selection is then Accessibility's selected text).
 - `app:selection`, `msg` `{ reply }`: what the app in front has selected
   (macOS), for a capture from a hotkey or the menu bar: the app is sent
   ⌘C, its rich copy is read (HTML, RTF, Safari's web archive, text) and
@@ -1162,7 +1168,7 @@ ui.button { icon = "share", tooltip = "Share", to = "app:share",
 ```
 
 - `app:status-item`, `msg` `{ symbol | image, template?, title?, tooltip?,
-  items? }`: the mod's item in the menu bar (macOS), beside the clock. One
+  items?, drop? }`: the mod's item in the menu bar (macOS), beside the clock. One
   per mod: asking again changes it (send it only when what it shows
   changes, not every frame), `false` takes it away, and so does the mod
   going (reloaded without it, its package removed). A reload keeps it only
@@ -1176,7 +1182,11 @@ ui.button { icon = "share", tooltip = "Share", to = "app:share",
   menu: `"-"`, or `{ label, msg?, to?, enabled?, checked?, shortcut? }`; a
   click sends `msg` to the mod (or `to`), as a menu item's does; a line
   without `msg` is a heading, never clickable; `shortcut` only shows a key
-  beside the label (a hotkey's, say). `{ popup = items }` drops a menu down
+  beside the label (a hotkey's, say). `drop = <msg>` takes what is dragged
+  onto the icon: files (Finder) arrive as `{ ..., files = { paths } }` (at
+  most 20), else text as `text` and `html` (each at most 1 MiB), added to
+  `msg` as a drop on a window's `drop` is, so a menu bar capture keeps
+  them. `{ popup = items }` drops a menu down
   from the mod's item at once, as if clicked: what else there is when the
   hotkey's action has nothing to work on. Elsewhere than macOS it does
   nothing. What it sends goes to the front main window's mod, and the app
@@ -2150,9 +2160,10 @@ return mod {
   (kept within the screen), for apps whose layout needs room.
 - The window reopens where it last was: its place, size, screen, and
   whether it was maximized or fullscreen are kept per app (and profile) in
-  the app's state folder (`window.json` beside `state.sqlite`). A screen
-  that is gone, or a frame too far off it to reach, opens at `size`,
-  centered, instead; a frame too large for its screen shrinks to fit.
+  the app's state folder (`window.json` beside `state.sqlite`). It is never
+  dropped: when its screen is gone it opens on the screen it overlaps most
+  (else the primary one), and a frame moved off its screen comes back onto
+  it, sized between the window's smallest (640×400) and the screen.
   `remember = false` opens at `size`, centered, every launch. `--no-user`
   runs keep nothing, as for state.
 - `titlebar = "hidden"`: on macOS the layout runs under a transparent title
@@ -2188,8 +2199,13 @@ return mod {
 The shell (`main.luau` only) can add menus to the menu bar and say what the
 About panel shows. The host puts its app menu first (About <App>, Quit, named
 after the app's title), then the shell's menus, then View (a shell menu titled
-"View" merges into it), and the shell's Window and Help last. In Developer
-Mode, **View > Components…** opens the Components gallery.
+"View" merges into it), and the shell's Window and Help last. An Edit menu
+(Undo, Redo, Cut, Copy, Paste, Select All, acting on the field or selectable
+text in focus, each enabled only when that takes it) comes after the shell's
+File, or after the app menu; a shell menu titled "Edit" joins its items after
+those. A menu item names a window command as a button does: `{ label = "Enter
+Full Screen", command = "toggle-fullscreen", shortcut = "ctrl-secondary-f" }`.
+In Developer Mode, **View > Components…** opens the Components gallery.
 
 ```lua
 -- A typed local: items with `msg` and with `command` mix in one list.
