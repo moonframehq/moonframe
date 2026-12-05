@@ -311,9 +311,10 @@ fn key_span(yaml: &str, wanted: &str) -> Option<(usize, usize)> {
                 if is_top {
                     return Some((*start, *end));
                 }
-                // A comment line goes with the value only if the value goes
-                // on after it; else it stays, as the next key's or the end's.
-                if !comment {
+                // Comment and blank lines go with the value only if the value
+                // goes on after them; else they stay, as the next key's or
+                // the end's.
+                if !comment && !stripped.trim().is_empty() {
                     *end = offset + line.len();
                 }
             },
@@ -453,6 +454,21 @@ mod tests {
         );
         let props = read(find(&replaced).unwrap().yaml);
         assert_eq!(props.get("other"), Some(&json!("x")));
+
+        let trailing = "---\ntags: [a]\n# about other\n\nother: x\n---\nBody\n";
+        assert_eq!(
+            remove_property(trailing, "tags").unwrap(),
+            "---\n# about other\n\nother: x\n---\nBody\n"
+        );
+        assert_eq!(
+            set_property(trailing, "tags", &json!(["b"])).unwrap(),
+            "---\ntags: [b]\n# about other\n\nother: x\n---\nBody\n"
+        );
+        let scalar = "---\nnote: |\n  one\n\n  two\nother: x\n---\nBody\n";
+        assert_eq!(
+            remove_property(scalar, "note").unwrap(),
+            "---\nother: x\n---\nBody\n"
+        );
     }
 
     #[test]
