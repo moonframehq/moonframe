@@ -123,10 +123,102 @@
   });
   document.addEventListener("DOMContentLoaded", scrolled);
 
+  // Keys handed back to the app (the element's `app_keys`): `{ key, alt,
+  // shift }`, the key as the host names it.
+  let appKeys = [];
+  const NAMED = {
+    Escape: "escape",
+    Enter: "enter",
+    Tab: "tab",
+    " ": "space",
+    Backspace: "backspace",
+    Delete: "delete",
+    Insert: "insert",
+    ArrowUp: "up",
+    ArrowDown: "down",
+    ArrowLeft: "left",
+    ArrowRight: "right",
+    Home: "home",
+    End: "end",
+    PageUp: "pageup",
+    PageDown: "pagedown",
+  };
+  // The key under the finger, without shift or alt, on a US layout: what
+  // `alt-j` or `shift-/` names when alt or shift changed what it types.
+  const PLAIN = {
+    Slash: "/",
+    Backslash: "\\",
+    Comma: ",",
+    Period: ".",
+    Semicolon: ";",
+    Quote: "'",
+    BracketLeft: "[",
+    BracketRight: "]",
+    Minus: "-",
+    Equal: "=",
+    Backquote: "`",
+  };
+  // The key `event` names as the host does, what it types, and the key
+  // under the finger.
+  const named = (event) => {
+    const key = event.key || "";
+    let name = NAMED[key];
+    if (!name && /^F([1-9]|1[0-9]|2[0-4])$/.test(key)) name = key.toLowerCase();
+    if (!name && [...key].length === 1) name = key.toLowerCase();
+    const code = event.code || "";
+    let plain = PLAIN[code];
+    if (!plain && /^Key[A-Z]$/.test(code)) plain = code.slice(3).toLowerCase();
+    if (!plain && /^Digit[0-9]$/.test(code)) plain = code.slice(5);
+    return { name, typed: key, plain: plain || name };
+  };
+  // Where typing goes: a field, or editable text (the whole body while the
+  // document is edited).
+  const typing = (node) => {
+    if (!node || node.nodeType !== 1) return false;
+    return node.isContentEditable || !!node.closest("input, textarea, select");
+  };
+  // Something in the document that Escape closes: a popover, a modal
+  // dialog.
+  const closable = () => {
+    try {
+      return !!document.querySelector(":popover-open, dialog:modal");
+    } catch (_) {
+      return !!document.querySelector("dialog[open]");
+    }
+  };
+  // The key of `appKeys` `event` is, if the app is to take it.
+  const appKey = (event) => {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return null;
+    if (event.metaKey || event.ctrlKey) return null;
+    if (typing(event.target) || typing(document.activeElement)) return null;
+    const { name, typed, plain } = named(event);
+    if (!name) return null;
+    const found = appKeys.find((key) => {
+      if (key.alt !== event.altKey) return false;
+      if (key.shift === event.shiftKey && (key.key === name || key.key === plain)) return true;
+      // A symbol typed with shift, such as `?`, by what it types.
+      return !key.shift && key.key === typed && /^[!-/:-@[-`{-~]$/.test(typed);
+    });
+    if (!found || (found.key === "escape" && closable())) return null;
+    return found;
+  };
+  window.addEventListener("keydown", (event) => {
+    const key = appKey(event);
+    if (!key) return;
+    event.preventDefault();
+    event.stopPropagation();
+    post({ kind: "key", key: key.key, alt: key.alt, shift: key.shift });
+  });
+
   Object.defineProperty(window, "__moonframeDocument", {
     value: Object.freeze({
       scrollToY: (y) => window.scrollTo(0, y),
       scrollToId: reveal,
+      setAppKeys: (keys) => {
+        appKeys = (Array.isArray(keys) ? keys : [])
+          .filter((key) => key && typeof key.key === "string")
+          .map((key) => ({ key: key.key, alt: !!key.alt, shift: !!key.shift }));
+      },
       setEditable: (on) => {
         editable = !!on;
         const body = document.body;
