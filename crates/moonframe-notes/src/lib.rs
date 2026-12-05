@@ -61,9 +61,10 @@ pub use {
     parse::{
         Block, BlockKind, Citation, DocumentBlock, EmbedMode, Heading, KeptFile, KeptFileKind,
         Link, LinkKind, Note, Owner, Section, Task, add_link_entry, append_block,
-        ensure_block_anchor, is_kept_path, new_block_id, parse, property_link_targets,
-        remove_block, remove_link_entry, remove_property, rename_section_heading, replace_block,
-        replace_section, section_body, section_key, sections, set_property, split_blocks,
+        ensure_block_anchor, heading_body, is_kept_path, new_block_id, parse,
+        property_link_targets, remove_block, remove_link_entry, remove_property,
+        rename_section_heading, replace_block, replace_section, section_body, section_key,
+        sections, set_property, split_blocks,
     },
     rename::Renamed,
     scan::{MAX_FILE, Report, is_note},

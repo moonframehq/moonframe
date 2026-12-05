@@ -471,6 +471,16 @@ impl Index {
         Ok(all.into_iter().skip(offset).take(limit).collect())
     }
 
+    /// How many distinct kept binary files [`Index::files`] lists, counted
+    /// in SQLite without reading their rows.
+    pub fn file_count(&self) -> Result<i64, Error> {
+        Ok(self.db.query_row(
+            "SELECT count(DISTINCT k.path) FROM kept_files k JOIN notes n ON n.id = k.note",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Whether `rel_path` is indexed as a kept binary file in the vault.
     pub fn is_kept_file(&self, rel_path: &str) -> Result<bool, Error> {
         let count: i64 = self.db.query_row(

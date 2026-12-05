@@ -15,6 +15,10 @@ workspace = true
 name = "commonplace"
 path = "src/bin/commonplace.rs"
 
+[[bench]]
+harness = false
+name    = "summary_bench"
+
 [[example]]
 name              = "wal_concurrency"
 path              = "examples/wal_concurrency.rs"

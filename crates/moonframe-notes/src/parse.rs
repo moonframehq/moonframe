@@ -18,9 +18,9 @@ mod web;
 pub(crate) use web::{is_web, web_links};
 pub use {
     blocks::{
-        BlockKind, DocumentBlock, Section, append_block, ensure_block_anchor, new_block_id,
-        remove_block, rename_section_heading, replace_block, replace_section, section_body,
-        section_key, sections, split_blocks,
+        BlockKind, DocumentBlock, Section, append_block, ensure_block_anchor, heading_body,
+        new_block_id, remove_block, rename_section_heading, replace_block, replace_section,
+        section_body, section_key, sections, split_blocks,
     },
     citations::Citation,
     files::{KeptFile, KeptFileKind, is_kept_path},

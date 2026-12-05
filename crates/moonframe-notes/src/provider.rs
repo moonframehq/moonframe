@@ -223,7 +223,7 @@ impl Provider {
             "available": true,
             "vault": { "path": vault.root().display().to_string(), "name": vault.root().file_name().map(|name| name.to_string_lossy().into_owned()) },
             "status": if self.indexing { "indexing" } else { "ready" },
-            "counts": { "all": count(""), "notes": count("notes"), "wiki": count("wiki"), "raw": count("raw"), "journal": count("journal"), "files": index.files(0, 1000).map(|f| f.len()).unwrap_or(0) },
+            "counts": { "all": count(""), "notes": count("notes"), "wiki": count("wiki"), "raw": count("raw"), "journal": count("journal"), "files": index.file_count().unwrap_or(0) },
             "types": index.types(false).unwrap_or_default().into_iter().take(24).collect::<Vec<_>>(),
             "tags": index.tags().unwrap_or_default().into_iter().take(40).collect::<Vec<_>>(),
             "today": today,

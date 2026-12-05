@@ -66,7 +66,7 @@ pub(crate) fn resolve_embed_in(
         EmbedMode::Full => (None, None, parsed.body.trim().to_string()),
         EmbedMode::Section => {
             let heading = anchor.clone().unwrap_or_default();
-            let Some(body) = parse::section_body(&source, &heading) else {
+            let Some(body) = parse::heading_body(&source, &heading) else {
                 return Ok(None);
             };
             (Some(heading), None, body.to_string())

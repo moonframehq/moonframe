@@ -163,6 +163,7 @@ fn lossless_frontmatter_and_kept_files_work_on_plain_obsidian_notes() {
 
     let files = vault.index().files(0, 10).unwrap();
     assert_eq!(files.len(), 1);
+    assert_eq!(vault.index().file_count().unwrap(), 1);
     assert_eq!(files[0].label, "Paper.pdf");
     assert_eq!(files[0].month, "2026-12");
     assert!(

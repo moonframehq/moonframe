@@ -309,6 +309,15 @@ pub fn split_blocks(source: &str) -> Vec<DocumentBlock> {
 
 /// All `##` sections in `source`, in document order.
 pub fn sections(source: &str) -> Vec<Section> {
+    heading_sections(source)
+        .into_iter()
+        .filter(|section| section.level == 2)
+        .collect()
+}
+
+/// Every heading's section at any level, in document order: each runs to the
+/// next heading of the same or a higher level (or EOF).
+fn heading_sections(source: &str) -> Vec<Section> {
     let blocks = split_blocks(source);
     let mut out = Vec::new();
     let heading_positions: Vec<(usize, u8, String, usize, usize, u32)> = blocks
@@ -335,12 +344,9 @@ pub fn sections(source: &str) -> Vec<Section> {
     for (pos, &(_, level, ref title, start, body_start, line)) in
         heading_positions.iter().enumerate()
     {
-        if level != 2 {
-            continue;
-        }
         let end = heading_positions[pos + 1..]
             .iter()
-            .find(|(_, next_level, ..)| *next_level <= 2)
+            .find(|(_, next_level, ..)| *next_level <= level)
             .map_or(source.len(), |(_, _, _, next_start, ..)| *next_start);
         out.push(Section {
             title: title.clone(),
@@ -358,6 +364,16 @@ pub fn sections(source: &str) -> Vec<Section> {
 pub fn section_body<'a>(source: &'a str, heading: &str) -> Option<&'a str> {
     let key = section_key(heading);
     let section = sections(source)
+        .into_iter()
+        .find(|section| section_key(&section.title) == key)?;
+    Some(source[section.body_start..section.end].trim())
+}
+
+/// The body text under the first heading of any level titled `heading`
+/// (matched as [`section_key`] does), trimmed: what `![[Note#Heading]]` embeds.
+pub fn heading_body<'a>(source: &'a str, heading: &str) -> Option<&'a str> {
+    let key = section_key(heading);
+    let section = heading_sections(source)
         .into_iter()
         .find(|section| section_key(&section.title) == key)?;
     Some(source[section.body_start..section.end].trim())
@@ -769,6 +785,19 @@ mod tests {
         let replaced = replace_block(&with_id, &id, "```\nnew\n```").unwrap();
         assert!(replaced.contains(&format!("```\n^{id}")));
         assert!(replaced.contains("After the code."));
+    }
+
+    #[test]
+    fn heading_body_reaches_any_level_and_stops_at_its_peers() {
+        let doc = "# Paper\n\n## Intro\n\nHi.\n\n### Method\n\nSteps.\n\n#### Detail\n\nFine.\n\n### Results\n\nNumbers.\n";
+        assert_eq!(
+            heading_body(doc, "method"),
+            Some("Steps.\n\n#### Detail\n\nFine.")
+        );
+        assert!(heading_body(doc, "Intro").unwrap().contains("Numbers."));
+        assert_eq!(heading_body(doc, "Detail"), Some("Fine."));
+        assert_eq!(section_body(doc, "Method"), None);
+        assert_eq!(sections(doc).len(), 1);
     }
 
     #[test]
