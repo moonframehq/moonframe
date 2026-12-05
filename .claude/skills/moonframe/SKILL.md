@@ -1476,6 +1476,24 @@ the page's arrows stay the page's elsewhere:
 ui.column { class = "deck", keys = { left = "dismiss", right = "keep" }, ... }
 ```
 
+A held key repeats. A key that decides (approve, send) should act once per
+press: name it in `once`, beside `keys` (a mod's, a row's or column's, an
+overlay's or popover's); its repeats send nothing and reach nothing else,
+while the others (arrows that step through a list) repeat as before. A menu
+item's `once = true` does the same for its shortcut. macOS tells repeats
+apart, so far; elsewhere every press acts.
+
+```lua
+return mod {
+	keys = { enter = "decide", down = "next", up = "previous" },
+	once = { "enter" },
+	menus = { { title = "Review", items = {
+		{ label = "Approve", msg = "approve", shortcut = "secondary-enter", once = true },
+	} } },
+	...
+}
+```
+
 ## Tabs
 
 `tabbed { id = "main", start = "component:terminal" }` is a tab bar that

@@ -5,7 +5,7 @@
 use {
     crate::app::MoonframeApp,
     gpui_kit::*,
-    moonframe_core::{Action, Pressed},
+    moonframe_core::{Action, KeyAnswer, Pressed},
 };
 
 /// What the topmost layer did with a keystroke.
@@ -138,11 +138,12 @@ impl MoonframeApp {
             cmd: modifiers.platform,
         };
         let typing = self.typing(window, cx);
+        let repeat = crate::key_repeat::repeating();
         match top
             .keys
-            .message(top.dismiss.as_ref(), &pressed, MAC, typing)
+            .answer(top.dismiss.as_ref(), &pressed, MAC, typing, repeat)
         {
-            Some(msg) => {
+            KeyAnswer::Send(msg) => {
                 let action = Action::Send {
                     to: top.to.clone(),
                     msg: msg.clone(),
@@ -150,8 +151,10 @@ impl MoonframeApp {
                 self.dispatch(&top.owner, &action, window, cx);
                 Taken::Sent
             },
-            None if top.modal => Taken::Blocked(top.priority),
-            None => Taken::Free,
+            // A held key that acts once: taken, sending nothing.
+            KeyAnswer::Held => Taken::Sent,
+            KeyAnswer::Free if top.modal => Taken::Blocked(top.priority),
+            KeyAnswer::Free => Taken::Free,
         }
     }
 
@@ -170,21 +173,29 @@ impl MoonframeApp {
         }
         let pressed = pressed(keystroke);
         let typing = self.typing(window, cx);
+        let repeat = crate::key_repeat::repeating();
         let taken = self
             .focus_keys
             .get(&window.window_handle().window_id())
             .into_iter()
             .flatten()
             .filter(|stack| stack.layer >= above && stack.holds_focus(window, cx))
-            .find_map(|stack| {
-                let msg = stack.keys.message(None, &pressed, MAC, typing)?;
-                Some((stack.owner.clone(), msg.clone()))
-            });
-        let Some((owner, msg)) = taken else {
-            return false;
-        };
-        self.dispatch(&owner, &Action::Send { to: None, msg }, window, cx);
-        true
+            .find_map(
+                |stack| match stack.keys.answer(None, &pressed, MAC, typing, repeat) {
+                    KeyAnswer::Send(msg) => Some(Some((stack.owner.clone(), msg.clone()))),
+                    KeyAnswer::Held => Some(None),
+                    KeyAnswer::Free => None,
+                },
+            );
+        match taken {
+            Some(Some((owner, msg))) => {
+                self.dispatch(&owner, &Action::Send { to: None, msg }, window, cx);
+                true
+            },
+            // A held key that acts once: taken, sending nothing.
+            Some(None) => true,
+            None => false,
+        }
     }
 
     /// Whether a text field or terminal has the keyboard: the keys it
@@ -234,13 +245,21 @@ impl MoonframeApp {
         if menu_takes {
             return false;
         }
+        let repeat = crate::key_repeat::repeating();
+        let mut held = false;
         let hearers: Vec<(String, moonframe_core::Data)> = self
             .workspace
             .mod_keys()
-            .filter_map(|(owner, keys)| {
-                let msg = keys.message(None, &pressed, MAC, false)?;
-                Some((owner.to_owned(), msg.clone()))
-            })
+            .filter_map(
+                |(owner, keys)| match keys.answer(None, &pressed, MAC, false, repeat) {
+                    KeyAnswer::Send(msg) => Some((owner.to_owned(), msg.clone())),
+                    KeyAnswer::Held => {
+                        held = true;
+                        None
+                    },
+                    KeyAnswer::Free => None,
+                },
+            )
             .collect();
         for (owner, msg) in &hearers {
             let action = Action::Send {
@@ -249,6 +268,7 @@ impl MoonframeApp {
             };
             self.dispatch(owner, &action, window, cx);
         }
-        !hearers.is_empty()
+        // A held key that acts once for some mod is taken, even by none.
+        held || !hearers.is_empty()
     }
 }

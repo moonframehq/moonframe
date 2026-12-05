@@ -69,7 +69,7 @@ impl MoonframeApp {
         cx: &mut Context<Self>,
         matches: impl Fn(&str, &moonframe_core::MenuCommand) -> bool,
     ) -> bool {
-        let action = self.workspace.menus().iter().find_map(|menu| {
+        let item = self.workspace.menus().iter().find_map(|menu| {
             menu.items.iter().find_map(|entry| match entry {
                 // An `app` row the bar left out for taking a host row's
                 // label runs by neither its id nor its shortcut.
@@ -77,13 +77,16 @@ impl MoonframeApp {
                     if matches(&menu.title, item)
                         && !crate::app_menu::hidden(&menu.title, item) =>
                 {
-                    Some(item.action.clone())
+                    Some((item.action.clone(), item.once))
                 },
                 _ => None,
             })
         });
-        match action {
-            Some(action) => {
+        match item {
+            // Its held shortcut's repeat, for an item that runs once per
+            // press: taken, running nothing.
+            Some((_, true)) if crate::key_repeat::repeating() => true,
+            Some((action, _)) => {
                 self.dispatch(SHELL, &action, window, cx);
                 true
             },
