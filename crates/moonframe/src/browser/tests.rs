@@ -232,7 +232,7 @@ fn control_events_survive_report_backlog_and_ignore_replaced_views() {
     old_outbox.report(Event::Title("stale title".to_owned()));
     old_outbox.control(Control::Verified);
     // Queue a control event for the replacement page past the noisy burst too.
-    let (_, failed) = browsers.take();
+    let (_, failed, _) = browsers.take();
     assert!(!failed);
     assert_eq!(replacement.failed(), None);
     assert_eq!(replacement.state.borrow().title, "");
@@ -244,7 +244,7 @@ fn control_events_survive_report_backlog_and_ignore_replaced_views() {
     replacement
         .outbox
         .control(Control::Failed("sandbox failed".to_owned()));
-    let (_, failed) = browsers.take();
+    let (_, failed, _) = browsers.take();
     assert!(failed);
     assert_eq!(replacement.failed().as_deref(), Some("sandbox failed"));
 }
@@ -257,4 +257,64 @@ fn covered_or_clipped_pages_hide() {
     assert!(shows(page, &[at(100., 0., 20., 20.)]));
     assert!(!shows(page, &[at(90., 90., 20., 20.)]));
     assert!(!shows(at(0., 0., 0., 100.), &[]));
+}
+
+#[test]
+fn a_document_hands_back_only_the_keys_it_lists() {
+    use {
+        super::sealed::Reported,
+        moonframe_core::{Chord, Document, DocumentSource},
+    };
+    let mut browsers = browsers();
+    let document = Document {
+        look: Look::default(),
+        id: "brief".to_owned(),
+        source: DocumentSource::Html(String::new()),
+        link: Some(Data::from("link")),
+        scroll: None,
+        scroll_to: None,
+        select: None,
+        editable: false,
+        change: None,
+        done: None,
+        app_keys: ["/", "alt-down"]
+            .into_iter()
+            .map(|name| Chord::parse_typed(name).unwrap())
+            .collect(),
+    };
+    let page = browsers
+        .open_document("reader", &document, "<p>acme</p>", false)
+        .unwrap();
+    let key = |key: &str, alt| {
+        Event::Document(Reported::Key {
+            key: key.to_owned(),
+            alt,
+            shift: false,
+        })
+    };
+    page.outbox.report(key("/", false));
+    page.outbox.report(key("down", false));
+    page.outbox.report(key("down", true));
+    page.outbox.report(key("escape", false));
+    page.outbox.report(Event::Document(Reported::Link {
+        url: "https://acme.example/".to_owned(),
+        text: String::new(),
+    }));
+    let (sends, _, keys) = browsers.take();
+    let typed: Vec<(&str, bool)> = keys
+        .iter()
+        .map(|(from, typed)| {
+            assert!(Rc::ptr_eq(from, &page));
+            (typed.key.as_str(), typed.modifiers.alt)
+        })
+        .collect();
+    assert_eq!(typed, [("/", false), ("down", true)]);
+    // Keys are never messages for the mod; its link still is.
+    assert_eq!(sends.len(), 1);
+    assert_eq!(sends[0].0, "reader");
+    // A browser's page hands back nothing, whatever it reports.
+    let web = browsers.open("reader", &element("web", None)).unwrap();
+    web.outbox.report(key("/", false));
+    let (_, _, keys) = browsers.take();
+    assert!(keys.is_empty());
 }

@@ -311,7 +311,11 @@ fn a_mod_can_hide_its_windows_title_bar() {
         dir.path(),
         "mods/settings/main.luau",
         r#"return mod {
-            window = { titlebar = "hidden", traffic_lights = { x = 20, y = 18 } },
+            window = {
+                titlebar = "hidden",
+                traffic_lights = { x = 20, y = 18 },
+                material = "sidebar",
+            },
             view = function() return ui.text "settings" end,
         }"#,
     );
@@ -322,6 +326,7 @@ fn a_mod_can_hide_its_windows_title_bar() {
         Some(crate::ModWindowSize {
             titlebar: crate::Titlebar::Hidden,
             traffic_lights: Some((20., 18.)),
+            material: Some(crate::Material::Sidebar),
             ..Default::default()
         })
     );
@@ -341,6 +346,7 @@ fn a_mods_window_size_is_checked() {
         ),
         ("{ titlebar = \"glass\" }", "titlebar"),
         ("{ traffic_lights = { x = 900 } }", "traffic_lights"),
+        ("{ material = \"glass\" }", "material"),
     ] {
         let dir = tempfile::tempdir().unwrap();
         write(dir.path(), "main.luau", SHELL_SOURCE);

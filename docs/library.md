@@ -125,6 +125,7 @@ ship only their selected components.
 | `alacritty`, `ghostty` | Each enables `terminal` and its respective emulator. |
 | `herdr-core` | herdr-core state storage and, with `terminal`, persistent terminals. |
 | `video` | `ui.video`: live frames from another process in a 16-bit, colour-managed Metal view (macOS). Off by default. See [Live video](video.md). |
+| `media` | The `media` native provider: previews an edit document into `ui.video` with its sound, and exports it to .mp4, through Moonframe's media engine. Off by default. See [Media](media.md). |
 | `map` | `ui.map` street maps: tiles from OpenStreetMap and other listed providers, pins, and routes along streets, fetched over HTTP. Off by default. |
 | `map-benchmark` | A `ui.map` run with `MOONFRAME_MAP_BENCHMARK` drives itself through input events, reports what that cost, and quits. For measuring; off by default. |
 | `map-vector` | `vector-*` map providers: OpenFreeMap vector tiles drawn on the GPU by [gpui-maps](https://github.com/swatmobility/gpui-maps), tiltable, under the same pins, routes and buttons as the raster map. Off by default: it brings in wgpu and the map engine. |
@@ -136,6 +137,7 @@ ship only their selected components.
 | `updates` | Release checks, downloads and in-place app updates. Omitting it hides the updater menu and disables automatic checks. |
 | `acp`, `chat`, `docs`, `forge`, `git`, `shell`, `usage` | The respective built-in native providers. |
 | `speech` | The `speech` native provider: dictation from the microphone (`use "dictation"`), through Apple's on-device recognizer, a local program or a remote service. Opt-in. |
+| `words` | The `words` native provider: the words spoken in a media file, each with its start and end, through Apple's on-device recognizer or a local program such as whisper.cpp, for editors and captions. Opt-in. |
 | `terminals` | The `terminals` native provider: every terminal herdr-core and tmux run, the coding agents in them and what each is doing, for an agent workspace such as Moonmux. Opt-in. |
 | `tokio` | Async native-provider support. |
 | `wasm` | Wasmtime and building/running Wasm providers. |

@@ -61,11 +61,19 @@ fn hosts_and_selectors_are_checked() {
         let error = browser(keys).unwrap_err();
         assert!(error.contains(said), "{keys}: {error}");
     }
-    // A folder app blocks nothing.
-    let source = r#"return mod { view = function()
-      return ui.browser { id = "app", folder = "/tmp/acme", block = { "ads.example" } } end }"#;
+    // A folder app blocks nothing. Its folder is absolute on any platform:
+    // Windows wants a drive.
+    let folder = if cfg!(windows) {
+        "C:/tmp/acme"
+    } else {
+        "/tmp/acme"
+    };
+    let source = format!(
+        r#"return mod {{ view = function()
+      return ui.browser {{ id = "app", folder = "{folder}", block = {{ "ads.example" }} }} end }}"#
+    );
     assert!(
-        view_of(source)
+        view_of(&source)
             .unwrap_err()
             .contains("for web pages, not a folder app")
     );
