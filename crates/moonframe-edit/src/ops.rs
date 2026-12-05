@@ -263,11 +263,12 @@ pub fn apply_all(doc: &mut Document, ops: &[Op]) -> Result<Op, String> {
             return Err(said(new.join("; ")));
         }
     }
-    if work.duration() > MOST_SECONDS && work.duration() > doc.duration() {
-        return Err(format!(
-            "an edit runs at most {} hours",
-            MOST_SECONDS / 3600.0
-        ));
+    // What reopening checks, an operation checks: a marker or source time
+    // past the bounds would save an edit that never reopens.
+    if let Err(e) = work.format_and_times()
+        && doc.format_and_times().is_ok()
+    {
+        return Err(e);
     }
     let weight = work.size();
     if weight > MOST_BYTES && weight > doc.size() {

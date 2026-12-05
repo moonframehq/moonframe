@@ -573,4 +573,18 @@ fn an_edit_has_a_bounded_format_and_times() {
     })
     .unwrap_err();
     assert!(err.contains("hours"), "{err}");
+    // Nor past what reopening checks: a marker a day out would save an edit
+    // that never opens again.
+    let far = Op::Mark {
+        marker: crate::Marker {
+            id: "far".into(),
+            at: 90_000.0,
+            label: String::new(),
+            tone: None,
+            extra: Default::default(),
+        },
+    };
+    let err = apply(&mut doc, &far).unwrap_err();
+    assert!(err.contains("hours"), "{err}");
+    assert!(doc.within_bounds().is_ok());
 }

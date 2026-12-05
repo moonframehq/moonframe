@@ -109,14 +109,11 @@ impl Document {
         serde_json::to_vec(self).map_or(usize::MAX, |bytes| bytes.len())
     }
 
-    /// Whether it is within the most an edit may hold
-    /// ([`MOST_CLIPS`](crate::ops::MOST_CLIPS) clips and
-    /// [`MOST_BYTES`](crate::ops::MOST_BYTES) of JSON): an edit from a file
-    /// or a mod is refused past it, as operations are.
-    pub fn within_bounds(&self) -> Result<(), String> {
+    /// Its format and times are bounded: what plays or exports it (frames
+    /// to allocate, frames to write) is bounded by them. Operations hold an
+    /// edit to this too, so nothing they make fails to reopen.
+    pub(crate) fn format_and_times(&self) -> Result<(), String> {
         use crate::ops::{MOST_FPS, MOST_SECONDS, MOST_SIDE};
-        // Its format and times too: what plays or exports it (frames to
-        // allocate, frames to write) is bounded by them.
         if !(self.fps > 0.0 && self.fps <= MOST_FPS) {
             return Err(format!(
                 "an edit plays at 0 to {MOST_FPS} frames a second, not {}",
@@ -149,6 +146,15 @@ impl Document {
                 MOST_SECONDS / 3600.0
             ));
         }
+        Ok(())
+    }
+
+    /// Whether it is within the most an edit may hold (its format and
+    /// times, [`MOST_CLIPS`](crate::ops::MOST_CLIPS) clips and
+    /// [`MOST_BYTES`](crate::ops::MOST_BYTES) of JSON): an edit from a file
+    /// or a mod is refused past it, as operations are.
+    pub fn within_bounds(&self) -> Result<(), String> {
+        self.format_and_times()?;
         if self.size() > crate::ops::MOST_BYTES {
             return Err(format!(
                 "an edit weighs at most {} MB",
