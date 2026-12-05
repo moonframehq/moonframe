@@ -16,12 +16,19 @@ use std::sync::{Arc, Mutex};
 pub(super) mod macos;
 
 /// Opens `url` in a web window that shares the app's browsers' sign-ins
-/// (`app:web-window`); where there is none, in the system's browser.
+/// (`app:web-window`); where there is none, in the system's browser. It
+/// loads once the sign-ins kept from the last launch are back in the store
+/// it shares, as a `ui.browser` page does, which also starts keeping them.
 pub(crate) fn web_window(url: &str, cx: &mut gpui_kit::App) {
     #[cfg(all(feature = "browser", target_os = "macos"))]
     {
-        let _ = cx;
-        macos::web_window(url);
+        let restored = super::kept_cookies::restored(cx.background_executor());
+        let url = url.to_owned();
+        cx.spawn(async move |_| {
+            restored.await;
+            macos::web_window(&url);
+        })
+        .detach();
     }
     #[cfg(not(all(feature = "browser", target_os = "macos")))]
     cx.open_url(url);
