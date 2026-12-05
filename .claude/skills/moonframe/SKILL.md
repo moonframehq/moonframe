@@ -1816,7 +1816,14 @@ on a right-click, to open a context menu (with `to` like `msg`);
 `accessibility_label = "text"` (row, column, button, item) names the
 control for VoiceOver and UI checks, else an icon-only button takes its
 `tooltip` and a clickable row or column its `tooltip` or the words inside
-it. `selected =
+it. `held = true` (row, column, button, item, with `msg`) adds the keys
+held to the click's message, `shift`, `alt`, `ctrl`, `cmd` and `secondary`
+(⌘ on macOS, Ctrl elsewhere), each `true` when held (a non-table message
+arrives as `{ msg = ... }`), for a ⌘-click or ⇧-click selection; unlike
+`pointer`, it leaves a `carry` on the same row dragging:
+`ui.row { msg = { select = file.path }, held = true, carry = file.path, ... }`
+then `if msg.secondary then toggle(msg.select) elseif msg.shift then
+extend(msg.select) else only(msg.select) end`. `selected =
 true` on a row or column matches `:selected` rules, for tabs and segments.
 
 **Actions:** `msg = <data>` calls `update(state, msg)` on the mod that drew the

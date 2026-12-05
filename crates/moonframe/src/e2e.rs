@@ -11,6 +11,8 @@ mod agent_chat;
 mod both_backends;
 mod carry_modifiers;
 mod chat_toolbar;
+mod click_held;
+mod click_held_bench;
 mod composer_field;
 mod divider_keys;
 mod edit_menu;
