@@ -78,9 +78,14 @@ fn the_script_knows_the_hosts_it_answers_for() {
 fn a_page_waits_for_its_rules_only_while_they_apply() {
     let blocker = Blocker::new(&element(Some(lists()), true));
     let first = blocker.first("https://news.example/".to_owned());
-    if cfg!(target_os = "macos") {
+    if cfg!(all(feature = "browser", target_os = "macos")) {
         assert_eq!(first, BLANK);
-        assert!(blocker.first_script().is_some());
+        // Sent elsewhere meanwhile, it goes there instead, once.
+        assert!(blocker.hold("https://news.example/later"));
+        assert_eq!(
+            blocker.0.borrow().held.as_deref(),
+            Some("https://news.example/later")
+        );
     } else {
         assert_eq!(first, "https://news.example/");
     }
@@ -95,7 +100,7 @@ fn a_page_waits_for_its_rules_only_while_they_apply() {
         none.first("https://news.example/".to_owned()),
         "https://news.example/"
     );
-    assert!(none.first_script().is_none());
+    assert!(!none.hold("https://news.example/later"));
 }
 
 #[test]
@@ -112,11 +117,47 @@ fn a_change_to_the_lists_or_the_switch_is_noticed_once() {
 }
 
 #[test]
-fn the_lists_key_changes_with_them() {
-    let key = lists().key();
-    assert_eq!(key, lists().key());
+fn the_lists_identifier_changes_with_them() {
+    let id = identifier(&lists());
+    assert_eq!(id, identifier(&lists()));
+    assert!(id.starts_with(PREFIX));
     let mut other = lists();
     other.hide[1].1.pop();
-    assert_ne!(key, other.key());
-    assert!(identifier(&lists()).starts_with("moonframe-blocking-"));
+    assert_ne!(id, identifier(&other));
+    // Joined differently, the same characters are other lists.
+    let hosts = |hosts: &[&str]| Blocking {
+        hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
+        hide: Vec::new(),
+    };
+    assert_ne!(
+        identifier(&hosts(&["ab.example"])),
+        identifier(&hosts(&["a", "b.example"]))
+    );
+}
+
+#[test]
+fn where_one_sites_selectors_end_is_part_of_the_identifier() {
+    let hide = |hide: &[(&str, &[&str])]| Blocking {
+        hosts: Vec::new(),
+        hide: hide
+            .iter()
+            .map(|(site, selectors)| {
+                (
+                    Some((*site).to_owned()),
+                    selectors.iter().map(|s| (*s).to_owned()).collect(),
+                )
+            })
+            .collect(),
+    };
+    assert_ne!(
+        identifier(&hide(&[("a.example", &[
+            "b.example",
+            "c.example",
+            "d.example"
+        ])])),
+        identifier(&hide(&[
+            ("a.example", &["b.example"]),
+            ("c.example", &["d.example"])
+        ]))
+    );
 }

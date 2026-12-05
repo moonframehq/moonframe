@@ -69,20 +69,9 @@ mod platform {
 
     /// The builder for a page going to `url`, reporting to `outbox`; `local`
     /// says whether the page shows a file.
-    fn builder(
-        url: String,
-        outbox: Outbox,
-        local: Arc<AtomicBool>,
-        script: Option<String>,
-    ) -> WebViewBuilder<'static> {
+    fn builder(url: String, outbox: Outbox, local: Arc<AtomicBool>) -> WebViewBuilder<'static> {
         let (title, load, open) = (outbox.clone(), outbox.clone(), outbox);
-        let builder = WebViewBuilder::new();
-        // In every frame: refused loads from an ad's iframe look empty too.
-        let builder = match script {
-            Some(script) => builder.with_initialization_script_for_main_only(script, false),
-            None => builder,
-        };
-        builder
+        WebViewBuilder::new()
             .with_url(url)
             // Built hidden and unfocused: it shows where the layout puts it,
             // and takes keys once clicked.
@@ -323,7 +312,7 @@ mod platform {
         let web = matches!(build, Build::Web { .. });
         let builder = match build {
             Build::Sealed => sealed_builder(outbox),
-            Build::Web { url, local, script } => builder(url, outbox, local, script),
+            Build::Web { url, local } => builder(url, outbox, local),
             Build::Folder(serve) => folder_builder(serve, outbox),
         };
         window

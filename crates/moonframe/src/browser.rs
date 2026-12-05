@@ -49,13 +49,8 @@ use {
     allow(dead_code)
 )]
 pub(crate) enum Build {
-    /// Web pages, from this address, with the host's script for refused
-    /// loads when it blocks some (see [`blocking`]).
-    Web {
-        url: String,
-        local: Arc<AtomicBool>,
-        script: Option<String>,
-    },
+    /// Web pages, from this address.
+    Web { url: String, local: Arc<AtomicBool> },
     /// A `ui.document`'s sealed HTML.
     Sealed,
     /// A folder app.
@@ -261,7 +256,6 @@ impl Page {
             (None, None) => Build::Web {
                 url: self.blocking.first(url),
                 local: self.local.clone(),
-                script: self.blocking.first_script(),
             },
         };
         native::start(self.clone(), build, self.outbox.clone(), window, cx);
@@ -338,6 +332,10 @@ impl Page {
     }
 
     fn go(&self, state: &mut State, url: &str) {
+        // Waiting for its rules, the page goes there once they are in place.
+        if self.blocking.hold(url) {
+            return;
+        }
         // The mod's own address may be a file; a page may then follow links
         // among files, which a web page may not.
         self.local

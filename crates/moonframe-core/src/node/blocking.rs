@@ -21,30 +21,4 @@ impl Blocking {
     pub fn is_empty(&self) -> bool {
         self.hosts.is_empty() && self.hide.is_empty()
     }
-
-    /// A name for these lists, the same across launches and different
-    /// whenever they change: a hash of them (FNV-1a), in hex.
-    pub fn key(&self) -> String {
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        let mut eat = |bytes: &[u8]| {
-            for byte in bytes {
-                hash ^= u64::from(*byte);
-                hash = hash.wrapping_mul(0x0100_0000_01b3);
-            }
-            // A separator no host or selector holds.
-            hash ^= 0xff;
-            hash = hash.wrapping_mul(0x0100_0000_01b3);
-        };
-        for host in &self.hosts {
-            eat(host.as_bytes());
-        }
-        eat(b"\0hide");
-        for (site, selectors) in &self.hide {
-            eat(site.as_deref().unwrap_or("*").as_bytes());
-            for selector in selectors {
-                eat(selector.as_bytes());
-            }
-        }
-        format!("{hash:016x}")
-    }
 }

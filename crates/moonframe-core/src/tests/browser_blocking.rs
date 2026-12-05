@@ -1,4 +1,4 @@
-use {super::*, crate::Blocking};
+use super::*;
 
 fn browser(keys: &str) -> Result<crate::Browser, String> {
     let source = format!(
@@ -68,21 +68,6 @@ fn hosts_and_selectors_are_checked() {
         view_of(source)
             .unwrap_err()
             .contains("for web pages, not a folder app")
-    );
-}
-
-#[test]
-fn the_lists_key_is_stable_and_follows_them() {
-    let lists = |hosts: &[&str]| Blocking {
-        hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
-        hide: Vec::new(),
-    };
-    assert_eq!(lists(&["a.example"]).key(), lists(&["a.example"]).key());
-    assert_ne!(lists(&["a.example"]).key(), lists(&["b.example"]).key());
-    // Joined differently, the same characters are other lists.
-    assert_ne!(
-        lists(&["ab.example"]).key(),
-        lists(&["a", "b.example"]).key()
     );
 }
 
