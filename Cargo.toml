@@ -180,7 +180,7 @@ objc2-web-kit              = { default-features = false, features = ["WKWebView"
 pkg-config                 = "0.3"
 portable-pty               = "0.9"
 # Checks the qr-code component's Luau encoder in tests (moonframe-core).
-qrcode            = { default-features = false, version = "0.14" }
+qrcode            = { default-features = false, version = "0.15" }
 raw-window-handle = "0.6"
 # Pre-release: Rune asks apps to pin a revision of `dev`, which is never rewritten.
 rune     = { git = "https://github.com/anomalyco/rune", rev = "a8ca769b944598e179f33cc6843629b90e6ca831" }
