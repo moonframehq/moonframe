@@ -19,6 +19,10 @@ acp = ["dep:moonframe-acp"]
 # libghostty-vt with Zig (see mise.toml), so an app on the
 # library opts into it; the starter (crates/moonframe-app) has both.
 alacritty = ["moonframe-terminal/alacritty", "terminal"]
+# The `audio` native provider (`app.audio`): full-quality recording, playback,
+# waveform peaks, stereo metering, editing and WAV I/O. Off by default; the
+# starter turns it on.
+audio = ["dep:moonframe-audio"]
 # `app:awake`: keeping the machine from sleeping while a long job runs. Off
 # by default; the starter turns it on, and so do sealed apps that ask for it.
 awake = ["dep:keepawake"]
@@ -287,6 +291,7 @@ keepawake                     = { optional = true, workspace = true }
 latex-rust                    = { optional = true, workspace = true }
 markdown                      = { optional = true, workspace = true }
 moonframe-acp                 = { optional = true, workspace = true }
+moonframe-audio               = { optional = true, workspace = true }
 moonframe-chat                = { optional = true, workspace = true }
 moonframe-core.workspace      = true
 moonframe-diagram             = { optional = true, workspace = true }
@@ -322,8 +327,10 @@ tokio-maps                    = { features = ["rt-multi-thread"], optional = tru
 toml.workspace                = true
 tracing.workspace             = true
 tracing-subscriber.workspace  = true
-ureq                          = { optional = true, workspace = true }
-url.workspace                 = true
+# Menu labels compared as they read: letters and digits, no marks.
+unicode-properties = { default-features = false, features = ["general-category"], version = "0.1" }
+ureq               = { optional = true, workspace = true }
+url.workspace      = true
 
 [dev-dependencies]
 # Real windows, headless: `src/e2e.rs` clicks and types in them. As for
@@ -344,7 +351,7 @@ moonframe-frames   = { optional = true, workspace = true }
 # `ui.browser`'s keys and clipping: a key monitor and the view a page sits in.
 block2.workspace = true
 objc2.workspace  = true
-objc2-app-kit    = { features = ["NSAppearance", "NSBezierPath", "NSBitmapImageRep", "NSButton", "NSButtonCell", "NSCell", "NSColor", "NSControl", "NSDockTile", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSImageView", "NSMenu", "NSMenuItem", "NSPanel", "NSPasteboard", "NSPasteboardItem", "NSPrintInfo", "NSPrintOperation", "NSRunningApplication", "NSSavePanel", "NSScreen", "NSSharingService", "NSSound", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "NSWorkspace", "block2"], workspace = true }
+objc2-app-kit    = { features = ["NSAppearance", "NSBezierPath", "NSBitmapImageRep", "NSButton", "NSButtonCell", "NSCell", "NSColor", "NSControl", "NSDockTile", "NSDragging", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSImageView", "NSMenu", "NSMenuItem", "NSPanel", "NSPasteboard", "NSPasteboardItem", "NSPrintInfo", "NSPrintOperation", "NSRunningApplication", "NSSavePanel", "NSScreen", "NSSharingService", "NSSound", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "NSWorkspace", "block2"], workspace = true }
 objc2-foundation = { features = ["NSArray", "NSData", "NSDictionary", "NSGeometry", "NSNotification", "NSOperation", "NSPropertyList", "NSURL", "NSValue"], workspace = true }
 # Finding the AppKit window a trackpad gesture happened in.
 raw-window-handle.workspace = true
@@ -355,6 +362,10 @@ objc2-user-notifications.workspace = true
 objc2-application-services.workspace = true
 objc2-core-foundation.workspace      = true
 objc2-core-graphics.workspace        = true
+# Its helper: the clipboard handed to the app before a copy, and which
+# program started it.
+base64.workspace = true
+libc.workspace   = true
 # `app:capture`'s text: Vision's on-device recognition.
 objc2-vision.workspace = true
 objc2-web-kit          = { features = ["WKContentRuleList", "WKContentRuleListStore", "WKContentWorld", "WKFrameInfo", "WKNavigation", "WKNavigationDelegate", "WKPreferences", "WKSnapshotConfiguration", "WKUserContentController", "WKUserScript", "WKWebViewConfiguration", "WKWebpagePreferences", "WKWebsiteDataStore", "block2"], optional = true, workspace = true }

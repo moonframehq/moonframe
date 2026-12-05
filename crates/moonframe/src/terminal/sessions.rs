@@ -558,6 +558,13 @@ impl MoonframeApp {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        // GPUI synthesizes a bare modifier keystroke ("platform", "shift", ...)
+        // when a modifier key is pressed and released alone; never swallow it,
+        // or GPUI stops propagation before `ModifiersChangedEvent` disarms
+        // `app.modifiers` and `carry_on`.
+        if keystroke.is_modifier_key() {
+            return false;
+        }
         let Some((key, view)) = self.terminals.focused(window) else {
             return false;
         };

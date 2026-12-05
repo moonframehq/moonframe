@@ -46,17 +46,21 @@ return mod {
 		elseif type(msg) == "table" and type(msg.close_tab) == "string" then
 			-- And close every tab of a kind, before its mod is deleted.
 			return state, { { to = "tabbed#main", msg = { close_kind = msg.close_tab } } }
+		elseif type(msg) == "table" and type(msg.split) == "string" then
+			-- Split the active tab's focused pane (`row` or `column`).
+			return state, { { to = "tabbed#main", msg = { split = msg.split } } }
 		end
 	end,
 
 	view = function(state: State, app)
 		-- An icon button for the toolbar: lit while its panel is shown.
-		local function tool(icon, msg, on)
+		local function tool(icon, msg, on, tip: string?)
 			return ui.row {
 				class = on and "tool tool-on" or "tool",
 				align = "center",
 				justify = "center",
 				msg = msg,
+				tooltip = tip,
 				ui.icon { icon },
 			}
 		end
@@ -106,8 +110,10 @@ return mod {
 			cell(tool("panel-left", "toggle-left", state.left)),
 			cell(tool("panel-bottom", "toggle-bottom", state.bottom)),
 			-- The main tab strip; its content fills the main area (mods/editor).
-			tabbed { id = "main", show = "bar", start = "component:terminal", variant = tabs_look },
+			tabbed { id = "main", show = "bar", viewer = "editor", start = "component:terminal", variant = tabs_look },
 			ui.spacer(),
+			cell(tool("square-split-horizontal", { split = "row" }, false, if mac then "Split right (hold ⌘ to move panes)" else "Split right (hold Ctrl to move panes)")),
+			cell(tool("square-split-vertical", { split = "column" }, false, "Split down")),
 			-- The branch's pull request and the forge account (mods/forge).
 			cell(ui.mount "forge"),
 			-- The layout picker (mods/looks), in a window of its own that stays

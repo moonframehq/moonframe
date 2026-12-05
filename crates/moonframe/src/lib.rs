@@ -29,6 +29,7 @@ mod agent_entries;
 mod agent_files;
 mod alerts;
 mod app;
+mod app_menu;
 mod assets;
 mod awake;
 mod backends;
@@ -51,12 +52,14 @@ mod doctor;
 mod drop_corner;
 #[cfg(all(test, unix, feature = "markdown"))]
 mod e2e;
+mod edit_menu;
 mod embed;
 #[cfg(feature = "profiler")]
 mod frame_log;
 mod front_selection;
 mod gallery;
 pub mod gestures;
+mod helper;
 mod history;
 mod host_menus;
 mod hosted;
@@ -64,6 +67,7 @@ mod hotkeys;
 mod init;
 mod input;
 mod inspect;
+mod instance;
 mod keys;
 mod launch;
 mod live;
@@ -83,6 +87,7 @@ mod persist;
 #[path = "persist/sqlite.rs"]
 mod persist;
 mod placement;
+mod privacy;
 mod profiles;
 mod project;
 mod render;
@@ -120,7 +125,7 @@ pub use {
     gpui_kit,
     host_menus::refresh_menus,
     hosted::{HostView, Messenger, ViewInit},
-    launch::{EmbeddedEntries, LogLayer, Moonframe},
+    launch::{AppOptions, EmbeddedEntries, LogLayer, Moonframe, OptionTakes, app_options},
     moonframe_core::{
         self, Data, ListSource, SCHEMA_VERSION, Schema, SharedList, ViewDiagnostic, ViewLevel,
         entries::{

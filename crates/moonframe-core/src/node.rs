@@ -246,6 +246,11 @@ pub struct Extras {
     /// What a screen reader calls a clickable row, column, button or item,
     /// over its label, tooltip or the words inside it.
     pub accessibility_label: Option<String>,
+    /// `held = true`: a click's `msg` says which keys were held (`shift`,
+    /// `alt`, `ctrl`, `cmd`, `secondary`, each `true` when it was), as a
+    /// list's ⌘-click or ⇧-click selection needs; the press still reaches
+    /// a `carry` around it.
+    pub held: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

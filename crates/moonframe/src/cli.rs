@@ -24,6 +24,11 @@ use {
     },
 };
 
+mod own_options;
+
+pub(crate) use own_options::OWN_OPTIONS;
+use own_options::Own;
+
 const USAGE: &str = "\
 moonframe: a window laid out by Luau modules
 
@@ -119,6 +124,9 @@ struct Args {
     bundle: Option<Vec<String>>,
     /// The words after `pane`, for the running window.
     panes: Option<Vec<String>>,
+    /// Links to the app's scheme on the command line, as Windows passes
+    /// one; never the value of an option (`--user notes:work`).
+    links: Vec<String>,
 }
 
 fn usage() -> &'static str {
@@ -133,6 +141,7 @@ fn usage() -> &'static str {
 }
 
 fn parse_args(
+    argv: Vec<String>,
     host: Option<&AppSource>,
     keep: &[String],
     project: Option<&Path>,
@@ -157,34 +166,46 @@ fn parse_args(
     let mut bundle = None;
     let mut panes = None;
     let mut profile = None;
-    let mut args = std::env::args().skip(1).collect::<Vec<_>>().into_iter();
+    let mut links = Vec::new();
+    let mut args = argv.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--check" => check = true,
-            "--catalogue" => catalogue = true,
-            "--background" => background = true,
-            "--preview-only" => preview_only = true,
-            "--release" => release = Some(true),
-            "--dev" => release = Some(false),
-            "--component" => component = Some(args.next().ok_or("--component needs a name")?),
-            "--user" => {
-                user = Some(PathBuf::from(args.next().ok_or("--user needs a folder")?));
-            },
-            "--no-user" => user = None,
-            "--profile" => {
-                let name = args.next().ok_or("--profile needs a name")?;
-                if !packages::valid_name(&name) {
-                    return Err(format!(
-                        "`{name}` is not a profile name: use a-z, 0-9, - and _"
-                    ));
-                }
-                profile = Some(name);
-            },
-            "-h" | "--help" => return Ok(None),
+            "-h" => return Ok(None),
+            // A link to the app's scheme, as Windows passes one: the window's.
+            link if moonframe_packages::relaunch::is_link(link) => links.push(arg),
             flag if crate::variants::Child::owns(flag) => {
                 child.take(flag, args.next())?;
             },
-            flag if flag.starts_with('-') => return Err(format!("unknown option: {flag}")),
+            flag if flag.starts_with('-') => {
+                let own = flag
+                    .strip_prefix("--")
+                    .and_then(Own::named)
+                    .ok_or_else(|| format!("unknown option: {flag}"))?;
+                let value = match own.needs() {
+                    Some(what) => args.next().ok_or_else(|| format!("{flag} needs {what}"))?,
+                    None => String::new(),
+                };
+                match own {
+                    Own::Background => background = true,
+                    Own::Catalogue => catalogue = true,
+                    Own::Check => check = true,
+                    Own::Component => component = Some(value),
+                    Own::Dev => release = Some(false),
+                    Own::Help => return Ok(None),
+                    Own::NoUser => user = None,
+                    Own::PreviewOnly => preview_only = true,
+                    Own::Profile => {
+                        if !packages::valid_name(&value) {
+                            return Err(format!(
+                                "`{value}` is not a profile name: use a-z, 0-9, - and _"
+                            ));
+                        }
+                        profile = Some(value);
+                    },
+                    Own::Release => release = Some(true),
+                    Own::User => user = Some(PathBuf::from(value)),
+                }
+            },
             "mod" | "mods" if builtin.is_none() => {
                 packages = Some(args.by_ref().collect());
             },
@@ -319,6 +340,7 @@ fn parse_args(
         init,
         bundle,
         panes,
+        links,
     }))
 }
 
@@ -481,6 +503,16 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
     if let Some(code) = crate::mcp::run_if_asked() {
         return code;
     }
+    // The app's own options, before logging, the lock or any state: they
+    // may choose where those go. The rest is Moonframe's to read.
+    let argv = std::env::args().skip(1).collect();
+    let argv = match crate::launch::take_options(&mut launch, argv) {
+        Ok(argv) => argv,
+        Err(message) => {
+            eprintln!("{message}");
+            return ExitCode::from(2);
+        },
+    };
     #[cfg(all(feature = "diagram", any(feature = "acp", feature = "chat")))]
     crate::mcp::offer();
     {
@@ -543,7 +575,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         eprintln!("{name}: the app names no folder: call `Moonframe::app_dir` or `embedded_app`");
         return ExitCode::from(2);
     }
-    let args = match parse_args(host, &launch.keep, launch.project.as_deref()) {
+    let args = match parse_args(argv, host, &launch.keep, launch.project.as_deref()) {
         Ok(Some(args)) => args,
         Ok(None) => {
             println!("{}", branded(usage()));
@@ -737,9 +769,32 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             let saved = crate::placement::load(&path);
             (path, saved)
         });
+    // Links on the command line (Windows hands one to the app this way).
+    let links = args.links;
+    // An app that runs once: a second launch hands over and quits. A variant
+    // run is one of several windows of the app at once, so it never does.
+    if launch.single_instance
+        && !crate::variants::running()
+        && let Some(user) = &folders.user
+    {
+        let inbox = crate::panes::inbox(user, folders.profile.as_deref());
+        if crate::instance::claim(&inbox) == crate::instance::Claim::Running {
+            return match crate::instance::hand_over(&inbox, links) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!(
+                        "{} is running, but cannot be told to come forward: {error}",
+                        paths::name()
+                    );
+                    ExitCode::FAILURE
+                },
+            };
+        }
+    }
     let application =
         gpui_kit::application().with_assets(crate::assets::Assets::new(launch.assets));
     crate::app::links::listen(&application, folders.schemes());
+    crate::app::links::opened(links);
     if panel.is_some() {
         crate::panel::listen(&application);
     }
@@ -847,7 +902,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             None => (width, height),
         };
         // A live variant's cell in the grid; else where the window last
-        // was, if it still fits a screen; else the shell's size, centered.
+        // was, kept on a screen; else the shell's size, centered.
         let cell =
             crate::variants::place(cx.primary_display().map(|display| display.visible_bounds()));
         let (window_bounds, display_id) = match cell {
@@ -871,7 +926,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         let smallest = if cell.is_some() || crate::variants::hidden() {
             (160., 100.)
         } else {
-            (640., 400.)
+            crate::placement::SMALLEST
         };
         let options = WindowOptions {
             window_bounds: Some(window_bounds),

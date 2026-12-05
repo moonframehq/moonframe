@@ -334,6 +334,11 @@ export type StackProps = {
 	-- With `msg`, `command` or `copy`: what a screen reader calls it, over
 	-- its tooltip, else the words inside it.
 	accessibility_label: string?,
+	-- With `msg`: the click's message says which keys were held (`shift`,
+	-- `alt`, `ctrl`, `cmd`, `secondary`, each `true` when it was; a
+	-- non-table message arrives as `{ msg = ... }`), for a ⌘- or ⇧-click
+	-- selection; a `carry` around it still drags.
+	held: boolean?,
 	-- Moves the window when dragged and zooms it on a double click, like a
 	-- title bar; buttons and clickable stacks inside still take clicks.
 	drag: boolean?,
@@ -571,6 +576,11 @@ export type ButtonProps = {
 	-- What a screen reader calls it, over its label, else its tooltip, else
 	-- its icon's name.
 	accessibility_label: string?,
+	-- With `msg`: the click's message says which keys were held (`shift`,
+	-- `alt`, `ctrl`, `cmd`, `secondary`, each `true` when it was; a
+	-- non-table message arrives as `{ msg = ... }`), for a ⌘- or ⇧-click
+	-- selection; a `carry` around it still drags.
+	held: boolean?,
 	[number]: string,
 }
 
@@ -592,6 +602,11 @@ export type ItemProps = {
 	copy: string?,
 	-- What a screen reader calls it, over its label.
 	accessibility_label: string?,
+	-- With `msg`: the click's message says which keys were held (`shift`,
+	-- `alt`, `ctrl`, `cmd`, `secondary`, each `true` when it was; a
+	-- non-table message arrives as `{ msg = ... }`), for a ⌘- or ⇧-click
+	-- selection; a `carry` around it still drags.
+	held: boolean?,
 	[number]: string,
 }
 
@@ -4117,6 +4132,7 @@ export type App = {
 	-- `agents`, ...), nil until it first publishes.
 	-- generated: provider fields (just provider-types) start
 	agents: ProviderAgentsPublished?,
+	audio: ProviderAudioPublished?,
 	diagrams: ProviderDiagramsPublished?,
 	system: ProviderSystemPublished?,
 	t3: ProviderT3Published?,
@@ -4268,6 +4284,15 @@ export type ZoomMsg = {
 	scale: number,
 }
 
+-- What `{ to = "app:privacy", msg = ... }` asks: whether the app is allowed
+-- what a pane of System Settings' Privacy & Security guards (`reply` comes
+-- back with `allowed` and `check`), read without asking unless `prompt`;
+-- or System Settings opened at that pane (macOS).
+export type PrivacyPane = "accessibility" | "screen-recording"
+export type PrivacyMsg =
+	{ check: PrivacyPane, prompt: boolean?, reply: Data }
+	| { open: PrivacyPane }
+
 -- What `{ to = "app:variants", msg = ... }` opens: one version of the app
 -- from a variants folder `moonframe variants` drew, live in a window of
 -- its own that keeps nothing, once the user says yes in a system dialog.
@@ -4307,6 +4332,9 @@ export type StatusItemMsg = {
 	title: string?,
 	tooltip: string?,
 	items: { StatusLine }?,
+	-- Sent when files or text are dragged onto the icon, with `files` (at
+	-- most 20 paths) or `text` and `html` added.
+	drop: Data,
 }
 
 -- A line of a menu bar item's menu: "-", or an item whose click sends `msg`
@@ -4458,7 +4486,7 @@ export type DevtoolsMsg =
 -- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
 -- `"app:devtools"` (`msg` a `DevtoolsMsg`), `"app:capture"` (`msg` a `CaptureMsg`), `"app:share"` (`msg` a `ShareMsg`), `"app:selection"` (`msg` a `SelectionMsg`), `"app:accessibility"` (`msg` an `AccessibilityMsg`), `"app:status-item"` (`msg` a
--- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:variants"` (`msg` a `VariantsMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
+-- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:variants"` (`msg` a `VariantsMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
 export type Send = {
 	to: string,
 	msg: Data,
@@ -4489,6 +4517,92 @@ type ProviderAgentsPublished = {
 	agents: { ProviderAgentsAgent },
 	count: number,
 }
+type ProviderAudioBitDepth = "16-bit" | "24-bit" | "32-bit float"
+type ProviderAudioRange = {
+	start: number,
+	["end"]: number,
+}
+type ProviderAudioLevel = {
+	name: string,
+	-- Instantaneous level in dBFS (-60 to 0).
+	level: number,
+	-- Held peak in dBFS (-60 to 0).
+	peak: number,
+}
+type ProviderAudioPeaks = {
+	name: string,
+	min: { number },
+	max: { number },
+}
+type ProviderAudioInputDevice = {
+	id: string,
+	name: string,
+	default: boolean,
+	channels: number,
+	sample_rate: number,
+}
+type ProviderAudioPublished = {
+	available: boolean,
+	state: "idle" | "recording" | "playing",
+	-- The authorized mod currently owning the audio session, if any.
+	owner: string?,
+}
+type ProviderAudioSessionEvent = {
+	event: "audio",
+	state: "idle" | "recording" | "playing",
+	sample_rate: number,
+	channels: number,
+	bit_depth: ProviderAudioBitDepth,
+	duration: number,
+	playhead: number,
+	selection: ProviderAudioRange?,
+	recording_range: ProviderAudioRange?,
+	looping: boolean,
+	edited: boolean,
+	can_undo: boolean,
+	can_redo: boolean,
+	view_start: number,
+	view_end: number,
+	levels: { ProviderAudioLevel },
+	overview: { ProviderAudioPeaks },
+	waveform: { ProviderAudioPeaks },
+	input_device: string?,
+	inputs: { ProviderAudioInputDevice },
+	file_name: string?,
+	error: string?,
+}
+type ProviderAudioMessage = "subscribe"
+	| "record"
+	| "toggle-record"
+	| "stop"
+	| "pause"
+	| "play"
+	| "toggle-play"
+	| "return-to-start"
+	| "clear-selection"
+	| "zoom-in"
+	| "zoom-out"
+	| "zoom-fit"
+	| "toggle-loop"
+	| "crop"
+	| "delete"
+	| "undo"
+	| "redo"
+	| "clear"
+	| "refresh-devices"
+	| {
+		action: string,
+		id: any?,
+		seconds: number?,
+		clear_selection: boolean?,
+		start: number?,
+		["end"]: number?,
+		factor: number?,
+		anchor: number?,
+		enabled: boolean?,
+		depth: ProviderAudioBitDepth?,
+		path: string?,
+	}
 type ProviderDiagramsShown = {
 	-- Unique in the list: `agent/<file name>` or `project/<file name>`.
 	key: string,
@@ -4582,7 +4696,8 @@ type ProviderT3Message = "refresh" | "connect" | ProviderT3Write
 -- is `{ to = "provider:desk", msg = { watch = id } }`, its `msg` typed
 -- by the provider's `Message` where it declares one.
 declare send:
-	((to: "provider:diagrams") -> (msg: ProviderDiagramsMessage) -> Send)
+	((to: "provider:audio") -> (msg: ProviderAudioMessage) -> Send)
+	& ((to: "provider:diagrams") -> (msg: ProviderDiagramsMessage) -> Send)
 	& ((to: "provider:system") -> (msg: ProviderSystemMessage) -> Send)
 	& ((to: "provider:t3") -> (msg: ProviderT3Message) -> Send)
 	& ((to: string) -> (msg: Data) -> Send)
@@ -4922,11 +5037,16 @@ type UseAudioClipProps = {
 type UseAudioMeterChannel = any
 type UseAudioMeterProps = {
 	read channels: { UseAudioMeterChannel },
+	read orientation: ("vertical" | "horizontal")?,
+	read width: number?,
 	read height: number?,
 	read bar: number?,
 	read floor: number?,
 	read warn: number?,
 	read danger: number?,
+	read scale: boolean?,
+	read marks: { number }?,
+	read tooltip: string?,
 }
 type UseAvatarStackProps = {
 	read people: { any },
@@ -7488,6 +7608,7 @@ type UseSplitTreeProps = {
 	read scope: string?,
 	read drop_target: string?,
 	read drop_zone: string?,
+	read drop_area: Area?,
 	read movable: boolean?,
 	read to: string?,
 	read height: number?,
@@ -7683,12 +7804,24 @@ type UseT3ThreadProps = {
 	read msg: any,
 	read to: string?,
 }
+type UseTabViewPane = any
 type UseTabViewTab = any
 type UseTabViewProps = {
 	read tab: UseTabViewTab?,
 	read kind: TabKind?,
+	read kinds: { TabKind }?,
+	read scope: string?,
+	read drop_target: string?,
+	read drop_zone: string?,
+	read drop_area: Area?,
+	read movable: boolean?,
+	read default_cwd: string?,
+	read wait_cwd: boolean?,
 }
+type UseTabbedPane = any
+type UseTabbedSplitNode = any
 type UseTabbedTab = any
+type UseTabbedDrop = any
 type UseTabbedState = any
 type UseTabbedProps = {
 	read id: string?,
@@ -7696,6 +7829,7 @@ type UseTabbedProps = {
 	read offer: { string }?,
 	read variant: string?,
 	read show: string?,
+	read viewer: string?,
 }
 type UseTabbedReport = any
 type UseTableColumn = any
@@ -7733,6 +7867,8 @@ type UseTabsProps = {
 	read variant: string?,
 	read add: any,
 	read add_menu: any,
+	read add_accept: any,
+	read add_drop_over: boolean?,
 	read event: string?,
 	read close: string?,
 	read context: string?,
@@ -7919,6 +8055,35 @@ type UseToolbarButton = any
 type UseToolbarProps = {
 	read buttons: { UseToolbarButton },
 }
+type UseTransportBarMeterChannel = any
+type UseTransportBarProps = {
+	read time: number?,
+	read status: string?,
+	read playing: boolean?,
+	read recording: boolean?,
+	read looping: boolean?,
+	read can_play: boolean?,
+	read can_zoom: boolean?,
+	read return_start: any,
+	read toggle_play: any,
+	read toggle_record: any,
+	read toggle_loop: any,
+	read zoom_out: any,
+	read zoom_in: any,
+	read zoom_fit: any,
+	read levels: { UseTransportBarMeterChannel }?,
+	read meter_width: number?,
+	read meter_tooltip: string?,
+	read devices: { any }?,
+	read selected_device: string?,
+	read device_label: string?,
+	read devices_open: boolean?,
+	read toggle_devices: any,
+	read dismiss_devices: any,
+	read device_event: string?,
+	read trailing: { any }?,
+	read to: string?,
+}
 type UseTreeNode = any
 type UseTreeProps = {
 	read nodes: { UseTreeNode },
@@ -8035,6 +8200,35 @@ type UseVoiceRecorderProps = {
 	read send: any,
 	read to: string?,
 }
+type UseWaveformEditorChannel = any
+type UseWaveformEditorRange = any
+type UseWaveformEditorProps = {
+	read channels: { UseWaveformEditorChannel }?,
+	read overview: { UseWaveformEditorChannel }?,
+	read duration: number?,
+	read playhead: number?,
+	read selection: UseWaveformEditorRange?,
+	read recording_range: UseWaveformEditorRange?,
+	read recording: boolean?,
+	read view_start: number?,
+	read view_end: number?,
+	read show_overview: boolean?,
+	read show_ruler: boolean?,
+	read show_db_scale: boolean?,
+	read color: string?,
+	read recording_color: string?,
+	read height: number?,
+	read empty_title: string?,
+	read empty_hint: string?,
+	read seek: any,
+	read select: any,
+	read pan: any,
+	read zoom: any,
+	read drop: any,
+	read id: string?,
+	read to: string?,
+}
+type UseWaveformEditorState = any
 type UseWaveformBand = any
 type UseWaveformChannel = any
 type UseWaveformProps = {
@@ -8334,6 +8528,7 @@ type UseProps = {
 	["toasts"]: UseToastsProps,
 	["tool-group"]: UseToolGroupProps,
 	["toolbar"]: UseToolbarProps,
+	["transport-bar"]: UseTransportBarProps,
 	["tree"]: UseTreeProps,
 	["typing-indicator"]: UseTypingIndicatorProps,
 	["update-pill"]: UseUpdatePillProps,
@@ -8344,6 +8539,7 @@ type UseProps = {
 	["video-viewer"]: UseVideoViewerProps,
 	["voice-channel-item"]: UseVoiceChannelItemProps,
 	["voice-recorder"]: UseVoiceRecorderProps,
+	["waveform-editor"]: UseWaveformEditorProps,
 	["waveform"]: UseWaveformProps,
 	["week-calendar"]: UseWeekCalendarProps,
 	["workspace-rail"]: UseWorkspaceRailProps,

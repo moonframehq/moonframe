@@ -1104,7 +1104,13 @@ end,
   machine (Apple's Vision), a line each. The mod hears `reply` back with
   `path`, `width` and `height` (and `text`), with `cancelled = true` when
   the user pressed Escape, or with `error`. One capture at a time; macOS
-  asks for the Screen Recording permission the first time.
+  asks for the Screen Recording permission the first time. The words are
+  read in a helper (this program, started apart, held to the app's own
+  permissions) given 60 s: a Vision hang or crash answers `error` and
+  never touches the app. So does `app:selection`'s read, given 10 s: should
+  its helper end between the copy and putting the clipboard back, the app
+  puts it back (a clipboard over 48 MB, a large picture, is never copied
+  over: the selection is then Accessibility's selected text).
 - `app:selection`, `msg` `{ reply }`: what the app in front has selected
   (macOS), for a capture from a hotkey or the menu bar: the app is sent
   ⌘C, its rich copy is read (HTML, RTF, Safari's web archive, text) and
@@ -1124,6 +1130,18 @@ end,
   read other apps (macOS's Accessibility permission, which
   `app:selection` needs), heard back as `trusted`; with `prompt = true`
   macOS asks the user (the app may need opening again once allowed).
+- `app:privacy`, `msg` `{ check = <pane>, prompt?, reply }` or
+  `{ open = <pane> }`: what macOS guards in System Settings' Privacy &
+  Security, for a mod's permissions page. `check` answers with `reply`
+  plus `allowed` (and `check`, the pane), read without asking unless
+  `prompt = true` (then macOS asks, and the app may need opening again
+  once allowed; the answer comes back later, never holding the window);
+  `open` opens System Settings at that pane, where the user turns it on,
+  held to `app:open`'s pace (a few in a burst, then refused). Panes: `"accessibility"` (reading other apps, as
+  `app:selection` does; the same as `app:accessibility`) and
+  `"screen-recording"` (reading the screen, as `app:capture` does). Only
+  those: `app:open` takes web addresses alone. Off macOS nothing is
+  guarded this way: `allowed` is false and `open` does nothing.
 - `app:share`, `msg` `{ url?, text?, files?, reply? }`: the system's share
   menu (macOS's share picker: Mail, Messages, AirDrop, Notes, Copy...) at
   the pointer, so send it from the click that asks. `url` is a web address
@@ -1150,7 +1168,7 @@ ui.button { icon = "share", tooltip = "Share", to = "app:share",
 ```
 
 - `app:status-item`, `msg` `{ symbol | image, template?, title?, tooltip?,
-  items? }`: the mod's item in the menu bar (macOS), beside the clock. One
+  items?, drop? }`: the mod's item in the menu bar (macOS), beside the clock. One
   per mod: asking again changes it (send it only when what it shows
   changes, not every frame), `false` takes it away, and so does the mod
   going (reloaded without it, its package removed). A reload keeps it only
@@ -1164,7 +1182,11 @@ ui.button { icon = "share", tooltip = "Share", to = "app:share",
   menu: `"-"`, or `{ label, msg?, to?, enabled?, checked?, shortcut? }`; a
   click sends `msg` to the mod (or `to`), as a menu item's does; a line
   without `msg` is a heading, never clickable; `shortcut` only shows a key
-  beside the label (a hotkey's, say). `{ popup = items }` drops a menu down
+  beside the label (a hotkey's, say). `drop = <msg>` takes what is dragged
+  onto the icon: files (Finder) arrive as `{ ..., files = { paths } }` (at
+  most 20), else text as `text` and `html` (each at most 1 MiB), added to
+  `msg` as a drop on a window's `drop` is, so a menu bar capture keeps
+  them. `{ popup = items }` drops a menu down
   from the mod's item at once, as if clicked: what else there is when the
   hotkey's action has nothing to work on. Elsewhere than macOS it does
   nothing. What it sends goes to the front main window's mod, and the app
@@ -1812,7 +1834,14 @@ on a right-click, to open a context menu (with `to` like `msg`);
 `accessibility_label = "text"` (row, column, button, item) names the
 control for VoiceOver and UI checks, else an icon-only button takes its
 `tooltip` and a clickable row or column its `tooltip` or the words inside
-it. `selected =
+it. `held = true` (row, column, button, item, with `msg`) adds the keys
+held to the click's message, `shift`, `alt`, `ctrl`, `cmd` and `secondary`
+(⌘ on macOS, Ctrl elsewhere), each `true` when held (a non-table message
+arrives as `{ msg = ... }`), for a ⌘-click or ⇧-click selection; unlike
+`pointer`, it leaves a `carry` on the same row dragging:
+`ui.row { msg = { select = file.path }, held = true, carry = file.path, ... }`
+then `if msg.secondary then toggle(msg.select) elseif msg.shift then
+extend(msg.select) else only(msg.select) end`. `selected =
 true` on a row or column matches `:selected` rules, for tabs and segments.
 
 **Actions:** `msg = <data>` calls `update(state, msg)` on the mod that drew the
@@ -2144,9 +2173,10 @@ return mod {
   (kept within the screen), for apps whose layout needs room.
 - The window reopens where it last was: its place, size, screen, and
   whether it was maximized or fullscreen are kept per app (and profile) in
-  the app's state folder (`window.json` beside `state.sqlite`). A screen
-  that is gone, or a frame too far off it to reach, opens at `size`,
-  centered, instead; a frame too large for its screen shrinks to fit.
+  the app's state folder (`window.json` beside `state.sqlite`). It is never
+  dropped: when its screen is gone it opens on the screen it overlaps most
+  (else the primary one), and a frame moved off its screen comes back onto
+  it, sized between the window's smallest (640×400) and the screen.
   `remember = false` opens at `size`, centered, every launch. `--no-user`
   runs keep nothing, as for state.
 - `titlebar = "hidden"`: on macOS the layout runs under a transparent title
@@ -2182,8 +2212,19 @@ return mod {
 The shell (`main.luau` only) can add menus to the menu bar and say what the
 About panel shows. The host puts its app menu first (About <App>, Quit, named
 after the app's title), then the shell's menus, then View (a shell menu titled
-"View" merges into it), and the shell's Window and Help last. In Developer
-Mode, **View > Components…** opens the Components gallery.
+"View" merges into it), and the shell's Window and Help last. A shell menu
+titled `"app"` is no menu of its own: its items join the app menu right after
+About, between lines (an app's own Check for Updates…, Include Beta Releases
+with `checked = { beta = true }`, Changelog), in a host's bar too. A row
+named like one the app menu already has (Quit, About, Moonframe's Check for
+Updates… when the app names its repository) or Developer Mode is left out,
+shortcut and all: those stay the host's. An Edit menu
+(Undo, Redo, Cut, Copy, Paste, Select All, acting on the field or selectable
+text in focus, each enabled only when that takes it) comes after the shell's
+File, or after the app menu; a shell menu titled "Edit" joins its items after
+those. A menu item names a window command as a button does: `{ label = "Enter
+Full Screen", command = "toggle-fullscreen", shortcut = "ctrl-secondary-f" }`.
+In Developer Mode, **View > Components…** opens the Components gallery.
 
 ```lua
 -- A typed local: items with `msg` and with `command` mix in one list.

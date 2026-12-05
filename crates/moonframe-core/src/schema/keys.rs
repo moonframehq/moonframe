@@ -135,7 +135,7 @@ fn by_key(key: &str) -> KeyType {
         "actions" | "overlay" => Elements,
         "align" | "self_align" => Tokens(token_set!(Align)),
         "anchor_clicks" | "backdrop" | "dashed" | "disabled" | "divider" | "drag" | "extended"
-        | "fixed" | "focus" | "follow" | "glide" | "grow" | "hug" | "lazy" | "mono"
+        | "fixed" | "focus" | "follow" | "glide" | "grow" | "held" | "hug" | "lazy" | "mono"
         | "multiline" | "open" | "prose" | "scrollbar" | "selected" | "shrink" | "small"
         | "spin" | "spread" | "strike" | "truncate" | "typewriter" | "visible" | "wrap" => Bool,
         "badge" | "browser" | "carry_label" | "class" | "code" | "component" | "copy" | "cwd"
