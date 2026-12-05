@@ -58,7 +58,7 @@ unicode-normalization = "0.1"
 ureq                  = { optional = true, workspace = true }
 uuid.workspace        = true
 walkdir               = "2"
-yaml-rust2            = "0.10"
+yaml-rust2            = "0.13"
 
 [target.'cfg(unix)'.dependencies]
 # Imports open their file without blocking, so a named pipe cannot hang them.
