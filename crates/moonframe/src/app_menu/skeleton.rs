@@ -35,7 +35,7 @@ pub(super) fn passes_for(label: &str, host: &str) -> bool {
 /// with ligatures spelled out, fullwidth and mathematical forms as ASCII
 /// and letters of Cyrillic, Greek and Latin that look like ASCII ones as
 /// those. Spacing, punctuation, an ellipsis and characters that show
-/// nothing (zero-width, control, format) drop out, so "check for
+/// nothing (zero-width, control, format, Hangul fillers) drop out, so "check for
 /// updates...", "Quit\u{200b} Acme" and "Quit A\u{441}me" (a Cyrillic es)
 /// read as the host's "Check for Updates…" and "Quit Acme".
 pub(super) fn key(label: &str) -> String {
@@ -56,9 +56,15 @@ pub(super) fn key(label: &str) -> String {
                 spelled => spelled.to_vec(),
             }
         })
-        .filter(|c| c.is_alphanumeric())
+        .filter(|&c| c.is_alphanumeric() && !blank(c))
         .flat_map(char::to_lowercase)
         .collect()
+}
+
+/// Whether `c` is a letter that shows nothing or a blank: the Hangul
+/// fillers, which `char::is_alphanumeric` counts as letters.
+fn blank(c: char) -> bool {
+    matches!(c, '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}')
 }
 
 /// Whether `c` is a bidirectional control: marks, embeddings, overrides
@@ -207,6 +213,12 @@ mod tests {
         assert!(passes_for("Check \u{fb01}rst", &key("Check first")));
         assert!(passes_for("\u{17f}low Animations", &key("Slow Animations")));
         assert!(passes_for("Developer Mode", &key("Developer Mode")));
+        // Hangul fillers are letters that show nothing or a blank.
+        let updates = key("Check for Updates…");
+        for filler in ['\u{115f}', '\u{1160}', '\u{3164}', '\u{ffa0}'] {
+            assert!(passes_for(&format!("Check for Updates…{filler}"), &updates));
+            assert!(passes_for(&format!("Quit{filler} Acme"), &quit));
+        }
         // Another word, or a label in another script alone, is no copy.
         assert!(!passes_for("Changelog", &quit));
         assert!(!passes_for("Quit Acne", &quit));
