@@ -28,6 +28,9 @@ const LONGEST_GAP: f64 = 60.;
 /// Frames of room past what a resampled frame should make, and a quarter
 /// of each flush's room: more than its filter holds back.
 const SLACK: usize = 256;
+/// The most seconds of sound one decoded frame may make: past it, the rest
+/// waits in the resampler for the next.
+const MOST_SECONDS: u64 = 4;
 /// The most flushes at a file's end: what is left goes in one or two.
 const FLUSHES: usize = 8;
 
@@ -219,9 +222,15 @@ impl AudioSource {
         };
         // Room for all the frame makes at the new rate, and some over: a
         // frame sized for the input alone (as `run` makes one) would leave
-        // the rest of each frame in the resampler, later and later.
-        let room = (frame.samples() as u64 * u64::from(self.rate))
-            .div_ceil(u64::from(frame.rate().max(1))) as usize
+        // the rest of each frame in the resampler, later and later. At the
+        // rate the resampler was made for, not the frame's own, and never
+        // more than a few seconds, whatever a file claims.
+        let from = u64::from(resampler.input().rate.max(1));
+        let most = u64::from(self.rate) * MOST_SECONDS;
+        let room = (frame.samples() as u64)
+            .saturating_mul(u64::from(self.rate))
+            .div_ceil(from)
+            .min(most) as usize
             + SLACK;
         let mut out = Frame::new(
             Sample::F32(sample::Type::Packed),
@@ -261,7 +270,9 @@ impl AudioSource {
     /// The packed samples of a resampled frame.
     fn samples(&self, out: &Frame) -> Vec<f32> {
         let count = out.samples() * usize::from(self.channels);
-        out.data(0)[..count * 4]
+        // No more than the frame holds, should a buffer have come up short.
+        let data = out.data(0);
+        data[..(count * 4).min(data.len())]
             .as_chunks::<4>()
             .0
             .iter()
