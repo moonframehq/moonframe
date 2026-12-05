@@ -26,8 +26,10 @@ const TITLE: &str = "app";
 const RESERVED: &[&str] = &["Developer Mode"];
 
 thread_local! {
-    /// The ids of the `app` rows the bar last left out.
-    static HIDDEN: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
+    /// The skeletons of the labels the bar's app menu last had of its own,
+    /// before any shell row joined: the host's, the same for every window,
+    /// whichever window's shell built the bar.
+    static TAKEN: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
 }
 
 /// Whether the bar shows `menu` as a menu of its own: any but `app`.
@@ -36,16 +38,28 @@ pub(crate) fn stands_alone(menu: &AppMenu) -> bool {
 }
 
 /// Whether `item` of the shell menu titled `menu` is an `app` row the bar
-/// left out for taking a host row's label: it runs neither by its id nor
-/// by its shortcut.
+/// leaves out for taking a host row's label: it runs neither by its id nor
+/// by its shortcut. Asked of the item the running window's own menus have,
+/// so a window whose shell differs from the one that built the bar last
+/// is answered for its own rows.
 pub(crate) fn hidden(menu: &str, item: &MenuCommand) -> bool {
-    menu == TITLE && HIDDEN.with_borrow(|hidden| hidden.contains(&item.id(menu)))
+    menu == TITLE
+        && (RESERVED
+            .iter()
+            .any(|name| skeleton::passes_for(&item.label, &key(name)))
+            || TAKEN.with_borrow(|taken| taken_by(taken, &item.label)))
+}
+
+/// Whether a row labelled `label` passes for one whose skeleton is in
+/// `taken`.
+fn taken_by(taken: &BTreeSet<String>, label: &str) -> bool {
+    taken.iter().any(|host| skeleton::passes_for(label, host))
 }
 
 /// Puts the items of the shell's `app` menus into `app`, the bar's app
 /// menu, after its first item (About), with a line on each side where it
 /// has none already. Rows whose label is taken by the host are left out,
-/// and kept as [`hidden`].
+/// and the host's labels kept for [`hidden`].
 pub(crate) fn join(app: &mut Menu, shell: &[AppMenu]) {
     let taken: BTreeSet<String> = app
         .items
@@ -54,24 +68,17 @@ pub(crate) fn join(app: &mut Menu, shell: &[AppMenu]) {
         .map(|name| key(&name))
         .chain(RESERVED.iter().map(|name| key(name)))
         .collect();
-    let mut left_out = BTreeSet::new();
     let mut own = Vec::new();
     for menu in shell.iter().filter(|menu| !stands_alone(menu)) {
         // `shell_items` makes one row per entry, in order.
         for (entry, row) in menu.items.iter().zip(shell_items(menu)) {
             match entry {
-                MenuEntry::Item(item)
-                    if taken
-                        .iter()
-                        .any(|host| skeleton::passes_for(&item.label, host)) =>
-                {
-                    left_out.insert(item.id(&menu.title));
-                },
+                MenuEntry::Item(item) if taken_by(&taken, &item.label) => {},
                 _ => own.push(row),
             }
         }
     }
-    HIDDEN.set(left_out);
+    TAKEN.set(taken);
     if !own.iter().any(|item| !matches!(item, MenuItem::Separator)) {
         return;
     }
@@ -188,9 +195,18 @@ mod tests {
         assert!(!hidden(TITLE, rows[1]));
         // The same label in a menu of its own is no `app` row.
         assert!(!hidden("File", rows[0]));
-        // A bar built again without the row forgets it.
+        // A bar built again from another window's shell, without the row,
+        // still leaves this window's copy hidden: it is the host's label.
         join(&mut host(), &[shell(&["Changelog"])]);
-        assert!(!hidden(TITLE, rows[0]));
+        assert!(hidden(TITLE, rows[0]));
+        assert!(!hidden(TITLE, rows[1]));
+        // A copy the bar never saw is hidden too, and Developer Mode always.
+        let others = shell(&["Qu\u{130}t Acme", "Developer Mode"]);
+        for entry in &others.items {
+            if let MenuEntry::Item(item) = entry {
+                assert!(hidden(TITLE, item), "{:?}", item.label);
+            }
+        }
     }
 
     #[test]

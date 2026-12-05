@@ -74,8 +74,8 @@ impl MoonframeApp {
                 // An `app` row the bar left out for taking a host row's
                 // label runs by neither its id nor its shortcut.
                 moonframe_core::MenuEntry::Item(item)
-                    if !crate::app_menu::hidden(&menu.title, item)
-                        && matches(&menu.title, item) =>
+                    if matches(&menu.title, item)
+                        && !crate::app_menu::hidden(&menu.title, item) =>
                 {
                     Some(item.action.clone())
                 },
