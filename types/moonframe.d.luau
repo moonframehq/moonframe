@@ -334,6 +334,11 @@ export type StackProps = {
 	-- With `msg`, `command` or `copy`: what a screen reader calls it, over
 	-- its tooltip, else the words inside it.
 	accessibility_label: string?,
+	-- With `msg`: the click's message says which keys were held (`shift`,
+	-- `alt`, `ctrl`, `cmd`, `secondary`, each `true` when it was; a
+	-- non-table message arrives as `{ msg = ... }`), for a ⌘- or ⇧-click
+	-- selection; a `carry` around it still drags.
+	held: boolean?,
 	-- Moves the window when dragged and zooms it on a double click, like a
 	-- title bar; buttons and clickable stacks inside still take clicks.
 	drag: boolean?,
@@ -571,6 +576,11 @@ export type ButtonProps = {
 	-- What a screen reader calls it, over its label, else its tooltip, else
 	-- its icon's name.
 	accessibility_label: string?,
+	-- With `msg`: the click's message says which keys were held (`shift`,
+	-- `alt`, `ctrl`, `cmd`, `secondary`, each `true` when it was; a
+	-- non-table message arrives as `{ msg = ... }`), for a ⌘- or ⇧-click
+	-- selection; a `carry` around it still drags.
+	held: boolean?,
 	[number]: string,
 }
 
@@ -592,6 +602,11 @@ export type ItemProps = {
 	copy: string?,
 	-- What a screen reader calls it, over its label.
 	accessibility_label: string?,
+	-- With `msg`: the click's message says which keys were held (`shift`,
+	-- `alt`, `ctrl`, `cmd`, `secondary`, each `true` when it was; a
+	-- non-table message arrives as `{ msg = ... }`), for a ⌘- or ⇧-click
+	-- selection; a `carry` around it still drags.
+	held: boolean?,
 	[number]: string,
 }
 

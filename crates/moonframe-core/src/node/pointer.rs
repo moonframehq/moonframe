@@ -242,6 +242,15 @@ pub struct Held {
 }
 
 impl Held {
+    /// `msg` with the keys held added (only those held, each `true`): a
+    /// table gets them, anything else becomes `{ msg = msg, ... }`, held
+    /// or not, so a mod reads it one way.
+    pub fn added_to(&self, msg: &Data) -> Data {
+        let mut fields = BTreeMap::new();
+        self.fields(&mut fields);
+        with_fields(msg, fields)
+    }
+
     /// All five modifiers as booleans, for `app.modifiers`.
     pub fn data(&self) -> Data {
         Data::Map(BTreeMap::from([

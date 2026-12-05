@@ -149,7 +149,7 @@ impl<'w> Draw<'w> for Stack {
         let element = match &self.action {
             Some(action) => covering(element, in_drag)
                 .cursor_pointer()
-                .on_click(place.click(action, cx)),
+                .on_click(place.click(action, self.extras.held, cx)),
             None => element,
         };
         let element = painter.at_root(element, place);
@@ -588,7 +588,10 @@ impl<'w> Draw<'w> for Button {
             }
         }
         // One handler for both: a button keeps only the last `on_click`.
-        let send = self.action.as_ref().map(|action| place.click(action, cx));
+        let send = self
+            .action
+            .as_ref()
+            .map(|action| place.click(action, self.extras.held, cx));
         let copy = self.extras.copy.clone();
         if send.is_some() || copy.is_some() {
             element = element.on_click(move |event, window, cx| {
@@ -673,7 +676,7 @@ impl<'w> Draw<'w> for Item {
         let element = match &self.action {
             Some(action) => covering(element, painter.in_drag)
                 .cursor_pointer()
-                .on_click(place.click(action, cx)),
+                .on_click(place.click(action, self.extras.held, cx)),
             None => element,
         };
         let element = with_extras(element, &self.extras, painter, place, cx);
