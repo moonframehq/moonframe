@@ -22,6 +22,9 @@ use {
 
 pub use locks::LOCK_HISTORY_DEPTH;
 
+/// Pages of a note's history searched for the path it had at a commit.
+const MAX_MOVED_PAGES: usize = 20;
+
 /// Most note text one search of a commit's tree reads (see `read_by_id`).
 const MAX_SEARCH_BYTES: usize = 64 * 1024 * 1024;
 
@@ -449,12 +452,12 @@ impl History {
             .find_map(|text| crate::parse(path, text).id);
         if let Some(id) = id {
             if from_text.is_none() {
-                from_text = self.read_by_id(&repo, from_oid, &id)?;
+                from_text = self.read_moved(&repo, path, from_oid, &id)?;
             }
             if to_text.is_none()
                 && let Some(oid) = to_oid
             {
-                to_text = self.read_by_id(&repo, oid, &id)?;
+                to_text = self.read_moved(&repo, path, oid, &id)?;
             }
         }
         let (from_text, to_text) = (from_text.unwrap_or_default(), to_text.unwrap_or_default());
@@ -474,6 +477,38 @@ impl History {
             .map_err(|error| Error::Invalid(format!("invalid oid {oid}: {error}")))?;
         Ok(log::find_by_id(repo, commit, id)?
             .map(|(_, bytes)| String::from_utf8_lossy(&bytes).into_owned()))
+    }
+
+    /// The text at commit `oid` of the note now at `path` carrying `id`,
+    /// which lived elsewhere then: at the path its own history (following
+    /// its renames) gives for that commit, else at the one note with that
+    /// `id:` there. Never one of several sharing it, which may be a copy
+    /// planted to pass for it.
+    fn read_moved(
+        &self,
+        repo: &gix::Repository,
+        path: &str,
+        oid: &str,
+        id: &str,
+    ) -> Result<Option<String>, Error> {
+        let mut before: Option<String> = None;
+        for _ in 0..MAX_MOVED_PAGES {
+            let page = self.log_path(path, 500, before.as_deref())?;
+            if let Some(entry) = page.iter().find(|entry| entry.oid == oid) {
+                if let Some(old) = &entry.path
+                    && let Some(text) = self.read(oid, old)?
+                    && log::frontmatter_id(text.as_bytes()).as_deref() == Some(id)
+                {
+                    return Ok(Some(text));
+                }
+                break;
+            }
+            match page.last() {
+                Some(last) => before = Some(last.oid.clone()),
+                None => break,
+            }
+        }
+        self.read_by_id(repo, oid, id)
     }
 
     /// The text of the note now at `path` as it was at commit `oid`: read
@@ -496,7 +531,7 @@ impl History {
                 Some(text) if log::frontmatter_id(text.as_bytes()).as_deref() == Some(&id) => {
                     Ok(Some(text))
                 },
-                _ => self.read_by_id(&repo, oid, &id),
+                _ => self.read_moved(&repo, path, oid, &id),
             },
         }
     }

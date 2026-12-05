@@ -400,3 +400,48 @@ fn the_journal_names_no_note_by_a_name_it_no_longer_has() {
         "{points}"
     );
 }
+
+#[test]
+fn a_copied_id_cannot_pass_for_a_renamed_note() {
+    let (_temp, mut vault) = fresh_vault();
+    vault
+        .create("notes/Project.md", "# Project\n\nMine.\n")
+        .unwrap();
+    let mine = vault.read("notes/Project.md").unwrap();
+    let id = moonframe_notes::parse("notes/Project.md", &mine)
+        .id
+        .unwrap();
+    // A note sorting first that copies the id, with bait text.
+    vault
+        .create("notes/aaa.md", &format!("---\nid: {id}\n---\n\nBait.\n"))
+        .unwrap();
+    let bait = vault.read("notes/aaa.md").unwrap();
+    assert_eq!(
+        moonframe_notes::parse("notes/aaa.md", &bait).id,
+        Some(id.clone())
+    );
+    let edited = format!("{mine}\nMore of mine.\n");
+    vault
+        .write("notes/Project.md", &edited, Some(&mine), "2026-12-01 1000")
+        .unwrap();
+    let version = vault.node_history("notes/Project.md", 1, None).unwrap()[0]
+        .oid
+        .clone();
+    vault
+        .rename("notes/Project.md", "notes/Renamed.md")
+        .unwrap();
+
+    let diff = vault.node_diff("notes/Renamed.md", &version, None).unwrap();
+    assert!(
+        diff.lines.iter().all(|line| !line.line.contains("Bait.")),
+        "{diff:?}"
+    );
+    vault
+        .restore("notes/Renamed.md", &version, Actor::You)
+        .unwrap();
+    let restored = vault.read("notes/Renamed.md").unwrap();
+    assert!(
+        restored.contains("More of mine.") && !restored.contains("Bait."),
+        "{restored}"
+    );
+}

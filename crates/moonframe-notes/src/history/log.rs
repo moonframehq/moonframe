@@ -109,8 +109,10 @@ pub(super) fn log_path(
     Ok(out)
 }
 
-/// The path and bytes of the note carrying frontmatter `id` at `commit`. A
-/// tree from elsewhere may hold endless notes: the search reads at most
+/// The path and bytes of the one note carrying frontmatter `id` at
+/// `commit`; `None` when none does, or when several do: an `id:` is only
+/// text, and anyone may copy one into a note of their own. A tree from
+/// elsewhere may hold endless notes: the search reads at most
 /// `MAX_SEARCH_BYTES`, and gives up past it.
 pub(super) fn find_by_id(
     repo: &Repository,
@@ -118,6 +120,7 @@ pub(super) fn find_by_id(
     id: &str,
 ) -> Result<Option<(String, Vec<u8>)>, Error> {
     let mut read = 0_usize;
+    let mut found = None;
     for path in paths_at(repo, commit)? {
         if !crate::is_note(&path) {
             continue;
@@ -130,11 +133,14 @@ pub(super) fn find_by_id(
                 )));
             }
             if frontmatter_id(&bytes).as_deref() == Some(id) {
-                return Ok(Some((path, bytes)));
+                if found.is_some() {
+                    return Ok(None);
+                }
+                found = Some((path, bytes));
             }
         }
     }
-    Ok(None)
+    Ok(found)
 }
 
 /// Finds a path deleted in `commit_id` whose blob in `parent_id` carries `wanted_id`.
