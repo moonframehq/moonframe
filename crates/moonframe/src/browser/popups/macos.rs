@@ -25,23 +25,32 @@ use {
         WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
         WKUIDelegate, WKWebView, WKWebViewConfiguration,
     },
-    std::cell::{Cell, RefCell},
+    std::{
+        cell::{Cell, RefCell},
+        time::Duration,
+    },
 };
 
 /// A web window's size when it opens, in points.
 const WEB_WINDOW: (f64, f64) = (1000.0, 760.0);
 /// A popup's, when its page gives none.
 const POPUP: (f64, f64) = (500.0, 640.0);
+/// How long a popup may stay hidden on a blank page, loading nothing,
+/// before it goes: its opener never sent it anywhere.
+const BLANK_FOR: Duration = Duration::from_secs(15);
 
 thread_local! {
     /// The windows open now, with their views and delegates: kept until
     /// they close.
     static OPEN: RefCell<Vec<Open>> = const { RefCell::new(Vec::new()) };
+    /// The number the next window opened is known by.
+    static NEXT: Cell<u64> = const { Cell::new(0) };
 }
 
 struct Open {
-    _window: Retained<NSWindow>,
-    _view: Retained<WKWebView>,
+    id: u64,
+    window: Retained<NSWindow>,
+    view: Retained<WKWebView>,
     delegate: Retained<Keeper>,
 }
 
@@ -143,14 +152,38 @@ fn window(
     if !popup {
         window.makeKeyAndOrderFront(None);
     }
+    let id = NEXT.replace(NEXT.get() + 1);
     OPEN.with_borrow_mut(|open| {
         open.push(Open {
-            _window: window,
-            _view: view.clone(),
+            id,
+            window,
+            view: view.clone(),
             delegate: keeper,
         });
     });
+    if popup && let Ok(when) = BLANK_FOR.try_into() {
+        let _ = DispatchQueue::main().after(when, move || close_if_blank(id));
+    }
     view
+}
+
+/// Closes popup `id` if it is still hidden with nothing loading: a blank
+/// page its opener never sent anywhere.
+fn close_if_blank(id: u64) {
+    let idle = OPEN.with_borrow(|open| {
+        open.iter()
+            .find(|kept| kept.id == id)
+            .filter(|kept| {
+                let state = kept.delegate.ivars();
+                // SAFETY: a plain read, on the main thread.
+                !state.committed.get() && !state.closed.get() && !unsafe { kept.view.isLoading() }
+            })
+            .map(|kept| kept.window.clone())
+    });
+    // Closed outside the borrow: its delegate's close prunes `OPEN` later.
+    if let Some(window) = idle {
+        window.close();
+    }
 }
 
 /// Lets go of the windows that closed.

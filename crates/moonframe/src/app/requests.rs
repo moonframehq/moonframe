@@ -92,7 +92,8 @@ impl MoonframeApp {
                 if self.may_open() {
                     crate::browser::web_window(&url, cx);
                 } else {
-                    tracing::warn!("{from}: `app:web-window` asked too often; {url} not opened");
+                    // Not the address: it may carry a sign-in token.
+                    tracing::warn!("{from}: `app:web-window` asked too often; not opened");
                 }
             },
             Request::Variants(asked) => self.variants_request(from, asked, window, cx),
