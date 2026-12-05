@@ -1206,8 +1206,8 @@ end,
 - `app:web-window`, `msg` `{ open = "https://..." }`: opens that address
   in a window of its own that shares the app's browsers' sign-ins (their
   data store), not the system's browser: an emailed sign-in link the user
-  Option-clicks signs the app's pages in. https only. Elsewhere than macOS
-  it opens in the system's browser.
+  Option-clicks signs the app's pages in. https only; at most six are open
+  at once. Elsewhere than macOS it opens in the system's browser.
 - `app:privacy`, `msg` `{ check = <pane>, prompt?, reply }` or
   `{ open = <pane> }`: what macOS guards in System Settings' Privacy &
   Security, for a mod's permissions page. `check` answers with `reply`

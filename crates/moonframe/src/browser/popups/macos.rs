@@ -42,6 +42,9 @@ const BLANK_FOR: Duration = Duration::from_secs(15);
 /// that keeps calling `window.open` gets no more windows past it (its
 /// address goes to the mod's `open`, as any refused one does).
 const MAX_POPUPS: usize = 4;
+/// How many web windows (`app:web-window`) may be open at once: a mod that
+/// keeps asking gets no more past it until one closes.
+const MAX_WEB_WINDOWS: usize = 6;
 
 thread_local! {
     /// The windows open now, with their views and delegates: kept until
@@ -66,13 +69,7 @@ pub(crate) fn popup(
     rule: Popups,
 ) -> Option<Retained<WKWebView>> {
     let main = MainThreadMarker::new()?;
-    prune();
-    let popups = OPEN.with_borrow(|open| {
-        open.iter()
-            .filter(|kept| kept.delegate.ivars().rule.is_some())
-            .count()
-    });
-    if popups >= MAX_POPUPS {
+    if open_now(true) >= MAX_POPUPS {
         tracing::warn!("browser: {MAX_POPUPS} popups are open already; this one is refused");
         return None;
     }
@@ -96,6 +93,10 @@ pub(crate) fn web_window(url: &str) {
     let Some(main) = MainThreadMarker::new() else {
         return;
     };
+    if open_now(false) >= MAX_WEB_WINDOWS {
+        tracing::warn!("browser: {MAX_WEB_WINDOWS} web windows are open already; not opened");
+        return;
+    }
     let Some(address) = NSURL::URLWithString(&NSString::from_str(url)) else {
         return;
     };
@@ -201,6 +202,17 @@ fn close_if_blank(id: u64) {
 }
 
 /// Lets go of the windows that closed.
+/// How many popups (`popups`) or web windows are open now, closed ones
+/// let go first.
+fn open_now(popups: bool) -> usize {
+    prune();
+    OPEN.with_borrow(|open| {
+        open.iter()
+            .filter(|kept| kept.delegate.ivars().rule.is_some() == popups)
+            .count()
+    })
+}
+
 fn prune() {
     OPEN.with_borrow_mut(|open| open.retain(|kept| !kept.delegate.ivars().closed.get()));
 }
