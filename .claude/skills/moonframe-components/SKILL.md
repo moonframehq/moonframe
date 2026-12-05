@@ -307,7 +307,10 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   `window = { remember = false }` opens it at its `size`, centered, instead.
 - **A mod's own window** takes `titlebar = "hidden"` and `traffic_lights`
   in its `window` too, beside `size` and `min_size`, with `drag = true` on
-  what moves it. While open, the mod and its instances read that window's
+  what moves it. `material = "sidebar"` shows macOS's translucent sidebar
+  backdrop wherever its layout paints no background (a Settings list under
+  the traffic lights, its page with `background = "background"`); off
+  macOS the theme's background stays. While open, the mod and its instances read that window's
   state as `app.window`; closing it restores the main window's state.
   The mod's view is shared wherever it is mounted.
   `window = "<mod>"` on a row or column opens that

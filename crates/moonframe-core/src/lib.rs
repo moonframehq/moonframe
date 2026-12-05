@@ -87,7 +87,8 @@ pub use {
     view_access::{Acting, MAX_VIEW_NODES, ViewAct, ViewNode, ViewTree},
     vm::printable,
     window::{
-        Chrome, Display, ModWindowSize, Platform, ScreenCorner, Titlebar, WindowPlace, WindowState,
+        Chrome, Display, Material, ModWindowSize, Platform, ScreenCorner, Titlebar, WindowPlace,
+        WindowState,
     },
     workspace::{
         DEMO, DEVTOOLS, FEEDBACK, FEEDBACK_WINDOW, PROVIDER, SHELL, Slot, TOPIC, ViewContext,
