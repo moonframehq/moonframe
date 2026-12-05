@@ -14,6 +14,7 @@ use {
     },
     gpui_kit::*,
     serde_json::{Map, Value},
+    std::collections::HashSet,
 };
 
 /// Pixels a press must travel to be a drag, not a click.
@@ -154,16 +155,19 @@ pub(crate) fn cursor(view: &TimelineView) -> CursorStyle {
 
 /// Every time an edge may snap to, but those of `moving`.
 fn targets(view: &TimelineView, moving: &[String]) -> Vec<f64> {
+    let moving: HashSet<&str> = moving.iter().map(String::as_str).collect();
     let mut out = vec![0.0, view.playhead];
     out.extend(view.doc.markers.iter().map(|m| m.at));
     for track in &view.doc.tracks {
         for clip in &track.clips {
-            if !moving.contains(&clip.id) {
+            if !moving.contains(clip.id.as_str()) {
                 out.push(clip.start);
                 out.push(clip.end());
             }
         }
     }
+    // Sorted, so each edge finds its nearest by halving.
+    out.sort_by(f64::total_cmp);
     out
 }
 
@@ -172,10 +176,22 @@ fn pull(view: &TimelineView, edges: &[f64], targets: &[f64]) -> f64 {
     if !view.snap {
         return 0.0;
     }
-    let reach = f64::from(SNAP / view.camera.pps);
+    nearest(edges, targets, f64::from(SNAP / view.camera.pps))
+}
+
+/// How far to move `edges` so one lands on a target within `reach`, if
+/// any. `targets` are sorted, so each edge finds its nearest by halving: a
+/// drag of thousands of clips stays quick.
+fn nearest(edges: &[f64], targets: &[f64], reach: f64) -> f64 {
     let mut best: Option<f64> = None;
     for edge in edges {
-        for target in targets {
+        // The nearest is on either side of where the edge would go.
+        let at = targets.partition_point(|t| t < edge);
+        for target in [at.checked_sub(1), Some(at)]
+            .into_iter()
+            .flatten()
+            .filter_map(|i| targets.get(i))
+        {
             let d = target - edge;
             if d.abs() <= reach && best.is_none_or(|b| d.abs() < b.abs()) {
                 best = Some(d);
@@ -265,7 +281,7 @@ pub(crate) fn down(
                     s.push(id.clone());
                 }
                 s
-            } else if view.selected.contains(&id) {
+            } else if view.chosen.contains(&id) {
                 view.selected.clone()
             } else {
                 vec![id.clone()]
@@ -273,14 +289,7 @@ pub(crate) fn down(
             view.select(selection, cx);
             match zone {
                 Zone::Body => {
-                    let mut ids = Vec::new();
-                    for chosen in view.selected.clone() {
-                        for linked in doc.linked(&chosen) {
-                            if !ids.contains(&linked) {
-                                ids.push(linked);
-                            }
-                        }
-                    }
+                    let ids = doc.with_linked(&view.selected);
                     if !ids.contains(&id) {
                         return;
                     }
@@ -355,7 +364,8 @@ pub(crate) fn down(
 fn seek(view: &mut TimelineView, t: f64, cx: &mut Context<TimelineView>) {
     let mut t = view.doc.snap(t.max(0.0));
     if view.snap {
-        let markers: Vec<f64> = view.doc.markers.iter().map(|m| m.at).collect();
+        let mut markers: Vec<f64> = view.doc.markers.iter().map(|m| m.at).collect();
+        markers.sort_by(f64::total_cmp);
         t += pull(view, &[t], &markers);
     }
     view.playhead = t;
@@ -386,20 +396,11 @@ fn dragged(view: &mut TimelineView, event: &MouseMoveEvent, cx: &mut Context<Tim
     let probe_row = view.rows.at(at.1, view.camera.top);
     let snapping = view.snap;
     let pull_by = |edges: &[f64], targets: &[f64]| {
-        if !snapping {
-            return 0.0;
+        if snapping {
+            nearest(edges, targets, f64::from(SNAP / pps))
+        } else {
+            0.0
         }
-        let reach = f64::from(SNAP / pps);
-        let mut best: Option<f64> = None;
-        for e in edges {
-            for target in targets {
-                let d = target - e;
-                if d.abs() <= reach && best.is_none_or(|b| d.abs() < b.abs()) {
-                    best = Some(d);
-                }
-            }
-        }
-        best.unwrap_or(0.0)
     };
     match &mut view.gesture {
         Some(Gesture::Scrub) => {
@@ -424,8 +425,9 @@ fn dragged(view: &mut TimelineView, event: &MouseMoveEvent, cx: &mut Context<Tim
             let mut d = doc.snap(t - *grab);
             let mut edges = Vec::new();
             let mut earliest = f64::INFINITY;
-            for id in ids.iter() {
-                if let Some((_, c)) = doc.clip(id) {
+            let moving: HashSet<&str> = ids.iter().map(String::as_str).collect();
+            for c in doc.tracks.iter().flat_map(|t| t.clips.iter()) {
+                if moving.contains(c.id.as_str()) {
                     edges.push(c.start + d);
                     edges.push(c.end() + d);
                     earliest = earliest.min(c.start);
@@ -528,8 +530,10 @@ fn released(view: &mut TimelineView, _: &MouseUpEvent, cx: &mut Context<Timeline
     cx.notify();
 }
 
-/// One `Move` per moving clip not linked to one already moved (the
-/// operation takes linked clips along).
+/// What a drag of `ids` by `delta` says: a `Move` when the grabbed clip
+/// moves alone (with those linked to it, and to `track`), else one `Shift`
+/// of them all, which moves every one at once, so none is in another's way
+/// and thousands stay one operation.
 fn moves(
     doc: &Document,
     primary: &str,
@@ -537,46 +541,21 @@ fn moves(
     delta: f64,
     track: Option<String>,
 ) -> Vec<Op> {
-    // One move per linked group, named by the grabbed clip where it is in
-    // the group (so its change of track holds), else by its first clip.
-    let mut leads: Vec<(f64, String)> = Vec::new();
-    let mut covered: Vec<String> = Vec::new();
-    for id in ids {
-        if covered.contains(id) {
-            continue;
-        }
-        let group = doc.linked(id);
-        let lead = if group.iter().any(|g| g == primary) {
-            primary.to_owned()
-        } else {
-            id.clone()
+    let group: HashSet<String> = doc.linked(primary).into_iter().collect();
+    if ids.iter().all(|id| group.contains(id)) {
+        let Some((_, clip)) = doc.clip(primary) else {
+            return Vec::new();
         };
-        covered.extend(group);
-        if let Some((_, clip)) = doc.clip(&lead) {
-            leads.push((clip.start, lead));
-        }
+        return vec![Op::Move {
+            clip: primary.to_owned(),
+            start: clip.start + delta,
+            track,
+        }];
     }
-    // The clip ahead moves first, so none passes over another still in
-    // place: rightmost first going right, leftmost first going left.
-    leads.sort_by(|a, b| {
-        if delta > 0.0 {
-            b.0.total_cmp(&a.0)
-        } else {
-            a.0.total_cmp(&b.0)
-        }
-    });
-    leads
-        .into_iter()
-        .map(|(start, id)| Op::Move {
-            track: if id == primary {
-                track.clone()
-            } else {
-                None
-            },
-            start: start + delta,
-            clip: id,
-        })
-        .collect()
+    vec![Op::Shift {
+        clips: ids.to_vec(),
+        by: delta,
+    }]
 }
 
 pub(crate) fn hover(
@@ -685,18 +664,19 @@ pub(crate) fn key(
         },
         "backspace" | "delete" if !view.selected.is_empty() => {
             let ripple = keys.modifiers.shift;
-            let mut covered: Vec<String> = Vec::new();
-            let mut ops = Vec::new();
-            for id in &view.selected {
-                if covered.contains(id) {
-                    continue;
-                }
-                covered.extend(doc.linked(id));
-                ops.push(Op::Remove {
-                    clip: id.clone(),
+            // One operation however many are chosen: a step holds at most
+            // `MOST_OPS`, and Select All may choose thousands.
+            let op = match view.selected.as_slice() {
+                [one] => Op::Remove {
+                    clip: one.clone(),
                     ripple,
-                });
-            }
+                },
+                many => Op::RemoveClips {
+                    clips: many.to_vec(),
+                    ripple,
+                },
+            };
+            let ops = vec![op];
             let label = if ripple {
                 "Ripple delete"
             } else {
@@ -772,7 +752,7 @@ mod tests {
     };
 
     #[test]
-    fn a_group_moving_right_moves_its_last_clip_first() {
+    fn a_group_moves_as_one_operation() {
         let mut v1 = Track::new("V1", TrackKind::Video, "");
         v1.clips = vec![
             Clip::text("a", "a", 0.0, 2.0),
@@ -783,7 +763,7 @@ mod tests {
             ..Document::default()
         };
         let ops = moves(&doc, "a", &["a".into(), "b".into()], 1.0, None);
-        assert!(matches!(&ops[0], Op::Move { clip, .. } if clip == "b"));
+        assert!(matches!(&ops[..], [Op::Shift { clips, .. }] if clips.len() == 2));
         apply_all(&mut doc, &ops).unwrap();
         assert_eq!(doc.clip("a").unwrap().1.start, 1.0);
         let ops = moves(&doc, "b", &["a".into(), "b".into()], -1.0, None);

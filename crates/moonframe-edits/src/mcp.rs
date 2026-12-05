@@ -21,7 +21,7 @@ const WAIT: Duration = Duration::from_secs(10);
 
 const OPS: &str = "Operations, applied in order as one undoable step, all or none. Times are seconds, snapped to frames. Each is an object with `op`: \
 insert {track, clip: {id (\"\" for a fresh one), start, duration, media?, in?, text?, name?, link?}, ripple?}; \
-remove {clip, ripple?} (linked clips go too); move {clip, start, track?}; \
+remove {clip, ripple?} (linked clips go too); remove_clips {clips, ripple?} (many at once); move {clip, start, track?}; shift {clips, by} (many clips, by seconds, at once); \
 trim {clip, edge: start|end, to, ripple?}; split {clip, at}; \
 cut_range {from, to, tracks?} (takes the time out of the sequence: what lies in it goes, what follows moves up; the way to remove pauses or a false start); \
 set {clip, props} (text, name, gain_db, gain: [{at, db}], fade_in, fade_out, color: {temperature, tint, exposure, contrast, saturation, shadows, highlights}; null removes); \

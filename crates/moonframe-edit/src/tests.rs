@@ -588,3 +588,78 @@ fn an_edit_has_a_bounded_format_and_times() {
     assert!(err.contains("hours"), "{err}");
     assert!(doc.within_bounds().is_ok());
 }
+
+#[test]
+fn a_large_selection_is_one_operation() {
+    // Thousands of clips, more than a step holds operations.
+    let mut doc = Document::default();
+    let mut cc = Track::new("CC", TrackKind::Caption, "Captions");
+    cc.clips = (0..3_000)
+        .map(|n| Clip::text(format!("c{n}"), "w", f64::from(n), 1.0))
+        .collect();
+    doc.tracks.push(cc);
+    let all: Vec<String> = (0..3_000).map(|n| format!("c{n}")).collect();
+    let mut moved = doc.clone();
+    apply(&mut moved, &Op::Shift {
+        clips: all.clone(),
+        by: 2.0,
+    })
+    .unwrap();
+    assert_eq!(moved.clip("c0").unwrap().1.start, 2.0);
+    assert_eq!(moved.clip("c2999").unwrap().1.start, 3_001.0);
+    // Past 0 is refused, all or none.
+    let err = apply(&mut moved, &Op::Shift {
+        clips: all,
+        by: -5.0,
+    })
+    .unwrap_err();
+    assert!(err.contains("before 0"), "{err}");
+    assert_eq!(moved.clip("c0").unwrap().1.start, 2.0);
+    // Every other clip, rippled: what is left closes up.
+    let odd: Vec<String> = (0..3_000)
+        .filter(|n| n % 2 == 1)
+        .map(|n| format!("c{n}"))
+        .collect();
+    apply(&mut doc, &Op::RemoveClips {
+        clips: odd,
+        ripple: true,
+    })
+    .unwrap();
+    assert_eq!(doc.clip_count(), 1_500);
+    assert_eq!(doc.clip("c2").unwrap().1.start, 1.0);
+    assert_eq!(doc.duration(), 1_500.0);
+}
+
+#[test]
+fn many_clips_take_their_linked_ones_and_spare_locked_tracks() {
+    let mut doc = sample();
+    // v1's sound goes with it, as `remove` takes it.
+    let mut gone = doc.clone();
+    apply(&mut gone, &Op::RemoveClips {
+        clips: vec!["v1".into(), "c1".into()],
+        ripple: false,
+    })
+    .unwrap();
+    assert!(gone.clip("a1").is_none() && gone.clip("c1").is_none());
+    let mut shifted = doc.clone();
+    apply(&mut shifted, &Op::Shift {
+        clips: vec!["v2".into()],
+        by: 1.0,
+    })
+    .unwrap();
+    assert_eq!(shifted.clip("a2").unwrap().1.start, 9.0);
+    // An unknown clip, or one on a locked track, refuses the whole.
+    let err = apply(&mut doc, &Op::RemoveClips {
+        clips: vec!["c1".into(), "nope".into()],
+        ripple: false,
+    })
+    .unwrap_err();
+    assert!(err.contains("nope"), "{err}");
+    doc.tracks.iter_mut().find(|t| t.id == "A1").unwrap().locked = true;
+    let err = apply(&mut doc, &Op::Shift {
+        clips: vec!["v1".into()],
+        by: 1.0,
+    })
+    .unwrap_err();
+    assert!(err.contains("locked"), "{err}");
+}

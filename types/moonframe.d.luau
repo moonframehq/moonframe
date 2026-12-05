@@ -3000,8 +3000,9 @@ export type TracksProps = {
 	id: string?,
 	class: Class?,
 	style: Style?,
-	-- A table, or the same as JSON text (`app.edit.document_json`).
-	document: EditDocument | { [string]: any } | string,
+	-- A table, or the same as JSON text, whole or in parts
+	-- (`app.edit.document_json`).
+	document: EditDocument | { [string]: any } | string | { string },
 	playhead: number?,
 	-- Clip ids, or the same as JSON text (`app.edit.selected_json`).
 	selected: ({ string } | string)?,

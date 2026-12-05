@@ -225,6 +225,24 @@ impl Document {
             .collect()
     }
 
+    /// The clips of `ids` and those linked to them, in the edit's order:
+    /// one pass over it, however many are named.
+    pub fn with_linked(&self, ids: &[String]) -> Vec<String> {
+        let named: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let clips = || self.tracks.iter().flat_map(|track| track.clips.iter());
+        let links: std::collections::HashSet<&str> = clips()
+            .filter(|c| named.contains(c.id.as_str()))
+            .filter_map(|c| c.link.as_deref())
+            .collect();
+        clips()
+            .filter(|c| {
+                named.contains(c.id.as_str())
+                    || c.link.as_deref().is_some_and(|l| links.contains(l))
+            })
+            .map(|c| c.id.clone())
+            .collect()
+    }
+
     /// The clip on `track` under time `at`, if any.
     pub fn clip_at(&self, track: &str, at: f64) -> Option<&Clip> {
         self.track(track)?

@@ -1,7 +1,7 @@
 //! What a frame of `ui.tracks` costs: a headless window showing edits of
-//! 100, 1,000 and 5,000 clips over six tracks, the sound with waveforms,
-//! drawn idle and while the playhead scrubs, fitted and zoomed in. Run in
-//! release:
+//! 100 to 10,000 clips over six tracks, the sound with waveforms, drawn
+//! idle, while the playhead scrubs and with every clip selected (Select
+//! All), fitted and zoomed in. Run in release:
 //!
 //!   cargo test --release -p moonframe --features capture,tracks tracks::bench -- --ignored --nocapture
 
@@ -66,7 +66,7 @@ fn frames_idle_and_scrubbing() {
         gpui_platform_capture::current_headless_renderer,
     );
     cx.update(gpui_kit::init);
-    for n in [100, 1000, 5000] {
+    for n in [100, 1000, 5000, 10_000] {
         let mut view = None;
         let handle = cx
             .open_window(size(px(1600.0), px(400.0)), |_, cx| {
@@ -120,11 +120,20 @@ fn frames_idle_and_scrubbing() {
                     draw(&mut cx)
                 })
                 .collect();
+            let all: Vec<String> = edit(n)
+                .tracks
+                .iter()
+                .flat_map(|t| t.clips.iter().map(|c| c.id.clone()))
+                .collect();
+            cx.update(|cx| view.update(cx, |v, cx| v.set_selected(all, cx)));
+            let chosen: Vec<Duration> = (0..30).map(|_| draw(&mut cx)).collect();
+            cx.update(|cx| view.update(cx, |v, cx| v.set_selected(Vec::new(), cx)));
             let pps = cx.update(|cx| view.read(cx).camera().pps);
             println!(
-                "{n:>5} clips ({pps:>7.1} px/s): idle {:>8.2?}, scrubbing {:>8.2?}",
+                "{n:>5} clips ({pps:>7.1} px/s): idle {:>8.2?}, scrubbing {:>8.2?}, all selected {:>8.2?}",
                 median(idle),
-                median(scrub)
+                median(scrub),
+                median(chosen)
             );
         }
     }

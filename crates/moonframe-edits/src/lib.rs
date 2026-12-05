@@ -210,18 +210,24 @@ pub(crate) const AGENT: &str = "mailbox:agent";
 /// clips holds more.
 const DOCUMENT_BUDGET: usize = 9_000;
 
+/// The longest string a view's props take: a large edit's JSON goes in
+/// parts of at most this.
+const PART: usize = 1 << 20;
+
 /// `published` as `app.edit` can carry it: past the budget, the document
-/// goes as JSON text, `document_json` (one value, which `ui.tracks` takes as
-/// its `document`), and `document` is nil, so the edit keeps updating.
+/// goes as JSON text, `document_json` (a list of parts of at most 1 MiB,
+/// which `ui.tracks` takes as its `document`), and `document` is nil, so
+/// the edit keeps updating.
 pub(crate) fn fit(mut published: Value) -> Value {
     if values(&published) > DOCUMENT_BUDGET
         && let Some(map) = published.as_object_mut()
         && let Some(document) = map.remove("document")
     {
-        map.insert(
-            "document_json".to_owned(),
-            Value::String(document.to_string()),
-        );
+        let parts = parts(&document.to_string(), PART)
+            .into_iter()
+            .map(Value::String)
+            .collect();
+        map.insert("document_json".to_owned(), Value::Array(parts));
     }
     // The selection counts too: past the budget it goes as JSON text,
     // `selected_json`, one value, as the document does.
@@ -236,6 +242,22 @@ pub(crate) fn fit(mut published: Value) -> Value {
         map.insert("selected".to_owned(), Value::Array(Vec::new()));
     }
     published
+}
+
+/// `text` in pieces of at most `most` bytes, each cut between characters.
+pub(crate) fn parts(text: &str, most: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let mut cut = rest.len().min(most);
+        while !rest.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        let (part, tail) = rest.split_at(cut);
+        out.push(part.to_owned());
+        rest = tail;
+    }
+    out
 }
 
 /// How many values a publish of `value` counts.

@@ -16,7 +16,12 @@ use {
     crate::{model::Document, ops::Op},
     gpui_kit::*,
     layout::{Camera, HEADER, Rows},
-    std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc},
+    std::{
+        cell::Cell,
+        collections::{HashMap, HashSet},
+        rc::Rc,
+        sync::Arc,
+    },
 };
 pub use {layout::timecode, palette::Palette};
 
@@ -87,6 +92,8 @@ pub struct TimelineView {
     pub(crate) bounds: Rc<Cell<Bounds<Pixels>>>,
     pub(crate) playhead: f64,
     pub(crate) selected: Vec<String>,
+    /// `selected` as a set, for drawing: each clip asks whether it is in it.
+    pub(crate) chosen: Arc<HashSet<String>>,
     pub(crate) peaks: Arc<HashMap<String, Peaks>>,
     pub(crate) tool: Tool,
     /// Whether drags snap to edges, the playhead and markers.
@@ -119,6 +126,7 @@ impl TimelineView {
             bounds: Rc::new(Cell::new(Bounds::default())),
             playhead: 0.0,
             selected: Vec::new(),
+            chosen: Arc::default(),
             peaks: Arc::new(HashMap::new()),
             tool: Tool::Select,
             snap: true,
@@ -158,7 +166,20 @@ impl TimelineView {
         self.gesture = None;
         self.hover = None;
         self.rows = Rows::of(&doc);
-        self.selected.retain(|id| doc.clip(id).is_some());
+        if !self.selected.is_empty() {
+            let ids: HashSet<&str> = doc
+                .tracks
+                .iter()
+                .flat_map(|t| t.clips.iter().map(|c| c.id.as_str()))
+                .collect();
+            let kept = self
+                .selected
+                .iter()
+                .filter(|id| ids.contains(id.as_str()))
+                .cloned()
+                .collect();
+            self.choose(kept);
+        }
         self.doc = Arc::new(doc);
         if was_empty {
             self.fit_pending = true;
@@ -183,7 +204,7 @@ impl TimelineView {
 
     pub fn set_selected(&mut self, selected: Vec<String>, cx: &mut Context<Self>) {
         if self.selected != selected {
-            self.selected = selected;
+            self.choose(selected);
             cx.notify();
         }
     }
@@ -248,9 +269,15 @@ impl TimelineView {
         }
     }
 
+    /// Sets the selection, list and set together.
+    fn choose(&mut self, ids: Vec<String>) {
+        self.chosen = Arc::new(ids.iter().cloned().collect());
+        self.selected = ids;
+    }
+
     pub(crate) fn select(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
         if self.selected != ids {
-            self.selected = ids.clone();
+            self.choose(ids.clone());
             cx.emit(TimelineEvent::Select(ids));
             cx.notify();
         }

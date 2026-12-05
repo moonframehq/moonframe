@@ -8,6 +8,7 @@
 
 // keep-sorted start
 mod cut;
+mod many;
 mod set;
 // keep-sorted end
 
@@ -35,6 +36,16 @@ pub enum Op {
         #[serde(default)]
         ripple: bool,
     },
+    /// Takes many clips and those linked to them away in one operation (a
+    /// selection's delete); with `ripple`, what follows closes each gap.
+    RemoveClips {
+        clips: Vec<String>,
+        #[serde(default)]
+        ripple: bool,
+    },
+    /// Moves many clips and those linked to them by `by` seconds, all at
+    /// once (a selection's drag).
+    Shift { clips: Vec<String>, by: f64 },
     /// Moves a clip to `start` (and to `track`, of the same kind), and
     /// those linked to it by as much.
     Move {
@@ -131,6 +142,23 @@ impl Op {
                     }
                 )
             },
+            Self::RemoveClips { clips, ripple } => format!(
+                "Remove {} clips{}",
+                clips.len(),
+                if *ripple {
+                    ", closing the gaps"
+                } else {
+                    ""
+                }
+            ),
+            Self::Shift { clips, by } => {
+                let way = if *by < 0.0 {
+                    "earlier"
+                } else {
+                    "later"
+                };
+                format!("Move {} clips {} {way}", clips.len(), time(by.abs()))
+            },
             Self::Move { clip, start, track } => match track {
                 Some(track) => format!("Move {clip} to {track} at {}", time(*start)),
                 None => format!("Move {clip} to {}", time(*start)),
@@ -210,8 +238,10 @@ pub const MOST_OPS: usize = 500;
 /// operation that adds clips is refused.
 pub const MOST_CLIPS: usize = 10_000;
 /// The most an edit may weigh, written as JSON: texts, names and extras have
-/// no length of their own, so the whole is bounded.
-pub const MOST_BYTES: usize = 16 << 20;
+/// no length of their own, so the whole is bounded. Low enough that a whole
+/// edit crosses to a view: a view's props carry at most 4 MiB of text, and
+/// the edit provider shares a large edit as JSON in parts of 1 MiB.
+pub const MOST_BYTES: usize = 3 << 20;
 /// The longest an edit may run, seconds: a day.
 pub const MOST_SECONDS: f64 = 24.0 * 3600.0;
 /// The most frames a second an edit may play at.
@@ -290,6 +320,8 @@ fn one(doc: &mut Document, op: &Op) -> Result<(), String> {
             ripple,
         } => insert(doc, track, clip, *ripple),
         Op::Remove { clip, ripple } => remove(doc, clip, *ripple),
+        Op::RemoveClips { clips, ripple } => many::remove(doc, clips, *ripple),
+        Op::Shift { clips, by } => many::shift(doc, clips, *by),
         Op::Move { clip, start, track } => move_clip(doc, clip, *start, track.as_deref()),
         Op::Trim {
             clip,

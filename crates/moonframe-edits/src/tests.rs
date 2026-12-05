@@ -478,9 +478,14 @@ fn a_big_edit_is_published_as_text() {
     }
     let big = crate::fit(many.published());
     assert!(big.get("document").is_none());
-    let text = big["document_json"].as_str().unwrap();
+    let text: String = big["document_json"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|part| part.as_str().unwrap())
+        .collect();
     assert_eq!(
-        moonframe_edit::Document::from_json(text).unwrap().tracks[0]
+        moonframe_edit::Document::from_json(&text).unwrap().tracks[0]
             .clips
             .len(),
         2000
@@ -532,8 +537,8 @@ fn an_edit_near_the_bound_saves_and_opens_again() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("big.json");
     let mut edits = fresh();
-    // About 15 MB of compact JSON in many clips: indented, it is bigger.
-    let text = "w".repeat(1_650);
+    // Near the most an edit weighs, in many clips: indented, it is bigger.
+    let text = "w".repeat(250);
     let mut doc = blank("Big", 25.0, 1920, 1080);
     doc.tracks[0].clips = (0..9_000)
         .map(|n| moonframe_edit::Clip::text(format!("c{n}"), text.clone(), f64::from(n), 1.0))
@@ -663,4 +668,14 @@ fn a_huge_selection_still_publishes() {
     assert!(crate::values(&out) <= 10_000, "{}", crate::values(&out));
     let chosen: Vec<String> = serde_json::from_str(out["selected_json"].as_str().unwrap()).unwrap();
     assert_eq!(chosen.len(), 9_000);
+}
+
+#[test]
+fn a_large_edit_goes_in_parts_a_view_takes() {
+    // Cut between characters, never inside one, and whole again joined.
+    let text = "é".repeat(1_000) + "x";
+    let parts = crate::parts(&text, 7);
+    assert!(parts.iter().all(|p| p.len() <= 7 && !p.is_empty()));
+    assert_eq!(parts.concat(), text);
+    assert!(crate::parts("", 7).is_empty());
 }

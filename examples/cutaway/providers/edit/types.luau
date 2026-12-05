@@ -9,9 +9,10 @@ export type Step = {
 
 export type Published = {
 	-- The edit, as `ui.tracks`'s `document` takes it; nil for an edit too
-	-- big to share as a table, which comes as `document_json` instead.
+	-- big to share as a table, which comes as `document_json` instead: its
+	-- JSON in parts of at most 1 MiB, as `ui.tracks` takes it.
 	document: any?,
-	document_json: string?,
+	document_json: { string }?,
 	revision: number,
 	path: string?,
 	dirty: boolean,

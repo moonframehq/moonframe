@@ -94,21 +94,33 @@ fn message(event: &TimelineEvent) -> Data {
     }
 }
 
-/// The document a mod gave, read through JSON: a table, or JSON text (as
-/// the `edit` provider shares an edit too big for a table).
+/// The document a mod gave, read through JSON: a table, JSON text, or JSON
+/// text in parts (as the `edit` provider shares an edit too big for a
+/// table: a view's props take strings of at most 1 MiB).
 pub(crate) fn document(data: &Data) -> Result<Document, String> {
-    // Text past the most an edit weighs is not even parsed.
-    if let Data::String(text) = data
-        && text.len() > moonframe_edit::ops::MOST_BYTES
-    {
-        return Err(format!(
-            "the document is over {} MB",
-            moonframe_edit::ops::MOST_BYTES >> 20
-        ));
-    }
-    let doc = match data {
-        Data::String(text) => Document::from_json(text),
-        _ => Document::from_value(moonframe_providers::to_json(data)),
+    let parts: Option<Vec<&str>> = match data {
+        Data::String(text) => Some(vec![text.as_str()]),
+        Data::List(items) if !items.is_empty() => items
+            .iter()
+            .map(|item| match item {
+                Data::String(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect(),
+        _ => None,
+    };
+    let doc = match parts {
+        Some(parts) => {
+            // Text past the most an edit weighs is not even parsed.
+            if parts.iter().map(|p| p.len()).sum::<usize>() > moonframe_edit::ops::MOST_BYTES {
+                return Err(format!(
+                    "the document is over {} MB",
+                    moonframe_edit::ops::MOST_BYTES >> 20
+                ));
+            }
+            Document::from_json(&parts.concat())
+        },
+        None => Document::from_value(moonframe_providers::to_json(data)),
     }?;
     // The bounds the edit provider holds every edit to, so no mod can have
     // the window draw a document of a million clips each frame.
@@ -310,6 +322,19 @@ mod tests {
         );
         let huge = "x".repeat(moonframe_edit::ops::MOST_BYTES + 1);
         assert!(document(&Data::String(huge)).unwrap_err().contains("MB"));
+        let halves = Data::List(vec![
+            Data::String("x".repeat(moonframe_edit::ops::MOST_BYTES / 2 + 1)),
+            Data::String("x".repeat(moonframe_edit::ops::MOST_BYTES / 2 + 1)),
+        ]);
+        assert!(document(&halves).unwrap_err().contains("MB"));
+    }
+
+    #[test]
+    fn a_document_reads_from_json_in_parts() {
+        let json = r#"{"tracks":[{"id":"CC","kind":"caption","clips":[{"id":"c1","start":0,"duration":1,"text":"hi"}]}]}"#;
+        let (a, b) = json.split_at(40);
+        let parts = Data::List(vec![Data::String(a.into()), Data::String(b.into())]);
+        assert_eq!(document(&parts).unwrap().clip_count(), 1);
     }
 
     #[test]

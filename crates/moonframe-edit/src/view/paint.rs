@@ -14,7 +14,10 @@ use {
         ops::Edge,
     },
     gpui_kit::{component::ActiveTheme as _, *},
-    std::{collections::HashMap, sync::Arc},
+    std::{
+        collections::{HashMap, HashSet},
+        sync::Arc,
+    },
 };
 
 /// Pixels below which a clip is a sliver, drawn merged with its
@@ -28,12 +31,12 @@ pub(crate) struct Shown {
     rows: Rows,
     camera: Camera,
     playhead: f64,
-    selected: Vec<String>,
+    selected: Arc<HashSet<String>>,
     peaks: Arc<HashMap<String, Peaks>>,
     hover: Option<String>,
     /// Clips a drag is moving or trimming: where they would go
-    /// (start, duration, row).
-    preview: HashMap<String, (f64, f64, usize)>,
+    /// (start, duration, row), and where they are (track, index).
+    preview: HashMap<String, (f64, f64, usize, (usize, usize))>,
     blade: bool,
 }
 
@@ -50,14 +53,20 @@ impl Shown {
                 row,
                 ..
             }) => {
-                for id in ids {
-                    if let Some((r, c)) = doc.clip(id) {
-                        let r = if id == primary {
+                // One pass over the edit, not a search for each clip: a
+                // drag may hold thousands.
+                let moving: HashSet<&str> = ids.iter().map(String::as_str).collect();
+                for (t, track) in doc.tracks.iter().enumerate() {
+                    for (i, c) in track.clips.iter().enumerate() {
+                        if !moving.contains(c.id.as_str()) {
+                            continue;
+                        }
+                        let r = if c.id == *primary {
                             *row
                         } else {
-                            r
+                            t
                         };
-                        preview.insert(id.clone(), (c.start + delta, c.duration, r));
+                        preview.insert(c.id.clone(), (c.start + delta, c.duration, r, (t, i)));
                     }
                 }
             },
@@ -68,12 +77,13 @@ impl Shown {
                         Edge::End => to - c.end(),
                     };
                     for linked in doc.linked(id) {
-                        if let Some((r, l)) = doc.clip(&linked) {
+                        if let Some((r, i)) = doc.locate(&linked) {
+                            let l = &doc.tracks[r].clips[i];
                             let (start, duration) = match edge {
                                 Edge::Start => (l.start + delta, l.duration - delta),
                                 Edge::End => (l.start, l.duration + delta),
                             };
-                            preview.insert(linked, (start, duration, r));
+                            preview.insert(linked, (start, duration, r, (r, i)));
                         }
                     }
                 }
@@ -89,7 +99,7 @@ impl Shown {
             rows: view.rows.clone(),
             camera: view.camera,
             playhead: view.playhead,
-            selected: view.selected.clone(),
+            selected: view.chosen.clone(),
             peaks: view.peaks.clone(),
             hover,
             preview,
@@ -140,19 +150,25 @@ pub(crate) fn paint(
         let visible = (cam.t(HEADER), cam.t(width));
         for (row, track) in shown.doc.tracks.iter().enumerate() {
             // Clips too narrow to read, touching one another, draw as one
-            // run: thousands of slivers cost one quad, not one each.
-            let mut run: Option<(f32, f32)> = None;
+            // run: thousands of slivers cost one quad, not one each. A run
+            // is all chosen or none, its border saying which.
+            let mut run: Option<(f32, f32, bool)> = None;
             let (fill_c, line, _) = palette.clip(track.kind, track.muted || track.hidden);
             let top = shown.rows.screen_top(row, cam.top) + 3.0;
             let h = shown.rows.heights[row] - 6.0;
-            let flush = |run: Option<(f32, f32)>, window: &mut Window| {
-                if let Some((x0, x1)) = run {
+            let flush = |run: Option<(f32, f32, bool)>, window: &mut Window| {
+                if let Some((x0, x1, chosen)) = run {
+                    let (border, border_w) = if chosen {
+                        (palette.accent, 2.0)
+                    } else {
+                        (line.opacity(0.8), 1.0)
+                    };
                     window.paint_quad(quad(
                         rect(o, x0, top, (x1 - x0).max(1.0), h),
                         px(2.0),
                         fill_c,
-                        px(1.0),
-                        line.opacity(0.8),
+                        px(border_w),
+                        border,
                         BorderStyle::Solid,
                     ));
                 }
@@ -164,12 +180,14 @@ pub(crate) fn paint(
                 }
                 let selected = shown.selected.contains(&clip.id);
                 let (x0, x1) = (cam.x(clip.start), cam.x(clip.end()));
-                if x1 - x0 < SLIVER && !moving && !selected {
+                if x1 - x0 < SLIVER && !moving {
                     run = match run {
-                        Some((a, b)) if x0 >= a && x0 <= b + 1.0 => Some((a, x1.max(b))),
+                        Some((a, b, chosen)) if chosen == selected && x0 >= a && x0 <= b + 1.0 => {
+                            Some((a, x1.max(b), chosen))
+                        },
                         other => {
                             flush(other, window);
-                            Some((x0, x1))
+                            Some((x0, x1, selected))
                         },
                     };
                     continue;
@@ -198,8 +216,8 @@ pub(crate) fn paint(
             flush(run, window);
         }
         // A drag's clips where they would land, over the rest.
-        for (id, (start, duration, row)) in &shown.preview {
-            let Some((_, clip)) = shown.doc.clip(id) else {
+        for (start, duration, row, (t, i)) in shown.preview.values() {
+            let Some(clip) = shown.doc.tracks.get(*t).and_then(|t| t.clips.get(*i)) else {
                 continue;
             };
             let Some(kind) = shown.doc.tracks.get(*row).map(|t| t.kind) else {
