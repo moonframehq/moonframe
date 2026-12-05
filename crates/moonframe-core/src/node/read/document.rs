@@ -6,6 +6,9 @@ use {super::*, crate::Chord};
 /// The longest `id` `scroll_to` names, and the longest `src`.
 const MAX_ID: usize = 256;
 const MAX_SRC: usize = 4096;
+/// The longest text `find` looks for, in bytes: the page searches all of
+/// its text for it on every keystroke.
+const MAX_FIND: usize = 256;
 /// How far down a document may be asked to scroll.
 const Y: std::ops::RangeInclusive<f32> = 0.0..=1.0e9;
 
@@ -21,6 +24,9 @@ impl Build for Document {
         "editable",
         "change",
         "done",
+        "find",
+        "find_index",
+        "found",
         "app_keys",
     ]];
 
@@ -53,6 +59,18 @@ impl Build for Document {
             editable: fields.get("editable")?.unwrap_or(false),
             change: fields.get("change")?,
             done: fields.get("done")?,
+            find: fields.get::<Find>("find")?.map(|find| find.0),
+            find_index: match fields.get::<f32>("find_index")? {
+                None => None,
+                Some(index) if index.fract() == 0.0 && index >= 1.0 => Some(index as usize),
+                Some(_) => {
+                    return Err(fields
+                        .cx()
+                        .key("find_index")
+                        .fail("`find_index` is a match's number, from 1"));
+                },
+            },
+            found: fields.get("found")?,
             app_keys: fields
                 .get::<AppKeys>("app_keys")?
                 .map_or_else(Vec::new, |keys| keys.0),
@@ -116,6 +134,19 @@ impl Read for Html {
             return Err(cx.fail(format!("longer than {MAX_HTML} bytes")));
         }
         Ok(Self(text.to_string_lossy()))
+    }
+}
+
+/// What `find` looks for, up to [`MAX_FIND`] bytes.
+struct Find(String);
+
+impl Read for Find {
+    fn read(value: &Value, cx: &Cx) -> Result<Self, Error> {
+        let find = String::read(value, cx)?;
+        if find.len() > MAX_FIND {
+            return Err(cx.fail(format!("text to find, up to {MAX_FIND} bytes")));
+        }
+        Ok(Self(find))
     }
 }
 
