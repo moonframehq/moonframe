@@ -349,6 +349,11 @@ check-sorted:
     PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_check_sorted.py
     python3 scripts/check-sorted.py
 
+# Which runners CI's legs take: members' code on our own machines, everyone
+# else's hosted (docs/self-hosted-runners.md).
+test-ci-runners:
+    PYTHONDONTWRITEBYTECODE=1 python3 -I scripts/test_ci_runners.py
+
 # Fail when architectural or security invariants regress (GATED sync, temp files, URL parsing).
 check-invariants:
     PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_check_invariants.py
@@ -413,4 +418,4 @@ release:
     echo "Releasing v$version from $sha"
     gh workflow run release.yml --ref main -f expected_sha="$sha"
 
-ci: format-check check-file-size check-sorted check-invariants lint test test-t3 rune-check test-sealed-bundles component-types-check provider-types-check types providers providers-examples check-builtin components-check check-examples patterns-check wasm-guide-check
+ci: format-check check-file-size check-sorted check-invariants test-ci-runners lint test test-t3 rune-check test-sealed-bundles component-types-check provider-types-check types providers providers-examples check-builtin components-check check-examples patterns-check wasm-guide-check
