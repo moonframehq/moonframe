@@ -238,11 +238,6 @@ impl Observer {
         state.kept.replace(Vec::new());
         state.writer.save(Vec::new());
     }
-
-    /// Waits a moment for the last save.
-    pub(super) fn flush(&self) {
-        self.ivars().writer.flush();
-    }
 }
 
 #[cfg(test)]

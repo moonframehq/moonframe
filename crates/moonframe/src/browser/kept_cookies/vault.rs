@@ -109,7 +109,9 @@ impl Vault {
 /// The records handed to the writer thread and not yet saved.
 type Pending = Arc<(Mutex<usize>, Condvar)>;
 
-/// Saves the records it is handed on a thread of its own, in order.
+/// Saves the records it is handed on a thread of its own, in order; its
+/// copies hand theirs to the same thread.
+#[derive(Clone)]
 pub(super) struct Writer {
     sender: mpsc::Sender<Vec<Kept>>,
     pending: Pending,

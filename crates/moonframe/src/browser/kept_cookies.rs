@@ -66,7 +66,9 @@ struct Keeper {
     restored: Shared<LocalBoxFuture<'static, ()>>,
     /// Hearing the store, once they are; the store holds it weakly.
     observer: Rc<OnceCell<Retained<Observer>>>,
-    vault: Option<Vault>,
+    /// The one thread saving them, the observer's too, which quitting
+    /// waits for: none without a folder for them.
+    writer: Option<Writer>,
 }
 
 impl Keeper {
@@ -86,14 +88,15 @@ impl Keeper {
             Some((main, store, kept))
         };
         let timer = executor.timer(RESTORING);
-        let saving = vault.clone();
+        let writer = vault.map(Writer::new);
+        let saving = writer.clone();
         let restored = async move {
             match select(back.boxed_local(), timer).await {
                 Either::Left((Some((main, store, kept)), _)) => {
-                    let Some(vault) = saving else {
+                    let Some(writer) = saving else {
                         return;
                     };
-                    let observer = Observer::new(main, kept, Writer::new(vault));
+                    let observer = Observer::new(main, kept, writer);
                     // SAFETY: on the main thread; `slot` keeps the observer
                     // as long as this thread, so the store's weak reference
                     // never dangles.
@@ -113,7 +116,7 @@ impl Keeper {
         Self {
             restored: restored.boxed_local().shared(),
             observer,
-            vault,
+            writer,
         }
     }
 }
@@ -136,18 +139,19 @@ pub(crate) fn forget(executor: &BackgroundExecutor) -> LocalBoxFuture<'static, (
     let kept = KEEPER.with(|keeper| {
         keeper
             .get()
-            .map(|keeper| (keeper.observer.clone(), keeper.vault.clone()))
+            .map(|keeper| (keeper.observer.clone(), keeper.writer.clone()))
     });
     async move {
         restored.await;
-        let (Some((observer, vault)), Some(main)) = (kept, MainThreadMarker::new()) else {
+        let (Some((observer, writer)), Some(main)) = (kept, MainThreadMarker::new()) else {
             return;
         };
         observer::sign_out(&store(main));
-        match (observer.get(), vault) {
+        match (observer.get(), writer) {
             (Some(observer), _) => observer.forget(),
-            // Not kept this run: the saved ones go all the same.
-            (None, Some(vault)) => Writer::new(vault).save(Vec::new()),
+            // Not kept this run: the saved ones go all the same, through
+            // the writer quitting waits for.
+            (None, Some(writer)) => writer.save(Vec::new()),
             (None, None) => {},
         }
     }
@@ -157,8 +161,8 @@ pub(crate) fn forget(executor: &BackgroundExecutor) -> LocalBoxFuture<'static, (
 /// Waits a moment for the last kept sign-ins to be saved, as the app quits.
 pub(crate) fn flush() {
     KEEPER.with(|keeper| {
-        if let Some(observer) = keeper.get().and_then(|keeper| keeper.observer.get()) {
-            observer.flush();
+        if let Some(writer) = keeper.get().and_then(|keeper| keeper.writer.as_ref()) {
+            writer.flush();
         }
     });
 }
