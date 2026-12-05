@@ -170,7 +170,7 @@ objc2                      = "0.6"
 objc2-app-kit              = { default-features = false, features = ["NSApplication", "NSImage", "NSResponder", "std"], version = "0.3" }
 objc2-application-services = { default-features = false, features = ["AXError", "AXUIElement", "HIServices", "libc", "std"], version = "0.3" }
 objc2-core-foundation      = { default-features = false, features = ["CFArray", "CFBase", "CFData", "CFDictionary", "CFNumber", "CFString", "CFURL", "std"], version = "0.3" }
-objc2-core-graphics        = { default-features = false, features = ["CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation", "libc", "std"], version = "0.3" }
+objc2-core-graphics        = { default-features = false, features = ["CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation", "CGWindow", "libc", "std"], version = "0.3" }
 objc2-foundation           = { default-features = false, features = ["NSArray", "NSAttributedString", "NSBundle", "NSData", "NSDictionary", "NSProcessInfo", "NSString", "std"], version = "0.3" }
 objc2-user-notifications   = { default-features = false, features = ["UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNUserNotificationCenter", "block2", "std"], version = "0.3" }
 objc2-vision               = { default-features = false, features = ["VNObservation", "VNRecognizeTextRequest", "VNRequest", "VNRequestHandler", "std"], version = "0.3" }
@@ -213,8 +213,8 @@ ureq = { default-features = false, features = ["rustls"], version = "3.5" }
 url = "2.5"
 # The ids of pi threads, which pi takes as session ids (moonframe-pi).
 uuid          = { features = ["v4"], version = "1" }
-wasmtime      = "50"
-wasmtime-wasi = "50"
+wasmtime      = "51"
+wasmtime-wasi = "51"
 webpki-roots  = "1"
 # The native web views behind `ui.browser` (WebKit, WebView2): a fork of
 # wry that renders under GPUI.

@@ -334,6 +334,11 @@ export type StackProps = {
 	-- With `msg`, `command` or `copy`: what a screen reader calls it, over
 	-- its tooltip, else the words inside it.
 	accessibility_label: string?,
+	-- With `msg`: the click's message says which keys were held (`shift`,
+	-- `alt`, `ctrl`, `cmd`, `secondary`, each `true` when it was; a
+	-- non-table message arrives as `{ msg = ... }`), for a ⌘- or ⇧-click
+	-- selection; a `carry` around it still drags.
+	held: boolean?,
 	-- Moves the window when dragged and zooms it on a double click, like a
 	-- title bar; buttons and clickable stacks inside still take clicks.
 	drag: boolean?,
@@ -571,6 +576,11 @@ export type ButtonProps = {
 	-- What a screen reader calls it, over its label, else its tooltip, else
 	-- its icon's name.
 	accessibility_label: string?,
+	-- With `msg`: the click's message says which keys were held (`shift`,
+	-- `alt`, `ctrl`, `cmd`, `secondary`, each `true` when it was; a
+	-- non-table message arrives as `{ msg = ... }`), for a ⌘- or ⇧-click
+	-- selection; a `carry` around it still drags.
+	held: boolean?,
 	[number]: string,
 }
 
@@ -592,6 +602,11 @@ export type ItemProps = {
 	copy: string?,
 	-- What a screen reader calls it, over its label.
 	accessibility_label: string?,
+	-- With `msg`: the click's message says which keys were held (`shift`,
+	-- `alt`, `ctrl`, `cmd`, `secondary`, each `true` when it was; a
+	-- non-table message arrives as `{ msg = ... }`), for a ⌘- or ⇧-click
+	-- selection; a `carry` around it still drags.
+	held: boolean?,
 	[number]: string,
 }
 
@@ -4339,6 +4354,15 @@ export type ZoomMsg = {
 	scale: number,
 }
 
+-- What `{ to = "app:privacy", msg = ... }` asks: whether the app is allowed
+-- what a pane of System Settings' Privacy & Security guards (`reply` comes
+-- back with `allowed` and `check`), read without asking unless `prompt`;
+-- or System Settings opened at that pane (macOS).
+export type PrivacyPane = "accessibility" | "screen-recording"
+export type PrivacyMsg =
+	{ check: PrivacyPane, prompt: boolean?, reply: Data }
+	| { open: PrivacyPane }
+
 -- What `{ to = "app:variants", msg = ... }` opens: one version of the app
 -- from a variants folder `moonframe variants` drew, live in a window of
 -- its own that keeps nothing, once the user says yes in a system dialog.
@@ -4523,7 +4547,7 @@ export type DevtoolsMsg =
 -- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
 -- `"app:devtools"` (`msg` a `DevtoolsMsg`), `"app:capture"` (`msg` a `CaptureMsg`), `"app:share"` (`msg` a `ShareMsg`), `"app:selection"` (`msg` a `SelectionMsg`), `"app:accessibility"` (`msg` an `AccessibilityMsg`), `"app:status-item"` (`msg` a
--- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:variants"` (`msg` a `VariantsMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
+-- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:variants"` (`msg` a `VariantsMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
 export type Send = {
 	to: string,
 	msg: Data,

@@ -336,6 +336,11 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
     icon-only button is named by its `tooltip`, else its icon, and a row or
     column with `msg`, `command` or `copy` shows as a button named by its
     `tooltip`, else the words inside it.
+  - `held = true` (`row`, `column`, `button`, `item`, with `msg`) adds the
+    keys held to the click's message: `shift`, `alt`, `ctrl`, `cmd` and
+    `secondary` (⌘ on macOS, Ctrl elsewhere), each `true` when held, a
+    non-table message arriving as `{ msg = ... }`. A ⌘- or ⇧-click
+    selection reads them, and a `carry` on the same row still drags it.
 - **`ui.memo(key, deps, build)`** returns what `build()` returned the last
   time this view asked for `key` with the same `deps` (a list, compared with
   `==`), or calls it now: for a costly part of a view that depends on a few

@@ -17,7 +17,8 @@
 //! ```
 //!
 //! The host draws them after its own app menu (About, Quit) and before its
-//! View menu, into which a menu of the same title merges.
+//! View menu, into which a menu of the same title merges. A menu titled
+//! `app` joins its items to the app menu, after About.
 
 use crate::{
     Action, Error,

@@ -213,18 +213,27 @@ impl<'w> Place<'w> {
         ElementId::Name(SharedString::from(self.path.clone()))
     }
 
-    /// Sends `action` from this node's mod when clicked.
+    /// Sends `action` from this node's mod when clicked; with `held`, its
+    /// message says which keys were held.
     fn click(
         &self,
         action: &Action,
+        held: bool,
         cx: Cx,
     ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         let owner = self.owner.to_owned();
         let action = action.clone();
-        cx.listener(move |this, _: &ClickEvent, window, cx| {
+        cx.listener(move |this, event: &ClickEvent, window, cx| {
             // The innermost control takes the click: a tab's close button
             // does not also select the tab.
             cx.stop_propagation();
+            let action = match &action {
+                Action::Send { to, msg } if held => Action::Send {
+                    to: to.clone(),
+                    msg: pointer::held(&event.modifiers()).added_to(msg),
+                },
+                action => action.clone(),
+            };
             this.dispatch(&owner, &action, window, cx)
         })
     }
