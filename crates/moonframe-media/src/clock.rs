@@ -12,7 +12,7 @@
 use std::{
     collections::VecDeque,
     sync::{
-        Mutex, MutexGuard, PoisonError,
+        Condvar, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, AtomicU32, Ordering},
     },
 };
@@ -35,6 +35,10 @@ pub struct Clock {
     /// `f32` bits, 0 to 1.
     volume: AtomicU32,
     queue: Mutex<Queue>,
+    /// Held to wait on `resumed`, which a play (or a `wake`) notifies: a
+    /// thread that plays at the speakers' pace sleeps while paused.
+    gate: Mutex<()>,
+    resumed: Condvar,
 }
 
 impl Clock {
@@ -53,6 +57,8 @@ impl Clock {
                 marks: VecDeque::from([(0, 0.)]),
                 generation: 0,
             }),
+            gate: Mutex::new(()),
+            resumed: Condvar::new(),
         }
     }
 
@@ -153,7 +159,27 @@ impl Clock {
     }
 
     pub fn pause(&self, paused: bool) {
+        let _gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
         self.paused.store(paused, Ordering::Release);
+        self.resumed.notify_all();
+    }
+
+    /// Blocks while the clock is paused, until it plays, or until `stop`
+    /// says so after a [`Clock::wake`].
+    pub fn wait_while_paused(&self, stop: impl Fn() -> bool) {
+        let gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(
+            self.resumed
+                .wait_while(gate, |_| self.is_paused() && !stop())
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+    }
+
+    /// Wakes whoever waits in [`Clock::wait_while_paused`], to look at its
+    /// `stop` again.
+    pub fn wake(&self) {
+        let _gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+        self.resumed.notify_all();
     }
 
     pub fn is_paused(&self) -> bool {
@@ -173,6 +199,29 @@ impl Clock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_paused_clock_is_waited_on_until_it_plays_or_stops() {
+        use std::sync::{Arc, atomic::AtomicBool};
+        let clock = Arc::new(Clock::new(48_000, 2));
+        let waiter = clock.clone();
+        let waiting = std::thread::spawn(move || waiter.wait_while_paused(|| false));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(!waiting.is_finished(), "paused, it waits");
+        clock.pause(false);
+        waiting.join().unwrap();
+        // Paused again, a stop and a wake end the wait too.
+        clock.pause(true);
+        let stop = Arc::new(AtomicBool::new(false));
+        let (waiter, stopped) = (clock.clone(), stop.clone());
+        let waiting = std::thread::spawn(move || {
+            waiter.wait_while_paused(|| stopped.load(Ordering::Acquire));
+        });
+        stop.store(true, Ordering::Release);
+        clock.wake();
+        waiting.join().unwrap();
+    }
 
     fn close(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-9

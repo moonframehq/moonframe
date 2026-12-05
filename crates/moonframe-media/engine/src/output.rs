@@ -23,14 +23,16 @@ const SILENT_CHANNELS: u16 = 2;
 /// What plays the clock's queue, until dropped.
 pub struct Output {
     _speakers: Option<cpal::Stream>,
-    /// Stops the silent player's thread.
-    silent: Option<Arc<AtomicBool>>,
+    /// Stops the silent player's thread, waking it if it sleeps on the
+    /// clock.
+    silent: Option<(Arc<AtomicBool>, Arc<Clock>)>,
 }
 
 impl Drop for Output {
     fn drop(&mut self) {
-        if let Some(stop) = &self.silent {
+        if let Some((stop, clock)) = &self.silent {
             stop.store(true, Ordering::Release);
+            clock.wake();
         }
     }
 }
@@ -47,10 +49,18 @@ pub fn open() -> (Arc<Clock>, Output) {
     let stop = Arc::new(AtomicBool::new(false));
     let (taker, stopped) = (clock.clone(), stop.clone());
     let spawned = thread::Builder::new().name("silent".into()).spawn(move || {
-        let began = Instant::now();
+        let mut began = Instant::now();
         let mut taken = 0u64;
         let mut out = Vec::new();
         while !stopped.load(Ordering::Acquire) {
+            // Paused, nothing is taken: sleep until it plays, then keep
+            // pace from there.
+            if taker.is_paused() {
+                taker.wait_while_paused(|| stopped.load(Ordering::Acquire));
+                began = Instant::now();
+                taken = 0;
+                continue;
+            }
             thread::sleep(Duration::from_millis(5));
             let due = (began.elapsed().as_secs_f64() * f64::from(SILENT_RATE)) as u64;
             out.resize((due - taken) as usize * usize::from(SILENT_CHANNELS), 0.);
@@ -61,9 +71,9 @@ pub fn open() -> (Arc<Clock>, Output) {
     if let Err(error) = spawned {
         eprintln!("silent output: {error}");
     }
-    (clock, Output {
+    (clock.clone(), Output {
         _speakers: None,
-        silent: Some(stop),
+        silent: Some((stop, clock)),
     })
 }
 
