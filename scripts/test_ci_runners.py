@@ -1,0 +1,261 @@
+"""Which runners CI's macOS and ARM Linux legs take, from ci.yml itself.
+
+Members' code (main, a manual run, and a pull request from a branch here
+opened by the owner, a member, or a collaborator) runs on the self-hosted
+machines CI_MACOS_RUNNER and CI_LINUX_ARM_RUNNER name; a fork's or a bot's
+pull request never does, and with the variables unset nothing does. This
+runs the `changes` job's "Pick the runners" step and evaluates the jobs'
+`runs-on` with GitHub's semantics, where `a && b || c` yields a value.
+"""
+
+import ast
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = (ROOT / ".github/workflows/ci.yml").read_text()
+SECTIONS = re.split(r"^  ([a-z0-9-]+):\n", WORKFLOW.split("\njobs:\n", 1)[1], flags=re.M)
+JOBS = dict(zip(SECTIONS[1::2], SECTIONS[2::2]))
+MACOS = '["self-hosted", "macOS", "ARM64", "tart"]'
+LINUX_ARM = '["self-hosted", "Linux", "ARM64", "tart-linux"]'
+REPO = "moonframehq/moonframe"
+
+
+def evaluate(body, context):
+    """A GitHub expression's body over `context`; only the subset the
+    workflow uses is understood, anything else fails the test."""
+    body = body.replace("&&", " and ").replace("||", " or ").replace("!=", " != ")
+
+    def value(node):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if isinstance(node, ast.Attribute):
+            return context.get(ast.unparse(node), "")
+        if isinstance(node, ast.BoolOp):
+            result = None
+            for operand in node.values:
+                result = value(operand)
+                if isinstance(node.op, ast.And) and not result:
+                    return result
+                if isinstance(node.op, ast.Or) and result:
+                    return result
+            return result
+        if isinstance(node, ast.Compare) and len(node.ops) == 1:
+            left, right = value(node.left), value(node.comparators[0])
+            if isinstance(node.ops[0], ast.Eq):
+                return left == right
+            if isinstance(node.ops[0], ast.NotEq):
+                return left != right
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and len(node.args) <= 2:
+            args = [value(a) for a in node.args]
+            if node.func.id == "contains" and len(args) == 2:
+                return args[1] in args[0]
+            if node.func.id == "fromJSON" and len(args) == 1:
+                return json.loads(args[0])
+            if node.func.id == "toJSON" and len(args) == 1:
+                return json.dumps(args[0])
+        raise AssertionError(f"Unsupported CI expression: {ast.dump(node)}")
+
+    return value(ast.parse(body.strip(), mode="eval").body)
+
+
+def step(job, name):
+    """The text of `job`'s step called `name`, up to the next step."""
+    part = JOBS[job].split(f"      - name: {name}\n", 1)[1]
+    return re.split(r"^      - ", part, maxsplit=1, flags=re.M)[0]
+
+
+def members(context):
+    """The step's MEMBERS: whether this run's code is members'."""
+    folded = re.search(r"MEMBERS: >-\n((?:            .*\n)+)", step("changes", "Pick the runners"))[1]
+    body = re.fullmatch(r"\$\{\{(.*)\}\}", " ".join(folded.split()))[1]
+    return "true" if evaluate(body, context) else "false"
+
+
+def picked(context, macos=MACOS, linux_arm=LINUX_ARM):
+    """The `changes` job's outputs the step writes, from running it."""
+    script = re.search(r"run: \|\n((?:          .*\n|\n)+)", step("changes", "Pick the runners"))[1]
+    with tempfile.NamedTemporaryFile("r") as output:
+        env = {**os.environ, "MEMBERS": members(context), "MACOS": macos,
+               "LINUX_ARM": linux_arm, "GITHUB_OUTPUT": output.name}
+        subprocess.run(["bash", "-c", script], env=env, check=True, capture_output=True)
+        lines = output.read().splitlines()
+    return {f"needs.changes.outputs.{k}": v for k, v in (line.split("=", 1) for line in lines)}
+
+
+def runs_on(job, runner, outputs):
+    text = re.search(r"^    runs-on: \$\{\{(.*)\}\}$", JOBS[job], flags=re.M)[1]
+    return evaluate(text, {**outputs, "matrix.runner": runner})
+
+
+def pull_request(association="MEMBER", repo=REPO, user="User"):
+    return {
+        "github.event_name": "pull_request",
+        "github.repository": REPO,
+        "github.event.pull_request.head.repo.full_name": repo,
+        "github.event.pull_request.user.type": user,
+        "github.event.pull_request.author_association": association,
+    }
+
+
+class RunnerChoice(unittest.TestCase):
+    def legs(self, context, **variables):
+        outputs = picked(context, **variables)
+        return {(job, runner): runs_on(job, runner, outputs)
+                for job, runners in (("checks", ("macos-15", "ubuntu-24.04", "ubuntu-24.04-arm", "windows-2025")),
+                                     ("rune", ("macos-15", "ubuntu-24.04")))
+                for runner in runners}
+
+    def assert_ours(self, context):
+        legs = self.legs(context)
+        self.assertEqual(legs["checks", "macos-15"], json.loads(MACOS))
+        self.assertEqual(legs["rune", "macos-15"], json.loads(MACOS))
+        self.assertEqual(legs["checks", "ubuntu-24.04-arm"], json.loads(LINUX_ARM))
+        for leg in (("checks", "ubuntu-24.04"), ("checks", "windows-2025"), ("rune", "ubuntu-24.04")):
+            self.assertEqual(legs[leg], leg[1], leg)
+
+    def assert_hosted(self, context, **variables):
+        for (job, runner), label in self.legs(context, **variables).items():
+            self.assertEqual(label, runner, (job, runner))
+
+    def test_members_code_runs_on_our_machines(self):
+        self.assert_ours({"github.event_name": "push", "github.repository": REPO})
+        self.assert_ours({"github.event_name": "workflow_dispatch", "github.repository": REPO})
+        for association in ("OWNER", "MEMBER", "COLLABORATOR"):
+            self.assert_ours(pull_request(association))
+
+    def test_forks_bots_and_outsiders_stay_hosted(self):
+        self.assert_hosted(pull_request(repo="someone/moonframe"))
+        self.assert_hosted(pull_request(repo="someone/moonframe", association="OWNER"))
+        self.assert_hosted(pull_request(user="Bot"))
+        for association in ("CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "NONE"):
+            self.assert_hosted(pull_request(association))
+
+    def test_other_events_stay_hosted(self):
+        for event in ("merge_group", "pull_request_target", "schedule", "workflow_run"):
+            self.assert_hosted({**pull_request(), "github.event_name": event})
+
+    def test_unset_variables_leave_everything_hosted(self):
+        self.assert_hosted({"github.event_name": "push", "github.repository": REPO}, macos="", linux_arm="")
+
+    def test_a_malformed_variable_fails_the_step(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            picked({"github.event_name": "push"}, macos="self-hosted, macOS")
+        for malformed in ('{"label": "tart"}', "[]", "[null]", '[["tart"]]', '[""]', '""', "3"):
+            with self.subTest(malformed), self.assertRaises(subprocess.CalledProcessError):
+                picked({"github.event_name": "push"}, macos=malformed)
+
+    def test_a_single_label_is_taken(self):
+        self.assertEqual(picked({"github.event_name": "push"}, macos='"tart"')["needs.changes.outputs.macos"], '"tart"')
+
+    def test_self_hosted_jobs_clean_their_checkout_and_skip_the_hosted_cache(self):
+        for job in ("checks", "rune"):
+            text = JOBS[job]
+            self.assertIn("clean: ${{ runner.environment != 'self-hosted' }}", text, job)
+            self.assertIn("run: scripts/ci-clean-self-hosted.sh", text, job)
+            for cache in re.findall(r"- uses: Swatinem/rust-cache@.*\n(.*)\n", text):
+                self.assertEqual(cache.strip(), "if: runner.environment != 'self-hosted'", job)
+
+
+def hook(event_name, payload, workspace):
+    """Runs the runners' job-start hook for an event; whether it let the job
+    run."""
+    with tempfile.NamedTemporaryFile("w", suffix=".json") as event:
+        json.dump(payload, event)
+        event.flush()
+        env = {**os.environ, "GITHUB_EVENT_NAME": event_name, "GITHUB_EVENT_PATH": event.name,
+               "GITHUB_REPOSITORY": REPO, "GITHUB_WORKSPACE": str(workspace)}
+        return subprocess.run([ROOT / "scripts/ci-runner-job-started.sh"], env=env,
+                              capture_output=True).returncode == 0
+
+
+def pull_request_event(association="MEMBER", repo=REPO, user="User"):
+    return {"pull_request": {"head": {"repo": {"full_name": repo}}, "user": {"type": user},
+                             "author_association": association}}
+
+
+class JobStartHook(unittest.TestCase):
+    """A fork's pull request runs its own ci.yml, so the runners apply the
+    member rule themselves, and reset what earlier jobs left in .git."""
+
+    def setUp(self):
+        self.workspace = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def test_members_code_runs(self):
+        self.assertTrue(hook("push", {}, self.workspace))
+        self.assertTrue(hook("workflow_dispatch", {}, self.workspace))
+        for association in ("OWNER", "MEMBER", "COLLABORATOR"):
+            self.assertTrue(hook("pull_request", pull_request_event(association), self.workspace))
+
+    def test_forks_bots_outsiders_and_other_events_are_turned_away(self):
+        for payload in (pull_request_event(repo="someone/moonframe"),
+                        pull_request_event(repo="someone/moonframe", association="OWNER"),
+                        pull_request_event(user="Bot"),
+                        pull_request_event("CONTRIBUTOR"), pull_request_event("NONE"), {}):
+            self.assertFalse(hook("pull_request", payload, self.workspace), payload)
+        for event in ("pull_request_target", "issue_comment", "workflow_run"):
+            self.assertFalse(hook(event, pull_request_event(), self.workspace), event)
+
+    def test_what_an_earlier_job_left_in_git_is_reset(self):
+        git = lambda *args: subprocess.run(["git", "-C", self.workspace, *args], check=True,
+                                           capture_output=True, text=True).stdout.strip()
+        git("init", "-q")
+        git("remote", "add", "origin", f"https://github.com/{REPO}")
+        git("config", "core.fsmonitor", "touch planted")
+        git("config", "core.hooksPath", "/tmp")
+        (self.workspace / ".git/hooks/post-checkout").write_text("#!/bin/sh\ntouch planted\n")
+        self.assertTrue(hook("push", {}, self.workspace))
+        self.assertFalse((self.workspace / ".git/hooks").exists())
+        self.assertEqual(git("config", "--local", "--list").splitlines(), [
+            "core.repositoryformatversion=0", "core.bare=false", f"remote.origin.url=https://github.com/{REPO}"])
+        git("status")
+        self.assertFalse((self.workspace / "planted").exists())
+
+    def test_a_git_link_is_removed(self):
+        (self.workspace / ".git").symlink_to(self.workspace)
+        self.assertTrue(hook("push", {}, self.workspace))
+        self.assertFalse((self.workspace / ".git").exists(follow_symlinks=False))
+
+
+class CleanupNeedsTheHook(unittest.TestCase):
+    """Our own jobs fail on a runner whose hook is missing or stale, so one
+    cannot quietly take forks' work."""
+
+    def cleans(self, hook):
+        with tempfile.TemporaryDirectory() as checkout:
+            checkout = Path(checkout)
+            (checkout / "scripts").mkdir()
+            current = checkout / "scripts/ci-runner-job-started.sh"
+            current.write_bytes((ROOT / "scripts/ci-runner-job-started.sh").read_bytes())
+            current.chmod(0o755)
+            git = ["git", "-C", checkout, "-c", "user.name=CI", "-c", "user.email=ci@example.com"]
+            subprocess.run([*git, "init", "-q"], check=True)
+            subprocess.run([*git, "add", "."], check=True)
+            subprocess.run([*git, "commit", "-q", "--no-gpg-sign", "-m", "checkout"], check=True)
+            env = {**os.environ, "ACTIONS_RUNNER_HOOK_JOB_STARTED": hook(checkout)}
+            return subprocess.run([ROOT / "scripts/ci-clean-self-hosted.sh"], cwd=checkout, env=env,
+                                  capture_output=True).returncode == 0
+
+    def test_a_runner_with_the_current_hook_is_cleaned(self):
+        self.assertTrue(self.cleans(lambda checkout: str(checkout / "scripts/ci-runner-job-started.sh")))
+
+    def test_a_runner_without_the_current_hook_fails(self):
+        self.assertFalse(self.cleans(lambda checkout: ""))
+        self.assertFalse(self.cleans(lambda checkout: str(checkout / "missing.sh")))
+
+        def stale(checkout):
+            old = checkout.parent / f"{checkout.name}-old-hook.sh"
+            self.addCleanup(old.unlink)
+            old.write_text("#!/bin/sh\n")
+            old.chmod(0o755)
+            return str(old)
+        self.assertFalse(self.cleans(stale))
+
+
+if __name__ == "__main__":
+    unittest.main()

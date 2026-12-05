@@ -12,6 +12,14 @@ use {
 type Seen = Arc<Mutex<Vec<(String, Value)>>>;
 
 fn host(vault: &Path) -> (Handle, Seen) {
+    host_with(
+        vault,
+        json!({ "writers": ["library", "workspace"], "editors": ["library", "workspace"] }),
+    )
+}
+
+/// A host whose settings add `extra` (such as `writers`) to the vault's.
+fn host_with(vault: &Path, extra: Value) -> (Handle, Seen) {
     let seen: Seen = Arc::default();
     let sink = Arc::clone(&seen);
     let events: moonframe_providers::Events = Arc::new(move |event| match event {
@@ -22,12 +30,14 @@ fn host(vault: &Path) -> (Handle, Seen) {
             .push(("app".to_string(), to_json(&data))),
         _ => {},
     });
-    let settings = from_json(&json!({
+    let mut settings = json!({
         "vault": vault.display().to_string(),
         "index": vault.with_extension("index.sqlite").display().to_string(),
-        "writers": ["library", "workspace"],
-    }))
-    .unwrap();
+    });
+    if let (Some(settings), Some(extra)) = (settings.as_object_mut(), extra.as_object()) {
+        settings.extend(extra.clone());
+    }
+    let settings = from_json(&settings).unwrap();
     let folder = vault.with_extension("provider");
     fs::create_dir_all(&folder).unwrap();
     (Handle::new("notes", &folder, settings, events), seen)
@@ -412,4 +422,382 @@ fn todays_views_move_on_at_midnight() {
     assert_eq!(days["rows"][0]["date"], "2026-11-11", "{days}");
     let summary = last(&seen, "app", |_| true).unwrap();
     assert_eq!(summary["today"], "2026-11-11");
+}
+
+#[test]
+fn a_mod_cannot_watch_unbounded_history_views() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (host, seen) = host(&root);
+    let mut provider = Provider::default();
+    provider.start(&host).unwrap();
+    wait_ready(&mut provider, &host, &seen);
+    let refused = |data: Option<Value>| {
+        data.and_then(|data| data["error"].as_str().map(str::to_string))
+            .is_some_and(|error| error.starts_with("too many"))
+    };
+    let watch = |provider: &mut Provider, from: &str, id: &str| {
+        ask(
+            provider,
+            &host,
+            from,
+            json!({ "watch": { "id": id, "kind": "history", "path": "notes/Welcome.md" } }),
+        );
+    };
+
+    for n in 0..8 {
+        watch(&mut provider, "spammer", &format!("h{n}"));
+        assert!(!refused(view(&seen, "spammer", &format!("h{n}"))));
+    }
+    watch(&mut provider, "spammer", "h8");
+    assert!(refused(view(&seen, "spammer", "h8")));
+    assert_eq!(provider.views.len(), 8);
+
+    // Asking again under an id it already has replaces, not adds.
+    ask(
+        &mut provider,
+        &host,
+        "spammer",
+        json!({ "watch": { "id": "h0", "kind": "history", "path": "notes/Inbox ideas.md" } }),
+    );
+    assert!(!refused(view(&seen, "spammer", "h0")));
+
+    // Another mod has its own allowance, and other kinds still fit.
+    watch(&mut provider, "library", "h0");
+    assert!(!refused(view(&seen, "library", "h0")));
+    ask(
+        &mut provider,
+        &host,
+        "spammer",
+        json!({ "watch": { "id": "list", "kind": "list", "folder": "notes" } }),
+    );
+    assert!(!refused(view(&seen, "spammer", "list")));
+    assert_eq!(provider.views.len(), 10);
+}
+
+#[cfg(feature = "history")]
+#[test]
+fn an_agent_mod_cannot_rewrite_what_a_person_wrote() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (host, seen) = host_with(
+        &root,
+        json!({ "writers": ["library", "agent"], "editors": ["library"] }),
+    );
+    let mut provider = Provider::default();
+    provider.start(&host).unwrap();
+    wait_ready(&mut provider, &host, &seen);
+    let answer = |provider: &mut Provider, from: &str, id: &str, message: Value| {
+        let mut message = message;
+        message["id"] = json!(id);
+        ask(provider, &host, from, message);
+        last(&seen, from, |msg| msg["reply"] == id).unwrap()
+    };
+
+    let mine = "---\nstatus: draft\n---\n\nMy own words. ^m1\n";
+    let made = answer(
+        &mut provider,
+        "library",
+        "a",
+        json!({ "create": { "path": "notes/Mine.md", "text": mine } }),
+    );
+    assert_eq!(made["ok"], true, "{made}");
+
+    // The agent may neither change nor delete what the person wrote.
+    for (id, message) in [
+        (
+            "b",
+            json!({ "set_prop": { "path": "notes/Mine.md", "key": "status", "value": "done" } }),
+        ),
+        ("c", json!({ "trash": "notes/Mine.md" })),
+    ] {
+        let refused = answer(&mut provider, "agent", id, message);
+        assert_eq!(refused["ok"], false, "{refused}");
+    }
+    assert!(
+        provider
+            .vault
+            .as_ref()
+            .unwrap()
+            .read("notes/Mine.md")
+            .unwrap()
+            .contains("status: draft")
+    );
+    let moved = answer(
+        &mut provider,
+        "agent",
+        "c2",
+        json!({ "rename": { "from": "notes/Mine.md", "to": "notes/Taken.md" } }),
+    );
+    assert_eq!(moved["ok"], false, "{moved}");
+
+    // Its own note it may change, and its changes are recorded as its own.
+    let own = answer(
+        &mut provider,
+        "agent",
+        "d",
+        json!({ "create": { "path": "wiki/Bot.md", "text": "---\nstatus: draft\n---\n\nSynthesis. ^b1\n" } }),
+    );
+    assert_eq!(own["ok"], true, "{own}");
+    let edited = answer(
+        &mut provider,
+        "agent",
+        "e",
+        json!({ "set_prop": { "path": "wiki/Bot.md", "key": "status", "value": "done" } }),
+    );
+    assert_eq!(edited["ok"], true, "{edited}");
+    let history = provider.vault.as_ref().unwrap().history().unwrap();
+    let log = history.log_path("wiki/Bot.md", 5, None).unwrap();
+    assert!(
+        log.iter()
+            .all(|entry| entry.actor == Some(crate::Actor::Assistant)),
+        "{log:?}"
+    );
+
+    // The person may still change their own note.
+    let theirs = answer(
+        &mut provider,
+        "library",
+        "f",
+        json!({ "set_prop": { "path": "notes/Mine.md", "key": "status", "value": "done" } }),
+    );
+    assert_eq!(theirs["ok"], true, "{theirs}");
+
+    // Renaming a section other notes link to would rewrite their text; a
+    // note history does not hold as it is cannot be judged: both refused.
+    answer(
+        &mut provider,
+        "agent",
+        "h1",
+        json!({ "create": { "path": "wiki/Linked.md", "text": "## Old\n\nText.\n" } }),
+    );
+    answer(
+        &mut provider,
+        "library",
+        "h2",
+        json!({ "create": { "path": "notes/Links.md", "text": "See [[Linked#Old]].\n" } }),
+    );
+    let root = provider.vault.as_ref().unwrap().root().to_path_buf();
+    fs::write(root.join(".gitignore"), "private/\n").unwrap();
+    fs::create_dir_all(root.join("private")).unwrap();
+    fs::write(root.join("private/secret.md"), "## Plan\n\nMine.\n").unwrap();
+    answer(
+        &mut provider,
+        "agent",
+        "h2b",
+        json!({ "create": { "path": "wiki/Self.md", "text": "## Idea\n\nSee [[#Idea]].\n" } }),
+    );
+    for (id, path, from) in [
+        ("h3", "wiki/Linked.md", "Old"),
+        ("h4", "private/secret.md", "Plan"),
+        ("h4b", "wiki/Self.md", "Idea"),
+    ] {
+        let refused = answer(
+            &mut provider,
+            "agent",
+            id,
+            json!({ "rename_section": { "path": path, "from": from, "to": "New" } }),
+        );
+        assert_eq!(refused["ok"], false, "{refused}");
+    }
+    answer(
+        &mut provider,
+        "agent",
+        "h4c",
+        json!({ "create": { "path": "wiki/Other.md", "text": "## Ideas\n\nSee [[Linked#Ideas]] and `[[#Ideas]]`.\n" } }),
+    );
+    let renamed = answer(
+        &mut provider,
+        "agent",
+        "h4d",
+        json!({ "rename_section": { "path": "wiki/Other.md", "from": "Ideas", "to": "Plans" } }),
+    );
+    assert_eq!(renamed["ok"], true, "{renamed}");
+    assert!(vault_text_of(&provider, "notes/Links.md").contains("[[Linked#Old]]"));
+
+    // Old versions may hold what a person removed: agents may not restore them.
+    let oid = provider
+        .vault
+        .as_ref()
+        .unwrap()
+        .history()
+        .unwrap()
+        .head_oid()
+        .unwrap()
+        .unwrap();
+    let restored = answer(
+        &mut provider,
+        "agent",
+        "h5",
+        json!({ "restore": { "path": "wiki/Bot.md", "oid": oid } }),
+    );
+    assert_eq!(restored["ok"], false, "{restored}");
+    let moved = answer(
+        &mut provider,
+        "agent",
+        "h6",
+        json!({ "open_vault": "/tmp" }),
+    );
+    assert_eq!(moved["ok"], false, "{moved}");
+
+    // A save rewriting the person's prose (no `^anchor` on it) is refused
+    // once, and not kept to be tried forever.
+    let vault_text =
+        |provider: &Provider, path: &str| provider.vault.as_ref().unwrap().read(path).unwrap();
+    let current = vault_text(&provider, "notes/Mine.md");
+    let rewritten = current.replace("My own words.", "Other words.");
+    save(
+        &mut provider,
+        &host,
+        "agent",
+        "notes/Mine.md",
+        &rewritten,
+        Some(&current),
+    );
+    thread::sleep(QUIET + Duration::from_millis(50));
+    provider.tick(&host);
+    let refused = last(&seen, "agent", |msg| msg["action"] == "save").unwrap();
+    assert_eq!(
+        (refused["ok"].clone(), refused["kept"].clone()),
+        (json!(false), json!(false)),
+        "{refused}"
+    );
+    assert!(provider.pending.is_empty());
+    assert!(vault_text(&provider, "notes/Mine.md").contains("My own words."));
+
+    // An agent's edit of its own text from an older base merges with the
+    // person's edit made meanwhile, and passes.
+    let mixed = "## Person\n\nTheirs.\n\n## Agent\n\nDraft.\n";
+    answer(
+        &mut provider,
+        "agent",
+        "g",
+        json!({ "create": { "path": "wiki/Mixed.md", "text": mixed } }),
+    );
+    let base = vault_text(&provider, "wiki/Mixed.md");
+    let person = base.replace("Theirs.", "Theirs, edited.");
+    save(
+        &mut provider,
+        &host,
+        "library",
+        "wiki/Mixed.md",
+        &person,
+        Some(&base),
+    );
+    thread::sleep(QUIET + Duration::from_millis(50));
+    provider.tick(&host);
+    let agent = base.replace("Draft.", "Final.");
+    save(
+        &mut provider,
+        &host,
+        "agent",
+        "wiki/Mixed.md",
+        &agent,
+        Some(&base),
+    );
+    thread::sleep(QUIET + Duration::from_millis(50));
+    provider.tick(&host);
+    let merged = last(&seen, "agent", |msg| {
+        msg["action"] == "save" && msg["path"] == "wiki/Mixed.md"
+    })
+    .unwrap();
+    assert_eq!(merged["ok"], true, "{merged}");
+    let text = vault_text(&provider, "wiki/Mixed.md");
+    assert!(
+        text.contains("Theirs, edited.") && text.contains("Final."),
+        "{text}"
+    );
+}
+
+#[cfg(feature = "history")]
+fn vault_text_of(provider: &Provider, path: &str) -> String {
+    provider.vault.as_ref().unwrap().read(path).unwrap()
+}
+
+#[test]
+fn only_a_persons_editors_may_watch_diffs() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (host, seen) = host(&root);
+    let mut provider = Provider::default();
+    provider.start(&host).unwrap();
+    wait_ready(&mut provider, &host, &seen);
+    let diff =
+        json!({ "watch": { "id": "d", "kind": "diff", "path": "notes/Welcome.md", "from": "" } });
+    ask(&mut provider, &host, "stranger", diff.clone());
+    let refused = view(&seen, "stranger", "d").unwrap();
+    assert!(
+        refused["error"].as_str().unwrap().contains("editors"),
+        "{refused}"
+    );
+    assert!(provider.views.is_empty());
+    ask(&mut provider, &host, "library", diff);
+    assert_eq!(provider.views.len(), 1);
+}
+
+#[cfg(feature = "history")]
+#[test]
+fn an_import_is_committed_as_the_imports_not_the_persons() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (mut provider, host, _seen) = started(&root);
+    let vault_root = provider.vault.as_ref().unwrap().root().to_path_buf();
+    let imported = "# Imported\n\nFrom Notes.app.\n";
+    fs::write(vault_root.join("notes/Imported.md"), imported).unwrap();
+    // Imported, then edited by the person before the import ended.
+    fs::write(
+        vault_root.join("notes/Edited.md"),
+        "# Edited\n\nTheirs now.\n",
+    )
+    .unwrap();
+    if let Ok(mut state) = provider.import.lock() {
+        *state = ImportState {
+            running: true,
+            owner: "agent".to_string(),
+            vault: Some(vault_root.clone()),
+            ..ImportState::default()
+        };
+    }
+    // Mid-import, the external sweep leaves the new note alone.
+    provider.external_dirty = Some(Instant::now() - Duration::from_secs(600));
+    provider.tick(&host);
+    let history = provider.vault.as_ref().unwrap().history().unwrap();
+    assert!(
+        history
+            .log_path("notes/Imported.md", 5, None)
+            .unwrap()
+            .is_empty()
+    );
+
+    if let Ok(mut state) = provider.import.lock() {
+        state.running = false;
+        state.finished = true;
+        state.written = vec![
+            (
+                "notes/Imported.md".to_string(),
+                crate::text::digest(imported),
+            ),
+            (
+                "notes/Edited.md".to_string(),
+                crate::text::digest("# Edited\n"),
+            ),
+        ];
+    }
+    provider.tick(&host);
+    assert!(provider.journal_dirty.is_some());
+    let history = provider.vault.as_ref().unwrap().history().unwrap();
+    let log = history.log_path("notes/Imported.md", 5, None).unwrap();
+    assert!(!log.is_empty());
+    assert!(
+        log.iter()
+            .all(|entry| entry.actor == Some(crate::Actor::Import)),
+        "{log:?}"
+    );
+    let edited = history.log_path("notes/Edited.md", 5, None).unwrap();
+    assert!(
+        edited
+            .iter()
+            .all(|entry| entry.actor != Some(crate::Actor::Import)),
+        "{edited:?}"
+    );
 }

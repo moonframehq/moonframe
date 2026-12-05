@@ -45,6 +45,16 @@ impl Default for Titlebar {
 }
 
 tokens! {
+    /// What a mod's window shows behind its layout, wherever the layout
+    /// paints no background.
+    Material {
+        /// macOS's translucent sidebar backdrop, the desktop showing
+        /// through it as through Finder's sidebar.
+        Sidebar = "sidebar",
+    }
+}
+
+tokens! {
     /// The system the app runs on, for views that draw window buttons.
     Platform {
         Macos = "macos",
@@ -157,6 +167,9 @@ pub struct ModWindowSize {
     /// Where macOS puts its traffic lights under a hidden title bar: the
     /// first button's offset from the window's top left, in pixels.
     pub traffic_lights: Option<(f32, f32)>,
+    /// What shows behind its layout (`material = "sidebar"`); the theme's
+    /// background when unset.
+    pub material: Option<Material>,
 }
 
 /// Where a mod's window opens: on which screen, whether it fills it, and
@@ -264,6 +277,7 @@ impl Read for ModWindowSize {
             "fullscreen",
             "titlebar",
             "traffic_lights",
+            "material",
         ]])?;
         let pair = |key: &str| -> Result<Option<(f32, f32)>, Error> {
             let Some(value) = fields.raw(key) else {
@@ -317,6 +331,7 @@ impl Read for ModWindowSize {
             },
             titlebar: fields.get("titlebar")?.unwrap_or_default(),
             traffic_lights: traffic_lights(&fields, cx)?,
+            material: fields.get("material")?,
         })
     }
 }
