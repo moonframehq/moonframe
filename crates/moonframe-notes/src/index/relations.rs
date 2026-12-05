@@ -15,15 +15,17 @@ use {
 
 /// Well-known typed relation keys and their human labels from both ends.
 pub const KNOWN_RELATIONS: &[(&str, &str, &str)] = &[
-    ("related", "Related", "Related"),
+    // keep-sorted start
     ("author", "Author", "Author of"),
     ("founder", "Founder", "Founder of"),
     ("owner", "Owner", "Owner of"),
-    ("project", "Project", "In this project"),
-    ("topic", "Topic", "About this topic"),
-    ("source", "Source", "Cited by"),
     ("parent", "Parent", "Child of"),
     ("part_of", "Part of", "Contains"),
+    ("project", "Project", "In this project"),
+    ("related", "Related", "Related"),
+    ("source", "Source", "Cited by"),
+    ("topic", "Topic", "About this topic"),
+    // keep-sorted end
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

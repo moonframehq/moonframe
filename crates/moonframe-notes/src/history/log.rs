@@ -56,16 +56,12 @@ pub(super) fn log_path(
     let mut tracked_id: Option<String> =
         blob_at(repo, current, &active_path).and_then(|bytes| frontmatter_id(&bytes));
     // A later page may start before a rename: the note lived elsewhere then.
-    // Find it there by the `id:` it has at `HEAD`.
+    // Follow its renames from `HEAD` down to where this page starts.
     if tracked_id.is_none()
-        && before_oid.is_some()
-        && let Some(id) = head_commit_id(repo)
-            .and_then(|head| blob_at(repo, head, path))
-            .and_then(|bytes| frontmatter_id(&bytes))
+        && let Some(before) = before_oid
+        && let Some((old_path, id)) = path_before(repo, path, before)?
     {
-        if let Some((old_path, _)) = find_by_id(repo, current, &id)? {
-            active_path = old_path;
-        }
+        active_path = old_path;
         tracked_id = Some(id);
     }
     let mut out = Vec::new();
@@ -107,6 +103,48 @@ pub(super) fn log_path(
     }
 
     Ok(out)
+}
+
+/// Commits [`path_before`] follows a note's renames through at most.
+const MAX_FOLLOWED: usize = 50_000;
+
+/// The path the note now at `path` had just before commit `before`, and its
+/// `id:`, following its renames from `HEAD` as [`log_path`] does: by the
+/// paths it was moved from, never by searching for its `id:`, which any
+/// other note may copy.
+fn path_before(
+    repo: &Repository,
+    path: &str,
+    before: &str,
+) -> Result<Option<(String, String)>, Error> {
+    let before = ObjectId::from_hex(before.as_bytes())
+        .map_err(|e| Error::Invalid(format!("invalid oid {before}: {e}")))?;
+    let Some(mut current) = head_commit_id(repo) else {
+        return Ok(None);
+    };
+    let Some(id) = blob_at(repo, current, path).and_then(|bytes| frontmatter_id(&bytes)) else {
+        return Ok(None);
+    };
+    let mut active_path = path.to_string();
+    for _ in 0..MAX_FOLLOWED {
+        let commit = repo
+            .find_commit(current)
+            .map_err(|e| Error::Invalid(format!("git commit: {e}")))?;
+        let Some(parent) = commit.parent_ids().next().map(|id| id.detach()) else {
+            return Ok(None);
+        };
+        if entry_oid_at(repo, current, &active_path).is_some()
+            && entry_oid_at(repo, parent, &active_path).is_none()
+            && let Some(old_path) = find_renamed_source(repo, current, parent, &id)?
+        {
+            active_path = old_path;
+        }
+        if current == before {
+            return Ok(Some((active_path, id)));
+        }
+        current = parent;
+    }
+    Ok(None)
 }
 
 /// The path and bytes of the one note carrying frontmatter `id` at
