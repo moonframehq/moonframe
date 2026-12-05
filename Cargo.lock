@@ -7646,6 +7646,7 @@ dependencies = [
  "toml 1.2.0+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
+ "unicode-properties",
  "ureq",
  "url",
 ]

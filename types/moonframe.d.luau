@@ -4284,6 +4284,15 @@ export type ZoomMsg = {
 	scale: number,
 }
 
+-- What `{ to = "app:privacy", msg = ... }` asks: whether the app is allowed
+-- what a pane of System Settings' Privacy & Security guards (`reply` comes
+-- back with `allowed` and `check`), read without asking unless `prompt`;
+-- or System Settings opened at that pane (macOS).
+export type PrivacyPane = "accessibility" | "screen-recording"
+export type PrivacyMsg =
+	{ check: PrivacyPane, prompt: boolean?, reply: Data }
+	| { open: PrivacyPane }
+
 -- What `{ to = "app:variants", msg = ... }` opens: one version of the app
 -- from a variants folder `moonframe variants` drew, live in a window of
 -- its own that keeps nothing, once the user says yes in a system dialog.
@@ -4468,7 +4477,7 @@ export type DevtoolsMsg =
 -- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
 -- `"app:devtools"` (`msg` a `DevtoolsMsg`), `"app:capture"` (`msg` a `CaptureMsg`), `"app:share"` (`msg` a `ShareMsg`), `"app:selection"` (`msg` a `SelectionMsg`), `"app:accessibility"` (`msg` an `AccessibilityMsg`), `"app:status-item"` (`msg` a
--- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:variants"` (`msg` a `VariantsMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
+-- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:variants"` (`msg` a `VariantsMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
 export type Send = {
 	to: string,
 	msg: Data,

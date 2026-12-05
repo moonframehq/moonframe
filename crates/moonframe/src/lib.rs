@@ -29,6 +29,7 @@ mod agent_entries;
 mod agent_files;
 mod alerts;
 mod app;
+mod app_menu;
 mod assets;
 mod awake;
 mod backends;
@@ -86,6 +87,7 @@ mod persist;
 #[path = "persist/sqlite.rs"]
 mod persist;
 mod placement;
+mod privacy;
 mod profiles;
 mod project;
 mod render;

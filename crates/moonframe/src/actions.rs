@@ -120,8 +120,9 @@ pub(crate) fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// The menu bar: the app menu (About, Check for Updates and Beta Releases
-/// when the app names its repository, Quit), the shell's `menus`, then
+/// The menu bar: the app menu (About, the shell's `app` menu's items,
+/// Check for Updates and Beta Releases when the app names its repository,
+/// Quit), the shell's other `menus`, then
 /// View, into which a shell menu called View merges, and the shell's
 /// Window and Help. View's Components… opens the gallery, which lists
 /// every component itself.
@@ -163,12 +164,17 @@ pub(crate) fn menus(shell: &[AppMenu]) -> Vec<Menu> {
         ]);
     }
     app_items.push(MenuItem::action(format!("Quit {title}"), Quit));
-    let mut bar = vec![Menu::new(title.clone()).items(app_items)];
+    let mut app = Menu::new(title.clone()).items(app_items);
+    crate::app_menu::join(&mut app, shell);
+    let mut bar = vec![app];
     let mut view_items = Vec::new();
     let mut edit_items = Vec::new();
     // Window and Help go last, after View, as macOS orders them.
     let mut last = Vec::new();
-    for menu in shell {
+    for menu in shell
+        .iter()
+        .filter(|menu| crate::app_menu::stands_alone(menu))
+    {
         let items = shell_items(menu);
         if menu.title == "View" {
             view_items.extend(items);
@@ -217,7 +223,7 @@ pub(crate) fn menus(shell: &[AppMenu]) -> Vec<Menu> {
 }
 
 /// A shell menu's items, each sending its id when chosen.
-fn shell_items(menu: &AppMenu) -> Vec<MenuItem> {
+pub(crate) fn shell_items(menu: &AppMenu) -> Vec<MenuItem> {
     menu.items
         .iter()
         .map(|entry| match entry {
