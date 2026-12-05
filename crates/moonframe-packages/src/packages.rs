@@ -305,6 +305,9 @@ const GATE_KEYS: &[&str] = &[
     // keep-sorted start
     "accounts",
     "allow",
+    "askers",
+    "editors",
+    "files",
     "folders",
     "recorders",
     "starters",
@@ -353,6 +356,11 @@ const GATED: &[(&str, &str, &[&str])] = &[
         "usage",
         include_str!("../../../app/providers/usage/provider.toml"),
         &["writers"],
+    ),
+    (
+        "words",
+        include_str!("../../../app/providers/words/provider.toml"),
+        &["askers"],
     ),
     // keep-sorted end
 ];

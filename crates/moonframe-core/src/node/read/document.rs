@@ -1,7 +1,7 @@
 //! `ui.document`'s keys: its HTML or file, the messages it sends, and
 //! where to scroll it.
 
-use super::*;
+use {super::*, crate::Chord};
 
 /// The longest `id` `scroll_to` names, and the longest `src`.
 const MAX_ID: usize = 256;
@@ -21,6 +21,7 @@ impl Build for Document {
         "editable",
         "change",
         "done",
+        "app_keys",
     ]];
 
     fn build(_: Element, fields: &Fields, _: &mut Tree<'_>) -> Result<Self, Error> {
@@ -52,7 +53,54 @@ impl Build for Document {
             editable: fields.get("editable")?.unwrap_or(false),
             change: fields.get("change")?,
             done: fields.get("done")?,
+            app_keys: fields
+                .get::<AppKeys>("app_keys")?
+                .map_or_else(Vec::new, |keys| keys.0),
         })
+    }
+}
+
+/// A document's `app_keys`: key names as menus' shortcuts write them
+/// (`/`, `?`, `escape`, `alt-down`), each once.
+struct AppKeys(Vec<Chord>);
+
+impl Read for AppKeys {
+    fn read(value: &Value, cx: &Cx) -> Result<Self, Error> {
+        let keys = Vec::<AppKey>::read(value, cx)?;
+        if keys.len() > MAX_APP_KEYS {
+            return Err(cx.fail(format!("more than {MAX_APP_KEYS} keys")));
+        }
+        let mut chords: Vec<Chord> = Vec::with_capacity(keys.len());
+        for (index, AppKey(chord)) in keys.into_iter().enumerate() {
+            if chords.contains(&chord) {
+                return Err(cx.index(index + 1).fail("the same key as one before it"));
+            }
+            chords.push(chord);
+        }
+        Ok(Self(chords))
+    }
+}
+
+/// The most keys a document hands back.
+const MAX_APP_KEYS: usize = 64;
+
+/// One of `app_keys`: any key a menu's shortcut takes, but none held with
+/// ctrl, cmd or secondary, which the document never hands back.
+struct AppKey(Chord);
+
+impl Read for AppKey {
+    fn read(value: &Value, cx: &Cx) -> Result<Self, Error> {
+        let Value::String(name) = value else {
+            return Err(cx.fail("expected a key name such as `/` or `alt-down`"));
+        };
+        let name = name.to_string_lossy();
+        let chord = Chord::parse_typed(&name).map_err(|problem| cx.fail(problem))?;
+        if chord.ctrl || chord.cmd || chord.secondary {
+            return Err(cx.fail(format!(
+                "`{name}` holds ctrl, cmd or secondary; a document hands back keys with alt and shift only"
+            )));
+        }
+        Ok(Self(chord))
     }
 }
 

@@ -215,3 +215,29 @@ fn an_edit_for_a_mods_window_is_handed_to_it() {
     main.update(|ui, _| ui.edit_where_drawn("counter", bold()));
     assert!(problems(&main).is_empty(), "{:?}", problems(&main));
 }
+
+#[test]
+fn closed_on_a_mods_window_is_refused_on_rune() {
+    let dir = app();
+    let (mut main, _side) = windows(dir.path());
+    main.update(|ui, tx| {
+        ui.request(
+            "shell",
+            Request::Window(WindowRequest::Open {
+                name: "counter".to_owned(),
+                send: None,
+                place: None,
+                size: None,
+                closed: Some(Data::from("counter closed")),
+            }),
+            tx,
+        );
+    });
+    assert!(
+        problems(&main)
+            .iter()
+            .any(|problem| problem.contains("`closed` is heard on GPUI only")),
+        "{:?}",
+        problems(&main)
+    );
+}

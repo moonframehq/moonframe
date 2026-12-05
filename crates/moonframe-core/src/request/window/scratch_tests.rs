@@ -62,8 +62,8 @@ fn a_folder_needs_scratch_state_and_its_keys_need_a_folder() {
             "`state` goes with a folder",
         ),
         (
-            map(&[("open", Data::from("notes")), ("closed", Data::from("x"))]),
-            "`closed` goes with a folder",
+            map(&[("close", Data::from("notes")), ("closed", Data::from("x"))]),
+            "`closed` goes with `open`",
         ),
         (
             map(&[

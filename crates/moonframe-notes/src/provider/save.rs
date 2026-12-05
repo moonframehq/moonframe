@@ -103,7 +103,8 @@ impl Provider {
                 continue;
             };
             let (from, path) = key.clone();
-            let Some(vault) = &self.vault else {
+            let automated = self.automated(&from);
+            let Some(vault) = &mut self.vault else {
                 // No vault to write to: keep it, and say so.
                 answers.push((from, failed(&pending, &path, "no vault is open")));
                 pending.failures += 1;
@@ -112,7 +113,10 @@ impl Provider {
                 continue;
             };
             let stamp = chrono::Local::now().format("%Y-%m-%d %H%M").to_string();
-            match vault.write_file_only(&path, &pending.text, pending.base.as_deref(), &stamp) {
+            let written = vault.acting_as(automated, |vault| {
+                vault.write_file_only(&path, &pending.text, pending.base.as_deref(), &stamp)
+            });
+            match written {
                 Ok((saved, dirty)) => {
                     dirty_paths.extend(dirty);
                     let hash = match &saved {
@@ -138,6 +142,11 @@ impl Provider {
                         answer.extend(saved);
                     }
                     answers.push((from, answer));
+                },
+                // Refused for rewriting what a person wrote: trying again
+                // would be refused again, so the edit is dropped and said so.
+                Err(problem @ crate::Error::Locked(_)) => {
+                    answers.push((from, json!({ "reply": pending.reply, "action": "save", "ok": false, "path": path, "kept": false, "error": problem.to_string() })));
                 },
                 Err(problem) => {
                     tracing::warn!(target: "commonplace", %path, %problem, failures = pending.failures + 1, "save failed; kept for another try");

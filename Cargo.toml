@@ -1,6 +1,7 @@
 [workspace]
 exclude = [
   "app/providers",
+  "crates/moonframe-media/engine",
   "crates/moonframe-provider",
   "examples/portable/app/providers",
   "examples/portable/bench/providers",
@@ -17,11 +18,14 @@ members = [
   "crates/moonframe-diagrams",
   "crates/moonframe-docs",
   "crates/moonframe-documents",
+  "crates/moonframe-edit",
+  "crates/moonframe-edits",
   "crates/moonframe-forge",
   "crates/moonframe-frames",
   "crates/moonframe-git",
   "crates/moonframe-history",
   "crates/moonframe-libtorrent",
+  "crates/moonframe-media",
   "crates/moonframe-mux",
   "crates/moonframe-notes",
   "crates/moonframe-packages",
@@ -73,6 +77,8 @@ anstream = "1"
 anstyle  = "1"
 block2   = "0.6"
 futures  = "0.3"
+# Pure-Rust git history per note in moonframe-notes (no libgit2 C dependency).
+gix      = { default-features = false, features = ["index", "sha1"], version = "0.91" }
 gpui-kit = "=0.9.1"
 # Vector maps drawn on the GPU, for `map-vector`.
 gpui-maps = { default-features = false, version = "0.8.1" }
@@ -134,10 +140,13 @@ moonframe-diagram   = { default-features = false, path = "crates/moonframe-diagr
 moonframe-diagrams  = { path = "crates/moonframe-diagrams" }
 moonframe-docs      = { path = "crates/moonframe-docs" }
 moonframe-documents = { path = "crates/moonframe-documents" }
+moonframe-edit      = { default-features = false, path = "crates/moonframe-edit" }
+moonframe-edits     = { path = "crates/moonframe-edits" }
 moonframe-forge     = { path = "crates/moonframe-forge" }
 moonframe-frames    = { path = "crates/moonframe-frames" }
 moonframe-git       = { path = "crates/moonframe-git" }
 moonframe-history   = { path = "crates/moonframe-history" }
+moonframe-media     = { path = "crates/moonframe-media" }
 moonframe-mux       = { default-features = false, path = "crates/moonframe-mux" }
 moonframe-notes     = { path = "crates/moonframe-notes" }
 moonframe-packages  = { path = "crates/moonframe-packages" }

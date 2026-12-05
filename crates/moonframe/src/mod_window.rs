@@ -18,6 +18,7 @@ use {
     },
     gpui_kit::{
         component::{ActiveTheme as _, Root},
+        prelude::FluentBuilder as _,
         *,
     },
     moonframe_core::{Display, ModWindowSize, ScreenCorner, Titlebar},
@@ -41,6 +42,10 @@ pub(crate) struct ModWindow {
     /// loses it.
     panel: bool,
     keyed: bool,
+    /// Whether a `material` shows behind its layout, so it paints no
+    /// background of its own; and that material, light or dark as the app.
+    material: bool,
+    backdrop: Option<crate::window_material::Backdrop>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -86,6 +91,8 @@ impl ModWindow {
             (None, None) => (display_id, Bounds::centered(display_id, opens, cx)),
         };
         let panel = sizing.place.panel;
+        let material = crate::window_material::drawn(sizing.material);
+        let dark = app.read(cx).dark();
         let options = WindowOptions {
             focus: !crate::background(),
             display_id,
@@ -111,14 +118,25 @@ impl ModWindow {
             } else {
                 WindowKind::Normal
             },
+            window_background: if material {
+                WindowBackgroundAppearance::Transparent
+            } else {
+                WindowBackgroundAppearance::Opaque
+            },
             ..Default::default()
         };
         cx.open_window(options, |window, cx| {
             let view = cx.new(|cx: &mut Context<Self>| {
                 let focus = cx.focus_handle();
                 focus.focus(window, cx);
+                let id = window.window_handle().window_id();
                 let subscriptions = vec![
-                    cx.observe(&app, |_, _, cx| cx.notify()),
+                    cx.observe(&app, |this: &mut Self, app, cx| {
+                        if let Some(backdrop) = &mut this.backdrop {
+                            backdrop.set_dark(app.read(cx).dark());
+                        }
+                        cx.notify();
+                    }),
                     cx.observe_window_bounds(window, |this, window, cx| {
                         this.sync_window(window, cx);
                     }),
@@ -133,9 +151,10 @@ impl ModWindow {
                             }
                         }
                     }),
-                    cx.on_release(|this, cx| {
+                    cx.on_release(move |this, cx| {
                         this.app.update(cx, |app, cx| {
                             app.sync_mod_window(&this.name, None, cx);
+                            app.mod_window_gone(id, cx);
                         });
                     }),
                 ];
@@ -148,11 +167,22 @@ impl ModWindow {
                     zoomed: crate::zoom::scale(),
                     panel,
                     keyed: window.is_window_active(),
+                    material,
+                    backdrop: (sizing.material).filter(|_| material).and_then(|material| {
+                        crate::window_material::Backdrop::attach(window, material, dark)
+                    }),
                 };
                 this.sync_window(window, cx);
                 this
             });
-            cx.new(|cx| Root::new(view, window, cx))
+            cx.new(|cx| {
+                let root = Root::new(view, window, cx);
+                if material {
+                    root.bg(transparent_black())
+                } else {
+                    root
+                }
+            })
         })
         .inspect_err(|error| tracing::warn!("cannot open a mod's window: {error}"))
         .ok()
@@ -258,7 +288,7 @@ impl Render for ModWindow {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.background)
+            .when(!self.material, |this| this.bg(theme.background))
             .text_color(theme.foreground)
             .font_family(theme.font_family.clone())
             .text_size(theme.font_size)

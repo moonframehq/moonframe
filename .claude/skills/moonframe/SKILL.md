@@ -631,7 +631,8 @@ ui.input { id = "docs-address", value = state.page.url, browser = "docs" }  -- i
   in the window takes it back. While it has it, every key goes to the page
   (on macOS ⌘X, ⌘C, ⌘V, ⌘A, ⌘Z and ⇧⌘Z are its edit actions), except
   ⌘Q, ⌘H, ⌥⌘H, ⌘M and ⌘`` ` ``, which stay the app's. A focused terminal
-  never sees them.
+  never sees them. A `ui.document` hands back the keys its `app_keys`
+  lists (see "Documents").
 - **Limits:** `id` is 1 to 64 of `a-z A-Z 0-9 - _`. A mod can have 4
   browsers and the app 16; past that the element shows why.
 - **Linux:** wry has no working GPUI child-view backend there yet, so the
@@ -657,6 +658,7 @@ ui.document {
 	editable = state.editing,
 	change = "change",                -- { msg = "change", html }: keep it, give it back as html
 	done = "done",                    -- { msg = "done", html, edited } as it loses the keyboard
+	app_keys = { "/", "?", "escape", "alt-up", "alt-down" }, -- the app's while it reads
 }
 ```
 
@@ -692,6 +694,19 @@ ui.document {
   given even untouched). An edit that grows
   the document past the 8 MB `html` takes comes with `error` instead of
   `html`.
+- **App keys:** once clicked, the document has the keyboard, so the app's
+  own keys would go dead while the user reads. `app_keys` lists keys it
+  hands back, named as a menu's `shortcut` names them (`/`, `?`,
+  `escape`, `alt-down`, `shift-j`): pressed in the document, each reaches
+  the window as if typed there with nothing focused (an open overlay's or
+  popover's `keys`, mods' `keys`, menus' shortcuts), and the document does
+  nothing with it. If the key focuses something in the window (a search
+  field), the document gives up the keyboard. A key is never handed back
+  while typing in the document (a field, or any of it while `editable`),
+  with ⌘ or Ctrl held (a name with `ctrl`, `cmd` or `secondary` is an
+  error), while composing, or, for Escape, while a popover or modal dialog
+  in the document is open. Plain arrows, Space and the Page keys scroll the
+  document; list them only to take that away.
 - **Lifetime, size, input and what lies over it** are a browser's (see
   "Browsers"): a mod has at most four browsers and documents together.
 - **Elsewhere:** Rune and Linux show a placeholder, so far.
@@ -1316,7 +1331,20 @@ end,
   it away. Not with `display` or `fullscreen`. Only the app's own mods
   (the built-in app, the user's folder, a profile's app package) may open
   a panel: never an installed package's, an embedder's entry or a scratch
-  window, since a panel lies over every app and takes the keyboard. Close a mod's own window
+  window, since a panel lies over every app and takes the keyboard.
+  `closed = <msg>` beside `open` sends `<msg>` back to the asking mod,
+  once, when that window closes (its close button or `close`); asking
+  again replaces the message. It belongs to the window it was asked of: a
+  window closed and opened again in one update reports its own close
+  only. The update that hears it may not open a window (it is refused),
+  so no window is kept from closing. GPUI only; Rune refuses `closed`. A
+  Settings window's opener hears it shut and puts its toolbar back:
+
+  ```lua
+  return state, { { to = "app:window", msg = { open = "settings", closed = "settings closed" } } }
+  ```
+
+  Close a mod's own window
   from its `update` with `{ close = "<mod>" }`: `app:command`
   `close-window` runs in the main window and would close that.
 - `app:window` with a folder, `{ open = "/abs/path/to/mod", state =
@@ -1474,6 +1502,24 @@ the page's arrows stay the page's elsewhere:
 
 ```lua
 ui.column { class = "deck", keys = { left = "dismiss", right = "keep" }, ... }
+```
+
+A held key repeats. A key that decides (approve, send) should act once per
+press: name it in `once`, beside `keys` (a mod's, a row's or column's, an
+overlay's or popover's); its repeats send nothing and reach nothing else,
+while the others (arrows that step through a list) repeat as before. A menu
+item's `once = true` does the same for its shortcut. macOS tells repeats
+apart, so far; elsewhere every press acts.
+
+```lua
+return mod {
+	keys = { enter = "decide", down = "next", up = "previous" },
+	once = { "enter" },
+	menus = { { title = "Review", items = {
+		{ label = "Approve", msg = "approve", shortcut = "secondary-enter", once = true },
+	} } },
+	...
+}
 ```
 
 ## Tabs
@@ -1724,7 +1770,7 @@ Text-like elements take their main value positionally:
 | `ui.diagram { id = "flow", document = { nodes = ..., edges = ... } }` | `id`, `shapes`/`links` or `document`, `mode`, `tool`, `selected`, `highlight`, `camera`, `scroll`, `class`, `style` | a diagram drawn and laid out in Rust (the `diagram` feature, in the starter): flows laid out in layers or placed, sequence diagrams, pan and zoom; `mode = "edit"` selects, drags, resizes, connects and creates, sending `selected`, `moved`, `resized`, `created`, `connected`, `deleted`, `edited` to this mod, which keeps the document. See "A diagram" |
 | `ui.view { name = "editor", id = "main", props = {...} }` | `name`, `id`, `props`, `class`, `style` | a view the app writes in Rust (apps on the library only; the starter registers none), kept by mod and `id`, told when `props` change; its messages reach this mod's `update`. See "Extending the host" |
 | `ui.browser { id = "docs", url = "https://example.com" }` | `id`, `url`, `zoom`, `navigate`, `loading`, `class`, `style` | a web page in a native view that fills the space it gets; see "Browsers" |
-| `ui.document { html = state.html }` | `id`, `html` or `src`, `link`, `scroll`, `scroll_to`, `select`, `editable`, `change`, `done`, `class`, `style` | HTML shown sealed (no script, no network, light or dark as the app), or edited in place; see "Documents" |
+| `ui.document { html = state.html }` | `id`, `html` or `src`, `link`, `scroll`, `scroll_to`, `select`, `editable`, `change`, `done`, `app_keys`, `class`, `style` | HTML shown sealed (no script, no network, light or dark as the app), or edited in place; see "Documents" |
 | `ui.markdown "# Notes"` | `text`, `link`, `tooltips`, `to`, `grow`, `scroll`, `width`, `height`, `max_width`, `class`, `style` | markdown the host renders (headings, emphasis, lists, task lists, tables, quotes, highlighted code), up to 1 MiB; a link click sends `link` with `url` added, nothing opens by itself; pictures load only with `images` (from files a `ui.image` could show), except a picture titled `emoji` (`![:party:](~/.cache/moonframe/images/emoji/party.png "emoji")`), drawn inline at the line's height from the image cache alone, its alt text standing in until it loads. A link shows its title (`[text](url "title")`) on hover while every link to that address has the same one, or what `tooltips = { [url] = text }` gives for its address: where a wrapped (scanned) address really leads |
 | `ui.input { id = "q", value = state.q, change = "q" }` | `id`, `value`, `placeholder`, `change`, `submit`, `keys`, `to`, `multiline`, `rows`, `disabled`, `focus`, `mono`, `secret`, `paste`, `width`, `grow`, `browser`, `class`, `style` | a text field the host edits (caret, selection, IME, undo); see "Text input" |
 | `ui.icon "cpu"` | `name`, `tone`, `size`, `spin`, extras | a bundled icon at the text's size and color: Lucide glyphs (`git-branch`, `git-pull-request`, `circle-dot`, `terminal`, `pin`, `trash-2`, ...), agent logos `agent-claude` `agent-codex` `agent-gemini` `agent-cursor` `agent-copilot` `agent-opencode` `agent-amp` `agent-droid` `agent-kiro` `agent-qwen` `agent-grok`, and brands `brand-anthropic` `brand-openai` `brand-mistral` `brand-ollama` `brand-github` `brand-gitlab` `brand-linkedin` `brand-x` `brand-slack` `brand-wikipedia` `brand-google-scholar`. An unknown name is an error that lists them all (also in `types/moonframe.d.luau` as `IconName`). `spin = true` turns it, for loaders |
@@ -2181,6 +2227,24 @@ return mod {
   compositor that insists on its own frame keeps it (then
   `app.window.titlebar` says `"system"`). `"system"` (the default) is the
   normal title bar.
+- A mod's own window (not the shell's) also takes `material = "sidebar"`:
+  macOS's translucent sidebar backdrop shows wherever its layout paints no
+  background, light or dark as the app is, and greys while another window
+  is in front. Give the page beside the list a background of its own. Off
+  macOS the theme's background stays.
+
+  ```lua
+  return mod {
+  	title = "Settings",
+  	window = { titlebar = "hidden", traffic_lights = { x = 18, y = 18 }, material = "sidebar" },
+  	view = function(state)
+  		return ui.row { grow = true,
+  			ui.column { drag = true, style = { width = 200, padding = { 52, 10, 10, 10 } }, list(state) },
+  			ui.column { grow = true, style = { background = "background", padding = 24 }, page(state) },
+  		}
+  	end,
+  }
+  ```
 - **It applies when the window opens.** GPUI can't change a window's frame
   later, so after editing `window`, restart the app (the window says so).
 - Give the layout a `drag = true` row: with the title bar hidden it is the

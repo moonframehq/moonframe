@@ -32,7 +32,7 @@ impl MoonframeApp {
             cmd: modifiers.platform,
         };
         let mac = cfg!(target_os = "macos");
-        self.run_menu_item_where(None, window, cx, |_, item| {
+        self.run_menu_item_where(None, Some(&keystroke.key), window, cx, |_, item| {
             item.shortcut
                 .as_ref()
                 .is_some_and(|chord| chord.types_text() && chord.matches(&pressed, mac))
@@ -49,7 +49,12 @@ impl MoonframeApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.run_menu_item_where(front, window, cx, |_, item| {
+        // The key after its modifiers (`cmd-enter`'s `enter`, `cmd--`'s `-`).
+        let key = match keystroke.rsplit('-').next() {
+            Some("") | None => "-",
+            Some(key) => key,
+        };
+        self.run_menu_item_where(front, Some(key), window, cx, |_, item| {
             item.shortcut.as_ref().is_some_and(|chord| {
                 !chord.types_text() && crate::actions::keystroke(chord) == keystroke
             })
@@ -65,23 +70,25 @@ impl MoonframeApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.run_menu_item_where(front, window, cx, |title, item| item.id(title) == id) {
+        if !self.run_menu_item_where(front, None, window, cx, |title, item| item.id(title) == id) {
             tracing::warn!("no menu item {:?} any more", id.replace('\u{1f}', " > "));
         }
     }
 
     /// Runs the first shell menu item `matches` picks (given its menu's
-    /// title) in the window in front: with a mod's window there, `front`,
-    /// its message says so as `window = "<mod>"` and its command acts on
-    /// that window. Returns whether there was one.
+    /// title) in the window in front, by its shortcut's `key` when a key
+    /// ran it: with a mod's window there, `front`, its message says so as
+    /// `window = "<mod>"` and its command acts on that window. Returns
+    /// whether there was one.
     fn run_menu_item_where(
         &mut self,
         front: Option<&str>,
+        key: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
         matches: impl Fn(&str, &moonframe_core::MenuCommand) -> bool,
     ) -> bool {
-        let action = self.workspace.menus().iter().find_map(|menu| {
+        let item = self.workspace.menus().iter().find_map(|menu| {
             menu.items.iter().find_map(|entry| match entry {
                 // An `app` row the bar left out for taking a host row's
                 // label runs by neither its id nor its shortcut.
@@ -89,23 +96,31 @@ impl MoonframeApp {
                     if matches(&menu.title, item)
                         && !crate::app_menu::hidden(&menu.title, item) =>
                 {
-                    Some(item.action.clone())
+                    Some((item.action.clone(), item.once))
                 },
                 _ => None,
             })
         });
-        let action = match (action, front) {
-            (Some(Action::Send { to, msg }), Some(front)) => Some(Action::Send {
-                to,
-                msg: moonframe_core::with_fields(
-                    &msg,
-                    [("window".to_owned(), Data::from(front))].into(),
-                ),
-            }),
-            (action, _) => action,
-        };
-        match action {
-            Some(action) => {
+        match item {
+            // Its held shortcut's repeat, for an item that runs once per
+            // press: taken, running nothing.
+            Some((_, true)) if crate::key_repeat::repeating() => true,
+            Some((action, once)) => {
+                // Its key's repeats then go nowhere, whatever it opens
+                // or closes.
+                if let Some(key) = key.filter(|_| once) {
+                    crate::key_repeat::acted_once(key);
+                }
+                let action = match (action, front) {
+                    (Action::Send { to, msg }, Some(front)) => Action::Send {
+                        to,
+                        msg: moonframe_core::with_fields(
+                            &msg,
+                            [("window".to_owned(), Data::from(front))].into(),
+                        ),
+                    },
+                    (action, _) => action,
+                };
                 self.dispatch(SHELL, &action, window, cx);
                 true
             },
