@@ -42,3 +42,40 @@ fn a_held_key_that_acts_once_sends_once(cx: &mut TestAppContext) {
         "|decide|next|approve|skip|shut|yes|next|skip|yes"
     );
 }
+
+/// A page whose Enter decides, under a sheet whose Enter closes it once.
+const SHEET: &str = r##"
+return mod {
+	keys = { enter = "decide" },
+	init = function() return { log = "", open = true } end,
+	update = function(state, msg)
+		if msg == "shut" then state.open = false end
+		logged(state, msg)
+	end,
+	view = function(state)
+		return shell(state, ui.column {
+			ui.text "page",
+			ui.overlay { open = state.open, keys = { enter = "shut" }, once = { "enter" }, content = ui.text "sheet" },
+		})
+	end,
+}
+"##;
+
+#[gpui_kit::test]
+fn a_key_that_acted_once_keeps_its_repeats_once_its_sheet_closes(cx: &mut TestAppContext) {
+    let mut window = open(cx, SHEET);
+    window.keys("enter");
+    assert_eq!(window.log(), "|shut");
+    // Held: the page behind never hears its repeats.
+    TYPED_AS_REPEATS.set(true);
+    window.keys("enter");
+    window.keys("enter");
+    TYPED_AS_REPEATS.set(false);
+    assert_eq!(window.log(), "|shut");
+    // A new press is the page's.
+    window.keys("enter");
+    TYPED_AS_REPEATS.set(true);
+    window.keys("enter");
+    TYPED_AS_REPEATS.set(false);
+    assert_eq!(window.log(), "|shut|decide|decide");
+}

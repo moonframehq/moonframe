@@ -62,6 +62,11 @@ pub(crate) fn intercept(cx: &mut Context<MoonframeApp>) -> Subscription {
                 if !app.owns(window.window_handle().window_id()) {
                     return false;
                 }
+                // The repeats of a key that acted once go nowhere, even
+                // once what took its press has closed.
+                if crate::key_repeat::swallowed(&event.keystroke.key) {
+                    return true;
+                }
                 match app.layer_keystroke(&event.keystroke, window, cx) {
                     Taken::Sent => true,
                     Taken::Blocked(layer) => {
@@ -143,7 +148,10 @@ impl MoonframeApp {
             .keys
             .answer(top.dismiss.as_ref(), &pressed, MAC, typing, repeat)
         {
-            KeyAnswer::Send(msg) => {
+            answer @ (KeyAnswer::Send(msg) | KeyAnswer::SendOnce(msg)) => {
+                if matches!(answer, KeyAnswer::SendOnce(_)) {
+                    crate::key_repeat::acted_once(&keystroke.key);
+                }
                 let action = Action::Send {
                     to: top.to.clone(),
                     msg: msg.clone(),
@@ -183,6 +191,10 @@ impl MoonframeApp {
             .find_map(
                 |stack| match stack.keys.answer(None, &pressed, MAC, typing, repeat) {
                     KeyAnswer::Send(msg) => Some(Some((stack.owner.clone(), msg.clone()))),
+                    KeyAnswer::SendOnce(msg) => {
+                        crate::key_repeat::acted_once(&keystroke.key);
+                        Some(Some((stack.owner.clone(), msg.clone())))
+                    },
                     KeyAnswer::Held => Some(None),
                     KeyAnswer::Free => None,
                 },
@@ -253,6 +265,10 @@ impl MoonframeApp {
             .filter_map(
                 |(owner, keys)| match keys.answer(None, &pressed, MAC, false, repeat) {
                     KeyAnswer::Send(msg) => Some((owner.to_owned(), msg.clone())),
+                    KeyAnswer::SendOnce(msg) => {
+                        crate::key_repeat::acted_once(&keystroke.key);
+                        Some((owner.to_owned(), msg.clone()))
+                    },
                     KeyAnswer::Held => {
                         held = true;
                         None

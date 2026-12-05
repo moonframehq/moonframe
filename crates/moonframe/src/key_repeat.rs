@@ -2,6 +2,34 @@
 //! menu items that act once per press (`once`). macOS
 //! says so of the key event it is delivering; elsewhere every key is taken
 //! as a press, so far.
+//!
+//! A key that acted once is remembered for the rest of its press, so its
+//! repeats go nowhere even after what took it is gone: an overlay that
+//! Enter closed must not hand Enter's repeats to the page behind.
+
+use std::cell::RefCell;
+
+thread_local! {
+    /// The key whose press acted once, until another key is pressed.
+    static ACTED_ONCE: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Whether the keystroke of `key` being handled is the repeat of a press
+/// that acted once, to be swallowed. A new press forgets the last one.
+pub(crate) fn swallowed(key: &str) -> bool {
+    ACTED_ONCE.with_borrow_mut(|acted| {
+        if !repeating() {
+            *acted = None;
+            return false;
+        }
+        acted.as_deref() == Some(key)
+    })
+}
+
+/// `key`'s press acted once: its repeats are swallowed from now on.
+pub(crate) fn acted_once(key: &str) {
+    ACTED_ONCE.set(Some(key.to_owned()));
+}
 
 #[cfg(test)]
 thread_local! {

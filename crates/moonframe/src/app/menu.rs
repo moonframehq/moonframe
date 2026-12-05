@@ -32,7 +32,7 @@ impl MoonframeApp {
             cmd: modifiers.platform,
         };
         let mac = cfg!(target_os = "macos");
-        self.run_menu_item_where(window, cx, |_, item| {
+        self.run_menu_item_where(Some(&keystroke.key), window, cx, |_, item| {
             item.shortcut
                 .as_ref()
                 .is_some_and(|chord| chord.types_text() && chord.matches(&pressed, mac))
@@ -47,7 +47,12 @@ impl MoonframeApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.run_menu_item_where(window, cx, |_, item| {
+        // The key after its modifiers (`cmd-enter`'s `enter`, `cmd--`'s `-`).
+        let key = match keystroke.rsplit('-').next() {
+            Some("") | None => "-",
+            Some(key) => key,
+        };
+        self.run_menu_item_where(Some(key), window, cx, |_, item| {
             item.shortcut.as_ref().is_some_and(|chord| {
                 !chord.types_text() && crate::actions::keystroke(chord) == keystroke
             })
@@ -56,15 +61,17 @@ impl MoonframeApp {
 
     /// Runs the shell menu item `id`, as a click from the shell would.
     pub(super) fn run_menu_item(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.run_menu_item_where(window, cx, |title, item| item.id(title) == id) {
+        if !self.run_menu_item_where(None, window, cx, |title, item| item.id(title) == id) {
             tracing::warn!("no menu item {:?} any more", id.replace('\u{1f}', " > "));
         }
     }
 
     /// Runs the first shell menu item `matches` picks (given its menu's
-    /// title). Returns whether there was one.
+    /// title), by its shortcut's `key` when a key ran it. Returns whether
+    /// there was one.
     fn run_menu_item_where(
         &mut self,
+        key: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
         matches: impl Fn(&str, &moonframe_core::MenuCommand) -> bool,
@@ -86,7 +93,12 @@ impl MoonframeApp {
             // Its held shortcut's repeat, for an item that runs once per
             // press: taken, running nothing.
             Some((_, true)) if crate::key_repeat::repeating() => true,
-            Some((action, _)) => {
+            Some((action, once)) => {
+                // Its key's repeats then go nowhere, whatever it opens
+                // or closes.
+                if let Some(key) = key.filter(|_| once) {
+                    crate::key_repeat::acted_once(key);
+                }
                 self.dispatch(SHELL, &action, window, cx);
                 true
             },

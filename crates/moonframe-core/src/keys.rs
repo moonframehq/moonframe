@@ -223,6 +223,10 @@ pub struct Once(pub Vec<Chord>);
 pub enum KeyAnswer<'a> {
     /// It sends this message.
     Send(&'a Data),
+    /// The press of a key that acts once: it sends this message, and the
+    /// host swallows the held key's repeats wherever they would go, even
+    /// once this key's element has gone.
+    SendOnce(&'a Data),
     /// A held key's repeat of one that acts once: nothing is sent, and the
     /// keystroke goes no further.
     Held,
@@ -248,13 +252,14 @@ impl Keys {
         typing: bool,
     ) -> Option<&'a Data> {
         match self.answer(dismiss, pressed, mac, typing, false) {
-            KeyAnswer::Send(msg) => Some(msg),
+            KeyAnswer::Send(msg) | KeyAnswer::SendOnce(msg) => Some(msg),
             KeyAnswer::Held | KeyAnswer::Free => None,
         }
     }
 
     /// As [`Keys::message`], knowing whether `pressed` is a held key's
-    /// `repeat`: a repeat of one of the keys `once` names is [held]
+    /// `repeat`: a press of one of the keys `once` names sends once
+    /// (`KeyAnswer::SendOnce`), and its repeats are held
     /// (`KeyAnswer::Held`), sending nothing.
     pub fn answer<'a>(
         &'a self,
@@ -269,10 +274,10 @@ impl Keys {
             .iter()
             .find(|(chord, _)| !(typing && chord.types_text()) && chord.matches(pressed, mac))
         {
-            return if repeat && self.1.0.contains(chord) {
-                KeyAnswer::Held
-            } else {
-                KeyAnswer::Send(msg)
+            return match (self.1.0.contains(chord), repeat) {
+                (true, true) => KeyAnswer::Held,
+                (true, false) => KeyAnswer::SendOnce(msg),
+                (false, _) => KeyAnswer::Send(msg),
             };
         }
         let escape = Chord::plain("escape");

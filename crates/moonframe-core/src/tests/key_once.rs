@@ -25,7 +25,7 @@ fn a_key_named_in_once_takes_a_held_keys_repeats_silently() {
     let enter = pressed("enter");
     assert_eq!(
         keys.answer(None, &enter, true, false, false),
-        KeyAnswer::Send(&Data::from("decide"))
+        KeyAnswer::SendOnce(&Data::from("decide"))
     );
     // Its repeats send nothing, and go no further.
     assert_eq!(
