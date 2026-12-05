@@ -40,6 +40,40 @@ fn a_browser_reads_what_it_blocks_and_hides() {
 }
 
 #[test]
+fn long_lists_and_strings_are_refused_before_they_are_copied() {
+    // One long string, many times: refused by count or length, not copied.
+    let many = |what: &str, count: usize| {
+        format!(
+            "(function() local t = {{}} for i = 1, {count} do t[i] = {what} end return t end)()"
+        )
+    };
+    for (keys, said) in [
+        (
+            format!("block = {}", many(r#""ads.example""#, 20_001)),
+            "more than 20000 hosts",
+        ),
+        (
+            format!("block = {}", many(r#"string.rep("a", 16000)"#, 3)),
+            "longer than 253 bytes",
+        ),
+        (
+            format!(r#"hide = {{ ["*"] = {} }}"#, many(r#"".ad""#, 5_001)),
+            "more than 5000 selectors",
+        ),
+        (
+            format!(
+                r#"hide = {{ ["*"] = {} }}"#,
+                many(r#"string.rep("a", 16000)"#, 3)
+            ),
+            "at most 1024 bytes",
+        ),
+    ] {
+        let error = browser(&keys).unwrap_err();
+        assert!(error.contains(said), "{said}: {error}");
+    }
+}
+
+#[test]
 fn hosts_and_selectors_are_checked() {
     for (keys, said) in [
         (r#"block = { "https://ads.example" }"#, "not a host name"),
