@@ -445,3 +445,18 @@ fn a_copied_id_cannot_pass_for_a_renamed_note() {
         "{restored}"
     );
 }
+
+#[test]
+fn a_working_file_past_the_note_limit_is_not_diffed() {
+    let (temp, mut vault) = fresh_vault();
+    vault
+        .create("notes/Big.md", "# Big\n\nSmall at first.\n")
+        .unwrap();
+    let version = vault.node_history("notes/Big.md", 1, None).unwrap()[0]
+        .oid
+        .clone();
+    let huge = "line of text\n".repeat(400_000);
+    fs::write(temp.path().join("notes/Big.md"), huge).unwrap();
+    let refused = vault.node_diff("notes/Big.md", &version, None).unwrap_err();
+    assert!(matches!(refused, Error::Invalid(_)), "{refused}");
+}

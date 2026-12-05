@@ -437,8 +437,16 @@ impl History {
         if !repo_has_file(&file) {
             return Err(Error::NotFound(path.to_string()));
         }
+        // A synced folder may bring a file of any size: past what a note
+        // may be, there is no diff of it.
+        let Some(working) = read_capped(&file) else {
+            return Err(Error::Invalid(format!(
+                "{path} is larger than {} bytes",
+                crate::scan::MAX_FILE
+            )));
+        };
         let repo = self.open_repo()?;
-        let working = || std::fs::read_to_string(&file).unwrap_or_default();
+        let working = || String::from_utf8_lossy(&working).into_owned();
         let mut from_text = self.read(from_oid, path)?;
         let (to_label, mut to_text) = match to_oid {
             Some(oid) => (oid.to_string(), self.read(oid, path)?),
@@ -519,7 +527,7 @@ impl History {
         let repo = self.open_repo()?;
         let now = crate::vault_file(&self.root, path)
             .ok()
-            .and_then(|file| std::fs::read(file).ok())
+            .and_then(|file| read_capped(&file))
             .or_else(|| {
                 repo::head_commit_id(&repo).and_then(|head| repo::blob_at(&repo, head, path))
             });
@@ -563,6 +571,20 @@ impl History {
         self.cache.keep_locks(head.as_deref(), path, &locks);
         Ok(locks)
     }
+}
+
+/// `file`'s bytes, or `None` when it cannot be read or holds more than a
+/// note may (`scan::MAX_FILE`): read through a limit, so a file growing
+/// after its size was checked is caught too.
+fn read_capped(file: &Path) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    let mut bytes = Vec::new();
+    std::fs::File::open(file)
+        .ok()?
+        .take(crate::scan::MAX_FILE + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() as u64 <= crate::scan::MAX_FILE).then_some(bytes)
 }
 
 /// Whether `file` is a regular, non-symlink file.

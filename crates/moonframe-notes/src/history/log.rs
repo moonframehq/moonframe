@@ -267,7 +267,10 @@ pub(super) fn diff_texts(
     old_text: &str,
     new_text: &str,
 ) -> NodeDiff {
-    let diff = TextDiff::from_lines(old_text, new_text);
+    // Past the deadline the diff comes out coarser, never slower.
+    let diff = TextDiff::configure()
+        .deadline(std::time::Instant::now() + std::time::Duration::from_secs(1))
+        .diff_lines(old_text, new_text);
     let lines = diff
         .iter_all_changes()
         .map(|change| DiffLine {
