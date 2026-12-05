@@ -2859,6 +2859,13 @@ export type DocumentProps = {
 	-- and `edited`, whether it was typed into since the last `done` (or
 	-- since it loaded): skip saving a blur that changed nothing.
 	done: Data,
+	-- Keys the document hands back to the app while it has the keyboard,
+	-- named as a menu's `shortcut` (`"/"`, `"?"`, `"escape"`,
+	-- `"alt-down"`): each reaches the window as if typed with nothing
+	-- focused, never while typing in the document, and Escape not while a
+	-- popover or modal dialog in it is open. No `ctrl`, `cmd` or
+	-- `secondary`.
+	app_keys: { string }?,
 	[number]: string,
 }
 
