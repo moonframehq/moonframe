@@ -638,7 +638,8 @@ ui.input { id = "docs-address", value = state.page.url, browser = "docs" }  -- i
   in the window takes it back. While it has it, every key goes to the page
   (on macOS ⌘X, ⌘C, ⌘V, ⌘A, ⌘Z and ⇧⌘Z are its edit actions), except
   ⌘Q, ⌘H, ⌥⌘H, ⌘M and ⌘`` ` ``, which stay the app's. A focused terminal
-  never sees them.
+  never sees them. A `ui.document` hands back the keys its `app_keys`
+  lists (see "Documents").
 - **Limits:** `id` is 1 to 64 of `a-z A-Z 0-9 - _`. A mod can have 4
   browsers and the app 16; past that the element shows why.
 - **Linux:** wry has no working GPUI child-view backend there yet, so the
@@ -664,6 +665,7 @@ ui.document {
 	editable = state.editing,
 	change = "change",                -- { msg = "change", html }: keep it, give it back as html
 	done = "done",                    -- { msg = "done", html, edited } as it loses the keyboard
+	app_keys = { "/", "?", "escape", "alt-up", "alt-down" }, -- the app's while it reads
 }
 ```
 
@@ -699,6 +701,19 @@ ui.document {
   given even untouched). An edit that grows
   the document past the 8 MB `html` takes comes with `error` instead of
   `html`.
+- **App keys:** once clicked, the document has the keyboard, so the app's
+  own keys would go dead while the user reads. `app_keys` lists keys it
+  hands back, named as a menu's `shortcut` names them (`/`, `?`,
+  `escape`, `alt-down`, `shift-j`): pressed in the document, each reaches
+  the window as if typed there with nothing focused (an open overlay's or
+  popover's `keys`, mods' `keys`, menus' shortcuts), and the document does
+  nothing with it. If the key focuses something in the window (a search
+  field), the document gives up the keyboard. A key is never handed back
+  while typing in the document (a field, or any of it while `editable`),
+  with ⌘ or Ctrl held (a name with `ctrl`, `cmd` or `secondary` is an
+  error), while composing, or, for Escape, while a popover or modal dialog
+  in the document is open. Plain arrows, Space and the Page keys scroll the
+  document; list them only to take that away.
 - **Lifetime, size, input and what lies over it** are a browser's (see
   "Browsers"): a mod has at most four browsers and documents together.
 - **Elsewhere:** Rune and Linux show a placeholder, so far.
@@ -1137,6 +1152,18 @@ end,
   read other apps (macOS's Accessibility permission, which
   `app:selection` needs), heard back as `trusted`; with `prompt = true`
   macOS asks the user (the app may need opening again once allowed).
+- `app:privacy`, `msg` `{ check = <pane>, prompt?, reply }` or
+  `{ open = <pane> }`: what macOS guards in System Settings' Privacy &
+  Security, for a mod's permissions page. `check` answers with `reply`
+  plus `allowed` (and `check`, the pane), read without asking unless
+  `prompt = true` (then macOS asks, and the app may need opening again
+  once allowed; the answer comes back later, never holding the window);
+  `open` opens System Settings at that pane, where the user turns it on,
+  held to `app:open`'s pace (a few in a burst, then refused). Panes: `"accessibility"` (reading other apps, as
+  `app:selection` does; the same as `app:accessibility`) and
+  `"screen-recording"` (reading the screen, as `app:capture` does). Only
+  those: `app:open` takes web addresses alone. Off macOS nothing is
+  guarded this way: `allowed` is false and `open` does nothing.
 - `app:share`, `msg` `{ url?, text?, files?, reply? }`: the system's share
   menu (macOS's share picker: Mail, Messages, AirDrop, Notes, Copy...) at
   the pointer, so send it from the click that asks. `url` is a web address
@@ -1719,7 +1746,7 @@ Text-like elements take their main value positionally:
 | `ui.diagram { id = "flow", document = { nodes = ..., edges = ... } }` | `id`, `shapes`/`links` or `document`, `mode`, `tool`, `selected`, `highlight`, `camera`, `scroll`, `class`, `style` | a diagram drawn and laid out in Rust (the `diagram` feature, in the starter): flows laid out in layers or placed, sequence diagrams, pan and zoom; `mode = "edit"` selects, drags, resizes, connects and creates, sending `selected`, `moved`, `resized`, `created`, `connected`, `deleted`, `edited` to this mod, which keeps the document. See "A diagram" |
 | `ui.view { name = "editor", id = "main", props = {...} }` | `name`, `id`, `props`, `class`, `style` | a view the app writes in Rust (apps on the library only; the starter registers none), kept by mod and `id`, told when `props` change; its messages reach this mod's `update`. See "Extending the host" |
 | `ui.browser { id = "docs", url = "https://example.com" }` | `id`, `url`, `zoom`, `navigate`, `loading`, `class`, `style` | a web page in a native view that fills the space it gets; see "Browsers" |
-| `ui.document { html = state.html }` | `id`, `html` or `src`, `link`, `scroll`, `scroll_to`, `select`, `editable`, `change`, `done`, `class`, `style` | HTML shown sealed (no script, no network, light or dark as the app), or edited in place; see "Documents" |
+| `ui.document { html = state.html }` | `id`, `html` or `src`, `link`, `scroll`, `scroll_to`, `select`, `editable`, `change`, `done`, `app_keys`, `class`, `style` | HTML shown sealed (no script, no network, light or dark as the app), or edited in place; see "Documents" |
 | `ui.markdown "# Notes"` | `text`, `link`, `tooltips`, `to`, `grow`, `scroll`, `width`, `height`, `max_width`, `class`, `style` | markdown the host renders (headings, emphasis, lists, task lists, tables, quotes, highlighted code), up to 1 MiB; a link click sends `link` with `url` added, nothing opens by itself; pictures load only with `images` (from files a `ui.image` could show), except a picture titled `emoji` (`![:party:](~/.cache/moonframe/images/emoji/party.png "emoji")`), drawn inline at the line's height from the image cache alone, its alt text standing in until it loads. A link shows its title (`[text](url "title")`) on hover while every link to that address has the same one, or what `tooltips = { [url] = text }` gives for its address: where a wrapped (scanned) address really leads |
 | `ui.input { id = "q", value = state.q, change = "q" }` | `id`, `value`, `placeholder`, `change`, `submit`, `keys`, `to`, `multiline`, `rows`, `disabled`, `focus`, `mono`, `secret`, `paste`, `width`, `grow`, `browser`, `class`, `style` | a text field the host edits (caret, selection, IME, undo); see "Text input" |
 | `ui.icon "cpu"` | `name`, `tone`, `size`, `spin`, extras | a bundled icon at the text's size and color: Lucide glyphs (`git-branch`, `git-pull-request`, `circle-dot`, `terminal`, `pin`, `trash-2`, ...), agent logos `agent-claude` `agent-codex` `agent-gemini` `agent-cursor` `agent-copilot` `agent-opencode` `agent-amp` `agent-droid` `agent-kiro` `agent-qwen` `agent-grok`, and brands `brand-anthropic` `brand-openai` `brand-mistral` `brand-ollama` `brand-github` `brand-gitlab` `brand-linkedin` `brand-x` `brand-slack` `brand-wikipedia` `brand-google-scholar`. An unknown name is an error that lists them all (also in `types/moonframe.d.luau` as `IconName`). `spin = true` turns it, for loaders |
@@ -1823,7 +1850,14 @@ on a right-click, to open a context menu (with `to` like `msg`);
 `accessibility_label = "text"` (row, column, button, item) names the
 control for VoiceOver and UI checks, else an icon-only button takes its
 `tooltip` and a clickable row or column its `tooltip` or the words inside
-it. `selected =
+it. `held = true` (row, column, button, item, with `msg`) adds the keys
+held to the click's message, `shift`, `alt`, `ctrl`, `cmd` and `secondary`
+(⌘ on macOS, Ctrl elsewhere), each `true` when held (a non-table message
+arrives as `{ msg = ... }`), for a ⌘-click or ⇧-click selection; unlike
+`pointer`, it leaves a `carry` on the same row dragging:
+`ui.row { msg = { select = file.path }, held = true, carry = file.path, ... }`
+then `if msg.secondary then toggle(msg.select) elseif msg.shift then
+extend(msg.select) else only(msg.select) end`. `selected =
 true` on a row or column matches `:selected` rules, for tabs and segments.
 
 **Actions:** `msg = <data>` calls `update(state, msg)` on the mod that drew the
@@ -2169,6 +2203,24 @@ return mod {
   compositor that insists on its own frame keeps it (then
   `app.window.titlebar` says `"system"`). `"system"` (the default) is the
   normal title bar.
+- A mod's own window (not the shell's) also takes `material = "sidebar"`:
+  macOS's translucent sidebar backdrop shows wherever its layout paints no
+  background, light or dark as the app is, and greys while another window
+  is in front. Give the page beside the list a background of its own. Off
+  macOS the theme's background stays.
+
+  ```lua
+  return mod {
+  	title = "Settings",
+  	window = { titlebar = "hidden", traffic_lights = { x = 18, y = 18 }, material = "sidebar" },
+  	view = function(state)
+  		return ui.row { grow = true,
+  			ui.column { drag = true, style = { width = 200, padding = { 52, 10, 10, 10 } }, list(state) },
+  			ui.column { grow = true, style = { background = "background", padding = 24 }, page(state) },
+  		}
+  	end,
+  }
+  ```
 - **It applies when the window opens.** GPUI can't change a window's frame
   later, so after editing `window`, restart the app (the window says so).
 - Give the layout a `drag = true` row: with the title bar hidden it is the
@@ -2194,7 +2246,13 @@ return mod {
 The shell (`main.luau` only) can add menus to the menu bar and say what the
 About panel shows. The host puts its app menu first (About <App>, Quit, named
 after the app's title), then the shell's menus, then View (a shell menu titled
-"View" merges into it), and the shell's Window and Help last. An Edit menu
+"View" merges into it), and the shell's Window and Help last. A shell menu
+titled `"app"` is no menu of its own: its items join the app menu right after
+About, between lines (an app's own Check for Updates…, Include Beta Releases
+with `checked = { beta = true }`, Changelog), in a host's bar too. A row
+named like one the app menu already has (Quit, About, Moonframe's Check for
+Updates… when the app names its repository) or Developer Mode is left out,
+shortcut and all: those stay the host's. An Edit menu
 (Undo, Redo, Cut, Copy, Paste, Select All, acting on the field or selectable
 text in focus, each enabled only when that takes it) comes after the shell's
 File, or after the app menu; a shell menu titled "Edit" joins its items after

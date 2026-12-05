@@ -89,9 +89,9 @@ impl Render for Gallery {
             .bg(theme.background)
             .shadow_xs()
             .into_any_element();
-        let (content, animating) = self
-            .app
-            .update(cx, |app, cx| app.gallery_content(&query, search, cx));
+        let (content, animating) = self.app.update(cx, |app, cx| {
+            app.gallery_content(&query, search, window, cx)
+        });
         if animating {
             window.request_animation_frame();
         }

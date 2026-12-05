@@ -257,6 +257,8 @@ impl Provider {
     }
 
     fn write_enhanced(&mut self, done: &Finished) -> Value {
+        // Written for the mod that asked, held to the locks if it is an agent.
+        let automated = self.automated(&done.owner);
         let (text, titled) = urls::rewrite(&done.base, &done.links, &done.found.titles);
         let mut answer = json!({ "reply": done.reply, "action": "enhance", "ok": true, "path": done.path, "titled": titled, "icons": done.found.icons });
         if titled == 0 {
@@ -271,12 +273,15 @@ impl Provider {
             answer["error"] = json!("another vault was opened meanwhile; nothing was written");
             return answer;
         };
-        match vault.write(
-            &done.path,
-            &text,
-            Some(&done.base),
-            &super::actions::stamp(),
-        ) {
+        let written = vault.acting_as(automated, |vault| {
+            vault.write(
+                &done.path,
+                &text,
+                Some(&done.base),
+                &super::actions::stamp(),
+            )
+        });
+        match written {
             Ok(Saved::Conflict { copy, .. }) => answer["conflict"] = json!(copy),
             Ok(_) => {},
             Err(problem) => {

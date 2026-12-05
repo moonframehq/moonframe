@@ -60,7 +60,7 @@ const FRAME: &[&str] = &[
 ];
 const LOOK: &[&str] = &["class", "style", "state"];
 const ACTION: &[&str] = &["msg", "to", "command", "browser", "window"];
-const EXTRAS: &[&str] = &["tooltip", "context", "copy", "accessibility_label"];
+const EXTRAS: &[&str] = &["tooltip", "context", "copy", "accessibility_label", "held"];
 /// What elements without a click take of [`EXTRAS`]: all but the
 /// `accessibility_label`, and the `to` a `context` message goes to.
 const ATTACHED: &[&str] = &["tooltip", "context", "copy", "to"];

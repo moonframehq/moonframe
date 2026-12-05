@@ -16,6 +16,7 @@
 //! `loading` messages it asked for.
 
 // keep-sorted start
+mod app_keys;
 mod document;
 mod folder;
 #[cfg(all(feature = "browser", target_os = "macos"))]
@@ -223,6 +224,10 @@ pub(crate) struct Page {
     dark: Cell<Option<bool>>,
     /// A folder app's.
     folder: Option<AppFolder>,
+    /// The window its view was built in, which a key it hands back reaches.
+    window: Cell<Option<AnyWindowHandle>>,
+    /// The focus a key it handed back found, until the window draws next.
+    handoff: app_keys::Handoff,
 }
 
 impl Page {
@@ -244,6 +249,7 @@ impl Page {
             state.building = true;
             state.pending.take().unwrap_or_else(|| BLANK.to_owned())
         };
+        self.window.set(Some(window.window_handle()));
         self.local
             .store(moonframe_core::is_file_url(&url), Ordering::Relaxed);
         let build = match (&self.folder, &self.document) {
@@ -695,6 +701,8 @@ impl Browsers {
             document: None,
             dark: Cell::new(None),
             folder,
+            window: Cell::new(None),
+            handoff: app_keys::Handoff::default(),
         });
         self.pages.insert(key, page.clone());
         Ok(page)
@@ -747,10 +755,12 @@ impl Browsers {
     }
 
     /// What the pages reported since the last call, as messages for their
-    /// mods: `(mod, message)`, and whether any page failed and needs a redraw.
-    fn take(&self) -> (Vec<(String, Data)>, bool) {
+    /// mods: `(mod, message)`; whether any page failed and needs a redraw;
+    /// and the keys documents handed back to the app.
+    fn take(&self) -> (Vec<(String, Data)>, bool, Vec<(Rc<Page>, Keystroke)>) {
         let mut sends = Vec::new();
         let mut failed = false;
+        let mut keys = Vec::new();
         // Drain every lifecycle control event first without truncation so
         // bursts of page reports can never drop a probe verification or error.
         for (key, generation, control) in self.controls.try_iter() {
@@ -764,6 +774,9 @@ impl Browsers {
             if let Some(page) = self.pages.get(&key)
                 && page.generation == generation
             {
+                if let Some(typed) = page.app_key(&event) {
+                    keys.push((page.clone(), typed));
+                }
                 for msg in page.report(event) {
                     sends.push((page.owner.clone(), msg));
                 }
@@ -771,16 +784,19 @@ impl Browsers {
         }
         // Whatever is left past the backlog is stale by now.
         while self.events.try_recv().is_ok() {}
-        (sends, failed)
+        (sends, failed, keys)
     }
 }
 
 impl MoonframeApp {
     /// Hands what the pages reported to their mods.
     fn browser_reports(&mut self, cx: &mut Context<Self>) {
-        let (sends, failed) = self.browsers.take();
+        let (sends, failed, keys) = self.browsers.take();
         for (owner, msg) in sends {
             self.deliver(&owner, msg, cx);
+        }
+        for (page, keystroke) in keys {
+            app_keys::dispatch(page, keystroke, cx);
         }
         if failed {
             cx.notify();

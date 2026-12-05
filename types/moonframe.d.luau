@@ -334,6 +334,11 @@ export type StackProps = {
 	-- With `msg`, `command` or `copy`: what a screen reader calls it, over
 	-- its tooltip, else the words inside it.
 	accessibility_label: string?,
+	-- With `msg`: the click's message says which keys were held (`shift`,
+	-- `alt`, `ctrl`, `cmd`, `secondary`, each `true` when it was; a
+	-- non-table message arrives as `{ msg = ... }`), for a ⌘- or ⇧-click
+	-- selection; a `carry` around it still drags.
+	held: boolean?,
 	-- Moves the window when dragged and zooms it on a double click, like a
 	-- title bar; buttons and clickable stacks inside still take clicks.
 	drag: boolean?,
@@ -571,6 +576,11 @@ export type ButtonProps = {
 	-- What a screen reader calls it, over its label, else its tooltip, else
 	-- its icon's name.
 	accessibility_label: string?,
+	-- With `msg`: the click's message says which keys were held (`shift`,
+	-- `alt`, `ctrl`, `cmd`, `secondary`, each `true` when it was; a
+	-- non-table message arrives as `{ msg = ... }`), for a ⌘- or ⇧-click
+	-- selection; a `carry` around it still drags.
+	held: boolean?,
 	[number]: string,
 }
 
@@ -592,6 +602,11 @@ export type ItemProps = {
 	copy: string?,
 	-- What a screen reader calls it, over its label.
 	accessibility_label: string?,
+	-- With `msg`: the click's message says which keys were held (`shift`,
+	-- `alt`, `ctrl`, `cmd`, `secondary`, each `true` when it was; a
+	-- non-table message arrives as `{ msg = ... }`), for a ⌘- or ⇧-click
+	-- selection; a `carry` around it still drags.
+	held: boolean?,
 	[number]: string,
 }
 
@@ -2844,6 +2859,13 @@ export type DocumentProps = {
 	-- and `edited`, whether it was typed into since the last `done` (or
 	-- since it loaded): skip saving a blur that changed nothing.
 	done: Data,
+	-- Keys the document hands back to the app while it has the keyboard,
+	-- named as a menu's `shortcut` (`"/"`, `"?"`, `"escape"`,
+	-- `"alt-down"`): each reaches the window as if typed with nothing
+	-- focused, never while typing in the document, and Escape not while a
+	-- popover or modal dialog in it is open. No `ctrl`, `cmd` or
+	-- `secondary`.
+	app_keys: { string }?,
 	[number]: string,
 }
 
@@ -2933,6 +2955,75 @@ export type DiagramProps = {
 	-- `{ exported = { path, format } | { error, format } }` and may pass
 	-- the path to `app:share`.
 	export: { format: ("png" | "svg")?, seq: any }?,
+	[string]: any,
+}
+
+-- An edit document for `ui.tracks` (moonframe-edit; the format is in
+-- plans/cutaway.md). Times are seconds.
+export type EditClip = {
+	id: string,
+	start: number,
+	duration: number,
+	media: string?,
+	-- Where in its media it reads from.
+	["in"]: number?,
+	-- A title's or caption's words.
+	text: string?,
+	name: string?,
+	-- Clips sharing a link move, trim and split together.
+	link: string?,
+	gain_db: number?,
+	[string]: any,
+}
+
+export type EditTrack = {
+	id: string,
+	kind: ("video" | "audio" | "title" | "caption")?,
+	name: string?,
+	muted: boolean?,
+	hidden: boolean?,
+	locked: boolean?,
+	clips: { EditClip },
+	[string]: any,
+}
+
+export type EditDocument = {
+	name: string?,
+	fps: number?,
+	width: number?,
+	height: number?,
+	media: { [string]: { path: string, name: string?, duration: number?, [string]: any } }?,
+	tracks: { EditTrack },
+	markers: { { id: string, at: number, label: string?, tone: string? } }?,
+	[string]: any,
+}
+
+-- `ui.tracks` (the `tracks` feature): a multitrack timeline drawn in
+-- Rust. It never changes the document: the mod hears `{ edit = { ops,
+-- label } }` (operations to apply, e.g. by sending them to a provider
+-- that keeps the document), `{ selected = ids }`, `{ seek = t }`,
+-- `{ play = true }`, `{ open = id }`, `{ tool = name }`, `{ zoom = pps }`.
+export type TracksProps = {
+	id: string?,
+	class: Class?,
+	style: Style?,
+	-- A table, or the same as JSON text, whole or in parts
+	-- (`app.edit.document_json`).
+	document: EditDocument | { [string]: any } | string | { string },
+	playhead: number?,
+	-- Clip ids, or the same as JSON text (`app.edit.selected_json`).
+	selected: ({ string } | string)?,
+	-- Loudness per media id, 0 to 1, `rate` values a second of it.
+	peaks: { [string]: { rate: number, values: { number } } }?,
+	tool: ("select" | "blade")?,
+	-- Drags snap to edges, the playhead and markers (default true).
+	snap: boolean?,
+	-- Keep the playhead in sight as it moves (default true).
+	follow: boolean?,
+	-- Asked again with each new `seq`: fit the sequence or zoom to `zoom`
+	-- pixels per second.
+	camera: { fit: boolean?, zoom: number?, seq: any }?,
+	scroll_needs_focus: boolean?,
 	[string]: any,
 }
 
@@ -3342,6 +3433,7 @@ declare ui: {
 	video: (props: string | VideoProps) -> Element,
 	view: (props: string | ViewProps) -> Element,
 	diagram: (props: DiagramProps) -> Element,
+	tracks: (props: TracksProps) -> Element,
 	input: (props: InputProps) -> Element,
 	markdown: (props: string | MarkdownProps) -> Element,
 	divider: () -> Element,
@@ -4121,6 +4213,7 @@ export type App = {
 	diagrams: ProviderDiagramsPublished?,
 	system: ProviderSystemPublished?,
 	t3: ProviderT3Published?,
+	words: ProviderWordsPublished?,
 	-- generated: provider fields end
 	-- What any other provider publishes, as `app.<name>`.
 	[string]: any,
@@ -4268,6 +4361,15 @@ export type AllowHttpMsg = {
 export type ZoomMsg = {
 	scale: number,
 }
+
+-- What `{ to = "app:privacy", msg = ... }` asks: whether the app is allowed
+-- what a pane of System Settings' Privacy & Security guards (`reply` comes
+-- back with `allowed` and `check`), read without asking unless `prompt`;
+-- or System Settings opened at that pane (macOS).
+export type PrivacyPane = "accessibility" | "screen-recording"
+export type PrivacyMsg =
+	{ check: PrivacyPane, prompt: boolean?, reply: Data }
+	| { open: PrivacyPane }
 
 -- What `{ to = "app:variants", msg = ... }` opens: one version of the app
 -- from a variants folder `moonframe variants` drew, live in a window of
@@ -4453,7 +4555,7 @@ export type DevtoolsMsg =
 -- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
 -- `"app:devtools"` (`msg` a `DevtoolsMsg`), `"app:capture"` (`msg` a `CaptureMsg`), `"app:share"` (`msg` a `ShareMsg`), `"app:selection"` (`msg` a `SelectionMsg`), `"app:accessibility"` (`msg` an `AccessibilityMsg`), `"app:status-item"` (`msg` a
--- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:variants"` (`msg` a `VariantsMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
+-- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:variants"` (`msg` a `VariantsMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
 export type Send = {
 	to: string,
 	msg: Data,
@@ -4658,6 +4760,90 @@ type ProviderT3Write = {
 	id: string,
 }
 type ProviderT3Message = "refresh" | "connect" | ProviderT3Write
+type ProviderWordsWord = {
+	-- With the punctuation that follows it ("morning,").
+	text: string,
+	start: number,
+	["end"]: number,
+	-- How sure the engine is, from 0 to 1.
+	confidence: number?,
+	-- Who says it, when the engine tells speakers apart.
+	speaker: string?,
+	-- Another speaker talks after this word.
+	turn: boolean?,
+}
+type ProviderWordsSentence = {
+	text: string,
+	start: number,
+	["end"]: number,
+	-- Its first and last words, as indexes of `words`.
+	first: number,
+	last: number,
+	-- Counts up from 1 at each change of speaker.
+	turn: number,
+	speaker: string?,
+}
+type ProviderWordsMedia = {
+	path: string,
+	-- "extracting" is reading the sound out of the file.
+	state: "queued" | "extracting" | "transcribing" | "done" | "failed",
+	engine: string,
+	-- From 0 to 1 while transcribing, when the engine says.
+	progress: number?,
+	error: string?,
+	-- Once done: its language when asked for one, how long its sound is
+	-- and how many words it has.
+	language: string?,
+	duration: number?,
+	count: number?,
+}
+type ProviderWordsAnswer = {
+	reply: any,
+	action: "transcribe",
+	ok: boolean,
+	path: string?,
+	engine: string?,
+	count: number?,
+	language: string?,
+	duration: number?,
+	text: string?,
+	words: { ProviderWordsWord }?,
+	sentences: { ProviderWordsSentence }?,
+	-- The cache file holding the transcript as JSON.
+	file: string?,
+	-- Answered from before, without hearing it again.
+	cached: boolean?,
+	error: string?,
+	cancelled: boolean?,
+}
+type ProviderWordsEngine = {
+	name: string,
+	title: string,
+	kind: "apple" | "command" | "remote" | "host",
+	remote: boolean,
+	-- Ready to hear a file now.
+	ready: boolean,
+	reason: string?,
+}
+type ProviderWordsPublished = {
+	-- Some engine in `prefer` is ready; `reason` says why not otherwise.
+	available: boolean,
+	reason: string?,
+	-- The engine a file that names none is heard by.
+	engine: string?,
+	engines: { ProviderWordsEngine },
+	-- The files waiting or being heard, and the last 64 done or failed.
+	media: { [string]: ProviderWordsMedia },
+}
+type ProviderWordsMessage = {
+	transcribe: string | {
+		path: string,
+		id: any?,
+		engine: string?,
+		language: string?,
+		fresh: boolean?,
+	},
+} | { cancel: any } | { forget: string }
 
 -- A message for `update` to return: `send "provider:desk" { watch = id }`
 -- is `{ to = "provider:desk", msg = { watch = id } }`, its `msg` typed
@@ -4667,6 +4853,7 @@ declare send:
 	& ((to: "provider:diagrams") -> (msg: ProviderDiagramsMessage) -> Send)
 	& ((to: "provider:system") -> (msg: ProviderSystemMessage) -> Send)
 	& ((to: "provider:t3") -> (msg: ProviderT3Message) -> Send)
+	& ((to: "provider:words") -> (msg: ProviderWordsMessage) -> Send)
 	& ((to: string) -> (msg: Data) -> Send)
 -- generated: provider types end
 
@@ -4697,6 +4884,10 @@ export type ModWindow = {
 	fullscreen: boolean?,
 	titlebar: Titlebar?,
 	traffic_lights: { x: number?, y: number? }?,
+	-- What shows wherever the layout paints no background: "sidebar" is
+	-- macOS's translucent sidebar backdrop, light or dark as the app is.
+	-- Elsewhere the theme's background stays.
+	material: "sidebar"?,
 }
 
 -- What a mod's `window` takes: a `Window` in main.luau, a `ModWindow` in
@@ -4711,6 +4902,7 @@ export type WindowFrame = {
 	min_size: { width: number, height: number }?,
 	display: ("primary" | "external" | number)?,
 	fullscreen: boolean?,
+	material: "sidebar"?,
 }
 
 -- A menu item in the shell's `menus`: it sends `msg` (to the shell, or to
