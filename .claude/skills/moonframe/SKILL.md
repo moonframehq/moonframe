@@ -696,9 +696,10 @@ ui.document {
   the document past the 8 MB `html` takes comes with `error` instead of
   `html`.
 - **Find** works as `ui.markdown`'s (a ⌘F bar over a briefing): `find`
-  marks the text wherever it shows, ignoring case, matches never
-  overlapping (at most 5,000), a match split by tags (`<b>AC</b>ME`)
-  included; `find_index` marks the current one strongly and scrolls to it,
+  (up to 256 bytes) marks the text wherever it shows, as shown: ignoring
+  case, a run of spaces one space, never across a line break or block,
+  nothing hidden, matches never overlapping (at most 5,000), a match split
+  by tags (`<b>AC</b>ME`) included; `find_index` marks the current one strongly and scrolls to it,
   opening a closed `<details>` that holds it; `found` is sent with `count`
   as the number changes, after an edit too. The marks are drawn over the
   page, never written into it, so `change` and `done` never carry them.

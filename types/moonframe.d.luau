@@ -2859,7 +2859,8 @@ export type DocumentProps = {
 	-- and `edited`, whether it was typed into since the last `done` (or
 	-- since it loaded): skip saving a blur that changed nothing.
 	done: Data,
-	-- Text to mark wherever it shows, ignoring case, as `ui.markdown`'s.
+	-- Text to mark wherever it shows, ignoring case, as `ui.markdown`'s;
+	-- up to 256 bytes.
 	find: string?,
 	-- Which match is current, from 1: marked strongly and scrolled to, a
 	-- closed <details> holding it opened.

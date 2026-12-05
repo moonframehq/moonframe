@@ -123,55 +123,169 @@
   });
   document.addEventListener("DOMContentLoaded", scrolled);
 
-  // Find: the text the element's `find` names, marked wherever it shows
-  // (ignoring case, matches never overlapping, at most MOST_FOUND), the
-  // `find_index`th marked strongly and scrolled to, a closed <details>
-  // holding it opened; the number found told as it changes. CSS highlights
-  // mark without touching the document, which an edit hands back.
+  // Find: the text the element's `find` names, marked wherever it shows as
+  // shown (ignoring case, a run of spaces one space, never across a line
+  // break or a block, nothing hidden; matches never overlapping, at most
+  // MOST_FOUND), the `find_index`th marked strongly and, when asked, scrolled
+  // to, a closed <details> holding it opened; the number found told as it
+  // changes. CSS highlights mark without touching the document, which an edit
+  // hands back.
   const MOST_FOUND = 5000;
+  // The element's `find` is at most `MAX_FIND` bytes, so as many UTF-16
+  // units at most.
+  const MAX_FIND = 256;
   let finding = { query: "", index: 0 };
   let counted = -1;
-  const searched = (node) => {
-    const parent = node.parentElement;
-    return !parent || !parent.closest("script, style, noscript, template, [data-moonframe]");
-  };
-  const matches = (query) => {
-    const needle = [];
-    for (const c of query) needle.push(...c.toLowerCase());
-    if (!needle.length || !document.body) return [];
-    // Each lower-cased character with where its source character is: a
-    // lower case may be longer than the character it comes from.
-    const folded = [];
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (!searched(node)) continue;
-      const text = node.data;
-      for (let at = 0; at < text.length; ) {
-        const c = String.fromCodePoint(text.codePointAt(at));
-        for (const lower of c.toLowerCase()) folded.push([lower, node, at, at + c.length]);
-        at += c.length;
+  // Bumped by each edit: what was found for a query holds until then.
+  let version = 0;
+  let cached = null;
+  document.addEventListener("input", () => {
+    version += 1;
+  }, true);
+  // The white space CSS collapses, as code points.
+  const WHITE = new Set([0x20, 0x09, 0x0a, 0x0d, 0x0c]);
+  const WHITE_RUN = /[ \t\n\r\f]+/g;
+  const UNSEARCHED = new Set([
+    "SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "SELECT", "TEXTAREA", "IFRAME",
+  ]);
+  const flowing = (style) => /^(inline|contents|ruby)/.test(style.display);
+  // The document's shown text, folded: lower-cased, white space collapsed
+  // unless kept (`pre`), a block's edge or a <br> a "\n" no query holds.
+  // Each text node is a run of it, `space` whether the text before it ended
+  // in a collapsible space (or a block began), as `source` needs.
+  const folded = () => {
+    const styles = new Map();
+    const styleOf = (element) => {
+      let style = styles.get(element);
+      if (!style) {
+        const computed = getComputedStyle(element);
+        style = {
+          display: computed.display,
+          visibility: computed.visibility,
+          whiteSpace: computed.whiteSpace,
+        };
+        styles.set(element, style);
       }
-    }
-    const found = [];
-    for (let at = 0; at + needle.length <= folded.length && found.length < MOST_FOUND; ) {
-      let same = true;
-      for (let k = 0; k < needle.length; k++) {
-        if (folded[at + k][0] !== needle[k]) {
-          same = false;
-          break;
+      return style;
+    };
+    const blocks = new Map();
+    const blockOf = (element) => {
+      let block = blocks.get(element);
+      if (block === undefined) {
+        block = element;
+        while (block !== document.body && block.parentElement && flowing(styleOf(block))) {
+          block = block.parentElement;
         }
+        blocks.set(element, block);
       }
-      if (!same) {
-        at += 1;
+      return block;
+    };
+    const parts = [];
+    const runs = [];
+    let length = 0;
+    let space = true;
+    let broken = false;
+    let block = null;
+    const walker = document.createTreeWalker(
+      document.body,
+      NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+      {
+        acceptNode: (node) => {
+          if (node.nodeType !== Node.ELEMENT_NODE) return NodeFilter.FILTER_ACCEPT;
+          if (UNSEARCHED.has(node.tagName) || node.hasAttribute("data-moonframe")) {
+            return NodeFilter.FILTER_REJECT;
+          }
+          return styleOf(node).display === "none"
+            ? NodeFilter.FILTER_REJECT
+            : NodeFilter.FILTER_ACCEPT;
+        },
+      },
+    );
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        if (node.tagName === "BR" || !flowing(styleOf(node))) broken = true;
         continue;
       }
-      const first = folded[at];
-      const last = folded[at + needle.length - 1];
+      const parent = node.parentElement;
+      if (!parent || !node.data) continue;
+      const style = styleOf(parent);
+      if (style.visibility !== "visible") continue;
+      const within = blockOf(parent);
+      if (within !== block) broken = true;
+      block = within;
+      if (broken) {
+        if (length) {
+          parts.push("\n");
+          length += 1;
+        }
+        space = true;
+        broken = false;
+      }
+      const kept = /^(pre|break-spaces)/.test(style.whiteSpace);
+      let text = node.data.toLowerCase();
+      if (!kept) {
+        text = text.replace(WHITE_RUN, " ");
+        if (space && text.startsWith(" ")) text = text.slice(1);
+      }
+      if (!text) continue;
+      runs.push({ node, from: length, kept, space });
+      parts.push(text);
+      length += text.length;
+      space = !kept && text.endsWith(" ");
+    }
+    return { text: parts.join(""), runs };
+  };
+  // Where in `run`'s node its folded text's `at`th unit starts or, with
+  // `end`, where the one before `at` ends: folding its text again.
+  const source = (run, at, end) => {
+    const text = run.node.data;
+    let out = 0;
+    let space = run.space;
+    for (let i = 0; i < text.length; ) {
+      const point = text.codePointAt(i);
+      const size = point > 0xffff ? 2 : 1;
+      let width;
+      if (!run.kept && WHITE.has(point)) {
+        width = space ? 0 : 1;
+        space = true;
+      } else {
+        width = String.fromCodePoint(point).toLowerCase().length;
+        space = false;
+      }
+      if (width && out + width > (end ? at - 1 : at)) return end ? i + size : i;
+      out += width;
+      i += size;
+    }
+    return text.length;
+  };
+  // The run holding folded offset `at`.
+  const runAt = (runs, at) => {
+    let low = 0;
+    let high = runs.length - 1;
+    while (low < high) {
+      const middle = (low + high + 1) >> 1;
+      if (runs[middle].from <= at) low = middle;
+      else high = middle - 1;
+    }
+    return runs[low];
+  };
+  const matches = (query) => {
+    // As typed: a `pre` keeps runs of spaces a query may name.
+    const needle = query.toLowerCase();
+    if (!needle || !document.body) return [];
+    const { text, runs } = folded();
+    const found = [];
+    for (
+      let at = text.indexOf(needle);
+      at !== -1 && found.length < MOST_FOUND;
+      at = text.indexOf(needle, at + needle.length)
+    ) {
+      const first = runAt(runs, at);
+      const last = runAt(runs, at + needle.length - 1);
       const range = document.createRange();
-      range.setStart(first[1], first[2]);
-      range.setEnd(last[1], last[3]);
+      range.setStart(first.node, source(first, at - first.from, false));
+      range.setEnd(last.node, source(last, at + needle.length - last.from, true));
       found.push(range);
-      at += needle.length;
     }
     return found;
   };
@@ -194,18 +308,30 @@
       if (!(summary && summary.contains(node))) at.open = true;
     }
   };
-  const find = () => {
-    const found = finding.query ? matches(finding.query) : [];
+  // Marks what `finding` names, searching again only once the query or the
+  // text changed; `reveal` scrolls to the current match, as asked by a new
+  // query or index (not by an edit, which keeps the caret in view).
+  const find = (reveal) => {
+    if (!cached || cached.query !== finding.query || cached.version !== version) {
+      cached = {
+        query: finding.query,
+        version,
+        found: finding.query ? matches(finding.query) : [],
+      };
+    }
+    const found = cached.found;
     if (typeof Highlight === "function" && CSS.highlights) {
       marked();
       CSS.highlights.set("moonframe-find", new Highlight(...found));
       const current = found[finding.index - 1];
       if (current) {
-        opened(current.startContainer);
         CSS.highlights.set("moonframe-found", new Highlight(current));
-        const box = current.getBoundingClientRect();
-        if (box.top < 0 || box.bottom > window.innerHeight) {
-          window.scrollTo(0, window.scrollY + box.top - window.innerHeight / 3);
+        if (reveal) {
+          opened(current.startContainer);
+          const box = current.getBoundingClientRect();
+          if (box.top < 0 || box.bottom > window.innerHeight) {
+            window.scrollTo(0, window.scrollY + box.top - window.innerHeight / 3);
+          }
         }
       } else {
         CSS.highlights.delete("moonframe-found");
@@ -216,9 +342,9 @@
       post({ kind: "found", count: counted });
     }
   };
-  // Edited, the text moves: find again.
+  // Edited, the text moves: find again, where the reader is.
   document.addEventListener("input", settled(300, () => {
-    if (finding.query) find();
+    if (finding.query) find(false);
   }), true);
 
   Object.defineProperty(window, "__moonframeDocument", {
@@ -226,10 +352,12 @@
       scrollToY: (y) => window.scrollTo(0, y),
       scrollToId: reveal,
       setFind: (asked) => {
-        const query = asked && typeof asked.query === "string" ? asked.query : "";
+        const query = asked && typeof asked.query === "string"
+          ? asked.query.slice(0, MAX_FIND)
+          : "";
         const index = asked && Number.isInteger(asked.index) ? asked.index : 0;
         finding = { query, index };
-        find();
+        find(true);
       },
       setEditable: (on) => {
         editable = !!on;

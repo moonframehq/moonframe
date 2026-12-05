@@ -83,4 +83,8 @@ fn a_document_finds_as_markdown_does() {
         let error = document(&format!(r#"html = "<p></p>", find_index = {bad}"#)).unwrap_err();
         assert!(error.contains("a match's number, from 1"), "{bad}: {error}");
     }
+    let long = "a".repeat(257);
+    let error = document(&format!(r#"html = "<p></p>", find = "{long}""#)).unwrap_err();
+    assert!(error.contains("up to 256 bytes"), "{error}");
+    assert!(document(&format!(r#"html = "<p></p>", find = "{}""#, &long[1..])).is_ok());
 }
