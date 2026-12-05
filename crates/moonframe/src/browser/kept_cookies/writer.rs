@@ -67,6 +67,24 @@ fn apply(saved: &mut Saved, job: Job) -> bool {
     }
 }
 
+/// Saves `saved`. Another instance of the app may have had sign-ins
+/// forgotten since: that holds here too. Under the instance lock, so none
+/// forgets between the read and the save; without it, only a forget is
+/// saved (left unsaved, it would bring them all back).
+fn save(vault: &Vault, saved: &mut Saved, forgetting: bool) {
+    let mut write = || {
+        saved.forgotten = saved.forgotten.max(vault.read().forgotten);
+        vault.write(&saved.kept, saved.forgotten);
+    };
+    if vault.locked(&mut write).is_none() {
+        if forgetting {
+            write();
+        } else {
+            tracing::warn!("browser: kept sign-ins not saved: another instance may be saving");
+        }
+    }
+}
+
 impl Writer {
     pub(super) fn new(vault: Vault) -> Self {
         let (sender, jobs) = mpsc::channel::<Job>();
@@ -77,22 +95,17 @@ impl Writer {
             .spawn(move || {
                 let mut saved = Saved::default();
                 while let Ok(job) = jobs.recv() {
+                    let mut forgetting = matches!(job, Job::Forget);
                     let mut changed = apply(&mut saved, job);
                     let mut taken = 1;
                     // A burst is saved once, as it ends.
                     while let Ok(later) = jobs.try_recv() {
+                        forgetting |= matches!(later, Job::Forget);
                         changed |= apply(&mut saved, later);
                         taken += 1;
                     }
                     if changed {
-                        // Another instance of the app may have had them
-                        // forgotten since: that holds here too. Under the
-                        // lock, so none forgets between the read and the
-                        // save.
-                        vault.locked(|| {
-                            saved.forgotten = saved.forgotten.max(vault.read().forgotten);
-                            vault.write(&saved.kept, saved.forgotten);
-                        });
+                        save(&vault, &mut saved, forgetting);
                     }
                     let (count, settled) = &*done;
                     if let Ok(mut count) = count.lock() {

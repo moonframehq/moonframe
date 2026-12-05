@@ -81,23 +81,38 @@ fn carried(closing: Closing, go: Closing) -> Option<Closing> {
     (closing == Closing::Window && go != Closing::Window).then_some(go)
 }
 
+thread_local! {
+    /// What the app is leaving for, while it waits to: one `after_exit`
+    /// helper at most, however often quit or relaunch is asked meanwhile.
+    static LEAVING: std::cell::Cell<Option<Closing>> = const { std::cell::Cell::new(None) };
+}
+
 fn leave(closing: Closing, cx: &mut App) {
     let apps = hub::every(cx);
     let go = ask_each(&apps, closing, |app, going| {
         app.update(cx, |app, cx| app.hold(going, cx))
     });
     if let Some(closing) = go {
-        if closing == Closing::Relaunch
-            && let Err(problem) = moonframe_packages::relaunch::after_exit()
-        {
-            tracing::error!("cannot start the app again: {problem}");
+        // Already leaving: a relaunch asked meanwhile makes it one, and
+        // nothing more is started.
+        if let Some(leaving) = LEAVING.get() {
+            LEAVING.set(Some(waiting_for(Some(leaving), closing)));
             return;
         }
+        LEAVING.set(Some(closing));
         // Pages' sign-ins changed a moment ago are read to be kept first.
         let settled = crate::browser::sign_ins_settled(cx);
         cx.spawn(async move |cx| {
             settled.await;
-            cx.update(|cx| cx.quit());
+            cx.update(|cx| {
+                if LEAVING.take() == Some(Closing::Relaunch)
+                    && let Err(problem) = moonframe_packages::relaunch::after_exit()
+                {
+                    tracing::error!("cannot start the app again: {problem}");
+                    return;
+                }
+                cx.quit();
+            });
         })
         .detach();
     } else if panel::on() {

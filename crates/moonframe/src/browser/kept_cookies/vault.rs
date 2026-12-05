@@ -62,8 +62,8 @@ impl Vault {
 
     /// Runs `work` while no other instance of the app reads to save or
     /// saves: one reading what to save, then saving it, is never cut in on.
-    /// Without the lock (no folder can be made), `work` runs all the same.
-    pub(super) fn locked<R>(&self, work: impl FnOnce() -> R) -> R {
+    /// `None`, without running it, when the lock cannot be taken.
+    pub(super) fn locked<R>(&self, work: impl FnOnce() -> R) -> Option<R> {
         let lock = std::fs::create_dir_all(&self.folder)
             .and_then(|()| {
                 std::fs::OpenOptions::new()
@@ -73,12 +73,10 @@ impl Vault {
                     .open(self.folder.join(LOCK))
             })
             .and_then(|file| file.lock().map(|()| file));
-        if lock.is_err() {
-            tracing::warn!("browser: kept sign-ins are saved without their lock");
-        }
+        let lock = lock.ok()?;
         let done = work();
         drop(lock);
-        done
+        Some(done)
     }
 
     fn name() -> CString {
@@ -156,5 +154,20 @@ mod tests {
         vault.write(&[], 0);
         assert_eq!(vault.read(), Saved::default());
         assert!(!vault.folder.join(FILE).exists());
+    }
+
+    /// No lock, no work: a folder that cannot be made holds no lock.
+    #[test]
+    fn without_the_lock_nothing_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocked = dir.path().join("a-file");
+        std::fs::write(&blocked, "").unwrap();
+        let unlockable = Vault {
+            store: Store::File,
+            folder: blocked.join("browser-sign-ins"),
+            account: "test".to_owned(),
+        };
+        assert_eq!(unlockable.locked(|| 1), None);
+        assert_eq!(vault(dir.path()).locked(|| 1), Some(1));
     }
 }
