@@ -9,7 +9,26 @@ use std::{
     io,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::OnceLock,
 };
+
+/// The app's own options that take a value (`Moonframe::option`), without
+/// their `--`: a relaunch keeps the word after one as it is.
+static VALUE_OPTIONS: OnceLock<Vec<String>> = OnceLock::new();
+
+/// Names the app's own options that take a value, for [`relaunch_args`].
+pub fn keep_values_of(names: Vec<String>) {
+    let _ = VALUE_OPTIONS.set(names);
+}
+
+/// Whether `--name` is one of the app's options that take a value.
+fn app_value(flag: &str) -> bool {
+    flag.strip_prefix("--").is_some_and(|name| {
+        VALUE_OPTIONS
+            .get()
+            .is_some_and(|names| names.iter().any(|named| named == name))
+    })
+}
 
 /// How long the helper waits for this process to leave, in tenths of a
 /// second, before giving up rather than starting a second copy.
@@ -106,8 +125,9 @@ pub(crate) fn launch_args() -> Vec<OsString> {
 /// `args` as the relaunched app takes them: but for the process serial
 /// number old macOS adds to a Finder launch, and with the paths among them
 /// (`--user DIR`, the app folder) made absolute, as `open` starts the app
-/// in `/`. Names (`--profile NAME`, `--component NAME`) and flags stay as
-/// they are, whatever files the folder holds.
+/// in `/`. Names (`--profile NAME`, `--component NAME`, and the value of
+/// an app's own option, see [`keep_values_of`]) and flags stay as they
+/// are, whatever files the folder holds.
 pub(crate) fn relaunch_args(
     args: impl IntoIterator<Item = OsString>,
     cwd: Option<&Path>,
@@ -135,6 +155,7 @@ pub(crate) fn relaunch_args(
                 match text.as_str() {
                     "--user" => next = Some(Next::Path),
                     "--profile" | "--component" => next = Some(Next::Name),
+                    flag if app_value(flag) => next = Some(Next::Name),
                     _ => {},
                 }
                 // Anything else not a flag is the app folder.
@@ -164,7 +185,7 @@ pub fn is_link(word: &str) -> bool {
 }
 
 /// The instance lock this app holds, for an app that runs once.
-static HELD_LOCK: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+static HELD_LOCK: OnceLock<PathBuf> = OnceLock::new();
 
 /// How long a note left by a relaunch holds: the next launch waits this
 /// long at most for the old one to let go of its lock.
@@ -209,6 +230,22 @@ mod tests {
         assert_eq!(args, [cwd.join("app").into_os_string()]);
         assert!(!is_link("C:\\Users\\acme"));
         assert!(!is_link("./folder"));
+    }
+
+    #[test]
+    fn the_value_of_an_apps_own_option_is_kept_as_given() {
+        keep_values_of(vec!["acme-profile".to_owned()]);
+        let cwd = Path::new("/home/acme");
+        let args = relaunch_args(
+            ["--acme-profile", "work", "--acme-profile=home", "app"].map(OsString::from),
+            Some(cwd),
+        );
+        assert_eq!(args, [
+            OsString::from("--acme-profile"),
+            OsString::from("work"),
+            OsString::from("--acme-profile=home"),
+            cwd.join("app").into_os_string(),
+        ]);
     }
 
     #[test]
