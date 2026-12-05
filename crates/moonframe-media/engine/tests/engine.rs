@@ -458,6 +458,11 @@ fn a_loop_never_outlives_its_edit() {
     engine.state("the loop", |state| {
         state["loop"] == json!({ "from": 1.0, "to": 3.0 })
     });
+    // A loop asked past the edit's end is cut to it.
+    engine.send(json!({ "loop": { "from": 1.0, "to": 100.0 } }));
+    engine.state("a loop held to the edit", |state| {
+        state["loop"] == json!({ "from": 1.0, "to": 4.0 })
+    });
     engine.send(json!({ "open": edit(2.0) }));
     engine.state("the loop cut to 2 s", |state| {
         state["loop"] == json!({ "from": 1.0, "to": 2.0 })

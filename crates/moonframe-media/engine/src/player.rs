@@ -56,6 +56,9 @@ pub struct Shared {
     /// timer, while nothing moves.
     changes: Mutex<u64>,
     changed: Condvar,
+    /// Told when the drawing thread puts the preview in a new ring or at a
+    /// new size: what the engine publishes changed with no message.
+    drawn: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -132,6 +135,7 @@ impl Player {
             size: Mutex::new((0, 0)),
             changes: Mutex::new(0),
             changed: Condvar::new(),
+            drawn: Mutex::new(None),
         });
         let mut threads = Vec::new();
         for (name, work) in [("mix", mix as fn(&Shared)), ("draw", draw)] {
@@ -205,9 +209,21 @@ impl Player {
         self.shared.clock.now()
     }
 
-    /// Plays `from .. to` over and over; `None` plays on to the end.
+    /// Calls `then` each time the preview goes to a new ring or size, from
+    /// the drawing thread.
+    pub fn when_drawn(&self, then: impl Fn() + Send + 'static) {
+        *lock(&self.shared.drawn) = Some(Box::new(then));
+    }
+
+    /// Plays `from .. to` over and over, cut to the edit's end; `None` plays
+    /// on to the end.
     pub fn set_loop(&self, range: Option<(f64, f64)>) {
-        let range = range.filter(|(from, to)| to > from && *from >= 0.);
+        // Never past the edit: the mixer plays to the loop's end, so silence
+        // would fill the rest.
+        let end = self.document().duration();
+        let range = range
+            .map(|(from, to)| (from, to.min(end)))
+            .filter(|(from, to)| to > from && *from >= 0.);
         *lock(&self.shared.looping) = range;
         // Sound mixed past the loop's end, or wrapped at an old one, goes.
         let at = self.position();
@@ -338,6 +354,8 @@ fn draw(shared: &Shared) {
     let mut compositor = Compositor::new(2, 2);
     let mut ring: Option<(Writer, usize)> = None;
     let mut rings = 0;
+    // Whether the ring is new since a frame was last written to it.
+    let mut renamed = false;
     let mut forgotten = 0;
     // What was drawn last: generation, version, frame and size.
     let mut drawn = (u64::MAX, u64::MAX, i64::MIN, (0, 0));
@@ -396,6 +414,7 @@ fn draw(shared: &Shared) {
                 Ok(writer) => {
                     ring = Some((writer, bytes));
                     *lock(&shared.ring) = name;
+                    renamed = true;
                 },
                 Err(error) => {
                     eprintln!("frame ring: {error}");
@@ -415,7 +434,14 @@ fn draw(shared: &Shared) {
             ) {
                 Ok(_) => {
                     shared.written.fetch_add(1, Ordering::Relaxed);
-                    *lock(&shared.size) = (canvas.width, canvas.height);
+                    let size = (canvas.width, canvas.height);
+                    let resized = std::mem::replace(&mut *lock(&shared.size), size) != size;
+                    if (resized || renamed)
+                        && let Some(then) = &*lock(&shared.drawn)
+                    {
+                        then();
+                    }
+                    renamed = false;
                 },
                 Err(error) => eprintln!("frame ring: {error}"),
             }

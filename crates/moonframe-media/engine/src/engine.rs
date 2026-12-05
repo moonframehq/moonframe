@@ -200,6 +200,12 @@ impl Engine {
         json!({ "path": path, "rate": rate, "from": first as f64 / per_second, "values": values })
     }
 
+    /// Calls `then`, from the drawing thread, each time the preview goes to
+    /// a new ring or size: state to publish with no message to say so.
+    pub fn when_drawn(&self, then: impl Fn() + Send + 'static) {
+        self.player.when_drawn(then);
+    }
+
     /// Whether anything moves on its own: playing, an export, a file
     /// being probed. While nothing does, the engine waits for a message.
     pub fn busy(&self) -> bool {

@@ -47,8 +47,19 @@ use {
 /// How often state goes out while something changes.
 const TICK: Duration = Duration::from_millis(50);
 /// How long state keeps going out after the last change, for what the
-/// engine's threads finish on their own.
+/// engine's threads finish on their own (a frame after a seek); a new ring
+/// or size from the drawing thread wakes it whenever it comes.
 const SETTLE: Duration = Duration::from_secs(1);
+
+/// What wakes the engine's loop.
+enum Inbox {
+    /// A message from a mod, with its sender and token.
+    Message(String, Value, Option<u64>),
+    /// The preview went to a new ring or size: state to publish.
+    Drawn,
+    /// Stdin closed: the app is gone.
+    Closed,
+}
 
 fn main() {
     if let Err(error) = ffmpeg_next::init() {
@@ -61,7 +72,11 @@ fn main() {
         std::process::exit(cli::run(&arguments));
     }
     let mut engine = engine::Engine::new();
-    let (sender, messages) = mpsc::channel::<Option<(String, Value, Option<u64>)>>();
+    let (sender, messages) = mpsc::channel::<Inbox>();
+    let drawn = sender.clone();
+    engine.when_drawn(move || {
+        let _ = drawn.send(Inbox::Drawn);
+    });
     thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else {
@@ -76,14 +91,14 @@ fn main() {
                         .to_owned();
                     let token = value.get("token").and_then(Value::as_u64);
                     let message = value.get("message").cloned().unwrap_or(value);
-                    if sender.send(Some((from, message, token))).is_err() {
+                    if sender.send(Inbox::Message(from, message, token)).is_err() {
                         return;
                     }
                 },
                 Err(_) => eprintln!("not a message: {line}"),
             }
         }
-        let _ = sender.send(None);
+        let _ = sender.send(Inbox::Closed);
     });
     engine.publish();
     let mut changed = Instant::now();
@@ -94,23 +109,25 @@ fn main() {
         // message.
         let first = if engine.busy() || changed.elapsed() < SETTLE {
             match messages.recv_timeout(TICK) {
-                Ok(Some(message)) => Some(message),
-                Ok(None) | Err(RecvTimeoutError::Disconnected) => break,
+                Ok(inbox) => Some(inbox),
+                Err(RecvTimeoutError::Disconnected) => break,
                 Err(RecvTimeoutError::Timeout) => None,
             }
         } else {
             match messages.recv() {
-                Ok(Some(message)) => Some(message),
-                Ok(None) | Err(_) => break,
+                Ok(inbox) => Some(inbox),
+                Err(_) => break,
             }
         };
         // Everything waiting at once: of several seeks, the last is enough.
-        let mut batch: Vec<(String, Value, Option<u64>)> = first.into_iter().collect();
+        let mut batch: Vec<(String, Value, Option<u64>)> = Vec::new();
         let mut closed = false;
-        for message in messages.try_iter() {
-            match message {
-                Some(message) => batch.push(message),
-                None => closed = true,
+        let mut drawn = false;
+        for inbox in first.into_iter().chain(messages.try_iter()) {
+            match inbox {
+                Inbox::Message(from, message, token) => batch.push((from, message, token)),
+                Inbox::Drawn => drawn = true,
+                Inbox::Closed => closed = true,
             }
         }
         let seeks = |message: &Value| message.get("seek").or(message.get("scrub")).is_some();
@@ -121,7 +138,7 @@ fn main() {
             }
             engine.obey(from, *token, message);
         }
-        if !batch.is_empty() {
+        if !batch.is_empty() || drawn {
             changed = Instant::now();
         }
         engine.tick();
