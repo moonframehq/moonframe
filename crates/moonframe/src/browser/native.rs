@@ -309,6 +309,11 @@ mod platform {
         cx: &mut App,
     ) {
         let sealed = matches!(build, Build::Sealed);
+        // A web page loads once the sign-ins kept from the last launch are
+        // back in the store it shares; sealed and folder pages share none.
+        #[cfg(target_os = "macos")]
+        let restored = matches!(build, Build::Web { .. })
+            .then(|| super::super::kept_cookies::restored(cx.background_executor()));
         let builder = match build {
             Build::Sealed => sealed_builder(outbox),
             Build::Web { url, local } => builder(url, outbox, local),
@@ -316,6 +321,10 @@ mod platform {
         };
         window
             .spawn(cx, async move |cx| {
+                #[cfg(target_os = "macos")]
+                if let Some(restored) = restored {
+                    restored.await;
+                }
                 #[cfg(target_os = "macos")]
                 let _ = cx.update(|window, _| {
                     page.built(macos::build(builder, window));
