@@ -124,6 +124,9 @@ struct Args {
     bundle: Option<Vec<String>>,
     /// The words after `pane`, for the running window.
     panes: Option<Vec<String>>,
+    /// Links to the app's scheme on the command line, as Windows passes
+    /// one; never the value of an option (`--user notes:work`).
+    links: Vec<String>,
 }
 
 fn usage() -> &'static str {
@@ -163,10 +166,13 @@ fn parse_args(
     let mut bundle = None;
     let mut panes = None;
     let mut profile = None;
+    let mut links = Vec::new();
     let mut args = argv.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-h" => return Ok(None),
+            // A link to the app's scheme, as Windows passes one: the window's.
+            link if moonframe_packages::relaunch::is_link(link) => links.push(arg),
             flag if crate::variants::Child::owns(flag) => {
                 child.take(flag, args.next())?;
             },
@@ -334,6 +340,7 @@ fn parse_args(
         init,
         bundle,
         panes,
+        links,
     }))
 }
 
@@ -762,9 +769,32 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             let saved = crate::placement::load(&path);
             (path, saved)
         });
+    // Links on the command line (Windows hands one to the app this way).
+    let links = args.links;
+    // An app that runs once: a second launch hands over and quits. A variant
+    // run is one of several windows of the app at once, so it never does.
+    if launch.single_instance
+        && !crate::variants::running()
+        && let Some(user) = &folders.user
+    {
+        let inbox = crate::panes::inbox(user, folders.profile.as_deref());
+        if crate::instance::claim(&inbox) == crate::instance::Claim::Running {
+            return match crate::instance::hand_over(&inbox, links) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!(
+                        "{} is running, but cannot be told to come forward: {error}",
+                        paths::name()
+                    );
+                    ExitCode::FAILURE
+                },
+            };
+        }
+    }
     let application =
         gpui_kit::application().with_assets(crate::assets::Assets::new(launch.assets));
     crate::app::links::listen(&application, folders.schemes());
+    crate::app::links::opened(links);
     if panel.is_some() {
         crate::panel::listen(&application);
     }

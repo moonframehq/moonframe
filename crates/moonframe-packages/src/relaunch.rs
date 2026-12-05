@@ -40,6 +40,7 @@ const WAIT_TENTHS: u32 = 600;
 /// will, and the app should stay.
 pub fn after_exit() -> io::Result<()> {
     let exe = std::env::current_exe()?;
+    leave_note();
     // Paths made absolute: `open` starts the next one in `/`.
     let arguments = launch_args();
     let (program, arguments) = match bundle(&exe) {
@@ -51,7 +52,12 @@ pub fn after_exit() -> io::Result<()> {
         },
         None => (exe, arguments),
     };
-    spawn_after(std::process::id(), &program, &arguments)
+    let started = spawn_after(std::process::id(), &program, &arguments);
+    if started.is_err() {
+        // Nothing will start, and this app stays: no launch should wait.
+        take_note_back();
+    }
+    started
 }
 
 /// The `.app` bundle `exe` runs from (`X.app/Contents/MacOS/x`), on macOS.
@@ -143,6 +149,8 @@ pub(crate) fn relaunch_args(
             Some(Next::Path) => out.push(absolute(arg)),
             Some(Next::Name) => out.push(arg),
             None if text.starts_with("-psn_") => {},
+            // A link was delivered when it came; it is no folder.
+            None if is_link(&text) => {},
             None => {
                 match text.as_str() {
                     "--user" => next = Some(Next::Path),
@@ -162,10 +170,67 @@ pub(crate) fn relaunch_args(
     out
 }
 
+/// Whether `word` is a link (`notes:/new`, `acme://open?id=1`): a scheme of
+/// two letters or more, so never a Windows drive (`C:\...`), then a colon.
+pub fn is_link(word: &str) -> bool {
+    let Some((scheme, rest)) = word.split_once(':') else {
+        return false;
+    };
+    scheme.len() >= 2
+        && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+        && !rest.starts_with('\\')
+}
+
+/// The instance lock this app holds, for an app that runs once.
+static HELD_LOCK: OnceLock<PathBuf> = OnceLock::new();
+
+/// How long a note left by a relaunch holds: the next launch waits this
+/// long at most for the old one to let go of its lock.
+pub const RELAUNCH_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Says this app holds `lock`, the instance lock of an app that runs once:
+/// a relaunch then leaves a note beside it (see [`relaunch_note`]), so the
+/// next launch waits for this one to let go rather than hand over to it.
+pub fn holding(lock: PathBuf) {
+    let _ = HELD_LOCK.set(lock);
+}
+
+/// The note a relaunch leaves beside `lock`.
+pub fn relaunch_note(lock: &Path) -> PathBuf {
+    lock.with_extension("relaunch")
+}
+
+fn leave_note() {
+    if let Some(lock) = HELD_LOCK.get() {
+        let _ = std::fs::write(relaunch_note(lock), std::process::id().to_string());
+    }
+}
+
+fn take_note_back() {
+    if let Some(lock) = HELD_LOCK.get() {
+        let _ = std::fs::remove_file(relaunch_note(lock));
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn links_are_left_out_of_a_relaunch() {
+        let cwd = Path::new("/home/acme");
+        let args = relaunch_args(
+            ["acme://open?id=1", "notes:/new", "app"].map(OsString::from),
+            Some(cwd),
+        );
+        assert_eq!(args, [cwd.join("app").into_os_string()]);
+        assert!(!is_link("C:\\Users\\acme"));
+        assert!(!is_link("./folder"));
+    }
 
     #[test]
     fn the_value_of_an_apps_own_option_is_kept_as_given() {

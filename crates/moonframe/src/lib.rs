@@ -67,6 +67,7 @@ mod hotkeys;
 mod init;
 mod input;
 mod inspect;
+mod instance;
 mod keys;
 mod launch;
 mod live;
