@@ -217,8 +217,12 @@ fn forget(executor: &BackgroundExecutor) -> LocalBoxFuture<'static, ()> {
             .get()
             .map(|keeper| (keeper.observer.clone(), keeper.writer.clone()))
     });
+    let executor = executor.clone();
     async move {
         restored.await;
+        // A read under way reaches the writer first: one taken before the
+        // sign-out never lands after the forget, as if seen anew.
+        settled(&executor).await;
         let (Some((observer, writer)), Some(main)) = (kept, MainThreadMarker::new()) else {
             return;
         };

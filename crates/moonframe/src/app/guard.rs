@@ -87,6 +87,14 @@ thread_local! {
     static LEAVING: std::cell::Cell<Option<Closing>> = const { std::cell::Cell::new(None) };
 }
 
+/// The last window closed: quits, unless the app is leaving already, which
+/// then goes on as asked (a relaunch still starts the app again).
+pub(crate) fn last_window_closed(cx: &mut App) {
+    if LEAVING.get().is_none() {
+        cx.quit();
+    }
+}
+
 fn leave(closing: Closing, cx: &mut App) {
     let apps = hub::every(cx);
     let go = ask_each(&apps, closing, |app, going| {
