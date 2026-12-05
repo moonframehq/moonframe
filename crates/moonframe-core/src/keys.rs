@@ -208,9 +208,31 @@ fn is_symbol(key: &str) -> bool {
     )
 }
 
-/// What an element's `keys` send, by keystroke.
+/// What an element's `keys` send, by keystroke; and of those, the ones
+/// that act once per press (its `once`).
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Keys(pub Vec<(Chord, Data)>);
+pub struct Keys(pub Vec<(Chord, Data)>, pub Once);
+
+/// The keys of a `keys` table that act once per press, `once = { "enter" }`:
+/// a held key's repeats send nothing more (and reach nothing else).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Once(pub Vec<Chord>);
+
+/// What a key does with a keystroke.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum KeyAnswer<'a> {
+    /// It sends this message.
+    Send(&'a Data),
+    /// The press of a key that acts once: it sends this message, and the
+    /// host swallows the held key's repeats wherever they would go, even
+    /// once this key's element has gone.
+    SendOnce(&'a Data),
+    /// A held key's repeat of one that acts once: nothing is sent, and the
+    /// keystroke goes no further.
+    Held,
+    /// None of these keys takes it.
+    Free,
+}
 
 impl Keys {
     pub fn is_empty(&self) -> bool {
@@ -220,7 +242,8 @@ impl Keys {
     /// What `pressed` sends to the mod: its own key's message, else for
     /// plain Escape the `dismiss` message when no key takes Escape. While
     /// the user is `typing` (a text field or terminal has focus), a key
-    /// that types text is theirs.
+    /// that types text is theirs. Repeats are taken as presses: see
+    /// [`Keys::answer`].
     pub fn message<'a>(
         &'a self,
         dismiss: Option<&'a Data>,
@@ -228,20 +251,75 @@ impl Keys {
         mac: bool,
         typing: bool,
     ) -> Option<&'a Data> {
-        if let Some((_, msg)) = self
+        match self.answer(dismiss, pressed, mac, typing, false) {
+            KeyAnswer::Send(msg) | KeyAnswer::SendOnce(msg) => Some(msg),
+            KeyAnswer::Held | KeyAnswer::Free => None,
+        }
+    }
+
+    /// As [`Keys::message`], knowing whether `pressed` is a held key's
+    /// `repeat`: a press of one of the keys `once` names sends once
+    /// (`KeyAnswer::SendOnce`), and its repeats are held
+    /// (`KeyAnswer::Held`), sending nothing.
+    pub fn answer<'a>(
+        &'a self,
+        dismiss: Option<&'a Data>,
+        pressed: &Pressed,
+        mac: bool,
+        typing: bool,
+        repeat: bool,
+    ) -> KeyAnswer<'a> {
+        if let Some((chord, msg)) = self
             .0
             .iter()
             .find(|(chord, _)| !(typing && chord.types_text()) && chord.matches(pressed, mac))
         {
-            return Some(msg);
+            return match (self.1.0.contains(chord), repeat) {
+                (true, true) => KeyAnswer::Held,
+                (true, false) => KeyAnswer::SendOnce(msg),
+                (false, _) => KeyAnswer::Send(msg),
+            };
         }
         let escape = Chord::plain("escape");
         let takes_escape = self.0.iter().any(|(chord, _)| chord.is_escape());
-        if !takes_escape && escape.matches(pressed, mac) {
-            dismiss
-        } else {
-            None
+        match dismiss {
+            Some(dismiss) if !takes_escape && escape.matches(pressed, mac) => {
+                KeyAnswer::Send(dismiss)
+            },
+            _ => KeyAnswer::Free,
         }
+    }
+
+    /// An element's `keys` and its `once`, the keys among them that act
+    /// once per press: each named as in `keys` and one of them. `layer`
+    /// keys (an overlay's, a popover's) may be one key that types text.
+    pub(crate) fn from_fields(fields: &crate::read::Fields, layer: bool) -> Result<Self, Error> {
+        let mut keys = if layer {
+            fields.get::<LayerKeys>("keys")?.map(|keys| keys.0)
+        } else {
+            fields.get::<Keys>("keys")?
+        }
+        .unwrap_or_default();
+        let Some(names) = fields.get::<Vec<String>>("once")? else {
+            return Ok(keys);
+        };
+        let cx = fields.cx().key("once");
+        let parse = if layer {
+            Chord::parse_typed
+        } else {
+            Chord::parse
+        };
+        for (index, name) in names.iter().enumerate() {
+            let at = cx.index(index + 1);
+            let chord = parse(name).map_err(|problem| at.fail(problem))?;
+            if !keys.0.iter().any(|(key, _)| *key == chord) {
+                return Err(at.fail(format!("`{name}` is not one of `keys`")));
+            }
+            if !keys.1.0.contains(&chord) {
+                keys.1.0.push(chord);
+            }
+        }
+        Ok(keys)
     }
 }
 
@@ -296,6 +374,7 @@ impl Keys {
             keys.into_iter()
                 .map(|(_, chord, msg)| (chord, msg))
                 .collect(),
+            Once::default(),
         ))
     }
 }

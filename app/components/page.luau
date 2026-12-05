@@ -1,6 +1,7 @@
 -- A scrolling page for settings and detail views: a title, a subtitle and
--- header actions over the content, which can be held to a fixed width, and
--- an optional footer pinned under the scroll (an "Unsaved" bar).
+-- header actions over the content, which can be held to a width it does
+-- not pass (shrinking with a narrower pane), and an optional footer pinned
+-- under the scroll (an "Unsaved" bar).
 
 type Props = {
 	title: string,
@@ -41,7 +42,7 @@ return component {
 		["subtitle"] = "muted line under the title",
 		["icon"] = "icon before the title",
 		["actions"] = "elements on the header's right (buttons)",
-		["width"] = "the content's width in pixels, centred (omit to fill the page)",
+		["width"] = "the most the content takes, in pixels, centred; it shrinks with a narrower pane (omit to fill the page)",
 		["footer"] = "element pinned under the scroll (a save bar)",
 		["height"] = "fixed height in pixels; leave unset to fill the parent",
 		["[children]"] = "the content",
@@ -107,7 +108,8 @@ page { title = "Sidebar", subtitle = "Changes apply to every open window immedia
 		}
 		local content = ui.column {
 			class = "page-content",
-			width = props.width,
+			grow = props.width ~= nil,
+			max_width = props.width,
 			header,
 			table.unpack(positional(props)),
 		}
@@ -115,8 +117,8 @@ page { title = "Sidebar", subtitle = "Changes apply to every open window immedia
 			class = "page-scroll",
 			grow = true,
 			scroll = true,
-			align = if props.width then "center" else "stretch",
-			content,
+			-- Held to `width`: as wide as the page up to it, centred.
+			if props.width then ui.row { justify = "center", content } else content,
 		}
 		return ui.column {
 			class = "page",

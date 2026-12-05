@@ -58,7 +58,7 @@ pub use {
     data::{Data, ListSource, SharedList},
     diagnostic::{ViewDiagnostic, ViewLevel},
     error::Error,
-    keys::{Chord, Keys, Pressed},
+    keys::{Chord, KeyAnswer, Keys, Once, Pressed},
     menus::{About, AppMenu, MenuCommand, MenuEntry},
     module::Meta,
     node::*,

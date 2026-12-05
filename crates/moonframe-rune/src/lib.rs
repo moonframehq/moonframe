@@ -323,7 +323,18 @@ impl Ui {
             },
             // A preview opens nothing, as on GPUI.
             Request::Window(_) if from.starts_with(DEMO) => false,
-            Request::Window(WindowRequest::Open { name, place, .. }) => {
+            Request::Window(WindowRequest::Open {
+                name,
+                place,
+                closed,
+                ..
+            }) => {
+                if closed.is_some() {
+                    self.workspace_mut().refuse(
+                        from,
+                        Error::new("`app:window`: `closed` is heard on GPUI only"),
+                    );
+                }
                 self.show_mod_window(from, &name, place);
                 true
             },

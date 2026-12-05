@@ -117,8 +117,8 @@ and `preview` to false. Preview cards are noninteractive and stay inside the com
 
 | Element | Use it for | Keys |
 | --- | --- | --- |
-| `ui.popover { ..., content = el }` | content floating beside its anchor (the children): dropdowns, context menus, sheets from a status bar; `side` is `top`, `bottom`, `left` or `right` (it opens on the other side when that one has no room in the window), and `align` (`start`, `end`) the anchor's edge it lines up with; `anchor_clicks = true` keeps the anchor clickable while open (a field with suggestions under it) instead of a click on it sending `dismiss` | `open`, `dismiss`, `to`, `side`, `align`, `gap`, `width`, `content`, `keys`, `anchor_clicks` |
-| `ui.overlay { ..., content = el }` | content over the whole window: dialogs and palettes (`center`, `top`), sheets (`left`, `right`, `bottom`), toasts (`top-end`, `bottom-end`, ...) | `open`, `dismiss`, `to`, `place`, `backdrop`, `width`, `height`, `keys`, `content` |
+| `ui.popover { ..., content = el }` | content floating beside its anchor (the children): dropdowns, context menus, sheets from a status bar; `side` is `top`, `bottom`, `left` or `right` (it opens on the other side when that one has no room in the window), and `align` (`start`, `end`) the anchor's edge it lines up with; `anchor_clicks = true` keeps the anchor clickable while open (a field with suggestions under it) instead of a click on it sending `dismiss` | `open`, `dismiss`, `to`, `side`, `align`, `gap`, `width`, `content`, `keys`, `once`, `anchor_clicks` |
+| `ui.overlay { ..., content = el }` | content over the whole window: dialogs and palettes (`center`, `top`), sheets (`left`, `right`, `bottom`), toasts (`top-end`, `bottom-end`, ...) | `open`, `dismiss`, `to`, `place`, `backdrop`, `width`, `height`, `keys`, `once`, `content` |
 
 **Keys** (`overlay`, `popover`): `keys = { escape = msg, enter = msg, up = msg,
 down = msg, ["secondary-k"] = msg }` while it is open and topmost; nothing
@@ -193,6 +193,10 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   in it keeps it there) and no text field has it, ahead of the mod's own
   `keys`: a deck whose arrows dismiss and keep only once the reader is in
   it. The innermost row or column with the key takes it.
+- **Once per press** (`row`, `column`, `overlay`, `popover`, and a mod's own
+  `keys`): `once = { "enter" }` names keys of `keys` that act once per press:
+  a held key's repeats send nothing and reach nothing else, while the
+  others repeat as before (macOS, so far).
 - **Ends** (`row`, `column` with `scroll`, and `list`): `at_end = <msg>` sends `msg`
   to the drawing mod with `at_end = true` or `false` as it first lays out
   and each time it reaches or leaves its end (its bottom; a row that
@@ -324,7 +328,10 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   of its own whose state is thrown away as it closes. `{ open = "<mod>",
   panel = true }` opens it as a panel just below the pointer, over every
   Space and full-screen app, without bringing the app forward, closed once
-  another window takes the keyboard.
+  another window takes the keyboard. `{ open = "<mod>", closed = <msg> }`
+  sends `<msg>` back to the asking mod once, when that window closes (a
+  settings window's opener clearing its own state); the update hearing it
+  opens no window.
 - **Extras** (`row`, `column`, `button`, `item`, `text`, `icon`, `image`,
   `badge`):
   - `tooltip = "text"` shows under the pointer, styled by the `tooltip` rule.
@@ -1969,7 +1976,7 @@ avatar_stack { count = 38, people = { { name = "Cole Bennett" }, { name = "Imani
 | --- | --- |
 | `axis` | show the top value and 0 on the left |
 | `bar` | bar width in pixels (default 18) |
-| `buckets` | list of { label, values = { one number per series }, tooltip, dim (drawn faded: a period still running) } |
+| `buckets` | list of { label, values = { one number per series }, tooltip, dim (drawn faded: a period still running), msg (sent when its column is clicked, such as { day = "2026-12-01" }) } |
 | `every` | label every Nth bucket (default 1) |
 | `gap` | pixels between bucket slots (default 4) |
 | `grid` | false hides the gridlines `ticks` draws |
@@ -1980,9 +1987,10 @@ avatar_stack { count = 38, people = { { name = "Cole Bennett" }, { name = "Imani
 | `series` | list of { name, tone (accent\|success\|warning\|danger\|muted\|c1..c6), color (hex) }; bottom of the stack first |
 | `slot` | pixels each bucket takes, bar plus room for its label (default 30) |
 | `ticks` | steps on the scale: labels from 0 to `max` at each step, with dashed gridlines (implies `axis`) |
+| `to` | mod a bucket's `msg` goes to, if not the drawing one |
 | `unit` | suffix for the scale, e.g. "k" or "%" |
 
-**Styles:** `.bar-chart` `.bar-chart-accent` `.bar-chart-bar` `.bar-chart-c1` `.bar-chart-c2` `.bar-chart-c3` `.bar-chart-c4` `.bar-chart-c5` `.bar-chart-c6` `.bar-chart-danger` `.bar-chart-dim` `.bar-chart-empty` `.bar-chart-grid` `.bar-chart-key` `.bar-chart-label` `.bar-chart-legend` `.bar-chart-muted` `.bar-chart-plot` `.bar-chart-scale` `.bar-chart-success` `.bar-chart-swatch` `.bar-chart-warning`
+**Styles:** `.bar-chart` `.bar-chart-accent` `.bar-chart-bar` `.bar-chart-c1` `.bar-chart-c2` `.bar-chart-c3` `.bar-chart-c4` `.bar-chart-c5` `.bar-chart-c6` `.bar-chart-danger` `.bar-chart-dim` `.bar-chart-empty` `.bar-chart-grid` `.bar-chart-key` `.bar-chart-label` `.bar-chart-legend` `.bar-chart-muted` `.bar-chart-pick` `.bar-chart-pick:hover` `.bar-chart-plot` `.bar-chart-scale` `.bar-chart-success` `.bar-chart-swatch` `.bar-chart-warning`
 
 ```lua
 local bar_chart = use "bar-chart"
@@ -5709,7 +5717,7 @@ mockups { ask = "a busier status bar", file = "~/.config/moonframe/mods/mockup/m
 | `icon` | icon before the title |
 | `subtitle` | muted line under the title |
 | `title` | page title |
-| `width` | the content's width in pixels, centred (omit to fill the page) |
+| `width` | the most the content takes, in pixels, centred; it shrinks with a narrower pane (omit to fill the page) |
 
 **Styles:** `.page` `.page-content` `.page-footer` `.page-header` `.page-icon` `.page-scroll` `.page-subtitle` `.page-title`
 
