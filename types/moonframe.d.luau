@@ -4428,7 +4428,7 @@ export type EditMsg = {
 -- key's, and grows it to that size if it is open (never shrinking it);
 -- `{ close = "<mod>" }` closes it. `closed` is what the asking mod hears,
 -- once, when that window closes (its close button or `close`); asked
--- again, what it asked last. Any mod may ask for any mod's window; never
+-- again, what it asked last. The update that hears it opens no window. Any mod may ask for any mod's window; never
 -- the shell's.
 --
 -- `{ open = "/abs/folder", state = "scratch" }` opens the mod in that folder

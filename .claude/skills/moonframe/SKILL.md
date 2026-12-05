@@ -1319,7 +1319,10 @@ end,
   window, since a panel lies over every app and takes the keyboard.
   `closed = <msg>` beside `open` sends `<msg>` back to the asking mod,
   once, when that window closes (its close button or `close`); asking
-  again replaces the message. A
+  again replaces the message. It belongs to the window it was asked of: a
+  window closed and opened again in one update reports its own close
+  only. The update that hears it may not open a window (it is refused),
+  so no window is kept from closing. GPUI only; Rune refuses `closed`. A
   Settings window's opener hears it shut and puts its toolbar back:
 
   ```lua

@@ -321,8 +321,9 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   panel = true }` opens it as a panel just below the pointer, over every
   Space and full-screen app, without bringing the app forward, closed once
   another window takes the keyboard. `{ open = "<mod>", closed = <msg> }`
-  sends `<msg>` back to the asking mod once, when that window closes
-  however it closes (a settings window's opener clearing its own state).
+  sends `<msg>` back to the asking mod once, when that window closes (a
+  settings window's opener clearing its own state); the update hearing it
+  opens no window.
 - **Extras** (`row`, `column`, `button`, `item`, `text`, `icon`, `image`,
   `badge`):
   - `tooltip = "text"` shows under the pointer, styled by the `tooltip` rule.
