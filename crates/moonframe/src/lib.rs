@@ -120,7 +120,7 @@ pub use {
     gpui_kit,
     host_menus::refresh_menus,
     hosted::{HostView, Messenger, ViewInit},
-    launch::{EmbeddedEntries, LogLayer, Moonframe},
+    launch::{AppOptions, EmbeddedEntries, LogLayer, Moonframe, OptionTakes, app_options},
     moonframe_core::{
         self, Data, ListSource, SCHEMA_VERSION, Schema, SharedList, ViewDiagnostic, ViewLevel,
         entries::{

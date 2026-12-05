@@ -35,14 +35,17 @@ pub(crate) struct Base {
 }
 
 impl Base {
-    /// This process's, from `words` (its arguments, without the program).
-    /// Only the app's own options count: the command and what follows it
-    /// (`variants page DIR`) are dropped, as are options for this run only.
-    pub(crate) fn from_words(words: impl IntoIterator<Item = String>) -> Result<Self, String> {
+    /// This process's: the options of the app built on Moonframe (its
+    /// `--acme-profile`), as given, and of Moonframe's those that pick the
+    /// app. The command and what follows it (`variants page DIR`) are
+    /// dropped, as are options for this run only.
+    pub(crate) fn this_run() -> Result<Self, String> {
         let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+        let (mut args, rest) = crate::launch::this_run();
+        args.extend(app_options(rest));
         Ok(Self {
             exe,
-            args: app_options(words),
+            args,
             quiet: None,
             release: false,
         })

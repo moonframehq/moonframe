@@ -278,7 +278,39 @@ fn main() -> std::process::ExitCode {
 | `.speech_engine(name, title, engine)` | a speech engine the app answers itself, for dictation (below) |
 | `.assets(source)` | the app's own `AssetSource`, for its views: its paths win over Moonframe's, and the rest fall through |
 | `.log(filter)` | the log filter when `RUST_LOG` is unset |
+| `.option(name, takes)` | a command-line option of the app's own (below): `OptionTakes::Flag` (`--name`) or `OptionTakes::Value` (`--name=value` or `--name value`); Moonframe leaves it to the app, and still refuses any option nobody declared |
+| `.on_options(hook)` | runs with the app's options (`AppOptions`) before anything else: before logging starts, the instance lock is taken or any state is opened; an `Err` ends the launch with its message |
 | `.run()` | the command line: the window, `--check`, `--release`, `--profile`, `mod`, `app`, `init`, `bundle`; see `--help` |
+
+An app's own options, chosen before anything is opened (a profile of its
+own, a folder for its data):
+
+```rust
+use moonframe::{Moonframe, OptionTakes};
+
+Moonframe::new("acme")
+    .option("acme-profile", OptionTakes::Value)
+    .option("safe-mode", OptionTakes::Flag)
+    .on_options(|options| {
+        if let Some(profile) = options.value("acme-profile") {
+            choose_profile(profile)?;
+        }
+        Ok(())
+    })
+    .run()
+```
+
+`acme --acme-profile=work`, `acme --acme-profile work --safe-mode` and
+`acme --check --acme-profile work` all run; `acme --other` is refused, as
+any option nobody declared. `options.value(name)` is the last value given,
+`values(name)` each one, `given(name)` whether it came at all; the same are
+readable later anywhere as `moonframe::app_options()`. Moonframe's own
+options (`--profile`, `--check`, `--user`...) are never an app's: declaring
+one is an error at `run`, as is a name outside a-z, 0-9 and `-`. An app's
+options come before any word that is no option: the app's folder or a
+command (`acme init DIR --name notes`) ends them, and what follows is the
+command's, as is anything after `--`. A relaunch (`app:command`
+`relaunch`, an update) starts the app with the same options and values.
 
 The debug branch bar reads the selected app folder (`DIR`, then the bundle's
 app folder, then `.app_dir`). An embedded app instead uses `.project_dir`;

@@ -2,6 +2,10 @@
 //! it adds, then runs.
 
 mod entries;
+mod options;
+
+pub use options::{AppOptions, OptionTakes, app_options};
+pub(crate) use options::{first_word, take as take_options, this_run};
 
 pub use entries::EmbeddedEntries;
 
@@ -33,6 +37,9 @@ pub struct Moonframe {
     /// Where `moonframe.view` calls reach the app's main windows.
     pub(crate) windows: crate::app::Windows,
     pub(crate) errors: Vec<String>,
+    /// The app's own command-line options, and what runs with them.
+    pub(crate) options: Vec<(String, OptionTakes)>,
+    pub(crate) on_options: Option<options::OnOptions>,
     pub(crate) identity: Identity,
     pub(crate) app: Option<AppSource>,
     pub(crate) assets: Option<Arc<dyn AssetSource>>,
@@ -111,6 +118,8 @@ impl Moonframe {
             providers,
             windows,
             errors,
+            options: Vec::new(),
+            on_options: None,
             log: format!("error,moonframe=info,{}=info", name.replace('-', "_")),
             identity,
             app: None,

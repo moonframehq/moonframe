@@ -101,9 +101,7 @@ fn command(
                 .to_owned(),
         );
     }
-    let base = || {
-        Base::from_words(std::env::args().skip(1)).map(|base| base.quieting(own).in_mode(release))
-    };
+    let base = || Base::this_run().map(|base| base.quieting(own).in_mode(release));
     match words {
         [command] if command == "help" => {
             println!("{USAGE}");
@@ -573,9 +571,7 @@ pub(crate) fn try_from_window(
     // Launched from the very spec checked: read again, the file could have
     // changed in between to name another binary.
     let (spec, _) = checked(from, dir, letter, own)?;
-    let base = Base::from_words(std::env::args().skip(1))?
-        .quieting(own)
-        .in_mode(false);
+    let base = Base::this_run()?.quieting(own).in_mode(false);
     try_live(&base, &spec, letter)
 }
 
