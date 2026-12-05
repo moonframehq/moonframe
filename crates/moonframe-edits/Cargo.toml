@@ -12,6 +12,7 @@ version.workspace      = true
 workspace = true
 
 [dependencies]
+getrandom.workspace           = true
 moonframe-core.workspace      = true
 moonframe-edit.workspace      = true
 moonframe-providers.workspace = true

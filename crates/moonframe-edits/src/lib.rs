@@ -47,6 +47,7 @@ mod file;
 mod here;
 pub mod mailbox;
 pub mod mcp;
+mod panel;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;
@@ -88,6 +89,8 @@ pub struct Edits {
     /// What `current.json` last held, so an unchanged edit is not written
     /// again.
     shared: Option<Value>,
+    /// The file panel a mod in `files` asked a token for.
+    panel: Option<panel::Panel>,
 }
 
 pub fn native() -> Box<dyn Native> {
@@ -152,6 +155,18 @@ impl Native for Edits {
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
         let json = moonframe_providers::to_json(&message);
+        let asked = json
+            .as_object()
+            .filter(|map| map.len() == 1)
+            .and_then(|map| map.get("panel"))
+            .and_then(Value::as_str);
+        if let Some(kind) = asked {
+            if let Err(why) = self.ask_panel(host, from, kind) {
+                self.fail(why);
+                self.publish(host);
+            }
+            return;
+        }
         match self.allowed(from, &json) {
             Ok(()) => self.handle(&json, from),
             Err(why) => self.fail(why),
@@ -297,16 +312,18 @@ impl Edits {
     }
 
     /// Whether the mod `from` may send `message`: a file named to open or
-    /// save takes a mod in `files`, anything else one in `editors`.
-    pub(crate) fn allowed(&self, from: &str, message: &Value) -> Result<(), String> {
+    /// save takes a mod in `files` and the token of the panel it asked for
+    /// (`panel.rs`), anything else one in `editors`.
+    pub(crate) fn allowed(&mut self, from: &str, message: &Value) -> Result<(), String> {
         let names_a_file =
             message.get("open").is_some() || message.get("save").is_some_and(Value::is_string);
         // A message naming a file carries that alone, so the `files` gate
         // never lets an edit action through with it.
         if names_a_file
-            && message
-                .as_object()
-                .is_some_and(|map| map.keys().any(|key| key != "open" && key != "save"))
+            && message.as_object().is_some_and(|map| {
+                map.keys()
+                    .any(|key| key != "open" && key != "save" && key != "token")
+            })
         {
             return Err("a message naming a file to open or save carries nothing else".to_owned());
         }
@@ -316,6 +333,14 @@ impl Edits {
             (&self.editors, "editors")
         };
         if list.allows(from) {
+            if names_a_file {
+                let kind = if message.get("open").is_some() {
+                    "open"
+                } else {
+                    "save"
+                };
+                self.redeem(kind, message)?;
+            }
             Ok(())
         } else {
             Err(format!(

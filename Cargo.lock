@@ -7005,6 +7005,7 @@ dependencies = [
 name = "moonframe-edits"
 version = "1.10.0"
 dependencies = [
+ "getrandom 0.3.4",
  "moonframe-core",
  "moonframe-edit",
  "moonframe-providers",

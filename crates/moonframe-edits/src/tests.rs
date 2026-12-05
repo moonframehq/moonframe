@@ -218,11 +218,13 @@ fn only_listed_mods_change_the_edit_and_name_files() {
             .unwrap_err()
             .contains("files")
     );
-    assert!(edits.allowed("bin", &open).is_ok());
+    // Even the bin names a file only with its panel's token (panel.rs).
+    assert!(edits.allowed("bin", &open).unwrap_err().contains("token"));
     assert!(
         edits
             .allowed("bin", &json!({ "save": "/x/y.json" }))
-            .is_ok()
+            .unwrap_err()
+            .contains("token")
     );
     assert!(edits.allowed("timeline", &json!({ "save": true })).is_ok());
     assert!(
@@ -421,7 +423,8 @@ fn a_file_named_with_an_edit_action_is_refused() {
     assert!(
         edits
             .allowed("bin", &json!({ "open": "/x/y.json" }))
-            .is_ok()
+            .unwrap_err()
+            .contains("token")
     );
 }
 

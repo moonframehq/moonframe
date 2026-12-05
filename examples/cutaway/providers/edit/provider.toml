@@ -12,5 +12,6 @@ editors = ["bin", "preview", "shell", "shots", "timeline"]
 # The edit opened at launch, created there when it does not exist yet.
 file = "~/Movies/Cutaway/Untitled.json"
 # The mods that may name a file to open or save as: only the bin, which
-# passes on the paths the user picked in the system's panels.
+# passes on the paths the user picked in the system's panels, each with
+# the token the provider made for that panel (`{ panel = "open" }` asks).
 files = ["bin"]

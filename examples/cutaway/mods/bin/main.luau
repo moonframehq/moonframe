@@ -70,6 +70,10 @@ type State = {
 	-- must bring back. Only a reply with it is acted on, as any mod could
 	-- send the bin a message shaped like a panel's answer.
 	asked: { kind: string, token: string }?,
+	-- The panel ("open" or "save") whose token the edit provider is
+	-- making: a file goes to it only with that token, which no other mod
+	-- sees.
+	asking: string?,
 }
 
 local VIDEO_TYPES = { "mov", "mp4", "m4v", "mkv", "webm", "avi", "mxf" }
@@ -129,17 +133,18 @@ return mod<<State>> {
 	region = "bin",
 
 	init = function(previous)
-		return { query = (previous and previous.query) or "", asked = nil }
+		return { query = (previous and previous.query) or "", asked = nil, asking = nil }
 	end,
 
 	update = function(state, msg)
 		-- Asks the system for a file panel, keeping a token its answer brings
 		-- back.
-		local function ask(kind: string, panel: { [string]: any }): (State, { any })
-			-- Random numbers and where a new table landed in memory: another
-			-- mod, with a generator of its own, cannot work it out.
-			local token = string.format("%08x%08x", math.random(0, 0x7fffffff), math.random(0, 0x7fffffff))
-				.. (string.match(tostring({}), "%x+$") or "")
+		-- An import's token is the bin's own (an import adds media, as any
+		-- editor may); a file to open or save takes the edit provider's.
+		local function ask(kind: string, panel: { [string]: any }, given: string?): (State, { any })
+			local token = given
+				or string.format("%08x%08x", math.random(0, 0x7fffffff), math.random(0, 0x7fffffff))
+					.. (string.match(tostring({}), "%x+$") or "")
 			state.asked = { kind = kind, token = token }
 			panel.reply = { picked = kind, token = token }
 			return state, { { to = "app:pick", msg = panel } }
@@ -148,15 +153,27 @@ return mod<<State>> {
 			local types = table.clone(VIDEO_TYPES)
 			table.move(AUDIO_TYPES, 1, #AUDIO_TYPES, #types + 1, types)
 			return ask("import", { kind = "open", types = types, multiple = true })
-		elseif msg == "open" then
-			return ask("open", { kind = "open", types = { "json" } })
-		elseif msg == "save-as" then
-			return ask("save", { kind = "save", name = "Untitled.json" })
+		elseif msg == "open" or msg == "save-as" then
+			local kind = if msg == "open" then "open" else "save"
+			state.asking = kind
+			return state, { send "provider:edit" { panel = kind } }
 		elseif msg == "sample" then
 			return state, { send "provider:edit" { load = SAMPLE } }
 		elseif type(msg) == "table" then
 			if msg.msg == "query" then
 				state.query = msg.value or ""
+			elseif msg.panel and type(msg.token) == "string" then
+				-- The edit provider's token for the panel asked for. One
+				-- planted by another mod gets nowhere: the provider takes
+				-- only its own.
+				if msg.panel ~= state.asking then
+					return state
+				end
+				state.asking = nil
+				if msg.panel == "open" then
+					return ask("open", { kind = "open", types = { "json" } }, msg.token)
+				end
+				return ask("save", { kind = "save", name = "Untitled.json" }, msg.token)
 			elseif msg.picked then
 				-- A panel's answer, taken only with the token of the panel
 				-- this mod opened, once. Nothing else here names a file.
@@ -175,9 +192,9 @@ return mod<<State>> {
 					end
 					return state, { send "provider:edit" { apply = ops, label = `Import {#ops} file{if #ops == 1 then "" else "s"}` } }
 				elseif asked.kind == "open" and msg.paths and msg.paths[1] then
-					return state, { send "provider:edit" { open = msg.paths[1] } }
+					return state, { send "provider:edit" { open = msg.paths[1], token = asked.token } }
 				elseif asked.kind == "save" and msg.path then
-					return state, { send "provider:edit" { save = msg.path } }
+					return state, { send "provider:edit" { save = msg.path, token = asked.token } }
 				end
 			end
 		end
