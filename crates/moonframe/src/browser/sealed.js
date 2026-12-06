@@ -103,7 +103,18 @@
         reveal(decodeURIComponent(href.slice(1)));
         return;
       }
-      post({ kind: "link", url: href, text: (link.textContent || "").trim().slice(0, 1024) });
+      // The keys held, and how it was made: `detail` is 0 for a key press
+      // on a focused link, else the clicks in a row.
+      post({
+        kind: "link",
+        url: href,
+        text: (link.textContent || "").trim().slice(0, 1024),
+        shift: event.shiftKey,
+        alt: event.altKey,
+        ctrl: event.ctrlKey,
+        meta: event.metaKey,
+        detail: event.detail,
+      });
     },
     true,
   );

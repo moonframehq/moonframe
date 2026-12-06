@@ -49,6 +49,8 @@ pub(super) struct Shared {
     pub(super) to: Option<String>,
     pub(super) app: WeakEntity<MoonframeApp>,
     pub(super) link: Option<Data>,
+    /// A link's click says which keys were held (`held = true`).
+    pub(super) held: bool,
     pub(super) image: Option<Data>,
     pub(super) images: bool,
     pub(super) folder: PathBuf,
@@ -148,6 +150,7 @@ impl RenderOnce for Document {
             to: self.markdown.to.clone(),
             app: self.app.clone(),
             link: self.markdown.link.clone(),
+            held: self.markdown.held,
             image: self.markdown.image.clone(),
             images: self.markdown.images,
             folder: self.folder.clone(),

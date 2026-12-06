@@ -2724,6 +2724,11 @@ export type MarkdownProps = {
 	state: string?,
 	text: string?,
 	link: Data,
+	-- With `link`: its click also says which keys were held (`shift`,
+	-- `alt`, `ctrl`, `cmd`, `secondary`, each `true` when held, as a row's
+	-- `held`) and `clicks`, 0 for a key press on a focused link, else the
+	-- clicks in a row (Rune always says 1).
+	held: boolean?,
 	-- A link's tooltip by its address, over the link's own title
 	-- (`[text](url "title")`, which shows when this names none and every
 	-- link to that address has the same title).
@@ -2860,6 +2865,9 @@ export type DocumentProps = {
 	src: string?,
 	-- Sent as a link is clicked, with `url` (as written) and `text` added.
 	link: Data,
+	-- With `link`: its click also says which keys were held and `clicks`,
+	-- as `MarkdownProps.held` does.
+	held: boolean?,
 	-- Sent as it scrolls, at most every 100 ms, with `y`, `height` and
 	-- `content_height` (points) added.
 	scroll: Data,
