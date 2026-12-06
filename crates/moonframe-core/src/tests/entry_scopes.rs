@@ -102,6 +102,18 @@ fn an_entry_stylesheet_is_scoped_to_its_mod_and_reports_errors() {
     let last = statuses.lock().unwrap().last().unwrap().clone();
     assert_eq!(last.state, EntryState::Stale);
     assert!(last.error.unwrap().contains("only `rules`"));
+    // The headless check reports it too, by the entry's file.
+    let problems: Vec<(String, String)> = workspace
+        .problems()
+        .into_iter()
+        .map(|(name, error)| (name.to_owned(), error.to_string()))
+        .collect();
+    assert!(
+        problems
+            .iter()
+            .any(|(name, error)| name == "user:mini/style.luau" && error.contains("only `rules`")),
+        "{problems:?}"
+    );
     assert_ne!(last.revision, first.revision);
     assert!(selectors(&workspace, "user:mini").contains(&".hot".to_owned()));
 
@@ -110,6 +122,11 @@ fn an_entry_stylesheet_is_scoped_to_its_mod_and_reports_errors() {
     assert_eq!(
         statuses.lock().unwrap().last().unwrap().state,
         EntryState::Ok
+    );
+    assert!(
+        workspace.problems().is_empty(),
+        "{:?}",
+        workspace.problems()
     );
     assert!(!selectors(&workspace, "user:mini").contains(&".hot".to_owned()));
 }
