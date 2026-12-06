@@ -286,7 +286,7 @@ impl<'w> Painter<'w> {
                 padding: look.base.padding,
                 ..Style::default()
             },
-            hover: Style::default(),
+            ..Resolved::default()
         };
         let body = looked(body, &padding, None, self.palette);
         let body = match panel.frame.padding {

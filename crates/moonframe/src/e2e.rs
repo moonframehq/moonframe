@@ -19,6 +19,7 @@ mod edit_menu;
 mod field_frames;
 mod focus_keys;
 mod host_views;
+mod hover_reveal;
 mod input_caret;
 mod input_placeholders;
 mod inspect_context;

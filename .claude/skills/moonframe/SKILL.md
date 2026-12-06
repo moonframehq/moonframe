@@ -2055,7 +2055,7 @@ Picking a font for the user:
 - A class: `.name`.
 - Either one can take a state:
   - `:hover`: under the pointer. Hover rules only change `background`,
-    `color` and `border_color`.
+    `color`, `border_color` and `opacity`.
   - `:selected`: applies to `ui.item` and to a row or column with
     `selected = true`.
   - `:focus`: has keyboard focus; applies to `ui.input`. A focused input
@@ -2068,6 +2068,23 @@ Picking a font for the user:
   A state's rule layers over the same selector's resting rule, so
   `["input:hover"] = { border_color = "accent" }` keeps the `input` rule's
   background.
+- A hovered ancestor, a space, then an element or a class with no state:
+  `[".speaker:hover .pencil"]` styles a `.pencil` while the nearest
+  `.speaker` around it is under the pointer, with what a hover rule
+  changes. A rename pencil that shows only on its row's hover, beside a
+  field that saves on `blur`:
+
+  ```lua
+  [".pencil"] = { opacity = 0 },
+  [".speaker:hover .pencil"] = { opacity = 1 },
+  ```
+
+  The pencil is under the pointer only while its row is, so it is never
+  clicked hidden. An element follows one hovered ancestor (the first rule
+  that names one for it), and answers as one ancestor (its last class a
+  rule names). A button's opacity goes on a box around it, so its own
+  `:hover` opacity works too. Rune shows such an element as if its
+  ancestor were hovered (its colors and opacity only).
 
 **Classes and inline styles.** These elements take `class = "a b"` (or
 `{ "a", "b" }`), `style = { ...same properties... }` and `state = "name"`:

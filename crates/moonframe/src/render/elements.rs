@@ -536,6 +536,16 @@ impl<'w> Draw<'w> for Button {
         };
         let look = painter.look_in(Part::Button, &self.look, states, place);
         let theme = cx.theme();
+        // Colored as a hovered ancestor colors it (`.row:hover .pencil`);
+        // its opacity is the box around it's, as `faded` says.
+        let revealed = look.within_hover.first().and_then(|(group, hover)| {
+            let colors = moonframe_core::Style {
+                opacity: None,
+                ..hover.clone()
+            };
+            super::styling::hovered(&colors, theme).map(|refine| (group.clone(), refine))
+        });
+        let fade = super::styling::Fade::of(&look);
         let mut element = GpuiButton::new(place.id());
         if !self.label.is_empty() {
             element = element.label(self.label.clone());
@@ -603,9 +613,12 @@ impl<'w> Draw<'w> for Button {
                 }
             });
         }
-        let element = element.disabled(self.disabled);
+        let mut element = element.disabled(self.disabled);
+        if let Some((group, refine)) = revealed {
+            element = element.group_hover(group, refine);
+        }
         if self.extras.tooltip.is_none() && self.extras.context.is_none() && !painter.in_drag {
-            return element.into_any_element();
+            return fade.around(element.into_any_element());
         }
         // The tooltip and right-click go on a box around the button, which
         // also keeps its clicks from a drag area.
@@ -616,7 +629,7 @@ impl<'w> Draw<'w> for Button {
         let wrapper = covering(div().id(place.part("control").id()), painter.in_drag)
             .flex_shrink_0()
             .child(element);
-        with_extras(wrapper, &extras, painter, place, cx).into_any_element()
+        fade.around(with_extras(wrapper, &extras, painter, place, cx).into_any_element())
     }
 }
 

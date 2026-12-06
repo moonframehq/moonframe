@@ -215,7 +215,9 @@ fn named(node: &Node) -> Option<(String, Option<u32>)> {
 impl<'w> Painter<'w> {
     fn look(&self, part: Part, look: &Look, states: States, place: &Place) -> Resolved {
         let local = self.ws.slot(place.owner).map_or(&*NO_RULES, Slot::rules);
-        self.ws.stylesheet().resolve_in(part, look, states, local)
+        let mut resolved = self.ws.stylesheet().resolve_in(part, look, states, local);
+        crate::style::revealed(&mut resolved);
+        resolved
     }
 
     /// A text field's selection: the theme's accent, faint. Rune's own, and
