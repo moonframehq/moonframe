@@ -90,27 +90,51 @@ pub(super) struct Args {
     pub(super) release: Option<bool>,
     pub(super) catalogue: bool,
     pub(super) component: Option<String>,
-    /// The words after `mod`, for the package manager.
-    pub(super) packages: Option<Vec<String>>,
-    /// The words after `app`, for profiles.
-    pub(super) apps: Option<Vec<String>>,
-    /// The words after `history`, to undo changes to the folder.
-    pub(super) history: Option<Vec<String>>,
-    /// The words after `doctor`, to find broken files in the folder.
-    pub(super) doctor: Option<Vec<String>>,
-    /// The words after `mockup`, to draw ideas from the components.
-    pub(super) mockup: Option<Vec<String>>,
-    /// The words after `variants`, to compare versions of the whole app.
-    pub(super) variants: Option<Vec<String>>,
-    /// The words after `init`, to start an app on the library.
-    pub(super) init: Option<Vec<String>>,
-    /// The words after `bundle`, to bundle an app on the library.
-    pub(super) bundle: Option<Vec<String>>,
-    /// The words after `pane`, for the running window.
-    pub(super) panes: Option<Vec<String>>,
+    /// The command this run is for instead of the window, with its words.
+    pub(super) command: Option<Command>,
     /// Links to the app's scheme on the command line, as Windows passes
     /// one; never the value of an option (`--user notes:work`).
     pub(super) links: Vec<String>,
+}
+
+/// A command a run is for instead of the window, with the words after it:
+/// declared here once, read by [`parse_args`], run by `main`.
+pub(super) enum Command {
+    /// `mod`, for the package manager.
+    Packages(Vec<String>),
+    /// `app`, for profiles.
+    Apps(Vec<String>),
+    /// `history`, to undo changes to the folder.
+    History(Vec<String>),
+    /// `doctor`, to find broken files in the folder.
+    Doctor(Vec<String>),
+    /// `mockup`, to draw ideas from the components.
+    Mockup(Vec<String>),
+    /// `variants`, to compare versions of the whole app.
+    Variants(Vec<String>),
+    /// `init`, to start an app on the library.
+    Init(Vec<String>),
+    /// `bundle`, to bundle an app on the library.
+    Bundle(Vec<String>),
+    /// `pane`, for the running window.
+    Panes(Vec<String>),
+}
+
+impl Command {
+    /// Whether it is one of the development tools, which a build without
+    /// `studio` refuses.
+    fn needs_studio(&self) -> bool {
+        match self {
+            Self::Packages(_)
+            | Self::Apps(_)
+            | Self::History(_)
+            | Self::Doctor(_)
+            | Self::Mockup(_)
+            | Self::Variants(_)
+            | Self::Init(_) => true,
+            Self::Bundle(_) | Self::Panes(_) => false,
+        }
+    }
 }
 
 pub(super) fn usage() -> &'static str {
@@ -139,16 +163,8 @@ pub(super) fn parse_args(
     let mut preview_only = false;
     let mut release = None;
     let mut component = None;
-    let mut packages = None;
-    let mut apps = None;
-    let mut init = None;
-    let mut history = None;
-    let mut doctor = None;
-    let mut mockup = None;
-    let mut variants = None;
+    let mut command = None;
     let mut child = crate::variants::Child::default();
-    let mut bundle = None;
-    let mut panes = None;
     let mut profile = None;
     let mut links = Vec::new();
     let mut args = argv.into_iter();
@@ -191,10 +207,14 @@ pub(super) fn parse_args(
                 }
             },
             "mod" | "mods" if builtin.is_none() => {
-                packages = Some(args.by_ref().collect());
+                command = Some(Command::Packages(args.by_ref().collect()));
             },
-            "history" if builtin.is_none() => history = Some(args.by_ref().collect()),
-            "doctor" if builtin.is_none() => doctor = Some(args.by_ref().collect()),
+            "history" if builtin.is_none() => {
+                command = Some(Command::History(args.by_ref().collect()));
+            },
+            "doctor" if builtin.is_none() => {
+                command = Some(Command::Doctor(args.by_ref().collect()));
+            },
             // Like `app`, a folder's name too: the command only before its words.
             "mockup" | "mockups" if builtin.is_none() => {
                 let rest: Vec<String> = args.by_ref().collect();
@@ -202,7 +222,7 @@ pub(super) fn parse_args(
                     .first()
                     .is_some_and(|word| crate::mockup::COMMANDS.contains(&word.as_str()))
                 {
-                    mockup = Some(rest);
+                    command = Some(Command::Mockup(rest));
                 } else {
                     builtin = Some(PathBuf::from(&arg));
                     args = rest.into_iter();
@@ -215,7 +235,7 @@ pub(super) fn parse_args(
                     .first()
                     .is_some_and(|word| crate::variants::COMMANDS.contains(&word.as_str()))
                 {
-                    variants = Some(rest);
+                    command = Some(Command::Variants(rest));
                 } else {
                     builtin = Some(PathBuf::from(&arg));
                     args = rest.into_iter();
@@ -223,7 +243,7 @@ pub(super) fn parse_args(
             },
             // After DIR, as an agent runs it with the check command's
             // folders: `moonframe --user U DIR variants open X`.
-            "variants" | "variant" if variants.is_none() => {
+            "variants" | "variant" if !matches!(command, Some(Command::Variants(_))) => {
                 let rest: Vec<String> = args.by_ref().collect();
                 if !rest
                     .first()
@@ -231,11 +251,15 @@ pub(super) fn parse_args(
                 {
                     return Err(format!("unexpected argument: {arg}"));
                 }
-                variants = Some(rest);
+                command = Some(Command::Variants(rest));
             },
-            "init" if builtin.is_none() => init = Some(args.by_ref().collect()),
-            "bundle" if builtin.is_none() => bundle = Some(args.by_ref().collect()),
-            "pane" | "panes" if builtin.is_none() => panes = Some(args.by_ref().collect()),
+            "init" if builtin.is_none() => command = Some(Command::Init(args.by_ref().collect())),
+            "bundle" if builtin.is_none() => {
+                command = Some(Command::Bundle(args.by_ref().collect()));
+            },
+            "pane" | "panes" if builtin.is_none() => {
+                command = Some(Command::Panes(args.by_ref().collect()));
+            },
             // `app` is also the app folder's usual name (`moonframe app`),
             // so it is the command only before one of its words.
             "app" | "apps" if builtin.is_none() => {
@@ -244,7 +268,7 @@ pub(super) fn parse_args(
                     .first()
                     .is_some_and(|word| profiles::COMMANDS.contains(&word.as_str()))
                 {
-                    apps = Some(rest);
+                    command = Some(Command::Apps(rest));
                 } else {
                     builtin = Some(PathBuf::from(&arg));
                     args = rest.into_iter();
@@ -255,7 +279,7 @@ pub(super) fn parse_args(
         }
     }
     if cfg!(feature = "sealed") {
-        if bundle.is_some() {
+        if matches!(command, Some(Command::Bundle(_))) {
             return Err("a sealed executable cannot build app bundles".to_owned());
         }
         let app = bundled
@@ -266,13 +290,7 @@ pub(super) fn parse_args(
         }
     }
     if !cfg!(feature = "studio")
-        && (init.is_some()
-            || apps.is_some()
-            || packages.is_some()
-            || history.is_some()
-            || doctor.is_some()
-            || mockup.is_some()
-            || variants.is_some()
+        && (command.as_ref().is_some_and(Command::needs_studio)
             || catalogue
             || component.is_some()
             || preview_only
@@ -315,34 +333,37 @@ pub(super) fn parse_args(
         preview_only,
         release,
         component,
-        packages,
-        apps,
-        history,
-        doctor,
-        mockup,
-        variants,
-        init,
-        bundle,
-        panes,
+        command,
         links,
     }))
 }
 impl Args {
-    /// Whether this run opens the window, rather than one of the commands
-    /// `main` runs before it (as each is compiled in): only a window run
-    /// claims the single-instance lock or hands over to a running app.
+    /// Whether this run opens the window, rather than a command or a check:
+    /// only a window run claims the single-instance lock or hands over to a
+    /// running app. (A command a build leaves out is refused as it is read.)
     pub(super) fn opens_window(&self) -> bool {
-        let studio = cfg!(feature = "studio");
-        let command = studio
-            && (self.init.is_some()
-                || self.apps.is_some()
-                || self.packages.is_some()
-                || self.history.is_some()
-                || self.doctor.is_some()
-                || self.mockup.is_some()
-                || self.variants.is_some()
-                || self.catalogue);
-        let bundling = !cfg!(feature = "sealed") && self.bundle.is_some();
-        !(command || bundling || self.panes.is_some() || self.check)
+        self.command.is_none() && !self.check && !self.catalogue
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::parse_args;
+
+    fn opens(words: &[&str]) -> bool {
+        let argv = words.iter().map(|word| (*word).to_owned()).collect();
+        parse_args(argv, None, &[], None)
+            .unwrap()
+            .unwrap()
+            .opens_window()
+    }
+
+    #[test]
+    fn only_a_window_run_opens_the_window() {
+        assert!(opens(&[]));
+        assert!(opens(&["--background"]));
+        assert!(!opens(&["--check"]));
+        assert!(!opens(&["pane", "list"]));
     }
 }

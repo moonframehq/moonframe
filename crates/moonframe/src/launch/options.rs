@@ -77,6 +77,10 @@ pub fn app_options() -> &'static AppOptions {
 /// The arguments Moonframe reads, the app's options taken out, once read.
 static REST: OnceLock<Vec<String>> = OnceLock::new();
 
+/// Why the app's hook ended the launch, once it ran: told again by a later
+/// read (`run` after an early `hand_over_if_running`), whose hook is gone.
+static REFUSED: OnceLock<String> = OnceLock::new();
+
 /// This run's arguments for another run of the app (a window for `pane`,
 /// a variant): the app's options as words, and Moonframe's own (the
 /// arguments without them, the program's name left out).
@@ -219,11 +223,17 @@ pub(crate) fn take(launch: &mut Moonframe, argv: Vec<String>) -> Result<Vec<Stri
             .map(|(name, _)| name.clone())
             .collect(),
     );
+    if let Some(refused) = REFUSED.get() {
+        return Err(refused.clone());
+    }
     let (given, rest) = split(argv, &launch.options)?;
     let given = GIVEN.get_or_init(|| given);
     let _ = REST.set(rest.clone());
-    if let Some(hook) = launch.on_options.take() {
-        hook(given)?;
+    if let Some(hook) = launch.on_options.take()
+        && let Err(refused) = hook(given)
+    {
+        let _ = REFUSED.set(refused.clone());
+        return Err(refused);
     }
     Ok(rest)
 }
@@ -379,6 +389,22 @@ mod tests {
                 .errors
                 .iter()
                 .any(|error| error.contains("declared twice"))
+        );
+    }
+
+    #[test]
+    fn a_launch_the_hook_refused_is_refused_again_without_it() {
+        let mut launch = Moonframe::new("acme").on_options(|_| Err("no safe mode".to_owned()));
+        assert_eq!(
+            take(&mut launch, Vec::new()),
+            Err("no safe mode".to_owned())
+        );
+        // As `run` reads it after an early `hand_over_if_running`: the hook
+        // is gone, the refusal is not.
+        assert!(launch.on_options.is_none());
+        assert_eq!(
+            take(&mut launch, Vec::new()),
+            Err("no safe mode".to_owned())
         );
     }
 }

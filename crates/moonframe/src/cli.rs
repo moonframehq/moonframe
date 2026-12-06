@@ -17,11 +17,13 @@ use {
     },
 };
 
+// keep-sorted start
 mod args;
 mod early;
 mod own_options;
+// keep-sorted end
 
-use args::{parse_args, usage};
+use args::{Command, parse_args, usage};
 pub(crate) use {early::hand_over_if_running, own_options::OWN_OPTIONS};
 
 /// Where Developer Mode's choice is kept, the profile's own.
@@ -283,14 +285,14 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         },
     };
     if cfg!(feature = "studio")
-        && let Some(words) = &args.init
+        && let Some(Command::Init(words)) = &args.command
     {
         return crate::init::run(words);
     }
     // Packaging copies this executable, so hosts without developer tools
     // must be able to bundle themselves too.
     if !cfg!(feature = "sealed")
-        && let Some(words) = &args.bundle
+        && let Some(Command::Bundle(words)) = &args.command
     {
         return crate::bundle::run(&args.folders, words);
     }
@@ -306,7 +308,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         );
     }
     if cfg!(feature = "studio")
-        && let Some(words) = &args.apps
+        && let Some(Command::Apps(words)) = &args.command
     {
         let Some(user) = &folders.user else {
             eprintln!(
@@ -328,7 +330,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         );
         return ExitCode::from(2);
     }
-    if let Some(words) = &args.panes {
+    if let Some(Command::Panes(words)) = &args.command {
         // A window without the user's folder takes no requests.
         let Some(user) = &folders.user else {
             eprintln!(
@@ -340,7 +342,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         return crate::panes::run(user, folders.profile.as_deref(), &folders.title(), words);
     }
     if cfg!(feature = "studio")
-        && let Some(words) = &args.packages
+        && let Some(Command::Packages(words)) = &args.command
     {
         let Some(own) = folders.own() else {
             eprintln!(
@@ -352,7 +354,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         return packages::run(&own, words);
     }
     if cfg!(feature = "studio")
-        && let Some(words) = &args.history
+        && let Some(Command::History(words)) = &args.command
     {
         let paths = editable_entries
             .iter()
@@ -361,7 +363,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         return crate::history::run(&folders, &paths, words);
     }
     if cfg!(feature = "studio")
-        && let Some(words) = args.doctor
+        && let Some(Command::Doctor(words)) = args.command
     {
         let entries = launch.entries.clone();
         let paths = editable_entries
@@ -371,14 +373,14 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         return on_a_view_stack(move || crate::doctor::run(&folders, &entries, &paths, &words));
     }
     if cfg!(feature = "studio")
-        && let Some(words) = args.mockup
+        && let Some(Command::Mockup(words)) = args.command
     {
         let roots = launch.entries.apply(folders.roots());
         let own = folders.own();
         return on_a_view_stack(move || crate::mockup::run(&roots, own.as_deref(), &words));
     }
     if cfg!(feature = "studio")
-        && let Some(words) = args.variants
+        && let Some(Command::Variants(words)) = args.command
     {
         let roots = launch.entries.apply(folders.roots());
         // Each variant runs in the Developer Mode this run would.

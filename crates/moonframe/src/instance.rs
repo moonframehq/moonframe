@@ -21,6 +21,15 @@ use {
 /// The lock this launch holds, for as long as it runs, and where it is.
 static HELD: OnceLock<(PathBuf, File)> = OnceLock::new();
 
+/// When this launch took the lock (seconds since the epoch, as requests
+/// count): a hand-over left since is for it, however long it starts up.
+static CLAIMED_AT: OnceLock<u64> = OnceLock::new();
+
+/// When this launch took the instance lock, if it holds one.
+pub(crate) fn claimed_at() -> Option<u64> {
+    CLAIMED_AT.get().copied()
+}
+
 /// What a launch of an app that runs once finds.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Claim {
@@ -83,6 +92,7 @@ pub(crate) fn claim(inbox: &Path) -> Claim {
     match taken {
         Ok(()) => {
             let _ = std::fs::remove_file(&note);
+            let _ = CLAIMED_AT.set(panes::now());
             holding(path.clone());
             let _ = HELD.set((path, file));
             Claim::First
@@ -108,6 +118,10 @@ pub(crate) fn claim_or_hand_over(
     if crate::variants::running() {
         return None;
     }
+    // The inbox is named by the folder's full path, which a folder not yet
+    // made has none of: make it first, so an early claim and `run`'s (after
+    // `run` makes it) name the same lock.
+    let _ = std::fs::create_dir_all(user);
     let inbox = panes::inbox(user, profile);
     if claim(&inbox) == Claim::First {
         return None;
