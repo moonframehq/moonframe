@@ -3,7 +3,8 @@
 //! third-party load from a listed host (or a subdomain) is refused, so a
 //! listed site's own pages and what they load from it still load, and each
 //! selector is hidden by a rule of its own, so one WebKit cannot read costs
-//! only itself. The host's script ([`SCRIPT`]) makes a refused load look like an
+//! only itself. The host's script ([`SCRIPT`]) makes a refused load (from a
+//! listed host, a third party to the page) look like an
 //! empty success to the page, so a simple ad-blocker wall (one waiting for
 //! its bait to fail) lets the reader through. That is no stealth: a page
 //! that looks harder (at `fetch` itself, or at which hosts answer empty)
