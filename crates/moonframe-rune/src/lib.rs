@@ -414,6 +414,7 @@ impl Ui {
             Some(Command::Maximize) => tx.toggle_maximized(),
             Some(Command::Reload) => {
                 self.workspace_mut().reload();
+                icons::set_app_folders(self.workspace().roots());
                 self.shared.loaded.set(true);
             },
             // The other of light and dark, whatever the system is.
@@ -562,6 +563,7 @@ fn compiled() -> BTreeMap<String, bool> {
 impl Ui {
     fn open(roots: impl Into<Roots>, store: Option<Box<dyn Persist>>) -> Self {
         let mut workspace = Workspace::open_with_capabilities(roots, true, store, compiled());
+        icons::set_app_folders(workspace.roots());
         workspace.set_host("renderer", Data::from("rune"));
         // Rune's default window has macOS's buttons over its content, and a
         // native frame elsewhere: a view has to leave them room only there.

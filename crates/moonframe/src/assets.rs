@@ -2,11 +2,36 @@
 //! over gpui-kit's bundled Lucide set, so `ui.icon` names either and a
 //! bundle ships both without copying files. A host app's assets
 //! ([`crate::Moonframe::assets`]) go over both, so its views find theirs.
+//! An app icon (`icons/app-NAME.svg`) is the host's, else the app folders'
+//! own ([`set_app_folders`]), else a placeholder.
 
 use {
     gpui_kit::{AssetSource, Result, SharedString},
-    std::{borrow::Cow, sync::Arc},
+    moonframe_core::Roots,
+    std::{
+        borrow::Cow,
+        collections::BTreeMap,
+        path::PathBuf,
+        sync::{Arc, RwLock},
+    },
 };
+
+/// The app icons the app's folders ship, by name: set as the app loads
+/// and reloads, read as an icon is drawn.
+static FOLDER_ICONS: RwLock<BTreeMap<String, PathBuf>> = RwLock::new(BTreeMap::new());
+
+/// Takes the app icons `roots`' folders ship, for [`Assets`] to find.
+pub(crate) fn set_app_folders(roots: &Roots) {
+    let files = moonframe_core::app_icon_files(roots);
+    if let Ok(mut icons) = FOLDER_ICONS.write() {
+        *icons = files;
+    }
+}
+
+/// The app folders' file for the icon `name` (`app-…`), if one ships it.
+fn folder_icon(name: &str) -> Option<PathBuf> {
+    FOLDER_ICONS.read().ok()?.get(name).cloned()
+}
 
 /// The icons Moonframe adds; see `assets/icons/LICENSES.md`.
 #[derive(rust_embed::RustEmbed)]
@@ -33,11 +58,16 @@ impl AssetSource for Assets {
         if let Some(Ok(Some(data))) = self.host.as_ref().map(|host| host.load(path)) {
             return Ok(Some(data));
         }
-        // An app icon is the host's alone: when it lacks one, the placeholder.
-        if path
+        // An app icon is the host's, else the app folders': when neither
+        // ships it, the placeholder.
+        if let Some(name) = path
             .strip_prefix("icons/")
-            .is_some_and(|name| name.starts_with(moonframe_core::APP_ICON))
+            .and_then(|name| name.strip_suffix(".svg"))
+            .filter(|name| name.starts_with(moonframe_core::APP_ICON))
         {
+            if let Some(data) = folder_icon(name).and_then(|file| std::fs::read(file).ok()) {
+                return Ok(Some(Cow::Owned(data)));
+            }
             return self.load(&format!("icons/{}.svg", moonframe_core::MISSING_APP_ICON));
         }
         match Ours::get(path) {
@@ -125,6 +155,31 @@ mod tests {
         assert_eq!(Assets::default().load(&path).unwrap(), placeholder);
         let missing = IconName::new("app-missing").unwrap().path();
         assert_eq!(with_host().load(&missing).unwrap(), placeholder);
+    }
+
+    #[test]
+    fn an_app_folders_icon_is_drawn_when_the_host_lacks_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let icons = folder.path().join("icons");
+        std::fs::create_dir_all(&icons).unwrap();
+        std::fs::write(icons.join("app-folder-share.svg"), b"<svg>folder</svg>").unwrap();
+        // The host's own wins over a folder's of the same name.
+        std::fs::write(icons.join("app-sessions.svg"), b"<svg>folder</svg>").unwrap();
+        set_app_folders(&Roots::new([folder.path().to_owned()]));
+        assert_eq!(
+            with_host()
+                .load("icons/app-folder-share.svg")
+                .unwrap()
+                .as_deref(),
+            Some(b"<svg>folder</svg>".as_slice())
+        );
+        assert_eq!(
+            with_host()
+                .load("icons/app-sessions.svg")
+                .unwrap()
+                .as_deref(),
+            Some(b"host".as_slice())
+        );
     }
 
     #[test]

@@ -304,12 +304,14 @@ fn unknown_icon(name: &str) -> String {
 impl Read for IconName {
     fn read(value: &Value, cx: &Cx) -> Result<Self, Error> {
         let name = String::read(value, cx)?;
-        Self::new(&name).ok_or_else(|| {
+        let icon = Self::new(&name).ok_or_else(|| {
             cx.fail(unknown_icon(&name)).with(|detail| {
                 let close = crate::schema::nearest(&name, ICONS.iter().copied());
                 detail.suggestion =
                     (!close.is_empty()).then(|| format!("close icon names: {}", close.join(", ")));
             })
-        })
+        })?;
+        note(&icon);
+        Ok(icon)
     }
 }
