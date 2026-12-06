@@ -41,5 +41,5 @@ fn marks_are_placed_in_the_text_the_field_holds() {
     assert_eq!(input.mark_ranges("Hi @Zoë!"), [0..1, 3..8]);
     // The user typed ahead of the mod: the same positions in that text.
     assert_eq!(input.mark_ranges("Hi"), [0..1]);
-    assert_eq!(input.mark_ranges(""), []);
+    assert!(input.mark_ranges("").is_empty());
 }

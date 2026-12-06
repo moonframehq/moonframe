@@ -134,9 +134,14 @@ impl RenderOnce for Field {
             .font_size
             .map_or_else(|| text_pixels(look.base.size, theme), crate::zoom::px);
         let line = (size * LINE).round();
-        let rows = match (&editor, self.input.multiline) {
+        // What the field holds, read once: its rows and marks follow it.
+        let held = editor
+            .as_ref()
+            .filter(|_| self.input.multiline || !self.input.marks.is_empty())
+            .map(|editor| editor.value(cx));
+        let rows = match (&held, self.input.multiline) {
             (_, false) => 1,
-            (Some(editor), true) => self.input.visible_rows(&editor.value(cx)),
+            (Some(held), true) => self.input.visible_rows(held),
             (None, true) => self
                 .input
                 .visible_rows(self.input.value.as_deref().unwrap_or_default()),
@@ -213,8 +218,9 @@ impl RenderOnce for Field {
             );
         }
         // Under the text, from what the field holds now.
-        let marks = (!self.input.marks.is_empty())
-            .then(|| self.input.mark_ranges(&editor.value(cx)))
+        let marks = held
+            .filter(|_| !self.input.marks.is_empty())
+            .map(|held| self.input.mark_ranges(&held))
             .filter(|ranges| !ranges.is_empty());
         let body = match marks {
             Some(ranges) => body.child(crate::input::marks::under(
