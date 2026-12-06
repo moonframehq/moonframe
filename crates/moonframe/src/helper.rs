@@ -114,6 +114,11 @@ impl From<Selection> for FrontSelection {
 
 /// In the helper: does the job [`JOB`] names, prints its answer and says
 /// how to exit; `None` in the app itself, which goes on.
+/// Whether this process was started as a helper, which [`serve`] runs.
+pub(crate) fn asked() -> bool {
+    std::env::var_os(JOB).is_some()
+}
+
 pub(crate) fn serve() -> Option<ExitCode> {
     let job = std::env::var(JOB).ok()?;
     let Some(host) = parent() else {
