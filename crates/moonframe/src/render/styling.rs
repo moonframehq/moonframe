@@ -189,31 +189,60 @@ pub(super) trait LookExt: StyleExt + InteractiveElement {
         if style.clip == Some(true) {
             self = self.overflow_hidden();
         }
-        // GPUI takes one hover style per element: everything goes in it.
-        let hover = &look.hover;
-        let background = hover.background.map(|color| color.hsla(theme));
-        let gradient = hover.gradient.map(|gradient| paint(gradient, theme));
-        let color = hover.color.map(|color| color.hsla(theme));
-        let border = hover.border_color.map(|color| color.hsla(theme));
-        if background.is_none() && gradient.is_none() && color.is_none() && border.is_none() {
-            return self;
+        if let Some(group) = &look.group {
+            self = self.group(group.clone());
         }
-        self.hover(move |mut style| {
-            if let Some(background) = background {
-                style = style.bg(background);
-            }
-            if let Some(gradient) = gradient {
-                style = style.bg(gradient);
-            }
-            if let Some(color) = color {
-                style = style.text_color(color);
-            }
-            if let Some(border) = border {
-                style = style.border_color(border);
-            }
-            style
-        })
+        // GPUI takes one hover style per element: everything goes in it;
+        // and one hovered ancestor's, the first a rule names.
+        if let Some((group, hover)) = look.within_hover.first()
+            && let Some(refine) = hovered(hover, theme)
+        {
+            self = self.group_hover(group.clone(), refine);
+        }
+        match hovered(&look.hover, theme) {
+            Some(refine) => self.hover(refine),
+            None => self,
+        }
     }
+}
+
+/// What a hover rule changes (`background`, `color`, `border_color`,
+/// `opacity`), as GPUI refines a style; `None` when it changes nothing.
+pub(super) fn hovered(
+    hover: &Style,
+    theme: &Theme,
+) -> Option<impl FnOnce(StyleRefinement) -> StyleRefinement + 'static> {
+    let background = hover.background.map(|color| color.hsla(theme));
+    let gradient = hover.gradient.map(|gradient| paint(gradient, theme));
+    let color = hover.color.map(|color| color.hsla(theme));
+    let border = hover.border_color.map(|color| color.hsla(theme));
+    let opacity = hover.opacity;
+    if background.is_none()
+        && gradient.is_none()
+        && color.is_none()
+        && border.is_none()
+        && opacity.is_none()
+    {
+        return None;
+    }
+    Some(move |mut style: StyleRefinement| {
+        if let Some(background) = background {
+            style = style.bg(background);
+        }
+        if let Some(gradient) = gradient {
+            style = style.bg(gradient);
+        }
+        if let Some(color) = color {
+            style = style.text_color(color);
+        }
+        if let Some(border) = border {
+            style = style.border_color(border);
+        }
+        if let Some(opacity) = opacity {
+            style = style.opacity(opacity);
+        }
+        style
+    })
 }
 
 impl<E: StyleExt + InteractiveElement> LookExt for E {}

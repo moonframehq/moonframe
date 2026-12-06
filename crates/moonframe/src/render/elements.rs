@@ -536,6 +536,11 @@ impl<'w> Draw<'w> for Button {
         };
         let look = painter.look_in(Part::Button, &self.look, states, place);
         let theme = cx.theme();
+        // Shown as a hovered ancestor shows it (`.row:hover .pencil`).
+        let revealed = look.within_hover.first().and_then(|(group, hover)| {
+            super::styling::hovered(hover, theme).map(|refine| (group.clone(), refine))
+        });
+        let opacity = look.base.opacity;
         let mut element = GpuiButton::new(place.id());
         if !self.label.is_empty() {
             element = element.label(self.label.clone());
@@ -603,7 +608,13 @@ impl<'w> Draw<'w> for Button {
                 }
             });
         }
-        let element = element.disabled(self.disabled);
+        let mut element = element.disabled(self.disabled);
+        if let Some(opacity) = opacity {
+            element = element.opacity(opacity);
+        }
+        if let Some((group, refine)) = revealed {
+            element = element.group_hover(group, refine);
+        }
         if self.extras.tooltip.is_none() && self.extras.context.is_none() && !painter.in_drag {
             return element.into_any_element();
         }

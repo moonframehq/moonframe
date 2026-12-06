@@ -195,23 +195,53 @@ fn speeds(fields: &Fields) -> Result<BTreeMap<String, Duration>, Error> {
 
 impl Read for Rules {
     fn read(value: &Value, cx: &Cx) -> Result<Self, Error> {
-        let mut rules = BTreeMap::new();
+        let mut rules = Rules::default();
         let visited = visit_map(
             value,
             || cx.fail("expected string keys"),
-            |selector, style| {
-                let cx = cx.quoted(&selector);
-                let selector = selector
-                    .parse()
-                    .map_err(|problem: String| cx.fail(problem))?;
-                rules.insert(selector, Style::read(&style, &cx)?);
+            |key, style| {
+                let cx = cx.quoted(&key);
+                let key = key.parse().map_err(|problem: String| cx.fail(problem))?;
+                rules.insert(key, Style::read(&style, &cx)?);
                 Ok(())
             },
         )?;
         if !visited {
             return Err(cx.fail("expected a table of rules"));
         }
-        Ok(Self(rules))
+        Ok(rules)
+    }
+}
+
+impl FromStr for Key {
+    type Err = String;
+
+    /// A selector, or `.row:hover .pencil`: what changes inside a hovered
+    /// ancestor.
+    fn from_str(key: &str) -> Result<Self, String> {
+        let Some((ancestor, inner)) = key.split_once(' ') else {
+            return Ok(Self {
+                selector: key.parse()?,
+                within: None,
+            });
+        };
+        let ancestor: Selector = ancestor.parse()?;
+        let inner = inner.trim_start();
+        if ancestor.state != Some(Pseudo::Known(State::Hover)) || inner.contains(' ') {
+            return Err(format!(
+                "`{key}`: before a space comes a hovered ancestor, as in `.row:hover .pencil`"
+            ));
+        }
+        let selector: Selector = inner.parse()?;
+        if selector.state.is_some() {
+            return Err(format!(
+                "`{key}`: what a hovered ancestor changes is an element or a class with no state"
+            ));
+        }
+        Ok(Self {
+            selector,
+            within: Some(ancestor.base),
+        })
     }
 }
 

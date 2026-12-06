@@ -147,7 +147,19 @@ pub(crate) fn looked(
     border: Option<Border>,
     palette: Palette,
 ) -> El {
-    let style = &look.base;
+    // Rune knows no hovered ancestor: what one would show (`.row:hover
+    // .pencil`) stays shown, never hidden for good.
+    let revealed;
+    let style = if look.within_hover.is_empty() {
+        &look.base
+    } else {
+        let mut style = look.base.clone();
+        for (_, hover) in &look.within_hover {
+            style.layer(hover);
+        }
+        revealed = style;
+        &revealed
+    };
     if let Some(gradient) = style.gradient {
         element = element.linear_gradient(gradient.angle, [
             (0., palette.color(&gradient.from)),

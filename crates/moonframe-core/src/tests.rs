@@ -46,6 +46,7 @@ mod focus_keys;
 mod font_size;
 mod gestures;
 mod history;
+mod hover_within;
 mod input_caret;
 mod instance_cost;
 mod key_once;
