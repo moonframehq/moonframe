@@ -47,6 +47,7 @@ mod font_size;
 mod gestures;
 mod history;
 mod input_caret;
+mod input_marks;
 mod instance_cost;
 mod key_once;
 mod lightbox;
