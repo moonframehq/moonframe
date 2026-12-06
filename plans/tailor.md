@@ -60,14 +60,17 @@ Derived signals, computed when logged or later:
   user never learned.
 - **Never used**: features that cost space and are never touched.
 - **Slow actions**: a message whose handling made a frame slow.
-- **Make it yours prompts** themselves: the user's own words, the best
-  label for everything around them.
+- **Make it yours runs**: that one was started, its `acp` run id, and
+  whether its change was kept or undone. Never the prompt's text, which
+  may hold pasted code or messages; it stays only in `acp`'s own saved
+  runs, where the user typed it.
 
 ### 1.3 Privacy, by default
 
-- Local only. Nothing leaves the machine unless the user sends it.
-- No content: field names, not values; for typing, a count; nothing
-  from terminals, mail bodies, chat or file contents.
+- The log is local: no event, raw or counted, leaves the machine on its
+  own. What goes to an agent is a separate choice (1.5).
+- No content: field names, not values; for typing, a count; no prompt
+  text; nothing from terminals, mail bodies, chat or file contents.
 - Per app, on by default for the user's own apps, asked for apps
   installed from a cask.
 - Visible: a devtools **Activity** tab shows the raw log, with pause,
@@ -87,6 +90,22 @@ and `MOONFRAME_FRAME_LOG` before and after; the budget is well under
 Storage: `activity.sqlite` in the profile's state folder, from a new
 crate `moonframe-activity` (keeps the feature out of shared files).
 
+### 1.5 Consent for agent runs
+
+The writer (2.1) and the proposer (3.2) run on the user's own agent, and
+an agent may send its prompt to a remote model. Logging consent never
+covers that, so those runs need their own:
+
+- Off until the user turns them on, per app, in a dialog that names the
+  agent and its model, says that usage summaries go to it, and shows an
+  example of what is sent.
+- Each run's exact input (aggregates, memories, the guide) is kept and
+  shown in the Activity tab beside the run, so the user can see what
+  went out.
+- Turning it off stops runs at once; the log and the miners carry on,
+  and their memories stay local.
+- Changing the agent or its model asks again.
+
 ## 2. Memories
 
 ### 2.1 Two distillers
@@ -96,8 +115,8 @@ input, at most hourly): counts, n-grams of messages ("after `open` the
 user always does `split_right`"), launch-start rituals, the derived
 signals above. Cheap, deterministic, testable.
 
-**The writer**, an agent run through `acp`, at most daily and only when
-the miners found something new: it gets the miners' aggregates (never raw
+**The writer**, an agent run through `acp`, only with the consent of
+1.5, at most daily and only when the miners found something new: it gets the miners' aggregates (never raw
 events), the current memories, and the app's guide, and writes or
 updates memory files. It may merge, reword, and drop memories; it never
 edits the app.
@@ -144,13 +163,15 @@ or dismissed, so it is never proposed again.
 | Small | a shortcut, a palette alias, a default sort | agent edit, auto with undo |
 | Larger | a new toolbar button, reordered panel | agent edit, as a suggestion |
 
-The user picks the level per app: **off**, **suggest** (default),
-**apply small**.
+The user picks the level per app: **off** (until the consent of 1.5 is
+given), **suggest** (the default once it is), **apply small**. Setting
+changes come from the miners alone and need no agent run.
 
 ### 3.2 A suggestion
 
-The agent runs in a copy of the app folder (or with a `history` mark),
-then the host checks it before the user sees anything:
+The proposer, an agent run with the consent of 1.5, works in a copy of
+the app folder (or with a `history` mark), then the host checks its
+change before the user sees anything:
 
 1. the app's check command passes (types, lint);
 2. a capture before and after (`MOONFRAME_CAPTURE`) for the card;
