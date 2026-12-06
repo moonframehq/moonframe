@@ -4,7 +4,7 @@
 
 use {
     gpui_kit::AssetSource,
-    moonframe_core::{Roots, app_icon_files, note_app_icons, noted_app_icons},
+    moonframe_core::{Roots, note_app_icons, noted_app_icons, read_app_icons},
     std::sync::Arc,
 };
 
@@ -18,24 +18,29 @@ pub(crate) fn noting<T>(open: impl FnOnce() -> T) -> T {
 }
 
 /// The app icons the views read since `note_app_icons` that nothing ships,
-/// as problems: named `icons`, and what is missing.
+/// or whose file is not taken (too large, unreadable), as problems named
+/// `icons`.
 pub(crate) fn missing(roots: &Roots, host: Option<&Arc<dyn AssetSource>>) -> Vec<(String, String)> {
-    let shipped = app_icon_files(roots);
+    let shipped = read_app_icons(roots);
+    let hosted = |name: &str| {
+        let path = format!("icons/{name}.svg");
+        host.is_some_and(|host| matches!(host.load(&path), Ok(Some(_))))
+    };
     noted_app_icons()
         .into_iter()
-        .filter(|name| !shipped.contains_key(name))
-        .filter(|name| {
-            let path = format!("icons/{name}.svg");
-            !host.is_some_and(|host| matches!(host.load(&path), Ok(Some(_))))
-        })
-        .map(|name| {
-            (
-                "icons".to_owned(),
-                format!(
+        .filter(|name| !hosted(name))
+        .filter_map(|name| {
+            let problem = match shipped.get(&name) {
+                Some(Ok(_)) => return None,
+                Some(Err(problem)) => {
+                    format!("`{name}` is drawn but its file is not taken: {problem}")
+                },
+                None => format!(
                     "`{name}` is drawn but nothing ships icons/{name}.svg: put it in the app's \
                      folder (or the host's assets); it draws a placeholder"
                 ),
-            )
+            };
+            Some(("icons".to_owned(), problem))
         })
         .collect()
 }

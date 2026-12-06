@@ -11,25 +11,37 @@ use {
     std::{
         borrow::Cow,
         collections::BTreeMap,
-        path::PathBuf,
         sync::{Arc, RwLock},
     },
 };
 
-/// The app icons the app's folders ship, by name: set as the app loads
-/// and reloads, read as an icon is drawn.
-static FOLDER_ICONS: RwLock<BTreeMap<String, PathBuf>> = RwLock::new(BTreeMap::new());
+/// The app icons the app's folders ship, by name, read as the app loads
+/// and reloads (never as it draws).
+static FOLDER_ICONS: RwLock<BTreeMap<String, Arc<[u8]>>> = RwLock::new(BTreeMap::new());
 
-/// Takes the app icons `roots`' folders ship, for [`Assets`] to find.
+/// Reads the app icons `roots`' folders ship, for [`Assets`] to serve;
+/// when they changed, the paths drawn from now on are new, so GPUI draws
+/// an edited one anew.
 pub(crate) fn set_app_folders(roots: &Roots) {
-    let files = moonframe_core::app_icon_files(roots);
-    if let Ok(mut icons) = FOLDER_ICONS.write() {
-        *icons = files;
+    let mut icons = BTreeMap::new();
+    for (name, read) in moonframe_core::read_app_icons(roots) {
+        match read {
+            Ok(bytes) => {
+                icons.insert(name, bytes);
+            },
+            Err(problem) => tracing::warn!("icon `{name}`: {problem}"),
+        }
+    }
+    if let Ok(mut kept) = FOLDER_ICONS.write()
+        && *kept != icons
+    {
+        *kept = icons;
+        moonframe_core::app_icons_changed();
     }
 }
 
-/// The app folders' file for the icon `name` (`app-…`), if one ships it.
-fn folder_icon(name: &str) -> Option<PathBuf> {
+/// The app folders' icon `name` (`app-…`), if one ships it.
+fn folder_icon(name: &str) -> Option<Arc<[u8]>> {
     FOLDER_ICONS.read().ok()?.get(name).cloned()
 }
 
@@ -53,6 +65,8 @@ impl Assets {
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        // An app icon's path carries the folders' generation (`?3`).
+        let path = path.split_once('?').map_or(path, |(path, _)| path);
         // A path the host lacks is a miss however it says so: some sources
         // answer `None`, others an error, as gpui-kit's does.
         if let Some(Ok(Some(data))) = self.host.as_ref().map(|host| host.load(path)) {
@@ -65,8 +79,8 @@ impl AssetSource for Assets {
             .and_then(|name| name.strip_suffix(".svg"))
             .filter(|name| name.starts_with(moonframe_core::APP_ICON))
         {
-            if let Some(data) = folder_icon(name).and_then(|file| std::fs::read(file).ok()) {
-                return Ok(Some(Cow::Owned(data)));
+            if let Some(data) = folder_icon(name) {
+                return Ok(Some(Cow::Owned(data.to_vec())));
             }
             return self.load(&format!("icons/{}.svg", moonframe_core::MISSING_APP_ICON));
         }
@@ -109,9 +123,10 @@ mod tests {
     impl AssetSource for Host {
         fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
             match path {
-                "icons/host-only.svg" | "icons/cpu.svg" | "icons/app-sessions.svg" => {
-                    Ok(Some(Cow::Borrowed(b"host".as_slice())))
-                },
+                "icons/host-only.svg"
+                | "icons/cpu.svg"
+                | "icons/app-sessions.svg"
+                | "icons/app-host-over-folder.svg" => Ok(Some(Cow::Borrowed(b"host".as_slice()))),
                 _ => Err(std::io::Error::other(path.to_owned()).into()),
             }
         }
@@ -162,24 +177,18 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let icons = folder.path().join("icons");
         std::fs::create_dir_all(&icons).unwrap();
+        // Names no other test reads, as the map is the process's.
         std::fs::write(icons.join("app-folder-share.svg"), b"<svg>folder</svg>").unwrap();
         // The host's own wins over a folder's of the same name.
-        std::fs::write(icons.join("app-sessions.svg"), b"<svg>folder</svg>").unwrap();
+        std::fs::write(icons.join("app-host-over-folder.svg"), b"<svg>folder</svg>").unwrap();
         set_app_folders(&Roots::new([folder.path().to_owned()]));
-        assert_eq!(
-            with_host()
-                .load("icons/app-folder-share.svg")
-                .unwrap()
-                .as_deref(),
-            Some(b"<svg>folder</svg>".as_slice())
-        );
-        assert_eq!(
-            with_host()
-                .load("icons/app-sessions.svg")
-                .unwrap()
-                .as_deref(),
-            Some(b"host".as_slice())
-        );
+        // As drawn: the path carries the folders' generation.
+        let drawn = IconName::new("app-folder-share").unwrap().path();
+        assert!(drawn.contains('?'), "{drawn}");
+        let folder_svg = Some(b"<svg>folder</svg>".as_slice());
+        assert_eq!(with_host().load(&drawn).unwrap().as_deref(), folder_svg);
+        let host = with_host().load("icons/app-host-over-folder.svg").unwrap();
+        assert_eq!(host.as_deref(), Some(b"host".as_slice()));
     }
 
     #[test]

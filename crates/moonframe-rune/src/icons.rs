@@ -9,21 +9,55 @@ use {
         borrow::Cow,
         cell::RefCell,
         collections::{BTreeMap, HashMap},
-        path::PathBuf,
-        sync::RwLock,
+        sync::{Arc, RwLock},
     },
 };
 
-/// The app icons the app's folders ship, by name, as the app loads and
-/// reloads.
-static FOLDER_ICONS: RwLock<BTreeMap<String, PathBuf>> = RwLock::new(BTreeMap::new());
+/// The app icons the app's folders ship, parsed as the app loads and
+/// reloads (never as it draws), by name, with the bytes each came from.
+static FOLDER_ICONS: RwLock<BTreeMap<String, (Arc<[u8]>, &'static Icon)>> =
+    RwLock::new(BTreeMap::new());
 
-/// Takes the app icons `roots`' folders ship.
+/// Reads and parses the app icons `roots`' folders ship, off any frame: an
+/// icon whose bytes did not change keeps what was parsed (and leaked) for
+/// it, so reloading costs nothing more; an edited one is parsed anew.
 pub(crate) fn set_app_folders(roots: &Roots) {
-    let files = moonframe_core::app_icon_files(roots);
-    if let Ok(mut icons) = FOLDER_ICONS.write() {
-        *icons = files;
+    let Ok(mut kept) = FOLDER_ICONS.write() else {
+        return;
+    };
+    {
+        let mut icons = BTreeMap::new();
+        for (name, read) in moonframe_core::read_app_icons(roots) {
+            let bytes = match read {
+                Ok(bytes) => bytes,
+                Err(problem) => {
+                    tracing::warn!("icon `{name}`: {problem}");
+                    continue;
+                },
+            };
+            let parsed = match kept.remove(&name) {
+                Some((old, icon)) if old == bytes => Some(icon),
+                _ => parse(&name, &bytes),
+            };
+            match parsed {
+                Some(icon) => {
+                    icons.insert(name, (bytes, icon));
+                },
+                None => tracing::warn!("icon `{name}`: not an SVG this backend draws"),
+            }
+        }
+        *kept = icons;
     }
+}
+
+/// `data` as the icon `name`, leaked as Rune keeps its icons.
+fn parse(name: &str, data: &[u8]) -> Option<&'static Icon> {
+    let (view, shapes) = body(std::str::from_utf8(data).ok()?)?;
+    Some(&*Box::leak(Box::new(Icon {
+        name: Box::leak(name.to_owned().into_boxed_str()),
+        view,
+        body: Box::leak(shapes.into_boxed_str()),
+    })))
 }
 
 #[derive(rust_embed::RustEmbed)]
@@ -123,30 +157,25 @@ fn body(svg: &str) -> Option<(f32, String)> {
 }
 
 /// The icon `name`, parsed on first use; `None` when no SVG has it. An app
-/// icon is the app folders' own, else [`moonframe_core::MISSING_APP_ICON`].
+/// icon is the app folders' own, read as they loaded, else
+/// [`moonframe_core::MISSING_APP_ICON`]: drawing never waits on a file.
 pub(crate) fn icon(name: &IconName) -> Option<&'static Icon> {
-    // A host's assets are GPUI's alone: an app icon here is the app
-    // folders', else the placeholder it would be were the host missing it.
-    let folder = name.bundled().is_none().then(|| {
-        let icons = FOLDER_ICONS.read().ok()?;
-        icons.get(name.name()).cloned()
-    });
-    let (key, file): (&str, _) = match (name.bundled(), folder.flatten()) {
-        (Some(bundled), _) => (bundled, None),
-        (None, Some(file)) => (name.name(), Some(file)),
-        (None, None) => (moonframe_core::MISSING_APP_ICON, None),
+    let key = match name.bundled() {
+        Some(bundled) => bundled,
+        // A host's assets are GPUI's alone: an app icon here is the app
+        // folders', else the placeholder it would be were the host missing it.
+        None => {
+            let folder = (FOLDER_ICONS.read().ok())
+                .and_then(|icons| icons.get(name.name()).map(|(_, icon)| *icon));
+            if folder.is_some() {
+                return folder;
+            }
+            moonframe_core::MISSING_APP_ICON
+        },
     };
     PARSED.with_borrow_mut(|parsed| {
-        if let Some(found) = parsed.get(key) {
-            return *found;
-        }
-        // Each name is leaked once, as the icon is.
-        let key: &'static str = Box::leak(key.to_owned().into_boxed_str());
         *parsed.entry(key).or_insert_with(|| {
-            let data = match &file {
-                Some(file) => Cow::Owned(std::fs::read(file).ok()?),
-                None => source(&format!("{key}.svg"))?,
-            };
+            let data = source(&format!("{key}.svg"))?;
             let (view, shapes) = body(std::str::from_utf8(&data).ok()?)?;
             Some(&*Box::leak(Box::new(Icon {
                 name: key,
@@ -214,5 +243,15 @@ mod tests {
         assert!(shipped.body.contains("circle"));
         let missing = icon(&IconName::new("app-rune-unshipped").unwrap()).unwrap();
         assert_eq!(missing.name, moonframe_core::MISSING_APP_ICON);
+        // Edited, and reloaded: drawn anew, read as the folders loaded.
+        std::fs::write(
+            icons.join("app-rune-share.svg"),
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" stroke="currentColor"><rect x="2" y="2" width="20" height="20"/></svg>"#,
+        )
+        .unwrap();
+        set_app_folders(&Roots::new([folder.path().to_owned()]));
+        let edited = icon(&IconName::new("app-rune-share").unwrap()).unwrap();
+        assert!(!std::ptr::eq(edited, shipped));
+        assert!(!edited.body.contains("circle"), "{}", edited.body);
     }
 }

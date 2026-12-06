@@ -945,6 +945,7 @@ impl MoonframeApp {
         tracing::info!("packages changed: {roots}");
         crate::render::images::forget();
         self.workspace.set_roots(roots.clone());
+        crate::assets::set_app_folders(self.workspace.roots());
         self.forward("packages", cx);
         self.rewatch(cx);
         bind_menu_keys(self.workspace.menus(), cx);

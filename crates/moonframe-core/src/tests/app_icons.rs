@@ -6,7 +6,8 @@ use {super::*, crate::IconName};
 fn an_app_icon_is_named_with_its_prefix() {
     let icon = IconName::new("app-sessions").unwrap();
     assert_eq!(icon.name(), "app-sessions");
-    assert_eq!(icon.path(), "icons/app-sessions.svg");
+    // With the folders' generation, so an edited one draws anew.
+    assert!(icon.path().starts_with("icons/app-sessions.svg?"));
     // Not Moonframe's: no bundled name, so a backend without the host's
     // assets draws the placeholder rather than another icon.
     assert_eq!(icon.bundled(), None);
@@ -96,4 +97,44 @@ fn a_check_notes_the_app_icons_views_draw_and_nothing_else_does() {
     // Taking them stops the noting.
     view_of(source).unwrap();
     assert!(crate::noted_app_icons().is_empty());
+}
+
+#[test]
+fn a_single_mod_packages_icons_are_the_apps_too() {
+    let app = tempfile::tempdir().unwrap();
+    let package = tempfile::tempdir().unwrap();
+    write(
+        package.path(),
+        "main.luau",
+        "return mod { view = function() return ui.text 'x' end }",
+    );
+    write(package.path(), "icons/app-packaged.svg", "<svg/>");
+    let roots = crate::Roots::new([app.path().to_owned()]).over(package.path().to_owned());
+    assert!(crate::app_icon_files(&roots).contains_key("app-packaged"));
+}
+
+#[test]
+fn an_oversized_icon_is_not_taken_and_says_why() {
+    let app = tempfile::tempdir().unwrap();
+    write(app.path(), "icons/app-small.svg", "<svg/>");
+    let big = "x".repeat(usize::try_from(crate::MAX_APP_ICON_BYTES).unwrap() + 1);
+    write(app.path(), "icons/app-huge.svg", &big);
+    let read = crate::read_app_icons(&crate::Roots::new([app.path().to_owned()]));
+    assert_eq!(
+        read["app-small"].as_deref().ok(),
+        Some(b"<svg/>".as_slice())
+    );
+    let problem = read["app-huge"].as_ref().unwrap_err();
+    assert!(problem.contains("larger than 256 KiB"), "{problem}");
+}
+
+#[test]
+fn a_change_to_the_folders_icons_gives_their_paths_a_new_generation() {
+    let icon = IconName::new("app-generation").unwrap();
+    let before = icon.path();
+    crate::app_icons_changed();
+    assert_ne!(icon.path(), before);
+    // Moonframe's own stay as they were.
+    let bundled = IconName::new("plus").unwrap();
+    assert_eq!(bundled.path(), "icons/plus.svg");
 }

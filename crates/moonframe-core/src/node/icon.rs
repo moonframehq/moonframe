@@ -6,9 +6,22 @@ use {
         cell::RefCell,
         collections::{BTreeMap, BTreeSet},
         path::PathBuf,
-        sync::Arc,
+        sync::{
+            Arc,
+            atomic::{AtomicU64, Ordering},
+        },
     },
 };
+
+/// The largest app icon file read: an icon is a few hundred bytes, and a
+/// package's files are not to be trusted with the app's memory.
+pub const MAX_APP_ICON_BYTES: u64 = 256 * 1024;
+/// The most app icons the app's folders are read for.
+pub const MAX_APP_ICONS: usize = 1024;
+
+/// Bumped as the app folders' icons change, so a drawn icon's path (and
+/// what a renderer keeps for it) is new.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// What names an app's own icon: this, then its name, the file
 /// `icons/app-NAME.svg` in the host's assets or in the app's folders
@@ -59,9 +72,15 @@ impl IconName {
         }
     }
 
-    /// Where the app's assets keep it.
+    /// Where the app's assets keep it. An app icon's path carries the
+    /// folders' generation (`?3`), so one edited on disk draws anew.
     pub fn path(&self) -> String {
-        format!("icons/{}.svg", self.name())
+        match &self.0 {
+            Name::Bundled(name) => format!("icons/{name}.svg"),
+            Name::App(name) => {
+                format!("icons/{name}.svg?{}", GENERATION.load(Ordering::Relaxed))
+            },
+        }
     }
 }
 
@@ -81,12 +100,42 @@ fn app_icon(rest: &str) -> bool {
 include!(concat!(env!("OUT_DIR"), "/icons.rs"));
 
 /// The icons the app's folders ship, by name: each `icons/app-NAME.svg` in
-/// a folder layer (the app's, a package's, the user's), a higher layer's
-/// over a lower one's.
+/// a layer (the app's, a package's, a single-mod package's, the user's), a
+/// higher layer's over a lower one's.
 pub fn app_icon_files(roots: &Roots) -> BTreeMap<String, PathBuf> {
-    let mut files = roots.entries("icons", "svg");
+    let mut files = roots.entries_everywhere("icons", "svg");
     files.retain(|name, _| IconName::new(name).is_some_and(|icon| icon.bundled().is_none()));
     files
+}
+
+/// The app folders' icons read, by name: each file's bytes, or why it is
+/// not taken (larger than [`MAX_APP_ICON_BYTES`], unreadable); at most
+/// [`MAX_APP_ICONS`]. Read as the app loads, never as it draws.
+pub fn read_app_icons(roots: &Roots) -> BTreeMap<String, Result<Arc<[u8]>, String>> {
+    app_icon_files(roots)
+        .into_iter()
+        .take(MAX_APP_ICONS)
+        .map(|(name, path)| {
+            let read = match std::fs::metadata(&path) {
+                Ok(meta) if meta.len() > MAX_APP_ICON_BYTES => Err(format!(
+                    "{} is larger than {} KiB",
+                    path.display(),
+                    MAX_APP_ICON_BYTES / 1024
+                )),
+                Ok(_) => std::fs::read(&path)
+                    .map(Arc::from)
+                    .map_err(|error| format!("{}: {error}", path.display())),
+                Err(error) => Err(format!("{}: {error}", path.display())),
+            };
+            (name, read)
+        })
+        .collect()
+}
+
+/// Says the app folders' icons changed: the paths drawn from now on are
+/// new, so no renderer draws an old one from what it kept.
+pub fn app_icons_changed() {
+    GENERATION.fetch_add(1, Ordering::Relaxed);
 }
 
 thread_local! {
