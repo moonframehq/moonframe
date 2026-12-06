@@ -3152,6 +3152,11 @@ export type InputProps = {
 	-- (Tab moves on as usual past the last), and a new `value` without a
 	-- `caret` selects its first: a prompt's placeholders.
 	placeholders: boolean?,
+	-- Spans painted under the text in the `text-mark` look, as a `ui.text`'s
+	-- `marks`: `{ start, end }` character positions, 1-based and inclusive,
+	-- placed in the text the field holds (the @names a draft mentions). At
+	-- most 256; not with `secret`. GPUI only for now.
+	marks: { { number } }?,
 	-- With `multiline`: sent as the text scrolls (the wheel, the scrollbar,
 	-- the caret carrying it), with `fraction` added, from 0 (the top) to 1
 	-- (the last line at the bottom). Not sent for `scroll_at`.

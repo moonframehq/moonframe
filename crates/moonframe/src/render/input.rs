@@ -27,6 +27,9 @@ const MIN_WIDTH: f32 = 160.;
 /// The selection, when `input-selection` sets no background: the accent,
 /// light enough to read the text through.
 const SELECTION_ALPHA: f32 = 0.3;
+/// A mark, when `text-mark` sets no background: the warning color, as a
+/// `ui.text`'s marks.
+const MARK_ALPHA: f32 = 0.3;
 
 impl<'w> Draw<'w> for Input {
     fn draw(&'w self, painter: &mut Painter<'w, '_>, place: &Place<'w>, cx: Cx) -> AnyElement {
@@ -56,6 +59,9 @@ impl<'w> Draw<'w> for Input {
         let caret = colors(Part::InputCaret)
             .background
             .map_or(theme.primary, |color| color.hsla(theme));
+        let mark = colors(Part::TextMark)
+            .background
+            .map_or(theme.warning.opacity(MARK_ALPHA), |color| color.hsla(theme));
         // Focus outranks hover: a focused field keeps its focus look under
         // the pointer.
         let mut focused = painter.look_in(Part::Input, &self.look, at(true), place);
@@ -74,6 +80,7 @@ impl<'w> Draw<'w> for Input {
             placeholder,
             selection,
             caret,
+            mark,
             inputs: painter.inputs.clone(),
             app: cx.entity().downgrade(),
             // A demo runs live and keeps to itself, so its fields edit;
@@ -98,6 +105,7 @@ struct Field {
     placeholder: Hsla,
     selection: Hsla,
     caret: Hsla,
+    mark: Hsla,
     inputs: Inputs,
     app: WeakEntity<MoonframeApp>,
     /// In the component browser outside a demo: drawn, never edited.
@@ -126,9 +134,14 @@ impl RenderOnce for Field {
             .font_size
             .map_or_else(|| text_pixels(look.base.size, theme), crate::zoom::px);
         let line = (size * LINE).round();
-        let rows = match (&editor, self.input.multiline) {
+        // What the field holds, read once: its rows and marks follow it.
+        let held = editor
+            .as_ref()
+            .filter(|_| self.input.multiline || !self.input.marks.is_empty())
+            .map(|editor| editor.value(cx));
+        let rows = match (&held, self.input.multiline) {
             (_, false) => 1,
-            (Some(editor), true) => self.input.visible_rows(&editor.value(cx)),
+            (Some(held), true) => self.input.visible_rows(held),
             (None, true) => self
                 .input
                 .visible_rows(self.input.value.as_deref().unwrap_or_default()),
@@ -204,6 +217,19 @@ impl RenderOnce for Field {
                 },
             );
         }
+        // Under the text, from what the field holds now.
+        let marks = held
+            .filter(|_| !self.input.marks.is_empty())
+            .map(|held| self.input.mark_ranges(&held))
+            .filter(|ranges| !ranges.is_empty());
+        let body = match marks {
+            Some(ranges) => body.child(crate::input::marks::under(
+                editor.clone(),
+                ranges,
+                self.mark,
+            )),
+            None => body,
+        };
         frame.child(body.child(editor.element())).into_any_element()
     }
 }

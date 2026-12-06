@@ -85,6 +85,11 @@ pub struct Input {
     /// the text (Tab moves on as usual past the last), and a new `value`
     /// without a `caret` selects its first: a prompt's placeholders.
     pub placeholders: bool,
+    /// `{ start, end }` pairs of character positions in the text (1-based,
+    /// inclusive), drawn marked as `ui.text`'s `marks` are: an @name a
+    /// draft mentions. [`Input::mark_ranges`] places them in the text the
+    /// field holds.
+    pub marks: Vec<Vec<i64>>,
     /// Sent with `fraction` as the text scrolls (a multiline field).
     pub scrolled: Option<Data>,
     /// Where to scroll the text to; a new one scrolls.
@@ -165,6 +170,13 @@ impl Input {
         };
         let lines = u32::try_from(text.split('\n').count()).unwrap_or(u32::MAX);
         lines.clamp(self.rows, most.max(self.rows))
+    }
+
+    /// Its `marks` as byte ranges into `text`, what the field holds now
+    /// (a keystroke may be ahead of the mod): in order, apart, and cut at
+    /// its end.
+    pub fn mark_ranges(&self, text: &str) -> Vec<std::ops::Range<usize>> {
+        text_marks::byte_ranges(text, &self.marks).unwrap_or_default()
     }
 
     /// What the field sends for `msg` when its text is `value` with the

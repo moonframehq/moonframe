@@ -37,6 +37,7 @@ impl Build for Input {
         "line",
         "caret",
         "placeholders",
+        "marks",
         "scrolled",
         "scroll_at",
     ]];
@@ -66,6 +67,16 @@ impl Build for Input {
                 .cx()
                 .key("secret")
                 .fail("a secret is one line; drop `multiline`"));
+        }
+        let marks = fields.get::<Vec<Vec<i64>>>("marks")?.unwrap_or_default();
+        // What is wrong with a pair is wrong whatever the text.
+        text_marks::byte_ranges("", &marks)
+            .map_err(|problem| fields.cx().key("marks").fail(problem))?;
+        if secret && !marks.is_empty() {
+            return Err(fields
+                .cx()
+                .key("marks")
+                .fail("a secret shows no marks; drop `marks` or `secret`"));
         }
         let rows = fields.get::<f32>("rows")?;
         if rows.is_some() && !multiline {
@@ -190,6 +201,7 @@ impl Build for Input {
             line: caret_line(fields, code.is_some())?,
             caret: fields.get("caret")?,
             placeholders: fields.get("placeholders")?.unwrap_or(false),
+            marks,
             code,
             scrolled,
             scroll_at,
