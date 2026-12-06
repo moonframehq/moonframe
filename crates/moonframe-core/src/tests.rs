@@ -79,6 +79,7 @@ mod split_resize;
 mod stack_measure;
 mod state;
 mod style_ranges;
+mod style_resolve_cost;
 mod styles;
 mod switchyard;
 mod system_dark;
