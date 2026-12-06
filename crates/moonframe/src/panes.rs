@@ -119,7 +119,14 @@ impl Request {
         self.prompt.as_deref().map(clean).filter(|p| !p.is_empty())
     }
 
-    fn expired(&self, now: u64) -> bool {
+    /// Whether it waited too long, at `now`, for a window that holds the
+    /// instance lock since `claimed` (if it does): a hand-over left since
+    /// then was for this window, however long it took to start, and never
+    /// expires; another, one left before (for a window that never came).
+    fn expired(&self, now: u64, claimed: Option<u64>) -> bool {
+        if self.forward && claimed.is_some_and(|claimed| self.created >= claimed) {
+            return false;
+        }
         now.saturating_sub(self.created) > MAX_AGE.as_secs()
     }
 }
@@ -268,7 +275,7 @@ fn fnv(bytes: &[u8]) -> u64 {
     })
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())
@@ -303,7 +310,7 @@ pub(crate) fn take(inbox: &Path) -> Vec<Request> {
         .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
         .collect();
     paths.sort();
-    let now = now();
+    let (now, lock_taken) = (now(), crate::instance::claimed_at());
     paths
         .into_iter()
         .filter_map(|path| {
@@ -319,7 +326,7 @@ pub(crate) fn take(inbox: &Path) -> Vec<Request> {
                     return None;
                 },
             };
-            if request.expired(now) {
+            if request.expired(now, lock_taken) {
                 tracing::info!("pane request {}: too old, dropped", path.display());
                 return None;
             }
@@ -650,5 +657,28 @@ mod tests {
         fs::write(dir.path().join("broken.json"), "{").unwrap();
         assert!(take(dir.path()).is_empty());
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_hand_over_waits_for_the_window_it_was_left_for() {
+        let at = 1_000_000;
+        let forward = Request {
+            created: at,
+            ..Request::forward(Vec::new())
+        };
+        let tab = Request {
+            created: at,
+            ..Request::default()
+        };
+        let late = at + MAX_AGE.as_secs() + 600;
+        // A window that took the lock before it was left, and took ten
+        // minutes to start: still for it.
+        assert!(!forward.expired(late, Some(at - 5)));
+        // Left before this window took the lock (for one that never came),
+        // or a tab: too old.
+        assert!(forward.expired(late, Some(at + 1)));
+        assert!(forward.expired(late, None));
+        assert!(tab.expired(late, Some(at - 5)));
+        assert!(!tab.expired(at + 1, None));
     }
 }

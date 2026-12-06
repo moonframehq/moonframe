@@ -11,6 +11,12 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 /// `Some` when the command line asks for an MCP server: its exit code.
+/// Whether the command line asks for an MCP server, which
+/// [`run_if_asked`] runs.
+pub(crate) fn asked() -> bool {
+    std::env::args().nth(1).is_some_and(|word| word == "mcp")
+}
+
 pub(crate) fn run_if_asked() -> Option<ExitCode> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest = args.strip_prefix(&["mcp".to_owned()])?;
