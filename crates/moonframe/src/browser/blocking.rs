@@ -1,7 +1,10 @@
 //! A web page's content blocking (`ui.browser`'s `block`, `hide` and
-//! `blocking`). Its hosts and selectors become WebKit content rules: a load
-//! from a listed host (or a subdomain) is refused, and the selectors are
-//! hidden. The host's script ([`SCRIPT`]) makes a refused load look like an
+//! `blocking`). Its hosts and selectors become WebKit content rules: a
+//! third-party load from a listed host (or a subdomain) is refused, so a
+//! listed site's own pages and what they load from it still load, and each
+//! selector is hidden by a rule of its own, so one WebKit cannot read costs
+//! only itself. The host's script ([`SCRIPT`]) makes a refused load (from a
+//! listed host, a third party to the page) look like an
 //! empty success to the page, so a simple ad-blocker wall (one waiting for
 //! its bait to fail) lets the reader through. That is no stealth: a page
 //! that looks harder (at `fetch` itself, or at which hosts answer empty)
@@ -9,9 +12,9 @@
 //! in the page only while the rules that refuse those hosts are. A page
 //! whose rules apply as it is built waits for them before its first load,
 //! and any address it is sent to meanwhile waits with it; a change to the
-//! lists or to `blocking` swaps them and reloads. Selectors WebKit will
-//! not take cost the hiding alone: the hosts are still refused. macOS, so
-//! far: elsewhere a page loads as if it had none.
+//! lists or to `blocking` swaps them and reloads. Rules WebKit will not
+//! compile at all cost the hiding alone: the hosts are still refused.
+//! macOS, so far: elsewhere a page loads as if it had none.
 
 use {
     super::{BLANK, Page},
@@ -22,10 +25,6 @@ use {
 
 /// The host's script for refused loads; `/*HOSTS*/` takes the hosts.
 const SCRIPT: &str = include_str!("blocking.js");
-
-/// The most selectors one hiding rule joins.
-#[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
-const SELECTORS_PER_RULE: usize = 64;
 
 /// The start of every name WebKit keeps these rules under.
 #[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
@@ -139,7 +138,10 @@ fn script(hosts: &[String]) -> String {
 }
 
 /// `lists` as WebKit's content rules: each host refused with its
-/// subdomains, then the selectors hidden, on every site or on theirs.
+/// subdomains where it is a third party to the page, then each selector
+/// hidden by a rule of its own, on every site or on theirs. Joined into
+/// one rule, a selector WebKit cannot read fails the whole list; alone, it
+/// is passed over and the rest still hide.
 #[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
 fn rules(lists: &Blocking) -> String {
     let mut rules = Vec::new();
@@ -152,20 +154,23 @@ fn rules(lists: &Blocking) -> String {
             "^[a-z][a-z0-9.+-]*://([^/?#@]*@)?([^/?#@:]+\\.)?{}\\.?(:[0-9]+)?[/?#]",
             host.replace('.', "\\.")
         );
+        // A third party only, as other blockers do: a top-level page is
+        // never one, and a site that serves its own pages or assets from a
+        // listed host still works there.
         rules.push(serde_json::json!({
-            "trigger": { "url-filter": filter },
+            "trigger": { "url-filter": filter, "load-type": ["third-party"] },
             "action": { "type": "block" },
         }));
     }
     for (site, selectors) in &lists.hide {
-        for chunk in selectors.chunks(SELECTORS_PER_RULE) {
-            let mut trigger = serde_json::json!({ "url-filter": ".*" });
-            if let Some(site) = site {
-                trigger["if-domain"] = serde_json::json!([format!("*{site}")]);
-            }
+        let mut trigger = serde_json::json!({ "url-filter": ".*" });
+        if let Some(site) = site {
+            trigger["if-domain"] = serde_json::json!([format!("*{site}")]);
+        }
+        for selector in selectors {
             rules.push(serde_json::json!({
                 "trigger": trigger,
-                "action": { "type": "css-display-none", "selector": chunk.join(", ") },
+                "action": { "type": "css-display-none", "selector": selector },
             }));
         }
     }
