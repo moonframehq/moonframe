@@ -1,9 +1,18 @@
 //! The bundled icons and the names that pick one.
 
-use std::sync::Arc;
+use {
+    crate::Roots,
+    std::{
+        cell::RefCell,
+        collections::{BTreeMap, BTreeSet},
+        path::PathBuf,
+        sync::Arc,
+    },
+};
 
-/// What names a host app's own icon: this, then its name in the host's
-/// assets (`app-sessions` is the host's `icons/app-sessions.svg`).
+/// What names an app's own icon: this, then its name, the file
+/// `icons/app-NAME.svg` in the host's assets or in the app's folders
+/// (`app-sessions` is `icons/app-sessions.svg`).
 pub const APP_ICON: &str = "app-";
 /// What an app icon the host does not ship draws instead: a dashed outline,
 /// so a missing file shows as a gap to fill rather than nothing at all.
@@ -70,3 +79,39 @@ fn app_icon(rest: &str) -> bool {
 }
 
 include!(concat!(env!("OUT_DIR"), "/icons.rs"));
+
+/// The icons the app's folders ship, by name: each `icons/app-NAME.svg` in
+/// a folder layer (the app's, a package's, the user's), a higher layer's
+/// over a lower one's.
+pub fn app_icon_files(roots: &Roots) -> BTreeMap<String, PathBuf> {
+    let mut files = roots.entries("icons", "svg");
+    files.retain(|name, _| IconName::new(name).is_some_and(|icon| icon.bundled().is_none()));
+    files
+}
+
+thread_local! {
+    /// The app icons views read on this thread, while a check notes them.
+    static NOTED: RefCell<Option<BTreeSet<String>>> = const { RefCell::new(None) };
+}
+
+/// Starts noting the app icons the views read on this thread: a check
+/// then finds the ones nothing ships. Off otherwise, so a view pays nothing.
+pub fn note_app_icons() {
+    NOTED.set(Some(BTreeSet::new()));
+}
+
+/// The app icons noted since [`note_app_icons`], and stops noting.
+pub fn noted_app_icons() -> BTreeSet<String> {
+    NOTED.take().unwrap_or_default()
+}
+
+/// Notes `name` if a check is noting.
+pub(crate) fn note(name: &IconName) {
+    if name.bundled().is_none() {
+        NOTED.with_borrow_mut(|noted| {
+            if let Some(noted) = noted {
+                noted.insert(name.name().to_owned());
+            }
+        });
+    }
+}

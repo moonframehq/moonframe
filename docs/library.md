@@ -278,7 +278,7 @@ fn main() -> std::process::ExitCode {
 | `.tokio(handle)` | the tokio runtime async providers and `on_runtime` use (below) |
 | `.view(name, make)` | a view (below) |
 | `.speech_engine(name, title, engine)` | a speech engine the app answers itself, for dictation (below) |
-| `.assets(source)` | the app's own `AssetSource`, for its views: its paths win over Moonframe's, and the rest fall through |
+| `.assets(source)` | the app's own `AssetSource`, for its views: its paths win over Moonframe's, and the rest fall through. Its `icons/app-NAME.svg` is the icon `ui.icon "app-NAME"`; an app with no Rust assets puts the same file in its app folder's `icons/` instead |
 | `.log(filter)` | the log filter when `RUST_LOG` is unset |
 | `.single_instance()` | one instance at a time, per user folder and profile: a second launch brings the running window forward (restoring it if minimized), hands it the links to the app's schemes its command line carried (delivered on `app/url`, as an opened link; Windows passes one as an argument), and quits; a relaunch (`app:command` `relaunch`, an update) waits for the old one to let go instead |
 | `.option(name, takes)` | a command-line option of the app's own (below): `OptionTakes::Flag` (`--name`) or `OptionTakes::Value` (`--name=value` or `--name value`); Moonframe leaves it to the app, and still refuses any option nobody declared |

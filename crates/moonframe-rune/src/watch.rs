@@ -131,6 +131,7 @@ impl Ui {
             let waiting = self.workspace_mut().take_requests();
             self.shared.before_load.borrow_mut().extend(waiting);
             self.workspace_mut().reload();
+            crate::icons::set_app_folders(self.workspace().roots());
             self.shared.loaded.set(true);
         }
         if providers && let Some(running) = &mut self.providers {

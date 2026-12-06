@@ -64,3 +64,36 @@ fn a_view_draws_an_app_icon_and_refuses_a_malformed_one() {
     let error = broken(&workspace, "bad");
     assert!(error.contains("no icon named `app-Sessions`"), "{error}");
 }
+
+#[test]
+fn the_apps_folders_ship_their_own_app_icons_a_higher_layer_over_a_lower() {
+    let app = tempfile::tempdir().unwrap();
+    let user = tempfile::tempdir().unwrap();
+    write(app.path(), "icons/app-share.svg", "<svg>app</svg>");
+    write(app.path(), "icons/app-globe-up.svg", "<svg>app</svg>");
+    // Not an app icon's name: left alone.
+    write(app.path(), "icons/globe.svg", "<svg/>");
+    write(user.path(), "icons/app-share.svg", "<svg>user</svg>");
+    let roots = crate::Roots::new([app.path().to_owned(), user.path().to_owned()]);
+    let files = crate::app_icon_files(&roots);
+    let names: Vec<&str> = files.keys().map(String::as_str).collect();
+    assert_eq!(names, ["app-globe-up", "app-share"]);
+    assert!(files["app-share"].starts_with(user.path()));
+}
+
+#[test]
+fn a_check_notes_the_app_icons_views_draw_and_nothing_else_does() {
+    let source = r#"return mod { view = function()
+        return ui.row { ui.icon "app-share", ui.icon "globe", ui.button { icon = "app-pulse", msg = "go" } }
+    end }"#;
+    // Not noting: nothing is kept.
+    view_of(source).unwrap();
+    assert!(crate::noted_app_icons().is_empty());
+    crate::note_app_icons();
+    view_of(source).unwrap();
+    let noted: Vec<String> = crate::noted_app_icons().into_iter().collect();
+    assert_eq!(noted, ["app-pulse", "app-share"]);
+    // Taking them stops the noting.
+    view_of(source).unwrap();
+    assert!(crate::noted_app_icons().is_empty());
+}

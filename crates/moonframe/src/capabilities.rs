@@ -92,7 +92,9 @@ pub(crate) fn open(
     dark: bool,
     persist: Option<Box<dyn Persist>>,
 ) -> Workspace {
-    Workspace::open_with_capabilities(roots, dark, persist, compiled())
+    let workspace = Workspace::open_with_capabilities(roots, dark, persist, compiled());
+    crate::assets::set_app_folders(workspace.roots());
+    workspace
 }
 
 /// The same for a window, whose component demos load only when its
@@ -102,7 +104,9 @@ pub(crate) fn open_for_window(
     dark: bool,
     persist: Option<Box<dyn Persist>>,
 ) -> Workspace {
-    Workspace::open_for_window(roots, dark, persist, compiled())
+    let workspace = Workspace::open_for_window(roots, dark, persist, compiled());
+    crate::assets::set_app_folders(workspace.roots());
+    workspace
 }
 
 #[cfg(test)]
