@@ -67,6 +67,8 @@ pub(crate) struct Hub {
     next: u64,
     launch: Launch,
     history: Option<Arc<Kept>>,
+    /// Tailor's local activity log and idle miner / agent orchestration.
+    pub(super) tailor: Option<activity::TailorHub>,
     /// Rate-limiting and debounced saving for `app:zoom` across every window.
     pub(super) zoom: zooming::Zoom,
     /// Open scratch windows across all main windows: canonical folder to
@@ -96,6 +98,7 @@ pub(super) struct Joined {
     /// What was shared app-wide before it opened.
     pub(super) latest: BTreeMap<String, Data>,
     pub(super) history: Option<Arc<Kept>>,
+    pub(super) activity: Option<Arc<moonframe_activity::ActivityLog>>,
     /// How the windows open already look.
     pub(super) look: Option<Look>,
 }
@@ -189,6 +192,9 @@ impl Hub {
             // Processes are told to leave as the app quits, and waited for.
             cx.on_app_quit(|hub, _| {
                 hub.zoom.flush();
+                if let Some(tailor) = &hub.tailor {
+                    tailor.record_quit();
+                }
                 hub.providers.shutdown();
                 async {}
             })
@@ -208,6 +214,7 @@ impl Hub {
             if let Some(history) = &history {
                 capture(history.clone(), "launch", cx);
             }
+            let tailor = activity::TailorHub::open(&launch.folders);
             Self {
                 providers,
                 links: BTreeMap::new(),
@@ -217,6 +224,7 @@ impl Hub {
                 next: 0,
                 launch,
                 history,
+                tailor,
                 zoom: zooming::Zoom::default(),
                 scratch: HashMap::new(),
             }
@@ -270,6 +278,7 @@ impl Hub {
                 first: id == 0,
                 latest: this.latest.clone(),
                 history: this.history.clone(),
+                activity: this.tailor.as_ref().map(|t| t.log.clone()),
                 look,
             }
         })
@@ -283,6 +292,18 @@ impl Hub {
         }
     }
 
+    /// Sends one host-originated message directly to `provider` (used by Tailor).
+    pub(super) fn send_provider(
+        &mut self,
+        provider: &str,
+        sender: &str,
+        message: Data,
+    ) -> Result<(), String> {
+        self.providers
+            .send_for(provider, sender, 0, message)
+            .map_err(|error| error.to_string())
+    }
+
     /// Starts the providers `wanted` names, and hands each message the
     /// window `origin` sent on to its provider.
     pub(super) fn send(
@@ -294,6 +315,9 @@ impl Hub {
     ) {
         self.providers.want(wanted);
         for (provider, sender, message) in outbox {
+            if let Some(tailor) = &self.tailor {
+                tailor.observe_provider_send(&provider, &sender, &message);
+            }
             if let Err(problem) = self.providers.send_for(&provider, &sender, origin, message) {
                 tracing::warn!("{from}: {problem}");
             }
@@ -373,11 +397,21 @@ impl Hub {
     /// What `event` does in each window it is for.
     fn route(&mut self, event: Event) -> Vec<(WeakEntity<MoonframeApp>, Delivery)> {
         match event {
-            Event::Published { provider, data } => self.share(provider, data),
+            Event::Published { provider, data } => {
+                if let Some(tailor) = &mut self.tailor {
+                    tailor.observe_published(&provider, &data);
+                }
+                self.share(provider, data)
+            },
             // The newest there is by now, not what was first sent.
             Event::Newest { provider, newest } => newest
                 .take()
-                .map(|data| self.share(provider, data))
+                .map(|data| {
+                    if let Some(tailor) = &mut self.tailor {
+                        tailor.observe_published(&provider, &data);
+                    }
+                    self.share(provider, data)
+                })
                 .unwrap_or_default(),
             Event::Link { provider, link } => {
                 self.links.insert(provider, link.data());
@@ -409,6 +443,12 @@ impl Hub {
                 msg,
                 origin,
             } => {
+                if provider == "acp"
+                    && let Some(tailor) = &mut self.tailor
+                    && tailor.handle_acp_reply(&to, &msg)
+                {
+                    return Vec::new();
+                }
                 let from = format!("{}{provider}", moonframe_core::PROVIDER);
                 let send = || Delivery::Send {
                     from: from.clone(),

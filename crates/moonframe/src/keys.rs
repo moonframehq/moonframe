@@ -156,7 +156,14 @@ impl MoonframeApp {
                     to: top.to.clone(),
                     msg: msg.clone(),
                 };
-                self.dispatch(&top.owner, &action, window, cx);
+                self.dispatch_via(
+                    &top.owner,
+                    &action,
+                    moonframe_activity::Via::Key,
+                    crate::app::shortcut_chord(keystroke),
+                    window,
+                    cx,
+                );
                 Taken::Sent
             },
             // A held key that acts once: taken, sending nothing.
@@ -201,7 +208,14 @@ impl MoonframeApp {
             );
         match taken {
             Some(Some((owner, msg))) => {
-                self.dispatch(&owner, &Action::Send { to: None, msg }, window, cx);
+                self.dispatch_via(
+                    &owner,
+                    &Action::Send { to: None, msg },
+                    moonframe_activity::Via::Key,
+                    crate::app::shortcut_chord(keystroke),
+                    window,
+                    cx,
+                );
                 true
             },
             // A held key that acts once: taken, sending nothing.
@@ -277,12 +291,20 @@ impl MoonframeApp {
                 },
             )
             .collect();
+        let chord = crate::app::shortcut_chord(keystroke);
         for (owner, msg) in &hearers {
             let action = Action::Send {
                 to: None,
                 msg: msg.clone(),
             };
-            self.dispatch(owner, &action, window, cx);
+            self.dispatch_via(
+                owner,
+                &action,
+                moonframe_activity::Via::Key,
+                chord.clone(),
+                window,
+                cx,
+            );
         }
         // A held key that acts once for some mod is taken, even by none.
         held || !hearers.is_empty()

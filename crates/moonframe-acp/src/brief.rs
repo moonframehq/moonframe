@@ -87,6 +87,9 @@ pub(crate) fn brief(editable: &Editable) -> String {
     {
         let _ = writeln!(text, "## From the app's authors\n\n{}\n", guide.trim());
     }
+    if let Some(memories) = tailor_memories(editable) {
+        let _ = writeln!(text, "## User habits & memories (Tailor)\n\n{memories}");
+    }
     text.push_str(GUIDE.trim());
     text.push_str("\n\n");
     let indexed = if editable.overlay() {
@@ -114,6 +117,30 @@ pub(crate) fn brief(editable: &Editable) -> String {
         );
     }
     text
+}
+
+/// Reads Tailor memories for this app profile (and shared user-level habits)
+/// from `<state_dir>/memory/<profile>` and `<state_dir>/memory-user`, if any.
+fn tailor_memories(editable: &Editable) -> Option<String> {
+    let state_file = editable.state.as_deref()?;
+    let state_dir = state_file.parent()?;
+    let file_name = state_file.file_stem()?.to_str()?;
+    let profile = file_name
+        .strip_prefix("state-")
+        .filter(|name| !name.is_empty())
+        .unwrap_or("default");
+
+    let mut sections = Vec::new();
+    let app_store =
+        moonframe_activity::memory::MemoryStore::new(state_dir.join("memory").join(profile));
+    if let Some(formatted) = app_store.format_for_brief() {
+        sections.push(formatted);
+    }
+    let user_store = moonframe_activity::memory::MemoryStore::new(state_dir.join("memory-user"));
+    if let Some(formatted) = user_store.format_for_brief() {
+        sections.push(format!("Shared across apps:\n{formatted}"));
+    }
+    (!sections.is_empty()).then(|| sections.join("\n"))
 }
 
 /// The app's Luau and provider manifests under `root`, one per line with
@@ -294,5 +321,45 @@ mod tests {
         assert!(text.contains("user:foobar"), "{text}");
         assert!(text.contains("main.luau (2)"), "{text}");
         assert!(!text.contains(&format!("- entry:user:foobar: {}", miniapp.display())));
+    }
+
+    #[test]
+    fn brief_includes_tailor_memories_and_rejected_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut editable = hosted(dir.path());
+        let state_dir = dir.path().join("state");
+        editable.state = Some(state_dir.join("state-notes.sqlite"));
+        let store =
+            moonframe_activity::memory::MemoryStore::new(state_dir.join("memory").join("notes"));
+        store
+            .save(&moonframe_activity::memory::Memory {
+                name: "sidebar-closed".to_owned(),
+                description: "closes sidebar after launch".to_owned(),
+                kind: moonframe_activity::memory::MemoryType::Habit,
+                app: "notes".to_owned(),
+                evidence: moonframe_activity::memory::Evidence {
+                    seen: 9,
+                    of: 10,
+                    since: "2026-12-01".to_owned(),
+                },
+                confidence: 0.9,
+                signal_key: None,
+                size: Some("setting".to_owned()),
+                body: "Closes sidebar.".to_owned(),
+                suggest: Some("Start closed.".to_owned()),
+            })
+            .unwrap();
+        store
+            .mark_rejected("auto-sort", "notes", "user undid", "2026-12-05")
+            .unwrap();
+
+        let text = brief(&editable);
+        assert!(
+            text.contains("## User habits & memories (Tailor)"),
+            "{text}"
+        );
+        assert!(text.contains("sidebar-closed"), "{text}");
+        assert!(text.contains("Previously rejected changes"), "{text}");
+        assert!(text.contains("auto-sort"), "{text}");
     }
 }

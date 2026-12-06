@@ -661,7 +661,7 @@ fn observe_selection(
             move |app, _, window, cx| {
                 app.input_selection(&key, window, cx);
                 if let Some((owner, action)) = app.inputs.scrolled(&key, cx) {
-                    app.dispatch(&owner, &action, window, cx);
+                    app.dispatch_scroll(&owner, &action, window, cx);
                 }
             }
         ))
@@ -789,6 +789,7 @@ impl MoonframeApp {
                 wiring.blur.as_ref()
             },
         };
+        let typed = matches!(event, InputEvent::Change);
         if let Some(msg) = msg {
             let action = match caret {
                 Some(caret) => Action::Send {
@@ -797,7 +798,9 @@ impl MoonframeApp {
                 },
                 None => wiring.send(msg, &value),
             };
-            self.dispatch(&wiring.owner, &action, window, cx);
+            self.dispatch_input(&wiring.owner, &action, typed, window, cx);
+        } else if typed {
+            self.record_typing(&wiring.owner, key, cx);
         }
     }
 

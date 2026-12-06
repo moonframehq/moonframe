@@ -121,7 +121,12 @@ impl MoonframeApp {
                     },
                     (action, _) => action,
                 };
-                self.dispatch(SHELL, &action, window, cx);
+                let via = if key.is_some() {
+                    moonframe_activity::Via::Key
+                } else {
+                    moonframe_activity::Via::Menu
+                };
+                self.dispatch_via(SHELL, &action, via, key.map(str::to_owned), window, cx);
                 true
             },
             None => false,

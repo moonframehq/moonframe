@@ -1,8 +1,28 @@
 # Tailor: apps that improve from how they are used
 
-Status (2026-12-05): brainstorm, nothing built. Decided: the name
+Status (2026-12-06): implemented (phases 1–5). Decided: the name
 Tailor, and the writer and proposer run on the user's own agent through
 `acp`, as Make it yours does.
+
+- **Log (`crates/moonframe-activity`, host hooks in `crates/moonframe`)**:
+  local `activity.sqlite` / `activity-<profile>.sqlite` (WAL, coalescing
+  writer thread, bounded non-blocking `try_send` channel, 30-day raw
+  retention, field names only, scroll/typing burst coalescing, per-app
+  pause/enable with opt-in for cask-installed apps).
+- **Miners & memories**: deterministic idle miners (launch rituals,
+  repeat bursts, 2-gram sequences, mouse-only frequent actions, slow
+  actions, palette misses, agent undos), durable SQLite aggregates,
+  Markdown + YAML frontmatter memory files (`memory/<profile>/` +
+  `MEMORY.md`, decay & floor, permanent `rejected` protection), wired
+  into Make it yours's `brief.rs`, and cross-app promotion to
+  `memory-user/`.
+- **Consent, suggestions & outcome tracking**: explicit per-app agent
+  consent naming agent & model (re-asked on change), audit log of exact
+  inputs sent, daily writer (`Allow::Read`) & proposer (`Allow::App`)
+  runs via host-only `acp` senders, Keep/Undo/Never cards, usage-limit
+  guardrail, and 14-day outcome measurement.
+- **UI**: Developer tools **Activity** tab (`app/mods/devtools-activity`),
+  strictly gated through `app:devtools` for trusted devtools mods only.
 
 Today an app changes only when the user asks: they open Make it yours
 (sparkles → `feedback` mod → `acp` provider), describe the change, and an

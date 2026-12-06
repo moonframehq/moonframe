@@ -594,7 +594,9 @@ local function session(state: State, acp: any, wide: boolean): any
 end
 
 local function body(state: State, app: any, wide: boolean): any
-	if state.pick == nil and state.tab ~= "agent" then
+	if state.tab == "activity" then
+		return ui.mount "devtools-activity"
+	elseif state.pick == nil and state.tab ~= "agent" then
 		return unpicked()
 	elseif state.tab == "agent" then
 		return session(state, app.acp, wide or state.wide)
@@ -668,6 +670,9 @@ return mod {
 			state.wide = msg.value ~= nil and msg.value.wide == true
 			state.agent = not (msg.value and msg.value.agent == false)
 			state.torn = false
+			if state.place ~= "closed" and state.tab == "activity" then
+				return state, { { to = "devtools-activity", msg = "refresh" } }
+			end
 			return state
 		elseif msg.topic == "provider/acp" then
 			local runs = {}
@@ -700,9 +705,15 @@ return mod {
 			return state, { { to = APP, msg = { select = msg.select } } }
 		elseif msg.tab then
 			state.tab = msg.tab
+			if state.tab == "activity" then
+				return state, { { to = "devtools-activity", msg = "refresh" } }
+			end
 			return state
 		elseif msg.select_tab then
 			state.tab = msg.select_tab
+			if state.tab == "activity" then
+				return state, { { to = "devtools-activity", msg = "refresh" } }
+			end
 			return state
 		elseif msg.session then
 			state.session = msg.session
@@ -784,6 +795,7 @@ return mod {
 			{ id = "element", label = "Element", icon = "inspector", closable = false },
 			{ id = "source", label = "Source", icon = "code", closable = false, badge = state.source and state.source.dirty and "●" or nil },
 			{ id = "state", label = "State", icon = "database", closable = false },
+			{ id = "activity", label = "Activity", icon = "activity", closable = false },
 		}
 		if state.agent then
 			table.insert(list, { id = "agent", label = "Agent", icon = "sparkles", closable = false, status = if busy then "working" else nil })

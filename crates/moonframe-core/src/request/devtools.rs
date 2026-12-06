@@ -33,6 +33,13 @@ pub enum Devtools {
     /// `{ select = path }`: selects instead the element drawn at that
     /// path, one around or inside the selection, as its trail names them.
     Select(String),
+    /// `{ activity = action, data?, reply? }`: queries or updates Tailor's
+    /// local activity log, memories, consent, and suggestions.
+    Activity {
+        action: String,
+        data: Data,
+        reply: Data,
+    },
 }
 
 tokens! {
@@ -47,7 +54,8 @@ tokens! {
 }
 
 const USAGE: &str = "takes { place = \"dock\" | \"window\" | \"closed\" }, { read = path, reply }, \
-                     { save = path, text, reply }, { state = mod, reply } or { select = path }";
+                     { save = path, text, reply }, { state = mod, reply }, { select = path } or \
+                     { activity = action, data?, reply? }";
 
 pub(super) fn devtools(msg: &Data) -> Result<Devtools, Error> {
     let fail = |problem: &str| Error::new(format!("`{APP}devtools`: {problem}"));
@@ -108,6 +116,14 @@ pub(super) fn devtools(msg: &Data) -> Result<Devtools, Error> {
             reply: reply(),
         });
     }
+    if fields.contains_key("activity") {
+        only(&["activity", "data", "reply"])?;
+        return Ok(Devtools::Activity {
+            action: name("activity")?,
+            data: fields.get("data").cloned().unwrap_or(Data::Nil),
+            reply: reply(),
+        });
+    }
     Err(fail(USAGE))
 }
 
@@ -159,6 +175,19 @@ mod tests {
             Devtools::State {
                 module: "status".to_owned(),
                 reply: Data::Nil,
+            }
+        );
+        assert_eq!(
+            devtools(&map(&[
+                ("activity", Data::from("snapshot")),
+                ("data", Data::from("click")),
+                ("reply", Data::from("got")),
+            ]))
+            .unwrap(),
+            Devtools::Activity {
+                action: "snapshot".to_owned(),
+                data: Data::from("click"),
+                reply: Data::from("got"),
             }
         );
     }

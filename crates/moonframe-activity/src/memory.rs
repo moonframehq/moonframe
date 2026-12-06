@@ -1,0 +1,657 @@
+//! Tailor memory files (`memory/<name>.md` + `MEMORY.md` index).
+//!
+//! Uses the same Markdown + YAML frontmatter shape as coding agents' own
+//! memories so any agent (including Make it yours) can read them directly.
+//! Confidence decays when a habit stops appearing, memories below [`FLOOR`]
+//! are dropped, and `rejected` memories are preserved permanently so a
+//! dismissed or undone change is never proposed again.
+
+use {
+    crate::miners::{Finding, FindingKind, FindingSize, slug},
+    serde::{Deserialize, Serialize},
+    std::{
+        collections::BTreeMap,
+        fmt::Write as _,
+        fs, io,
+        path::{Path, PathBuf},
+        sync::atomic::{AtomicU64, Ordering},
+    },
+};
+
+/// Confidence multiplier applied to unseen non-rejected memories on each pass.
+pub const DECAY_FACTOR: f64 = 0.85;
+/// Memories whose confidence falls below this floor are dropped.
+pub const FLOOR: f64 = 0.25;
+/// Maximum bytes formatted into Make it yours's agent brief (`brief.rs`).
+pub const MAX_BRIEF_BYTES: usize = 3_000;
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Category of a Tailor memory (section 2.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryType {
+    // keep-sorted start
+    Done,
+    Friction,
+    Habit,
+    Idea,
+    Preference,
+    Rejected,
+    // keep-sorted end
+}
+
+impl MemoryType {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::Friction => "friction",
+            Self::Habit => "habit",
+            Self::Idea => "idea",
+            Self::Preference => "preference",
+            Self::Rejected => "rejected",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "done" => Some(Self::Done),
+            "friction" => Some(Self::Friction),
+            "habit" => Some(Self::Habit),
+            "idea" => Some(Self::Idea),
+            "preference" => Some(Self::Preference),
+            "rejected" => Some(Self::Rejected),
+            _ => None,
+        }
+    }
+
+    pub fn from_finding(kind: FindingKind) -> Self {
+        match kind {
+            FindingKind::Friction => Self::Friction,
+            FindingKind::Habit => Self::Habit,
+            FindingKind::Idea => Self::Idea,
+            FindingKind::Preference => Self::Preference,
+        }
+    }
+}
+
+/// Quantitative evidence supporting a memory.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Evidence {
+    pub seen: u64,
+    pub of: u64,
+    pub since: String,
+}
+
+/// One memory file stored in `<state_dir>/memory/<name>.md`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Memory {
+    pub name: String,
+    pub description: String,
+    pub kind: MemoryType,
+    pub app: String,
+    pub evidence: Evidence,
+    pub confidence: f64,
+    /// Optional machine-readable signal key for outcome tracking.
+    #[serde(default)]
+    pub signal_key: Option<String>,
+    /// Optional change size (`setting`, `small`, `larger`).
+    #[serde(default)]
+    pub size: Option<String>,
+    pub body: String,
+    pub suggest: Option<String>,
+}
+
+impl Memory {
+    /// Formats the memory in section 2.2's YAML-frontmatter Markdown format.
+    pub fn to_markdown(&self) -> String {
+        let mut out = String::new();
+        out.push_str("---\n");
+        let _ = writeln!(out, "name: {}", self.name);
+        let _ = writeln!(
+            out,
+            "description: {}",
+            sanitize_yaml_line(&self.description)
+        );
+        let _ = writeln!(out, "type: {}", self.kind.as_str());
+        let _ = writeln!(out, "app: {}", sanitize_yaml_line(&self.app));
+        let _ = writeln!(
+            out,
+            "evidence: {{ seen: {}, of: {}, since: {} }}",
+            self.evidence.seen,
+            self.evidence.of,
+            sanitize_yaml_line(&self.evidence.since)
+        );
+        let _ = writeln!(out, "confidence: {:.2}", self.confidence.clamp(0.0, 1.0));
+        if let Some(signal) = &self.signal_key
+            && !signal.is_empty()
+        {
+            let _ = writeln!(out, "signal: {}", sanitize_yaml_line(signal));
+        }
+        if let Some(size) = &self.size
+            && !size.is_empty()
+        {
+            let _ = writeln!(out, "size: {}", sanitize_yaml_line(size));
+        }
+        out.push_str("---\n");
+        let body = self.body.trim();
+        if !body.is_empty() {
+            out.push_str(body);
+            out.push('\n');
+        }
+        if let Some(suggest) = self
+            .suggest
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if !body.is_empty() {
+                out.push('\n');
+            }
+            let _ = writeln!(out, "**Suggest:** {suggest}");
+        }
+        out
+    }
+
+    /// Parses a memory file written by [`Self::to_markdown`] or an agent.
+    pub fn parse_markdown(text: &str) -> Option<Self> {
+        let rest = text
+            .strip_prefix("---\n")
+            .or_else(|| text.strip_prefix("---\r\n"))?;
+        let end = rest.find("\n---")?;
+        let front = &rest[..end];
+        let after = &rest[end + 4..];
+        let body_full = after
+            .strip_prefix('\n')
+            .or_else(|| after.strip_prefix("\r\n"))
+            .unwrap_or(after);
+
+        let mut name = None;
+        let mut description = String::new();
+        let mut kind = MemoryType::Habit;
+        let mut app = String::new();
+        let mut evidence = Evidence {
+            seen: 0,
+            of: 0,
+            since: String::new(),
+        };
+        let mut confidence = 0.5;
+        let mut signal_key = None;
+        let mut size = None;
+
+        for line in front.lines() {
+            let Some((k, v)) = line.split_once(':') else {
+                continue;
+            };
+            let key = k.trim();
+            let val = unquote(v.trim());
+            match key {
+                "name" if !val.is_empty() => name = Some(slug(&val)),
+                "description" => description = val,
+                "type" => {
+                    if let Some(parsed) = MemoryType::parse(&val) {
+                        kind = parsed;
+                    }
+                },
+                "app" => app = val,
+                "evidence" => {
+                    if let Some(parsed) = parse_evidence(&val) {
+                        evidence = parsed;
+                    }
+                },
+                "confidence" => {
+                    if let Ok(parsed) = val.parse::<f64>()
+                        && parsed.is_finite()
+                    {
+                        confidence = parsed.clamp(0.0, 1.0);
+                    }
+                },
+                "signal" if !val.is_empty() => signal_key = Some(val),
+                "size" if !val.is_empty() => size = Some(val),
+                _ => {},
+            }
+        }
+
+        let name = name?;
+        let (body, suggest) = split_suggest(body_full);
+        Some(Self {
+            name,
+            description,
+            kind,
+            app,
+            evidence,
+            confidence,
+            signal_key,
+            size,
+            body,
+            suggest,
+        })
+    }
+}
+
+/// Directory-backed store of Tailor memory files and `MEMORY.md`.
+#[derive(Clone, Debug)]
+pub struct MemoryStore {
+    dir: PathBuf,
+}
+
+impl MemoryStore {
+    pub fn new(dir: PathBuf) -> Self {
+        Self { dir }
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Reads all valid memory files in the directory, sorted by confidence
+    /// descending (rejected memories listed at the end).
+    pub fn list(&self) -> Vec<Memory> {
+        let Ok(entries) = fs::read_dir(&self.dir) else {
+            return Vec::new();
+        };
+        let mut memories = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("md") {
+                continue;
+            }
+            if path.file_name().and_then(|n| n.to_str()) == Some("MEMORY.md") {
+                continue;
+            }
+            if let Ok(text) = fs::read_to_string(&path)
+                && let Some(memory) = Memory::parse_markdown(&text)
+            {
+                memories.push(memory);
+            }
+        }
+        memories.sort_by(|a, b| {
+            let a_rej = a.kind == MemoryType::Rejected;
+            let b_rej = b.kind == MemoryType::Rejected;
+            a_rej
+                .cmp(&b_rej)
+                .then_with(|| b.confidence.total_cmp(&a.confidence))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        memories
+    }
+
+    pub fn get(&self, name: &str) -> Option<Memory> {
+        let path = self.file_path(name)?;
+        let text = fs::read_to_string(path).ok()?;
+        Memory::parse_markdown(&text)
+    }
+
+    /// Writes `memory` atomically and rebuilds `MEMORY.md`.
+    pub fn save(&self, memory: &Memory) -> io::Result<()> {
+        fs::create_dir_all(&self.dir)?;
+        let safe_name = slug(&memory.name);
+        let mut normalized = memory.clone();
+        normalized.name = safe_name;
+        let path = self.dir.join(format!("{}.md", normalized.name));
+        write_atomic(&path, normalized.to_markdown().as_bytes())?;
+        self.rebuild_index()
+    }
+
+    /// Removes one memory by name and rebuilds `MEMORY.md`.
+    pub fn remove(&self, name: &str) -> io::Result<bool> {
+        let Some(path) = self.file_path(name) else {
+            return Ok(false);
+        };
+        let existed = match fs::remove_file(&path) {
+            Ok(()) => true,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => false,
+            Err(err) => return Err(err),
+        };
+        if existed {
+            let _ = self.rebuild_index();
+        }
+        Ok(existed)
+    }
+
+    /// Records a permanent `rejected` memory so the change is never proposed again.
+    pub fn mark_rejected(
+        &self,
+        name: &str,
+        app: &str,
+        reason: &str,
+        today: &str,
+    ) -> io::Result<Memory> {
+        let existing = self.get(name);
+        let memory = Memory {
+            name: slug(name),
+            description: existing
+                .as_ref()
+                .map_or_else(|| format!("rejected: {reason}"), |m| m.description.clone()),
+            kind: MemoryType::Rejected,
+            app: app.to_owned(),
+            evidence: existing.as_ref().map_or_else(
+                || Evidence {
+                    seen: 1,
+                    of: 1,
+                    since: today.to_owned(),
+                },
+                |m| m.evidence.clone(),
+            ),
+            confidence: 1.0,
+            signal_key: existing.as_ref().and_then(|m| m.signal_key.clone()),
+            size: existing.as_ref().and_then(|m| m.size.clone()),
+            body: format!("Rejected by user ({today}): {reason}"),
+            suggest: None,
+        };
+        self.save(&memory)?;
+        Ok(memory)
+    }
+
+    /// Marks a memory as `done` after an improvement proved effective.
+    pub fn mark_done(&self, name: &str, outcome: &str) -> io::Result<Option<Memory>> {
+        let Some(mut memory) = self.get(name) else {
+            return Ok(None);
+        };
+        if memory.kind == MemoryType::Rejected {
+            return Ok(Some(memory));
+        }
+        memory.kind = MemoryType::Done;
+        if !outcome.trim().is_empty() {
+            if !memory.body.is_empty() {
+                memory.body.push_str("\n\n");
+            }
+            memory.body.push_str("Verified outcome: ");
+            memory.body.push_str(outcome.trim());
+        }
+        self.save(&memory)?;
+        Ok(Some(memory))
+    }
+
+    /// Reconciles deterministic miner findings into memory files:
+    /// - creates/updates memories for seen findings (never overwriting `rejected` or `done`),
+    /// - decays confidence of unseen active memories,
+    /// - drops decayed memories that fall below [`FLOOR`].
+    ///
+    /// Returns the count of created or updated memories.
+    pub fn sync_findings(&self, findings: &[Finding], app: &str) -> io::Result<usize> {
+        let existing: BTreeMap<String, Memory> = self
+            .list()
+            .into_iter()
+            .map(|m| (m.name.clone(), m))
+            .collect();
+        let mut seen_names = BTreeMap::new();
+        let mut changed = 0usize;
+
+        for finding in findings {
+            let name = slug(&finding.name);
+            seen_names.insert(name.clone(), ());
+            if let Some(current) = existing.get(&name)
+                && matches!(current.kind, MemoryType::Rejected | MemoryType::Done)
+            {
+                continue;
+            }
+            let memory = Memory {
+                name: name.clone(),
+                description: finding.description.clone(),
+                kind: MemoryType::from_finding(finding.kind),
+                app: app.to_owned(),
+                evidence: Evidence {
+                    seen: finding.seen,
+                    of: finding.of,
+                    since: finding.since.clone(),
+                },
+                confidence: finding.confidence,
+                signal_key: Some(finding.signal_key.clone()),
+                size: Some(finding.size.as_str().to_owned()),
+                body: finding.body.clone(),
+                suggest: Some(finding.suggest.clone()),
+            };
+            if existing.get(&name) != Some(&memory) {
+                fs::create_dir_all(&self.dir)?;
+                let path = self.dir.join(format!("{name}.md"));
+                write_atomic(&path, memory.to_markdown().as_bytes())?;
+                changed += 1;
+            }
+        }
+
+        // Decay unseen non-rejected, non-done memories; drop below FLOOR.
+        for (name, mut mem) in existing {
+            if seen_names.contains_key(&name)
+                || matches!(mem.kind, MemoryType::Rejected | MemoryType::Done)
+            {
+                continue;
+            }
+            mem.confidence = ((mem.confidence * DECAY_FACTOR) * 100.0).round() / 100.0;
+            if mem.confidence < FLOOR {
+                let _ = fs::remove_file(self.dir.join(format!("{name}.md")));
+                changed += 1;
+            } else {
+                let path = self.dir.join(format!("{name}.md"));
+                write_atomic(&path, mem.to_markdown().as_bytes())?;
+                changed += 1;
+            }
+        }
+
+        if changed > 0 {
+            self.rebuild_index()?;
+        }
+        Ok(changed)
+    }
+
+    /// Rewrites `MEMORY.md` listing every memory currently in the folder.
+    pub fn rebuild_index(&self) -> io::Result<()> {
+        let memories = self.list();
+        if memories.is_empty() && !self.dir.exists() {
+            return Ok(());
+        }
+        fs::create_dir_all(&self.dir)?;
+        let mut out = String::from("# Tailor Memories\n\n");
+        for mem in &memories {
+            let _ = writeln!(
+                out,
+                "- [{}]({}.md) ({}, {:.0}%) — {}",
+                mem.name,
+                mem.name,
+                mem.kind.as_str(),
+                mem.confidence * 100.0,
+                mem.description
+            );
+        }
+        write_atomic(&self.dir.join("MEMORY.md"), out.as_bytes())
+    }
+
+    /// Formats active and rejected memories concisely for Make it yours's brief
+    /// (`crates/moonframe-acp/src/brief.rs`, section 2.3), capped at [`MAX_BRIEF_BYTES`].
+    pub fn format_for_brief(&self) -> Option<String> {
+        let memories = self.list();
+        if memories.is_empty() {
+            return None;
+        }
+        let mut active = Vec::new();
+        let mut rejected = Vec::new();
+        for mem in memories {
+            match mem.kind {
+                MemoryType::Rejected => rejected.push(mem),
+                MemoryType::Done => {},
+                _ if mem.confidence >= FLOOR => active.push(mem),
+                _ => {},
+            }
+        }
+        if active.is_empty() && rejected.is_empty() {
+            return None;
+        }
+        let mut out = String::new();
+        if !active.is_empty() {
+            out.push_str("Observed user habits and friction in this app (Tailor):\n");
+            for mem in &active {
+                let line = match mem.suggest.as_deref() {
+                    Some(suggest) => format!(
+                        "- [{} {:.0}%] {}: {} (Suggest: {})\n",
+                        mem.kind.as_str(),
+                        mem.confidence * 100.0,
+                        mem.name,
+                        mem.description,
+                        suggest
+                    ),
+                    None => format!(
+                        "- [{} {:.0}%] {}: {}\n",
+                        mem.kind.as_str(),
+                        mem.confidence * 100.0,
+                        mem.name,
+                        mem.description
+                    ),
+                };
+                if out.len() + line.len() > MAX_BRIEF_BYTES {
+                    break;
+                }
+                out.push_str(&line);
+            }
+        }
+        if !rejected.is_empty() && out.len() + 64 < MAX_BRIEF_BYTES {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str("Previously rejected changes (do NOT propose or make these again):\n");
+            for mem in &rejected {
+                let line = format!("- {}: {}\n", mem.name, mem.description);
+                if out.len() + line.len() > MAX_BRIEF_BYTES {
+                    break;
+                }
+                out.push_str(&line);
+            }
+        }
+        (!out.is_empty()).then_some(out)
+    }
+
+    fn file_path(&self, name: &str) -> Option<PathBuf> {
+        let safe = slug(name);
+        (!safe.is_empty()).then(|| self.dir.join(format!("{safe}.md")))
+    }
+}
+
+/// Phase 5: promotes recurring habits shared across 2+ apps into user-level
+/// memories in `user_store` (`app: *`).
+pub fn mine_cross_app(
+    app_stores: &[MemoryStore],
+    user_store: &MemoryStore,
+    today: &str,
+) -> io::Result<usize> {
+    let mut by_key: BTreeMap<String, Vec<Memory>> = BTreeMap::new();
+    for store in app_stores {
+        for mem in store.list() {
+            if matches!(mem.kind, MemoryType::Rejected | MemoryType::Done) || mem.confidence < 0.55
+            {
+                continue;
+            }
+            let key = mem.signal_key.clone().unwrap_or_else(|| mem.name.clone());
+            by_key.entry(key).or_default().push(mem);
+        }
+    }
+
+    let mut findings = Vec::new();
+    for (signal_key, group) in by_key {
+        let mut apps: Vec<String> = group.iter().map(|m| m.app.clone()).collect();
+        apps.sort();
+        apps.dedup();
+        if apps.len() < 2 {
+            continue;
+        }
+        let avg_conf = group.iter().map(|m| m.confidence).sum::<f64>() / group.len() as f64;
+        let sample = &group[0];
+        let kind = match sample.kind {
+            MemoryType::Friction => FindingKind::Friction,
+            MemoryType::Idea => FindingKind::Idea,
+            MemoryType::Preference => FindingKind::Preference,
+            _ => FindingKind::Habit,
+        };
+        let size = match sample.size.as_deref() {
+            Some("setting") => FindingSize::Setting,
+            Some("small") => FindingSize::Small,
+            _ => FindingSize::Larger,
+        };
+        findings.push(Finding {
+            name: slug(&format!("shared-{}", sample.name)),
+            kind,
+            size,
+            description: format!(
+                "shared across {} apps ({}): {}",
+                apps.len(),
+                apps.join(", "),
+                sample.description
+            ),
+            body: format!("Observed across {}: {}", apps.join(", "), sample.body),
+            suggest: sample
+                .suggest
+                .clone()
+                .unwrap_or_else(|| "Apply this preference consistently across apps.".to_owned()),
+            seen: apps.len() as u64,
+            of: app_stores.len() as u64,
+            since: today.to_owned(),
+            confidence: ((avg_conf * 100.0).round() / 100.0).clamp(0.5, 0.98),
+            signal_key,
+            baseline_rate: avg_conf,
+        });
+    }
+
+    user_store.sync_findings(&findings, "*")
+}
+
+fn sanitize_yaml_line(value: &str) -> String {
+    value.replace(['\r', '\n'], " ").trim().to_owned()
+}
+
+fn unquote(raw: &str) -> String {
+    if raw.len() >= 2
+        && ((raw.starts_with('"') && raw.ends_with('"'))
+            || (raw.starts_with('\'') && raw.ends_with('\'')))
+    {
+        raw[1..raw.len() - 1].to_owned()
+    } else {
+        raw.to_owned()
+    }
+}
+
+fn parse_evidence(raw: &str) -> Option<Evidence> {
+    let inner = raw.trim().strip_prefix('{')?.strip_suffix('}')?;
+    let mut seen = 0u64;
+    let mut of = 0u64;
+    let mut since = String::new();
+    for part in inner.split(',') {
+        let Some((k, v)) = part.split_once(':') else {
+            continue;
+        };
+        match k.trim() {
+            "seen" => seen = v.trim().parse().unwrap_or(0),
+            "of" => of = v.trim().parse().unwrap_or(0),
+            "since" => since = unquote(v.trim()),
+            _ => {},
+        }
+    }
+    Some(Evidence { seen, of, since })
+}
+
+fn split_suggest(body_full: &str) -> (String, Option<String>) {
+    let mut body_lines = Vec::new();
+    let mut suggest = None;
+    for line in body_full.lines() {
+        if let Some(rest) = line.trim().strip_prefix("**Suggest:**") {
+            let trimmed = rest.trim();
+            if !trimmed.is_empty() {
+                suggest = Some(trimmed.to_owned());
+            }
+        } else {
+            body_lines.push(line);
+        }
+    }
+    let body = body_lines.join("\n").trim().to_owned();
+    (body, suggest)
+}
+
+/// Writes `bytes` to `path` via a unique sibling temp file and atomic rename.
+fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("memory");
+    let temp = path.with_file_name(format!(".{file_name}.{pid}.{seq}.tmp"));
+    fs::write(&temp, bytes)?;
+    fs::rename(&temp, path)
+}

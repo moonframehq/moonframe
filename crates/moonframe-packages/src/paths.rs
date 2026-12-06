@@ -262,9 +262,33 @@ pub fn state(profile: Option<&str>) -> PathBuf {
         Some(name) => format!("state-{name}.sqlite"),
         None => "state.sqlite".to_owned(),
     };
-    xdg("XDG_STATE_HOME", ".local/state")
-        .unwrap_or_else(|| private().join("state"))
-        .join(file)
+    state_dir().join(file)
+}
+
+/// The per-app state directory (`$XDG_STATE_HOME/<name>`).
+pub fn state_dir() -> PathBuf {
+    xdg("XDG_STATE_HOME", ".local/state").unwrap_or_else(|| private().join("state"))
+}
+
+/// Where Tailor keeps an app profile's local interaction log:
+/// `$XDG_STATE_HOME/<name>/activity.sqlite` (or `activity-<profile>.sqlite`).
+pub fn activity(profile: Option<&str>) -> PathBuf {
+    let file = match profile {
+        Some(name) => format!("activity-{name}.sqlite"),
+        None => "activity.sqlite".to_owned(),
+    };
+    state_dir().join(file)
+}
+
+/// Where Tailor keeps an app profile's distilled memory files (`memory/<profile>/`).
+pub fn memory_dir(profile: Option<&str>) -> PathBuf {
+    let folder = profile.unwrap_or("default");
+    state_dir().join("memory").join(folder)
+}
+
+/// Where Tailor keeps cross-app user-level memory files (`memory-user/`).
+pub fn user_memory_dir() -> PathBuf {
+    state_dir().join("memory-user")
 }
 
 /// Where profiles live in the user's folder: `profiles/<name>`.
@@ -435,6 +459,27 @@ impl Folders {
     pub(crate) fn manifest(&self) -> Option<packages::App> {
         self.app()
             .and_then(|app| packages::App::read(&app).ok().flatten())
+    }
+
+    /// Whether this window runs an app installed from a remote cask/package
+    /// (rather than the user's own local source folder). Used by Tailor to
+    /// ask before logging installed cask apps (section 1.3).
+    pub fn installed_from_cask(&self) -> bool {
+        if self.bundled.is_some() {
+            return true;
+        }
+        let Some(own) = self.own().filter(|_| self.profile.is_some()) else {
+            return false;
+        };
+        let manifest_path = own.join("packages.toml");
+        let Ok(text) = std::fs::read_to_string(manifest_path) else {
+            return false;
+        };
+        text.lines().any(|line| {
+            let trimmed = line.trim();
+            trimmed.starts_with("url")
+                && (trimmed.contains("https://") || trimmed.contains("http://"))
+        })
     }
 
     /// Where Check for Updates looks, if anywhere: in a profile, its app's

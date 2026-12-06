@@ -4596,6 +4596,7 @@ export type DevtoolsMsg =
 	| { save: string, text: string, reply: Data? }
 	| { state: string, reply: Data? }
 	| { select: string }
+	| { activity: string, data: Data?, reply: Data? }
 
 -- A message `update` sends on. `to` is a mod, `"parent"`, `"shell"`,
 -- `"provider:<name>"`, `"topic:<name>"`, or the app itself:

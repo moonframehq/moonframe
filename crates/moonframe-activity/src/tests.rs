@@ -1,0 +1,441 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use {
+    crate::{
+        ActivityLog, Event, Query, Via, extract_msg_shape,
+        memory::{FLOOR, Memory, MemoryStore, MemoryType, mine_cross_app},
+        miners::{FindingKind, SLOW_FRAME_MS, measure_signal, mine},
+        tailor::{
+            AgentRunKind, AgentRunRecord, GuardrailCheck, MEASURE_AFTER_DAYS, Suggestion,
+            SuggestionSize, SuggestionStatus, TailorLevel, build_proposer_prompt,
+            build_writer_prompt, can_run_proposer, can_run_writer, parse_writer_output,
+            pick_candidate,
+        },
+        writer::{DAY_MS, now_ms},
+    },
+    moonframe_core::Data,
+    std::collections::BTreeMap,
+    tempfile::tempdir,
+};
+
+#[test]
+fn privacy_extract_msg_shape_never_leaks_values_or_prose() {
+    let secret = "super-secret-password-and-private-email-body";
+    let msg = Data::Map(BTreeMap::from([
+        ("open".to_owned(), Data::from(secret)),
+        ("body".to_owned(), Data::from("Dear Alice, confidential")),
+        ("prompt".to_owned(), Data::from("paste my private API key")),
+    ]));
+    let (name, fields) = extract_msg_shape(&msg);
+    assert_eq!(name, "body");
+    assert_eq!(fields, vec!["body", "open", "prompt"]);
+    let joined = format!("{name} {:?}", fields);
+    assert!(!joined.contains(secret));
+    assert!(!joined.contains("Alice"));
+    assert!(!joined.contains("API key"));
+
+    // Multi-word free-form prose passed as a plain string is redacted too.
+    let (prose_name, _) = extract_msg_shape(&Data::from("this is a secret user sentence"));
+    assert_eq!(prose_name, "<text>");
+
+    // Normal semantic action names pass through intact.
+    let (action_name, _) = extract_msg_shape(&Data::from("toggle-left"));
+    assert_eq!(action_name, "toggle-left");
+}
+
+#[test]
+fn record_coalesces_typing_and_scroll_bursts_and_supports_forget() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("activity.sqlite");
+    let log = ActivityLog::open(&db, "starter", false).unwrap();
+
+    let base = now_ms();
+    // 10 typing keystrokes within 500 ms -> coalesced into 1 row with count = 10.
+    for i in 0..10 {
+        let mut ev = Event::new("starter", "editor", Via::Type, "input");
+        ev.time_ms = base + i * 50;
+        assert!(log.record(ev));
+    }
+    // 5 scroll ticks within 200 ms -> coalesced into 1 row with count = 5.
+    for i in 0..5 {
+        let mut ev = Event::new("starter", "editor", Via::Scroll, "scroll");
+        ev.time_ms = base + 600 + i * 30;
+        assert!(log.record(ev));
+    }
+    // 1 click event.
+    let mut click = Event::new("starter", "shell", Via::Click, "toggle-left");
+    click.time_ms = base + 1000;
+    assert!(log.record(click));
+
+    log.flush();
+
+    let events = log.recent(&Query {
+        app: Some("starter".to_owned()),
+        limit: 50,
+        ..Query::default()
+    });
+    assert_eq!(events.len(), 3);
+    assert_eq!(events[0].msg_name, "toggle-left");
+    assert_eq!(events[1].via, Via::Scroll);
+    assert_eq!(events[1].count, 5);
+    assert_eq!(events[2].via, Via::Type);
+    assert_eq!(events[2].count, 10);
+
+    // Pause suppresses recording.
+    log.set_paused(true);
+    assert!(!log.record(Event::new("starter", "shell", Via::Click, "ignored")));
+    log.set_paused(false);
+    log.flush();
+    assert_eq!(log.stats().total_events, 3);
+
+    // Forget today clears today's events.
+    log.forget_today();
+    log.flush();
+    assert_eq!(log.stats().total_events, 0);
+}
+
+#[test]
+fn cask_apps_start_with_logging_off_until_opted_in() {
+    let log = ActivityLog::in_memory("cask-app", true).unwrap();
+    assert!(!log.is_recording());
+    assert!(log.settings().logging_needs_ask);
+    assert!(!log.record(Event::new("cask-app", "shell", Via::Click, "open")));
+
+    log.set_enabled(true);
+    log.flush();
+    assert!(log.is_recording());
+    assert!(!log.settings().logging_needs_ask);
+    assert!(log.record(Event::new("cask-app", "shell", Via::Click, "open")));
+    log.flush();
+    assert_eq!(log.stats().total_events, 1);
+}
+
+#[test]
+fn retention_prunes_old_raw_events_only() {
+    let log = ActivityLog::in_memory("starter", false).unwrap();
+    let now = now_ms();
+
+    let mut old = Event::new("starter", "shell", Via::Click, "old-action");
+    old.time_ms = now - 35 * DAY_MS;
+    log.record(old);
+
+    let mut fresh = Event::new("starter", "shell", Via::Click, "fresh-action");
+    fresh.time_ms = now;
+    log.record(fresh);
+    log.flush();
+
+    log.prune_retention(30);
+    log.flush();
+
+    let events = log.recent(&Query {
+        limit: 20,
+        ..Query::default()
+    });
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].msg_name, "fresh-action");
+}
+
+#[test]
+fn newer_schema_version_opens_read_only() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("activity.sqlite");
+    {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch("PRAGMA user_version = 999;").unwrap();
+    }
+    let log = ActivityLog::open(&db, "starter", false).unwrap();
+    assert!(!log.writable());
+}
+
+#[test]
+fn miners_detect_launch_rituals_repeats_mouse_slow_sequences_and_palette() {
+    let now = now_ms();
+    let mut events = Vec::new();
+
+    // 4 launches, 4 times closing sidebar within 5s.
+    for i in 0..4 {
+        let t0 = now - (4 - i) * DAY_MS;
+        let mut launch = Event::new("moonmux", "host", Via::Window, "window:launch");
+        launch.time_ms = t0;
+        events.push(launch);
+
+        let mut close = Event::new("moonmux", "shell", Via::Click, "toggle-left");
+        close.time_ms = t0 + 3_000;
+        events.push(close);
+    }
+
+    // 12 clicks on `split-right` (mouse-only shortcut candidate), 6 times
+    // right after `open-file` (2-gram sequence), 4 of them slow (>= 8ms).
+    for i in 0..12 {
+        let t = now - 3_600_000 + i * 20_000;
+        if i < 6 {
+            let mut open = Event::new("moonmux", "explorer", Via::Click, "open-file");
+            open.time_ms = t;
+            events.push(open);
+        }
+        let mut split = Event::new("moonmux", "shell", Via::Click, "split-right");
+        split.time_ms = t + 1_500;
+        if i < 4 {
+            split.frame_ms = Some(SLOW_FRAME_MS + 4.5);
+        }
+        events.push(split);
+    }
+
+    // Two repeat bursts (3 clicks within 1s) on a stuck button.
+    for burst in 0..2 {
+        let t = now - 600_000 + burst * 60_000;
+        for k in 0..3 {
+            let mut ev = Event::new("moonmux", "forge", Via::Click, "refresh-pr");
+            ev.time_ms = t + k * 200;
+            events.push(ev);
+        }
+    }
+
+    // 3 palette misses (type + escape).
+    for miss in 0..3 {
+        let t = now - 300_000 + miss * 30_000;
+        let mut typed = Event::new("moonmux", "palette", Via::Type, "query");
+        typed.time_ms = t;
+        events.push(typed);
+        let mut esc = Event::new("moonmux", "palette", Via::Key, "escape");
+        esc.time_ms = t + 2_000;
+        events.push(esc);
+    }
+
+    events.sort_by_key(|e| e.time_ms);
+    let report = mine(&events, "moonmux", now);
+
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.name == "launch-shell-toggle-left")
+    );
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.name == "shortcut-shell-split-right")
+    );
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.name == "slow-shell-split-right")
+    );
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.name == "repeat-forge-refresh-pr")
+    );
+    assert!(report.findings.iter().any(|f| f.name == "palette-misses"));
+    assert!(report.findings.iter().any(|f| {
+        f.name
+            .starts_with("seq-explorer-open-file-then-split-right")
+    }));
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.kind == FindingKind::Friction)
+    );
+}
+
+#[test]
+fn memory_store_roundtrip_decay_rejected_protection_and_cross_app() {
+    let dir = tempdir().unwrap();
+    let app_a = MemoryStore::new(dir.path().join("mem-a"));
+    let app_b = MemoryStore::new(dir.path().join("mem-b"));
+    let user = MemoryStore::new(dir.path().join("mem-user"));
+
+    let mem = Memory {
+        name: "sidebar-closed-on-launch".to_owned(),
+        description: "closes the sidebar within 10 s of 9 of 10 launches".to_owned(),
+        kind: MemoryType::Habit,
+        app: "moonmux".to_owned(),
+        evidence: crate::memory::Evidence {
+            seen: 9,
+            of: 10,
+            since: "2026-11-20".to_owned(),
+        },
+        confidence: 0.86,
+        signal_key: Some("launch:shell:toggle-left".to_owned()),
+        size: Some("setting".to_owned()),
+        body: "The user closes the sidebar right after launch.".to_owned(),
+        suggest: Some("start with the sidebar closed.".to_owned()),
+    };
+    app_a.save(&mem).unwrap();
+    let parsed = app_a.get("sidebar-closed-on-launch").unwrap();
+    assert_eq!(parsed, mem);
+    assert!(dir.path().join("mem-a/MEMORY.md").exists());
+
+    // Brief formatting includes active memory.
+    let brief = app_a.format_for_brief().unwrap();
+    assert!(brief.contains("sidebar-closed-on-launch"));
+
+    // Cross-app promotion when seen in 2 apps.
+    let mut mem_b = mem.clone();
+    mem_b.app = "riptide".to_owned();
+    app_b.save(&mem_b).unwrap();
+    let promoted = mine_cross_app(&[app_a.clone(), app_b.clone()], &user, "2026-12-06").unwrap();
+    assert_eq!(promoted, 1);
+    assert_eq!(user.list().len(), 1);
+    assert_eq!(user.list()[0].app, "*");
+
+    // Rejecting a memory prevents subsequent miner syncs from overwriting it.
+    app_a
+        .mark_rejected(
+            "sidebar-closed-on-launch",
+            "moonmux",
+            "user undid",
+            "2026-12-06",
+        )
+        .unwrap();
+    app_a.sync_findings(&[], "moonmux").unwrap();
+    assert_eq!(
+        app_a.get("sidebar-closed-on-launch").unwrap().kind,
+        MemoryType::Rejected
+    );
+
+    // Decay drops low-confidence unseen active memories below FLOOR.
+    let mut weak = mem.clone();
+    weak.name = "weak-habit".to_owned();
+    weak.confidence = FLOOR + 0.01;
+    app_a.save(&weak).unwrap();
+    app_a.sync_findings(&[], "moonmux").unwrap();
+    assert!(app_a.get("weak-habit").is_none());
+}
+
+#[test]
+fn consent_guardrails_audit_log_and_14_day_outcome_measurement() {
+    let dir = tempdir().unwrap();
+    let log = ActivityLog::open(&dir.path().join("activity.sqlite"), "moonmux", false).unwrap();
+    let mem_store = MemoryStore::new(dir.path().join("memory"));
+    let now = now_ms();
+
+    // Without consent, writer and proposer are blocked.
+    let settings = log.settings();
+    assert_eq!(settings.level, TailorLevel::Off);
+    assert!(matches!(
+        can_run_writer(&settings, "claude", "sonnet", Some(0.2), true, now),
+        GuardrailCheck::Blocked(_)
+    ));
+
+    // Grant consent for claude/sonnet -> allowed.
+    log.grant_agent_consent("claude", "sonnet", TailorLevel::Suggest);
+    log.flush();
+    let settings = log.settings();
+    assert_eq!(settings.level, TailorLevel::Suggest);
+    assert_eq!(
+        can_run_writer(&settings, "claude", "sonnet", Some(0.2), true, now),
+        GuardrailCheck::Allowed
+    );
+
+    // Changing model invalidates consent (section 1.5).
+    assert!(settings.consent_stale("claude", "opus"));
+    assert!(matches!(
+        can_run_writer(&settings, "claude", "opus", Some(0.2), true, now),
+        GuardrailCheck::Blocked(_)
+    ));
+
+    // Near usage limit blocks runs (section 3.4).
+    assert!(matches!(
+        can_run_writer(&settings, "claude", "sonnet", Some(0.90), true, now),
+        GuardrailCheck::Blocked(_)
+    ));
+
+    // Audit log records exact input sent.
+    let report = mine(&[], "moonmux", now);
+    let (_instr, exact_input) = build_writer_prompt(&report, &[], Some("App guide"));
+    log.upsert_agent_run(AgentRunRecord {
+        id: "run-1".to_owned(),
+        kind: AgentRunKind::Writer,
+        app: "moonmux".to_owned(),
+        agent: "claude".to_owned(),
+        model: "sonnet".to_owned(),
+        started_at: now,
+        finished_at: Some(now + 5_000),
+        status: "done".to_owned(),
+        exact_input: exact_input.clone(),
+        summary: Some("updated 1 memory".to_owned()),
+        acp_run_id: Some("acp-1".to_owned()),
+    });
+    log.flush();
+    let runs = log.agent_runs(10);
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].exact_input, exact_input);
+
+    // Parse writer JSON output and build proposer prompt.
+    let parsed = parse_writer_output(
+        r#"Here are the memories:
+        {"upsert":[{"name":"sidebar-closed","kind":"habit","size":"setting","description":"closes sidebar","body":"Closes sidebar at launch.","suggest":"Start closed.","seen":9,"of":10,"confidence":0.9,"signal_key":"launch:shell:toggle-left"}],"drop":[]}"#,
+    )
+    .unwrap();
+    let mem = parsed.upsert[0]
+        .clone()
+        .into_memory("moonmux", "2026-12-06")
+        .unwrap();
+    mem_store.save(&mem).unwrap();
+    let all_memories = mem_store.list();
+    let candidate = pick_candidate(&all_memories, &[]).unwrap();
+    assert_eq!(
+        can_run_proposer(
+            &settings,
+            "claude",
+            "sonnet",
+            Some(0.3),
+            Some(candidate),
+            now
+        ),
+        GuardrailCheck::Allowed
+    );
+    let (_p_instr, p_input) = build_proposer_prompt(candidate, &[]);
+    assert!(p_input.contains("sidebar-closed"));
+
+    // 14-day outcome measurement: 4 post-change launches with 0 closes -> Done!
+    let created = now - (MEASURE_AFTER_DAYS + 1) * DAY_MS;
+    log.upsert_suggestion(Suggestion {
+        id: "sug-1".to_owned(),
+        memory_name: "sidebar-closed".to_owned(),
+        app: "moonmux".to_owned(),
+        title: "Start closed".to_owned(),
+        observed: "9 of 10 launches".to_owned(),
+        change_summary: "Set left = false".to_owned(),
+        size: SuggestionSize::Setting,
+        signal_key: "launch:shell:toggle-left".to_owned(),
+        baseline_rate: 0.9,
+        acp_run_id: Some("acp-2".to_owned()),
+        before_shot: None,
+        after_shot: None,
+        status: SuggestionStatus::Kept,
+        created_at: created,
+        measured_at: None,
+        outcome: None,
+    });
+    for i in 0..4 {
+        let mut launch = Event::new("moonmux", "host", Via::Window, "window:launch");
+        launch.time_ms = created + (i + 1) * DAY_MS;
+        log.record(launch);
+    }
+    log.flush();
+    assert_eq!(
+        measure_signal(
+            &log.recent(&Query {
+                limit: 50,
+                ..Query::default()
+            }),
+            "launch:shell:toggle-left",
+            created
+        ),
+        Some(0.0)
+    );
+    log.run_miners(&mem_store);
+    log.flush();
+    let updated = log.suggestions(10);
+    assert!(updated[0].measured_at.is_some());
+    assert_eq!(
+        mem_store.get("sidebar-closed").unwrap().kind,
+        MemoryType::Done
+    );
+}

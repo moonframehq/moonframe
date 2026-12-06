@@ -55,6 +55,13 @@ mod verify;
 // keep-sorted end
 
 pub use keeper::{Keeper, set_keeper};
+
+/// Host-only sender for Tailor's daily memory writer (`Allow::Read`: never
+/// edits the app). No Luau mod can use a `:` name.
+pub const TAILOR_WRITER: &str = "app:tailor:writer";
+/// Host-only sender for Tailor's suggestion proposer (`Allow::App`: scoped to
+/// the app's writable folder + check + history undo).
+pub const TAILOR_PROPOSER: &str = "app:tailor:proposer";
 use {
     allow::Scope,
     moonframe_core::Data,
@@ -498,7 +505,8 @@ impl Acp {
         words: &str,
         message: &Value,
     ) -> Result<String, String> {
-        if !self.starters.allows(from) {
+        let is_tailor = matches!(from, TAILOR_WRITER | TAILOR_PROPOSER);
+        if !is_tailor && !self.starters.allows(from) {
             return Err(format!(
                 "`{from}` may not start agents: only the mods in providers/acp's `starters` may"
             ));
@@ -586,12 +594,17 @@ impl Acp {
                 .and_then(Value::as_str)
                 .map(str::to_owned),
             prompt,
-            // The user's setting, never the mod's message.
-            allow: self
-                .allow
-                .iter()
-                .find(|(name, _)| name == moonframe_providers::owner(from))
-                .map_or(Allow::Ask, |(_, allow)| *allow),
+            // The user's setting, never the mod's message; Tailor host senders
+            // use fixed minimal scopes (writer: read-only, proposer: app).
+            allow: match from {
+                TAILOR_WRITER => Allow::Read,
+                TAILOR_PROPOSER => Allow::App,
+                _ => self
+                    .allow
+                    .iter()
+                    .find(|(name, _)| name == moonframe_providers::owner(from))
+                    .map_or(Allow::Ask, |(_, allow)| *allow),
+            },
             scope: self.scope(&cwd, on_app),
             cwd: cwd.clone(),
             installed: self.installed.clone(),

@@ -47,6 +47,7 @@ use {crate::terminal::Terminals, listeners::wake_on_output};
 
 // keep-sorted start
 mod acting;
+mod activity;
 mod appearance;
 mod block_picking;
 mod capturing;
@@ -93,6 +94,7 @@ mod zooming;
 pub(crate) use picking::selection_file;
 pub(crate) use {
     acting::{Chosen, Windows},
+    activity::shortcut_chord,
     fonts::list_ahead as list_fonts_ahead,
 };
 
@@ -211,6 +213,8 @@ pub(crate) struct MoonframeApp {
     /// Snapshots of the window's own folder, for Undo Last Change; `None`
     /// without a user's folder or git.
     history: Option<Arc<crate::history::Kept>>,
+    /// Tailor's local interaction log; `None` without a user's folder.
+    activity: Option<Arc<moonframe_activity::ActivityLog>>,
     /// Dropping it stops the events.
     _watcher: Option<RecommendedWatcher>,
     _settings_watcher: Option<RecommendedWatcher>,
@@ -287,13 +291,19 @@ impl MoonframeApp {
             workspace.set_host(&key, data);
         }
         report(&workspace);
-        cx.observe_window_bounds(window, |this, window, cx| this.sync_window(window, cx))
-            .detach();
+        cx.observe_window_bounds(window, |this, window, cx| {
+            this.record_window("window:resize");
+            this.sync_window(window, cx);
+        })
+        .detach();
         cx.observe_window_activation(window, |this, window, cx| {
             // The user may have allowed or refused notifications in the
             // system's settings while away.
             if window.is_window_active() {
                 crate::alerts::refresh();
+                this.record_window("window:focus");
+            } else {
+                this.record_window("window:blur");
             }
             this.sync_window(window, cx);
         })
@@ -407,6 +417,7 @@ impl MoonframeApp {
             key_layers: HashMap::new(),
             focus_keys: HashMap::new(),
             history: joined.history,
+            activity: joined.activity,
             _watcher: watcher,
             _settings_watcher: settings_watcher,
             quick_inspect: Default::default(),
@@ -635,32 +646,14 @@ impl MoonframeApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Action::Browser { to, id, command } = action {
-            let owner = to.as_deref().unwrap_or(from);
-            // Only web addresses reach the system: a `file` one would open
-            // whatever program the file is.
-            if let Some(url) = self.browsers.command(owner, id, *command)
-                && moonframe_core::is_remote_url(&url)
-            {
-                cx.open_url(&url);
-            }
-            return;
-        }
-        if let Action::Window(name) = action {
-            // A preview opens nothing.
-            if !from.starts_with(moonframe_core::DEMO) {
-                self.show_mod_window(name, None, None, None, cx);
-            }
-            return;
-        }
-        if let Some(command) = self.workspace.dispatch(from, action) {
-            if command == Command::Inspect {
-                self.inspect_for(from, cx);
-            } else {
-                self.run(command, window, cx);
-            }
-        }
-        self.flush(from, cx);
+        self.dispatch_via(
+            from,
+            action,
+            moonframe_activity::Via::Click,
+            None,
+            window,
+            cx,
+        );
     }
 
     /// Sends `msg` to the mod `owner`'s own `update`, from the host: what
@@ -717,14 +710,17 @@ impl MoonframeApp {
             Command::Relaunch => cx.defer(guard::relaunch),
             Command::Reload => self.reload(cx),
             // The other of light and dark, whatever the system is.
-            Command::ToggleTheme => self.set_appearance(
-                if self.dark() {
-                    Appearance::Light
-                } else {
-                    Appearance::Dark
-                },
-                cx,
-            ),
+            Command::ToggleTheme => {
+                self.record_window("window:theme");
+                self.set_appearance(
+                    if self.dark() {
+                        Appearance::Light
+                    } else {
+                        Appearance::Dark
+                    },
+                    cx,
+                );
+            },
             Command::Minimize => window.minimize_window(),
             Command::Maximize => window.zoom_window(),
             Command::ToggleFullscreen => window.toggle_fullscreen(),
