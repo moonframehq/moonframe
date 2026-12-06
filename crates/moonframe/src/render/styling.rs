@@ -206,12 +206,50 @@ pub(super) trait LookExt: StyleExt + InteractiveElement {
     }
 }
 
+/// The opacity a stylesheet gives an element that sets its own hover (a
+/// button: gpui-component replaces any hover style given it), at rest,
+/// under the pointer and inside a hovered ancestor, put on a box around it.
+pub(super) struct Fade {
+    rest: Option<f32>,
+    hover: Option<f32>,
+    within: Option<(String, f32)>,
+}
+
+impl Fade {
+    pub(super) fn of(look: &Resolved) -> Self {
+        Self {
+            rest: look.base.opacity,
+            hover: look.hover.opacity,
+            within: (look.within_hover.first())
+                .and_then(|(group, hover)| Some((group.clone(), hover.opacity?))),
+        }
+    }
+
+    /// `element` in a box with these opacities, or as it is without any.
+    pub(super) fn around(self, element: AnyElement) -> AnyElement {
+        if self.rest.is_none() && self.hover.is_none() && self.within.is_none() {
+            return element;
+        }
+        let mut faded = div().flex_shrink_0().child(element);
+        if let Some(opacity) = self.rest {
+            faded = faded.opacity(opacity);
+        }
+        if let Some(opacity) = self.hover {
+            faded = faded.hover(move |style| style.opacity(opacity));
+        }
+        if let Some((group, opacity)) = self.within {
+            faded = faded.group_hover(group, move |style| style.opacity(opacity));
+        }
+        faded.into_any_element()
+    }
+}
+
 /// What a hover rule changes (`background`, `color`, `border_color`,
 /// `opacity`), as GPUI refines a style; `None` when it changes nothing.
 pub(super) fn hovered(
     hover: &Style,
     theme: &Theme,
-) -> Option<impl FnOnce(StyleRefinement) -> StyleRefinement + 'static> {
+) -> Option<impl FnOnce(StyleRefinement) -> StyleRefinement + 'static + use<>> {
     let background = hover.background.map(|color| color.hsla(theme));
     let gradient = hover.gradient.map(|gradient| paint(gradient, theme));
     let color = hover.color.map(|color| color.hsla(theme));

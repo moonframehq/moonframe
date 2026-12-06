@@ -2082,7 +2082,9 @@ Picking a font for the user:
   The pencil is under the pointer only while its row is, so it is never
   clicked hidden. An element follows one hovered ancestor (the first rule
   that names one for it), and answers as one ancestor (its last class a
-  rule names). Rune shows such an element as if its ancestor were hovered.
+  rule names). A button's opacity goes on a box around it, so its own
+  `:hover` opacity works too. Rune shows such an element as if its
+  ancestor were hovered (its colors and opacity only).
 
 **Classes and inline styles.** These elements take `class = "a b"` (or
 `{ "a", "b" }`), `style = { ...same properties... }` and `state = "name"`:

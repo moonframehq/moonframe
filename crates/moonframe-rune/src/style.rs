@@ -140,6 +140,31 @@ fn edge(side: Border, color: Color) -> Option<El> {
     })
 }
 
+/// Rune knows no hovered ancestor: what one would show (`.row:hover
+/// .pencil`) stays shown, never hidden for good. Only what a hover changes
+/// on GPUI is taken (its colors and opacity), and before the look is
+/// used, so a text's color comes from it too.
+pub(crate) fn revealed(look: &mut Resolved) {
+    for (_, hover) in std::mem::take(&mut look.within_hover) {
+        let base = &mut look.base;
+        if hover.background.is_some() {
+            base.background = hover.background;
+        }
+        if hover.gradient.is_some() {
+            base.gradient = hover.gradient;
+        }
+        if hover.color.is_some() {
+            base.color = hover.color;
+        }
+        if hover.border_color.is_some() {
+            base.border_color = hover.border_color;
+        }
+        if hover.opacity.is_some() {
+            base.opacity = hover.opacity;
+        }
+    }
+}
+
 /// A resolved look: everything but what the element's frame says.
 pub(crate) fn looked(
     mut element: El,
@@ -147,19 +172,7 @@ pub(crate) fn looked(
     border: Option<Border>,
     palette: Palette,
 ) -> El {
-    // Rune knows no hovered ancestor: what one would show (`.row:hover
-    // .pencil`) stays shown, never hidden for good.
-    let revealed;
-    let style = if look.within_hover.is_empty() {
-        &look.base
-    } else {
-        let mut style = look.base.clone();
-        for (_, hover) in &look.within_hover {
-            style.layer(hover);
-        }
-        revealed = style;
-        &revealed
-    };
+    let style = &look.base;
     if let Some(gradient) = style.gradient {
         element = element.linear_gradient(gradient.angle, [
             (0., palette.color(&gradient.from)),
@@ -328,4 +341,35 @@ fn in_area(element: El, area: Area) -> El {
         .child(gap(top))
         .child(across)
         .child(gap(bottom))
+}
+
+#[cfg(test)]
+mod tests {
+    use {
+        super::revealed,
+        moonframe_core::{Resolved, Style},
+    };
+
+    #[test]
+    fn what_a_hovered_ancestor_shows_stays_shown_without_its_sizes() {
+        let hidden = Style {
+            opacity: Some(0.),
+            width: Some(24.),
+            ..Style::default()
+        };
+        let hover = Style {
+            opacity: Some(1.),
+            width: Some(0.),
+            ..Style::default()
+        };
+        let mut look = Resolved {
+            base: hidden,
+            within_hover: vec![(".speaker".to_owned(), hover)],
+            ..Resolved::default()
+        };
+        revealed(&mut look);
+        assert_eq!(look.base.opacity, Some(1.));
+        assert_eq!(look.base.width, Some(24.), "a hover changes no size");
+        assert!(look.within_hover.is_empty());
+    }
 }
