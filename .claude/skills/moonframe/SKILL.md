@@ -615,8 +615,12 @@ ui.input { id = "docs-address", value = state.page.url, browser = "docs" }  -- i
   one. At most four popups are open at once, across the app. A link opened in a new tab or window (a middle or modifier click,
   `target="_blank"`) is the mod's `open` as before.
 - **Content blocking** (a web page, macOS so far): `block` lists hosts
-  whose loads are refused, each with its subdomains, and `hide` CSS
-  selectors to hide, on every site (`["*"]`) or on one and its subdomains.
+  whose loads are refused, each with its subdomains, where they are a
+  third party to the page: a listed site's own pages, and what they load
+  from it, still load (as other blockers do). `hide` lists CSS selectors
+  to hide, on every site (`["*"]`) or on one and its subdomains; each is a
+  rule of its own, so one WebKit cannot read (an ad list's `:has-text()`)
+  is passed over and the rest still hide.
   A refused script, picture or stylesheet loads empty and a refused
   `fetch` answers an empty 200, so a simple ad-blocker wall (one that
   waits for its bait script to fail) lets the reader through; other loads
@@ -624,8 +628,8 @@ ui.input { id = "docs-address", value = state.page.url, browser = "docs" }  -- i
   can still tell blocking is on, and probe which hosts are listed, so
   keep secrets out of `block`. `blocking = false`
   turns both off and a change reloads the page: a switch beside a reader's
-  toolbar. The page's first load waits for the rules; rules WebKit will not
-  take leave it unblocked. Keep the lists in a module-level table: each
+  toolbar. The page's first load waits for the rules; when WebKit will not
+  take them at all it hides nothing but still refuses the hosts. Keep the lists in a module-level table: each
   view reads them again (5,000 hosts cost about a millisecond per view).
 
 ```lua
