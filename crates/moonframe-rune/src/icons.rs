@@ -37,7 +37,9 @@ pub(crate) fn set_app_folders(roots: &Roots) {
             };
             let parsed = match kept.remove(&name) {
                 Some((old, icon)) if old == bytes => Some(icon),
-                _ => parse(&name, &bytes),
+                // Past the budget, the version drawn stays.
+                Some((_, icon)) => parse(&name, &bytes).or(Some(icon)),
+                None => parse(&name, &bytes),
             };
             match parsed {
                 Some(icon) => {
@@ -50,7 +52,7 @@ pub(crate) fn set_app_folders(roots: &Roots) {
     }
 }
 
-/// [`set_app_folders`], as the app loads, reloads or changes packages. Not
+/// [`set_app_folders`], as the app first loads, before any frame. Not
 /// in a test build: there every test that opens a workspace would replace
 /// the map the process shares, under the tests that read it.
 pub(crate) fn load_app_folders(roots: &Roots) {
@@ -60,8 +62,39 @@ pub(crate) fn load_app_folders(roots: &Roots) {
     let _ = roots;
 }
 
-/// `data` as the icon `name`, leaked as Rune keeps its icons.
+/// The most bytes of folder icons parsed (and leaked, as Rune keeps its
+/// icons for good) in a run: past it, an edited icon keeps the version
+/// drawn until the app starts again, so edits can't grow memory without
+/// end.
+const MAX_PARSED_BYTES: usize = 16 * 1024 * 1024;
+static PARSED_BYTES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// As the app reloads: reads and parses the folders' icons on a thread of
+/// their own, then wakes the window to draw them, so no frame waits on the
+/// files. (Not in a test build, as [`load_app_folders`].)
+pub(crate) fn reload_app_folders(roots: Roots, wake: Option<rune::Waker>) {
+    #[cfg(not(test))]
+    std::thread::spawn(move || {
+        set_app_folders(&roots);
+        if let Some(wake) = wake {
+            wake();
+        }
+    });
+    #[cfg(test)]
+    let _ = (roots, wake);
+}
+
+/// `data` as the icon `name`, leaked as Rune keeps its icons: `None` when
+/// it is no SVG this backend draws, or the run has parsed its
+/// [`MAX_PARSED_BYTES`].
 fn parse(name: &str, data: &[u8]) -> Option<&'static Icon> {
+    use std::sync::atomic::Ordering;
+    let parsed = PARSED_BYTES.fetch_add(data.len(), Ordering::Relaxed);
+    if parsed + data.len() > MAX_PARSED_BYTES {
+        PARSED_BYTES.fetch_sub(data.len(), Ordering::Relaxed);
+        tracing::warn!("icon `{name}`: edited too often in this run; restart to draw it anew");
+        return None;
+    }
     let (view, shapes) = body(std::str::from_utf8(data).ok()?)?;
     Some(&*Box::leak(Box::new(Icon {
         name: Box::leak(name.to_owned().into_boxed_str()),

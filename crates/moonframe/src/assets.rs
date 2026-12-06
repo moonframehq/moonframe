@@ -23,6 +23,11 @@ static FOLDER_ICONS: RwLock<BTreeMap<String, Arc<[u8]>>> = RwLock::new(BTreeMap:
 /// when they changed, the paths drawn from now on are new, so GPUI draws
 /// an edited one anew.
 pub(crate) fn set_app_folders(roots: &Roots) {
+    keep_folder_icons(read_folder_icons(roots));
+}
+
+/// The icons `roots`' folders ship, read: any thread.
+fn read_folder_icons(roots: &Roots) -> BTreeMap<String, Arc<[u8]>> {
     let mut icons = BTreeMap::new();
     for (name, read) in moonframe_core::read_app_icons(roots) {
         match read {
@@ -32,15 +37,47 @@ pub(crate) fn set_app_folders(roots: &Roots) {
             Err(problem) => tracing::warn!("icon `{name}`: {problem}"),
         }
     }
-    if let Ok(mut kept) = FOLDER_ICONS.write()
-        && *kept != icons
-    {
-        *kept = icons;
-        moonframe_core::app_icons_changed();
-    }
+    icons
 }
 
-/// [`set_app_folders`], as the app loads, reloads or changes packages. Not
+/// Serves `icons` from now on; whether they changed.
+fn keep_folder_icons(icons: BTreeMap<String, Arc<[u8]>>) -> bool {
+    let Ok(mut kept) = FOLDER_ICONS.write() else {
+        return false;
+    };
+    if *kept == icons {
+        return false;
+    }
+    *kept = icons;
+    moonframe_core::app_icons_changed();
+    true
+}
+
+/// As the app reloads or its packages change: reads the folders' icons on
+/// a background thread, then draws again with them if they changed, so no
+/// frame waits on the files. (Not in a test build, as `load_app_folders`.)
+pub(crate) fn reload_app_folders(
+    roots: Roots,
+    cx: &mut gpui_kit::Context<crate::app::MoonframeApp>,
+) {
+    #[cfg(not(test))]
+    {
+        use gpui_kit::AppContext as _;
+        cx.spawn(async move |this, cx| {
+            let icons = cx
+                .background_spawn(async move { read_folder_icons(&roots) })
+                .await;
+            if keep_folder_icons(icons) {
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }
+        })
+        .detach();
+    }
+    #[cfg(test)]
+    let _ = (roots, cx);
+}
+
+/// [`set_app_folders`], as the app first loads, before any frame. Not
 /// in a test build: there every test that opens a workspace would replace
 /// the map the process shares, under the tests that read it.
 pub(crate) fn load_app_folders(roots: &Roots) {

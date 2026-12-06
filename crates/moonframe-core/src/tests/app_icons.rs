@@ -138,3 +138,42 @@ fn a_change_to_the_folders_icons_gives_their_paths_a_new_generation() {
     let bundled = IconName::new("plus").unwrap();
     assert_eq!(bundled.path(), "icons/plus.svg");
 }
+
+#[test]
+fn an_icon_is_shapes_alone_never_a_picture_or_an_address() {
+    let app = tempfile::tempdir().unwrap();
+    write(
+        app.path(),
+        "icons/app-shapes.svg",
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" stroke="currentColor"><path d="M2 2h20"/></svg>"#,
+    );
+    write(
+        app.path(),
+        "icons/app-picture.svg",
+        r#"<svg><image href="huge.png" width="30000" height="30000"/></svg>"#,
+    );
+    write(
+        app.path(),
+        "icons/app-inline.svg",
+        r#"<svg><use href="data:image/png;base64,AAAA"/></svg>"#,
+    );
+    write(app.path(), "icons/app-text.svg", "not an icon");
+    let read = crate::read_app_icons(&crate::Roots::new([app.path().to_owned()]));
+    assert!(read["app-shapes"].is_ok());
+    let problem = |name: &str| read[name].as_ref().unwrap_err().clone();
+    assert!(
+        problem("app-picture").contains("<image"),
+        "{}",
+        problem("app-picture")
+    );
+    assert!(
+        problem("app-inline").contains("data:"),
+        "{}",
+        problem("app-inline")
+    );
+    assert!(
+        problem("app-text").contains("no SVG"),
+        "{}",
+        problem("app-text")
+    );
+}

@@ -133,14 +133,44 @@ pub fn read_app_icons(roots: &Roots) -> BTreeMap<String, Result<Arc<[u8]>, Strin
                 Ok(meta) => {
                     total += meta.len();
                     std::fs::read(&path)
-                        .map(Arc::from)
                         .map_err(|error| format!("{}: {error}", path.display()))
+                        .and_then(|bytes| {
+                            shapes_alone(&bytes)
+                                .map_err(|problem| format!("{}: {problem}", path.display()))?;
+                            Ok(Arc::from(bytes))
+                        })
                 },
                 Err(error) => Err(format!("{}: {error}", path.display())),
             };
             (name, read)
         })
         .collect()
+}
+
+/// What an icon may not hold: a picture or a document of its own (which a
+/// renderer would decode however large it claims to be), inline data, a
+/// script or an entity. An icon is shapes in `currentColor`. (Its
+/// `xmlns="http://…"` names a namespace, which loads nothing.)
+const NOT_IN_AN_ICON: &[&str] = &[
+    "<image",
+    "<feimage",
+    "<foreignobject",
+    "<script",
+    "<!entity",
+    "data:",
+];
+
+/// Whether `bytes` is an SVG of shapes alone, as an icon is.
+fn shapes_alone(bytes: &[u8]) -> Result<(), String> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "is not UTF-8 text".to_owned())?;
+    let lower = text.to_ascii_lowercase();
+    if !lower.contains("<svg") {
+        return Err("is no SVG".to_owned());
+    }
+    match NOT_IN_AN_ICON.iter().find(|what| lower.contains(**what)) {
+        Some(what) => Err(format!("holds `{what}`: an icon is shapes alone")),
+        None => Ok(()),
+    }
 }
 
 /// Says the app folders' icons changed: the paths drawn from now on are

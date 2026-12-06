@@ -907,7 +907,7 @@ impl MoonframeApp {
     fn reload(&mut self, cx: &mut Context<Self>) {
         crate::render::images::forget();
         self.workspace.reload();
-        crate::assets::load_app_folders(self.workspace.roots());
+        crate::assets::reload_app_folders(self.workspace.roots().clone(), cx);
         self.forward("reload", cx);
         let before = std::mem::replace(&mut self.asked, self.workspace.chrome());
         if self.asked != before && self.asked != self.chrome {
@@ -945,7 +945,7 @@ impl MoonframeApp {
         tracing::info!("packages changed: {roots}");
         crate::render::images::forget();
         self.workspace.set_roots(roots.clone());
-        crate::assets::load_app_folders(self.workspace.roots());
+        crate::assets::reload_app_folders(roots.clone(), cx);
         self.forward("packages", cx);
         self.rewatch(cx);
         bind_menu_keys(self.workspace.menus(), cx);

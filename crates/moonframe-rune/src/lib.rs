@@ -414,7 +414,7 @@ impl Ui {
             Some(Command::Maximize) => tx.toggle_maximized(),
             Some(Command::Reload) => {
                 self.workspace_mut().reload();
-                icons::load_app_folders(self.workspace().roots());
+                icons::reload_app_folders(self.workspace().roots().clone(), self.waker.clone());
                 self.shared.loaded.set(true);
             },
             // The other of light and dark, whatever the system is.
