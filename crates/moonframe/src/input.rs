@@ -61,7 +61,8 @@ macro_rules! on_state {
     };
 }
 
-// After `on_state!`, which it uses.
+// After `on_state!`, which they use.
+pub(crate) mod marks;
 mod scrolling;
 
 impl Editor {

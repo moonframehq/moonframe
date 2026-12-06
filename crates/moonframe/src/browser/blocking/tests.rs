@@ -33,22 +33,29 @@ fn element(block: Option<Blocking>, blocking: bool) -> Browser {
 fn the_lists_become_webkits_rules() {
     let rules: serde_json::Value = serde_json::from_str(&rules(&lists())).unwrap();
     let rules = rules.as_array().unwrap();
-    assert_eq!(rules.len(), 4);
+    assert_eq!(rules.len(), 5);
+    // Refused where it is a third party to the page only.
     assert_eq!(
         rules[0],
         serde_json::json!({
-            "trigger": { "url-filter": "^[a-z][a-z0-9.+-]*://([^/?#@]*@)?([^/?#@:]+\\.)?doubleclick\\.net\\.?(:[0-9]+)?[/?#]" },
+            "trigger": {
+                "url-filter": "^[a-z][a-z0-9.+-]*://([^/?#@]*@)?([^/?#@:]+\\.)?doubleclick\\.net\\.?(:[0-9]+)?[/?#]",
+                "load-type": ["third-party"],
+            },
             "action": { "type": "block" },
         })
     );
-    // Hidden everywhere, then on one site and its subdomains.
+    // Hidden everywhere, then on one site and its subdomains, a rule for
+    // each selector, so one WebKit cannot read costs only itself.
     assert_eq!(rules[2]["action"]["selector"], ".ad-slot");
     assert!(rules[2]["trigger"].get("if-domain").is_none());
-    assert_eq!(
-        rules[3]["trigger"]["if-domain"],
-        serde_json::json!(["*news.example"])
-    );
-    assert_eq!(rules[3]["action"]["selector"], "#cookie-dock, .appeal");
+    for (rule, selector) in rules[3..].iter().zip(["#cookie-dock", ".appeal"]) {
+        assert_eq!(
+            rule["trigger"]["if-domain"],
+            serde_json::json!(["*news.example"])
+        );
+        assert_eq!(rule["action"]["selector"], selector);
+    }
 }
 
 #[test]

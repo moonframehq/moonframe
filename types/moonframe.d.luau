@@ -2830,7 +2830,8 @@ export type BrowserProps = {
 	-- At most 64.
 	popups: { string }?,
 	-- Content blocking for a web page (macOS, so far): loads from these hosts
-	-- and their subdomains are refused, and look to the page like empty
+	-- and their subdomains are refused where they are a third party to the
+	-- page (a listed site's own pages still load), and look to the page like empty
 	-- successes (a script or picture loads empty, a fetch answers 200), which
 	-- gets a reader past a simple ad-blocker wall; a page that looks harder
 	-- can still tell, and probe which hosts are listed.
@@ -2838,6 +2839,8 @@ export type BrowserProps = {
 	block: { string }?,
 	-- CSS selectors hidden, on every site (`["*"]`) or on a site and its
 	-- subdomains: `{ ["*"] = { ".ad-slot" }, ["news.example"] = { "#cookie-dock" } }`.
+	-- Each is a rule of its own: one WebKit cannot read hides nothing, the
+	-- rest still do.
 	hide: { [string]: { string } }?,
 	-- Whether `block` and `hide` apply (default true); a change reloads the
 	-- page, as a switch beside a reader's toolbar does.
@@ -3153,6 +3156,11 @@ export type InputProps = {
 	-- (Tab moves on as usual past the last), and a new `value` without a
 	-- `caret` selects its first: a prompt's placeholders.
 	placeholders: boolean?,
+	-- Spans painted under the text in the `text-mark` look, as a `ui.text`'s
+	-- `marks`: `{ start, end }` character positions, 1-based and inclusive,
+	-- placed in the text the field holds (the @names a draft mentions). At
+	-- most 256; not with `secret`. GPUI only for now.
+	marks: { { number } }?,
 	-- With `multiline`: sent as the text scrolls (the wheel, the scrollbar,
 	-- the caret carrying it), with `fraction` added, from 0 (the top) to 1
 	-- (the last line at the bottom). Not sent for `scroll_at`.
