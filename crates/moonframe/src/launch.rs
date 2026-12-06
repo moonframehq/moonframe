@@ -149,6 +149,33 @@ impl Moonframe {
         self
     }
 
+    /// For an app that runs once ([`single_instance`](Self::single_instance)),
+    /// at the very top of its `main`, before any start-up of its own: when
+    /// the app is already running, asks it to come forward with the links on
+    /// the command line and returns the code to exit with. Otherwise
+    /// returns `None` and this launch holds the instance lock: go on with the
+    /// app's start-up, then [`run`](Self::run) this same builder, set up as
+    /// it will run (its name, app folder and [`option`](Self::option)s
+    /// choose which instance it is; the options' hook runs here, once).
+    /// Commands that open no window (`--check`, `mod`, `--help`, ...) and
+    /// apps without `single_instance` always get `None`.
+    ///
+    /// ```no_run
+    /// # use moonframe::Moonframe;
+    /// # use std::process::ExitCode;
+    /// fn main() -> ExitCode {
+    ///     let mut app = Moonframe::new("notes").single_instance();
+    ///     if let Some(code) = app.hand_over_if_running() {
+    ///         return code;
+    ///     }
+    ///     // The app's own start-up: its store, its services...
+    ///     app.run()
+    /// }
+    /// ```
+    pub fn hand_over_if_running(&mut self) -> Option<ExitCode> {
+        crate::cli::hand_over_if_running(self)
+    }
+
     /// The starter app: `moonframe`, on the `app/` folder of this
     /// repository or its bundle.
     pub fn starter() -> Self {

@@ -18,8 +18,8 @@ use {
     },
 };
 
-/// The lock this launch holds, for as long as it runs.
-static HELD: OnceLock<File> = OnceLock::new();
+/// The lock this launch holds, for as long as it runs, and where it is.
+static HELD: OnceLock<(PathBuf, File)> = OnceLock::new();
 
 /// What a launch of an app that runs once finds.
 #[derive(Debug, PartialEq, Eq)]
@@ -41,6 +41,11 @@ fn lock_file(inbox: &Path) -> PathBuf {
 /// One that cannot be made at all (no state folder) lets this launch run.
 pub(crate) fn claim(inbox: &Path) -> Claim {
     let path = lock_file(inbox);
+    // Claimed already, early (`Moonframe::hand_over_if_running`): a lock
+    // taken again from this process would find itself in the way.
+    if HELD.get().is_some_and(|(held, _)| *held == path) {
+        return Claim::First;
+    }
     if let Some(folder) = path.parent() {
         let _ = std::fs::create_dir_all(folder);
     }
@@ -78,8 +83,8 @@ pub(crate) fn claim(inbox: &Path) -> Claim {
     match taken {
         Ok(()) => {
             let _ = std::fs::remove_file(&note);
-            holding(path);
-            let _ = HELD.set(file);
+            holding(path.clone());
+            let _ = HELD.set((path, file));
             Claim::First
         },
         Err(TryLockError::WouldBlock) => Claim::Running,
@@ -88,6 +93,35 @@ pub(crate) fn claim(inbox: &Path) -> Claim {
             Claim::First
         },
     }
+}
+
+/// For a window run of an app that runs once, from the user's folder
+/// `user` and `profile`: `None` once this launch holds the lock, else the
+/// code to exit with, having asked the running app to come forward with
+/// `links`.
+pub(crate) fn claim_or_hand_over(
+    user: &Path,
+    profile: Option<&str>,
+    links: Vec<String>,
+) -> Option<std::process::ExitCode> {
+    // A variant run is one of several windows of the app at once.
+    if crate::variants::running() {
+        return None;
+    }
+    let inbox = panes::inbox(user, profile);
+    if claim(&inbox) == Claim::First {
+        return None;
+    }
+    Some(match hand_over(&inbox, links) {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!(
+                "{} is running, but cannot be told to come forward: {error}",
+                crate::paths::name()
+            );
+            std::process::ExitCode::FAILURE
+        },
+    })
 }
 
 /// Asks the app running from `inbox` to come forward and open `links`.
@@ -179,5 +213,36 @@ mod tests {
         assert_eq!(taken.len(), 1);
         assert!(taken[0].forward);
         assert_eq!(taken[0].links, ["acme:/open?id=1"]);
+    }
+
+    #[test]
+    fn a_lock_this_launch_holds_is_claimed_again_without_waiting() {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = dir.path().join("panes-cdef");
+        // As an early claim leaves it: held by this process, kept here.
+        let path = lock_file(&inbox);
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        file.lock().unwrap();
+        // Ours, or the one another test in this process took first.
+        let _ = HELD.set((path, file));
+        let (held, _) = HELD.get().unwrap();
+        let name = held.file_name().unwrap().to_str().unwrap();
+        let held_inbox = held.with_file_name(name.strip_suffix(".lock").unwrap());
+        assert_eq!(claim(&held_inbox), Claim::First);
+        // Another app's lock is still taken as before.
+        let other = dir.path().join("panes-other");
+        let held = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(lock_file(&other))
+            .unwrap();
+        held.lock().unwrap();
+        assert_eq!(claim(&other), Claim::Running);
     }
 }
