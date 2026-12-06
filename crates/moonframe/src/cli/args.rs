@@ -100,24 +100,26 @@ pub(super) struct Args {
 /// A command a run is for instead of the window, with the words after it:
 /// declared here once, read by [`parse_args`], run by `main`.
 pub(super) enum Command {
-    /// `mod`, for the package manager.
-    Packages(Vec<String>),
+    // keep-sorted start
     /// `app`, for profiles.
     Apps(Vec<String>),
-    /// `history`, to undo changes to the folder.
-    History(Vec<String>),
-    /// `doctor`, to find broken files in the folder.
-    Doctor(Vec<String>),
-    /// `mockup`, to draw ideas from the components.
-    Mockup(Vec<String>),
-    /// `variants`, to compare versions of the whole app.
-    Variants(Vec<String>),
-    /// `init`, to start an app on the library.
-    Init(Vec<String>),
     /// `bundle`, to bundle an app on the library.
     Bundle(Vec<String>),
+    /// `doctor`, to find broken files in the folder.
+    Doctor(Vec<String>),
+    /// `history`, to undo changes to the folder.
+    History(Vec<String>),
+    /// `init`, to start an app on the library.
+    Init(Vec<String>),
+    /// `mockup`, to draw ideas from the components.
+    Mockup(Vec<String>),
+    /// `mod`, for the package manager.
+    Packages(Vec<String>),
     /// `pane`, for the running window.
     Panes(Vec<String>),
+    /// `variants`, to compare versions of the whole app.
+    Variants(Vec<String>),
+    // keep-sorted end
 }
 
 impl Command {
@@ -360,6 +362,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        feature = "sealed",
+        ignore = "a sealed build runs its bundled app alone, never a folder"
+    )]
     fn only_a_window_run_opens_the_window() {
         assert!(opens(&[]));
         assert!(opens(&["--background"]));
