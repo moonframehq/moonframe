@@ -439,6 +439,9 @@ pub struct Markdown {
     pub text: String,
     /// Sent when a link is clicked, shaped as [`Markdown::message`].
     pub link: Option<Data>,
+    /// `held = true`: a link's click says which keys were held and how it
+    /// was made, as [`Markdown::clicked`] adds them.
+    pub held: bool,
     /// What a link to each address shows on hover, over the link's own
     /// title (`[text](url "title")`): where a wrapped address leads.
     pub tooltips: std::collections::BTreeMap<String, String>,
@@ -534,6 +537,15 @@ impl Markdown {
             },
             other => Data::Map([("msg".to_owned(), other.clone()), ("url".to_owned(), url)].into()),
         }
+    }
+
+    /// What a click on the link to `url` sends for `msg` with `held = true`:
+    /// [`Markdown::message`], with the keys held (only those held, each
+    /// `true`, as a row's `held` adds them) and `clicks`, 0 for a key press
+    /// on a focused link, else the clicks in a row.
+    pub fn clicked(msg: &Data, url: &str, held: Held, clicks: u32) -> Data {
+        let msg = held.added_to(&Self::message(msg, url));
+        Self::note(&msg, [("clicks", Data::Integer(i64::from(clicks)))])
     }
 
     /// `msg` with `fields` added, in the shape of [`Markdown::message`].

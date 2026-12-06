@@ -18,6 +18,7 @@ impl Build for Document {
         "html",
         "src",
         "link",
+        "held",
         "scroll",
         "scroll_to",
         "select",
@@ -53,6 +54,7 @@ impl Build for Document {
                 .map_or_else(|| "document".to_owned(), |id| id.0),
             source,
             link: fields.get("link")?,
+            held: held_with_link(fields)?,
             scroll: fields.get("scroll")?,
             scroll_to: fields.get("scroll_to")?,
             select: fields.get("select")?,
@@ -204,4 +206,13 @@ impl Read for DocumentScrollTo {
         };
         Ok(Self { to, seq: Data::Nil })
     }
+}
+
+/// `held`, which says what a link's click is made of: only with `link`.
+pub(super) fn held_with_link(fields: &Fields) -> Result<bool, Error> {
+    let held = fields.get("held")?.unwrap_or(false);
+    if held && fields.raw("link").is_none() {
+        return Err(fields.cx().key("held").fail("`held` goes with `link`"));
+    }
+    Ok(held)
 }

@@ -19,7 +19,7 @@
 
 use {
     super::with,
-    moonframe_core::{Chord, Data, Document, DocumentScroll, DocumentScrollTo, MAX_HTML},
+    moonframe_core::{Chord, Data, Document, DocumentScroll, DocumentScrollTo, Held, MAX_HTML},
     serde::Deserialize,
 };
 
@@ -68,6 +68,19 @@ pub(crate) enum Reported {
         url: String,
         #[serde(default)]
         text: String,
+        /// The keys held as it was clicked, as the page's event says.
+        #[serde(default)]
+        shift: bool,
+        #[serde(default)]
+        alt: bool,
+        #[serde(default)]
+        ctrl: bool,
+        /// ⌘ on macOS, Super or the Windows key elsewhere.
+        #[serde(default)]
+        meta: bool,
+        /// The event's `detail`: 0 for a key press, else the clicks in a row.
+        #[serde(default)]
+        detail: u32,
     },
     Scroll {
         y: f64,
@@ -152,6 +165,8 @@ pub(crate) struct State {
     /// Where to scroll once the document is loaded.
     pending: Option<DocumentScroll>,
     link: Option<Data>,
+    /// A link's click says which keys were held (`held = true`).
+    held: bool,
     scroll: Option<Data>,
     select: Option<Data>,
     change: Option<Data>,
@@ -161,6 +176,22 @@ pub(crate) struct State {
     find: (String, usize),
     finding: (String, usize),
     found: Option<Data>,
+}
+
+#[cfg(test)]
+impl Reported {
+    /// A plain click on a link, no key held.
+    pub(crate) fn link(url: &str, text: &str) -> Self {
+        Self::Link {
+            url: url.to_owned(),
+            text: text.to_owned(),
+            shift: false,
+            alt: false,
+            ctrl: false,
+            meta: false,
+            detail: 1,
+        }
+    }
 }
 
 /// What the view is to do now.
@@ -180,6 +211,7 @@ impl State {
     /// look.
     pub(crate) fn update(&mut self, element: &Document, html: &str, dark: bool) {
         self.link.clone_from(&element.link);
+        self.held = element.held;
         self.scroll.clone_from(&element.scroll);
         self.select.clone_from(&element.select);
         self.change.clone_from(&element.change);
@@ -269,10 +301,38 @@ impl State {
     pub(crate) fn report(&mut self, reported: Reported) -> Option<Data> {
         let number = |value: f64| Data::Number(value.round());
         match reported {
-            Reported::Link { url, text } => Some(with(self.link.as_ref()?, [
-                ("url", Data::String(url)),
-                ("text", Data::String(text)),
-            ])),
+            Reported::Link {
+                url,
+                text,
+                shift,
+                alt,
+                ctrl,
+                meta,
+                detail,
+            } => {
+                let msg = with(self.link.as_ref()?, [
+                    ("url", Data::String(url)),
+                    ("text", Data::String(text)),
+                ]);
+                if !self.held {
+                    return Some(msg);
+                }
+                let held = Held {
+                    shift,
+                    alt,
+                    ctrl,
+                    cmd: meta,
+                    secondary: if cfg!(target_os = "macos") {
+                        meta
+                    } else {
+                        ctrl
+                    },
+                };
+                Some(with(&held.added_to(&msg), [(
+                    "clicks",
+                    Data::Integer(i64::from(detail)),
+                )]))
+            },
             Reported::Scroll { y, height, content } => Some(with(self.scroll.as_ref()?, [
                 ("y", number(y)),
                 ("height", number(height)),

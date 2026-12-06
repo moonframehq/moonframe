@@ -244,6 +244,7 @@ impl Build for Markdown {
     const KEYS: &'static [&'static [&'static str]] = &[TYPE, LOOK, &[
         "text",
         "link",
+        "held",
         "tooltips",
         "to",
         "grow",
@@ -313,6 +314,7 @@ impl Build for Markdown {
                 .map(|text| text.0)
                 .unwrap_or_default(),
             link,
+            held: document::held_with_link(fields)?,
             tooltips: fields
                 .get::<LinkTooltips>("tooltips")?
                 .map(|tooltips| tooltips.0)
