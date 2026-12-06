@@ -93,7 +93,7 @@ pub(crate) fn open(
     persist: Option<Box<dyn Persist>>,
 ) -> Workspace {
     let workspace = Workspace::open_with_capabilities(roots, dark, persist, compiled());
-    crate::assets::set_app_folders(workspace.roots());
+    crate::assets::load_app_folders(workspace.roots());
     workspace
 }
 
@@ -105,7 +105,7 @@ pub(crate) fn open_for_window(
     persist: Option<Box<dyn Persist>>,
 ) -> Workspace {
     let workspace = Workspace::open_for_window(roots, dark, persist, compiled());
-    crate::assets::set_app_folders(workspace.roots());
+    crate::assets::load_app_folders(workspace.roots());
     workspace
 }
 

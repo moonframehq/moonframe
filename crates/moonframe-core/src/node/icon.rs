@@ -16,8 +16,10 @@ use {
 /// The largest app icon file read: an icon is a few hundred bytes, and a
 /// package's files are not to be trusted with the app's memory.
 pub const MAX_APP_ICON_BYTES: u64 = 256 * 1024;
-/// The most app icons the app's folders are read for.
+/// The most app icons the app's folders are read for, and the most bytes
+/// in all: what loading them costs stays that of a few Luau files.
 pub const MAX_APP_ICONS: usize = 1024;
+pub const MAX_APP_ICONS_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Bumped as the app folders' icons change, so a drawn icon's path (and
 /// what a renderer keeps for it) is new.
@@ -112,6 +114,7 @@ pub fn app_icon_files(roots: &Roots) -> BTreeMap<String, PathBuf> {
 /// not taken (larger than [`MAX_APP_ICON_BYTES`], unreadable); at most
 /// [`MAX_APP_ICONS`]. Read as the app loads, never as it draws.
 pub fn read_app_icons(roots: &Roots) -> BTreeMap<String, Result<Arc<[u8]>, String>> {
+    let mut total = 0;
     app_icon_files(roots)
         .into_iter()
         .take(MAX_APP_ICONS)
@@ -122,9 +125,17 @@ pub fn read_app_icons(roots: &Roots) -> BTreeMap<String, Result<Arc<[u8]>, Strin
                     path.display(),
                     MAX_APP_ICON_BYTES / 1024
                 )),
-                Ok(_) => std::fs::read(&path)
-                    .map(Arc::from)
-                    .map_err(|error| format!("{}: {error}", path.display())),
+                Ok(meta) if total + meta.len() > MAX_APP_ICONS_BYTES => Err(format!(
+                    "{}: the app's icons pass {} MiB in all",
+                    path.display(),
+                    MAX_APP_ICONS_BYTES / (1024 * 1024)
+                )),
+                Ok(meta) => {
+                    total += meta.len();
+                    std::fs::read(&path)
+                        .map(Arc::from)
+                        .map_err(|error| format!("{}: {error}", path.display()))
+                },
                 Err(error) => Err(format!("{}: {error}", path.display())),
             };
             (name, read)

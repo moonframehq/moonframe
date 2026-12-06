@@ -40,6 +40,16 @@ pub(crate) fn set_app_folders(roots: &Roots) {
     }
 }
 
+/// [`set_app_folders`], as the app loads, reloads or changes packages. Not
+/// in a test build: there every test that opens a workspace would replace
+/// the map the process shares, under the tests that read it.
+pub(crate) fn load_app_folders(roots: &Roots) {
+    #[cfg(not(test))]
+    set_app_folders(roots);
+    #[cfg(test)]
+    let _ = roots;
+}
+
 /// The app folders' icon `name` (`app-…`), if one ships it.
 fn folder_icon(name: &str) -> Option<Arc<[u8]>> {
     FOLDER_ICONS.read().ok()?.get(name).cloned()
@@ -174,6 +184,7 @@ mod tests {
 
     #[test]
     fn an_app_folders_icon_is_drawn_when_the_host_lacks_it() {
+        // The only test that sets the map: `load_app_folders` leaves it be in tests.
         let folder = tempfile::tempdir().unwrap();
         let icons = folder.path().join("icons");
         std::fs::create_dir_all(&icons).unwrap();

@@ -50,6 +50,16 @@ pub(crate) fn set_app_folders(roots: &Roots) {
     }
 }
 
+/// [`set_app_folders`], as the app loads, reloads or changes packages. Not
+/// in a test build: there every test that opens a workspace would replace
+/// the map the process shares, under the tests that read it.
+pub(crate) fn load_app_folders(roots: &Roots) {
+    #[cfg(not(test))]
+    set_app_folders(roots);
+    #[cfg(test)]
+    let _ = roots;
+}
+
 /// `data` as the icon `name`, leaked as Rune keeps its icons.
 fn parse(name: &str, data: &[u8]) -> Option<&'static Icon> {
     let (view, shapes) = body(std::str::from_utf8(data).ok()?)?;
@@ -141,7 +151,9 @@ fn body(svg: &str) -> Option<(f32, String)> {
     let start = svg.find("<svg")?;
     let end = start + svg[start..].find('>')?;
     let root = &svg[start..end];
-    let close = svg.rfind("</svg")?;
+    // A closing tag before the root's end is no SVG: refused, never sliced
+    // backwards (a package's file may be anything).
+    let close = svg.rfind("</svg").filter(|close| *close > end)?;
     let size = attribute(root, "viewBox")
         .and_then(|view| view.split_whitespace().nth(2)?.parse().ok())
         .unwrap_or(24.);
@@ -191,6 +203,10 @@ pub(crate) fn icon(name: &IconName) -> Option<&'static Icon> {
 mod tests {
     use super::*;
 
+    /// Held by each test that sets the app's folders, a map the process
+    /// shares, so two never replace each other's.
+    static FOLDERS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn every_icon_name_has_an_svg() {
         let missing: Vec<&str> = moonframe_core::ICONS
@@ -229,6 +245,9 @@ mod tests {
 
     #[test]
     fn an_app_folders_icon_is_drawn_and_a_missing_one_is_the_placeholder() {
+        let _folders = FOLDERS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let folder = tempfile::tempdir().unwrap();
         let icons = folder.path().join("icons");
         std::fs::create_dir_all(&icons).unwrap();
@@ -253,5 +272,31 @@ mod tests {
         let edited = icon(&IconName::new("app-rune-share").unwrap()).unwrap();
         assert!(!std::ptr::eq(edited, shipped));
         assert!(!edited.body.contains("circle"), "{}", edited.body);
+    }
+
+    #[test]
+    fn a_malformed_folder_icon_is_passed_over_never_a_crash() {
+        let _folders = FOLDERS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Whatever the file holds, reading it never panics.
+        for broken in [
+            "</svg><svg>",
+            "<svg",
+            "<svg></svg",
+            "</svg>",
+            "",
+            "<svg>\u{0}",
+        ] {
+            let _ = body(broken);
+        }
+        assert!(body("</svg><svg>").is_none());
+        let folder = tempfile::tempdir().unwrap();
+        let icons = folder.path().join("icons");
+        std::fs::create_dir_all(&icons).unwrap();
+        std::fs::write(icons.join("app-rune-broken.svg"), "</svg><svg>").unwrap();
+        set_app_folders(&Roots::new([folder.path().to_owned()]));
+        let drawn = icon(&IconName::new("app-rune-broken").unwrap()).unwrap();
+        assert_eq!(drawn.name, moonframe_core::MISSING_APP_ICON);
     }
 }
