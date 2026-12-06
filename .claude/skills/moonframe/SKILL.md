@@ -806,6 +806,23 @@ ui.input {
   Tab and ⇧Tab select the next and the previous; past the last, Tab moves
   on as usual. A "Try this" link that fills the composer with `Summarize
   [topic] for [audience]` leaves `[topic]` selected, ready to type over.
+- **Marks:** `marks = { { start, end } }` paints spans of the text under
+  it in the `text-mark` look (the warning color at 30% unless a rule
+  sets its `background`), as a `ui.text`'s `marks`: character positions,
+  1-based and inclusive (`utf8.len` counts them), at most 256. They are
+  placed in the text the field holds as it draws, so compute them from
+  the `value` each `change` brings: a draft marks the @names it mentions
+  in place. A wrapped mark is painted on each row; only the background
+  shows (a mark's `color` and `weight` stay `ui.text`'s). Not with
+  `secret`. GPUI only; Rune draws none yet.
+
+  ```lua
+  -- in update, on { msg = "typed", value = ... }
+  state.draft = msg.value
+  state.marks = mentions(state.draft) -- { { 4, 7 }, ... }
+  -- in view
+  ui.input { id = "draft", multiline = true, change = { msg = "typed" }, marks = state.marks }
+  ```
 - **A chat's composer** is `multiline` with `enter = "submit"` (Enter
   sends, Shift-Enter makes a new line), `max_rows` (it grows with its
   lines, then scrolls), `history = state.sent` (the prompts sent, oldest
