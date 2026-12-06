@@ -21,6 +21,8 @@ pub(super) struct Scope {
     rules: Rules,
     /// Why its stylesheet did not load; the last good rules stay.
     style_error: Option<Error>,
+    /// What its stylesheet's problem is told under: `<entry>/style.luau`.
+    style_name: String,
 }
 
 impl Workspace {
@@ -41,9 +43,21 @@ impl Workspace {
                 library: self.library.with(entry.components()),
                 rules,
                 style_error,
+                style_name: format!("{name}/style.luau"),
             });
         }
         self.scopes = scopes;
+    }
+
+    /// Each entry's stylesheet that did not load, under its file's name, so
+    /// a headless check fails on it as on the app's own.
+    pub(super) fn scope_problems(&self) -> impl Iterator<Item = (&str, &Error)> {
+        self.scopes.values().filter_map(|scope| {
+            scope
+                .style_error
+                .as_ref()
+                .map(|error| (scope.style_name.as_str(), error))
+        })
     }
 
     /// The scope the module or instance `key` draws in: its entry's, or that
