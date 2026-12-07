@@ -187,6 +187,7 @@ impl LastBurst {
             && self.via == event.via
             && event.time_ms.saturating_sub(self.time_ms) <= COALESCE_WINDOW_MS
             && event.time_ms >= self.time_ms
+            && self.time_ms.div_euclid(DAY_MS) == event.time_ms.div_euclid(DAY_MS)
             && self.app == event.app
             && self.module == event.module
             && self.instance == event.instance
@@ -291,6 +292,7 @@ fn apply_batch(
                     && prev.via == event.via
                     && event.time_ms.saturating_sub(prev.time_ms) <= COALESCE_WINDOW_MS
                     && event.time_ms >= prev.time_ms
+                    && prev.time_ms.div_euclid(DAY_MS) == event.time_ms.div_euclid(DAY_MS)
                     && prev.app == event.app
                     && prev.module == event.module
                     && prev.instance == event.instance
@@ -449,8 +451,10 @@ fn apply_batch(
                         status, exact_input, summary, acp_run_id
                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                     ON CONFLICT(id) DO UPDATE SET
+                        model = excluded.model,
                         finished_at = excluded.finished_at,
                         status = excluded.status,
+                        exact_input = excluded.exact_input,
                         summary = excluded.summary,
                         acp_run_id = COALESCE(excluded.acp_run_id, agent_runs.acp_run_id)",
                     params![
@@ -478,6 +482,9 @@ fn apply_batch(
                         status, created_at, measured_at, outcome
                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
                     ON CONFLICT(id) DO UPDATE SET
+                        title = excluded.title,
+                        observed = excluded.observed,
+                        change_summary = excluded.change_summary,
                         acp_run_id = COALESCE(excluded.acp_run_id, suggestions.acp_run_id),
                         before_shot = COALESCE(excluded.before_shot, suggestions.before_shot),
                         after_shot = COALESCE(excluded.after_shot, suggestions.after_shot),

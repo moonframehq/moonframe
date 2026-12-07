@@ -604,14 +604,14 @@ pub fn extract_msg_shape(msg: &Data) -> (String, Vec<String>) {
 }
 
 /// Sanitizes an action or field name: strips control characters, caps length,
-/// and replaces anything that looks like free-form user prose with `<text>`.
+/// and replaces anything that looks like free-form user prose or markup with `<text>`.
 fn sanitize_name(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return "empty".to_owned();
     }
-    // Reject anything that looks like pasted text or multi-word prose so user
-    // content can never sneak in as a string message name.
+    // Reject anything that looks like pasted text, markup, or multi-word prose
+    // so user content or prompt-injection tokens cannot sneak in as action names.
     if trimmed.contains(['\n', '\r']) || trimmed.len() > MAX_NAME_LEN {
         return "<text>".to_owned();
     }
@@ -619,11 +619,13 @@ fn sanitize_name(raw: &str) -> String {
     if spaces >= 2 {
         return "<text>".to_owned();
     }
-    trimmed
+    if !trimmed
         .chars()
-        .filter(|c| !c.is_control())
-        .take(MAX_NAME_LEN)
-        .collect()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.' | '/' | ' '))
+    {
+        return "<text>".to_owned();
+    }
+    trimmed.to_owned()
 }
 
 /// Formats a UTC epoch day (`time_ms / 86_400_000`) as `YYYY-MM-DD`.

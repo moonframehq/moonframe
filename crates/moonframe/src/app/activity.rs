@@ -12,6 +12,7 @@
 
 // keep-sorted start
 mod devtools;
+mod replies;
 mod tailor;
 // keep-sorted end
 
@@ -24,6 +25,7 @@ use {
 
 /// Host-only `acp` sender ids matching `moonframe_acp::TAILOR_*`.
 const TAILOR_WRITER: &str = "app:tailor:writer";
+const TAILOR_SUGGESTER: &str = "app:tailor:suggester";
 const TAILOR_PROPOSER: &str = "app:tailor:proposer";
 
 impl MoonframeApp {
@@ -57,6 +59,14 @@ impl MoonframeApp {
             }
             return;
         }
+        let gesture = from == moonframe_core::DEVTOOLS_ACTIVITY
+            && matches!(via, Via::Click | Via::Key)
+            && matches!(
+                action,
+                Action::Send { to, .. }
+                    if to.is_none() || to.as_deref() == Some(moonframe_core::DEVTOOLS_ACTIVITY)
+            );
+        self.activity_user_gesture = gesture;
         if let Some(command) = self.workspace.dispatch(from, action) {
             if command == Command::Inspect {
                 self.inspect_for(from, cx);
@@ -65,6 +75,7 @@ impl MoonframeApp {
             }
         }
         self.flush(from, cx);
+        self.activity_user_gesture = false;
         self.record_dispatch(from, action, via, shortcut, started.elapsed(), cx);
     }
 
@@ -123,7 +134,11 @@ impl MoonframeApp {
             Action::Send { to, msg } => {
                 let target = to.as_deref().unwrap_or(from);
                 let (module, instance) = split_target(target);
-                let effective_via = if module.contains("palette") {
+                let is_palette = module.contains("palette")
+                    || instance.as_deref().is_some_and(|i| i.contains("palette"));
+                // Preserve `Via::Type` on palette fields so palette-miss miners
+                // can pair typing with a subsequent dismiss/escape.
+                let effective_via = if is_palette && via != Via::Type {
                     Via::Palette
                 } else {
                     via

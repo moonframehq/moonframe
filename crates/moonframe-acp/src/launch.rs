@@ -191,6 +191,7 @@ fn waiting(agent: &'static Agent, cwd: PathBuf, id: String) -> Start {
         thread: None,
         prompt: String::new(),
         allow: Allow::Ask,
+        expected_model: None,
         scope: crate::Scope::default(),
         cwd,
         installed: None,

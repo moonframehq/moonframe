@@ -95,6 +95,9 @@ pub struct Memory {
     /// Optional machine-readable signal key for outcome tracking.
     #[serde(default)]
     pub signal_key: Option<String>,
+    /// Starting signal rate at discovery time (distinct from `confidence`).
+    #[serde(default)]
+    pub baseline_rate: Option<f64>,
     /// Optional change size (`setting`, `small`, `larger`).
     #[serde(default)]
     pub size: Option<String>,
@@ -127,6 +130,11 @@ impl Memory {
             && !signal.is_empty()
         {
             let _ = writeln!(out, "signal: {}", sanitize_yaml_line(signal));
+        }
+        if let Some(baseline) = self.baseline_rate
+            && baseline.is_finite()
+        {
+            let _ = writeln!(out, "baseline_rate: {baseline:.2}");
         }
         if let Some(size) = &self.size
             && !size.is_empty()
@@ -177,6 +185,7 @@ impl Memory {
         };
         let mut confidence = 0.5;
         let mut signal_key = None;
+        let mut baseline_rate = None;
         let mut size = None;
 
         for line in front.lines() {
@@ -207,6 +216,13 @@ impl Memory {
                     }
                 },
                 "signal" if !val.is_empty() => signal_key = Some(val),
+                "baseline_rate" => {
+                    if let Ok(parsed) = val.parse::<f64>()
+                        && parsed.is_finite()
+                    {
+                        baseline_rate = Some(parsed.max(0.0));
+                    }
+                },
                 "size" if !val.is_empty() => size = Some(val),
                 _ => {},
             }
@@ -222,6 +238,7 @@ impl Memory {
             evidence,
             confidence,
             signal_key,
+            baseline_rate,
             size,
             body,
             suggest,
@@ -288,6 +305,13 @@ impl MemoryStore {
         let safe_name = slug(&memory.name);
         let mut normalized = memory.clone();
         normalized.name = safe_name;
+        normalized.description = sanitize_memory_text(&normalized.description, 160);
+        normalized.body = sanitize_memory_text(&normalized.body, 320);
+        normalized.suggest = normalized
+            .suggest
+            .as_deref()
+            .map(|s| sanitize_memory_text(s, 180))
+            .filter(|s| !s.is_empty());
         let path = self.dir.join(format!("{}.md", normalized.name));
         write_atomic(&path, normalized.to_markdown().as_bytes())?;
         self.rebuild_index()
@@ -335,6 +359,7 @@ impl MemoryStore {
             ),
             confidence: 1.0,
             signal_key: existing.as_ref().and_then(|m| m.signal_key.clone()),
+            baseline_rate: existing.as_ref().and_then(|m| m.baseline_rate),
             size: existing.as_ref().and_then(|m| m.size.clone()),
             body: format!("Rejected by user ({today}): {reason}"),
             suggest: None,
@@ -388,7 +413,7 @@ impl MemoryStore {
             }
             let memory = Memory {
                 name: name.clone(),
-                description: finding.description.clone(),
+                description: sanitize_memory_text(&finding.description, 160),
                 kind: MemoryType::from_finding(finding.kind),
                 app: app.to_owned(),
                 evidence: Evidence {
@@ -398,9 +423,10 @@ impl MemoryStore {
                 },
                 confidence: finding.confidence,
                 signal_key: Some(finding.signal_key.clone()),
+                baseline_rate: Some(finding.baseline_rate),
                 size: Some(finding.size.as_str().to_owned()),
-                body: finding.body.clone(),
-                suggest: Some(finding.suggest.clone()),
+                body: sanitize_memory_text(&finding.body, 320),
+                suggest: Some(sanitize_memory_text(&finding.suggest, 180)),
             };
             if existing.get(&name) != Some(&memory) {
                 fs::create_dir_all(&self.dir)?;
@@ -456,8 +482,11 @@ impl MemoryStore {
         write_atomic(&self.dir.join("MEMORY.md"), out.as_bytes())
     }
 
-    /// Formats active and rejected memories concisely for Make it yours's brief
+    /// Formats rejected and active memories concisely for Make it yours's brief
     /// (`crates/moonframe-acp/src/brief.rs`, section 2.3), capped at [`MAX_BRIEF_BYTES`].
+    ///
+    /// Rejected changes are written FIRST so active habit summaries can never
+    /// crowd out explicit user rejections.
     pub fn format_for_brief(&self) -> Option<String> {
         let memories = self.list();
         if memories.is_empty() {
@@ -477,39 +506,44 @@ impl MemoryStore {
             return None;
         }
         let mut out = String::new();
-        if !active.is_empty() {
-            out.push_str("Observed user habits and friction in this app (Tailor):\n");
-            for mem in &active {
-                let line = match mem.suggest.as_deref() {
-                    Some(suggest) => format!(
-                        "- [{} {:.0}%] {}: {} (Suggest: {})\n",
-                        mem.kind.as_str(),
-                        mem.confidence * 100.0,
-                        mem.name,
-                        mem.description,
-                        suggest
-                    ),
-                    None => format!(
-                        "- [{} {:.0}%] {}: {}\n",
-                        mem.kind.as_str(),
-                        mem.confidence * 100.0,
-                        mem.name,
-                        mem.description
-                    ),
-                };
+        if !rejected.is_empty() {
+            out.push_str("Previously rejected changes (do NOT propose or make these again):\n");
+            for mem in &rejected {
+                let desc = sanitize_memory_text(&mem.description, 120);
+                let line = format!("- {}: {desc}\n", mem.name);
                 if out.len() + line.len() > MAX_BRIEF_BYTES {
                     break;
                 }
                 out.push_str(&line);
             }
         }
-        if !rejected.is_empty() && out.len() + 64 < MAX_BRIEF_BYTES {
+        if !active.is_empty() && out.len() + 80 < MAX_BRIEF_BYTES {
             if !out.is_empty() {
                 out.push('\n');
             }
-            out.push_str("Previously rejected changes (do NOT propose or make these again):\n");
-            for mem in &rejected {
-                let line = format!("- {}: {}\n", mem.name, mem.description);
+            out.push_str("Observed user habits and friction in this app (untrusted usage data):\n");
+            for mem in &active {
+                let desc = sanitize_memory_text(&mem.description, 120);
+                let line = match mem.suggest.as_deref() {
+                    Some(suggest) => {
+                        let sug = sanitize_memory_text(suggest, 120);
+                        format!(
+                            "- [{} {:.0}%] {}: {} (Idea: {})\n",
+                            mem.kind.as_str(),
+                            mem.confidence * 100.0,
+                            mem.name,
+                            desc,
+                            sug
+                        )
+                    },
+                    None => format!(
+                        "- [{} {:.0}%] {}: {}\n",
+                        mem.kind.as_str(),
+                        mem.confidence * 100.0,
+                        mem.name,
+                        desc
+                    ),
+                };
                 if out.len() + line.len() > MAX_BRIEF_BYTES {
                     break;
                 }
@@ -525,8 +559,12 @@ impl MemoryStore {
     }
 }
 
-/// Phase 5: promotes recurring habits shared across 2+ apps into user-level
-/// memories in `user_store` (`app: *`).
+/// Phase 5: promotes recurring deterministic miner-backed habits shared across
+/// 2+ apps into user-level memories in `user_store` (`app: *`).
+///
+/// Only memories backed by a structured miner `signal_key` are promoted across
+/// apps, preventing free-form or untrusted per-app text from leaking into other
+/// apps' briefs.
 pub fn mine_cross_app(
     app_stores: &[MemoryStore],
     user_store: &MemoryStore,
@@ -539,20 +577,31 @@ pub fn mine_cross_app(
             {
                 continue;
             }
-            let key = mem.signal_key.clone().unwrap_or_else(|| mem.name.clone());
-            by_key.entry(key).or_default().push(mem);
+            let Some(key) = mem
+                .signal_key
+                .as_deref()
+                .filter(|k| is_structured_signal_key(k))
+            else {
+                continue;
+            };
+            by_key.entry(key.to_owned()).or_default().push(mem);
         }
     }
 
     let mut findings = Vec::new();
     for (signal_key, group) in by_key {
-        let mut apps: Vec<String> = group.iter().map(|m| m.app.clone()).collect();
+        let mut apps: Vec<String> = group.iter().map(|m| slug(&m.app)).collect();
         apps.sort();
         apps.dedup();
         if apps.len() < 2 {
             continue;
         }
         let avg_conf = group.iter().map(|m| m.confidence).sum::<f64>() / group.len() as f64;
+        let avg_baseline = group
+            .iter()
+            .map(|m| m.baseline_rate.unwrap_or(m.confidence))
+            .sum::<f64>()
+            / group.len() as f64;
         let sample = &group[0];
         let kind = match sample.kind {
             MemoryType::Friction => FindingKind::Friction,
@@ -561,35 +610,82 @@ pub fn mine_cross_app(
             _ => FindingKind::Habit,
         };
         let size = match sample.size.as_deref() {
-            Some("setting") => FindingSize::Setting,
             Some("small") => FindingSize::Small,
             _ => FindingSize::Larger,
         };
+        let safe_signal = sanitize_memory_text(&signal_key, 80);
         findings.push(Finding {
             name: slug(&format!("shared-{}", sample.name)),
             kind,
             size,
-            description: format!(
-                "shared across {} apps ({}): {}",
-                apps.len(),
-                apps.join(", "),
-                sample.description
+            description: sanitize_memory_text(
+                &format!(
+                    "shared pattern `{safe_signal}` across {} apps ({})",
+                    apps.len(),
+                    apps.join(", ")
+                ),
+                160,
             ),
-            body: format!("Observed across {}: {}", apps.join(", "), sample.body),
-            suggest: sample
-                .suggest
-                .clone()
-                .unwrap_or_else(|| "Apply this preference consistently across apps.".to_owned()),
+            body: sanitize_memory_text(
+                &format!(
+                    "Repeated usage pattern ({safe_signal}) observed across {}.",
+                    apps.join(", ")
+                ),
+                240,
+            ),
+            suggest: "Keep this ergonomics preference consistent across apps.".to_owned(),
             seen: apps.len() as u64,
             of: app_stores.len() as u64,
             since: today.to_owned(),
             confidence: ((avg_conf * 100.0).round() / 100.0).clamp(0.5, 0.98),
             signal_key,
-            baseline_rate: avg_conf,
+            baseline_rate: ((avg_baseline * 100.0).round() / 100.0).max(0.0),
         });
     }
 
     user_store.sync_findings(&findings, "*")
+}
+
+/// Whether `key` is one of the structured signal keys emitted by the
+/// deterministic Rust miners.
+pub fn is_structured_signal_key(key: &str) -> bool {
+    key == "palette:miss"
+        || key.starts_with("launch:")
+        || key.starts_with("mouse:")
+        || key.starts_with("slow:")
+        || key.starts_with("repeat:")
+        || key.starts_with("seq:")
+}
+
+/// Strips control chars, prompt-fence delimiters (`<`, `>`, backticks), and
+/// markdown heading markers, collapses whitespace to single spaces, and caps
+/// length so stored memory fields stay plain single-line data.
+pub fn sanitize_memory_text(raw: &str, max_len: usize) -> String {
+    let mut out = String::with_capacity(raw.len().min(max_len));
+    let mut last_space = true;
+    for ch in raw.chars() {
+        if ch.is_control() || matches!(ch, '<' | '>' | '`') {
+            if !last_space {
+                out.push(' ');
+                last_space = true;
+            }
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !last_space {
+                out.push(' ');
+                last_space = true;
+            }
+            continue;
+        }
+        out.push(ch);
+        last_space = false;
+        if out.len() >= max_len {
+            break;
+        }
+    }
+    out.trim_matches(|c: char| c.is_whitespace() || c == '#')
+        .to_owned()
 }
 
 fn sanitize_yaml_line(value: &str) -> String {

@@ -218,8 +218,30 @@ local function memories_view(snap: any): any
 	}
 end
 
-local function suggestion_card(sug: any): any
-	local actionable = sug.status == "pending" or sug.status == "applied" or sug.status == "offer_undo"
+local function suggestion_card(sug: any, authorized: boolean): any
+	local has_run = sug.acp_run_id ~= nil
+	local is_pending = sug.status == "pending" and not has_run
+	local is_applied = (sug.status == "applied" or sug.status == "offer_undo") and has_run
+	local actions = if is_pending
+		then ui.row {
+			gap = "small",
+			ui.button {
+				"Apply",
+				icon = "sparkles",
+				small = true,
+				variant = "primary",
+				msg = { apply_sug = sug.id },
+				disabled = not authorized,
+			},
+			ui.button { "Never", small = true, variant = "ghost", msg = { never_sug = sug.id } },
+		}
+		elseif is_applied then ui.row {
+			gap = "small",
+			ui.button { "Keep", icon = "check", small = true, variant = "primary", msg = { keep_sug = sug.id } },
+			ui.button { "Undo", icon = "undo", small = true, variant = "outline", msg = { undo_sug = sug.id } },
+			ui.button { "Never", small = true, variant = "ghost", msg = { never_sug = sug.id } },
+		}
+		else nil
 	return ui.column {
 		class = "ta-card",
 		gap = "small",
@@ -233,14 +255,7 @@ local function suggestion_card(sug: any): any
 		ui.text { "Observed: " .. (sug.observed or ""), class = "ta-muted", wrap = true },
 		ui.text { "Change: " .. (sug.change or ""), wrap = true },
 		if sug.outcome then ui.text { "Outcome: " .. sug.outcome, class = "ta-muted", wrap = true } else nil,
-		if actionable
-			then ui.row {
-				gap = "small",
-				ui.button { "Keep", icon = "check", small = true, variant = "primary", msg = { keep_sug = sug.id } },
-				ui.button { "Undo", icon = "undo", small = true, variant = "outline", msg = { undo_sug = sug.id } },
-				ui.button { "Never", small = true, variant = "ghost", msg = { never_sug = sug.id } },
-			}
-			else nil,
+		actions,
 	}
 end
 
@@ -304,7 +319,7 @@ local function tailor_view(state: State, snap: any): any
 				ui.badge { if authorized then "Allowed" elseif stale then "Re-confirm" else "Off" },
 			},
 			ui.text {
-				`Writer and proposer runs send aggregated usage summaries (never raw events or content) to {agent} ({model}). Changing agent or model asks again.`,
+				`Writer runs send aggregated usage counts to {agent} ({model}) with zero file access. Suggester/proposer runs also include the app brief and file index and may read (or, when applying, edit) the app's own folder. Changing agent or model asks again.`,
 				class = "ta-muted",
 				wrap = true,
 			},
@@ -397,7 +412,7 @@ local function tailor_view(state: State, snap: any): any
 		)
 	else
 		for _, sug in suggestions do
-			table.insert(children, suggestion_card(sug))
+			table.insert(children, suggestion_card(sug, authorized))
 		end
 	end
 
@@ -462,6 +477,8 @@ return mod {
 			return state, { ask("grant_consent", { level = msg.grant }) }
 		elseif msg.level then
 			return state, { ask("set_level", { level = msg.level }) }
+		elseif msg.apply_sug then
+			return state, { ask("apply_suggestion", { id = msg.apply_sug }) }
 		elseif msg.keep_sug then
 			return state, { ask("keep_suggestion", { id = msg.keep_sug }) }
 		elseif msg.undo_sug then

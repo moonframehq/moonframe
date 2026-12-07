@@ -261,7 +261,8 @@ fn memory_store_roundtrip_decay_rejected_protection_and_cross_app() {
         },
         confidence: 0.86,
         signal_key: Some("launch:shell:toggle-left".to_owned()),
-        size: Some("setting".to_owned()),
+        baseline_rate: Some(0.90),
+        size: Some("small".to_owned()),
         body: "The user closes the sidebar right after launch.".to_owned(),
         suggest: Some("start with the sidebar closed.".to_owned()),
     };
@@ -438,4 +439,177 @@ fn consent_guardrails_audit_log_and_14_day_outcome_measurement() {
         mem_store.get("sidebar-closed").unwrap().kind,
         MemoryType::Done
     );
+}
+
+#[test]
+fn midnight_burst_splits_across_utc_days_for_forget_today() {
+    let log = ActivityLog::in_memory("starter", false).unwrap();
+    let today_start = now_ms().div_euclid(DAY_MS) * DAY_MS;
+
+    let mut before_midnight = Event::new("starter", "editor", Via::Type, "input");
+    before_midnight.time_ms = today_start - 500;
+    log.record(before_midnight);
+
+    let mut after_midnight = Event::new("starter", "editor", Via::Type, "input");
+    after_midnight.time_ms = today_start + 500;
+    log.record(after_midnight);
+    log.flush();
+
+    assert_eq!(log.stats().total_events, 2);
+    log.forget_today();
+    log.flush();
+    let remaining = log.recent(&Query {
+        limit: 10,
+        ..Query::default()
+    });
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].time_ms, today_start - 500);
+}
+
+#[test]
+fn events_since_returns_newest_bounded_window_in_chronological_order() {
+    let log = ActivityLog::in_memory("starter", false).unwrap();
+    let base = now_ms() - 10_000;
+    for i in 0..15 {
+        let mut ev = Event::new("starter", "shell", Via::Click, format!("act-{i}"));
+        ev.time_ms = base + i * 100;
+        log.record(ev);
+    }
+    log.flush();
+
+    let window = log.readers.events_since("starter", base, 5);
+    assert_eq!(window.len(), 5);
+    let names: Vec<&str> = window.iter().map(|e| e.msg_name.as_str()).collect();
+    assert_eq!(names, vec![
+        "act-10", "act-11", "act-12", "act-13", "act-14"
+    ]);
+}
+
+#[test]
+fn measure_signal_handles_sequences_and_palette_instances() {
+    let base = now_ms() - 60_000;
+    let mut events = Vec::new();
+    for i in 0..4 {
+        let t = base + i * 10_000;
+        let mut a = Event::new("app", "explorer", Via::Click, "open");
+        a.time_ms = t;
+        events.push(a);
+        if i < 2 {
+            let mut b = Event::new("app", "shell", Via::Click, "split");
+            b.time_ms = t + 1_000;
+            events.push(b);
+        }
+    }
+    assert_eq!(
+        measure_signal(&events, "seq:explorer:open>shell:split", base),
+        Some(0.5)
+    );
+
+    // Palette instance preserves Via::Type and Via::Palette escape counts as miss.
+    let mut pal = Vec::new();
+    for i in 0..3 {
+        let t = base + i * 20_000;
+        let mut typed = Event::new("app", "shell", Via::Type, "query");
+        typed.instance = Some("command-palette".to_owned());
+        typed.time_ms = t;
+        pal.push(typed);
+        let mut esc = Event::new("app", "shell", Via::Palette, "escape");
+        esc.instance = Some("command-palette".to_owned());
+        esc.time_ms = t + 1_000;
+        pal.push(esc);
+    }
+    assert_eq!(measure_signal(&pal, "palette:miss", base), Some(3.0));
+}
+
+#[test]
+fn brief_prioritizes_rejected_memories_over_active_budget() {
+    let dir = tempdir().unwrap();
+    let store = MemoryStore::new(dir.path().join("mem"));
+    for i in 0..40 {
+        store
+            .save(&Memory {
+                name: format!("habit-{i:02}"),
+                description: format!(
+                    "frequent action number {i} observed repeatedly across sessions"
+                ),
+                kind: MemoryType::Habit,
+                app: "app".to_owned(),
+                evidence: crate::memory::Evidence {
+                    seen: 10,
+                    of: 10,
+                    since: "2026-12-01".to_owned(),
+                },
+                confidence: 0.9,
+                signal_key: Some(format!("mouse:shell:act-{i}")),
+                baseline_rate: Some(1.0),
+                size: Some("small".to_owned()),
+                body: "Observed habit.".to_owned(),
+                suggest: Some("Consider adding a keyboard shortcut for this action.".to_owned()),
+            })
+            .unwrap();
+    }
+    store
+        .mark_rejected("do-not-auto-hide", "app", "user undid", "2026-12-06")
+        .unwrap();
+
+    let brief = store.format_for_brief().unwrap();
+    assert!(brief.contains("Previously rejected changes"));
+    assert!(brief.contains("do-not-auto-hide"));
+}
+
+#[test]
+fn upsert_updates_change_summary_and_exact_input_on_conflict() {
+    let log = ActivityLog::in_memory("app", false).unwrap();
+    let now = now_ms();
+    let mut sug = Suggestion {
+        id: "sug-1".to_owned(),
+        memory_name: "m".to_owned(),
+        app: "app".to_owned(),
+        title: "Title".to_owned(),
+        observed: "Observed".to_owned(),
+        change_summary: "Preparing change with your agent…".to_owned(),
+        size: SuggestionSize::Small,
+        signal_key: "mouse:shell:open".to_owned(),
+        baseline_rate: 1.0,
+        acp_run_id: None,
+        before_shot: None,
+        after_shot: None,
+        status: SuggestionStatus::Applying,
+        created_at: now,
+        measured_at: None,
+        outcome: None,
+    };
+    log.upsert_suggestion(sug.clone());
+    log.flush();
+    sug.change_summary = "Added cmd-o shortcut in shell/main.luau.".to_owned();
+    sug.status = SuggestionStatus::Applied;
+    log.upsert_suggestion(sug);
+    log.flush();
+    assert_eq!(
+        log.suggestions(10)[0].change_summary,
+        "Added cmd-o shortcut in shell/main.luau."
+    );
+
+    let mut run = AgentRunRecord {
+        id: "run-1".to_owned(),
+        kind: AgentRunKind::Proposer,
+        app: "app".to_owned(),
+        agent: "claude".to_owned(),
+        model: "default".to_owned(),
+        started_at: now,
+        finished_at: None,
+        status: "starting".to_owned(),
+        exact_input: "initial".to_owned(),
+        summary: None,
+        acp_run_id: None,
+    };
+    log.upsert_agent_run(run.clone());
+    log.flush();
+    run.exact_input = "full composed prompt from acp".to_owned();
+    run.model = "claude-sonnet".to_owned();
+    log.upsert_agent_run(run);
+    log.flush();
+    let saved = &log.agent_runs(10)[0];
+    assert_eq!(saved.exact_input, "full composed prompt from acp");
+    assert_eq!(saved.model, "claude-sonnet");
 }

@@ -56,11 +56,15 @@ mod verify;
 
 pub use keeper::{Keeper, set_keeper};
 
-/// Host-only sender for Tailor's daily memory writer (`Allow::Read`: never
-/// edits the app). No Luau mod can use a `:` name.
+/// Host-only sender for Tailor's daily memory writer (`Allow::None`: zero tool
+/// or file access; distils only the fenced usage aggregates in the prompt).
+/// No Luau mod can use a `:` name.
 pub const TAILOR_WRITER: &str = "app:tailor:writer";
-/// Host-only sender for Tailor's suggestion proposer (`Allow::App`: scoped to
-/// the app's writable folder + check + history undo).
+/// Host-only sender for Tailor's read-only suggestion drafter (`Allow::ReadApp`:
+/// may read only the app's own folders; never edits files).
+pub const TAILOR_SUGGESTER: &str = "app:tailor:suggester";
+/// Host-only sender for Tailor's suggestion implementer (`Allow::TailorApp`:
+/// reads and edits strictly within the app's folders + app check command).
 pub const TAILOR_PROPOSER: &str = "app:tailor:proposer";
 use {
     allow::Scope,
@@ -247,8 +251,16 @@ impl Native for Acp {
         let text = |key: &str| message.get(key).and_then(Value::as_str);
         if let Some(words) = text("start") {
             let reply = message.get("id").cloned().unwrap_or(json!("start"));
+            let is_tailor = matches!(from, TAILOR_WRITER | TAILOR_SUGGESTER | TAILOR_PROPOSER);
             let answer = match self.start_run(host, from, words, &message) {
-                Ok(run) => json!({ "reply": reply, "action": "start", "ok": true, "run": run }),
+                Ok((run, prompt)) => {
+                    let mut out =
+                        json!({ "reply": reply, "action": "start", "ok": true, "run": run });
+                    if is_tailor {
+                        out["prompt"] = json!(prompt);
+                    }
+                    out
+                },
                 Err(error) => {
                     json!({ "reply": reply, "action": "start", "ok": false, "error": error })
                 },
@@ -333,14 +345,26 @@ impl Acp {
 
     /// Records what each run that finished changed, with its folders kept.
     fn keep_finished(&self) {
-        let Some(keeper) = self.keeper() else {
-            return;
-        };
         let finished: Vec<String> = lock(&self.state)
             .runs
             .iter_mut()
             .filter_map(Run::take_unkept)
             .collect();
+        if finished.is_empty() {
+            return;
+        }
+        let Some(keeper) = self.keeper() else {
+            let mut state = lock(&self.state);
+            for id in finished {
+                state.baselines.remove(&id);
+                if let Some(run) = state.runs.iter().find(|run| run.id == id)
+                    && run.owner == TAILOR_PROPOSER
+                {
+                    run.notify_verified(false, Some("history is unavailable to verify this edit"));
+                }
+            }
+            return;
+        };
         for id in finished {
             let changed = keeper.after(&id);
             let mut state = lock(&self.state);
@@ -351,6 +375,8 @@ impl Acp {
                 {
                     run.set_checking(true);
                     self.verify(&id, baseline, editable, &keeper);
+                } else if run.owner == TAILOR_PROPOSER {
+                    run.notify_verified(changed && run.status == Status::Done, None);
                 }
             }
             state.dirty = true;
@@ -411,6 +437,9 @@ impl Acp {
                         },
                         None => {},
                     }
+                    if run.owner == TAILOR_PROPOSER {
+                        run.notify_verified(!broke && !run.post_run.undone(), None);
+                    }
                 }
                 state.dirty = true;
                 state.unsaved = true;
@@ -419,6 +448,9 @@ impl Acp {
             let mut state = lock(&self.state);
             if let Some(run) = state.runs.iter_mut().find(|run| run.id == id) {
                 run.set_checking(false);
+                if run.owner == TAILOR_PROPOSER {
+                    run.notify_verified(false, Some("could not run app verification"));
+                }
             }
             tracing::warn!(
                 provider = "acp",
@@ -504,8 +536,8 @@ impl Acp {
         from: &str,
         words: &str,
         message: &Value,
-    ) -> Result<String, String> {
-        let is_tailor = matches!(from, TAILOR_WRITER | TAILOR_PROPOSER);
+    ) -> Result<(String, String), String> {
+        let is_tailor = matches!(from, TAILOR_WRITER | TAILOR_SUGGESTER | TAILOR_PROPOSER);
         if !is_tailor && !self.starters.allows(from) {
             return Err(format!(
                 "`{from}` may not start agents: only the mods in providers/acp's `starters` may"
@@ -556,12 +588,16 @@ impl Acp {
         }
         // A warm agent's run already has its id: its MCP servers were told
         // it as its session opened. Should the agent go before it is
-        // adopted, a new one starts under that id.
+        // adopted, a new one starts under that id. Tailor runs never adopt a
+        // warm agent so MCP servers and session model checks stay isolated.
         let now = now();
-        let id = self.warm_id(agent, &cwd).unwrap_or_else(|| {
-            self.serial += 1;
-            run_id(self.serial)
-        });
+        let id = (!is_tailor)
+            .then(|| self.warm_id(agent, &cwd))
+            .flatten()
+            .unwrap_or_else(|| {
+                self.serial += 1;
+                run_id(self.serial)
+            });
         // A run on the app itself: its agent is told about the app, and the
         // app is checked before and after it.
         let on_app = message.get("app").and_then(Value::as_bool) == Some(true);
@@ -571,8 +607,10 @@ impl Acp {
             None => instructions.to_owned(),
         };
         let prompt = compose(&instructions, words, &context, &nonce(&id));
-        // Before the agent can write anything.
-        let keeper = self.keeper();
+        let prompt_audit = prompt.clone();
+        // Before the agent can write anything (not needed for read-only Tailor runs).
+        let edits_allowed = !matches!(from, TAILOR_WRITER | TAILOR_SUGGESTER);
+        let keeper = edits_allowed.then(|| self.keeper()).flatten();
         if let Some(keeper) = &keeper {
             keeper.before(&id);
         }
@@ -582,6 +620,15 @@ impl Acp {
             let baseline = verify::Pending::start(&editable.check, &cwd);
             lock(&self.state).baselines.insert(id.clone(), baseline);
         }
+
+        let expected_model = is_tailor
+            .then(|| {
+                message
+                    .get("expected_model")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .flatten();
 
         let start = Start {
             id: id.clone(),
@@ -595,24 +642,33 @@ impl Acp {
                 .map(str::to_owned),
             prompt,
             // The user's setting, never the mod's message; Tailor host senders
-            // use fixed minimal scopes (writer: read-only, proposer: app).
+            // use fixed minimal scopes (writer: none, suggester: read app only,
+            // proposer: scoped app read/edit + check).
             allow: match from {
-                TAILOR_WRITER => Allow::Read,
-                TAILOR_PROPOSER => Allow::App,
+                TAILOR_WRITER => Allow::None,
+                TAILOR_SUGGESTER => Allow::ReadApp,
+                TAILOR_PROPOSER => Allow::TailorApp,
                 _ => self
                     .allow
                     .iter()
                     .find(|(name, _)| name == moonframe_providers::owner(from))
                     .map_or(Allow::Ask, |(_, allow)| *allow),
             },
+            expected_model,
             scope: self.scope(&cwd, on_app),
             cwd: cwd.clone(),
             installed: self.installed.clone(),
             now,
         };
-        let launched = match self.adopt_warm(start) {
-            None => Ok(()),
-            Some(start) => self.launch(Run::new(start, Some(host.clone())), &program, &args, false),
+        let launched = if is_tailor {
+            self.launch(Run::new(start, Some(host.clone())), &program, &args, false)
+        } else {
+            match self.adopt_warm(start) {
+                None => Ok(()),
+                Some(start) => {
+                    self.launch(Run::new(start, Some(host.clone())), &program, &args, false)
+                },
+            }
         };
         let mut state = lock(&self.state);
         if let Err(error) = launched {
@@ -621,11 +677,12 @@ impl Acp {
         }
         prune(&mut state);
         state.dirty = true;
-        Ok(id)
+        Ok((id, prompt_audit))
     }
 
-    /// What [`Allow::App`] lets an app-targeted run in `cwd` touch: the app's
-    /// writable folder, selected user miniapps, and its check.
+    /// What [`Allow::App`], [`Allow::ReadApp`], and [`Allow::TailorApp`] let a
+    /// run in `cwd` touch: the app's readable layers, writable folder,
+    /// selected user miniapps, and its check.
     fn scope(&self, cwd: &Path, on_app: bool) -> Scope {
         let check = self
             .installed
@@ -641,6 +698,19 @@ impl Acp {
             .iter()
             .filter_map(|folder| folder.canonicalize().ok())
             .collect();
+        let mut readable = writable.clone();
+        if let Some(editable) = &self.editable {
+            readable.extend(
+                editable
+                    .layers
+                    .iter()
+                    .filter_map(|(_, folder)| folder.canonicalize().ok()),
+            );
+        } else if let Ok(real_cwd) = cwd.canonicalize() {
+            readable.push(real_cwd);
+        }
+        readable.sort();
+        readable.dedup();
         if on_app {
             writable.extend(
                 self.editable
@@ -652,6 +722,7 @@ impl Acp {
         }
         Scope {
             cwd: cwd.to_owned(),
+            readable,
             writable,
             commands: check.into_iter().collect(),
         }

@@ -187,7 +187,7 @@ pub fn mine(events: &[Event], app: &str, now_ms: i64) -> MinedReport {
         }
 
         // Palette miss detection: typing in palette followed by escape/dismiss.
-        if event.module.contains("palette") || event.via == Via::Palette {
+        if is_palette_event(event) {
             if event.via == Via::Type {
                 palette_typed_at = Some(event.time_ms);
             } else if matches!(
@@ -282,18 +282,10 @@ pub fn mine(events: &[Event], app: &str, now_ms: i64) -> MinedReport {
                     .map_or_else(|| first_date.clone(), |t| format_date(*t));
                 let confidence =
                     (ratio * (1.0 - 1.0 / (total_launches as f64 + 1.5))).clamp(0.4, 0.98);
-                let is_toggle = msg_name.contains("toggle")
-                    || msg_name.contains("sidebar")
-                    || msg_name.contains("close")
-                    || msg_name.contains("panel");
                 report.findings.push(Finding {
                     name: slug(&format!("launch-{module}-{msg_name}")),
                     kind: FindingKind::Habit,
-                    size: if is_toggle {
-                        FindingSize::Setting
-                    } else {
-                        FindingSize::Small
-                    },
+                    size: FindingSize::Small,
                     description: format!(
                         "runs `{msg_name}` in `{module}` within 15 s on {seen} of {total_launches} launches"
                     ),
@@ -619,11 +611,50 @@ pub fn measure_signal(events: &[Event], signal_key: &str, since_ms: i64) -> Opti
         }
         return Some(bursts as f64);
     }
+    if let Some(rest) = signal_key.strip_prefix("seq:") {
+        let (first_part, second_part) = rest.split_once('>')?;
+        let (first_mod, first_msg) = first_part.split_once(':')?;
+        let (second_mod, second_msg) = second_part.split_once(':')?;
+        let mut starts = 0u64;
+        let mut pairs = 0u64;
+        let mut prev_user_action: Option<(i64, &str, &str)> = None;
+        for event in &after {
+            if event.via == Via::Window && event.msg_name == "window:launch" {
+                prev_user_action = None;
+                continue;
+            }
+            if !matches!(event.via, Via::Click | Via::Key | Via::Menu | Via::Palette) {
+                continue;
+            }
+            if let Some((prev_time, prev_mod, prev_msg)) = prev_user_action
+                && prev_mod == first_mod
+                && prev_msg == first_msg
+                && (event.module != first_mod || event.msg_name != first_msg)
+                && event.module == second_mod
+                && event.msg_name == second_msg
+                && event.time_ms.saturating_sub(prev_time) <= SEQUENCE_WINDOW_MS
+            {
+                pairs += 1;
+            }
+            if event.module == first_mod && event.msg_name == first_msg {
+                starts += 1;
+            }
+            prev_user_action = Some((
+                event.time_ms,
+                event.module.as_str(),
+                event.msg_name.as_str(),
+            ));
+        }
+        if starts < 3 {
+            return None;
+        }
+        return Some(round2(pairs as f64 / starts as f64));
+    }
     if signal_key == "palette:miss" {
         let mut misses = 0u64;
         let mut typed_at: Option<i64> = None;
         for event in &after {
-            if event.module.contains("palette") || event.via == Via::Palette {
+            if is_palette_event(event) {
                 if event.via == Via::Type {
                     typed_at = Some(event.time_ms);
                 } else if matches!(
@@ -641,6 +672,15 @@ pub fn measure_signal(events: &[Event], signal_key: &str, since_ms: i64) -> Opti
         return Some(misses as f64);
     }
     None
+}
+
+fn is_palette_event(event: &Event) -> bool {
+    event.module.contains("palette")
+        || event
+            .instance
+            .as_deref()
+            .is_some_and(|i| i.contains("palette"))
+        || event.via == Via::Palette
 }
 
 /// Milliseconds covering the default mining lookback window (30 days).

@@ -228,18 +228,24 @@ fn query_events(conn: &Connection, query: &Query) -> Vec<Event> {
 
 fn query_events_since(conn: &Connection, app: &str, since_ms: i64, limit: usize) -> Vec<Event> {
     let limit = i64::try_from(limit.clamp(1, 50_000)).unwrap_or(10_000);
+    // Read the NEWEST bounded window so busy apps never starve recent activity
+    // behind older rows, then restore chronological order for miners.
     let sql = "SELECT id, time_ms, app, module, instance, view_path, via,
                       msg_name, msg_fields, shortcut, dur_ms, frame_ms, count
                FROM events
                WHERE app = ?1 AND time_ms >= ?2
-               ORDER BY time_ms ASC, id ASC
+               ORDER BY time_ms DESC, id DESC
                LIMIT ?3";
     let Ok(mut stmt) = conn.prepare_cached(sql) else {
         return Vec::new();
     };
     let rows = stmt.query_map(params![app, since_ms, limit], row_to_event);
     match rows {
-        Ok(rows) => rows.filter_map(Result::ok).collect(),
+        Ok(rows) => {
+            let mut events: Vec<Event> = rows.filter_map(Result::ok).collect();
+            events.reverse();
+            events
+        },
         Err(_) => Vec::new(),
     }
 }

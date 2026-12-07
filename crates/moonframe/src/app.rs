@@ -215,6 +215,9 @@ pub(crate) struct MoonframeApp {
     history: Option<Arc<crate::history::Kept>>,
     /// Tailor's local interaction log; `None` without a user's folder.
     activity: Option<Arc<moonframe_activity::ActivityLog>>,
+    /// True only while dispatching a direct user click/key on `devtools-activity`,
+    /// gating privileged `app:devtools` activity mutations against other mods.
+    activity_user_gesture: bool,
     /// Dropping it stops the events.
     _watcher: Option<RecommendedWatcher>,
     _settings_watcher: Option<RecommendedWatcher>,
@@ -418,6 +421,7 @@ impl MoonframeApp {
             focus_keys: HashMap::new(),
             history: joined.history,
             activity: joined.activity,
+            activity_user_gesture: false,
             _watcher: watcher,
             _settings_watcher: settings_watcher,
             quick_inspect: Default::default(),

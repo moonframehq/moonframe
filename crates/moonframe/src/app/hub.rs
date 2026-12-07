@@ -214,7 +214,8 @@ impl Hub {
             if let Some(history) = &history {
                 capture(history.clone(), "launch", cx);
             }
-            let tailor = activity::TailorHub::open(&launch.folders);
+            let tailor =
+                activity::TailorHub::open(&launch.folders, cx.background_executor().clone());
             Self {
                 providers,
                 links: BTreeMap::new(),
@@ -398,18 +399,14 @@ impl Hub {
     fn route(&mut self, event: Event) -> Vec<(WeakEntity<MoonframeApp>, Delivery)> {
         match event {
             Event::Published { provider, data } => {
-                if let Some(tailor) = &mut self.tailor {
-                    tailor.observe_published(&provider, &data);
-                }
+                self.observe_tailor_published(&provider, &data);
                 self.share(provider, data)
             },
             // The newest there is by now, not what was first sent.
             Event::Newest { provider, newest } => newest
                 .take()
                 .map(|data| {
-                    if let Some(tailor) = &mut self.tailor {
-                        tailor.observe_published(&provider, &data);
-                    }
+                    self.observe_tailor_published(&provider, &data);
                     self.share(provider, data)
                 })
                 .unwrap_or_default(),
@@ -443,10 +440,7 @@ impl Hub {
                 msg,
                 origin,
             } => {
-                if provider == "acp"
-                    && let Some(tailor) = &mut self.tailor
-                    && tailor.handle_acp_reply(&to, &msg)
-                {
+                if provider == "acp" && self.handle_tailor_acp_reply(&to, &msg) {
                     return Vec::new();
                 }
                 let from = format!("{}{provider}", moonframe_core::PROVIDER);

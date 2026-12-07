@@ -1,9 +1,19 @@
 //! `app:devtools` `{ activity = ... }` handler: executes all SQLite queries,
 //! mining passes, and Tailor actions off the main thread and delivers the
 //! snapshot strictly back to the trusted devtools mod.
+//!
+//! Security: mutating actions require `self.activity_user_gesture == true`
+//! (a direct user click/key on `devtools-activity`), so no other loaded mod
+//! can grant consent or trigger agent runs by messaging `devtools-activity`.
 
 use {
-    super::{now_ms, tailor::run_cross_app_mining},
+    super::{
+        now_ms,
+        tailor::{
+            PreparedProposer, PreparedWriter, prepare_proposer_on_bg, prepare_writer_on_bg,
+            run_cross_app_mining,
+        },
+    },
     crate::app::*,
     moonframe_activity::{
         ActivityLog, Query, Via, format_day,
@@ -14,6 +24,14 @@ use {
     moonframe_core::with_fields,
     std::collections::BTreeMap,
 };
+
+enum PostHubAction {
+    None,
+    StartWriter(Box<PreparedWriter>),
+    StartProposer(Box<PreparedProposer>),
+    CancelActiveRuns,
+    UndoRun(String),
+}
 
 impl MoonframeApp {
     /// Handles `app:devtools` `{ activity = action, data?, reply? }` off the
@@ -26,6 +44,17 @@ impl MoonframeApp {
         reply: Data,
         cx: &mut Context<Self>,
     ) {
+        if action != "snapshot" && !self.activity_user_gesture {
+            let fields = BTreeMap::from([
+                ("ok".to_owned(), Data::Bool(false)),
+                (
+                    "error".to_owned(),
+                    Data::from("Activity changes require a direct click in Developer tools"),
+                ),
+            ]);
+            self.deliver(from, with_fields(&reply, fields), cx);
+            return;
+        }
         let Some(log) = self.activity.clone() else {
             let fields = BTreeMap::from([
                 ("ok".to_owned(), Data::Bool(false)),
@@ -55,94 +84,101 @@ impl MoonframeApp {
                 ),
             });
 
-        // Handle actions that need Hub access (starting/undoing `acp` runs).
-        let mut status_note: Option<String> = None;
-        let mut error_note: Option<String> = None;
-        match action.as_str() {
-            "run_writer" => {
-                let store = MemoryStore::new(memory_dir.clone());
-                let report = log.run_miners(&store);
-                match self
-                    .hub
-                    .update(cx, |hub, _| hub.start_tailor_writer(&report))
-                {
-                    Ok(id) => status_note = Some(format!("Started memory writer ({id})")),
-                    Err(err) => error_note = Some(err),
-                }
-            },
-            "run_proposer" => match self
-                .hub
-                .update(cx, |hub, _| hub.start_tailor_proposer(true))
-            {
-                Ok(id) => status_note = Some(format!("Started suggestion proposer ({id})")),
-                Err(err) => error_note = Some(err),
-            },
-            "undo_suggestion" | "never_suggestion" => {
-                if let Some(id) = map_str(&data, "id")
-                    && let Some(sug) = log.suggestions(100).into_iter().find(|s| s.id == id)
-                {
-                    if let Some(acp_id) = &sug.acp_run_id {
-                        self.hub.update(cx, |hub, _| hub.undo_tailor_run(acp_id));
-                    } else if action == "undo_suggestion" {
-                        self.step_history(true, cx);
-                    }
-                }
-            },
-            _ => {},
-        }
-
         let from = from.to_owned();
-        let work = cx.background_executor().spawn(async move {
-            let store = MemoryStore::new(memory_dir.clone());
-            let mut note = status_note;
-            let mut err = error_note;
+        let bg = cx.background_executor().clone();
+        let log_for_bg = log.clone();
+        let mem_dir_for_bg = memory_dir.clone();
+        let user_mem_for_bg = user_memory_dir.clone();
+        let agent_for_bg = active_agent.clone();
+        let model_for_bg = active_model.clone();
+        let filter_via = map_str(&data, "via").and_then(Via::parse);
+
+        let work = bg.spawn(async move {
+            let store = MemoryStore::new(mem_dir_for_bg.clone());
+            let mut note: Option<String> = None;
+            let mut err: Option<String> = None;
+            let mut post = PostHubAction::None;
             let now = now_ms();
             let today = format_date(now);
 
             match action.as_str() {
-                "snapshot" | "run_writer" | "run_proposer" => {},
+                "snapshot" => {},
+                "run_writer" => {
+                    let report = log_for_bg.run_miners(&store);
+                    let prepared = prepare_writer_on_bg(&log_for_bg, &mem_dir_for_bg, &report);
+                    post = PostHubAction::StartWriter(Box::new(prepared));
+                },
+                "run_proposer" => match prepare_proposer_on_bg(
+                    &log_for_bg,
+                    &mem_dir_for_bg,
+                    true,
+                    None,
+                    &agent_for_bg,
+                    &model_for_bg,
+                    usage_ratio,
+                    now,
+                ) {
+                    Ok(prepared) => post = PostHubAction::StartProposer(Box::new(prepared)),
+                    Err(problem) => err = Some(problem),
+                },
+                "apply_suggestion" => match map_str(&data, "id") {
+                    Some(id) => match prepare_proposer_on_bg(
+                        &log_for_bg,
+                        &mem_dir_for_bg,
+                        true,
+                        Some(id),
+                        &agent_for_bg,
+                        &model_for_bg,
+                        usage_ratio,
+                        now,
+                    ) {
+                        Ok(prepared) => post = PostHubAction::StartProposer(Box::new(prepared)),
+                        Err(problem) => err = Some(problem),
+                    },
+                    None => err = Some("missing suggestion id".to_owned()),
+                },
                 "pause" => {
-                    log.set_paused(true);
-                    log.flush();
+                    log_for_bg.set_paused(true);
+                    log_for_bg.flush();
                     note = Some("Activity logging paused".to_owned());
                 },
                 "resume" => {
-                    log.set_paused(false);
-                    log.flush();
+                    log_for_bg.set_paused(false);
+                    log_for_bg.flush();
                     note = Some("Activity logging resumed".to_owned());
                 },
                 "enable" => {
-                    log.set_enabled(true);
-                    log.set_paused(false);
-                    log.flush();
+                    log_for_bg.set_enabled(true);
+                    log_for_bg.set_paused(false);
+                    log_for_bg.flush();
                     note = Some("Activity logging enabled".to_owned());
                 },
                 "disable" => {
-                    log.set_enabled(false);
-                    log.flush();
+                    log_for_bg.set_enabled(false);
+                    log_for_bg.flush();
                     note = Some("Activity logging turned off".to_owned());
                 },
                 "forget_today" => {
-                    log.forget_today();
-                    log.flush();
+                    log_for_bg.forget_today();
+                    log_for_bg.flush();
                     note = Some("Cleared today's activity".to_owned());
                 },
                 "forget_day" => {
                     if let Some(day) = map_int(&data, "day") {
-                        log.forget_day(day);
-                        log.flush();
+                        log_for_bg.forget_day(day);
+                        log_for_bg.flush();
                         note = Some(format!("Cleared activity for {}", format_day(day)));
                     }
                 },
                 "forget_all" => {
-                    log.forget_all();
-                    log.flush();
+                    log_for_bg.forget_all();
+                    log_for_bg.flush();
                     note = Some("Cleared all raw activity events".to_owned());
                 },
                 "mine" => {
-                    let report = log.run_miners(&store);
-                    run_cross_app_mining(&memory_dir, &user_memory_dir);
-                    log.flush();
+                    let report = log_for_bg.run_miners(&store);
+                    run_cross_app_mining(&mem_dir_for_bg, &user_mem_for_bg);
+                    log_for_bg.flush();
                     note = Some(format!(
                         "Mined {} events -> {} patterns",
                         report.event_count,
@@ -153,21 +189,25 @@ impl MoonframeApp {
                     let level = map_str(&data, "level")
                         .and_then(TailorLevel::parse)
                         .unwrap_or(TailorLevel::Suggest);
-                    log.grant_agent_consent(&active_agent, &active_model, level);
-                    log.flush();
+                    log_for_bg.grant_agent_consent(&agent_for_bg, &model_for_bg, level);
+                    log_for_bg.flush();
                     note = Some(format!(
-                        "Tailor agent runs enabled for {active_agent} ({active_model})"
+                        "Tailor agent runs enabled for {agent_for_bg} ({model_for_bg})"
                     ));
                 },
                 "revoke_consent" => {
-                    log.revoke_agent_consent();
-                    log.flush();
+                    log_for_bg.revoke_agent_consent();
+                    log_for_bg.flush();
+                    post = PostHubAction::CancelActiveRuns;
                     note = Some("Tailor agent runs turned off; memories stay local".to_owned());
                 },
                 "set_level" => {
                     if let Some(level) = map_str(&data, "level").and_then(TailorLevel::parse) {
-                        if log.set_level(level, &active_agent, &active_model) {
-                            log.flush();
+                        if log_for_bg.set_level(level, &agent_for_bg, &model_for_bg) {
+                            log_for_bg.flush();
+                            if level == TailorLevel::Off {
+                                post = PostHubAction::CancelActiveRuns;
+                            }
                             note = Some(format!("Tailor level set to {}", level.as_str()));
                         } else {
                             err = Some("Grant agent consent before turning Tailor on".to_owned());
@@ -176,43 +216,81 @@ impl MoonframeApp {
                 },
                 "keep_suggestion" => {
                     if let Some(id) = map_str(&data, "id")
-                        && let Some(mut sug) = log.suggestions(100).into_iter().find(|s| s.id == id)
+                        && let Some(mut sug) =
+                            log_for_bg.suggestions(100).into_iter().find(|s| s.id == id)
                     {
-                        sug.status = SuggestionStatus::Kept;
-                        log.upsert_suggestion(sug);
-                        log.flush();
-                        note = Some("Kept; Tailor will measure the outcome in 14 days".to_owned());
+                        if sug.acp_run_id.is_some()
+                            && matches!(
+                                sug.status,
+                                SuggestionStatus::Applied | SuggestionStatus::OfferUndo
+                            )
+                        {
+                            sug.status = SuggestionStatus::Kept;
+                            log_for_bg.upsert_suggestion(sug);
+                            log_for_bg.flush();
+                            note =
+                                Some("Kept; Tailor will measure the outcome in 14 days".to_owned());
+                        } else {
+                            err =
+                                Some("Only verified applied changes can be marked Kept".to_owned());
+                        }
                     }
                 },
                 "undo_suggestion" => {
                     if let Some(id) = map_str(&data, "id")
-                        && let Some(mut sug) = log.suggestions(100).into_iter().find(|s| s.id == id)
+                        && let Some(mut sug) =
+                            log_for_bg.suggestions(100).into_iter().find(|s| s.id == id)
                     {
-                        let _ = store.mark_rejected(
-                            &sug.memory_name,
-                            log.app_name(),
-                            "undone by user",
-                            &today,
-                        );
-                        sug.status = SuggestionStatus::Undone;
-                        log.upsert_suggestion(sug);
-                        log.flush();
-                        note = Some("Undid change and marked memory rejected".to_owned());
+                        if let Some(acp_id) = sug.acp_run_id.clone().filter(|_| {
+                            matches!(
+                                sug.status,
+                                SuggestionStatus::Applied
+                                    | SuggestionStatus::Kept
+                                    | SuggestionStatus::OfferUndo
+                            )
+                        }) {
+                            let _ = store.mark_rejected(
+                                &sug.memory_name,
+                                log_for_bg.app_name(),
+                                "undone by user",
+                                &today,
+                            );
+                            sug.status = SuggestionStatus::Undone;
+                            log_for_bg.upsert_suggestion(sug);
+                            log_for_bg.flush();
+                            post = PostHubAction::UndoRun(acp_id);
+                            note = Some("Undid change and marked memory rejected".to_owned());
+                        } else {
+                            err = Some(
+                                "No applied change is recorded for this suggestion".to_owned(),
+                            );
+                        }
                     }
                 },
                 "never_suggestion" => {
                     if let Some(id) = map_str(&data, "id")
-                        && let Some(mut sug) = log.suggestions(100).into_iter().find(|s| s.id == id)
+                        && let Some(mut sug) =
+                            log_for_bg.suggestions(100).into_iter().find(|s| s.id == id)
                     {
+                        if let Some(acp_id) = sug.acp_run_id.clone().filter(|_| {
+                            matches!(
+                                sug.status,
+                                SuggestionStatus::Applied
+                                    | SuggestionStatus::Kept
+                                    | SuggestionStatus::OfferUndo
+                            )
+                        }) {
+                            post = PostHubAction::UndoRun(acp_id);
+                        }
                         let _ = store.mark_rejected(
                             &sug.memory_name,
-                            log.app_name(),
+                            log_for_bg.app_name(),
                             "dismissed with Never",
                             &today,
                         );
                         sug.status = SuggestionStatus::Rejected;
-                        log.upsert_suggestion(sug);
-                        log.flush();
+                        log_for_bg.upsert_suggestion(sug);
+                        log_for_bg.flush();
                         note = Some("Dismissed and recorded as rejected".to_owned());
                     }
                 },
@@ -220,7 +298,7 @@ impl MoonframeApp {
                     if let Some(name) = map_str(&data, "name") {
                         let _ = store.mark_rejected(
                             name,
-                            log.app_name(),
+                            log_for_bg.app_name(),
                             "rejected in devtools",
                             &today,
                         );
@@ -238,22 +316,73 @@ impl MoonframeApp {
                 },
             }
 
-            let filter_via = map_str(&data, "via").and_then(Via::parse);
-            build_snapshot_data(
-                &log,
-                &store,
-                &MemoryStore::new(user_memory_dir),
-                &active_agent,
-                &active_model,
-                usage_ratio,
-                filter_via,
-                note,
-                err,
-            )
+            let snapshot = if matches!(post, PostHubAction::None) {
+                Some(build_snapshot_data(
+                    &log_for_bg,
+                    &store,
+                    &MemoryStore::new(user_mem_for_bg),
+                    &agent_for_bg,
+                    &model_for_bg,
+                    usage_ratio,
+                    filter_via,
+                    note.clone(),
+                    err.clone(),
+                ))
+            } else {
+                None
+            };
+            (post, note, err, snapshot)
         });
 
         cx.spawn(async move |this, cx| {
-            let fields = work.await;
+            let (post, mut note, mut err, ready_snapshot) = work.await;
+            if let Some(fields) = ready_snapshot {
+                let _ = this.update(cx, |app, cx| {
+                    app.deliver(&from, with_fields(&reply, fields), cx);
+                });
+                return;
+            }
+            let _ = this.update(cx, |app, cx| {
+                app.hub.update(cx, |hub, _| match post {
+                    PostHubAction::None => {},
+                    PostHubAction::StartWriter(prepared) => {
+                        match hub.start_prepared_writer(*prepared) {
+                            Ok(id) => note = Some(format!("Started memory writer ({id})")),
+                            Err(problem) => err = Some(problem),
+                        }
+                    },
+                    PostHubAction::StartProposer(prepared) => {
+                        let verb = if prepared.is_edit {
+                            "Started applying change"
+                        } else {
+                            "Started drafting suggestion"
+                        };
+                        match hub.start_prepared_proposer(*prepared) {
+                            Ok(id) => note = Some(format!("{verb} ({id})")),
+                            Err(problem) => err = Some(problem),
+                        }
+                    },
+                    PostHubAction::CancelActiveRuns => hub.cancel_active_tailor_runs(),
+                    PostHubAction::UndoRun(acp_id) => hub.undo_tailor_run(&acp_id),
+                });
+            });
+            let fields = cx
+                .background_executor()
+                .spawn(async move {
+                    log.flush();
+                    build_snapshot_data(
+                        &log,
+                        &MemoryStore::new(memory_dir),
+                        &MemoryStore::new(user_memory_dir),
+                        &active_agent,
+                        &active_model,
+                        usage_ratio,
+                        filter_via,
+                        note,
+                        err,
+                    )
+                })
+                .await;
             let _ = this.update(cx, |app, cx| {
                 app.deliver(&from, with_fields(&reply, fields), cx);
             });
