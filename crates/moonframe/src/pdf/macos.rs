@@ -286,6 +286,7 @@ fn start(job: Pending, rules: &WKContentRuleList, main: MainThreadMarker) {
         out: job.out,
         answer: RefCell::new(Some(job.answer)),
         printing: Cell::new(false),
+        started: Cell::new(false),
     });
     // SAFETY: the delegate lives in `RUNNING` as long as the view does.
     unsafe { view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
@@ -435,6 +436,9 @@ struct Printing {
     /// A print operation is running: AppKit holds this delegate, unretained,
     /// until it calls `printed`.
     printing: Cell<bool>,
+    /// The page finished loading and is being printed (or, for `css`, read
+    /// first): a load after that prints nothing more.
+    started: Cell<bool>,
 }
 
 define_class!(
@@ -451,9 +455,9 @@ define_class!(
     unsafe impl WKNavigationDelegate for Delegate {
         #[unsafe(method(webView:didFinishNavigation:))]
         fn did_finish(&self, view: &WKWebView, _navigation: Option<&WKNavigation>) {
-            // A page that goes on to another (a redirect from script) is
-            // printed once, as it first finished.
-            if self.ivars().printing.get() || self.ivars().answer.borrow().is_none() {
+            // A page that goes on to another (a redirect from script, or a
+            // reload) is printed once, as it first finished.
+            if self.ivars().started.replace(true) || self.ivars().answer.borrow().is_none() {
                 return;
             }
             let printed = match self.ivars().paper {
@@ -467,7 +471,7 @@ define_class!(
 
         #[unsafe(method(webView:didFailNavigation:withError:))]
         fn did_fail(&self, _view: &WKWebView, _navigation: Option<&WKNavigation>, error: &NSError) {
-            if self.ivars().printing.get() {
+            if self.ivars().started.get() {
                 return;
             }
             self.answer(Err(format!("the page did not load: {}", error.localizedDescription())));
@@ -480,7 +484,7 @@ define_class!(
             _navigation: Option<&WKNavigation>,
             error: &NSError,
         ) {
-            if self.ivars().printing.get() {
+            if self.ivars().started.get() {
                 return;
             }
             self.answer(Err(format!("the page did not load: {}", error.localizedDescription())));
@@ -529,6 +533,10 @@ impl Delegate {
                 .and_then(|value| value.downcast_ref::<NSString>())
                 .map(ToString::to_string)
                 .unwrap_or_default();
+            // Answered meanwhile (the load failed, or the PDF was given up).
+            if delegate.ivars().answer.borrow().is_none() {
+                return;
+            }
             let asked = super::page_size::read(&json);
             let fallback = system_paper();
             let (width, height) = asked.paper((fallback.width, fallback.height));

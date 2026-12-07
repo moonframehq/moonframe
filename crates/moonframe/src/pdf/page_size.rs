@@ -8,23 +8,58 @@
 )]
 
 /// What [`read`] runs in the page, in a world of the app's own (the page's
-/// script may be off): the last `@page` rule without a selector's `size`
-/// and margins, as JSON.
+/// script may be off): the `size` and margins of the `@page` rules (without
+/// a selector) that apply when printing, the last one winning as the
+/// cascade has it, as JSON. It walks into `@media` (when it prints),
+/// `@supports` (when supported), `@import` (when its media prints) and
+/// other blocks of rules (`@layer`), and passes over disabled sheets and
+/// those for other media.
 pub(crate) const SCRIPT: &str = r#"(() => {
   const found = { size: "", margin: ["", "", "", ""] };
-  for (const sheet of document.styleSheets) {
-    let rules;
-    try { rules = sheet.cssRules; } catch (_) { continue; }
+  // Whether a media list applies when printing: none, or a query for
+  // print or all media (or features alone), or one that rules out another.
+  const printing = (media) => {
+    const text = ((media && media.mediaText) || "").trim().toLowerCase();
+    if (!text) return true;
+    return text.split(",").some((query) => {
+      const words = query.trim().replace(/^only\s+/, "");
+      const not = /^not\s+/.test(words);
+      const type = words.replace(/^not\s+/, "").split(/[\s(]/)[0];
+      const prints = type === "" || type === "print" || type === "all";
+      return not ? type !== "print" && type !== "all" : prints;
+    });
+  };
+  const read = (rule) => {
+    const size = rule.style.getPropertyValue("size");
+    if (size) found.size = size;
+    ["top", "right", "bottom", "left"].forEach((side, at) => {
+      const margin = rule.style.getPropertyValue("margin-" + side);
+      if (margin) found.margin[at] = margin;
+    });
+  };
+  const walk = (rules, depth) => {
+    if (!rules || depth > 16) return;
     for (const rule of rules) {
-      if (rule.type !== CSSRule.PAGE_RULE || rule.selectorText) continue;
-      const size = rule.style.getPropertyValue("size");
-      if (size) found.size = size;
-      ["top", "right", "bottom", "left"].forEach((side, at) => {
-        const margin = rule.style.getPropertyValue("margin-" + side);
-        if (margin) found.margin[at] = margin;
-      });
+      if (rule.type === CSSRule.PAGE_RULE) {
+        if (!rule.selectorText) read(rule);
+      } else if (rule.type === CSSRule.MEDIA_RULE) {
+        if (printing(rule.media)) walk(rule.cssRules, depth + 1);
+      } else if (rule.type === CSSRule.SUPPORTS_RULE) {
+        if (CSS.supports(rule.conditionText)) walk(rule.cssRules, depth + 1);
+      } else if (rule.type === CSSRule.IMPORT_RULE) {
+        if (printing(rule.media)) sheet(rule.styleSheet, depth + 1);
+      } else if (rule.cssRules) {
+        walk(rule.cssRules, depth + 1);
+      }
     }
-  }
+  };
+  const sheet = (style, depth) => {
+    if (!style || style.disabled || !printing(style.media)) return;
+    let rules;
+    try { rules = style.cssRules; } catch (_) { return; }
+    walk(rules, depth);
+  };
+  for (const style of document.styleSheets) sheet(style, 0);
   return JSON.stringify(found);
 })()"#;
 
@@ -204,5 +239,54 @@ mod tests {
         assert_eq!(found.margins[3], None);
         // Past two inches is taken for a mistake.
         assert_eq!(page("", ["3in", "", "", ""]).margins[0], None);
+    }
+
+    /// `SCRIPT` itself, run by macOS's JavaScript (`osascript`) over
+    /// stylesheets as a page has them: what applies when printing is read,
+    /// in order, the rest passed over.
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn the_script_reads_the_page_rules_that_print_and_no_other() {
+        let mock = r#"
+            var CSSRule = { IMPORT_RULE: 3, MEDIA_RULE: 4, PAGE_RULE: 6, SUPPORTS_RULE: 12 };
+            var CSS = { supports: (condition) => condition !== "(display: nope)" };
+            var page = (size, margin) => ({ type: 6, selectorText: "", style: {
+                getPropertyValue: (name) => name === "size" ? size : (name.startsWith("margin-") ? margin : "") } });
+            var media = (text, rules) => ({ type: 4, media: { mediaText: text }, cssRules: rules });
+            var document = { styleSheets: [
+                { media: { mediaText: "" }, cssRules: [
+                    media("print", [page("A5", "")]),
+                    { type: 12, conditionText: "(display: nope)", cssRules: [page("ledger", "")] },
+                    { type: 6, selectorText: ":first", style: { getPropertyValue: () => "letter" } },
+                ] },
+                // For the screen only, or switched off: not printed.
+                { media: { mediaText: "screen" }, cssRules: [page("letter", "")] },
+                { disabled: true, media: { mediaText: "" }, cssRules: [page("legal", "")] },
+                { media: { mediaText: "" }, cssRules: [
+                    media("not print", [page("a3", "")]),
+                    { type: 3, media: { mediaText: "print" }, styleSheet: { media: { mediaText: "" },
+                        cssRules: [{ cssRules: [page("", "0.25in")] }] } },
+                ] },
+            ] };
+        "#;
+        let program = format!("{mock}\n{}", super::SCRIPT);
+        let Ok(output) = std::process::Command::new("osascript")
+            .args(["-l", "JavaScript", "-e", &program])
+            .output()
+        else {
+            return;
+        };
+        let json = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let found = read(json.trim());
+        // `@media print`'s A5, not the screen sheet's letter, the disabled
+        // legal, an unsupported ledger, a `:first` page or `not print`'s A3.
+        assert!(close(found.size, 419.53, 595.28), "{json}");
+        // An imported print sheet's `@layer`-like block gives the margins.
+        assert_eq!(found.margins, [Some(18.0); 4], "{json}");
     }
 }
