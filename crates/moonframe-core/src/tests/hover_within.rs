@@ -37,6 +37,15 @@ fn a_hovered_ancestor_changes_what_is_inside_it() {
     assert_eq!(pencil.base.opacity, Some(0.0));
     assert_eq!(pencil.group, None);
     assert_eq!(pencil.within_hover.len(), 2, "{:?}", pencil.within_hover);
+    assert_eq!(
+        pencil
+            .within_hover
+            .iter()
+            .map(|(at, _)| at.as_str())
+            .collect::<Vec<_>>(),
+        vec!["row", ".speaker"],
+        "element ancestors stay ordered before class ancestors"
+    );
     let shown = |name: &str| {
         pencil
             .within_hover
