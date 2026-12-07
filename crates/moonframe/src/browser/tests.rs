@@ -272,6 +272,7 @@ fn a_document_hands_back_only_the_keys_it_lists() {
         id: "brief".to_owned(),
         source: DocumentSource::Html(String::new()),
         link: Some(Data::from("link")),
+        held: false,
         scroll: None,
         scroll_to: None,
         select: None,
@@ -300,10 +301,8 @@ fn a_document_hands_back_only_the_keys_it_lists() {
     page.outbox.report(key("down", false));
     page.outbox.report(key("down", true));
     page.outbox.report(key("escape", false));
-    page.outbox.report(Event::Document(Reported::Link {
-        url: "https://acme.example/".to_owned(),
-        text: String::new(),
-    }));
+    page.outbox
+        .report(Event::Document(Reported::link("https://acme.example/", "")));
     let (sends, _, keys) = browsers.take();
     let typed: Vec<(&str, bool)> = keys
         .iter()

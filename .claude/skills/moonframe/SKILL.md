@@ -132,7 +132,8 @@ in the Components window, then `use` it from the mod.
 **Markdown.** To show it: `local markdown = use "markdown"`, then
 `markdown { text = state.notes, grow = true, scroll = true, link =
 "open-link" }` (or `ui.markdown`); a link click sends `{ msg = "open-link",
-url = ... }` and opens nothing by itself, and pictures load only with
+url = ... }` and opens nothing by itself (with `held = true` it also says
+the keys held and `clicks`, as below), and pictures load only with
 `images` (a chat's custom emoji: `![:party:](<cached file> "emoji")`
 draws inline from the image cache without it). To
 edit a project file: `local markdown_editor = use "markdown-editor"`, then
@@ -695,6 +696,7 @@ ui.document {
 	id = "brief",                     -- one page per mod and id
 	html = state.html,                -- or src = "briefs/acme.html"
 	link = "link",                    -- arrives as { msg = "link", url, text }
+	held = true,                      -- and the keys held (alt, cmd, ...) and clicks
 	scroll = "scroll",                -- { msg = "scroll", y, height, content_height }
 	scroll_to = state.place,          -- 480, "part-2", or { y = 480 | id = "part-2", seq = n }
 	select = "select",                -- { msg = "select", text, x, y, width, height }
@@ -1971,7 +1973,12 @@ arrives as `{ msg = ... }`), for a ⌘-click or ⇧-click selection; unlike
 `pointer`, it leaves a `carry` on the same row dragging:
 `ui.row { msg = { select = file.path }, held = true, carry = file.path, ... }`
 then `if msg.secondary then toggle(msg.select) elseif msg.shift then
-extend(msg.select) else only(msg.select) end`. `selected =
+extend(msg.select) else only(msg.select) end`. A link in `ui.markdown`
+or `ui.document` takes `held = true` too: its message gains the keys held
+and `clicks` (0 for a key press on a focused link, else the clicks in a
+row), so an Option-click opens a sign-in link in a web window:
+`if msg.alt then return state, { { to = "app:web-window", msg = { open =
+msg.url } } } end`. Rune says 1 click always. `selected =
 true` on a row or column matches `:selected` rules, for tabs and segments.
 
 **Actions:** `msg = <data>` calls `update(state, msg)` on the mod that drew the

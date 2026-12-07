@@ -11,6 +11,7 @@ fn element(editable: bool, scroll_to: Option<DocumentScroll>) -> Document {
         id: "acme".into(),
         source: DocumentSource::Html(String::new()),
         link: Some(Data::from("link")),
+        held: false,
         scroll: Some(Data::from("scroll")),
         scroll_to: scroll_to.map(|to| DocumentScrollTo { to, seq: Data::Nil }),
         select: Some(Data::from("select")),
@@ -158,15 +159,14 @@ fn reports_become_the_messages_asked_for() {
     let mut state = State::default();
     state.update(&element(false, None), "", false);
     let link = state
-        .report(Reported::Link {
-            url: "https://acme.example/".into(),
-            text: "Acme".into(),
-        })
+        .report(Reported::link("https://acme.example/", "Acme"))
         .unwrap();
     assert_eq!(
         field(&link, "url"),
         Some(Data::from("https://acme.example/"))
     );
+    // Without `held`, nothing of the click is told.
+    assert_eq!(field(&link, "clicks"), None);
     let scroll = state
         .report(Reported::Scroll {
             y: 120.4,
@@ -195,7 +195,26 @@ fn only_what_the_script_reports_is_read() {
         read(r#"{"kind":"link","url":"https://acme.example/"}"#),
         Some(Reported::Link {
             url: "https://acme.example/".into(),
-            text: String::new()
+            text: String::new(),
+            shift: false,
+            alt: false,
+            ctrl: false,
+            meta: false,
+            detail: 0,
+        })
+    );
+    assert_eq!(
+        read(
+            r#"{"kind":"link","url":"x","text":"","shift":false,"alt":true,"ctrl":false,"meta":false,"detail":2}"#
+        ),
+        Some(Reported::Link {
+            url: "x".into(),
+            text: String::new(),
+            shift: false,
+            alt: true,
+            ctrl: false,
+            meta: false,
+            detail: 2,
         })
     );
     assert_eq!(read(r#"{"kind":"open","url":"x"}"#), None);
@@ -451,4 +470,47 @@ fn an_edited_document_hands_the_app_no_key() {
         state.app_key("/", false, false),
         Some(&Chord::parse_typed("/").unwrap())
     );
+}
+
+#[test]
+fn with_held_a_link_says_the_keys_held_and_how_it_was_clicked() {
+    let mut state = State::default();
+    let mut asked = element(false, None);
+    asked.held = true;
+    state.update(&asked, "", false);
+    let alt = state
+        .report(Reported::Link {
+            url: "https://acme.example/".into(),
+            text: "Acme".into(),
+            shift: false,
+            alt: true,
+            ctrl: false,
+            meta: true,
+            detail: 1,
+        })
+        .unwrap();
+    assert_eq!(field(&alt, "alt"), Some(Data::Bool(true)));
+    assert_eq!(field(&alt, "cmd"), Some(Data::Bool(true)));
+    assert_eq!(
+        field(&alt, "secondary"),
+        cfg!(target_os = "macos").then_some(Data::Bool(true))
+    );
+    // Only the keys held are there.
+    assert_eq!(field(&alt, "shift"), None);
+    assert_eq!(field(&alt, "clicks"), Some(Data::Integer(1)));
+    assert_eq!(field(&alt, "text"), Some(Data::from("Acme")));
+    // A key press on a focused link: 0 clicks.
+    let pressed = state
+        .report(Reported::Link {
+            url: "https://acme.example/".into(),
+            text: String::new(),
+            shift: false,
+            alt: false,
+            ctrl: false,
+            meta: false,
+            detail: 0,
+        })
+        .unwrap();
+    assert_eq!(field(&pressed, "clicks"), Some(Data::Integer(0)));
+    assert_eq!(field(&pressed, "alt"), None);
 }

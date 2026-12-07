@@ -19,6 +19,9 @@ pub struct Document {
     /// Sent when a link is clicked, with `url` (and `text`) added: the
     /// document never follows one itself; a fragment (`#part`) scrolls it.
     pub link: Option<Data>,
+    /// `held = true`: a link's click also says which keys were held and
+    /// how it was made, as `Markdown::clicked` adds them.
+    pub held: bool,
     /// Sent as it scrolls, with `y`, `height` and `content_height` added,
     /// at most every 100 ms and always the last.
     pub scroll: Option<Data>,
