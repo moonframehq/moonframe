@@ -621,9 +621,9 @@ impl MemoryStore {
     /// section 2.3), capped at [`MAX_BRIEF_BYTES`].
     ///
     /// Rejected changes are written FIRST so active habit summaries can never
-    /// crowd out explicit user rejections. Free-form `body` and `suggest` prose
-    /// are intentionally omitted so writer-authored text cannot inject
-    /// instructions into subsequent non-Tailor agent briefs.
+    /// crowd out explicit user rejections. All free-form prose (`description`,
+    /// `body`, `suggest`) is intentionally omitted so writer-authored text
+    /// cannot inject instructions into subsequent non-Tailor agent briefs.
     pub fn format_for_brief(&self) -> Option<String> {
         let memories = self.list();
         if memories.is_empty() {
@@ -656,7 +656,6 @@ impl MemoryStore {
             let entry = serde_json::json!({
                 "name": mem.name,
                 "signal": mem.signal_key.as_deref().unwrap_or(""),
-                "summary": sanitize_memory_text(&mem.description, 120),
             });
             rejected_entries.push(entry);
             if render(&rejected_entries, &observed_entries)
@@ -672,7 +671,6 @@ impl MemoryStore {
                 "kind": mem.kind.as_str(),
                 "confidence": (mem.confidence * 100.0).round() / 100.0,
                 "signal": mem.signal_key.as_deref().unwrap_or(""),
-                "summary": sanitize_memory_text(&mem.description, 120),
             });
             observed_entries.push(entry);
             if render(&rejected_entries, &observed_entries)

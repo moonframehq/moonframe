@@ -616,12 +616,24 @@ pub fn extract_msg_shape(msg: &Data) -> (String, Vec<String>) {
     }
 }
 
+/// Returns `true` when any identifier segment looks like a secret/API token
+/// (16+ chars mixing digits and letters, such as hex hashes or base64 keys).
+pub(crate) fn looks_like_token(s: &str) -> bool {
+    s.split(['-', '_', ':', '/', '.', '#']).any(|seg| {
+        seg.len() >= 16
+            && seg.bytes().any(|b| b.is_ascii_digit())
+            && seg.bytes().any(|b| b.is_ascii_alphabetic())
+    })
+}
+
 /// Returns `true` when `s` is already a short identifier token with no
-/// whitespace, control characters, quotes, or markup.
+/// whitespace, control characters, URLs, quotes, markup, or secret-like tokens.
 fn is_clean_name(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= MAX_NAME_LEN
         && !s.starts_with('#')
+        && !s.contains("://")
+        && !looks_like_token(s)
         && s.bytes().all(|b| {
             b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b':' | b'.' | b'/' | b'#')
         })

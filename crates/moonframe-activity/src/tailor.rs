@@ -459,13 +459,55 @@ Respond ONLY with a JSON object of shape:
   \"drop\": [\"obsolete-memory-name\"]
 }";
 
+    /// Minimum occurrences before an action name is sent to an external writer
+    /// agent; rarer one-off names are bucketed under `"<uncommon>"` so a mod
+    /// cannot smuggle single-click tokens out via `top_actions`.
+    const MIN_EXTERNAL_ACTION_COUNT: u64 = 3;
+
+    let mut top_actions: Vec<serde_json::Value> = Vec::new();
+    let mut uncommon_clicks = 0u64;
+    let mut uncommon_keys = 0u64;
+    let mut uncommon_menus = 0u64;
+    let mut uncommon_total = 0u64;
+    for action in &report.top_actions {
+        let safe_name = action.msg_name.len() <= 32
+            && !action.msg_name.contains("://")
+            && !crate::looks_like_token(&action.msg_name)
+            && action.module.len() <= 32
+            && !action.module.contains("://")
+            && !crate::looks_like_token(&action.module);
+        if action.total < MIN_EXTERNAL_ACTION_COUNT || !safe_name {
+            uncommon_clicks = uncommon_clicks.saturating_add(action.clicks);
+            uncommon_keys = uncommon_keys.saturating_add(action.keys);
+            uncommon_menus = uncommon_menus.saturating_add(action.menus);
+            uncommon_total = uncommon_total.saturating_add(action.total);
+        } else {
+            top_actions.push(serde_json::json!(action));
+        }
+    }
+    if uncommon_total > 0 {
+        top_actions.push(serde_json::json!({
+            "module": "<uncommon>",
+            "msg_name": "<uncommon>",
+            "clicks": uncommon_clicks,
+            "keys": uncommon_keys,
+            "menus": uncommon_menus,
+            "total": uncommon_total,
+        }));
+    }
+
+    let structured_memories: Vec<serde_json::Value> = current_memories
+        .iter()
+        .map(structured_memory_telemetry)
+        .collect();
+
     let exact_input = serde_json::json!({
         "app": report.app,
         "event_count": report.event_count,
         "launch_count": report.launch_count,
         "findings": report.findings,
-        "top_actions": report.top_actions,
-        "current_memories": current_memories,
+        "top_actions": top_actions,
+        "current_memories": structured_memories,
         "app_guide": app_guide.unwrap_or(""),
     })
     .to_string();
