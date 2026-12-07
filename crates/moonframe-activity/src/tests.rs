@@ -759,3 +759,65 @@ fn long_and_spaced_app_names_match_stored_events_and_miners() {
     let report = log.run_miners(&store);
     assert_eq!(report.event_count, 1);
 }
+
+#[test]
+fn rejected_signal_blocks_renamed_writer_drafts_sync_findings_and_pick_candidate() {
+    let dir = tempdir().unwrap();
+    let store = MemoryStore::new(dir.path().join("mem"));
+
+    // Reject a habit tied to signal `mouse:shell:toggle-left`.
+    store
+        .mark_rejected_signal(
+            "shortcut-shell-toggle-left",
+            "moonmux",
+            Some("mouse:shell:toggle-left"),
+            "dismissed with Never",
+            "2026-12-06",
+        )
+        .unwrap();
+
+    // A writer draft under a DIFFERENT name with the SAME signal_key is blocked.
+    let renamed = Memory {
+        name: "shortcut-shell-toggle-left-2".to_owned(),
+        description: "clicks toggle-left repeatedly".to_owned(),
+        kind: MemoryType::Habit,
+        app: "moonmux".to_owned(),
+        evidence: crate::memory::Evidence {
+            seen: 20,
+            of: 20,
+            since: "2026-12-06".to_owned(),
+        },
+        confidence: 0.95,
+        signal_key: Some("mouse:shell:toggle-left".to_owned()),
+        baseline_rate: Some(1.0),
+        size: Some("small".to_owned()),
+        body: "User clicks toggle-left.".to_owned(),
+        suggest: Some("Add a shortcut.".to_owned()),
+    };
+    assert!(!store.save_if_not_rejected(&renamed).unwrap());
+    assert!(store.get("shortcut-shell-toggle-left-2").is_none());
+
+    // Even if a renamed memory somehow existed alongside the rejected memory,
+    // `pick_candidate` refuses it based on matching `signal_key` regardless of
+    // how many suggestions have scrolled out of the 50-row window.
+    let memories = vec![store.get("shortcut-shell-toggle-left").unwrap(), renamed];
+    assert!(pick_candidate(&memories, &[]).is_none());
+
+    // `sync_findings` also refuses findings whose `signal_key` is rejected.
+    let finding = crate::miners::Finding {
+        name: "shortcut-shell-toggle-left-v3".to_owned(),
+        kind: FindingKind::Habit,
+        signal_key: "mouse:shell:toggle-left".to_owned(),
+        description: "clicks toggle-left".to_owned(),
+        body: "body".to_owned(),
+        suggest: "suggest".to_owned(),
+        seen: 20,
+        of: 20,
+        since: "2026-12-06".to_owned(),
+        confidence: 0.95,
+        baseline_rate: 1.0,
+        size: crate::miners::FindingSize::Small,
+    };
+    assert_eq!(store.sync_findings(&[finding], "moonmux").unwrap(), 0);
+    assert!(store.get("shortcut-shell-toggle-left-v3").is_none());
+}

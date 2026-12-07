@@ -190,13 +190,16 @@ impl Hub {
             })
             .detach();
             // Processes are told to leave as the app quits, and waited for.
-            cx.on_app_quit(|hub, _| {
+            cx.on_app_quit(|hub, cx| {
                 hub.zoom.flush();
-                if let Some(tailor) = &hub.tailor {
-                    tailor.record_quit();
-                }
+                let bg = cx.background_executor().clone();
+                let quit_tailor = hub.tailor.as_ref().map(|tailor| tailor.begin_quit(bg));
                 hub.providers.shutdown();
-                async {}
+                async move {
+                    if let Some(flush) = quit_tailor {
+                        flush.await;
+                    }
+                }
             })
             .detach();
             let sources =
@@ -214,8 +217,40 @@ impl Hub {
             if let Some(history) = &history {
                 capture(history.clone(), "launch", cx);
             }
-            let tailor =
-                activity::TailorHub::open(&launch.folders, cx.background_executor().clone());
+            // Open Tailor's SQLite activity log off the main thread so startup
+            // never blocks on filesystem or database locks.
+            let tailor_folders = launch.folders.clone();
+            let tailor_bg = cx.background_executor().clone();
+            cx.spawn(async move |hub, cx| {
+                let bg_for_open = tailor_bg.clone();
+                let opened = tailor_bg
+                    .spawn(async move { activity::TailorHub::open(&tailor_folders, bg_for_open) })
+                    .await;
+                let Some(opened) = opened else {
+                    return;
+                };
+                let log = Arc::clone(&opened.log);
+                let Ok(windows) = hub.update(cx, |hub: &mut Self, _| {
+                    hub.tailor = Some(opened);
+                    for provider in ["acp", "usage"] {
+                        if let Some(data) = hub.latest.get(provider).cloned() {
+                            hub.observe_tailor_published(provider, &data);
+                        }
+                    }
+                    hub.windows
+                        .iter()
+                        .map(|member| member.app.clone())
+                        .collect::<Vec<_>>()
+                }) else {
+                    return;
+                };
+                for app in windows {
+                    let _ = app.update(cx, |app, _| {
+                        app.activity = Some(Arc::clone(&log));
+                    });
+                }
+            })
+            .detach();
             Self {
                 providers,
                 links: BTreeMap::new(),
@@ -225,7 +260,7 @@ impl Hub {
                 next: 0,
                 launch,
                 history,
-                tailor,
+                tailor: None,
                 zoom: zooming::Zoom::default(),
                 scratch: HashMap::new(),
             }

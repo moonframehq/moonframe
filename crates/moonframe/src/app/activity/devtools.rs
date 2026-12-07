@@ -279,9 +279,10 @@ impl MoonframeApp {
                                     | SuggestionStatus::OfferUndo
                             )
                         }) {
-                            let _ = store.mark_rejected(
+                            let _ = store.mark_rejected_signal(
                                 &sug.memory_name,
                                 log_for_bg.app_name(),
+                                Some(&sug.signal_key),
                                 "undone by user",
                                 &today,
                             );
@@ -312,9 +313,10 @@ impl MoonframeApp {
                         }) {
                             post = PostHubAction::UndoRun(acp_id);
                         }
-                        let _ = store.mark_rejected(
+                        let _ = store.mark_rejected_signal(
                             &sug.memory_name,
                             log_for_bg.app_name(),
+                            Some(&sug.signal_key),
                             "dismissed with Never",
                             &today,
                         );

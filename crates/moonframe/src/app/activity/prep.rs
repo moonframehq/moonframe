@@ -51,13 +51,22 @@ pub(super) fn prepare_writer_on_bg(
     let settings = log.settings();
     let store = MemoryStore::new(memory_dir.to_owned());
     let memories = store.list();
+    let rejected_signals: BTreeSet<String> = memories
+        .iter()
+        .filter(|m| m.kind == MemoryType::Rejected)
+        .filter_map(|m| m.signal_key.clone())
+        .collect();
     let mut allowed_signals: BTreeSet<String> = report
         .findings
         .iter()
         .map(|f| f.signal_key.clone())
+        .filter(|sig| !rejected_signals.contains(sig))
         .collect();
     for mem in &memories {
-        if let Some(sig) = &mem.signal_key {
+        if mem.kind != MemoryType::Rejected
+            && let Some(sig) = &mem.signal_key
+            && !rejected_signals.contains(sig)
+        {
             allowed_signals.insert(sig.clone());
         }
     }
@@ -105,11 +114,19 @@ pub(super) fn prepare_proposer_on_bg(
                 s.id == sug_id && s.status == SuggestionStatus::Pending && s.acp_run_id.is_none()
             })
             .ok_or_else(|| "suggestion is not pending application".to_owned())?;
+        let rejected_signals: BTreeSet<&str> = memories
+            .iter()
+            .filter(|m| m.kind == MemoryType::Rejected)
+            .filter_map(|m| m.signal_key.as_deref())
+            .collect();
         let candidate = memories
             .iter()
             .find(|m| {
                 m.name == existing.memory_name
                     && !matches!(m.kind, MemoryType::Rejected | MemoryType::Done)
+                    && m.signal_key
+                        .as_deref()
+                        .is_none_or(|sig| !rejected_signals.contains(sig))
             })
             .cloned()
             .ok_or_else(|| "backing memory is missing or rejected".to_owned())?;

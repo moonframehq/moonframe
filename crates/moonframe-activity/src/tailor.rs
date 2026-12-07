@@ -372,16 +372,31 @@ pub fn can_run_proposer(
     GuardrailCheck::Allowed
 }
 
-/// Picks the strongest eligible memory not yet proposed or rejected.
+/// Picks the strongest eligible memory not yet proposed or rejected (matching
+/// both memory name and `signal_key`).
 pub fn pick_candidate<'a>(
     memories: &'a [Memory],
     existing_suggestions: &[Suggestion],
 ) -> Option<&'a Memory> {
+    let rejected_signals: std::collections::BTreeSet<&str> = memories
+        .iter()
+        .filter(|m| m.kind == MemoryType::Rejected)
+        .filter_map(|m| m.signal_key.as_deref())
+        .collect();
     memories.iter().find(|mem| {
         !matches!(mem.kind, MemoryType::Rejected | MemoryType::Done)
             && mem.confidence >= MIN_PROPOSE_CONFIDENCE
+            && mem
+                .signal_key
+                .as_deref()
+                .is_none_or(|sig| !rejected_signals.contains(sig))
             && !existing_suggestions.iter().any(|s| {
-                s.memory_name == mem.name && !matches!(s.status, SuggestionStatus::Dropped)
+                !matches!(s.status, SuggestionStatus::Dropped)
+                    && (s.memory_name == mem.name
+                        || mem
+                            .signal_key
+                            .as_deref()
+                            .is_some_and(|sig| !sig.is_empty() && s.signal_key == sig))
             })
     })
 }

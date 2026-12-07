@@ -55,13 +55,18 @@ impl MoonframeApp {
             return;
         }
         if let Action::Window(name) = action {
-            if !from.starts_with(moonframe_core::DEMO) {
+            let blocked_devtools = matches!(
+                name.as_str(),
+                moonframe_core::DEVTOOLS | moonframe_core::DEVTOOLS_ACTIVITY
+            ) && from != moonframe_core::DEVTOOLS;
+            if !from.starts_with(moonframe_core::DEMO) && !blocked_devtools {
                 self.show_mod_window(name, None, None, None, cx);
                 self.record_dispatch(from, action, via, shortcut, started.elapsed(), cx);
             }
             return;
         }
-        let gesture = from == moonframe_core::DEVTOOLS_ACTIVITY
+        let gesture = self.devtools_open()
+            && from == moonframe_core::DEVTOOLS_ACTIVITY
             && matches!(via, Via::Click | Via::Key)
             && matches!(
                 action,

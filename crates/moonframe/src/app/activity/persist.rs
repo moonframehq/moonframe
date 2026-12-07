@@ -11,7 +11,7 @@ use {
     futures::{StreamExt as _, channel::mpsc::UnboundedSender},
     moonframe_activity::{
         ActivityLog,
-        memory::{MemoryStore, MemoryType},
+        memory::MemoryStore,
         miners::format_date,
         tailor::{AgentRunRecord, Suggestion, SuggestionStatus, parse_writer_output},
     },
@@ -90,33 +90,15 @@ impl PersistQueue {
                                 if !allowed_signals.contains(sig) {
                                     continue;
                                 }
-                                if let Some(existing) = store.get(&draft.name)
-                                    && matches!(
-                                        existing.kind,
-                                        MemoryType::Rejected | MemoryType::Done
-                                    )
+                                if let Some(mem) = draft.into_memory(&app_name, &today)
+                                    && matches!(store.save_if_not_rejected(&mem), Ok(true))
                                 {
-                                    continue;
-                                }
-                                if let Some(mut mem) = draft.into_memory(&app_name, &today) {
-                                    if mem.baseline_rate.is_none()
-                                        && let Some(existing) = store.get(&mem.name)
-                                    {
-                                        mem.baseline_rate = existing.baseline_rate;
-                                    }
-                                    if store.save(&mem).is_ok() {
-                                        written += 1;
-                                    }
+                                    written += 1;
                                 }
                             }
                             let mut dropped = 0usize;
                             for name in output.drop {
-                                if let Some(existing) = store.get(&name)
-                                    && existing.kind == MemoryType::Rejected
-                                {
-                                    continue;
-                                }
-                                if matches!(store.remove(&name), Ok(true)) {
+                                if matches!(store.remove_if_not_rejected(&name), Ok(true)) {
                                     dropped += 1;
                                 }
                             }

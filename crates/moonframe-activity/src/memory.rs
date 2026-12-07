@@ -10,11 +10,14 @@ use {
     crate::miners::{Finding, FindingKind, FindingSize, slug},
     serde::{Deserialize, Serialize},
     std::{
-        collections::BTreeMap,
+        collections::{BTreeMap, BTreeSet, HashMap},
         fmt::Write as _,
         fs, io,
         path::{Path, PathBuf},
-        sync::atomic::{AtomicU64, Ordering},
+        sync::{
+            Arc, Mutex, OnceLock,
+            atomic::{AtomicU64, Ordering},
+        },
     },
 };
 
@@ -26,6 +29,7 @@ pub const FLOOR: f64 = 0.25;
 pub const MAX_BRIEF_BYTES: usize = 3_000;
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+static DIR_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
 
 /// Category of a Tailor memory (section 2.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -261,9 +265,23 @@ impl MemoryStore {
         &self.dir
     }
 
+    fn dir_lock(&self) -> Arc<Mutex<()>> {
+        let map = DIR_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+        let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+        Arc::clone(
+            guard
+                .entry(self.dir.clone())
+                .or_insert_with(|| Arc::new(Mutex::new(()))),
+        )
+    }
+
     /// Reads all valid memory files in the directory, sorted by confidence
     /// descending (rejected memories listed at the end).
     pub fn list(&self) -> Vec<Memory> {
+        self.list_unlocked()
+    }
+
+    fn list_unlocked(&self) -> Vec<Memory> {
         let Ok(entries) = fs::read_dir(&self.dir) else {
             return Vec::new();
         };
@@ -294,13 +312,64 @@ impl MemoryStore {
     }
 
     pub fn get(&self, name: &str) -> Option<Memory> {
+        self.get_unlocked(name)
+    }
+
+    fn get_unlocked(&self, name: &str) -> Option<Memory> {
         let path = self.file_path(name)?;
         let text = fs::read_to_string(path).ok()?;
         Memory::parse_markdown(&text)
     }
 
+    /// Returns the set of all `signal_key`s belonging to `rejected` memories.
+    pub fn rejected_signals(&self) -> BTreeSet<String> {
+        self.list_unlocked()
+            .into_iter()
+            .filter(|m| m.kind == MemoryType::Rejected)
+            .filter_map(|m| m.signal_key)
+            .collect()
+    }
+
     /// Writes `memory` atomically and rebuilds `MEMORY.md`.
     pub fn save(&self, memory: &Memory) -> io::Result<()> {
+        let lock = self.dir_lock();
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.save_unlocked(memory)?;
+        self.rebuild_index_unlocked()
+    }
+
+    /// Atomically saves a writer-drafted memory unless its name is already
+    /// `rejected`/`done` OR its `signal_key` matches any `rejected` memory.
+    /// Returns `Ok(true)` if written, `Ok(false)` if blocked.
+    pub fn save_if_not_rejected(&self, memory: &Memory) -> io::Result<bool> {
+        let lock = self.dir_lock();
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let existing = self.list_unlocked();
+        let safe_name = slug(&memory.name);
+        if existing.iter().any(|m| {
+            m.name == safe_name && matches!(m.kind, MemoryType::Rejected | MemoryType::Done)
+        }) {
+            return Ok(false);
+        }
+        if let Some(sig) = memory.signal_key.as_deref()
+            && existing
+                .iter()
+                .any(|m| m.kind == MemoryType::Rejected && m.signal_key.as_deref() == Some(sig))
+        {
+            return Ok(false);
+        }
+        let mut to_save = memory.clone();
+        if to_save.baseline_rate.is_none()
+            && let Some(prev) = existing.iter().find(|m| m.name == safe_name)
+        {
+            to_save.baseline_rate = prev.baseline_rate;
+        }
+        self.save_unlocked(&to_save)?;
+        self.rebuild_index_unlocked()?;
+        Ok(true)
+    }
+
+    fn save_unlocked(&self, memory: &Memory) -> io::Result<()> {
         fs::create_dir_all(&self.dir)?;
         let safe_name = slug(&memory.name);
         let mut normalized = memory.clone();
@@ -313,12 +382,13 @@ impl MemoryStore {
             .map(|s| sanitize_memory_text(s, 180))
             .filter(|s| !s.is_empty());
         let path = self.dir.join(format!("{}.md", normalized.name));
-        write_atomic(&path, normalized.to_markdown().as_bytes())?;
-        self.rebuild_index()
+        write_atomic(&path, normalized.to_markdown().as_bytes())
     }
 
     /// Removes one memory by name and rebuilds `MEMORY.md`.
     pub fn remove(&self, name: &str) -> io::Result<bool> {
+        let lock = self.dir_lock();
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         let Some(path) = self.file_path(name) else {
             return Ok(false);
         };
@@ -328,7 +398,30 @@ impl MemoryStore {
             Err(err) => return Err(err),
         };
         if existed {
-            let _ = self.rebuild_index();
+            let _ = self.rebuild_index_unlocked();
+        }
+        Ok(existed)
+    }
+
+    /// Atomically removes a memory only if it is not `rejected`.
+    pub fn remove_if_not_rejected(&self, name: &str) -> io::Result<bool> {
+        let lock = self.dir_lock();
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = self.get_unlocked(name)
+            && existing.kind == MemoryType::Rejected
+        {
+            return Ok(false);
+        }
+        let Some(path) = self.file_path(name) else {
+            return Ok(false);
+        };
+        let existed = match fs::remove_file(&path) {
+            Ok(()) => true,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => false,
+            Err(err) => return Err(err),
+        };
+        if existed {
+            let _ = self.rebuild_index_unlocked();
         }
         Ok(existed)
     }
@@ -341,7 +434,26 @@ impl MemoryStore {
         reason: &str,
         today: &str,
     ) -> io::Result<Memory> {
-        let existing = self.get(name);
+        self.mark_rejected_signal(name, app, None, reason, today)
+    }
+
+    /// Records a permanent `rejected` memory, preserving or attaching
+    /// `signal_key` so renamed drafts with the same signal are also blocked.
+    pub fn mark_rejected_signal(
+        &self,
+        name: &str,
+        app: &str,
+        signal_key: Option<&str>,
+        reason: &str,
+        today: &str,
+    ) -> io::Result<Memory> {
+        let lock = self.dir_lock();
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let existing = self.get_unlocked(name);
+        let kept_signal = existing
+            .as_ref()
+            .and_then(|m| m.signal_key.clone())
+            .or_else(|| signal_key.filter(|s| !s.is_empty()).map(str::to_owned));
         let memory = Memory {
             name: slug(name),
             description: existing
@@ -358,19 +470,22 @@ impl MemoryStore {
                 |m| m.evidence.clone(),
             ),
             confidence: 1.0,
-            signal_key: existing.as_ref().and_then(|m| m.signal_key.clone()),
+            signal_key: kept_signal,
             baseline_rate: existing.as_ref().and_then(|m| m.baseline_rate),
             size: existing.as_ref().and_then(|m| m.size.clone()),
             body: format!("Rejected by user ({today}): {reason}"),
             suggest: None,
         };
-        self.save(&memory)?;
+        self.save_unlocked(&memory)?;
+        self.rebuild_index_unlocked()?;
         Ok(memory)
     }
 
     /// Marks a memory as `done` after an improvement proved effective.
     pub fn mark_done(&self, name: &str, outcome: &str) -> io::Result<Option<Memory>> {
-        let Some(mut memory) = self.get(name) else {
+        let lock = self.dir_lock();
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(mut memory) = self.get_unlocked(name) else {
             return Ok(None);
         };
         if memory.kind == MemoryType::Rejected {
@@ -384,19 +499,29 @@ impl MemoryStore {
             memory.body.push_str("Verified outcome: ");
             memory.body.push_str(outcome.trim());
         }
-        self.save(&memory)?;
+        self.save_unlocked(&memory)?;
+        self.rebuild_index_unlocked()?;
         Ok(Some(memory))
     }
 
     /// Reconciles deterministic miner findings into memory files:
-    /// - creates/updates memories for seen findings (never overwriting `rejected` or `done`),
+    /// - creates/updates memories for seen findings (never overwriting `rejected`
+    ///   or `done`, and skipping any signal already marked `rejected`),
     /// - decays confidence of unseen active memories,
     /// - drops decayed memories that fall below [`FLOOR`].
     ///
-    /// Returns the count of created or updated memories.
+    /// Serialized per memory directory so concurrent `mark_rejected` calls can
+    /// never be overwritten. Returns the count of created or updated memories.
     pub fn sync_findings(&self, findings: &[Finding], app: &str) -> io::Result<usize> {
-        let existing: BTreeMap<String, Memory> = self
-            .list()
+        let lock = self.dir_lock();
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let existing_list = self.list_unlocked();
+        let rejected_signals: BTreeSet<String> = existing_list
+            .iter()
+            .filter(|m| m.kind == MemoryType::Rejected)
+            .filter_map(|m| m.signal_key.clone())
+            .collect();
+        let existing: BTreeMap<String, Memory> = existing_list
             .into_iter()
             .map(|m| (m.name.clone(), m))
             .collect();
@@ -406,6 +531,9 @@ impl MemoryStore {
         for finding in findings {
             let name = slug(&finding.name);
             seen_names.insert(name.clone(), ());
+            if rejected_signals.contains(&finding.signal_key) {
+                continue;
+            }
             if let Some(current) = existing.get(&name)
                 && matches!(current.kind, MemoryType::Rejected | MemoryType::Done)
             {
@@ -455,14 +583,20 @@ impl MemoryStore {
         }
 
         if changed > 0 {
-            self.rebuild_index()?;
+            self.rebuild_index_unlocked()?;
         }
         Ok(changed)
     }
 
     /// Rewrites `MEMORY.md` listing every memory currently in the folder.
     pub fn rebuild_index(&self) -> io::Result<()> {
-        let memories = self.list();
+        let lock = self.dir_lock();
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.rebuild_index_unlocked()
+    }
+
+    fn rebuild_index_unlocked(&self) -> io::Result<()> {
+        let memories = self.list_unlocked();
         if memories.is_empty() && !self.dir.exists() {
             return Ok(());
         }

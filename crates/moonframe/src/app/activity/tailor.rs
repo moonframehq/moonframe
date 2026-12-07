@@ -176,14 +176,28 @@ impl TailorHub {
         self.consent_epoch = self.consent_epoch.wrapping_add(1);
     }
 
-    pub(in crate::app) fn record_quit(&self) {
+    /// Records the non-blocking `window:quit` event on the UI thread and
+    /// returns a future that drains pending FIFO persistence writes and flushes
+    /// the SQLite writer on the background executor.
+    pub(in crate::app) fn begin_quit(
+        &self,
+        bg: BackgroundExecutor,
+    ) -> impl Future<Output = ()> + use<> {
         self.log.record(Event::new(
             &self.app_name,
             "host",
             Via::Window,
             "window:quit",
         ));
-        self.log.flush();
+        let log = Arc::clone(&self.log);
+        let persist = self.persist.clone();
+        async move {
+            let _ = persist.flush().await;
+            bg.spawn(async move {
+                log.flush();
+            })
+            .await;
+        }
     }
 
     /// Observes Make it yours (`feedback`) -> `provider:acp` sends to log
