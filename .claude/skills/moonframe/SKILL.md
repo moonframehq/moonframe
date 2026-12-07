@@ -1514,8 +1514,11 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   its network, by address or by a name that resolves to one: its every
   connection goes through a proxy in the app that checks the address it
   connects to (macOS 14 or later; earlier, `url` answers `error`). It loads in an offscreen view and prints to
-  paper pages (`paper = "a4"` or `"letter"`, else the system's; half-inch
-  margins; backgrounds print; CSS `@page` and `break-before: page` work).
+  paper pages (`paper = "a4"` or `"letter"`, else the system's; `paper =
+  "css"` takes the page's own `@page { size: 6in 4in; margin: ... }`, as a
+  browser that prefers the CSS page size prints, else the system's paper;
+  half-inch margins where the page gives none; backgrounds print;
+  `break-before: page` works).
   `pdf` is where: a path relative to the app's cache folder
   (`~/.cache/<app>`), or one under its cache or state folders; anywhere
   else is the sender's error. With `reply`, the mod hears it back with

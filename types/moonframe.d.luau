@@ -4520,8 +4520,10 @@ export type PdfMsg = {
 	url: string?,
 	-- Where: relative to the app's cache folder, or under its cache or state.
 	pdf: string,
-	-- The system's paper unless given.
-	paper: ("a4" | "letter")?,
+	-- The system's paper unless given. "css": the page's own `@page { size }`
+	-- (and its margins), else the system's paper, as a browser that prefers
+	-- the CSS page size prints it.
+	paper: ("a4" | "letter" | "css")?,
 	reply: Data?,
 }
 

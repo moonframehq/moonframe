@@ -5,6 +5,7 @@
 
 #[cfg(all(feature = "browser", target_os = "macos"))]
 pub(crate) mod macos;
+mod page_size;
 
 use {
     futures::channel::oneshot,
