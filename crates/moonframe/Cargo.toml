@@ -304,6 +304,7 @@ keepawake                     = { optional = true, workspace = true }
 latex-rust                    = { optional = true, workspace = true }
 markdown                      = { optional = true, workspace = true }
 moonframe-acp                 = { optional = true, workspace = true }
+moonframe-activity.workspace  = true
 moonframe-audio               = { optional = true, workspace = true }
 moonframe-chat                = { optional = true, workspace = true }
 moonframe-core.workspace      = true

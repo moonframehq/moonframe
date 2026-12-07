@@ -11,7 +11,7 @@ mod files;
 
 use {
     super::*,
-    moonframe_core::{DEVTOOLS, Devtools, DevtoolsPlace, FEEDBACK, with_fields},
+    moonframe_core::{DEVTOOLS, DEVTOOLS_ACTIVITY, Devtools, DevtoolsPlace, FEEDBACK, with_fields},
     std::collections::BTreeMap,
 };
 
@@ -186,7 +186,13 @@ impl MoonframeApp {
         request: Devtools,
         cx: &mut Context<Self>,
     ) {
-        if from != DEVTOOLS || !self.devtools_trusted() {
+        let allowed = match &request {
+            Devtools::Activity { .. } => {
+                (from == DEVTOOLS || from == DEVTOOLS_ACTIVITY) && self.mod_trusted(from)
+            },
+            _ => from == DEVTOOLS && self.mod_trusted(DEVTOOLS),
+        };
+        if !allowed {
             self.workspace.refuse(
                 from,
                 Error::new(format!(
@@ -259,6 +265,11 @@ impl MoonframeApp {
                 }
                 self.deliver(from, with_fields(&reply, fields), cx);
             },
+            Devtools::Activity {
+                action,
+                data,
+                reply,
+            } => self.activity_request(from, action, data, reply, cx),
         }
     }
 
@@ -297,11 +308,11 @@ impl MoonframeApp {
             .collect()
     }
 
-    /// Whether the `devtools` mod loaded is the app's own (the built-in
-    /// one, the app's, or the user's), not one an installed package
-    /// brought: only that one may read and save the app's files.
-    fn devtools_trusted(&self) -> bool {
-        let Some(source) = self.workspace.slot(DEVTOOLS).and_then(|slot| slot.source()) else {
+    /// Whether `module` is the app's own (the built-in one, the app's, or the
+    /// user's), not one an installed package brought: only trusted devtools
+    /// mods may read/save app files or inspect the activity log.
+    fn mod_trusted(&self, module: &str) -> bool {
+        let Some(source) = self.workspace.slot(module).and_then(|slot| slot.source()) else {
             return false;
         };
         self.workspace.roots().in_app_layer(source)

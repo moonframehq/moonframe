@@ -85,6 +85,7 @@ impl Run {
                 thread: text("thread"),
                 prompt: String::new(),
                 allow: Allow::Ask,
+                expected_model: None,
                 cwd: text("cwd").map(PathBuf::from).unwrap_or_default(),
                 installed: None,
                 scope: Scope::default(),
@@ -178,5 +179,28 @@ impl Run {
             run.plan.push((field("content"), field("status")));
         }
         Some(run)
+    }
+
+    /// Sends a post-verification reply for host-internal Tailor proposer runs
+    /// once `keep_finished` and `verify` have settled (`changed`, `undone`, `warning`).
+    pub(crate) fn notify_verified(&self, ok: bool, extra_warning: Option<&str>) {
+        let Some(host) = self.host.as_ref().filter(|_| !self.owner.is_empty()) else {
+            return;
+        };
+        let warning = self.warning.as_deref().or(extra_warning);
+        let mut answer = json!({
+            "reply": self.request,
+            "action": "verified",
+            "ok": ok && !self.post_run.undone(),
+            "run": self.id,
+            "changed": self.post_run.changed(),
+            "undone": self.post_run.undone(),
+        });
+        if let Some(warning) = warning {
+            answer["warning"] = json!(warning);
+        }
+        if let Ok(data) = moonframe_providers::from_json(&answer) {
+            host.send(&self.owner, data);
+        }
     }
 }

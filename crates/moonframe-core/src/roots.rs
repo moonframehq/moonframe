@@ -90,6 +90,7 @@ impl Layer {
             // Keeping the sparkle keeps the window it opens.
             Role::Toolbox(keep) => {
                 name == crate::DEVTOOLS
+                    || name == crate::DEVTOOLS_ACTIVITY
                     || keep.iter().any(|kept| {
                         kept == name || (kept == crate::FEEDBACK && name == crate::FEEDBACK_WINDOW)
                     })

@@ -179,6 +179,11 @@ pub(crate) struct Run {
     agent_info: Option<Value>,
     /// The model its session says it uses, by name.
     model: Option<String>,
+    /// When set (Tailor runs), the session's actual model must match before
+    /// `session/prompt` transmits any data.
+    expected_model: Option<String>,
+    /// True when the run aborted before prompting due to a model mismatch.
+    model_mismatch: bool,
     plan: Vec<(String, String)>,
     question: Option<Question>,
     /// Which permission questions are answered without asking.
@@ -220,6 +225,7 @@ pub(crate) struct Start {
     pub(crate) thread: Option<String>,
     pub(crate) prompt: String,
     pub(crate) allow: Allow,
+    pub(crate) expected_model: Option<String>,
     pub(crate) cwd: PathBuf,
     pub(crate) installed: Option<Installed>,
     pub(crate) scope: Scope,
@@ -250,6 +256,8 @@ impl Run {
             transcript: Transcript::default(),
             agent_info: None,
             model: None,
+            expected_model: start.expected_model,
+            model_mismatch: false,
             plan: Vec::new(),
             question: None,
             allow: start.allow,
@@ -282,12 +290,13 @@ impl Run {
         self.thread = start.thread;
         self.prompt = start.prompt;
         self.allow = start.allow;
+        self.expected_model = start.expected_model;
         self.scope = start.scope;
         self.installed = start.installed;
         self.started = start.now;
         self.timing = Timing::warm(self.ready);
         if std::mem::take(&mut self.ready) {
-            self.send_prompt();
+            self.send_prompt(start.now);
         }
     }
 
@@ -300,11 +309,21 @@ impl Run {
         &self.cwd
     }
 
-    /// Sends the run's prompt in its open session.
-    fn send_prompt(&mut self) {
+    /// Sends the run's prompt in its open session, aborting before transmitting
+    /// if `expected_model` does not match the session's actual model.
+    fn send_prompt(&mut self, now: u64) {
         let Some(session) = self.session.clone() else {
             return;
         };
+        if let Some(expected) = &self.expected_model {
+            let actual = self.model.as_deref().unwrap_or("default");
+            if actual != expected {
+                let why = format!("session model `{actual}` differs from consented `{expected}`");
+                self.model_mismatch = true;
+                self.fail(why, now);
+                return;
+            }
+        }
         let prompt = json!({
             "sessionId": session,
             "prompt": [{ "type": "text", "text": self.prompt }],
@@ -314,9 +333,14 @@ impl Run {
     }
 
     fn open_session(&mut self) {
+        let servers = if self.allow == Allow::None {
+            Vec::new()
+        } else {
+            moonframe_providers::mcp::servers(&self.id, self.agent.name)
+        };
         self.request_rpc(
             "session/new",
-            &json!({ "cwd": self.cwd, "mcpServers": moonframe_providers::mcp::servers(&self.id, self.agent.name) }),
+            &json!({ "cwd": self.cwd, "mcpServers": servers }),
             Pending::NewSession,
         );
     }
@@ -536,7 +560,7 @@ impl Run {
                 if self.prompt.is_empty() {
                     self.ready = true;
                 } else {
-                    self.send_prompt();
+                    self.send_prompt(now);
                 }
             },
             Pending::Prompt => {
@@ -767,6 +791,13 @@ impl Run {
         {
             return self.respond(&id, Ok(selected(option)));
         }
+        if self.allow.auto_rejects() {
+            let rejected = options.iter().find(|option| option.2 == "reject_once");
+            return self.respond(
+                &id,
+                Ok(rejected.map_or_else(cancelled, |(option, ..)| selected(option))),
+            );
+        }
         // A question already waiting is withdrawn: the agent asks again.
         if let Some(question) = self.question.take() {
             self.respond(&question.rpc, Ok(cancelled()));
@@ -893,7 +924,12 @@ impl Run {
                 "ok": status == Status::Done,
                 "run": self.id,
                 "status": status.name(),
+                "model": self.model.as_deref().unwrap_or("default"),
             });
+            if self.model_mismatch {
+                answer["model_mismatch"] = json!(true);
+                answer["actual_model"] = json!(self.model.as_deref().unwrap_or("default"));
+            }
             match &self.error {
                 Some(error) => answer["error"] = json!(error),
                 None => answer["message"] = json!(self.message),

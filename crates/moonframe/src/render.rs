@@ -821,7 +821,23 @@ fn draw_node<'w>(
         Node::Region(region) => region.draw(painter, place, cx),
         Node::Divider => elements::divider(painter, place, cx),
         Node::Spacer => div().flex_1().into_any_element(),
-        Node::Mount(name) => painter.slot(name, Some(place), cx),
+        Node::Mount(name) => {
+            if name == moonframe_core::DEVTOOLS {
+                problem(format!("`{name}` cannot be mounted"), cx)
+            } else if name == moonframe_core::DEVTOOLS_ACTIVITY
+                && place.owner != moonframe_core::DEVTOOLS
+            {
+                problem(
+                    format!(
+                        "`{name}` may only be mounted by `{}`",
+                        moonframe_core::DEVTOOLS
+                    ),
+                    cx,
+                )
+            } else {
+                painter.slot(name, Some(place), cx)
+            }
+        },
         // Drawn where it is, from the state the app keeps for it.
         Node::Instance(instance) => match painter.workspace.instance(place.owner, instance) {
             Some((key, _)) => painter.slot(key, Some(place), cx),

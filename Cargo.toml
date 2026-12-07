@@ -9,6 +9,7 @@ exclude = [
 members = [
   "crates/moonframe",
   "crates/moonframe-acp",
+  "crates/moonframe-activity",
   "crates/moonframe-app",
   "crates/moonframe-audio",
   "crates/moonframe-chat",
@@ -132,6 +133,7 @@ metal               = "0.33"
 mlua                = { features = ["luau"], version = "0.12.2" }
 moonframe           = { path = "crates/moonframe" }
 moonframe-acp       = { path = "crates/moonframe-acp" }
+moonframe-activity  = { path = "crates/moonframe-activity" }
 moonframe-audio     = { path = "crates/moonframe-audio" }
 moonframe-chat      = { path = "crates/moonframe-chat" }
 moonframe-chat-view = { path = "crates/moonframe-chat-view" }

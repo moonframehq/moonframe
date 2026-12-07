@@ -14,6 +14,17 @@ pub(crate) enum Allow {
     /// Every question waits on the user.
     #[default]
     Ask,
+    /// Host-only background runs that receive all inputs in the prompt:
+    /// every tool call is automatically rejected (zero file/command access).
+    None,
+    /// Host-only background runs that may inspect only the app's own folders
+    /// (`scope.readable`); all reads outside them and all edits/commands are
+    /// automatically rejected.
+    ReadApp,
+    /// Host-only background runs that may inspect only `scope.readable`, edit
+    /// only `scope.writable`, and run only `scope.commands`; anything else is
+    /// automatically rejected.
+    TailorApp,
     /// Tools that only look (read, search, think); the rest wait.
     Read,
     /// Tools that only look, edits of files in the app's writable folder and
@@ -24,11 +35,13 @@ pub(crate) enum Allow {
     All,
 }
 
-/// What a run may touch under [`Allow::App`].
+/// What a run may touch under [`Allow::App`], [`Allow::ReadApp`], or [`Allow::TailorApp`].
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Scope {
     /// Where the agent works: relative paths are from here.
     pub(crate) cwd: PathBuf,
+    /// The folders it may read/search in under [`Allow::ReadApp`] and [`Allow::TailorApp`], resolved.
+    pub(crate) readable: Vec<PathBuf>,
     /// The folders it may edit in, resolved.
     pub(crate) writable: Vec<PathBuf>,
     /// Commands it may run as they are: the app's check.
@@ -59,10 +72,19 @@ impl Allow {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Ask => "ask",
+            Self::None => "none",
+            Self::ReadApp => "read_app",
+            Self::TailorApp => "tailor_app",
             Self::Read => "read",
             Self::App => "app",
             Self::All => "all",
         }
+    }
+
+    /// Whether out-of-scope permission requests are automatically rejected
+    /// rather than waiting on a user dialog (used by headless Tailor runs).
+    pub(crate) fn auto_rejects(self) -> bool {
+        matches!(self, Self::None | Self::ReadApp | Self::TailorApp)
     }
 
     /// Whether a tool of `kind` is answered without asking, whatever it
@@ -70,7 +92,7 @@ impl Allow {
     /// things.
     pub(crate) fn covers(self, kind: Option<&str>) -> bool {
         match self {
-            Self::Ask => false,
+            Self::Ask | Self::None | Self::ReadApp | Self::TailorApp => false,
             Self::Read | Self::App => matches!(kind, Some("read" | "search" | "think")),
             Self::All => true,
         }
@@ -81,7 +103,20 @@ impl Allow {
         if self.covers(call.kind) {
             return true;
         }
-        if self != Self::App {
+        if matches!(self, Self::ReadApp | Self::TailorApp) {
+            match call.kind {
+                Some("think") => return true,
+                Some("read" | "search") => {
+                    return !call.paths.is_empty()
+                        && call
+                            .paths
+                            .iter()
+                            .all(|path| scope.holds_read(&scope.cwd.join(path)));
+                },
+                _ => {},
+            }
+        }
+        if !matches!(self, Self::App | Self::TailorApp) {
             return false;
         }
         match call.kind {
@@ -107,6 +142,32 @@ impl Allow {
 }
 
 impl Scope {
+    /// Whether `path` is a non-guarded `.luau` file inside one of the app's
+    /// readable folders (no `..`, symlinks resolved, never a directory,
+    /// provider folder, or manifest). Used by [`Allow::ReadApp`] and
+    /// [`Allow::TailorApp`].
+    pub(crate) fn holds_read(&self, path: &Path) -> bool {
+        if path
+            .components()
+            .any(|part| matches!(part, Component::ParentDir))
+        {
+            return false;
+        }
+        let path = resolved(path);
+        if path.is_dir() {
+            return false;
+        }
+        self.readable.iter().any(|folder| {
+            path.strip_prefix(folder).is_ok_and(|rest| {
+                !rest.as_os_str().is_empty()
+                    && !guarded(rest)
+                    && rest
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("luau"))
+            })
+        })
+    }
+
     /// Whether `path` is in a writable folder: no `..`, links followed,
     /// and nothing that says what runs or what is allowed.
     pub(crate) fn holds(&self, path: &Path) -> bool {
@@ -321,9 +382,11 @@ mod tests {
     use {super::*, serde_json::json};
 
     fn scope(dir: &Path) -> Scope {
+        let app = dir.join("app").canonicalize().unwrap();
         Scope {
             cwd: dir.to_owned(),
-            writable: vec![dir.join("app").canonicalize().unwrap()],
+            readable: vec![app.clone()],
+            writable: vec![app],
             commands: vec!["/bin/notes --check /repo/app".to_owned()],
         }
     }
@@ -524,5 +587,68 @@ mod tests {
         ] {
             assert_eq!(viewer(piped), shown, "{piped}");
         }
+    }
+
+    #[test]
+    fn tailor_allow_levels_scope_reads_and_auto_reject() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("app/mods")).unwrap();
+        std::fs::create_dir_all(dir.path().join("secrets")).unwrap();
+        let scope = scope(dir.path());
+        let inside = [PathBuf::from("app/main.luau")];
+        let root_dir = [PathBuf::from("app")];
+        let sub_dir = [PathBuf::from("app/mods")];
+        let provider_toml = [PathBuf::from("app/providers/acp/provider.toml")];
+        let provider_luau = [PathBuf::from("app/providers/acp/helper.luau")];
+        let packages_toml = [PathBuf::from("app/packages.toml")];
+        let settings_toml = [PathBuf::from("app/settings.toml")];
+        let outside = [PathBuf::from("secrets/id_rsa")];
+        let escaping = [PathBuf::from("app/../secrets/id_rsa")];
+
+        // Allow::None (writer) refuses every tool call, including reads.
+        assert!(Allow::None.auto_rejects());
+        assert!(!Allow::None.covers_call(&call("read", &inside, None), &scope));
+        assert!(!Allow::None.covers_call(&call("search", &inside, None), &scope));
+        assert!(!Allow::None.covers_call(&call("think", &[], None), &scope));
+        assert!(!Allow::None.covers_call(&call("edit", &inside, None), &scope));
+
+        // Allow::ReadApp (suggester) allows reads/search on non-guarded `.luau` files only:
+        // never directories (which could search manifests), providers, `.toml`, outside, or edits.
+        assert!(Allow::ReadApp.auto_rejects());
+        assert!(Allow::ReadApp.covers_call(&call("read", &inside, None), &scope));
+        assert!(Allow::ReadApp.covers_call(&call("search", &inside, None), &scope));
+        assert!(Allow::ReadApp.covers_call(&call("think", &[], None), &scope));
+        assert!(!Allow::ReadApp.covers_call(&call("read", &[], None), &scope));
+        assert!(!Allow::ReadApp.covers_call(&call("search", &root_dir, None), &scope));
+        assert!(!Allow::ReadApp.covers_call(&call("search", &sub_dir, None), &scope));
+        assert!(!Allow::ReadApp.covers_call(&call("read", &provider_toml, None), &scope));
+        assert!(!Allow::ReadApp.covers_call(&call("read", &provider_luau, None), &scope));
+        assert!(!Allow::ReadApp.covers_call(&call("read", &packages_toml, None), &scope));
+        assert!(!Allow::ReadApp.covers_call(&call("read", &settings_toml, None), &scope));
+        assert!(!Allow::ReadApp.covers_call(&call("read", &outside, None), &scope));
+        assert!(!Allow::ReadApp.covers_call(&call("read", &escaping, None), &scope));
+        assert!(!Allow::ReadApp.covers_call(&call("edit", &inside, None), &scope));
+        assert!(!Allow::ReadApp.covers_call(
+            &call("execute", &[], Some("/bin/notes --check /repo/app")),
+            &scope
+        ));
+
+        // Allow::TailorApp (proposer) scopes reads to non-guarded `.luau` files and edits to writable app folder + check.
+        assert!(Allow::TailorApp.auto_rejects());
+        assert!(Allow::TailorApp.covers_call(&call("read", &inside, None), &scope));
+        assert!(!Allow::TailorApp.covers_call(&call("search", &root_dir, None), &scope));
+        assert!(!Allow::TailorApp.covers_call(&call("search", &sub_dir, None), &scope));
+        assert!(!Allow::TailorApp.covers_call(&call("read", &provider_toml, None), &scope));
+        assert!(!Allow::TailorApp.covers_call(&call("read", &provider_luau, None), &scope));
+        assert!(!Allow::TailorApp.covers_call(&call("read", &packages_toml, None), &scope));
+        assert!(!Allow::TailorApp.covers_call(&call("read", &settings_toml, None), &scope));
+        assert!(!Allow::TailorApp.covers_call(&call("read", &outside, None), &scope));
+        assert!(!Allow::TailorApp.covers_call(&call("read", &escaping, None), &scope));
+        assert!(Allow::TailorApp.covers_call(&call("edit", &inside, None), &scope));
+        assert!(Allow::TailorApp.covers_call(
+            &call("execute", &[], Some("/bin/notes --check /repo/app")),
+            &scope
+        ));
+        assert!(!Allow::TailorApp.covers_call(&call("edit", &outside, None), &scope));
     }
 }

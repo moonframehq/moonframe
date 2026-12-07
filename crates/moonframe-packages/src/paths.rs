@@ -262,9 +262,33 @@ pub fn state(profile: Option<&str>) -> PathBuf {
         Some(name) => format!("state-{name}.sqlite"),
         None => "state.sqlite".to_owned(),
     };
-    xdg("XDG_STATE_HOME", ".local/state")
-        .unwrap_or_else(|| private().join("state"))
-        .join(file)
+    state_dir().join(file)
+}
+
+/// The per-app state directory (`$XDG_STATE_HOME/<name>`).
+pub fn state_dir() -> PathBuf {
+    xdg("XDG_STATE_HOME", ".local/state").unwrap_or_else(|| private().join("state"))
+}
+
+/// Where Tailor keeps an app profile's local interaction log:
+/// `$XDG_STATE_HOME/<name>/activity.sqlite` (or `activity-<profile>.sqlite`).
+pub fn activity(profile: Option<&str>) -> PathBuf {
+    let file = match profile {
+        Some(name) => format!("activity-{name}.sqlite"),
+        None => "activity.sqlite".to_owned(),
+    };
+    state_dir().join(file)
+}
+
+/// Where Tailor keeps an app profile's distilled memory files (`memory/<profile>/`).
+pub fn memory_dir(profile: Option<&str>) -> PathBuf {
+    let folder = profile.unwrap_or("default");
+    state_dir().join("memory").join(folder)
+}
+
+/// Where Tailor keeps cross-app user-level memory files (`memory-user/`).
+pub fn user_memory_dir() -> PathBuf {
+    state_dir().join("memory-user")
 }
 
 /// Where profiles live in the user's folder: `profiles/<name>`.
@@ -437,6 +461,17 @@ impl Folders {
             .and_then(|app| packages::App::read(&app).ok().flatten())
     }
 
+    /// Whether this window runs an app installed from a bundle or remote
+    /// package (rather than a locally linked or source folder). Used by Tailor
+    /// to ask before logging installed cask/package apps (section 1.3).
+    pub fn installed_from_cask(&self) -> bool {
+        if self.bundled.is_some() {
+            return true;
+        }
+        self.own()
+            .is_some_and(|own| packages::has_installed_app(&own))
+    }
+
     /// Where Check for Updates looks, if anywhere: in a profile, its app's
     /// `updates` and `version`; else the app's own (the starter's is
     /// Moonframe's repository). Only the bundle running the app being
@@ -537,4 +572,40 @@ fn xdg(variable: &str, fallback: &str) -> Option<PathBuf> {
         .filter(|dir| dir.is_absolute())
         .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(fallback)))
         .map(|dir| dir.join(name()))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod cask_tests {
+    use super::*;
+
+    #[test]
+    fn installed_from_cask_uses_manifest_link_flag_and_fails_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile_dir = dir.path().join("profiles/notes");
+        let pkg_dir = profile_dir.join("packages/github.com/org/notes");
+        std::fs::create_dir_all(&pkg_dir).unwrap();
+        std::fs::write(pkg_dir.join("moonframe.toml"), "[app]\nname = \"notes\"\n").unwrap();
+
+        // Cloned/installed app with SSH URL (no http/https) still counts as installed.
+        std::fs::write(
+            profile_dir.join("packages.toml"),
+            "[package.\"github.com/org/notes\"]\nurl = \"git@github.com:org/notes.git\"\n",
+        )
+        .unwrap();
+        assert!(packages::has_installed_app(&profile_dir));
+
+        // Linked local app folder is the user's own source -> false.
+        let pkg_url = toml::Value::String(pkg_dir.to_string_lossy().into_owned());
+        std::fs::write(
+            profile_dir.join("packages.toml"),
+            format!("[package.\"local/notes\"]\nurl = {pkg_url}\nlink = true\n"),
+        )
+        .unwrap();
+        assert!(!packages::has_installed_app(&profile_dir));
+
+        // Malformed packages.toml fails closed -> true.
+        std::fs::write(profile_dir.join("packages.toml"), "not valid = [toml").unwrap();
+        assert!(packages::has_installed_app(&profile_dir));
+    }
 }

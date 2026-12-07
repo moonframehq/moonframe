@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 acp.workspace                 = true
+moonframe-activity.workspace  = true
 moonframe-core.workspace      = true
 moonframe-providers.workspace = true
 serde.workspace               = true

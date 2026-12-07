@@ -110,9 +110,16 @@ impl Sender {
             to: self.to.clone(),
             msg,
         };
-        let _ = self
-            .app
-            .update(cx, |app, cx| app.dispatch(&self.owner, &action, window, cx));
+        let _ = self.app.update(cx, |app, cx| {
+            app.dispatch_via(
+                &self.owner,
+                &action,
+                moonframe_activity::Via::Drag,
+                None,
+                window,
+                cx,
+            )
+        });
     }
 }
 

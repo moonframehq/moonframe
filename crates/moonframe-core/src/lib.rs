@@ -91,8 +91,8 @@ pub use {
         WindowState,
     },
     workspace::{
-        DEMO, DEVTOOLS, FEEDBACK, FEEDBACK_WINDOW, PROVIDER, SHELL, Slot, TOPIC, ViewContext,
-        ViewDiagnostics, Workspace,
+        DEMO, DEVTOOLS, DEVTOOLS_ACTIVITY, FEEDBACK, FEEDBACK_WINDOW, PROVIDER, SHELL, Slot, TOPIC,
+        ViewContext, ViewDiagnostics, Workspace,
     },
 };
 

@@ -1,0 +1,28 @@
+[package]
+description            = "Tailor: local interaction log, idle miners, memory files, and improvement lifecycle"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-activity"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono.workspace         = true
+moonframe-core.workspace = true
+rusqlite.workspace       = true
+serde.workspace          = true
+serde_json.workspace     = true
+thiserror.workspace      = true
+tracing.workspace        = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[[bench]]
+harness = false
+name    = "record_bench"
