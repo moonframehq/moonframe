@@ -5,7 +5,8 @@ use {
     std::{
         cell::RefCell,
         collections::{BTreeMap, BTreeSet},
-        path::PathBuf,
+        io::Read as _,
+        path::{Path, PathBuf},
         sync::{
             Arc,
             atomic::{AtomicU64, Ordering},
@@ -110,38 +111,65 @@ pub fn app_icon_files(roots: &Roots) -> BTreeMap<String, PathBuf> {
     files
 }
 
+/// Reads `path` while enforcing [`MAX_APP_ICON_BYTES`] and `remaining` during
+/// the read itself, so a file that grows after opening cannot exhaust memory.
+fn read_bounded(path: &Path, remaining: u64) -> Result<Vec<u8>, String> {
+    let file = std::fs::File::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let meta = file
+        .metadata()
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    if meta.len() > MAX_APP_ICON_BYTES {
+        return Err(format!(
+            "{} is larger than {} KiB",
+            path.display(),
+            MAX_APP_ICON_BYTES / 1024
+        ));
+    }
+    if meta.len() > remaining {
+        return Err(format!(
+            "{}: the app's icons pass {} MiB in all",
+            path.display(),
+            MAX_APP_ICONS_BYTES / (1024 * 1024)
+        ));
+    }
+    let limit = MAX_APP_ICON_BYTES.min(remaining);
+    let mut bytes = Vec::with_capacity(usize::try_from(meta.len().min(limit)).unwrap_or(0));
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    if len > MAX_APP_ICON_BYTES {
+        return Err(format!(
+            "{} is larger than {} KiB",
+            path.display(),
+            MAX_APP_ICON_BYTES / 1024
+        ));
+    }
+    if len > remaining {
+        return Err(format!(
+            "{}: the app's icons pass {} MiB in all",
+            path.display(),
+            MAX_APP_ICONS_BYTES / (1024 * 1024)
+        ));
+    }
+    Ok(bytes)
+}
+
 /// The app folders' icons read, by name: each file's bytes, or why it is
 /// not taken (larger than [`MAX_APP_ICON_BYTES`], unreadable); at most
 /// [`MAX_APP_ICONS`]. Read as the app loads, never as it draws.
 pub fn read_app_icons(roots: &Roots) -> BTreeMap<String, Result<Arc<[u8]>, String>> {
-    let mut total = 0;
+    let mut total: u64 = 0;
     app_icon_files(roots)
         .into_iter()
         .take(MAX_APP_ICONS)
         .map(|(name, path)| {
-            let read = match std::fs::metadata(&path) {
-                Ok(meta) if meta.len() > MAX_APP_ICON_BYTES => Err(format!(
-                    "{} is larger than {} KiB",
-                    path.display(),
-                    MAX_APP_ICON_BYTES / 1024
-                )),
-                Ok(meta) if total + meta.len() > MAX_APP_ICONS_BYTES => Err(format!(
-                    "{}: the app's icons pass {} MiB in all",
-                    path.display(),
-                    MAX_APP_ICONS_BYTES / (1024 * 1024)
-                )),
-                Ok(meta) => {
-                    total += meta.len();
-                    std::fs::read(&path)
-                        .map_err(|error| format!("{}: {error}", path.display()))
-                        .and_then(|bytes| {
-                            shapes_alone(&bytes)
-                                .map_err(|problem| format!("{}: {problem}", path.display()))?;
-                            Ok(Arc::from(bytes))
-                        })
-                },
-                Err(error) => Err(format!("{}: {error}", path.display())),
-            };
+            let remaining = MAX_APP_ICONS_BYTES.saturating_sub(total);
+            let read = read_bounded(&path, remaining).and_then(|bytes| {
+                total = total.saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+                shapes_alone(&bytes).map_err(|problem| format!("{}: {problem}", path.display()))?;
+                Ok(Arc::from(bytes))
+            });
             (name, read)
         })
         .collect()

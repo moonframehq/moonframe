@@ -34,6 +34,15 @@ static FOLDER_ICONS: RwLock<FolderIcons> = RwLock::new(FolderIcons {
 /// never overwrite a newer set of icons.
 static NEXT_RELOAD: AtomicU64 = AtomicU64::new(0);
 
+/// Bumped whenever the installed folder icons change so every window knows to
+/// draw again.
+static ICONS_VERSION: AtomicU64 = AtomicU64::new(0);
+
+/// Current version of the folder icons map; bumps only when icons change.
+pub(crate) fn version() -> u64 {
+    ICONS_VERSION.load(Ordering::Acquire)
+}
+
 fn next_generation() -> u64 {
     NEXT_RELOAD.fetch_add(1, Ordering::AcqRel) + 1
 }
@@ -108,6 +117,7 @@ fn install_app_folders(generation: u64, read: BTreeMap<String, Result<Arc<[u8]>,
         return false;
     }
     kept.icons = icons;
+    ICONS_VERSION.fetch_add(1, Ordering::Release);
     true
 }
 
@@ -129,23 +139,23 @@ const MAX_PARSED_BYTES: usize = 16 * 1024 * 1024;
 static PARSED_BYTES: AtomicUsize = AtomicUsize::new(0);
 
 /// As the app reloads: reads and parses the folders' icons on a thread of
-/// their own, then wakes the window if they changed, so no frame waits on
+/// their own, then wakes every window if they changed, so no frame waits on
 /// the files. (Not in a test build, as [`load_app_folders`].)
-pub(crate) fn reload_app_folders(roots: Roots, wake: Option<rune::Waker>) {
+pub(crate) fn reload_app_folders(roots: Roots, wakers: Vec<rune::Waker>) {
     #[cfg(not(test))]
     {
         let generation = next_generation();
         std::thread::spawn(move || {
             let read = moonframe_core::read_app_icons(&roots);
-            if install_app_folders(generation, read)
-                && let Some(wake) = wake
-            {
-                wake();
+            if install_app_folders(generation, read) {
+                for wake in wakers {
+                    wake();
+                }
             }
         });
     }
     #[cfg(test)]
-    let _ = (roots, wake);
+    let _ = (roots, wakers);
 }
 
 enum ParseError {
@@ -195,7 +205,8 @@ const INHERITED: &[&str] = &[
     "stroke-linecap",
     "stroke-linejoin",
 ];
-const SHAPES: &[&str] = &["path", "rect", "circle", "ellipse", "line"];
+/// Maximum XML nodes parsed for a single icon.
+const MAX_ICON_NODES: u32 = 4096;
 
 thread_local! {
     /// Rune keeps `&'static` icons, so each name is parsed and leaked once;
@@ -209,70 +220,130 @@ fn source(file: &str) -> Option<Cow<'static, [u8]>> {
         .map(|found| found.data)
 }
 
-/// The value of `name` in the tag `tag`.
-fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
-    let at = tag.find(&format!("{name}=\""))? + name.len() + 2;
-    let value = &tag[at..];
-    Some(&value[..value.find('"')?])
-}
-
-/// `shapes` with each `polygon` and `polyline` as the `path` it draws: Rune's
-/// icons have neither, and would leave them out.
-fn as_paths(shapes: &str) -> String {
-    let mut out = String::with_capacity(shapes.len());
-    let mut rest = shapes;
-    while let Some(at) = rest.find("<poly") {
-        let Some(end) = rest[at..].find('>').map(|end| at + end) else {
-            break;
+/// Converts a `polygon` or `polyline`'s `points` attribute into an SVG path `d`.
+fn polygon_path(points_attr: &str, closed: bool) -> String {
+    let numbers: Vec<&str> = points_attr
+        .split([' ', ','])
+        .filter(|number| !number.is_empty())
+        .collect();
+    let mut d = String::new();
+    let (points, _) = numbers.as_chunks::<2>();
+    for (index, [x, y]) in points.iter().enumerate() {
+        let verb = if index == 0 {
+            'M'
+        } else {
+            'L'
         };
-        let tag = &rest[at..end];
-        out.push_str(&rest[..at]);
-        let closed = tag.starts_with("<polygon");
-        let numbers: Vec<&str> = attribute(tag, "points")
-            .unwrap_or_default()
-            .split([' ', ','])
-            .filter(|number| !number.is_empty())
-            .collect();
-        let mut d = String::new();
-        let (points, _) = numbers.as_chunks::<2>();
-        for (index, [x, y]) in points.iter().enumerate() {
-            let verb = if index == 0 {
-                'M'
-            } else {
-                'L'
-            };
-            d.push_str(&format!("{verb}{x} {y} "));
-        }
-        if closed {
-            d.push('Z');
-        }
-        out.push_str(&format!("<path d=\"{}\"/", d.trim_end()));
-        rest = &rest[end..];
+        d.push_str(&format!("{verb}{x} {y} "));
     }
-    out.push_str(rest);
-    out
+    if closed {
+        d.push('Z');
+    }
+    d.trim_end().to_owned()
 }
 
-/// The shapes inside `svg`, each carrying what the root set for them.
+fn write_escaped_attr(out: &mut String, name: &str, value: &str) {
+    out.push(' ');
+    out.push_str(name);
+    out.push_str("=\"");
+    for ch in value.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '"' => out.push_str("&quot;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+}
+
+/// Serializes only parsed shape and `<g>` elements inside `parent`, carrying
+/// root attributes onto each shape and turning `polygon`/`polyline` into
+/// `<path>` elements. Comments, text, unknown tags, and anything outside the
+/// root `<svg>` are never emitted.
+fn emit_children(parent: roxmltree::Node<'_, '_>, carried: &[(&str, &str)], out: &mut String) {
+    for node in parent.children() {
+        if !node.is_element() {
+            continue;
+        }
+        let tag = node.tag_name().name();
+        match tag {
+            "g" => {
+                out.push_str("<g");
+                for attr in node.attributes() {
+                    if attr.namespace().is_none() {
+                        write_escaped_attr(out, attr.name(), attr.value());
+                    }
+                }
+                out.push('>');
+                emit_children(node, carried, out);
+                out.push_str("</g>");
+            },
+            "path" | "rect" | "circle" | "ellipse" | "line" => {
+                out.push('<');
+                out.push_str(tag);
+                for &(name, value) in carried {
+                    if node.attribute(name).is_none() {
+                        write_escaped_attr(out, name, value);
+                    }
+                }
+                for attr in node.attributes() {
+                    if attr.namespace().is_none() {
+                        write_escaped_attr(out, attr.name(), attr.value());
+                    }
+                }
+                out.push_str("/>");
+            },
+            "polygon" | "polyline" => {
+                let d = polygon_path(
+                    node.attribute("points").unwrap_or_default(),
+                    tag == "polygon",
+                );
+                out.push_str("<path");
+                for &(name, value) in carried {
+                    if node.attribute(name).is_none() {
+                        write_escaped_attr(out, name, value);
+                    }
+                }
+                for attr in node.attributes() {
+                    if attr.namespace().is_none() && attr.name() != "points" {
+                        write_escaped_attr(out, attr.name(), attr.value());
+                    }
+                }
+                write_escaped_attr(out, "d", &d);
+                out.push_str("/>");
+            },
+            _ => {},
+        }
+    }
+}
+
+/// The shapes inside `svg`, parsed as XML so single quotes work and comments
+/// or markup outside the root can never be smuggled in, each carrying what the
+/// root set for them.
 fn body(svg: &str) -> Option<(f32, String)> {
-    let start = svg.find("<svg")?;
-    let end = start + svg[start..].find('>')?;
-    let root = &svg[start..end];
-    // A closing tag before the root's end is no SVG: refused, never sliced
-    // backwards (a package's file may be anything).
-    let close = svg.rfind("</svg").filter(|close| *close > end)?;
-    let size = attribute(root, "viewBox")
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: false,
+        nodes_limit: MAX_ICON_NODES,
+        ..roxmltree::ParsingOptions::default()
+    };
+    let doc = roxmltree::Document::parse_with_options(svg, options).ok()?;
+    let root = doc.root_element();
+    if root.tag_name().name() != "svg" {
+        return None;
+    }
+    let size = root
+        .attribute("viewBox")
         .and_then(|view| view.split_whitespace().nth(2)?.parse().ok())
         .unwrap_or(24.);
-    let carried: String = INHERITED
+    let carried: Vec<(&str, &str)> = INHERITED
         .iter()
-        .filter_map(|name| Some(format!(" {name}=\"{}\"", attribute(root, name)?)))
+        .filter_map(|&name| Some((name, root.attribute(name)?)))
         .collect();
-    let mut shapes = as_paths(&svg[end + 1..close]);
-    for shape in SHAPES {
-        shapes = shapes.replace(&format!("<{shape} "), &format!("<{shape}{carried} "));
-    }
-    Some((size, shapes))
+    let mut shapes = String::with_capacity(svg.len());
+    emit_children(root, &carried, &mut shapes);
+    (!shapes.is_empty()).then_some((size, shapes))
 }
 
 /// The icon `name`, parsed on first use; `None` when no SVG has it. An app
@@ -326,11 +397,32 @@ mod tests {
 
     #[test]
     fn polygons_and_polylines_become_paths() {
-        let shapes = as_paths(r#"<polygon points="1 2, 3 4 5 6"/><polyline points="7,8 9,10"/>"#);
+        let (_, shapes) =
+            body(r#"<svg><polygon points="1 2, 3 4 5 6"/><polyline points="7,8 9,10"/></svg>"#)
+                .unwrap();
         assert_eq!(
             shapes,
             r#"<path d="M1 2 L3 4 L5 6 Z"/><path d="M7 8 L9 10"/>"#
         );
+    }
+
+    #[test]
+    fn single_quotes_and_trailing_comments_are_handled_safely() {
+        let (view, shapes) = body(
+            "<svg viewBox='0 0 16 16' fill='none' stroke='currentColor'><path d='M2 2h20'/></svg>",
+        )
+        .unwrap();
+        assert!((view - 16.).abs() < f32::EPSILON);
+        assert_eq!(
+            shapes,
+            r#"<path fill="none" stroke="currentColor" d="M2 2h20"/>"#
+        );
+        // A trailing comment containing `</svg` and markup must never leak into `shapes`.
+        let (_, shapes) = body(
+            r#"<svg viewBox="0 0 24 24"><path d="M0 0"/></svg><!--x<image href="y.png"/>z</svg w-->"#,
+        )
+        .unwrap();
+        assert_eq!(shapes, r#"<path d="M0 0"/>"#);
     }
 
     #[test]
@@ -453,15 +545,21 @@ mod tests {
             )),
         )]
         .into();
+        let before = version();
         assert!(!install_app_folders(older_gen, older.clone()));
+        assert_eq!(version(), before);
         assert!(install_app_folders(newer_gen, newer.clone()));
+        let after = version();
+        assert!(after > before);
         let drawn = icon(&IconName::new("app-rune-order").unwrap()).unwrap();
         assert!(drawn.body.contains("rect"), "{}", drawn.body);
         assert!(!install_app_folders(older_gen, older));
+        assert_eq!(version(), after);
         let drawn = icon(&IconName::new("app-rune-order").unwrap()).unwrap();
         assert!(drawn.body.contains("rect"), "{}", drawn.body);
-        // Unchanged reload returns false so an idle window is not woken.
+        // Unchanged reload returns false and keeps version steady so an idle window is not woken.
         let same_gen = next_generation();
         assert!(!install_app_folders(same_gen, newer));
+        assert_eq!(version(), after);
     }
 }

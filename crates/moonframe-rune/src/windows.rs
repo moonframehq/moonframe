@@ -18,7 +18,7 @@ use {
         WindowState, Workspace,
     },
     rune::{
-        App, AppHandle, AppSpec, Chrome, MacWindowOptions, Tx, WindowHandle, WindowOptions,
+        App, AppHandle, AppSpec, Chrome, MacWindowOptions, Tx, Waker, WindowHandle, WindowOptions,
         WindowSpec,
     },
     std::{
@@ -55,6 +55,8 @@ pub(crate) struct Shared {
     field_windows: RefCell<HashMap<String, String>>,
     /// Every window's handle, to wake it for such a change.
     handles: RefCell<Vec<AppHandle<Ui>>>,
+    /// Every window's thread-safe waker, to wake all windows from background tasks.
+    wakers: RefCell<Vec<Waker>>,
     /// The main window's, which does what mods ask of the app.
     main: RefCell<Option<AppHandle<Ui>>>,
     /// When the user last clicked or chose something, and when each mod's
@@ -79,6 +81,7 @@ impl Shared {
             generation: Cell::new(0),
             field_windows: RefCell::default(),
             handles: RefCell::default(),
+            wakers: RefCell::default(),
             main: RefCell::default(),
             acted: Cell::default(),
             opening: RefCell::default(),
@@ -158,6 +161,16 @@ impl Shared {
     /// Every window's handle: they share the menu bar's items.
     pub(crate) fn handles(&self) -> Vec<AppHandle<Ui>> {
         self.handles.borrow().clone()
+    }
+
+    /// Registers a window's thread-safe waker so background work wakes every window.
+    pub(crate) fn add_waker(&self, waker: Waker) {
+        self.wakers.borrow_mut().push(waker);
+    }
+
+    /// Every window's thread-safe waker.
+    pub(crate) fn wakers(&self) -> Vec<Waker> {
+        self.wakers.borrow().clone()
     }
 }
 
