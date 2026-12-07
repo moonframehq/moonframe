@@ -154,8 +154,8 @@ impl Event {
         Self {
             id: 0,
             time_ms: now_ms(),
-            app: app.into(),
-            module: module.into(),
+            app: sanitize_name(&app.into()),
+            module: sanitize_name(&module.into()),
             instance: None,
             view_path: None,
             via,
@@ -180,8 +180,8 @@ impl Event {
         Self {
             id: 0,
             time_ms: now_ms(),
-            app: app.into(),
-            module: module.into(),
+            app: sanitize_name(&app.into()),
+            module: sanitize_name(&module.into()),
             instance: None,
             view_path: None,
             via,
@@ -338,6 +338,18 @@ impl ActivityLog {
         let Some(writer) = &self.writer else {
             return false;
         };
+        sanitize_in_place(&mut event.app);
+        sanitize_in_place(&mut event.module);
+        if let Some(instance) = event.instance.as_mut() {
+            sanitize_in_place(instance);
+        }
+        if let Some(view_path) = event.view_path.as_mut() {
+            sanitize_in_place(view_path);
+        }
+        sanitize_in_place(&mut event.msg_name);
+        for field in &mut event.msg_fields {
+            sanitize_in_place(field);
+        }
         let prev = self.last_event_ms.swap(event.time_ms, Ordering::Relaxed);
         if event.dur_ms.is_none() && prev > 0 && event.time_ms >= prev {
             let delta = event.time_ms.saturating_sub(prev);
@@ -605,29 +617,36 @@ pub fn extract_msg_shape(msg: &Data) -> (String, Vec<String>) {
     }
 }
 
-/// Sanitizes an action or field name: strips control characters, caps length,
-/// and replaces anything that looks like free-form user prose or markup with `<text>`.
-fn sanitize_name(raw: &str) -> String {
+/// Returns `true` when `s` is already a short identifier token with no
+/// whitespace, control characters, quotes, or markup.
+fn is_clean_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= MAX_NAME_LEN
+        && !s.starts_with('#')
+        && s.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b':' | b'.' | b'/' | b'#')
+        })
+}
+
+/// Sanitizes an action, module, instance, or field name: rejects whitespace
+/// (including single-space command fragments), control characters, markup,
+/// and strings over `MAX_NAME_LEN`, replacing them with `<text>`.
+pub fn sanitize_name(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return "empty".to_owned();
     }
-    // Reject anything that looks like pasted text, markup, or multi-word prose
-    // so user content or prompt-injection tokens cannot sneak in as action names.
-    if trimmed.contains(['\n', '\r']) || trimmed.len() > MAX_NAME_LEN {
-        return "<text>".to_owned();
-    }
-    let spaces = trimmed.chars().filter(|c| c.is_whitespace()).count();
-    if spaces >= 2 {
-        return "<text>".to_owned();
-    }
-    if !trimmed
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.' | '/' | ' '))
-    {
+    if !is_clean_name(trimmed) {
         return "<text>".to_owned();
     }
     trimmed.to_owned()
+}
+
+fn sanitize_in_place(field: &mut String) {
+    if field == "<text>" || is_clean_name(field) {
+        return;
+    }
+    *field = sanitize_name(field);
 }
 
 /// Formats a UTC epoch day (`time_ms / 86_400_000`) as `YYYY-MM-DD`.

@@ -21,7 +21,7 @@ mod tailor;
 pub(super) use tailor::TailorHub;
 use {
     super::*,
-    moonframe_activity::{Event, Via, miners::SLOW_FRAME_MS},
+    moonframe_activity::{Event, Via, miners::SLOW_FRAME_MS, sanitize_name},
     std::time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -134,8 +134,19 @@ impl MoonframeApp {
         }
         let mut event = match action {
             Action::Send { to, msg } => {
-                let target = to.as_deref().unwrap_or(from);
-                let (module, instance) = split_target(target);
+                // Only record `to` when it resolves to a real mounted slot;
+                // otherwise fall back to `from` so an untrusted mod cannot
+                // smuggle arbitrary text via a fake target like `"shell/" .. secret`.
+                let resolved = to
+                    .as_deref()
+                    .and_then(|raw| self.workspace.recipient(from, raw));
+                let target = match resolved.as_deref() {
+                    Some(t) if self.workspace.slot(t).is_some() => t,
+                    _ => from,
+                };
+                let (raw_module, raw_instance) = split_target(target);
+                let module = sanitize_name(raw_module);
+                let instance = raw_instance.map(|i| sanitize_name(&i));
                 let is_palette = module.contains("palette")
                     || instance.as_deref().is_some_and(|i| i.contains("palette"));
                 // Preserve `Via::Type` on palette fields so palette-miss miners
@@ -153,14 +164,25 @@ impl MoonframeApp {
                 Event::new(log.app_name(), from, via, format!("command:{command:?}"))
             },
             Action::Browser { to, id, command } => {
-                let owner = to.as_deref().unwrap_or(from);
-                let mut ev = Event::new(log.app_name(), owner, via, format!("browser:{command:?}"));
-                ev.instance = Some(id.clone());
+                let owner = to
+                    .as_deref()
+                    .filter(|t| self.workspace.slot(t).is_some())
+                    .unwrap_or(from);
+                let (raw_module, _) = split_target(owner);
+                let mut ev = Event::new(
+                    log.app_name(),
+                    raw_module,
+                    via,
+                    format!("browser:{command:?}"),
+                );
+                ev.instance = Some(sanitize_name(id));
                 ev
             },
             Action::Window(name) => {
                 let mut ev = Event::new(log.app_name(), from, Via::Window, "window:mod_open");
-                ev.instance = Some(name.clone());
+                if self.workspace.slot(name).is_some() {
+                    ev.instance = Some(sanitize_name(name));
+                }
                 ev
             },
         };
@@ -188,7 +210,7 @@ impl MoonframeApp {
         }
         let (module, _) = split_target(owner);
         let mut ev = Event::new(log.app_name(), module, Via::Type, "type");
-        ev.instance = Some(field_id.to_owned());
+        ev.instance = Some(sanitize_name(field_id));
         log.record(ev);
         self.hub.update(cx, |hub, cx| hub.note_activity(cx));
     }

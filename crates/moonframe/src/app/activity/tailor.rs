@@ -405,35 +405,64 @@ impl Hub {
                     AutoWork::None
                 })
                 .await;
-            let _ = hub.update(cx, |hub, cx| {
-                // Recheck inactivity after background mining: if the user
-                // resumed typing/clicking while mining ran, do NOT start an
-                // automatic agent run (which could edit files while they work);
-                // instead restart the idle timer for the remaining quiet window.
-                let still_idle = hub
-                    .tailor
-                    .as_ref()
-                    .is_some_and(|t| t.last_input.elapsed() >= IDLE_MINE_DELAY);
-                if still_idle {
-                    match work {
-                        AutoWork::None => {},
-                        AutoWork::Writer(prepared) => {
-                            let _ = hub.start_prepared_writer(*prepared);
-                        },
-                        AutoWork::Proposer(prepared) => {
-                            let _ = hub.start_prepared_proposer(*prepared);
-                        },
+            match work {
+                AutoWork::None => {
+                    let _ = hub.update(cx, |hub, _| {
+                        if let Some(tailor) = hub.tailor.as_mut() {
+                            tailor.idle_task = None;
+                        }
+                    });
+                },
+                work => {
+                    // Keep prepared agent work across any user input that
+                    // arrived while mining ran: wait for the next quiet window
+                    // instead of dropping it and hitting the one-hour
+                    // `last_mined_at` cooldown.
+                    let mut pending_work = Some(work);
+                    loop {
+                        let remaining = hub
+                            .update(cx, |hub, _| {
+                                let rem = match hub.tailor.as_mut() {
+                                    None => return None,
+                                    Some(tailor)
+                                        if !tailor.log.is_recording()
+                                            || tailor.consent_epoch != consent_epoch =>
+                                    {
+                                        tailor.idle_task = None;
+                                        return None;
+                                    },
+                                    Some(tailor) => {
+                                        IDLE_MINE_DELAY.saturating_sub(tailor.last_input.elapsed())
+                                    },
+                                };
+                                if !rem.is_zero() {
+                                    return Some(rem);
+                                }
+                                if let Some(work) = pending_work.take() {
+                                    match work {
+                                        AutoWork::None => {},
+                                        AutoWork::Writer(prepared) => {
+                                            let _ = hub.start_prepared_writer(*prepared);
+                                        },
+                                        AutoWork::Proposer(prepared) => {
+                                            let _ = hub.start_prepared_proposer(*prepared);
+                                        },
+                                    }
+                                }
+                                if let Some(tailor) = hub.tailor.as_mut() {
+                                    tailor.idle_task = None;
+                                }
+                                None
+                            })
+                            .ok()
+                            .flatten();
+                        match remaining {
+                            Some(rem) => cx.background_executor().timer(rem).await,
+                            None => break,
+                        }
                     }
-                    if let Some(tailor) = hub.tailor.as_mut() {
-                        tailor.idle_task = None;
-                    }
-                } else {
-                    if let Some(tailor) = hub.tailor.as_mut() {
-                        tailor.idle_task = None;
-                    }
-                    hub.schedule_idle_timer(cx);
-                }
-            });
+                },
+            }
         }));
     }
 
