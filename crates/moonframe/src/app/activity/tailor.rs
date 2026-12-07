@@ -146,7 +146,7 @@ impl TailorHub {
         })
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix, feature = "markdown"))]
     #[allow(clippy::expect_used)]
     pub(in crate::app) fn open_in_memory(bg: BackgroundExecutor) -> Self {
         let log =

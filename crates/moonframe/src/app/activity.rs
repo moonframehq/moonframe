@@ -231,7 +231,7 @@ impl MoonframeApp {
         log.record(Event::new(log.app_name(), "host", Via::Window, name));
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix, feature = "markdown"))]
     pub(crate) fn enable_test_activity(&mut self, cx: &mut Context<Self>) {
         let log = self.hub.update(cx, |hub, cx| {
             let tailor = TailorHub::open_in_memory(cx.background_executor().clone());

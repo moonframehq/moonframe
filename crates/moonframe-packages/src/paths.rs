@@ -596,12 +596,10 @@ mod cask_tests {
         assert!(packages::has_installed_app(&profile_dir));
 
         // Linked local app folder is the user's own source -> false.
+        let pkg_url = toml::Value::String(pkg_dir.to_string_lossy().into_owned());
         std::fs::write(
             profile_dir.join("packages.toml"),
-            format!(
-                "[package.\"local/notes\"]\nurl = \"{}\"\nlink = true\n",
-                pkg_dir.display()
-            ),
+            format!("[package.\"local/notes\"]\nurl = {pkg_url}\nlink = true\n"),
         )
         .unwrap();
         assert!(!packages::has_installed_app(&profile_dir));
