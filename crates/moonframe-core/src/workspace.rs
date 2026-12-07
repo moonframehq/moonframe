@@ -826,6 +826,7 @@ impl Workspace {
             .iter()
             .map(|error| ("style", error))
             .chain(self.words_errors.iter().map(|error| ("locales", error)))
+            .chain(self.scope_problems())
             .chain(modules)
             .chain(components)
             .chain(demos)
