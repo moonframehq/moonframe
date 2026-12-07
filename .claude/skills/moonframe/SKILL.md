@@ -2112,7 +2112,9 @@ Picking a font for the user:
   that names one for it), and answers as one ancestor (its last class a
   rule names). A button's opacity goes on a box around it, so its own
   `:hover` opacity works too. Rune shows such an element as if its
-  ancestor were hovered (its colors and opacity only).
+  ancestor were hovered (its colors and opacity only), and raises an
+  element's opacity to its own `:hover` opacity so hover-revealed controls
+  stay visible.
 
 **Classes and inline styles.** These elements take `class = "a b"` (or
 `{ "a", "b" }`), `style = { ...same properties... }` and `state = "name"`:
