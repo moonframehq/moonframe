@@ -15,8 +15,8 @@ use {
     },
 };
 
-/// What a mod's look, behaviour and words come from.
-const WATCHED: &[&str] = &["luau", "toml", "ftl"];
+/// What a mod's look, behaviour and words come from, and the app's icons.
+const WATCHED: &[&str] = &["luau", "toml", "ftl", "svg"];
 
 pub(crate) struct Watching {
     _watcher: RecommendedWatcher,
@@ -131,6 +131,7 @@ impl Ui {
             let waiting = self.workspace_mut().take_requests();
             self.shared.before_load.borrow_mut().extend(waiting);
             self.workspace_mut().reload();
+            crate::icons::reload_app_folders(self.workspace().roots().clone(), self.icon_wakers());
             self.shared.loaded.set(true);
         }
         if providers && let Some(running) = &mut self.providers {

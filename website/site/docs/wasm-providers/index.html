@@ -608,7 +608,9 @@ Components window. Its <code>style.luau</code> takes only <code>rules</code>, wh
 the entry draws (under its mod's own <code>styles</code>, over the app's stylesheet) and
 may name the app's colors; colors, fonts and the other stylesheet keys belong
 to the app and are refused. Both reload live with the entry; a broken
-<code>style.luau</code> keeps its last good rules and reports through <code>on_entry_status</code>.</p>
+<code>style.luau</code> keeps its last good rules and reports through <code>on_entry_status</code>,
+and among the workspace's problems as <code>&lt;entry&gt;/style.luau</code>, so <code>--check</code> fails
+on it as on the app's own stylesheet.</p>
 <p><strong>Built-in miniapps.</strong> A miniapp shipped inside the host binary needs no files
 on disk: embed its folder with <code>rust-embed</code> and select it with
 <code>entry_embedded</code>. It is written to

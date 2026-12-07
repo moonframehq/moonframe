@@ -362,6 +362,7 @@ impl<'w> Painter<'w> {
             .collect();
         // A `#heading` link scrolls there; the rest goes to the mod.
         let link = markdown.link.clone();
+        let held = markdown.held;
         let owner = place.owner.to_owned();
         let to = markdown.to.clone().unwrap_or_else(|| owner.clone());
         let document = RuneMarkdown::new(source)
@@ -383,6 +384,11 @@ impl<'w> Painter<'w> {
                         if let Some(document) = ui.documents.get_mut().get_mut(&path) {
                             document.pending = Some(outline.block_at(at));
                         }
+                    },
+                    // Rune tells no key press from a click: one click.
+                    (None, Some(msg)) if held => {
+                        let keys = ui.workspace().modifiers();
+                        ui.send(&owner, &to, Markdown::clicked(msg, url, keys, 1));
                     },
                     (None, Some(msg)) => ui.send(&owner, &to, Markdown::message(msg, url)),
                     (None, None) => {},

@@ -275,7 +275,7 @@ pub(super) fn link_click(
     shared: &SharedRef,
 ) -> impl Fn(&SharedString, &ClickEvent, &mut Window, &mut App) + Send + Sync + 'static {
     let shared = shared.clone();
-    move |url, _, window, cx| {
+    move |url, event, window, cx| {
         if let Some(fragment) = url.strip_prefix('#')
             && jump(&shared, cx, |outline| {
                 outline.anchor(fragment).map(|heading| heading.at)
@@ -287,7 +287,18 @@ pub(super) fn link_click(
             return;
         };
         if let Some(link) = &shared.link {
-            let msg = Markdown::message(link, url);
+            let msg = if shared.held {
+                // A key press on a focused link is no click: 0.
+                let clicks = if event.is_keyboard() {
+                    0
+                } else {
+                    u32::try_from(event.click_count()).unwrap_or(u32::MAX)
+                };
+                let held = crate::render::pointer::held(&event.modifiers());
+                Markdown::clicked(link, url, held, clicks)
+            } else {
+                Markdown::message(link, url)
+            };
             send(
                 &shared.app,
                 &shared.owner,

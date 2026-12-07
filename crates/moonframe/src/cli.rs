@@ -2,347 +2,30 @@
 //! `--catalogue`, and the `mod`, `app`, `init` and `bundle` commands.
 
 use {
-    crate::{
-        app::MoonframeApp,
-        backends::Backends,
-        launch::{AppSource, Moonframe},
-        packages,
-        paths::{self, Folders},
-        profiles,
-    },
+    crate::{app::MoonframeApp, backends::Backends, launch::Moonframe, packages, paths, profiles},
     gpui_kit::{
         AppContext as _, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions,
         component::{ActiveTheme as _, Root},
         point, px, size,
     },
-    moonframe_core::{AppLayer, Chrome, Roots, Titlebar, Workspace},
+    moonframe_core::{Chrome, Roots, Titlebar, Workspace},
+    moonframe_providers::Capabilities,
     std::{
         fs,
-        path::{Path, PathBuf},
+        path::PathBuf,
         process::ExitCode,
         sync::{Arc, atomic::Ordering},
     },
 };
 
+// keep-sorted start
+mod args;
+mod early;
 mod own_options;
+// keep-sorted end
 
-pub(crate) use own_options::OWN_OPTIONS;
-use own_options::Own;
-
-const USAGE: &str = "\
-moonframe: a window laid out by Luau modules
-
-Usage: moonframe [OPTIONS] [DIR]
-       moonframe [--user DIR] [--profile NAME] mod <COMMAND>
-                                         install and share mods; see `mod help`
-       moonframe [--user DIR] app <COMMAND>
-                                         install whole apps as profiles; see `app help`
-       moonframe [--user DIR] [--profile NAME] history [COMMAND]
-                                         undo and redo changes to your folder;
-                                         see `history help`
-       moonframe [--user DIR] [--profile NAME] doctor [--fix | --rollback]
-                                         find what in your folder breaks the app,
-                                         and move it aside; see `doctor help`
-       moonframe [--profile NAME] mockup check|render|page|open|close FILE
-                                         draw ideas for a UI with the app's own
-                                         components; see `mockup help`
-       moonframe [--profile NAME] variants new|check|draw|page|open|watch|try|apply DIR
-                                         versions of the whole app side by side, each
-                                         drawn as the real app; see `variants help`
-       moonframe init [DIR] [--name NAME] [--path CHECKOUT]
-                                         start an app of your own on the Moonframe
-                                         library, or add one to a crate; see `init help`
-       moonframe [--profile NAME] pane new [--agent NAME] [--cwd DIR] [PROMPT...]
-                                         open a terminal tab in the running window,
-                                         with an agent in it; see `pane help`
-       moonframe bundle [--dist DIR] [OUT]
-                                         build this app's bundle (for apps on the
-                                         library; the starter's is `just bundle`)
-
-  DIR           the built-in app folder: main.luau, style.luau, mods/, providers/
-                (default: Contents/Resources/app in the bundle, else app
-                beside the executable, else ./app)
-
-The user's folder goes over it: a mod or provider there replaces the
-built-in one of the same name, a main.luau replaces the shell, and a
-style.luau is merged over the built-in one. Packages installed with
-`moonframe mod install` go between the two.
-
-Options:
-  --user DIR    the user's folder (default: $XDG_CONFIG_HOME/moonframe,
-                or ~/.config/moonframe)
-  --no-user     the built-in app alone
-  --profile NAME
-                run the profile NAME: another app, kept in profiles/NAME in
-                the user's folder, often one installed with `moonframe app
-                install`. Its packages and mods are its own; only your
-                style.luau and theme follow you into it
-  --check       load every module, report problems, and exit without a window
-  --release     Developer Mode off for this run: no Components…, Inspect
-                Element, or Reload Modules (Developer Mode in the app menu
-                switches it, and is kept)
-  --dev         Developer Mode on for this run
-  --background  open the window without bringing the app forward (for
-                screenshots and scripts while someone is working)
-  --component NAME
-                open the components window on NAME as well
-  --preview-only
-                with --component, show only NAME's preview, filling the
-                components window (for screenshots of it)
-  --catalogue   print the component catalogue (markdown) and exit; fails if a
-                component is broken or says nothing of when to use it
-  -h, --help    show this help";
-
-struct Args {
-    folders: Folders,
-    /// The host's selected source checkout, never its embedded-file cache.
-    checkout: Option<PathBuf>,
-    check: bool,
-    /// Open without activating the app or focusing its window.
-    background: bool,
-    /// The components window shows the chosen preview alone.
-    preview_only: bool,
-    /// `--release`, or `--dev` (`Some(false)`); else as the bundle says.
-    release: Option<bool>,
-    catalogue: bool,
-    component: Option<String>,
-    /// The words after `mod`, for the package manager.
-    packages: Option<Vec<String>>,
-    /// The words after `app`, for profiles.
-    apps: Option<Vec<String>>,
-    /// The words after `history`, to undo changes to the folder.
-    history: Option<Vec<String>>,
-    /// The words after `doctor`, to find broken files in the folder.
-    doctor: Option<Vec<String>>,
-    /// The words after `mockup`, to draw ideas from the components.
-    mockup: Option<Vec<String>>,
-    /// The words after `variants`, to compare versions of the whole app.
-    variants: Option<Vec<String>>,
-    /// The words after `init`, to start an app on the library.
-    init: Option<Vec<String>>,
-    /// The words after `bundle`, to bundle an app on the library.
-    bundle: Option<Vec<String>>,
-    /// The words after `pane`, for the running window.
-    panes: Option<Vec<String>>,
-    /// Links to the app's scheme on the command line, as Windows passes
-    /// one; never the value of an option (`--user notes:work`).
-    links: Vec<String>,
-}
-
-fn usage() -> &'static str {
-    if cfg!(feature = "sealed") {
-        "Usage: moonframe [--check] [--no-user | --user DIR] [--background]\n\n\
-         This sealed executable runs only its bundled app. Settings and state\n\
-         persist, but user source overlays and development tools are unavailable.\n\
-         Rebuild the app to add capabilities removed from this executable."
-    } else {
-        USAGE
-    }
-}
-
-fn parse_args(
-    argv: Vec<String>,
-    host: Option<&AppSource>,
-    keep: &[String],
-    project: Option<&Path>,
-) -> Result<Option<Args>, String> {
-    let mut builtin = None;
-    let mut user = paths::user();
-    let bundled = paths::bundled();
-    let mut check = false;
-    let mut catalogue = false;
-    let mut background = false;
-    let mut preview_only = false;
-    let mut release = None;
-    let mut component = None;
-    let mut packages = None;
-    let mut apps = None;
-    let mut init = None;
-    let mut history = None;
-    let mut doctor = None;
-    let mut mockup = None;
-    let mut variants = None;
-    let mut child = crate::variants::Child::default();
-    let mut bundle = None;
-    let mut panes = None;
-    let mut profile = None;
-    let mut links = Vec::new();
-    let mut args = argv.into_iter();
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "-h" => return Ok(None),
-            // A link to the app's scheme, as Windows passes one: the window's.
-            link if moonframe_packages::relaunch::is_link(link) => links.push(arg),
-            flag if crate::variants::Child::owns(flag) => {
-                child.take(flag, args.next())?;
-            },
-            flag if flag.starts_with('-') => {
-                let own = flag
-                    .strip_prefix("--")
-                    .and_then(Own::named)
-                    .ok_or_else(|| format!("unknown option: {flag}"))?;
-                let value = match own.needs() {
-                    Some(what) => args.next().ok_or_else(|| format!("{flag} needs {what}"))?,
-                    None => String::new(),
-                };
-                match own {
-                    Own::Background => background = true,
-                    Own::Catalogue => catalogue = true,
-                    Own::Check => check = true,
-                    Own::Component => component = Some(value),
-                    Own::Dev => release = Some(false),
-                    Own::Help => return Ok(None),
-                    Own::NoUser => user = None,
-                    Own::PreviewOnly => preview_only = true,
-                    Own::Profile => {
-                        if !packages::valid_name(&value) {
-                            return Err(format!(
-                                "`{value}` is not a profile name: use a-z, 0-9, - and _"
-                            ));
-                        }
-                        profile = Some(value);
-                    },
-                    Own::Release => release = Some(true),
-                    Own::User => user = Some(PathBuf::from(value)),
-                }
-            },
-            "mod" | "mods" if builtin.is_none() => {
-                packages = Some(args.by_ref().collect());
-            },
-            "history" if builtin.is_none() => history = Some(args.by_ref().collect()),
-            "doctor" if builtin.is_none() => doctor = Some(args.by_ref().collect()),
-            // Like `app`, a folder's name too: the command only before its words.
-            "mockup" | "mockups" if builtin.is_none() => {
-                let rest: Vec<String> = args.by_ref().collect();
-                if rest
-                    .first()
-                    .is_some_and(|word| crate::mockup::COMMANDS.contains(&word.as_str()))
-                {
-                    mockup = Some(rest);
-                } else {
-                    builtin = Some(PathBuf::from(&arg));
-                    args = rest.into_iter();
-                }
-            },
-            // Like `app`, a folder's name too: the command only before its words.
-            "variants" | "variant" if builtin.is_none() => {
-                let rest: Vec<String> = args.by_ref().collect();
-                if rest
-                    .first()
-                    .is_some_and(|word| crate::variants::COMMANDS.contains(&word.as_str()))
-                {
-                    variants = Some(rest);
-                } else {
-                    builtin = Some(PathBuf::from(&arg));
-                    args = rest.into_iter();
-                }
-            },
-            // After DIR, as an agent runs it with the check command's
-            // folders: `moonframe --user U DIR variants open X`.
-            "variants" | "variant" if variants.is_none() => {
-                let rest: Vec<String> = args.by_ref().collect();
-                if !rest
-                    .first()
-                    .is_some_and(|word| crate::variants::COMMANDS.contains(&word.as_str()))
-                {
-                    return Err(format!("unexpected argument: {arg}"));
-                }
-                variants = Some(rest);
-            },
-            "init" if builtin.is_none() => init = Some(args.by_ref().collect()),
-            "bundle" if builtin.is_none() => bundle = Some(args.by_ref().collect()),
-            "pane" | "panes" if builtin.is_none() => panes = Some(args.by_ref().collect()),
-            // `app` is also the app folder's usual name (`moonframe app`),
-            // so it is the command only before one of its words.
-            "app" | "apps" if builtin.is_none() => {
-                let rest: Vec<String> = args.by_ref().collect();
-                if rest
-                    .first()
-                    .is_some_and(|word| profiles::COMMANDS.contains(&word.as_str()))
-                {
-                    apps = Some(rest);
-                } else {
-                    builtin = Some(PathBuf::from(&arg));
-                    args = rest.into_iter();
-                }
-            },
-            path if builtin.is_none() => builtin = Some(PathBuf::from(path)),
-            extra => return Err(format!("unexpected argument: {extra}")),
-        }
-    }
-    if cfg!(feature = "sealed") {
-        if bundle.is_some() {
-            return Err("a sealed executable cannot build app bundles".to_owned());
-        }
-        let app = bundled
-            .as_ref()
-            .ok_or("a sealed executable must run inside its app bundle")?;
-        if builtin.is_some() || profile.as_ref().is_some_and(|name| name != &app.name) {
-            return Err("a sealed executable only runs its bundled app".to_owned());
-        }
-    }
-    if !cfg!(feature = "studio")
-        && (init.is_some()
-            || apps.is_some()
-            || packages.is_some()
-            || history.is_some()
-            || doctor.is_some()
-            || mockup.is_some()
-            || variants.is_some()
-            || catalogue
-            || component.is_some()
-            || preview_only
-            || release == Some(false))
-    {
-        return Err(
-            "this build does not include development tools or package installation".to_owned(),
-        );
-    }
-    child.start();
-    // An app on the library: DIR is its own folder, over the toolbox.
-    let (builtin, host, checkout) = match host {
-        Some(source) => {
-            let selected = builtin.or_else(|| paths::resources().map(|dir| dir.join("app")));
-            let checkout = crate::branch_bar::host_dir(source, selected.as_deref(), project);
-            let app = selected.unwrap_or_else(|| crate::embed::host_app(source));
-            (
-                crate::embed::toolbox_folder(),
-                Some(AppLayer {
-                    path: app,
-                    keep: keep.to_vec(),
-                }),
-                checkout,
-            )
-        },
-        None => (builtin.unwrap_or_else(crate::embed::builtin), None, None),
-    };
-    Ok(Some(Args {
-        checkout,
-        folders: Folders {
-            builtin,
-            host,
-            user,
-            profile: profile.or_else(|| bundled.as_ref().map(|bundle| bundle.name.clone())),
-            bundled,
-        },
-        check,
-        catalogue,
-        background,
-        preview_only,
-        release,
-        component,
-        packages,
-        apps,
-        history,
-        doctor,
-        mockup,
-        variants,
-        init,
-        bundle,
-        panes,
-        links,
-    }))
-}
+use args::{Command, parse_args, usage};
+pub(crate) use {early::hand_over_if_running, own_options::OWN_OPTIONS};
 
 /// Where Developer Mode's choice is kept, the profile's own.
 fn developer_file(profile: Option<&str>) -> PathBuf {
@@ -372,17 +55,13 @@ pub(crate) fn problems(roots: Roots) -> Vec<(String, String)> {
 }
 
 fn problems_in(workspace: &Workspace, roots: &Roots) -> Vec<(String, String)> {
-    problems_with(
-        workspace,
-        roots,
-        &moonframe_providers::Capabilities::default(),
-    )
+    problems_with(workspace, roots, &Capabilities::default())
 }
 
 fn problems_with(
     workspace: &Workspace,
     roots: &Roots,
-    capabilities: &moonframe_providers::Capabilities,
+    capabilities: &Capabilities,
 ) -> Vec<(String, String)> {
     let mut problems: Vec<(String, String)> = workspace
         .problems()
@@ -398,9 +77,11 @@ fn problems_with(
 }
 
 /// Loads every module headlessly: what an agent runs after an edit.
-fn check(roots: Roots, capabilities: moonframe_providers::Capabilities) -> ExitCode {
-    let workspace = crate::capabilities::open(roots.clone(), false, None);
+fn check(roots: Roots, capabilities: Capabilities, host: crate::app_icons::Host) -> ExitCode {
+    let workspace =
+        crate::app_icons::noting(|| crate::capabilities::open(roots.clone(), false, None));
     let mut problems = problems_with(&workspace, &roots, &capabilities);
+    problems.extend(crate::app_icons::missing(&roots, host.as_ref()));
     // What the open window hit drawing with its real state and data, which
     // this headless load cannot see.
     let seen = crate::live::seen(&roots);
@@ -557,7 +238,20 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         eprintln!("`{name}` cannot name an app: use a-z, 0-9, - and _");
         return ExitCode::from(2);
     }
-    let _ = crate::IDENTITY.set(launch.identity.clone());
+    // Set already by an early `hand_over_if_running`: that one stands, so
+    // it should name the same app.
+    if let Err(asked) = crate::IDENTITY.set(launch.identity.clone())
+        && let Some(set) = crate::IDENTITY.get()
+        && (set.name != asked.name || set.id != asked.id)
+    {
+        tracing::warn!(
+            "`hand_over_if_running` ran as {} ({}); this run is {} ({}) but keeps the first",
+            set.name,
+            set.id,
+            asked.name,
+            asked.id
+        );
+    }
     // Embedded miniapps wait for the cache, which the identity names.
     let unwritten = launch.entries.set_files_dir(paths::cache().join("entries"));
     if !unwritten.is_empty() {
@@ -590,14 +284,14 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         },
     };
     if cfg!(feature = "studio")
-        && let Some(words) = &args.init
+        && let Some(Command::Init(words)) = &args.command
     {
         return crate::init::run(words);
     }
     // Packaging copies this executable, so hosts without developer tools
     // must be able to bundle themselves too.
     if !cfg!(feature = "sealed")
-        && let Some(words) = &args.bundle
+        && let Some(Command::Bundle(words)) = &args.command
     {
         return crate::bundle::run(&args.folders, words);
     }
@@ -613,7 +307,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         );
     }
     if cfg!(feature = "studio")
-        && let Some(words) = &args.apps
+        && let Some(Command::Apps(words)) = &args.command
     {
         let Some(user) = &folders.user else {
             eprintln!(
@@ -635,7 +329,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         );
         return ExitCode::from(2);
     }
-    if let Some(words) = &args.panes {
+    if let Some(Command::Panes(words)) = &args.command {
         // A window without the user's folder takes no requests.
         let Some(user) = &folders.user else {
             eprintln!(
@@ -647,7 +341,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         return crate::panes::run(user, folders.profile.as_deref(), &folders.title(), words);
     }
     if cfg!(feature = "studio")
-        && let Some(words) = &args.packages
+        && let Some(Command::Packages(words)) = &args.command
     {
         let Some(own) = folders.own() else {
             eprintln!(
@@ -659,7 +353,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         return packages::run(&own, words);
     }
     if cfg!(feature = "studio")
-        && let Some(words) = &args.history
+        && let Some(Command::History(words)) = &args.command
     {
         let paths = editable_entries
             .iter()
@@ -668,7 +362,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         return crate::history::run(&folders, &paths, words);
     }
     if cfg!(feature = "studio")
-        && let Some(words) = args.doctor
+        && let Some(Command::Doctor(words)) = args.command
     {
         let entries = launch.entries.clone();
         let paths = editable_entries
@@ -678,14 +372,14 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         return on_a_view_stack(move || crate::doctor::run(&folders, &entries, &paths, &words));
     }
     if cfg!(feature = "studio")
-        && let Some(words) = args.mockup
+        && let Some(Command::Mockup(words)) = args.command
     {
         let roots = launch.entries.apply(folders.roots());
         let own = folders.own();
         return on_a_view_stack(move || crate::mockup::run(&roots, own.as_deref(), &words));
     }
     if cfg!(feature = "studio")
-        && let Some(words) = args.variants
+        && let Some(Command::Variants(words)) = args.command
     {
         let roots = launch.entries.apply(folders.roots());
         // Each variant runs in the Developer Mode this run would.
@@ -697,7 +391,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
     }
     if args.check {
         let roots = launch.entries.apply(folders.roots());
-        return on_a_view_stack(move || check(roots, launch.providers.capabilities));
+        return on_a_view_stack(move || check(roots, launch.providers.capabilities, launch.assets));
     }
     if cfg!(feature = "studio") && args.catalogue {
         let roots = folders.roots();
@@ -774,25 +468,14 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         });
     // Links on the command line (Windows hands one to the app this way).
     let links = args.links;
-    // An app that runs once: a second launch hands over and quits. A variant
-    // run is one of several windows of the app at once, so it never does.
+    // An app that runs once: a second launch hands over and quits (unless
+    // it did so already, early: `Moonframe::hand_over_if_running`).
     if launch.single_instance
-        && !crate::variants::running()
         && let Some(user) = &folders.user
+        && let Some(code) =
+            crate::instance::claim_or_hand_over(user, folders.profile.as_deref(), links.clone())
     {
-        let inbox = crate::panes::inbox(user, folders.profile.as_deref());
-        if crate::instance::claim(&inbox) == crate::instance::Claim::Running {
-            return match crate::instance::hand_over(&inbox, links) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!(
-                        "{} is running, but cannot be told to come forward: {error}",
-                        paths::name()
-                    );
-                    ExitCode::FAILURE
-                },
-            };
-        }
+        return code;
     }
     let application =
         gpui_kit::application().with_assets(crate::assets::Assets::new(launch.assets));

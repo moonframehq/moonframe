@@ -132,7 +132,8 @@ in the Components window, then `use` it from the mod.
 **Markdown.** To show it: `local markdown = use "markdown"`, then
 `markdown { text = state.notes, grow = true, scroll = true, link =
 "open-link" }` (or `ui.markdown`); a link click sends `{ msg = "open-link",
-url = ... }` and opens nothing by itself, and pictures load only with
+url = ... }` and opens nothing by itself (with `held = true` it also says
+the keys held and `clicks`, as below), and pictures load only with
 `images` (a chat's custom emoji: `![:party:](<cached file> "emoji")`
 draws inline from the image cache without it). To
 edit a project file: `local markdown_editor = use "markdown-editor"`, then
@@ -615,8 +616,12 @@ ui.input { id = "docs-address", value = state.page.url, browser = "docs" }  -- i
   one. At most four popups are open at once, across the app. A link opened in a new tab or window (a middle or modifier click,
   `target="_blank"`) is the mod's `open` as before.
 - **Content blocking** (a web page, macOS so far): `block` lists hosts
-  whose loads are refused, each with its subdomains, and `hide` CSS
-  selectors to hide, on every site (`["*"]`) or on one and its subdomains.
+  whose loads are refused, each with its subdomains, where they are a
+  third party to the page: a listed site's own pages, and what they load
+  from it, still load (as other blockers do). `hide` lists CSS selectors
+  to hide, on every site (`["*"]`) or on one and its subdomains; each is a
+  rule of its own, so one WebKit cannot read (an ad list's `:has-text()`)
+  is passed over and the rest still hide.
   A refused script, picture or stylesheet loads empty and a refused
   `fetch` answers an empty 200, so a simple ad-blocker wall (one that
   waits for its bait script to fail) lets the reader through; other loads
@@ -624,8 +629,8 @@ ui.input { id = "docs-address", value = state.page.url, browser = "docs" }  -- i
   can still tell blocking is on, and probe which hosts are listed, so
   keep secrets out of `block`. `blocking = false`
   turns both off and a change reloads the page: a switch beside a reader's
-  toolbar. The page's first load waits for the rules; rules WebKit will not
-  take leave it unblocked. Keep the lists in a module-level table: each
+  toolbar. The page's first load waits for the rules; when WebKit will not
+  take them at all it hides nothing but still refuses the hosts. Keep the lists in a module-level table: each
   view reads them again (5,000 hosts cost about a millisecond per view).
 
 ```lua
@@ -691,6 +696,7 @@ ui.document {
 	id = "brief",                     -- one page per mod and id
 	html = state.html,                -- or src = "briefs/acme.html"
 	link = "link",                    -- arrives as { msg = "link", url, text }
+	held = true,                      -- and the keys held (alt, cmd, ...) and clicks
 	scroll = "scroll",                -- { msg = "scroll", y, height, content_height }
 	scroll_to = state.place,          -- 480, "part-2", or { y = 480 | id = "part-2", seq = n }
 	select = "select",                -- { msg = "select", text, x, y, width, height }
@@ -802,6 +808,23 @@ ui.input {
   Tab and ⇧Tab select the next and the previous; past the last, Tab moves
   on as usual. A "Try this" link that fills the composer with `Summarize
   [topic] for [audience]` leaves `[topic]` selected, ready to type over.
+- **Marks:** `marks = { { start, end } }` paints spans of the text under
+  it in the `text-mark` look (the warning color at 30% unless a rule
+  sets its `background`), as a `ui.text`'s `marks`: character positions,
+  1-based and inclusive (`utf8.len` counts them), at most 256. They are
+  placed in the text the field holds as it draws, so compute them from
+  the `value` each `change` brings: a draft marks the @names it mentions
+  in place. A wrapped mark is painted on each row; only the background
+  shows (a mark's `color` and `weight` stay `ui.text`'s). Not with
+  `secret`. GPUI only; Rune draws none yet.
+
+  ```lua
+  -- in update, on { msg = "typed", value = ... }
+  state.draft = msg.value
+  state.marks = mentions(state.draft) -- { { 4, 7 }, ... }
+  -- in view
+  ui.input { id = "draft", multiline = true, change = { msg = "typed" }, marks = state.marks }
+  ```
 - **A chat's composer** is `multiline` with `enter = "submit"` (Enter
   sends, Shift-Enter makes a new line), `max_rows` (it grows with its
   lines, then scrolls), `history = state.sent` (the prompts sent, oldest
@@ -1842,7 +1865,7 @@ Text-like elements take their main value positionally:
 | `ui.document { html = state.html }` | `id`, `html` or `src`, `link`, `scroll`, `scroll_to`, `select`, `editable`, `change`, `done`, `app_keys`, `find`, `find_index`, `found`, `class`, `style` | HTML shown sealed (no script, no network, light or dark as the app), or edited in place; see "Documents" |
 | `ui.markdown "# Notes"` | `text`, `link`, `tooltips`, `to`, `grow`, `scroll`, `width`, `height`, `max_width`, `class`, `style` | markdown the host renders (headings, emphasis, lists, task lists, tables, quotes, highlighted code), up to 1 MiB; a link click sends `link` with `url` added, nothing opens by itself; pictures load only with `images` (from files a `ui.image` could show), except a picture titled `emoji` (`![:party:](~/.cache/moonframe/images/emoji/party.png "emoji")`), drawn inline at the line's height from the image cache alone, its alt text standing in until it loads. A link shows its title (`[text](url "title")`) on hover while every link to that address has the same one, or what `tooltips = { [url] = text }` gives for its address: where a wrapped (scanned) address really leads |
 | `ui.input { id = "q", value = state.q, change = "q" }` | `id`, `value`, `placeholder`, `change`, `submit`, `keys`, `to`, `multiline`, `rows`, `disabled`, `focus`, `mono`, `secret`, `paste`, `width`, `grow`, `browser`, `class`, `style` | a text field the host edits (caret, selection, IME, undo); see "Text input" |
-| `ui.icon "cpu"` | `name`, `tone`, `size`, `spin`, extras | a bundled icon at the text's size and color: Lucide glyphs (`git-branch`, `git-pull-request`, `circle-dot`, `terminal`, `pin`, `trash-2`, ...), agent logos `agent-claude` `agent-codex` `agent-gemini` `agent-cursor` `agent-copilot` `agent-opencode` `agent-amp` `agent-droid` `agent-kiro` `agent-qwen` `agent-grok`, and brands `brand-anthropic` `brand-openai` `brand-mistral` `brand-ollama` `brand-github` `brand-gitlab` `brand-linkedin` `brand-x` `brand-slack` `brand-wikipedia` `brand-google-scholar`. An unknown name is an error that lists them all (also in `types/moonframe.d.luau` as `IconName`). `spin = true` turns it, for loaders |
+| `ui.icon "cpu"` | `name`, `tone`, `size`, `spin`, extras | a bundled icon at the text's size and color: Lucide glyphs (`git-branch`, `git-pull-request`, `circle-dot`, `terminal`, `pin`, `trash-2`, ...), agent logos `agent-claude` `agent-codex` `agent-gemini` `agent-cursor` `agent-copilot` `agent-opencode` `agent-amp` `agent-droid` `agent-kiro` `agent-qwen` `agent-grok`, and brands `brand-anthropic` `brand-openai` `brand-mistral` `brand-ollama` `brand-github` `brand-gitlab` `brand-linkedin` `brand-x` `brand-slack` `brand-wikipedia` `brand-google-scholar`. An unknown name is an error that lists them all (also in `types/moonframe.d.luau` as `IconName`). An app's own icon is `app-NAME`: the file `icons/app-NAME.svg` beside its Luau (in the app's folder, a package's, or the user's, a higher one winning) or in a host app's assets, a single-colour 24x24 SVG with `stroke="currentColor"` (or `fill`) so it takes the text's color; one nothing ships draws a dashed placeholder, and `--check` names it. `spin = true` turns it, for loaders |
 | `ui.image "avatar.png"` | `src`, `width`, `height`, `fit` (`contain` `cover` `fill` `scale-down` `none`), extras, `class`, `style` | a picture from a file: `src` is relative to the drawing mod's folder, `~/...`, or absolute, but must be inside the app's folders (`app/`, `~/.config/moonframe`) or the image cache `$XDG_CACHE_HOME/Moonframe/images` (default `~/.cache/moonframe/images`), at most 16 MB. Not a URL (the host has no HTTP client and views must not fetch): have a provider download into the image cache and pass the path. A missing or disallowed file draws an empty box of `width` x `height`, not an error. A `radius` rule rounds it (avatars); `fit = "cover"` fills a square |
 | `ui.line { points = { 3, 5, 2, 8 } }` | `points`, `min`, `max`, `baseline`, `area`, `dots` (`last` `all`), `stroke`, `dashed`, `width`, `height`, `class`, `style` | a line through values evenly spaced across its box (fills its parent without `width`/`height`): trends, curves in tables, forecasts. Style `color` strokes it, `background` fills the area to `baseline` (with `area = true`), `border_color` draws the baseline dashed. Use it for any line or curve, a dashed rule (two equal points with `dashed = true`) included |
 | `ui.hatch { width = 40, height = 12 }` | `gap`, `width`, `height`, `grow`, `class`, `style` | diagonal stripes in style `color` over `background`: what is held back, pending or still missing (in a stacked bar, under a floor) |
@@ -1950,7 +1973,12 @@ arrives as `{ msg = ... }`), for a ⌘-click or ⇧-click selection; unlike
 `pointer`, it leaves a `carry` on the same row dragging:
 `ui.row { msg = { select = file.path }, held = true, carry = file.path, ... }`
 then `if msg.secondary then toggle(msg.select) elseif msg.shift then
-extend(msg.select) else only(msg.select) end`. `selected =
+extend(msg.select) else only(msg.select) end`. A link in `ui.markdown`
+or `ui.document` takes `held = true` too: its message gains the keys held
+and `clicks` (0 for a key press on a focused link, else the clicks in a
+row), so an Option-click opens a sign-in link in a web window:
+`if msg.alt then return state, { { to = "app:web-window", msg = { open =
+msg.url } } } end`. Rune says 1 click always. `selected =
 true` on a row or column matches `:selected` rules, for tabs and segments.
 
 **Actions:** `msg = <data>` calls `update(state, msg)` on the mod that drew the
