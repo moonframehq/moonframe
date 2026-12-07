@@ -145,7 +145,7 @@ fn an_icon_is_shapes_alone_never_a_picture_or_an_address() {
     write(
         app.path(),
         "icons/app-shapes.svg",
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" stroke="currentColor"><path d="M2 2h20"/></svg>"#,
+        r#"<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" stroke="currentColor" xml:space="preserve"><title>ok</title><g><path d="M2 2h20"/><circle cx="12" cy="12" r="4"/></g></svg>"#,
     );
     write(
         app.path(),
@@ -154,22 +154,142 @@ fn an_icon_is_shapes_alone_never_a_picture_or_an_address() {
     );
     write(
         app.path(),
+        "icons/app-prefixed-image.svg",
+        r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:i="http://www.w3.org/2000/svg"><i:image href="d&#97;ta:image/png;base64,AAAA" width="50000" height="50000"/></svg>"#,
+    );
+    write(
+        app.path(),
+        "icons/app-prefixed-foreign.svg",
+        r#"<svg xmlns:s="http://www.w3.org/2000/svg"><s:foreignObject><div/></s:foreignObject></svg>"#,
+    );
+    write(
+        app.path(),
         "icons/app-inline.svg",
         r#"<svg><use href="data:image/png;base64,AAAA"/></svg>"#,
     );
+    write(
+        app.path(),
+        "icons/app-charref-data.svg",
+        r#"<svg><path d="M0 0" fill="d&#97;ta:image/png;base64,AAAA"/></svg>"#,
+    );
+    write(
+        app.path(),
+        "icons/app-hexref-url.svg",
+        r#"<svg><path d="M0 0" fill="&#x75;rl(#evil)"/></svg>"#,
+    );
+    write(
+        app.path(),
+        "icons/app-style-attr.svg",
+        r#"<svg><path d="M0 0" style="fill:url(data:image/png;base64,AAAA)"/></svg>"#,
+    );
+    write(
+        app.path(),
+        "icons/app-xlink.svg",
+        r#"<svg xmlns:xlink="http://www.w3.org/1999/xlink"><path d="M0 0" xlink:href="data:image/png;base64,AAAA"/></svg>"#,
+    );
+    write(
+        app.path(),
+        "icons/app-entity.svg",
+        r#"<!DOCTYPE svg [<!ENTITY x "<path d='M0 0'/>">]><svg>&x;</svg>"#,
+    );
+    write(
+        app.path(),
+        "icons/app-pi.svg",
+        r#"<?xml-stylesheet type="text/css" href="evil.css"?><svg><path d="M0 0"/></svg>"#,
+    );
+    write(
+        app.path(),
+        "icons/app-nested-svg.svg",
+        r#"<svg><svg><path d="M0 0"/></svg></svg>"#,
+    );
+    write(
+        app.path(),
+        "icons/app-other-ns.svg",
+        r#"<svg xmlns="http://www.w3.org/2000/svg"><x:path xmlns:x="http://www.w3.org/1999/xhtml" d="M0 0"/></svg>"#,
+    );
+    write(
+        app.path(),
+        "icons/app-script.svg",
+        r#"<svg><script>alert(1)</script></svg>"#,
+    );
+    write(
+        app.path(),
+        "icons/app-filter.svg",
+        r#"<svg><filter id="f"><feImage href="x"/></filter></svg>"#,
+    );
     write(app.path(), "icons/app-text.svg", "not an icon");
     let read = crate::read_app_icons(&crate::Roots::new([app.path().to_owned()]));
-    assert!(read["app-shapes"].is_ok());
+    assert!(read["app-shapes"].is_ok(), "{:?}", read["app-shapes"]);
     let problem = |name: &str| read[name].as_ref().unwrap_err().clone();
     assert!(
-        problem("app-picture").contains("<image"),
+        problem("app-picture").contains("<image>"),
         "{}",
         problem("app-picture")
     );
     assert!(
-        problem("app-inline").contains("data:"),
+        problem("app-prefixed-image").contains("<image>"),
+        "{}",
+        problem("app-prefixed-image")
+    );
+    assert!(
+        problem("app-prefixed-foreign").contains("<foreignObject>"),
+        "{}",
+        problem("app-prefixed-foreign")
+    );
+    assert!(
+        problem("app-inline").contains("<use>"),
         "{}",
         problem("app-inline")
+    );
+    assert!(
+        problem("app-charref-data").contains("data:"),
+        "{}",
+        problem("app-charref-data")
+    );
+    assert!(
+        problem("app-hexref-url").contains("url("),
+        "{}",
+        problem("app-hexref-url")
+    );
+    assert!(
+        problem("app-style-attr").contains("attribute `style`"),
+        "{}",
+        problem("app-style-attr")
+    );
+    assert!(
+        problem("app-xlink").contains("attribute `href`"),
+        "{}",
+        problem("app-xlink")
+    );
+    assert!(
+        problem("app-entity").contains("no SVG"),
+        "{}",
+        problem("app-entity")
+    );
+    assert!(
+        problem("app-pi").contains("processing instruction"),
+        "{}",
+        problem("app-pi")
+    );
+    assert!(
+        problem("app-nested-svg").contains("<svg>"),
+        "{}",
+        problem("app-nested-svg")
+    );
+    assert!(
+        problem("app-other-ns").contains("another namespace"),
+        "{}",
+        problem("app-other-ns")
+    );
+    assert!(
+        problem("app-script").contains("<script>"),
+        "{}",
+        problem("app-script")
+    );
+    assert!(
+        problem("app-filter").contains("<filter>"),
+        "{}",
+        problem("app-filter")
     );
     assert!(
         problem("app-text").contains("no SVG"),

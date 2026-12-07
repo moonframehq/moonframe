@@ -147,30 +147,149 @@ pub fn read_app_icons(roots: &Roots) -> BTreeMap<String, Result<Arc<[u8]>, Strin
         .collect()
 }
 
-/// What an icon may not hold: a picture or a document of its own (which a
-/// renderer would decode however large it claims to be), inline data, a
-/// script or an entity. An icon is shapes in `currentColor`. (Its
-/// `xmlns="http://…"` names a namespace, which loads nothing.)
-const NOT_IN_AN_ICON: &[&str] = &[
-    "<image",
-    "<feimage",
-    "<foreignobject",
-    "<script",
-    "<!entity",
-    "data:",
+/// The XML namespace SVG elements belong to.
+const SVG_NS: &str = "http://www.w3.org/2000/svg";
+/// The XML namespace for `xml:space`, emitted by some vector editors.
+const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
+/// Maximum XML nodes accepted in a single app icon.
+const MAX_ICON_NODES: u32 = 4096;
+
+/// The elements an app icon may contain inside its root `<svg>`: vector shapes,
+/// grouping, and harmless metadata. Never `<image>`, `<feImage>`, `<use>`,
+/// `<foreignObject>`, `<script>`, `<style>`, filters, masks, or nested `<svg>`.
+const ALLOWED_ELEMENTS: &[&str] = &[
+    // keep-sorted start
+    "circle", "desc", "ellipse", "g", "line", "path", "polygon", "polyline", "rect",
+    "title",
+    // keep-sorted end
 ];
 
+/// The attributes an app icon element may carry: geometry and presentation only.
+/// Never `href`, `xlink:href`, `style`, event handlers, filters, or masks.
+const ALLOWED_ATTRIBUTES: &[&str] = &[
+    // keep-sorted start
+    "aria-hidden",
+    "aria-label",
+    "class",
+    "color",
+    "cx",
+    "cy",
+    "d",
+    "display",
+    "fill",
+    "fill-opacity",
+    "fill-rule",
+    "focusable",
+    "height",
+    "id",
+    "opacity",
+    "paint-order",
+    "pathLength",
+    "points",
+    "preserveAspectRatio",
+    "r",
+    "role",
+    "rx",
+    "ry",
+    "shape-rendering",
+    "stroke",
+    "stroke-dasharray",
+    "stroke-dashoffset",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-miterlimit",
+    "stroke-opacity",
+    "stroke-width",
+    "transform",
+    "vector-effect",
+    "version",
+    "viewBox",
+    "visibility",
+    "width",
+    "x",
+    "x1",
+    "x2",
+    "y",
+    "y1",
+    "y2",
+    // keep-sorted end
+];
+
+/// Substrings never allowed inside a decoded attribute value, after stripping
+/// ASCII whitespace and control characters and lowercasing.
+const FORBIDDEN_ATTR_VALUES: &[&str] =
+    &["data:", "file:", "http:", "https:", "javascript:", "url("];
+
 /// Whether `bytes` is an SVG of shapes alone, as an icon is.
+///
+/// Parses the XML with namespaces resolved, character references decoded, and
+/// DTDs disabled, then checks every node and attribute against an allowlist so
+/// embedded pictures, inline data URIs, scripts, entities, or namespace-prefixed
+/// elements cannot slip past to the renderer.
 fn shapes_alone(bytes: &[u8]) -> Result<(), String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "is not UTF-8 text".to_owned())?;
-    let lower = text.to_ascii_lowercase();
-    if !lower.contains("<svg") {
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: false,
+        nodes_limit: MAX_ICON_NODES,
+        ..roxmltree::ParsingOptions::default()
+    };
+    let doc = roxmltree::Document::parse_with_options(text, options)
+        .map_err(|error| format!("is no SVG: {error}"))?;
+    let root = doc.root_element();
+    if root.tag_name().name() != "svg"
+        || !matches!(root.tag_name().namespace(), None | Some(SVG_NS))
+    {
         return Err("is no SVG".to_owned());
     }
-    match NOT_IN_AN_ICON.iter().find(|what| lower.contains(**what)) {
-        Some(what) => Err(format!("holds `{what}`: an icon is shapes alone")),
-        None => Ok(()),
+    for node in doc.descendants() {
+        match node.node_type() {
+            roxmltree::NodeType::Root
+            | roxmltree::NodeType::Text
+            | roxmltree::NodeType::Comment => {},
+            roxmltree::NodeType::PI => {
+                return Err("holds a processing instruction: an icon is shapes alone".to_owned());
+            },
+            roxmltree::NodeType::Element => {
+                let name = node.tag_name().name();
+                if !matches!(node.tag_name().namespace(), None | Some(SVG_NS)) {
+                    return Err(format!(
+                        "holds `<{name}>` in another namespace: an icon is shapes alone"
+                    ));
+                }
+                if node != root && ALLOWED_ELEMENTS.binary_search(&name).is_err() {
+                    return Err(format!("holds `<{name}>`: an icon is shapes alone"));
+                }
+                for attr in node.attributes() {
+                    let attr_name = attr.name();
+                    let allowed_ns = match attr.namespace() {
+                        None => ALLOWED_ATTRIBUTES.binary_search(&attr_name).is_ok(),
+                        Some(XML_NS) => attr_name == "space",
+                        Some(_) => false,
+                    };
+                    if !allowed_ns {
+                        return Err(format!(
+                            "holds attribute `{attr_name}`: an icon is shapes alone"
+                        ));
+                    }
+                    let normalized: String = attr
+                        .value()
+                        .chars()
+                        .filter(|c| !c.is_ascii_whitespace() && !c.is_ascii_control())
+                        .map(|c| c.to_ascii_lowercase())
+                        .collect();
+                    if let Some(bad) = FORBIDDEN_ATTR_VALUES
+                        .iter()
+                        .find(|what| normalized.contains(**what))
+                    {
+                        return Err(format!(
+                            "holds `{bad}` in `{attr_name}`: an icon is shapes alone"
+                        ));
+                    }
+                }
+            },
+        }
     }
+    Ok(())
 }
 
 /// Says the app folders' icons changed: the paths drawn from now on are

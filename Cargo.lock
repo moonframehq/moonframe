@@ -7721,6 +7721,7 @@ dependencies = [
  "intl-memoizer",
  "mlua",
  "qrcode",
+ "roxmltree 0.21.2",
  "serde_json",
  "sys-locale",
  "tempfile",

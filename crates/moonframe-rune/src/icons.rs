@@ -9,47 +9,106 @@ use {
         borrow::Cow,
         cell::RefCell,
         collections::{BTreeMap, HashMap},
-        sync::{Arc, RwLock},
+        sync::{
+            Arc, RwLock,
+            atomic::{AtomicU64, AtomicUsize, Ordering},
+        },
     },
 };
 
+type IconMap = BTreeMap<String, (Arc<[u8]>, &'static Icon)>;
+
+struct FolderIcons {
+    generation: u64,
+    icons: IconMap,
+}
+
 /// The app icons the app's folders ship, parsed as the app loads and
 /// reloads (never as it draws), by name, with the bytes each came from.
-static FOLDER_ICONS: RwLock<BTreeMap<String, (Arc<[u8]>, &'static Icon)>> =
-    RwLock::new(BTreeMap::new());
+static FOLDER_ICONS: RwLock<FolderIcons> = RwLock::new(FolderIcons {
+    generation: 0,
+    icons: BTreeMap::new(),
+});
+
+/// Monotonic ticket for each load or reload so an older background read can
+/// never overwrite a newer set of icons.
+static NEXT_RELOAD: AtomicU64 = AtomicU64::new(0);
+
+fn next_generation() -> u64 {
+    NEXT_RELOAD.fetch_add(1, Ordering::AcqRel) + 1
+}
 
 /// Reads and parses the app icons `roots`' folders ship, off any frame: an
 /// icon whose bytes did not change keeps what was parsed (and leaked) for
 /// it, so reloading costs nothing more; an edited one is parsed anew.
+/// Disk I/O and parsing happen without holding [`FOLDER_ICONS`], so drawing
+/// never blocks on them.
 pub(crate) fn set_app_folders(roots: &Roots) {
-    let Ok(mut kept) = FOLDER_ICONS.write() else {
-        return;
-    };
-    {
-        let mut icons = BTreeMap::new();
-        for (name, read) in moonframe_core::read_app_icons(roots) {
-            let bytes = match read {
-                Ok(bytes) => bytes,
-                Err(problem) => {
-                    tracing::warn!("icon `{name}`: {problem}");
-                    continue;
-                },
-            };
-            let parsed = match kept.remove(&name) {
-                Some((old, icon)) if old == bytes => Some(icon),
-                // Past the budget, the version drawn stays.
-                Some((_, icon)) => parse(&name, &bytes).or(Some(icon)),
-                None => parse(&name, &bytes),
-            };
-            match parsed {
-                Some(icon) => {
+    let generation = next_generation();
+    let read = moonframe_core::read_app_icons(roots);
+    install_app_folders(generation, read);
+}
+
+/// Installs `read` for `generation` if no newer reload has started; returns
+/// whether the served icons changed.
+fn install_app_folders(generation: u64, read: BTreeMap<String, Result<Arc<[u8]>, String>>) -> bool {
+    if generation < NEXT_RELOAD.load(Ordering::Acquire) {
+        return false;
+    }
+    let mut existing = FOLDER_ICONS
+        .read()
+        .map(|kept| kept.icons.clone())
+        .unwrap_or_default();
+    let mut icons = IconMap::new();
+    for (name, entry) in read {
+        if generation < NEXT_RELOAD.load(Ordering::Acquire) {
+            return false;
+        }
+        let bytes = match entry {
+            Ok(bytes) => bytes,
+            Err(problem) => {
+                tracing::warn!("icon `{name}`: {problem}");
+                continue;
+            },
+        };
+        match existing.remove(&name) {
+            Some((old, icon)) if old == bytes => {
+                icons.insert(name, (old, icon));
+            },
+            previous => match parse(&name, &bytes) {
+                Ok(icon) => {
                     icons.insert(name, (bytes, icon));
                 },
-                None => tracing::warn!("icon `{name}`: not an SVG this backend draws"),
-            }
+                Err(ParseError::Budget) => {
+                    // Past the budget, the version drawn stays.
+                    if let Some((old, icon)) = previous {
+                        icons.insert(name, (old, icon));
+                    }
+                },
+                Err(ParseError::Invalid) => {
+                    tracing::warn!("icon `{name}`: not an SVG this backend draws");
+                },
+            },
         }
-        *kept = icons;
     }
+    let Ok(mut kept) = FOLDER_ICONS.write() else {
+        return false;
+    };
+    if generation <= kept.generation || generation < NEXT_RELOAD.load(Ordering::Acquire) {
+        return false;
+    }
+    kept.generation = generation;
+    let changed = kept.icons.len() != icons.len()
+        || kept
+            .icons
+            .iter()
+            .zip(icons.iter())
+            .any(|((k1, (b1, _)), (k2, (b2, _)))| k1 != k2 || b1 != b2);
+    if !changed {
+        return false;
+    }
+    kept.icons = icons;
+    true
 }
 
 /// [`set_app_folders`], as the app first loads, before any frame. Not
@@ -67,36 +126,51 @@ pub(crate) fn load_app_folders(roots: &Roots) {
 /// drawn until the app starts again, so edits can't grow memory without
 /// end.
 const MAX_PARSED_BYTES: usize = 16 * 1024 * 1024;
-static PARSED_BYTES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static PARSED_BYTES: AtomicUsize = AtomicUsize::new(0);
 
 /// As the app reloads: reads and parses the folders' icons on a thread of
-/// their own, then wakes the window to draw them, so no frame waits on the
-/// files. (Not in a test build, as [`load_app_folders`].)
+/// their own, then wakes the window if they changed, so no frame waits on
+/// the files. (Not in a test build, as [`load_app_folders`].)
 pub(crate) fn reload_app_folders(roots: Roots, wake: Option<rune::Waker>) {
     #[cfg(not(test))]
-    std::thread::spawn(move || {
-        set_app_folders(&roots);
-        if let Some(wake) = wake {
-            wake();
-        }
-    });
+    {
+        let generation = next_generation();
+        std::thread::spawn(move || {
+            let read = moonframe_core::read_app_icons(&roots);
+            if install_app_folders(generation, read)
+                && let Some(wake) = wake
+            {
+                wake();
+            }
+        });
+    }
     #[cfg(test)]
     let _ = (roots, wake);
 }
 
-/// `data` as the icon `name`, leaked as Rune keeps its icons: `None` when
-/// it is no SVG this backend draws, or the run has parsed its
-/// [`MAX_PARSED_BYTES`].
-fn parse(name: &str, data: &[u8]) -> Option<&'static Icon> {
-    use std::sync::atomic::Ordering;
-    let parsed = PARSED_BYTES.fetch_add(data.len(), Ordering::Relaxed);
-    if parsed + data.len() > MAX_PARSED_BYTES {
-        PARSED_BYTES.fetch_sub(data.len(), Ordering::Relaxed);
+enum ParseError {
+    Invalid,
+    Budget,
+}
+
+/// `data` as the icon `name`, leaked as Rune keeps its icons: rejected
+/// without spending [`PARSED_BYTES`] when it is no SVG this backend draws,
+/// or when the run has parsed its [`MAX_PARSED_BYTES`].
+fn parse(name: &str, data: &[u8]) -> Result<&'static Icon, ParseError> {
+    let text = std::str::from_utf8(data).map_err(|_| ParseError::Invalid)?;
+    let (view, shapes) = body(text).ok_or(ParseError::Invalid)?;
+    let cost = data.len().max(shapes.len()).saturating_add(name.len());
+    if PARSED_BYTES
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+            let next = used.checked_add(cost)?;
+            (next <= MAX_PARSED_BYTES).then_some(next)
+        })
+        .is_err()
+    {
         tracing::warn!("icon `{name}`: edited too often in this run; restart to draw it anew");
-        return None;
+        return Err(ParseError::Budget);
     }
-    let (view, shapes) = body(std::str::from_utf8(data).ok()?)?;
-    Some(&*Box::leak(Box::new(Icon {
+    Ok(&*Box::leak(Box::new(Icon {
         name: Box::leak(name.to_owned().into_boxed_str()),
         view,
         body: Box::leak(shapes.into_boxed_str()),
@@ -211,7 +285,7 @@ pub(crate) fn icon(name: &IconName) -> Option<&'static Icon> {
         // folders', else the placeholder it would be were the host missing it.
         None => {
             let folder = (FOLDER_ICONS.read().ok())
-                .and_then(|icons| icons.get(name.name()).map(|(_, icon)| *icon));
+                .and_then(|kept| kept.icons.get(name.name()).map(|(_, icon)| *icon));
             if folder.is_some() {
                 return folder;
             }
@@ -331,5 +405,63 @@ mod tests {
         set_app_folders(&Roots::new([folder.path().to_owned()]));
         let drawn = icon(&IconName::new("app-rune-broken").unwrap()).unwrap();
         assert_eq!(drawn.name, moonframe_core::MISSING_APP_ICON);
+    }
+
+    #[test]
+    fn rejected_icons_do_not_spend_the_parsed_allowance() {
+        let _folders = FOLDERS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let before = PARSED_BYTES.load(Ordering::Acquire);
+        // Self-closing `<svg/>` passes XML validation but has no body for Rune,
+        // and broken/non-UTF-8 bytes are rejected outright: none may charge PARSED_BYTES.
+        for bad in [
+            b"<svg/>".as_slice(),
+            b"</svg><svg>".as_slice(),
+            b"\xff\xfe".as_slice(),
+            b"<svg".as_slice(),
+        ] {
+            for _ in 0..8 {
+                assert!(matches!(
+                    parse("app-bad-budget", bad),
+                    Err(ParseError::Invalid)
+                ));
+            }
+        }
+        assert_eq!(PARSED_BYTES.load(Ordering::Acquire), before);
+    }
+
+    #[test]
+    fn an_older_reload_never_overwrites_newer_icons() {
+        let _folders = FOLDERS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let older_gen = next_generation();
+        let newer_gen = next_generation();
+        let older: BTreeMap<String, Result<Arc<[u8]>, String>> = [(
+            "app-rune-order".to_owned(),
+            Ok(Arc::from(
+                br#"<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>"#.as_slice(),
+            )),
+        )]
+        .into();
+        let newer: BTreeMap<String, Result<Arc<[u8]>, String>> = [(
+            "app-rune-order".to_owned(),
+            Ok(Arc::from(
+                br#"<svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20"/></svg>"#
+                    .as_slice(),
+            )),
+        )]
+        .into();
+        assert!(!install_app_folders(older_gen, older.clone()));
+        assert!(install_app_folders(newer_gen, newer.clone()));
+        let drawn = icon(&IconName::new("app-rune-order").unwrap()).unwrap();
+        assert!(drawn.body.contains("rect"), "{}", drawn.body);
+        assert!(!install_app_folders(older_gen, older));
+        let drawn = icon(&IconName::new("app-rune-order").unwrap()).unwrap();
+        assert!(drawn.body.contains("rect"), "{}", drawn.body);
+        // Unchanged reload returns false so an idle window is not woken.
+        let same_gen = next_generation();
+        assert!(!install_app_folders(same_gen, newer));
     }
 }

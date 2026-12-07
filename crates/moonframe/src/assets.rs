@@ -11,19 +11,39 @@ use {
     std::{
         borrow::Cow,
         collections::BTreeMap,
-        sync::{Arc, RwLock},
+        sync::{
+            Arc, RwLock,
+            atomic::{AtomicU64, Ordering},
+        },
     },
 };
 
+struct FolderIcons {
+    generation: u64,
+    icons: BTreeMap<String, Arc<[u8]>>,
+}
+
 /// The app icons the app's folders ship, by name, read as the app loads
 /// and reloads (never as it draws).
-static FOLDER_ICONS: RwLock<BTreeMap<String, Arc<[u8]>>> = RwLock::new(BTreeMap::new());
+static FOLDER_ICONS: RwLock<FolderIcons> = RwLock::new(FolderIcons {
+    generation: 0,
+    icons: BTreeMap::new(),
+});
+
+/// Monotonic ticket for each load or reload so an older background read can
+/// never overwrite a newer set of icons.
+static NEXT_RELOAD: AtomicU64 = AtomicU64::new(0);
+
+fn next_generation() -> u64 {
+    NEXT_RELOAD.fetch_add(1, Ordering::AcqRel) + 1
+}
 
 /// Reads the app icons `roots`' folders ship, for [`Assets`] to serve;
 /// when they changed, the paths drawn from now on are new, so GPUI draws
 /// an edited one anew.
 pub(crate) fn set_app_folders(roots: &Roots) {
-    keep_folder_icons(read_folder_icons(roots));
+    let generation = next_generation();
+    keep_folder_icons(generation, read_folder_icons(roots));
 }
 
 /// The icons `roots`' folders ship, read: any thread.
@@ -40,15 +60,20 @@ fn read_folder_icons(roots: &Roots) -> BTreeMap<String, Arc<[u8]>> {
     icons
 }
 
-/// Serves `icons` from now on; whether they changed.
-fn keep_folder_icons(icons: BTreeMap<String, Arc<[u8]>>) -> bool {
+/// Serves `icons` from now on when `generation` is still the latest reload;
+/// returns whether the served icons changed.
+fn keep_folder_icons(generation: u64, icons: BTreeMap<String, Arc<[u8]>>) -> bool {
     let Ok(mut kept) = FOLDER_ICONS.write() else {
         return false;
     };
-    if *kept == icons {
+    if generation <= kept.generation || generation < NEXT_RELOAD.load(Ordering::Acquire) {
         return false;
     }
-    *kept = icons;
+    kept.generation = generation;
+    if kept.icons == icons {
+        return false;
+    }
+    kept.icons = icons;
     moonframe_core::app_icons_changed();
     true
 }
@@ -63,11 +88,12 @@ pub(crate) fn reload_app_folders(
     #[cfg(not(test))]
     {
         use gpui_kit::AppContext as _;
+        let generation = next_generation();
         cx.spawn(async move |this, cx| {
             let icons = cx
                 .background_spawn(async move { read_folder_icons(&roots) })
                 .await;
-            if keep_folder_icons(icons) {
+            if keep_folder_icons(generation, icons) {
                 let _ = this.update(cx, |_, cx| cx.notify());
             }
         })
@@ -89,7 +115,7 @@ pub(crate) fn load_app_folders(roots: &Roots) {
 
 /// The app folders' icon `name` (`app-…`), if one ships it.
 fn folder_icon(name: &str) -> Option<Arc<[u8]>> {
-    FOLDER_ICONS.read().ok()?.get(name).cloned()
+    FOLDER_ICONS.read().ok()?.icons.get(name).cloned()
 }
 
 /// The icons Moonframe adds; see `assets/icons/LICENSES.md`.
@@ -219,9 +245,14 @@ mod tests {
         assert_eq!(with_host().load(&missing).unwrap(), placeholder);
     }
 
+    /// Held by each test that updates the shared folder icons map.
+    static FOLDERS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn an_app_folders_icon_is_drawn_when_the_host_lacks_it() {
-        // The only test that sets the map: `load_app_folders` leaves it be in tests.
+        let _folders = FOLDERS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let folder = tempfile::tempdir().unwrap();
         let icons = folder.path().join("icons");
         std::fs::create_dir_all(&icons).unwrap();
@@ -237,6 +268,39 @@ mod tests {
         assert_eq!(with_host().load(&drawn).unwrap().as_deref(), folder_svg);
         let host = with_host().load("icons/app-host-over-folder.svg").unwrap();
         assert_eq!(host.as_deref(), Some(b"host".as_slice()));
+    }
+
+    #[test]
+    fn an_older_reload_never_overwrites_newer_icons() {
+        let _folders = FOLDERS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let older_gen = next_generation();
+        let newer_gen = next_generation();
+        let older: BTreeMap<String, Arc<[u8]>> = [(
+            "app-race-order".to_owned(),
+            Arc::from(b"<svg><circle cx='1' cy='1' r='1'/></svg>".as_slice()),
+        )]
+        .into();
+        let newer: BTreeMap<String, Arc<[u8]>> = [(
+            "app-race-order".to_owned(),
+            Arc::from(b"<svg><rect width='2' height='2'/></svg>".as_slice()),
+        )]
+        .into();
+        // Even if the older reload finishes before the newer one, it is already
+        // superseded and must not install stale icons.
+        assert!(!keep_folder_icons(older_gen, older.clone()));
+        assert!(keep_folder_icons(newer_gen, newer.clone()));
+        assert_eq!(
+            folder_icon("app-race-order").as_deref(),
+            Some(b"<svg><rect width='2' height='2'/></svg>".as_slice())
+        );
+        // And if an older reload finishes after the newer one, it is ignored.
+        assert!(!keep_folder_icons(older_gen, older));
+        assert_eq!(
+            folder_icon("app-race-order").as_deref(),
+            Some(b"<svg><rect width='2' height='2'/></svg>".as_slice())
+        );
     }
 
     #[test]
