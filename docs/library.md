@@ -281,8 +281,9 @@ fn main() -> std::process::ExitCode {
 | `.assets(source)` | the app's own `AssetSource`, for its views: its paths win over Moonframe's, and the rest fall through |
 | `.log(filter)` | the log filter when `RUST_LOG` is unset |
 | `.single_instance()` | one instance at a time, per user folder and profile: a second launch brings the running window forward (restoring it if minimized), hands it the links to the app's schemes its command line carried (delivered on `app/url`, as an opened link; Windows passes one as an argument), and quits; a relaunch (`app:command` `relaunch`, an update) waits for the old one to let go instead |
+| `.hand_over_if_running()` | for a `single_instance` app, at the very top of `main`, before its own start-up: `Some(code)` when the app already runs (asked to come forward with the command line's links: return the code), else `None` and this launch holds the lock (start up, then `run()` the same builder). Commands that open no window (`--check`, `mod`, ...) always get `None` |
 | `.option(name, takes)` | a command-line option of the app's own (below): `OptionTakes::Flag` (`--name`) or `OptionTakes::Value` (`--name=value` or `--name value`); Moonframe leaves it to the app, and still refuses any option nobody declared |
-| `.on_options(hook)` | runs with the app's options (`AppOptions`) before anything else: before logging starts, the instance lock is taken or any state is opened; an `Err` ends the launch with its message |
+| `.on_options(hook)` | runs with the app's options (`AppOptions`) before anything else (in `hand_over_if_running`, when the app calls it): before logging starts, the instance lock is taken or any state is opened; an `Err` ends the launch with its message |
 | `.run()` | the command line: the window, `--check`, `--release`, `--profile`, `mod`, `app`, `init`, `bundle`; see `--help` |
 
 An app's own options, chosen before anything is opened (a profile of its
