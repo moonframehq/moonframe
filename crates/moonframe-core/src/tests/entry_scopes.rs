@@ -341,8 +341,12 @@ end }"#,
     workspace.clear_host("demos", Some(crate::Error::new("provider down")));
 
     // Confirm all the workspace-wide problems exist so the non-leak checks below
-    // are meaningful.
-    let all: Vec<&str> = workspace.problems().into_iter().map(|(n, _)| n).collect();
+    // are meaningful. Demo paths keep the host path separator (`\` on Windows).
+    let all: Vec<String> = workspace
+        .problems()
+        .into_iter()
+        .map(|(n, _)| n.replace('\\', "/"))
+        .collect();
     for expected in [
         "style",
         "demos",
@@ -352,7 +356,10 @@ end }"#,
         "user:other/style.luau",
         "host/broken#hidden",
     ] {
-        assert!(all.contains(&expected), "missing {expected} in {all:?}");
+        assert!(
+            all.iter().any(|n| n == expected),
+            "missing {expected} in {all:?}"
+        );
     }
 
     let read_problems = |workspace: &Workspace, name: &str| -> Vec<(String, String)> {
