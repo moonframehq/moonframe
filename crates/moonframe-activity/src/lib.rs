@@ -154,7 +154,7 @@ impl Event {
         Self {
             id: 0,
             time_ms: now_ms(),
-            app: sanitize_name(&app.into()),
+            app: app.into(),
             module: sanitize_name(&module.into()),
             instance: None,
             view_path: None,
@@ -180,7 +180,7 @@ impl Event {
         Self {
             id: 0,
             time_ms: now_ms(),
-            app: sanitize_name(&app.into()),
+            app: app.into(),
             module: sanitize_name(&module.into()),
             instance: None,
             view_path: None,
@@ -338,7 +338,6 @@ impl ActivityLog {
         let Some(writer) = &self.writer else {
             return false;
         };
-        sanitize_in_place(&mut event.app);
         sanitize_in_place(&mut event.module);
         if let Some(instance) = event.instance.as_mut() {
             sanitize_in_place(instance);

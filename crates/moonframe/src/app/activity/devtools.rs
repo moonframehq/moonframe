@@ -85,8 +85,8 @@ impl MoonframeApp {
                 "set_level" if map_str(&data, "level") == Some("off") => {
                     hub.cancel_active_tailor_runs();
                 },
-                "grant_consent" | "set_level" => hub.bump_tailor_consent_epoch(),
-                _ => {},
+                "snapshot" => {},
+                _ => hub.bump_tailor_consent_epoch(),
             }
             match &hub.tailor {
                 Some(t) => (
@@ -111,6 +111,7 @@ impl MoonframeApp {
         });
 
         let from = from.to_owned();
+        let mutated_state = action != "snapshot";
         let bg = cx.background_executor().clone();
         let log_for_bg = log.clone();
         let mem_dir_for_bg = memory_dir.clone();
@@ -367,6 +368,9 @@ impl MoonframeApp {
             let (post, mut note, mut err, ready_snapshot) = work.await;
             if let Some(fields) = ready_snapshot {
                 let _ = this.update(cx, |app, cx| {
+                    if mutated_state {
+                        app.hub.update(cx, |hub, _| hub.bump_tailor_consent_epoch());
+                    }
                     app.deliver(&from, with_fields(&reply, fields), cx);
                 });
                 return;
@@ -392,7 +396,10 @@ impl MoonframeApp {
                         }
                     },
                     PostHubAction::CancelActiveRuns => hub.cancel_active_tailor_runs(),
-                    PostHubAction::UndoRun(acp_id) => hub.undo_tailor_run(&acp_id),
+                    PostHubAction::UndoRun(acp_id) => {
+                        hub.bump_tailor_consent_epoch();
+                        hub.undo_tailor_run(&acp_id);
+                    },
                 });
             });
             if let Some(persist) = persist {

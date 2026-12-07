@@ -730,3 +730,32 @@ fn sanitize_name_and_record_strip_spaces_markup_and_untrusted_instance_text() {
     assert_eq!(events[0].view_path.as_deref(), Some("<text>"));
     assert_eq!(events[0].msg_fields, vec!["ok_field", "<text>"]);
 }
+
+#[test]
+fn long_and_spaced_app_names_match_stored_events_and_miners() {
+    let long_app = "My Custom Workspace App Name With Spaces Exceeding Sixty Four Bytes Total";
+    assert!(long_app.len() > 64);
+    let log = ActivityLog::in_memory(long_app, false).unwrap();
+    let dir = tempdir().unwrap();
+    let store = MemoryStore::new(dir.path().join("mem"));
+
+    assert!(log.record(Event::new(
+        log.app_name(),
+        "shell",
+        Via::Click,
+        "toggle-left"
+    )));
+    log.flush();
+
+    let events = log.recent(&Query {
+        app: Some(long_app.to_owned()),
+        limit: 10,
+        ..Query::default()
+    });
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].app, long_app);
+    assert_eq!(events[0].msg_name, "toggle-left");
+
+    let report = log.run_miners(&store);
+    assert_eq!(report.event_count, 1);
+}

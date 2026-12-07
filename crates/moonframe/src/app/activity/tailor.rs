@@ -320,148 +320,213 @@ impl Hub {
         let memory_dir = tailor.memory_dir.clone();
         let user_memory_dir = tailor.user_memory_dir.clone();
         tailor.idle_task = Some(cx.spawn(async move |hub, cx| {
+            // 1. Wait for an initial quiet window before mining.
             loop {
                 let remaining = hub
                     .read_with(cx, |hub, _| {
-                        hub.tailor
-                            .as_ref()
-                            .map(|t| IDLE_MINE_DELAY.saturating_sub(t.last_input.elapsed()))
+                        let tailor = hub.tailor.as_ref()?;
+                        if !tailor.log.is_recording() {
+                            return None;
+                        }
+                        Some(IDLE_MINE_DELAY.saturating_sub(tailor.last_input.elapsed()))
                     })
                     .ok()
                     .flatten();
                 match remaining {
-                    None => return,
+                    None => {
+                        let _ = hub.update(cx, |hub, _| {
+                            if let Some(tailor) = hub.tailor.as_mut() {
+                                tailor.idle_task = None;
+                            }
+                        });
+                        return;
+                    },
                     Some(rem) if !rem.is_zero() => {
                         cx.background_executor().timer(rem).await;
                     },
                     Some(_) => break,
                 }
             }
-            let snapshot = hub
-                .read_with(cx, |hub, _| {
-                    let tailor = hub.tailor.as_ref()?;
-                    Some((
-                        tailor.active_agent.clone(),
-                        tailor.active_model.clone(),
-                        tailor.usage_ratio,
-                        tailor.consent_epoch,
-                        tailor.pending_writer.is_none(),
-                        tailor.pending_proposer.is_none(),
-                    ))
-                })
-                .ok()
-                .flatten();
-            let Some((agent, model, usage_ratio, consent_epoch, can_write, can_propose)) = snapshot
-            else {
-                return;
-            };
-            let work = cx
+
+            // 2. Run deterministic miners off the UI thread (once per cooldown).
+            let log_for_mine = log.clone();
+            let mem_for_mine = memory_dir.clone();
+            let user_for_mine = user_memory_dir.clone();
+            let report = cx
                 .background_executor()
                 .spawn(async move {
                     let now = now_ms();
-                    let settings = log.settings();
+                    let settings = log_for_mine.settings();
                     if settings
                         .last_mined_at
                         .is_some_and(|last| now.saturating_sub(last) < MINE_COOLDOWN_MS)
                     {
-                        return AutoWork::None;
+                        return None;
                     }
-                    let store = MemoryStore::new(memory_dir.clone());
-                    let report = log.run_miners(&store);
-                    run_cross_app_mining(&memory_dir, &user_memory_dir);
-                    let settings = log.settings();
-                    if can_write
-                        && can_run_writer(
-                            &settings,
-                            &agent,
-                            &model,
-                            usage_ratio,
-                            !report.findings.is_empty(),
-                            now,
-                        ) == GuardrailCheck::Allowed
-                    {
-                        return AutoWork::Writer(Box::new(prepare_writer_on_bg(
-                            &log,
-                            &memory_dir,
-                            &report,
-                            consent_epoch,
-                        )));
-                    }
-                    if can_propose
-                        && let Ok(prepared) = prepare_proposer_on_bg(
-                            &log,
-                            &memory_dir,
-                            false,
-                            None,
-                            &agent,
-                            &model,
-                            usage_ratio,
-                            consent_epoch,
-                            now,
-                        )
-                    {
-                        return AutoWork::Proposer(Box::new(prepared));
-                    }
-                    AutoWork::None
+                    let store = MemoryStore::new(mem_for_mine.clone());
+                    let report = log_for_mine.run_miners(&store);
+                    run_cross_app_mining(&mem_for_mine, &user_for_mine);
+                    Some(report)
                 })
                 .await;
-            match work {
-                AutoWork::None => {
+
+            let Some(report) = report else {
+                let _ = hub.update(cx, |hub, _| {
+                    if let Some(tailor) = hub.tailor.as_mut() {
+                        tailor.idle_task = None;
+                    }
+                });
+                return;
+            };
+
+            // 3. Prepare and launch automatic agent work only when quiet. If
+            //    user input or a devtools mutation (such as Never / Reject /
+            //    Revoke) happens while mining or preparing, drop any stale
+            //    preparation, wait for the next quiet window, and re-prepare
+            //    fresh from current MemoryStore and suggestions without hitting
+            //    the one-hour `last_mined_at` cooldown.
+            let report = Arc::new(report);
+            loop {
+                loop {
+                    let remaining = hub
+                        .read_with(cx, |hub, _| {
+                            let tailor = hub.tailor.as_ref()?;
+                            if !tailor.log.is_recording() {
+                                return None;
+                            }
+                            Some(IDLE_MINE_DELAY.saturating_sub(tailor.last_input.elapsed()))
+                        })
+                        .ok()
+                        .flatten();
+                    match remaining {
+                        None => {
+                            let _ = hub.update(cx, |hub, _| {
+                                if let Some(tailor) = hub.tailor.as_mut() {
+                                    tailor.idle_task = None;
+                                }
+                            });
+                            return;
+                        },
+                        Some(rem) if !rem.is_zero() => {
+                            cx.background_executor().timer(rem).await;
+                        },
+                        Some(_) => break,
+                    }
+                }
+
+                let snapshot = hub
+                    .read_with(cx, |hub, _| {
+                        let tailor = hub.tailor.as_ref()?;
+                        if !tailor.log.is_recording() {
+                            return None;
+                        }
+                        Some((
+                            tailor.active_agent.clone(),
+                            tailor.active_model.clone(),
+                            tailor.usage_ratio,
+                            tailor.consent_epoch,
+                            tailor.pending_writer.is_none(),
+                            tailor.pending_proposer.is_none(),
+                        ))
+                    })
+                    .ok()
+                    .flatten();
+                let Some((agent, model, usage_ratio, consent_epoch, can_write, can_propose)) =
+                    snapshot
+                else {
                     let _ = hub.update(cx, |hub, _| {
                         if let Some(tailor) = hub.tailor.as_mut() {
                             tailor.idle_task = None;
                         }
                     });
-                },
-                work => {
-                    // Keep prepared agent work across any user input that
-                    // arrived while mining ran: wait for the next quiet window
-                    // instead of dropping it and hitting the one-hour
-                    // `last_mined_at` cooldown.
-                    let mut pending_work = Some(work);
-                    loop {
-                        let remaining = hub
-                            .update(cx, |hub, _| {
-                                let rem = match hub.tailor.as_mut() {
-                                    None => return None,
-                                    Some(tailor)
-                                        if !tailor.log.is_recording()
-                                            || tailor.consent_epoch != consent_epoch =>
-                                    {
-                                        tailor.idle_task = None;
-                                        return None;
-                                    },
-                                    Some(tailor) => {
-                                        IDLE_MINE_DELAY.saturating_sub(tailor.last_input.elapsed())
-                                    },
-                                };
-                                if !rem.is_zero() {
-                                    return Some(rem);
-                                }
-                                if let Some(work) = pending_work.take() {
-                                    match work {
-                                        AutoWork::None => {},
-                                        AutoWork::Writer(prepared) => {
-                                            let _ = hub.start_prepared_writer(*prepared);
-                                        },
-                                        AutoWork::Proposer(prepared) => {
-                                            let _ = hub.start_prepared_proposer(*prepared);
-                                        },
-                                    }
-                                }
-                                if let Some(tailor) = hub.tailor.as_mut() {
-                                    tailor.idle_task = None;
-                                }
-                                None
-                            })
-                            .ok()
-                            .flatten();
-                        match remaining {
-                            Some(rem) => cx.background_executor().timer(rem).await,
-                            None => break,
+                    return;
+                };
+
+                let log_for_prep = log.clone();
+                let mem_for_prep = memory_dir.clone();
+                let report_for_prep = Arc::clone(&report);
+                let work = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let now = now_ms();
+                        let settings = log_for_prep.settings();
+                        if can_write
+                            && can_run_writer(
+                                &settings,
+                                &agent,
+                                &model,
+                                usage_ratio,
+                                !report_for_prep.findings.is_empty(),
+                                now,
+                            ) == GuardrailCheck::Allowed
+                        {
+                            return AutoWork::Writer(Box::new(prepare_writer_on_bg(
+                                &log_for_prep,
+                                &mem_for_prep,
+                                &report_for_prep,
+                                consent_epoch,
+                            )));
                         }
-                    }
-                },
+                        if can_propose
+                            && let Ok(prepared) = prepare_proposer_on_bg(
+                                &log_for_prep,
+                                &mem_for_prep,
+                                false,
+                                None,
+                                &agent,
+                                &model,
+                                usage_ratio,
+                                consent_epoch,
+                                now,
+                            )
+                        {
+                            return AutoWork::Proposer(Box::new(prepared));
+                        }
+                        AutoWork::None
+                    })
+                    .await;
+
+                if matches!(work, AutoWork::None) {
+                    let _ = hub.update(cx, |hub, _| {
+                        if let Some(tailor) = hub.tailor.as_mut() {
+                            tailor.idle_task = None;
+                        }
+                    });
+                    return;
+                }
+
+                let retry = hub
+                    .update(cx, |hub, _| {
+                        let Some(tailor) = hub.tailor.as_mut() else {
+                            return false;
+                        };
+                        if !tailor.log.is_recording() {
+                            tailor.idle_task = None;
+                            return false;
+                        }
+                        let still_idle = tailor.last_input.elapsed() >= IDLE_MINE_DELAY;
+                        let fresh_state = tailor.consent_epoch == consent_epoch;
+                        if !still_idle || !fresh_state {
+                            return true;
+                        }
+                        match work {
+                            AutoWork::None => {},
+                            AutoWork::Writer(prepared) => {
+                                let _ = hub.start_prepared_writer(*prepared);
+                            },
+                            AutoWork::Proposer(prepared) => {
+                                let _ = hub.start_prepared_proposer(*prepared);
+                            },
+                        }
+                        if let Some(tailor) = hub.tailor.as_mut() {
+                            tailor.idle_task = None;
+                        }
+                        false
+                    })
+                    .unwrap_or(false);
+                if !retry {
+                    return;
+                }
             }
         }));
     }
