@@ -366,4 +366,6 @@ element's own; on containers),
 (replaces the transition's delay, set inline per item to stagger a list),
 `clip = true` (hide what overflows the box). Selectors: a part (`row`, `item`, `list`, `popover`, `overlay`, `overlay-backdrop`, `tooltip`, `image`, `markdown`, `markdown-code`, `markdown-quote`, `markdown-alert`, `markdown-find`, `markdown-find-current`, `text-mark`, ...),
 a class (`.tab`), and a state: `:hover`, `:selected`, `:focus`,
-`:disabled`, or one the view names with `state = "..."` (`.drawer:open`).
+`:disabled`, or one the view names with `state = "..."` (`.drawer:open`);
+or inside a hovered ancestor, `.speaker:hover .pencil` (a pencil shown only
+on its row's hover, with `opacity`).

@@ -35,10 +35,15 @@ mod read;
 
 use {
     crate::{Border, TextSize, Weight},
-    std::{collections::BTreeMap, time::Duration},
+    std::{
+        collections::{BTreeMap, HashMap},
+        time::Duration,
+    },
 };
 
 pub(crate) use read::{Edges, SHEET_KEYS, STYLE_KEYS, valid_name};
+#[cfg(test)]
+pub(crate) use read::{MAX_RULES, MAX_WITHIN_PER_BASE};
 
 tokens! {
     /// A color the theme defines, so it follows light and dark mode.
@@ -452,6 +457,12 @@ pub struct Look {
 pub struct Resolved {
     pub base: Style,
     pub hover: Style,
+    /// What it answers to as the ancestor a `.a:hover .b` rule names: the
+    /// last of its element type and classes some rule names so.
+    pub group: Option<String>,
+    /// What changes while the nearest ancestor answering to each name is
+    /// under the pointer, from `.a:hover .b` rules: the pencil a row shows.
+    pub within_hover: Vec<(String, Style)>,
 }
 
 /// The states an element is in when its style is resolved: which of the
@@ -526,6 +537,13 @@ pub(crate) struct Selector {
     state: Option<Pseudo>,
 }
 
+/// A rule's key as written: a selector, or one inside a hovered ancestor
+/// (`.row:hover .pencil`, whose inner selector has no state).
+pub(crate) struct Key {
+    selector: Selector,
+    within: Option<Base>,
+}
+
 /// A selector's state: one the app knows (`hover`), or one a view names
 /// and puts an element in with `state`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -549,32 +567,81 @@ enum Base {
     Class(String),
 }
 
+impl Base {
+    /// As a selector writes it, `row` or `.card`: also the name an
+    /// ancestor answers to for `.card:hover .pencil`.
+    fn name(&self) -> String {
+        match self {
+            Self::Part(part) => part.name().to_owned(),
+            Self::Class(class) => format!(".{class}"),
+        }
+    }
+}
+
 /// Styles by selector: the stylesheet's `rules`, or a mod's `styles`.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Rules(BTreeMap<Selector, Style>);
+pub struct Rules {
+    map: BTreeMap<Selector, Style>,
+    /// `.a:hover .b` rules: by what they change (`.b`), then by the
+    /// hovered ancestor (`.a`) in `Base` order, with its selector name
+    /// cached beside the style so `resolve_in` never formats it again.
+    within: BTreeMap<Base, BTreeMap<Base, (String, Style)>>,
+    /// The ancestors those rules name, each with its selector name ready so
+    /// `resolve_in` never formats it again.
+    ancestors: BTreeMap<Base, String>,
+}
 
 impl Rules {
+    /// Whether `key` can be inserted without exceeding `limit` hovered
+    /// ancestors for its inner selector.
+    pub(crate) fn can_insert_within(&self, key: &Key, limit: usize) -> bool {
+        let Some(within) = &key.within else {
+            return true;
+        };
+        let Some(ancestors) = self.within.get(&key.selector.base) else {
+            return limit > 0;
+        };
+        ancestors.len() < limit || ancestors.contains_key(within)
+    }
+
+    /// Adds the rule `key` as its own, over any it had.
+    pub(crate) fn insert(&mut self, key: Key, style: Style) {
+        match key.within {
+            None => {
+                self.map.insert(key.selector, style);
+            },
+            Some(within) => {
+                let name = within.name();
+                self.ancestors.insert(within.clone(), name.clone());
+                self.within
+                    .entry(key.selector.base)
+                    .or_default()
+                    .insert(within, (name, style));
+            },
+        }
+    }
+
     /// Each selector, as a stylesheet writes it: `.tab:selected`.
     pub fn selectors(&self) -> Vec<String> {
-        self.0
-            .keys()
-            .map(|selector| {
-                let base = match &selector.base {
-                    Base::Part(part) => part.name().to_owned(),
-                    Base::Class(class) => format!(".{class}"),
-                };
-                match &selector.state {
-                    Some(state) => format!("{base}:{}", state.name()),
-                    None => base,
-                }
-            })
-            .collect()
+        let plain = self.map.keys().map(|selector| {
+            let base = selector.base.name();
+            match &selector.state {
+                Some(state) => format!("{base}:{}", state.name()),
+                None => base,
+            }
+        });
+        let within = self.within.iter().flat_map(|(base, ancestors)| {
+            ancestors
+                .values()
+                .map(move |(within, _)| format!("{within}:hover {}", base.name()))
+        });
+        plain.chain(within).collect()
     }
 
     /// Whether any rule moves: a transition that plays, on a pane, an
     /// overlay, a keyed stack or a change of state.
     pub fn animated(&self) -> bool {
-        self.0.values().any(|style| {
+        self.map.values().any(|style| {
             style.transition.is_some_and(|transition| {
                 transition.kind != TransitionKind::None && !transition.duration.is_zero()
             })
@@ -583,14 +650,15 @@ impl Rules {
 
     /// Whether a rule styles the class `name`, in any state.
     pub(crate) fn styles_class(&self, name: &str) -> bool {
-        self.0
-            .keys()
-            .any(|selector| matches!(&selector.base, Base::Class(class) if class == name))
+        let named = |base: &Base| matches!(base, Base::Class(class) if class == name);
+        self.map.keys().any(|selector| named(&selector.base))
+            || self.within.keys().any(named)
+            || self.ancestors.keys().any(named)
     }
 
     /// Whether a rule styles the named state `name`.
     pub(crate) fn styles_state(&self, name: &str) -> bool {
-        self.0.keys().any(|selector| match &selector.state {
+        self.map.keys().any(|selector| match &selector.state {
             Some(Pseudo::Named(state)) => state == name,
             Some(Pseudo::Known(state)) => state.name() == name,
             None => false,
@@ -599,23 +667,42 @@ impl Rules {
 
     /// Takes every rule `over` has, each laid over the same selector's here.
     pub(crate) fn layer(&mut self, over: &Rules) {
-        for (selector, style) in &over.0 {
-            self.0.entry(selector.clone()).or_default().layer(style);
+        for (selector, style) in &over.map {
+            self.map.entry(selector.clone()).or_default().layer(style);
         }
+        for (base, ancestors) in &over.within {
+            let here = self.within.entry(base.clone()).or_default();
+            for (within, (name, style)) in ancestors {
+                here.entry(within.clone())
+                    .or_insert_with(|| (name.clone(), Style::default()))
+                    .1
+                    .layer(style);
+            }
+        }
+        self.ancestors.extend(
+            over.ancestors
+                .iter()
+                .map(|(base, name)| (base.clone(), name.clone())),
+        );
     }
 
     fn get(&self, base: &Base, state: Option<State>) -> Option<&Style> {
-        self.0.get(&Selector {
+        self.map.get(&Selector {
             base: base.clone(),
             state: state.map(Pseudo::Known),
         })
     }
 
     fn get_named(&self, base: &Base, state: &str) -> Option<&Style> {
-        self.0.get(&Selector {
+        self.map.get(&Selector {
             base: base.clone(),
             state: Some(Pseudo::Named(state.to_owned())),
         })
+    }
+
+    /// The `.a:hover <base>` rules, in `Base` order with cached ancestor names.
+    fn within_hover(&self, base: &Base) -> Option<&BTreeMap<Base, (String, Style)>> {
+        self.within.get(base).filter(|map| !map.is_empty())
     }
 }
 
@@ -682,6 +769,8 @@ impl Stylesheet {
     /// no hover.
     pub fn resolve_in(&self, part: Part, look: &Look, states: States, local: &Rules) -> Resolved {
         let mut resolved = Resolved::default();
+        let mut first_within: Option<&BTreeMap<Base, (String, Style)>> = None;
+        let mut more_within: Vec<&BTreeMap<Base, (String, Style)>> = Vec::new();
         let bases =
             std::iter::once(Base::Part(part)).chain(look.class.iter().cloned().map(Base::Class));
         let active = [
@@ -711,9 +800,59 @@ impl Stylesheet {
                 {
                     resolved.hover.layer(style);
                 }
+                // Most stylesheets name no hovered ancestor: nothing to look
+                // up then.
+                if rules.ancestors.is_empty() {
+                    continue;
+                }
+                if let Some(name) = rules.ancestors.get(&base) {
+                    resolved.group = Some(name.clone());
+                }
+                if !states.disabled
+                    && let Some(within) = rules.within_hover(&base)
+                {
+                    if first_within.is_none() {
+                        first_within = Some(within);
+                    } else {
+                        more_within.push(within);
+                    }
+                }
             }
+        }
+        if let Some(first) = first_within {
+            collect_within_hover(&mut resolved.within_hover, first, &more_within);
         }
         resolved.base.layer(&look.style);
         resolved
+    }
+}
+
+/// Copies or layers matched `.a:hover .b` rule maps into `out` in linear time
+/// without per-rule name formatting or quadratic scans.
+#[inline(never)]
+fn collect_within_hover(
+    out: &mut Vec<(String, Style)>,
+    first: &BTreeMap<Base, (String, Style)>,
+    rest: &[&BTreeMap<Base, (String, Style)>],
+) {
+    if rest.is_empty() {
+        out.reserve_exact(first.len());
+        for (name, style) in first.values() {
+            out.push((name.clone(), style.clone()));
+        }
+        return;
+    }
+    out.reserve(first.len());
+    let mut by_name: HashMap<&str, usize> = HashMap::with_capacity(first.len());
+    for map in std::iter::once(first).chain(rest.iter().copied()) {
+        for (name, style) in map.values() {
+            match by_name.get(name.as_str()).copied() {
+                Some(at) => out[at].1.layer(style),
+                None => {
+                    by_name.insert(name.as_str(), out.len());
+                    out.push((name.clone(), style.clone()));
+                },
+            }
+        }
     }
 }

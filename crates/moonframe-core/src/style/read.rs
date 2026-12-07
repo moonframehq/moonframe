@@ -15,6 +15,11 @@ use {
 /// What a shadow layer without a color casts: black at a quarter opacity.
 const SHADOW_COLOR: u32 = 0x0000_0040;
 const MAX_SHADOW_LAYERS: usize = 8;
+/// The most rules one stylesheet, mod or component may define.
+pub(crate) const MAX_RULES: usize = 1024;
+/// The most hovered ancestors that may style one element or class in a
+/// single rules table, so per-element style resolution stays bounded.
+pub(crate) const MAX_WITHIN_PER_BASE: usize = 16;
 
 pub(crate) const SHEET_KEYS: &[&str] = &[
     "font_size",
@@ -195,23 +200,66 @@ fn speeds(fields: &Fields) -> Result<BTreeMap<String, Duration>, Error> {
 
 impl Read for Rules {
     fn read(value: &Value, cx: &Cx) -> Result<Self, Error> {
-        let mut rules = BTreeMap::new();
+        let mut rules = Rules::default();
+        let mut count = 0usize;
         let visited = visit_map(
             value,
             || cx.fail("expected string keys"),
-            |selector, style| {
-                let cx = cx.quoted(&selector);
-                let selector = selector
+            |key, style| {
+                count += 1;
+                if count > MAX_RULES {
+                    return Err(cx.fail(format!("more than {MAX_RULES} rules")));
+                }
+                let rule_cx = cx.quoted(&key);
+                let key: Key = key
                     .parse()
-                    .map_err(|problem: String| cx.fail(problem))?;
-                rules.insert(selector, Style::read(&style, &cx)?);
+                    .map_err(|problem: String| rule_cx.fail(problem))?;
+                if !rules.can_insert_within(&key, MAX_WITHIN_PER_BASE) {
+                    return Err(rule_cx.fail(format!(
+                        "more than {MAX_WITHIN_PER_BASE} hovered-ancestor rules for `{}`",
+                        key.selector.base.name()
+                    )));
+                }
+                rules.insert(key, Style::read(&style, &rule_cx)?);
                 Ok(())
             },
         )?;
         if !visited {
             return Err(cx.fail("expected a table of rules"));
         }
-        Ok(Self(rules))
+        Ok(rules)
+    }
+}
+
+impl FromStr for Key {
+    type Err = String;
+
+    /// A selector, or `.row:hover .pencil`: what changes inside a hovered
+    /// ancestor.
+    fn from_str(key: &str) -> Result<Self, String> {
+        let Some((ancestor, inner)) = key.split_once(' ') else {
+            return Ok(Self {
+                selector: key.parse()?,
+                within: None,
+            });
+        };
+        let ancestor: Selector = ancestor.parse()?;
+        let inner = inner.trim_start();
+        if ancestor.state != Some(Pseudo::Known(State::Hover)) || inner.contains(' ') {
+            return Err(format!(
+                "`{key}`: before a space comes a hovered ancestor, as in `.row:hover .pencil`"
+            ));
+        }
+        let selector: Selector = inner.parse()?;
+        if selector.state.is_some() {
+            return Err(format!(
+                "`{key}`: what a hovered ancestor changes is an element or a class with no state"
+            ));
+        }
+        Ok(Self {
+            selector,
+            within: Some(ancestor.base),
+        })
     }
 }
 
