@@ -304,8 +304,10 @@ pub struct Suggestion {
 /// Result of checking whether a Tailor background agent run may start.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GuardrailCheck {
+    // keep-sorted start
     Allowed,
     Blocked(&'static str),
+    // keep-sorted end
 }
 
 /// Enforces all section 1.5 and 3.4 guardrails before starting a writer run.

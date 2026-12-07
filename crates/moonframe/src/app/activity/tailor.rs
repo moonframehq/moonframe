@@ -75,9 +75,11 @@ pub(super) struct VerifyingProposer {
 }
 
 enum AutoWork {
+    // keep-sorted start
     None,
-    Writer(Box<PreparedWriter>),
     Proposer(Box<PreparedProposer>),
+    Writer(Box<PreparedWriter>),
+    // keep-sorted end
 }
 
 /// Shared Tailor state owned by [`Hub`].
@@ -142,6 +144,32 @@ impl TailorHub {
             verifying_proposers: HashMap::new(),
             next_seq: 1,
         })
+    }
+
+    #[cfg(test)]
+    #[allow(clippy::expect_used)]
+    pub(in crate::app) fn open_in_memory(bg: BackgroundExecutor) -> Self {
+        let log =
+            Arc::new(ActivityLog::in_memory("bench", false).expect("in-memory activity log opens"));
+        let persist = PersistQueue::start(&bg, Arc::clone(&log));
+        let dir = std::env::temp_dir().join("moonframe-tailor-bench");
+        Self {
+            log,
+            persist,
+            memory_dir: dir.join("memory"),
+            user_memory_dir: dir.join("memory-user"),
+            app_name: "bench".to_owned(),
+            active_agent: "claude".to_owned(),
+            active_model: "default".to_owned(),
+            usage_ratio: None,
+            consent_epoch: 0,
+            last_input: Instant::now(),
+            idle_task: None,
+            pending_writer: None,
+            pending_proposer: None,
+            verifying_proposers: HashMap::new(),
+            next_seq: 1,
+        }
     }
 
     pub(super) fn bump_consent_epoch(&mut self) {
@@ -278,6 +306,16 @@ impl Hub {
         if tailor.idle_task.is_some() {
             return;
         }
+        self.schedule_idle_timer(cx);
+    }
+
+    fn schedule_idle_timer(&mut self, cx: &mut Context<Self>) {
+        let Some(tailor) = self.tailor.as_mut() else {
+            return;
+        };
+        if !tailor.log.is_recording() {
+            return;
+        }
         let log = tailor.log.clone();
         let memory_dir = tailor.memory_dir.clone();
         let user_memory_dir = tailor.user_memory_dir.clone();
@@ -367,20 +405,33 @@ impl Hub {
                     AutoWork::None
                 })
                 .await;
-            let _ = hub.update(cx, |hub, _| {
-                match work {
-                    AutoWork::None => {},
-                    AutoWork::Writer(prepared) => {
-                        let _ = hub.start_prepared_writer(*prepared);
-                    },
-                    AutoWork::Proposer(prepared) => {
-                        let _ = hub.start_prepared_proposer(*prepared);
-                    },
-                }
-                // Clear only after all awaits and Hub updates finish so the
-                // running task never cancels itself early.
-                if let Some(tailor) = hub.tailor.as_mut() {
-                    tailor.idle_task = None;
+            let _ = hub.update(cx, |hub, cx| {
+                // Recheck inactivity after background mining: if the user
+                // resumed typing/clicking while mining ran, do NOT start an
+                // automatic agent run (which could edit files while they work);
+                // instead restart the idle timer for the remaining quiet window.
+                let still_idle = hub
+                    .tailor
+                    .as_ref()
+                    .is_some_and(|t| t.last_input.elapsed() >= IDLE_MINE_DELAY);
+                if still_idle {
+                    match work {
+                        AutoWork::None => {},
+                        AutoWork::Writer(prepared) => {
+                            let _ = hub.start_prepared_writer(*prepared);
+                        },
+                        AutoWork::Proposer(prepared) => {
+                            let _ = hub.start_prepared_proposer(*prepared);
+                        },
+                    }
+                    if let Some(tailor) = hub.tailor.as_mut() {
+                        tailor.idle_task = None;
+                    }
+                } else {
+                    if let Some(tailor) = hub.tailor.as_mut() {
+                        tailor.idle_task = None;
+                    }
+                    hub.schedule_idle_timer(cx);
                 }
             });
         }));

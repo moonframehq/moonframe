@@ -204,6 +204,17 @@ impl MoonframeApp {
         log.record(Event::new(log.app_name(), "host", Via::Window, name));
     }
 
+    #[cfg(test)]
+    pub(crate) fn enable_test_activity(&mut self, cx: &mut Context<Self>) {
+        let log = self.hub.update(cx, |hub, cx| {
+            let tailor = TailorHub::open_in_memory(cx.background_executor().clone());
+            let log = Arc::clone(&tailor.log);
+            hub.tailor = Some(tailor);
+            log
+        });
+        self.activity = Some(log);
+    }
+
     /// Logs a `history` undo/redo step (section 1.2: undo of an agent's change).
     pub(super) fn record_history_step(&self, back: bool) {
         let Some(log) = &self.activity else {

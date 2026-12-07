@@ -7,6 +7,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 // keep-sorted start
+mod activity_dispatch_bench;
 mod agent_chat;
 mod both_backends;
 mod carry_modifiers;

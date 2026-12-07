@@ -55,11 +55,7 @@ static NEXT_MEMORY_DB: AtomicUsize = AtomicUsize::new(1);
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("cannot open the activity database {path}: {source}")]
-    Open {
-        path: PathBuf,
-        source: rusqlite::Error,
-    },
+    // keep-sorted start
     #[error("cannot create {path}: {source}")]
     Folder {
         path: PathBuf,
@@ -70,8 +66,14 @@ pub enum Error {
         step: usize,
         source: rusqlite::Error,
     },
+    #[error("cannot open the activity database {path}: {source}")]
+    Open {
+        path: PathBuf,
+        source: rusqlite::Error,
+    },
     #[error("cannot start the activity writer: {0}")]
     Thread(std::io::Error),
+    // keep-sorted end
 }
 
 /// How an interaction reached the app (section 1.2).

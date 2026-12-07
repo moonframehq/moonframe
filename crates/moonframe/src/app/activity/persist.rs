@@ -19,9 +19,9 @@ use {
 };
 
 pub(super) enum PersistOp {
+    // keep-sorted start
     Audit(AgentRunRecord),
     AuditAndSuggestion(AgentRunRecord, Suggestion),
-    SaveSetting(String, String),
     FinishWriter {
         memory_dir: PathBuf,
         app_name: String,
@@ -33,6 +33,8 @@ pub(super) enum PersistOp {
         allowed_signals: BTreeSet<String>,
         audit: AgentRunRecord,
     },
+    Flush(futures::channel::oneshot::Sender<()>),
+    SaveSetting(String, String),
     VerifyProposer {
         agent: String,
         model: String,
@@ -40,7 +42,7 @@ pub(super) enum PersistOp {
         audit: AgentRunRecord,
         suggestion: Suggestion,
     },
-    Flush(futures::channel::oneshot::Sender<()>),
+    // keep-sorted end
 }
 
 /// Handle to the single FIFO persistence worker for a [`super::tailor::TailorHub`].

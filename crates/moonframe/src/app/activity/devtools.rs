@@ -26,11 +26,13 @@ use {
 };
 
 enum PostHubAction {
-    None,
-    StartWriter(Box<PreparedWriter>),
-    StartProposer(Box<PreparedProposer>),
+    // keep-sorted start
     CancelActiveRuns,
+    None,
+    StartProposer(Box<PreparedProposer>),
+    StartWriter(Box<PreparedWriter>),
     UndoRun(String),
+    // keep-sorted end
 }
 
 impl MoonframeApp {
