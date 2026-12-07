@@ -15,6 +15,11 @@ use {
 /// What a shadow layer without a color casts: black at a quarter opacity.
 const SHADOW_COLOR: u32 = 0x0000_0040;
 const MAX_SHADOW_LAYERS: usize = 8;
+/// The most rules one stylesheet, mod or component may define.
+pub(crate) const MAX_RULES: usize = 1024;
+/// The most hovered ancestors that may style one element or class in a
+/// single rules table, so per-element style resolution stays bounded.
+pub(crate) const MAX_WITHIN_PER_BASE: usize = 16;
 
 pub(crate) const SHEET_KEYS: &[&str] = &[
     "font_size",
@@ -196,13 +201,26 @@ fn speeds(fields: &Fields) -> Result<BTreeMap<String, Duration>, Error> {
 impl Read for Rules {
     fn read(value: &Value, cx: &Cx) -> Result<Self, Error> {
         let mut rules = Rules::default();
+        let mut count = 0usize;
         let visited = visit_map(
             value,
             || cx.fail("expected string keys"),
             |key, style| {
-                let cx = cx.quoted(&key);
-                let key = key.parse().map_err(|problem: String| cx.fail(problem))?;
-                rules.insert(key, Style::read(&style, &cx)?);
+                count += 1;
+                if count > MAX_RULES {
+                    return Err(cx.fail(format!("more than {MAX_RULES} rules")));
+                }
+                let rule_cx = cx.quoted(&key);
+                let key: Key = key
+                    .parse()
+                    .map_err(|problem: String| rule_cx.fail(problem))?;
+                if !rules.can_insert_within(&key, MAX_WITHIN_PER_BASE) {
+                    return Err(rule_cx.fail(format!(
+                        "more than {MAX_WITHIN_PER_BASE} hovered-ancestor rules for `{}`",
+                        key.selector.base.name()
+                    )));
+                }
+                rules.insert(key, Style::read(&style, &rule_cx)?);
                 Ok(())
             },
         )?;

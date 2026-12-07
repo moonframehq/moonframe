@@ -75,4 +75,40 @@ fn style_resolve_cost() {
         "with hovered-ancestor rules: {:.1} ns/element",
         per_element(&hovered)
     );
+
+    // Many hovered-ancestor rules on one inner selector across two layers:
+    // doubling rule count should scale near-linearly, not quadratically.
+    for count in [250usize, 1_000, 4_000] {
+        let mut local = Rules::default();
+        let mut sheet = crate::Stylesheet::default();
+        let style = crate::Style {
+            opacity: Some(1.0),
+            ..crate::Style::default()
+        };
+        for index in 0..count {
+            let key: crate::style::Key = format!(".a{index}:hover .pencil").parse().unwrap();
+            local.insert(key, style.clone());
+            let key: crate::style::Key = format!(".a{index}:hover .pencil").parse().unwrap();
+            sheet.rules.insert(key, style.clone());
+        }
+        let look = crate::Look {
+            class: vec!["pencil".to_owned()],
+            ..crate::Look::default()
+        };
+        let rounds = 200;
+        let mut runs: Vec<f64> = (0..9)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                for _ in 0..rounds {
+                    std::hint::black_box(sheet.resolve(Part::Icon, &look, false, &local));
+                }
+                start.elapsed().as_secs_f64() * 1e6 / rounds as f64
+            })
+            .collect();
+        runs.sort_by(f64::total_cmp);
+        println!(
+            "layered {count} hovered-ancestor rules: {:.1} us/element",
+            runs[runs.len() / 2]
+        );
+    }
 }
