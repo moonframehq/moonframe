@@ -629,9 +629,10 @@ export type BadgeProps = {
 }
 
 -- The bundled icons (Lucide); the host refuses any other name, except an
--- app's own, `app-NAME` (its `icons/app-NAME.svg`), which a mod passes as a
+-- app's own, `app-NAME` (its `icons/app-NAME.svg`, in the host's assets or
+-- in one of the app's folders beside its Luau), which a mod passes as a
 -- string from its data: `ui.icon(name :: any)`. One the app lacks draws a
--- dashed circle, a placeholder.
+-- dashed circle, a placeholder, and `--check` names it.
 type IconNameA =
 	| "a-arrow-down"
 	| "a-arrow-up"

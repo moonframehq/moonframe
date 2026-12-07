@@ -9,6 +9,7 @@ use {
         point, px, size,
     },
     moonframe_core::{Chrome, Roots, Titlebar, Workspace},
+    moonframe_providers::Capabilities,
     std::{
         fs,
         path::PathBuf,
@@ -54,17 +55,13 @@ pub(crate) fn problems(roots: Roots) -> Vec<(String, String)> {
 }
 
 fn problems_in(workspace: &Workspace, roots: &Roots) -> Vec<(String, String)> {
-    problems_with(
-        workspace,
-        roots,
-        &moonframe_providers::Capabilities::default(),
-    )
+    problems_with(workspace, roots, &Capabilities::default())
 }
 
 fn problems_with(
     workspace: &Workspace,
     roots: &Roots,
-    capabilities: &moonframe_providers::Capabilities,
+    capabilities: &Capabilities,
 ) -> Vec<(String, String)> {
     let mut problems: Vec<(String, String)> = workspace
         .problems()
@@ -80,9 +77,11 @@ fn problems_with(
 }
 
 /// Loads every module headlessly: what an agent runs after an edit.
-fn check(roots: Roots, capabilities: moonframe_providers::Capabilities) -> ExitCode {
-    let workspace = crate::capabilities::open(roots.clone(), false, None);
+fn check(roots: Roots, capabilities: Capabilities, host: crate::app_icons::Host) -> ExitCode {
+    let workspace =
+        crate::app_icons::noting(|| crate::capabilities::open(roots.clone(), false, None));
     let mut problems = problems_with(&workspace, &roots, &capabilities);
+    problems.extend(crate::app_icons::missing(&roots, host.as_ref()));
     // What the open window hit drawing with its real state and data, which
     // this headless load cannot see.
     let seen = crate::live::seen(&roots);
@@ -392,7 +391,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
     }
     if args.check {
         let roots = launch.entries.apply(folders.roots());
-        return on_a_view_stack(move || check(roots, launch.providers.capabilities));
+        return on_a_view_stack(move || check(roots, launch.providers.capabilities, launch.assets));
     }
     if cfg!(feature = "studio") && args.catalogue {
         let roots = folders.roots();

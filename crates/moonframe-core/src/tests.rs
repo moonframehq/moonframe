@@ -46,6 +46,7 @@ mod focus_keys;
 mod font_size;
 mod gestures;
 mod history;
+mod icon_view_cost;
 mod input_caret;
 mod input_marks;
 mod input_view_cost;

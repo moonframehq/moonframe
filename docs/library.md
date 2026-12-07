@@ -278,7 +278,7 @@ fn main() -> std::process::ExitCode {
 | `.tokio(handle)` | the tokio runtime async providers and `on_runtime` use (below) |
 | `.view(name, make)` | a view (below) |
 | `.speech_engine(name, title, engine)` | a speech engine the app answers itself, for dictation (below) |
-| `.assets(source)` | the app's own `AssetSource`, for its views: its paths win over Moonframe's, and the rest fall through |
+| `.assets(source)` | the app's own `AssetSource`, for its views: its paths win over Moonframe's, and the rest fall through. Its `icons/app-NAME.svg` is the icon `ui.icon "app-NAME"`; an app with no Rust assets puts the same file in its app folder's `icons/` instead |
 | `.log(filter)` | the log filter when `RUST_LOG` is unset |
 | `.single_instance()` | one instance at a time, per user folder and profile: a second launch brings the running window forward (restoring it if minimized), hands it the links to the app's schemes its command line carried (delivered on `app/url`, as an opened link; Windows passes one as an argument), and quits; a relaunch (`app:command` `relaunch`, an update) waits for the old one to let go instead |
 | `.hand_over_if_running()` | for a `single_instance` app, at the very top of `main`, before its own start-up: `Some(code)` when the app already runs (asked to come forward with the command line's links: return the code), else `None` and this launch holds the lock (start up, then `run()` the same builder). Commands that open no window (`--check`, `mod`, ...) always get `None` |

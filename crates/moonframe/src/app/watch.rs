@@ -120,11 +120,11 @@ fn watch(
                     || path.file_name().is_some_and(|name| name == "Cargo.lock");
                 found.providers |= !built && !path.is_dir();
             } else {
-                // `.ftl`: the app's words, which modules read on load.
-                found.modules |= path
-                    .extension()
-                    .is_some_and(|extension| extension == "luau" || extension == "ftl")
-                    || path.is_dir();
+                // `.ftl`: the app's words, which modules read on load;
+                // `.svg`: its own icons (`icons/app-NAME.svg`), read then too.
+                found.modules |= path.extension().is_some_and(|extension| {
+                    ["luau", "ftl", "svg"].iter().any(|kind| extension == *kind)
+                }) || path.is_dir();
             }
         }
         if found.modules || found.providers || found.packages {
