@@ -563,8 +563,12 @@ fn brief_prioritizes_rejected_memories_over_active_budget() {
         .unwrap();
 
     let brief = store.format_for_brief().unwrap();
-    assert!(brief.contains("Previously rejected changes"));
-    assert!(brief.contains("do-not-auto-hide"));
+    let parsed: serde_json::Value = serde_json::from_str(&brief).unwrap();
+    let rejected = parsed["rejected"].as_array().unwrap();
+    assert!(rejected.iter().any(|r| r["name"] == "do-not-auto-hide"));
+    // Free-form agent body/suggest text is never copied into non-Tailor briefs.
+    assert!(!brief.contains("Consider adding a keyboard shortcut"));
+    assert!(!brief.contains("Observed habit."));
 }
 
 #[test]

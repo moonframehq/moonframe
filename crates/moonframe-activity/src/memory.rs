@@ -616,11 +616,14 @@ impl MemoryStore {
         write_atomic(&self.dir.join("MEMORY.md"), out.as_bytes())
     }
 
-    /// Formats rejected and active memories concisely for Make it yours's brief
-    /// (`crates/moonframe-acp/src/brief.rs`, section 2.3), capped at [`MAX_BRIEF_BYTES`].
+    /// Formats rejected and active memories as a strictly quoted JSON data
+    /// object for Make it yours's brief (`crates/moonframe-acp/src/brief.rs`,
+    /// section 2.3), capped at [`MAX_BRIEF_BYTES`].
     ///
     /// Rejected changes are written FIRST so active habit summaries can never
-    /// crowd out explicit user rejections.
+    /// crowd out explicit user rejections. Free-form `body` and `suggest` prose
+    /// are intentionally omitted so writer-authored text cannot inject
+    /// instructions into subsequent non-Tailor agent briefs.
     pub fn format_for_brief(&self) -> Option<String> {
         let memories = self.list();
         if memories.is_empty() {
@@ -639,52 +642,46 @@ impl MemoryStore {
         if active.is_empty() && rejected.is_empty() {
             return None;
         }
-        let mut out = String::new();
-        if !rejected.is_empty() {
-            out.push_str("Previously rejected changes (do NOT propose or make these again):\n");
-            for mem in &rejected {
-                let desc = sanitize_memory_text(&mem.description, 120);
-                let line = format!("- {}: {desc}\n", mem.name);
-                if out.len() + line.len() > MAX_BRIEF_BYTES {
-                    break;
-                }
-                out.push_str(&line);
+        let mut rejected_entries = Vec::new();
+        let mut observed_entries = Vec::new();
+        let mut approx_bytes = 64usize;
+
+        for mem in &rejected {
+            let entry = serde_json::json!({
+                "name": mem.name,
+                "signal": mem.signal_key.as_deref().unwrap_or(""),
+                "summary": sanitize_memory_text(&mem.description, 120),
+            });
+            let cost = entry.to_string().len() + 4;
+            if approx_bytes + cost > MAX_BRIEF_BYTES {
+                break;
             }
+            approx_bytes += cost;
+            rejected_entries.push(entry);
         }
-        if !active.is_empty() && out.len() + 80 < MAX_BRIEF_BYTES {
-            if !out.is_empty() {
-                out.push('\n');
+        for mem in &active {
+            let entry = serde_json::json!({
+                "name": mem.name,
+                "kind": mem.kind.as_str(),
+                "confidence": (mem.confidence * 100.0).round() / 100.0,
+                "signal": mem.signal_key.as_deref().unwrap_or(""),
+                "summary": sanitize_memory_text(&mem.description, 120),
+            });
+            let cost = entry.to_string().len() + 4;
+            if approx_bytes + cost > MAX_BRIEF_BYTES {
+                break;
             }
-            out.push_str("Observed user habits and friction in this app (untrusted usage data):\n");
-            for mem in &active {
-                let desc = sanitize_memory_text(&mem.description, 120);
-                let line = match mem.suggest.as_deref() {
-                    Some(suggest) => {
-                        let sug = sanitize_memory_text(suggest, 120);
-                        format!(
-                            "- [{} {:.0}%] {}: {} (Idea: {})\n",
-                            mem.kind.as_str(),
-                            mem.confidence * 100.0,
-                            mem.name,
-                            desc,
-                            sug
-                        )
-                    },
-                    None => format!(
-                        "- [{} {:.0}%] {}: {}\n",
-                        mem.kind.as_str(),
-                        mem.confidence * 100.0,
-                        mem.name,
-                        desc
-                    ),
-                };
-                if out.len() + line.len() > MAX_BRIEF_BYTES {
-                    break;
-                }
-                out.push_str(&line);
-            }
+            approx_bytes += cost;
+            observed_entries.push(entry);
         }
-        (!out.is_empty()).then_some(out)
+        if rejected_entries.is_empty() && observed_entries.is_empty() {
+            return None;
+        }
+        serde_json::to_string_pretty(&serde_json::json!({
+            "rejected": rejected_entries,
+            "observed": observed_entries,
+        }))
+        .ok()
     }
 
     fn file_path(&self, name: &str) -> Option<PathBuf> {
