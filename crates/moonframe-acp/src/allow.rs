@@ -142,10 +142,10 @@ impl Allow {
 }
 
 impl Scope {
-    /// Whether `path` is inside one of the app's readable folders (no `..`,
-    /// symlinks resolved), excluding provider directories and `.toml` manifests
-    /// (`provider.toml`, `packages.toml`, `settings.toml`, `moonframe.toml`).
-    /// Used by [`Allow::ReadApp`] and [`Allow::TailorApp`].
+    /// Whether `path` is a non-guarded `.luau` file inside one of the app's
+    /// readable folders (no `..`, symlinks resolved, never a directory,
+    /// provider folder, or manifest). Used by [`Allow::ReadApp`] and
+    /// [`Allow::TailorApp`].
     pub(crate) fn holds_read(&self, path: &Path) -> bool {
         if path
             .components()
@@ -154,14 +154,17 @@ impl Scope {
             return false;
         }
         let path = resolved(path);
+        if path.is_dir() {
+            return false;
+        }
         self.readable.iter().any(|folder| {
-            path == *folder
-                || path.strip_prefix(folder).is_ok_and(|rest| {
-                    !guarded(rest)
-                        && !rest
-                            .extension()
-                            .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"))
-                })
+            path.strip_prefix(folder).is_ok_and(|rest| {
+                !rest.as_os_str().is_empty()
+                    && !guarded(rest)
+                    && rest
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("luau"))
+            })
         })
     }
 
@@ -593,7 +596,10 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("secrets")).unwrap();
         let scope = scope(dir.path());
         let inside = [PathBuf::from("app/main.luau")];
+        let root_dir = [PathBuf::from("app")];
+        let sub_dir = [PathBuf::from("app/mods")];
         let provider_toml = [PathBuf::from("app/providers/acp/provider.toml")];
+        let provider_luau = [PathBuf::from("app/providers/acp/helper.luau")];
         let packages_toml = [PathBuf::from("app/packages.toml")];
         let settings_toml = [PathBuf::from("app/settings.toml")];
         let outside = [PathBuf::from("secrets/id_rsa")];
@@ -606,13 +612,17 @@ mod tests {
         assert!(!Allow::None.covers_call(&call("think", &[], None), &scope));
         assert!(!Allow::None.covers_call(&call("edit", &inside, None), &scope));
 
-        // Allow::ReadApp (suggester) allows reads/search inside app folder only, never outside, manifests, or edits.
+        // Allow::ReadApp (suggester) allows reads/search on non-guarded `.luau` files only:
+        // never directories (which could search manifests), providers, `.toml`, outside, or edits.
         assert!(Allow::ReadApp.auto_rejects());
         assert!(Allow::ReadApp.covers_call(&call("read", &inside, None), &scope));
         assert!(Allow::ReadApp.covers_call(&call("search", &inside, None), &scope));
         assert!(Allow::ReadApp.covers_call(&call("think", &[], None), &scope));
         assert!(!Allow::ReadApp.covers_call(&call("read", &[], None), &scope));
+        assert!(!Allow::ReadApp.covers_call(&call("search", &root_dir, None), &scope));
+        assert!(!Allow::ReadApp.covers_call(&call("search", &sub_dir, None), &scope));
         assert!(!Allow::ReadApp.covers_call(&call("read", &provider_toml, None), &scope));
+        assert!(!Allow::ReadApp.covers_call(&call("read", &provider_luau, None), &scope));
         assert!(!Allow::ReadApp.covers_call(&call("read", &packages_toml, None), &scope));
         assert!(!Allow::ReadApp.covers_call(&call("read", &settings_toml, None), &scope));
         assert!(!Allow::ReadApp.covers_call(&call("read", &outside, None), &scope));
@@ -623,10 +633,13 @@ mod tests {
             &scope
         ));
 
-        // Allow::TailorApp (proposer) scopes reads to non-manifest app files and edits to writable app folder + check.
+        // Allow::TailorApp (proposer) scopes reads to non-guarded `.luau` files and edits to writable app folder + check.
         assert!(Allow::TailorApp.auto_rejects());
         assert!(Allow::TailorApp.covers_call(&call("read", &inside, None), &scope));
+        assert!(!Allow::TailorApp.covers_call(&call("search", &root_dir, None), &scope));
+        assert!(!Allow::TailorApp.covers_call(&call("search", &sub_dir, None), &scope));
         assert!(!Allow::TailorApp.covers_call(&call("read", &provider_toml, None), &scope));
+        assert!(!Allow::TailorApp.covers_call(&call("read", &provider_luau, None), &scope));
         assert!(!Allow::TailorApp.covers_call(&call("read", &packages_toml, None), &scope));
         assert!(!Allow::TailorApp.covers_call(&call("read", &settings_toml, None), &scope));
         assert!(!Allow::TailorApp.covers_call(&call("read", &outside, None), &scope));
