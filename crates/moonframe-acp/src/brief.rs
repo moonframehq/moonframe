@@ -151,7 +151,7 @@ fn tailor_memories(editable: &Editable) -> Option<String> {
         root.insert("shared_across_apps".to_owned(), val);
     }
     (!root.is_empty())
-        .then(|| serde_json::to_string_pretty(&serde_json::Value::Object(root)).ok())
+        .then(|| serde_json::to_string(&serde_json::Value::Object(root)).ok())
         .flatten()
 }
 

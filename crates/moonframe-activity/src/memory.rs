@@ -644,7 +644,13 @@ impl MemoryStore {
         }
         let mut rejected_entries = Vec::new();
         let mut observed_entries = Vec::new();
-        let mut approx_bytes = 64usize;
+        let render = |rej: &[serde_json::Value], obs: &[serde_json::Value]| {
+            serde_json::to_string(&serde_json::json!({
+                "rejected": rej,
+                "observed": obs,
+            }))
+            .ok()
+        };
 
         for mem in &rejected {
             let entry = serde_json::json!({
@@ -652,12 +658,13 @@ impl MemoryStore {
                 "signal": mem.signal_key.as_deref().unwrap_or(""),
                 "summary": sanitize_memory_text(&mem.description, 120),
             });
-            let cost = entry.to_string().len() + 4;
-            if approx_bytes + cost > MAX_BRIEF_BYTES {
+            rejected_entries.push(entry);
+            if render(&rejected_entries, &observed_entries)
+                .is_none_or(|s| s.len() > MAX_BRIEF_BYTES)
+            {
+                rejected_entries.pop();
                 break;
             }
-            approx_bytes += cost;
-            rejected_entries.push(entry);
         }
         for mem in &active {
             let entry = serde_json::json!({
@@ -667,21 +674,18 @@ impl MemoryStore {
                 "signal": mem.signal_key.as_deref().unwrap_or(""),
                 "summary": sanitize_memory_text(&mem.description, 120),
             });
-            let cost = entry.to_string().len() + 4;
-            if approx_bytes + cost > MAX_BRIEF_BYTES {
+            observed_entries.push(entry);
+            if render(&rejected_entries, &observed_entries)
+                .is_none_or(|s| s.len() > MAX_BRIEF_BYTES)
+            {
+                observed_entries.pop();
                 break;
             }
-            approx_bytes += cost;
-            observed_entries.push(entry);
         }
         if rejected_entries.is_empty() && observed_entries.is_empty() {
             return None;
         }
-        serde_json::to_string_pretty(&serde_json::json!({
-            "rejected": rejected_entries,
-            "observed": observed_entries,
-        }))
-        .ok()
+        render(&rejected_entries, &observed_entries)
     }
 
     fn file_path(&self, name: &str) -> Option<PathBuf> {

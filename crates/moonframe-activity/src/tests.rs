@@ -563,6 +563,12 @@ fn brief_prioritizes_rejected_memories_over_active_budget() {
         .unwrap();
 
     let brief = store.format_for_brief().unwrap();
+    assert!(
+        brief.len() <= crate::memory::MAX_BRIEF_BYTES,
+        "brief len {} exceeded MAX_BRIEF_BYTES {}",
+        brief.len(),
+        crate::memory::MAX_BRIEF_BYTES
+    );
     let parsed: serde_json::Value = serde_json::from_str(&brief).unwrap();
     let rejected = parsed["rejected"].as_array().unwrap();
     assert!(rejected.iter().any(|r| r["name"] == "do-not-auto-hide"));
