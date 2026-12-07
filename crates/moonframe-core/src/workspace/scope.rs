@@ -60,6 +60,71 @@ impl Workspace {
         })
     }
 
+    /// What the mods and instances in `owners` (those a view read reached)
+    /// report wrong, and the stylesheet (`<entry>/style.luau`) of each entry
+    /// those owners belong to — itself, a mounted copy (`<entry>#id`), or a
+    /// component inside it. Demos, component previews, app-wide stylesheet
+    /// and locale errors, host problems, and unreached instances never enter.
+    pub fn view_problems(&self, owners: &BTreeSet<String>) -> Vec<(&str, &Error)> {
+        let reached_scopes: BTreeSet<&str> = owners
+            .iter()
+            .filter_map(|owner| self.own_scope_key(owner))
+            .collect();
+        let styles = reached_scopes.into_iter().filter_map(|name| {
+            let scope = self.scopes.get(name)?;
+            scope
+                .style_error
+                .as_ref()
+                .map(|error| (scope.style_name.as_str(), error))
+        });
+        let modules = owners
+            .iter()
+            .filter_map(|owner| self.module_slot(owner))
+            .flat_map(|(name, slot)| {
+                slot.error()
+                    .into_iter()
+                    .chain(slot.broken())
+                    .map(move |error| (name, error))
+            });
+        styles.chain(modules).collect()
+    }
+
+    /// The entry in `self.scopes` that `key` itself is, is a mounted copy of,
+    /// or is a component inside — stopping at a mounted mod rather than
+    /// climbing to whatever mounted it, so a mod mounted by another entry
+    /// never carries that host entry's stylesheet error across namespaces.
+    fn own_scope_key<'a>(&'a self, mut key: &'a str) -> Option<&'a str> {
+        for _ in 0..MAX_OWNERS {
+            if let Some((name, _)) = self.scopes.get_key_value(key) {
+                return Some(name.as_str());
+            }
+            let mounted = self.instances.get(key)?;
+            if mounted.owner.starts_with(DEMO) {
+                return None;
+            }
+            match &mounted.of {
+                InstanceOf::Mod(name) => {
+                    return self.scopes.get_key_value(name).map(|(k, _)| k.as_str());
+                },
+                InstanceOf::Component(_) => key = &mounted.owner,
+            }
+        }
+        None
+    }
+
+    /// The shell, mod, or non-demo instance slot for `owner`, if any.
+    fn module_slot(&self, owner: &str) -> Option<(&str, &Slot)> {
+        if owner == SHELL {
+            Some((SHELL, &self.shell))
+        } else if let Some((key, mounted)) = self.instances.get_key_value(owner) {
+            (!mounted.owner.starts_with(DEMO)).then_some((key.as_str(), &mounted.slot))
+        } else {
+            self.mods
+                .get_key_value(owner)
+                .map(|(name, slot)| (name.as_str(), slot))
+        }
+    }
+
     /// The scope the module or instance `key` draws in: its entry's, or that
     /// of whatever drew it.
     fn scope_of(&self, key: &str) -> Option<&Scope> {

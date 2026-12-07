@@ -217,46 +217,9 @@ impl MoonframeApp {
     /// an entry the read reached, itself or a mounted copy (`<entry>#id`).
     pub(crate) fn view_problems(&self, owners: &BTreeSet<String>) -> Vec<String> {
         self.workspace
-            .problems()
+            .view_problems(owners)
             .into_iter()
-            .filter(|(name, _)| reached(name, owners))
             .map(|(name, problem)| format!("{name}: {problem}"))
             .collect()
-    }
-}
-
-/// Whether the problem `name` is one a view read that reached `owners`
-/// tells: theirs, or the stylesheet of an entry it reached, itself or a
-/// mounted copy (`<entry>#id`). Nothing else under an owner's name.
-fn reached(name: &str, owners: &BTreeSet<String>) -> bool {
-    match name.strip_suffix("/style.luau") {
-        Some(scope) => owners.iter().any(|owner| {
-            owner
-                .split_once('#')
-                .map_or(owner.as_str(), |(entry, _)| entry)
-                == scope
-        }),
-        None => owners.contains(name),
-    }
-}
-
-#[cfg(test)]
-mod reached_tests {
-    use {super::reached, std::collections::BTreeSet};
-
-    #[test]
-    fn a_read_tells_its_owners_problems_and_their_entry_stylesheets_alone() {
-        let owners: BTreeSet<String> = ["user:mini#second", "demos", "shell"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        assert!(reached("shell", &owners));
-        // A mounted copy's entry stylesheet.
-        assert!(reached("user:mini/style.luau", &owners));
-        // Not a demo's or a hidden component's problem under an owner's name.
-        assert!(!reached("demos/button.luau", &owners));
-        assert!(!reached("shell/#3", &owners));
-        // Nor an entry the read never reached.
-        assert!(!reached("user:other/style.luau", &owners));
     }
 }

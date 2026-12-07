@@ -232,3 +232,173 @@ fn check_reports_each_file_and_resolves_components_against_the_app() {
     let empty = tempfile::tempdir().unwrap();
     assert_eq!(check(empty.path(), &policy).len(), 1);
 }
+
+#[test]
+fn view_problems_reports_reached_owners_and_entry_stylesheets_without_leaks() {
+    let dir = app(&[
+        (
+            "demos",
+            r#"return mod { view = function() return ui.text "demos mod" end }"#,
+        ),
+        (
+            "style",
+            r#"return mod { view = function() return ui.text "style mod" end }"#,
+        ),
+        (
+            "plain",
+            r#"return mod { view = function() return ui.text "plain" end }"#,
+        ),
+        (
+            "host",
+            r#"local broken = use "broken"
+return mod { view = function()
+  return ui.column {
+    ui.mount { "user:mini", id = "second" },
+    ui.popover { open = false, content = broken { id = "hidden", fail = true }, ui.button { "Open" } },
+  }
+end }"#,
+        ),
+        (
+            "both",
+            r#"return mod { view = function()
+  return ui.column {
+    ui.mount "user:mini",
+    ui.mount { "user:mini", id = "second" },
+  }
+end }"#,
+        ),
+    ]);
+    // Broken app-wide stylesheet (`style`), broken component demos including
+    // `demos/style.luau` (which shares `<owner>/style.luau` with mod `demos`),
+    // and a stateful component whose view fails inside a closed popover.
+    write(dir.path(), "style.luau", "return style {");
+    write(dir.path(), "components/style.luau", &component("style"));
+    write(dir.path(), "components/demos/style.luau", "return mod {");
+    write(dir.path(), "components/button.luau", &component("button"));
+    write(dir.path(), "components/demos/button.luau", "return mod {");
+    write(
+        dir.path(),
+        "components/broken.luau",
+        r#"return component {
+  init = function() return {} end,
+  update = function() end,
+  build = function(props)
+    if props and props.fail then error("hidden boom") end
+    return ui.text "ok"
+  end,
+}"#,
+    );
+
+    // Two external entries with broken stylesheets; `user:mini` mounts `plain`
+    // and uses its own stateful component `card`.
+    let mini = tempfile::tempdir().unwrap();
+    write(
+        mini.path(),
+        "main.luau",
+        r#"local card = use "card"
+return mod { view = function()
+  return ui.column {
+    card { id = "c1" },
+    ui.mount { "plain", id = "nested" },
+  }
+end }"#,
+    );
+    write(
+        mini.path(),
+        "components/card.luau",
+        r#"return component {
+  init = function() return {} end,
+  update = function() end,
+  build = function() return ui.text "card" end,
+}"#,
+    );
+    write(
+        mini.path(),
+        "style.luau",
+        r##"return style { colors = { accent = "#00ff00" } }"##,
+    );
+
+    let other = tempfile::tempdir().unwrap();
+    write(
+        other.path(),
+        "main.luau",
+        r#"return mod { view = function() return ui.text "other" end }"#,
+    );
+    write(
+        other.path(),
+        "style.luau",
+        r##"return style { colors = { accent = "#0000ff" } }"##,
+    );
+
+    let entries = Entries::default();
+    entries
+        .add_root("user", mini.path(), RootPolicy::default())
+        .unwrap();
+    entries.add_entry("user", "mini", mini.path()).unwrap();
+    entries.add_entry("user", "other", other.path()).unwrap();
+    let mut workspace = Workspace::open(entries.apply(dir.path().into()), false);
+    // A host problem sharing a mod's name (`demos`) must not leak into view reads.
+    workspace.clear_host("demos", Some(crate::Error::new("provider down")));
+
+    // Confirm all the workspace-wide problems exist so the non-leak checks below
+    // are meaningful.
+    let all: Vec<&str> = workspace.problems().into_iter().map(|(n, _)| n).collect();
+    for expected in [
+        "style",
+        "demos",
+        "demos/style.luau",
+        "demos/button.luau",
+        "user:mini/style.luau",
+        "user:other/style.luau",
+        "host/broken#hidden",
+    ] {
+        assert!(all.contains(&expected), "missing {expected} in {all:?}");
+    }
+
+    let read_problems = |workspace: &Workspace, name: &str| -> Vec<(String, String)> {
+        let tree = workspace
+            .view_tree(name, &|_| true, &|_, _| None)
+            .unwrap_or_else(|err| panic!("view_tree({name}): {err}"));
+        workspace
+            .view_problems(&tree.owners)
+            .into_iter()
+            .map(|(n, error)| (n.to_owned(), error.to_string()))
+            .collect()
+    };
+    let read_names = |workspace: &Workspace, name: &str| -> Vec<String> {
+        read_problems(workspace, name)
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect()
+    };
+
+    // Mod named `demos` never receives `demos/style.luau`, `demos/button.luau`,
+    // or a host problem keyed `demos`.
+    assert_eq!(read_names(&workspace, "demos"), Vec::<String>::new());
+    // Mod named `style` never receives the app-wide stylesheet error.
+    assert_eq!(read_names(&workspace, "style"), Vec::<String>::new());
+    // Reading an entry directly reports its stylesheet error and no other entry's.
+    assert_eq!(read_names(&workspace, "user:mini"), vec![
+        "user:mini/style.luau"
+    ]);
+    // Reading a mod that mounts only a copy (`user:mini#second`) reports the entry's
+    // stylesheet error, and never a hidden component inside a closed popover.
+    assert_eq!(read_names(&workspace, "host"), vec!["user:mini/style.luau"]);
+    // Reaching both the entry and a mounted copy reports its stylesheet error once.
+    assert_eq!(read_names(&workspace, "both"), vec!["user:mini/style.luau"]);
+    // Reading a component instance inside the entry reports its entry's stylesheet.
+    assert_eq!(read_names(&workspace, "user:mini/card#c1"), vec![
+        "user:mini/style.luau"
+    ]);
+    // Reading a non-entry mod mounted inside `user:mini` directly never leaks
+    // `user:mini`'s stylesheet error across the mount boundary.
+    assert_eq!(read_names(&workspace, "plain#nested"), Vec::<String>::new());
+
+    // A reached owner's own error is still reported, without any leaked demo or
+    // host problem.
+    workspace.refuse("demos", crate::Error::new("own failure"));
+    assert_eq!(read_problems(&workspace, "demos"), vec![(
+        "demos".to_owned(),
+        "own failure".to_owned()
+    )]);
+}
