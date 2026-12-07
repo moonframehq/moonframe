@@ -521,13 +521,13 @@ impl ActivityLog {
             ) {
                 continue;
             }
-            if suggestion.measured_at.is_some()
-                || now.saturating_sub(suggestion.created_at) < due_ms
-            {
+            let Some(since) = suggestion.applied_at else {
+                continue;
+            };
+            if suggestion.measured_at.is_some() || now.saturating_sub(since) < due_ms {
                 continue;
             }
-            let Some(measured) =
-                miners::measure_signal(events, &suggestion.signal_key, suggestion.created_at)
+            let Some(measured) = miners::measure_signal(events, &suggestion.signal_key, since)
             else {
                 continue;
             };

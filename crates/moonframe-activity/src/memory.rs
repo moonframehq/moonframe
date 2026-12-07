@@ -657,6 +657,40 @@ pub fn is_structured_signal_key(key: &str) -> bool {
         || key.starts_with("seq:")
 }
 
+/// Validates and preserves a structured miner `signal_key` (including the `>`
+/// separator in `seq:modA:msgA>modB:msgB` keys), rejecting control chars,
+/// whitespace, markup, or non-miner keys.
+pub fn sanitize_signal_key(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 128 || !is_structured_signal_key(trimmed) {
+        return None;
+    }
+    if trimmed.starts_with("seq:") {
+        let rest = trimmed.strip_prefix("seq:")?;
+        let (first, second) = rest.split_once('>')?;
+        if second.contains('>') || !first.contains(':') || !second.contains(':') {
+            return None;
+        }
+        let valid_part = |s: &str| {
+            !s.is_empty()
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.' | '/'))
+        };
+        if !valid_part(first) || !valid_part(second) {
+            return None;
+        }
+        return Some(trimmed.to_owned());
+    }
+    if trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.' | '/'))
+    {
+        Some(trimmed.to_owned())
+    } else {
+        None
+    }
+}
+
 /// Strips control chars, prompt-fence delimiters (`<`, `>`, backticks), and
 /// markdown heading markers, collapses whitespace to single spaces, and caps
 /// length so stored memory fields stay plain single-line data.

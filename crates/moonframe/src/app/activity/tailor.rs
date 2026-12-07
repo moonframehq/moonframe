@@ -4,27 +4,33 @@
 //! Main-thread discipline:
 //! - Every SQLite read, miner pass, and `MemoryStore` file read/write runs on
 //!   [`gpui::BackgroundExecutor`], never on the UI thread.
+//! - All Tailor persistence writes go through one FIFO [`PersistQueue`] so
+//!   older states can never overwrite newer finished states.
 //! - Idle mining keeps at most ONE timer task alive, checking `last_input`
-//!   instead of spawning a new task per input event.
+//!   instead of spawning a new task per input event, and keeps its handle
+//!   until after background work completes.
 
 use {
-    super::{TAILOR_PROPOSER, TAILOR_SUGGESTER, TAILOR_WRITER, now_ms},
+    super::{
+        TAILOR_PROPOSER, TAILOR_SUGGESTER, TAILOR_WRITER, now_ms,
+        persist::PersistQueue,
+        prep::{
+            PreparedProposer, PreparedWriter, extract_usage_ratio, prepare_proposer_on_bg,
+            prepare_writer_on_bg, run_cross_app_mining,
+        },
+    },
     crate::app::*,
     gpui::{BackgroundExecutor, Task},
     moonframe_activity::{
         ActivityLog, Event, Via,
-        memory::{Memory, MemoryStore, MemoryType, mine_cross_app},
-        miners::{MinedReport, format_date},
+        memory::MemoryStore,
         tailor::{
             AgentRunKind, AgentRunRecord, GuardrailCheck, MAX_USAGE_RATIO, Suggestion,
-            SuggestionSize, SuggestionStatus, TailorLevel, TailorSettings, build_proposer_prompt,
-            build_suggester_prompt, build_writer_prompt, can_run_proposer, can_run_writer,
-            pick_candidate,
+            SuggestionSize, SuggestionStatus, can_run_writer,
         },
     },
     std::{
         collections::{BTreeMap, BTreeSet, HashMap},
-        path::Path,
         time::{Duration, Instant},
     },
 };
@@ -54,27 +60,18 @@ pub(super) struct PendingProposer {
     /// When `true`, ACP is editing the app (`Allow::TailorApp`) and we must
     /// wait for post-edit verification before marking `Applied`.
     pub(super) is_edit: bool,
-    /// True when retrying/applying an existing `Pending` suggestion card.
+    /// True when applying an existing `Pending` suggestion card.
     pub(super) was_pending: bool,
+    /// Original proposal text restored if an Apply attempt fails.
+    pub(super) previous_summary: String,
     pub(super) cancel_requested: bool,
 }
 
-/// Writer run payload prepared off the main thread.
-pub(super) struct PreparedWriter {
-    pub(super) instructions: String,
-    pub(super) context_json: String,
-    pub(super) allowed_signals: BTreeSet<String>,
-    pub(super) settings: TailorSettings,
-}
-
-/// Suggester/proposer run payload prepared off the main thread.
-pub(super) struct PreparedProposer {
-    pub(super) is_edit: bool,
-    pub(super) existing_suggestion: Option<Suggestion>,
-    pub(super) candidate: Memory,
-    pub(super) instructions: String,
-    pub(super) context_json: String,
-    pub(super) settings: TailorSettings,
+pub(super) struct VerifyingProposer {
+    pub(super) audit: AgentRunRecord,
+    pub(super) suggestion: Suggestion,
+    pub(super) was_pending: bool,
+    pub(super) previous_summary: String,
 }
 
 enum AutoWork {
@@ -86,20 +83,23 @@ enum AutoWork {
 /// Shared Tailor state owned by [`Hub`].
 pub(in crate::app) struct TailorHub {
     pub(in crate::app) log: Arc<ActivityLog>,
-    pub(in crate::app) bg: BackgroundExecutor,
+    pub(super) persist: PersistQueue,
     pub(in crate::app) memory_dir: PathBuf,
     pub(in crate::app) user_memory_dir: PathBuf,
     pub(in crate::app) app_name: String,
     pub(in crate::app) active_agent: String,
     pub(in crate::app) active_model: String,
     pub(in crate::app) usage_ratio: Option<f64>,
+    /// Monotonically incremented whenever consent, Tailor level, active agent,
+    /// or active model changes, invalidating any in-flight background prep.
+    pub(super) consent_epoch: u64,
     last_input: Instant,
     idle_task: Option<Task<()>>,
     pub(super) pending_writer: Option<PendingWriter>,
     pub(super) pending_proposer: Option<PendingProposer>,
     /// Editing proposer runs that finished and are awaiting ACP's `verified`
-    /// result (`acp_run_id -> (audit, suggestion)`).
-    pub(super) verifying_proposers: HashMap<String, (AgentRunRecord, Suggestion)>,
+    /// result (`acp_run_id -> VerifyingProposer`).
+    pub(super) verifying_proposers: HashMap<String, VerifyingProposer>,
     next_seq: u64,
 }
 
@@ -123,16 +123,18 @@ impl TailorHub {
                 return None;
             },
         };
+        let persist = PersistQueue::start(&bg, Arc::clone(&log));
         log.record(Event::new(&app_name, "host", Via::Window, "window:launch"));
         Some(Self {
             log,
-            bg,
+            persist,
             memory_dir: paths::memory_dir(profile),
             user_memory_dir: paths::user_memory_dir(),
             app_name,
             active_agent: "claude".to_owned(),
             active_model: "default".to_owned(),
             usage_ratio: None,
+            consent_epoch: 0,
             last_input: Instant::now(),
             idle_task: None,
             pending_writer: None,
@@ -140,6 +142,10 @@ impl TailorHub {
             verifying_proposers: HashMap::new(),
             next_seq: 1,
         })
+    }
+
+    pub(super) fn bump_consent_epoch(&mut self) {
+        self.consent_epoch = self.consent_epoch.wrapping_add(1);
     }
 
     pub(in crate::app) fn record_quit(&self) {
@@ -196,6 +202,7 @@ impl Hub {
                 return;
             };
             let prev_agent = tailor.active_agent.clone();
+            let prev_model = tailor.active_model.clone();
             if let Some(Data::String(agent)) = fields.get("agent")
                 && !agent.is_empty()
             {
@@ -219,16 +226,27 @@ impl Hub {
                     // `verified` reply arrived.
                     if let Some(Data::String(run_id)) = run.get("id")
                         && matches!(run.get("undone"), Some(Data::Bool(true)))
-                        && let Some((mut audit, mut sug)) =
-                            tailor.verifying_proposers.remove(run_id)
+                        && let Some(mut verifying) = tailor.verifying_proposers.remove(run_id)
                     {
                         let warn = data_str(run, "warning")
                             .unwrap_or("change failed app check and was undone");
-                        audit.status = "failed".to_owned();
-                        audit.summary = Some(warn.chars().take(240).collect());
-                        sug.status = SuggestionStatus::Dropped;
-                        sug.outcome = Some(warn.chars().take(240).collect());
-                        persist_audit_and_sug(&tailor.bg, &tailor.log, audit, sug);
+                        verifying.audit.status = "failed".to_owned();
+                        verifying.audit.summary = Some(warn.chars().take(240).collect());
+                        if verifying.was_pending {
+                            restore_pending_after_failure(
+                                &mut verifying.suggestion,
+                                &verifying.previous_summary,
+                                warn,
+                            );
+                        } else {
+                            verifying.suggestion.status = SuggestionStatus::Dropped;
+                            verifying.suggestion.acp_run_id = None;
+                            verifying.suggestion.applied_at = None;
+                            verifying.suggestion.outcome = Some(warn.chars().take(240).collect());
+                        }
+                        tailor
+                            .persist
+                            .audit_and_sug(verifying.audit, verifying.suggestion);
                     }
                 }
             }
@@ -237,6 +255,9 @@ impl Hub {
             } else if agent_changed {
                 tailor.active_model = "default".to_owned();
             }
+            if tailor.active_agent != prev_agent || tailor.active_model != prev_model {
+                tailor.bump_consent_epoch();
+            }
         } else if provider == "usage" {
             tailor.usage_ratio = extract_usage_ratio(data);
         }
@@ -244,6 +265,8 @@ impl Hub {
 
     /// Schedules ONE reusable 60 s idle timer after user input. Subsequent
     /// inputs only bump `last_input` without spawning extra timers or tasks.
+    /// Keeps `idle_task` alive until after background mining and its final Hub
+    /// update complete so GPUI never self-cancels the continuation.
     pub(in crate::app) fn note_activity(&mut self, cx: &mut Context<Self>) {
         let Some(tailor) = self.tailor.as_mut() else {
             return;
@@ -277,20 +300,21 @@ impl Hub {
                 }
             }
             let snapshot = hub
-                .update(cx, |hub, _| {
-                    let tailor = hub.tailor.as_mut()?;
-                    tailor.idle_task = None;
+                .read_with(cx, |hub, _| {
+                    let tailor = hub.tailor.as_ref()?;
                     Some((
                         tailor.active_agent.clone(),
                         tailor.active_model.clone(),
                         tailor.usage_ratio,
+                        tailor.consent_epoch,
                         tailor.pending_writer.is_none(),
                         tailor.pending_proposer.is_none(),
                     ))
                 })
                 .ok()
                 .flatten();
-            let Some((agent, model, usage_ratio, can_write, can_propose)) = snapshot else {
+            let Some((agent, model, usage_ratio, consent_epoch, can_write, can_propose)) = snapshot
+            else {
                 return;
             };
             let work = cx
@@ -322,6 +346,7 @@ impl Hub {
                             &log,
                             &memory_dir,
                             &report,
+                            consent_epoch,
                         )));
                     }
                     if can_propose
@@ -333,6 +358,7 @@ impl Hub {
                             &agent,
                             &model,
                             usage_ratio,
+                            consent_epoch,
                             now,
                         )
                     {
@@ -341,19 +367,35 @@ impl Hub {
                     AutoWork::None
                 })
                 .await;
-            let _ = hub.update(cx, |hub, _| match work {
-                AutoWork::None => {},
-                AutoWork::Writer(prepared) => {
-                    let _ = hub.start_prepared_writer(*prepared);
-                },
-                AutoWork::Proposer(prepared) => {
-                    let _ = hub.start_prepared_proposer(*prepared);
-                },
+            let _ = hub.update(cx, |hub, _| {
+                match work {
+                    AutoWork::None => {},
+                    AutoWork::Writer(prepared) => {
+                        let _ = hub.start_prepared_writer(*prepared);
+                    },
+                    AutoWork::Proposer(prepared) => {
+                        let _ = hub.start_prepared_proposer(*prepared);
+                    },
+                }
+                // Clear only after all awaits and Hub updates finish so the
+                // running task never cancels itself early.
+                if let Some(tailor) = hub.tailor.as_mut() {
+                    tailor.idle_task = None;
+                }
             });
         }));
     }
 
-    /// Cancels any active Tailor writer/suggester/proposer runs and undoes
+    /// Bumps Tailor's consent epoch so any in-flight background preparation
+    /// sees stale consent and is rejected on return.
+    pub(super) fn bump_tailor_consent_epoch(&mut self) {
+        if let Some(tailor) = self.tailor.as_mut() {
+            tailor.bump_consent_epoch();
+        }
+    }
+
+    /// Cancels any active Tailor writer/suggester/proposer runs, bumps the
+    /// consent epoch to reject in-flight background preparations, and undoes
     /// unverified edits immediately when consent is revoked or level set to Off.
     pub(in crate::app) fn cancel_active_tailor_runs(&mut self) {
         let mut to_cancel: Vec<(&'static str, String)> = Vec::new();
@@ -361,13 +403,14 @@ impl Hub {
         let now = now_ms();
 
         if let Some(tailor) = self.tailor.as_mut() {
+            tailor.bump_consent_epoch();
             if let Some(mut pending) = tailor.pending_writer.take() {
                 if let Some(run_id) = pending.audit.acp_run_id.clone() {
                     to_cancel.push((TAILOR_WRITER, run_id));
                     pending.audit.finished_at = Some(now);
                     pending.audit.status = "cancelled".to_owned();
                     pending.audit.summary = Some("cancelled: consent revoked".to_owned());
-                    persist_audit(&tailor.bg, &tailor.log, pending.audit);
+                    tailor.persist.audit(pending.audit);
                 } else {
                     pending.cancel_requested = true;
                     tailor.pending_writer = Some(pending);
@@ -380,25 +423,28 @@ impl Hub {
                     pending.audit.status = "cancelled".to_owned();
                     pending.audit.summary = Some("cancelled: consent revoked".to_owned());
                     pending.suggestion.status = SuggestionStatus::Dropped;
+                    pending.suggestion.acp_run_id = None;
+                    pending.suggestion.applied_at = None;
                     pending.suggestion.outcome = Some("cancelled: consent revoked".to_owned());
-                    persist_audit_and_sug(
-                        &tailor.bg,
-                        &tailor.log,
-                        pending.audit,
-                        pending.suggestion,
-                    );
+                    tailor
+                        .persist
+                        .audit_and_sug(pending.audit, pending.suggestion);
                 } else {
                     pending.cancel_requested = true;
                     tailor.pending_proposer = Some(pending);
                 }
             }
-            for (run_id, (mut audit, mut sug)) in tailor.verifying_proposers.drain() {
+            for (run_id, mut verifying) in tailor.verifying_proposers.drain() {
                 to_undo.push(run_id);
-                audit.status = "cancelled".to_owned();
-                audit.summary = Some("cancelled: consent revoked".to_owned());
-                sug.status = SuggestionStatus::Dropped;
-                sug.outcome = Some("cancelled: consent revoked".to_owned());
-                persist_audit_and_sug(&tailor.bg, &tailor.log, audit, sug);
+                verifying.audit.status = "cancelled".to_owned();
+                verifying.audit.summary = Some("cancelled: consent revoked".to_owned());
+                verifying.suggestion.status = SuggestionStatus::Dropped;
+                verifying.suggestion.acp_run_id = None;
+                verifying.suggestion.applied_at = None;
+                verifying.suggestion.outcome = Some("cancelled: consent revoked".to_owned());
+                tailor
+                    .persist
+                    .audit_and_sug(verifying.audit, verifying.suggestion);
             }
         }
 
@@ -426,6 +472,9 @@ impl Hub {
         let Some(tailor) = self.tailor.as_mut() else {
             return Err("activity log is not active".to_owned());
         };
+        if prepared.consent_epoch != tailor.consent_epoch {
+            return Err("consent or model changed while preparing; retry".to_owned());
+        }
         if tailor.pending_writer.is_some() {
             return Err("a writer run is already in progress".to_owned());
         }
@@ -465,7 +514,7 @@ impl Hub {
             summary: None,
             acp_run_id: None,
         };
-        persist_audit(&tailor.bg, &tailor.log, audit.clone());
+        tailor.persist.audit(audit.clone());
         tailor.pending_writer = Some(PendingWriter {
             audit,
             allowed_signals: prepared.allowed_signals,
@@ -493,7 +542,7 @@ impl Hub {
                 failed.audit.finished_at = Some(now_ms());
                 failed.audit.status = "failed".to_owned();
                 failed.audit.summary = Some(err.clone());
-                persist_audit(&tailor.bg, &tailor.log, failed.audit);
+                tailor.persist.audit(failed.audit);
             }
             return Err(err);
         }
@@ -509,6 +558,9 @@ impl Hub {
         let Some(tailor) = self.tailor.as_mut() else {
             return Err("activity log is not active".to_owned());
         };
+        if prepared.consent_epoch != tailor.consent_epoch {
+            return Err("consent or model changed while preparing; retry".to_owned());
+        }
         if tailor.pending_proposer.is_some() {
             return Err("a proposer run is already in progress".to_owned());
         }
@@ -538,9 +590,16 @@ impl Hub {
         let agent = tailor.active_agent.clone();
         let model = tailor.active_model.clone();
         let was_pending = prepared.existing_suggestion.is_some();
+        let previous_summary = prepared
+            .existing_suggestion
+            .as_ref()
+            .map(|s| s.change_summary.clone())
+            .unwrap_or_default();
         let suggestion = match prepared.existing_suggestion {
             Some(mut existing) => {
                 existing.status = SuggestionStatus::Applying;
+                existing.acp_run_id = None;
+                existing.applied_at = None;
                 existing.change_summary = "Applying change with your agent…".to_owned();
                 existing.outcome = None;
                 existing
@@ -591,6 +650,7 @@ impl Hub {
                         SuggestionStatus::Pending
                     },
                     created_at: now,
+                    applied_at: None,
                     measured_at: None,
                     outcome: None,
                 }
@@ -619,13 +679,16 @@ impl Hub {
             summary: Some(prepared.candidate.name.clone()),
             acp_run_id: None,
         };
-        persist_audit_and_sug(&tailor.bg, &tailor.log, audit.clone(), suggestion.clone());
+        tailor
+            .persist
+            .audit_and_sug(audit.clone(), suggestion.clone());
         tailor.pending_proposer = Some(PendingProposer {
             sender,
             audit,
             suggestion,
             is_edit: prepared.is_edit,
             was_pending,
+            previous_summary,
             cancel_requested: false,
         });
 
@@ -652,13 +715,20 @@ impl Hub {
                 failed.audit.status = "failed".to_owned();
                 failed.audit.summary = Some(err.clone());
                 if failed.was_pending {
-                    failed.suggestion.status = SuggestionStatus::Pending;
-                    failed.suggestion.outcome = Some(format!("apply failed: {err}"));
+                    restore_pending_after_failure(
+                        &mut failed.suggestion,
+                        &failed.previous_summary,
+                        &err,
+                    );
                 } else {
                     failed.suggestion.status = SuggestionStatus::Dropped;
+                    failed.suggestion.acp_run_id = None;
+                    failed.suggestion.applied_at = None;
                     failed.suggestion.outcome = Some(format!("failed to start: {err}"));
                 }
-                persist_audit_and_sug(&tailor.bg, &tailor.log, failed.audit, failed.suggestion);
+                tailor
+                    .persist
+                    .audit_and_sug(failed.audit, failed.suggestion);
             }
             return Err(err);
         }
@@ -675,250 +745,28 @@ impl Hub {
     }
 }
 
-/// Prepares a Tailor writer prompt and allow-listed signal keys off the main thread.
-pub(super) fn prepare_writer_on_bg(
-    log: &ActivityLog,
-    memory_dir: &Path,
-    report: &MinedReport,
-) -> PreparedWriter {
-    let settings = log.settings();
-    let store = MemoryStore::new(memory_dir.to_owned());
-    let memories = store.list();
-    let mut allowed_signals: BTreeSet<String> = report
-        .findings
-        .iter()
-        .map(|f| f.signal_key.clone())
-        .collect();
-    for mem in &memories {
-        if let Some(sig) = &mem.signal_key {
-            allowed_signals.insert(sig.clone());
-        }
-    }
-    let guide = moonframe_providers::editable().and_then(|e| e.guide.as_deref());
-    let (instructions, context_json) = build_writer_prompt(report, &memories, guide);
-    PreparedWriter {
-        instructions,
-        context_json,
-        allowed_signals,
-        settings,
-    }
-}
-
-/// Prepares a Tailor suggester (read-only) or proposer (edit) run off the main thread.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn prepare_proposer_on_bg(
-    log: &ActivityLog,
-    memory_dir: &Path,
-    manual: bool,
-    apply_suggestion_id: Option<&str>,
-    active_agent: &str,
-    active_model: &str,
-    usage_ratio: Option<f64>,
-    now: i64,
-) -> Result<PreparedProposer, String> {
-    let settings = log.settings();
-    let store = MemoryStore::new(memory_dir.to_owned());
-    let memories = store.list();
-    let suggestions = log.suggestions(50);
-
-    let (existing_suggestion, candidate, is_edit) = if let Some(sug_id) = apply_suggestion_id {
-        if !settings.agent_authorized(active_agent, active_model) {
-            return Err("grant agent consent for the current agent and model first".to_owned());
-        }
-        if let Some(ratio) = usage_ratio
-            && ratio >= MAX_USAGE_RATIO
-        {
-            return Err("stopped: plan usage limit is near".to_owned());
-        }
-        let existing = suggestions
-            .into_iter()
-            .find(|s| {
-                s.id == sug_id && s.status == SuggestionStatus::Pending && s.acp_run_id.is_none()
-            })
-            .ok_or_else(|| "suggestion is not pending application".to_owned())?;
-        let candidate = memories
-            .iter()
-            .find(|m| {
-                m.name == existing.memory_name
-                    && !matches!(m.kind, MemoryType::Rejected | MemoryType::Done)
-            })
-            .cloned()
-            .ok_or_else(|| "backing memory is missing or rejected".to_owned())?;
-        (Some(existing), candidate, true)
-    } else {
-        let candidate = pick_candidate(&memories, &suggestions)
-            .cloned()
-            .ok_or_else(|| "no eligible high-confidence memory to propose".to_owned())?;
-        if manual {
-            if !settings.agent_authorized(active_agent, active_model) {
-                return Err("grant agent consent for the current agent and model first".to_owned());
-            }
-            if let Some(ratio) = usage_ratio
-                && ratio >= MAX_USAGE_RATIO
-            {
-                return Err("stopped: plan usage limit is near".to_owned());
-            }
-        } else if let GuardrailCheck::Blocked(reason) = can_run_proposer(
-            &settings,
-            active_agent,
-            active_model,
-            usage_ratio,
-            Some(&candidate),
-            now,
-        ) {
-            return Err(reason.to_owned());
-        }
-        let size = candidate
-            .size
-            .as_deref()
-            .and_then(SuggestionSize::parse)
-            .unwrap_or(SuggestionSize::Small);
-        let is_edit = settings.level == TailorLevel::ApplySmall && size == SuggestionSize::Small;
-        (None, candidate, is_edit)
-    };
-
-    let rejected: Vec<Memory> = memories
-        .into_iter()
-        .filter(|m| m.kind == MemoryType::Rejected)
-        .collect();
-    let (instructions, context_json) = if is_edit {
-        build_proposer_prompt(&candidate, &rejected)
-    } else {
-        build_suggester_prompt(&candidate, &rejected)
-    };
-
-    Ok(PreparedProposer {
-        is_edit,
-        existing_suggestion,
-        candidate,
-        instructions,
-        context_json,
-        settings,
-    })
-}
-
-pub(super) fn persist_audit(
-    bg: &BackgroundExecutor,
-    log: &Arc<ActivityLog>,
-    audit: AgentRunRecord,
+/// Restores a previously `Pending` card after a failed Apply attempt so the
+/// user still sees the drafted proposal and can retry Apply cleanly.
+pub(super) fn restore_pending_after_failure(
+    sug: &mut Suggestion,
+    previous_summary: &str,
+    reason: &str,
 ) {
-    let log = Arc::clone(log);
-    bg.spawn(async move {
-        log.upsert_agent_run(audit);
-    })
-    .detach();
-}
-
-pub(super) fn persist_audit_and_sug(
-    bg: &BackgroundExecutor,
-    log: &Arc<ActivityLog>,
-    audit: AgentRunRecord,
-    sug: Suggestion,
-) {
-    let log = Arc::clone(log);
-    bg.spawn(async move {
-        log.upsert_agent_run(audit);
-        log.upsert_suggestion(sug);
-    })
-    .detach();
-}
-
-pub(super) fn run_cross_app_mining(memory_dir: &Path, user_memory_dir: &Path) {
-    let Some(parent) = memory_dir.parent() else {
-        return;
-    };
-    let Ok(entries) = std::fs::read_dir(parent) else {
-        return;
-    };
-    let stores: Vec<MemoryStore> = entries
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
-        .map(MemoryStore::new)
-        .collect();
-    if stores.len() < 2 {
-        return;
+    sug.status = SuggestionStatus::Pending;
+    sug.acp_run_id = None;
+    sug.applied_at = None;
+    if !previous_summary.is_empty() {
+        sug.change_summary = previous_summary.to_owned();
     }
-    let today = format_date(now_ms());
-    let user_store = MemoryStore::new(user_memory_dir.to_owned());
-    let _ = mine_cross_app(&stores, &user_store, &today);
+    sug.outcome = Some(format!(
+        "apply failed: {}",
+        reason.chars().take(200).collect::<String>()
+    ));
 }
 
 pub(super) fn data_str<'a>(fields: &'a BTreeMap<String, Data>, key: &str) -> Option<&'a str> {
     match fields.get(key) {
         Some(Data::String(s)) => Some(s.as_str()),
         _ => None,
-    }
-}
-
-fn extract_usage_ratio(data: &Data) -> Option<f64> {
-    let Data::Map(fields) = data else {
-        return None;
-    };
-    let Data::List(providers) = fields.get("providers")? else {
-        return None;
-    };
-    let mut max_ratio: Option<f64> = None;
-    let mut record = |val: f64| {
-        let ratio = if val > 1.0 {
-            val / 100.0
-        } else {
-            val
-        };
-        let clamped = ratio.clamp(0.0, 1.0);
-        max_ratio = Some(max_ratio.map_or(clamped, |m| m.max(clamped)));
-    };
-    for provider in providers {
-        let Data::Map(item) = provider else {
-            continue;
-        };
-        // `moonframe-usage` publishes the tightest fraction under `used` (0..=1).
-        for key in ["used", "percent", "used_percent", "ratio"] {
-            if let Some(v) = data_f64(item, key) {
-                record(v);
-            }
-        }
-        if let Some(Data::List(windows)) = item.get("windows") {
-            for win in windows {
-                if let Data::Map(w) = win
-                    && let Some(v) = data_f64(w, "used")
-                {
-                    record(v);
-                }
-            }
-        }
-    }
-    max_ratio
-}
-
-fn data_f64(fields: &BTreeMap<String, Data>, key: &str) -> Option<f64> {
-    match fields.get(key) {
-        Some(Data::Number(n)) if n.is_finite() => Some(*n),
-        Some(Data::Integer(n)) => Some(*n as f64),
-        _ => None,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use {super::extract_usage_ratio, moonframe_core::Data, std::collections::BTreeMap};
-
-    #[test]
-    fn extract_usage_ratio_reads_moonframe_usage_used_field() {
-        let data = Data::Map(BTreeMap::from([(
-            "providers".to_owned(),
-            Data::List(vec![Data::Map(BTreeMap::from([
-                ("id".to_owned(), Data::from("claude")),
-                ("used".to_owned(), Data::Number(0.88)),
-                (
-                    "windows".to_owned(),
-                    Data::List(vec![Data::Map(BTreeMap::from([(
-                        "used".to_owned(),
-                        Data::Number(0.92),
-                    )]))]),
-                ),
-            ]))]),
-        )]));
-        assert_eq!(extract_usage_ratio(&data), Some(0.92));
     }
 }

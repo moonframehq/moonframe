@@ -391,8 +391,17 @@ fn consent_guardrails_audit_log_and_14_day_outcome_measurement() {
         ),
         GuardrailCheck::Allowed
     );
-    let (_p_instr, p_input) = build_proposer_prompt(candidate, &[]);
+    let (_p_instr, p_input) = build_proposer_prompt(candidate, &[], None);
     assert!(p_input.contains("sidebar-closed"));
+
+    // Approved proposal is forwarded when applying an existing Pending card.
+    let (a_instr, a_input) = build_proposer_prompt(
+        candidate,
+        &[],
+        Some("Set sidebar open = false in app/main.luau."),
+    );
+    assert!(a_instr.contains("approved_proposal"));
+    assert!(a_input.contains("Set sidebar open = false in app/main.luau."));
 
     // 14-day outcome measurement: 4 post-change launches with 0 closes -> Done!
     let created = now - (MEASURE_AFTER_DAYS + 1) * DAY_MS;
@@ -411,6 +420,7 @@ fn consent_guardrails_audit_log_and_14_day_outcome_measurement() {
         after_shot: None,
         status: SuggestionStatus::Kept,
         created_at: created,
+        applied_at: Some(created),
         measured_at: None,
         outcome: None,
     });
@@ -576,19 +586,31 @@ fn upsert_updates_change_summary_and_exact_input_on_conflict() {
         after_shot: None,
         status: SuggestionStatus::Applying,
         created_at: now,
+        applied_at: None,
         measured_at: None,
         outcome: None,
     };
     log.upsert_suggestion(sug.clone());
     log.flush();
-    sug.change_summary = "Added cmd-o shortcut in shell/main.luau.".to_owned();
-    sug.status = SuggestionStatus::Applied;
-    log.upsert_suggestion(sug);
+    sug.acp_run_id = Some("acp-attempt-1".to_owned());
+    log.upsert_suggestion(sug.clone());
     log.flush();
     assert_eq!(
-        log.suggestions(10)[0].change_summary,
+        log.suggestions(10)[0].acp_run_id.as_deref(),
+        Some("acp-attempt-1")
+    );
+    // Failed Apply clears acp_run_id back to None so card can be retried.
+    sug.acp_run_id = None;
+    sug.status = SuggestionStatus::Pending;
+    sug.change_summary = "Added cmd-o shortcut in shell/main.luau.".to_owned();
+    log.upsert_suggestion(sug);
+    log.flush();
+    let updated_sug = &log.suggestions(10)[0];
+    assert_eq!(
+        updated_sug.change_summary,
         "Added cmd-o shortcut in shell/main.luau."
     );
+    assert_eq!(updated_sug.acp_run_id, None);
 
     let mut run = AgentRunRecord {
         id: "run-1".to_owned(),
@@ -612,4 +634,61 @@ fn upsert_updates_change_summary_and_exact_input_on_conflict() {
     let saved = &log.agent_runs(10)[0];
     assert_eq!(saved.exact_input, "full composed prompt from acp");
     assert_eq!(saved.model, "claude-sonnet");
+}
+
+#[test]
+fn writer_preserves_seq_signal_key_and_outcomes_measure_from_applied_at() {
+    let parsed = parse_writer_output(
+        r#"{"upsert":[{"name":"open-then-split","kind":"habit","size":"small","description":"splits after open","body":"Splits right after opening.","suggest":"Add shortcut","seen":6,"of":8,"confidence":0.85,"signal_key":"seq:explorer:open>shell:split","baseline_rate":0.75}],"drop":[]}"#,
+    )
+    .unwrap();
+    let mem = parsed.upsert[0]
+        .clone()
+        .into_memory("app", "2026-12-06")
+        .unwrap();
+    assert_eq!(
+        mem.signal_key.as_deref(),
+        Some("seq:explorer:open>shell:split")
+    );
+    assert_eq!(mem.baseline_rate, Some(0.75));
+
+    // A suggestion drafted 20 days ago but applied today must NOT be judged yet.
+    let dir = tempdir().unwrap();
+    let log = ActivityLog::open(&dir.path().join("activity.sqlite"), "app", false).unwrap();
+    let store = MemoryStore::new(dir.path().join("mem"));
+    store.save(&mem).unwrap();
+    let now = now_ms();
+    log.upsert_suggestion(Suggestion {
+        id: "sug-recent-apply".to_owned(),
+        memory_name: "open-then-split".to_owned(),
+        app: "app".to_owned(),
+        title: "Add shortcut".to_owned(),
+        observed: "splits after open".to_owned(),
+        change_summary: "Added shortcut".to_owned(),
+        size: SuggestionSize::Small,
+        signal_key: "seq:explorer:open>shell:split".to_owned(),
+        baseline_rate: 0.75,
+        acp_run_id: Some("acp-9".to_owned()),
+        before_shot: None,
+        after_shot: None,
+        status: SuggestionStatus::Kept,
+        created_at: now - 20 * DAY_MS,
+        applied_at: Some(now - DAY_MS),
+        measured_at: None,
+        outcome: None,
+    });
+    // Pre-apply events from 10 days ago would have failed outcome if measured from created_at.
+    for i in 0..4 {
+        let t = now - 10 * DAY_MS + i * 10_000;
+        let mut a = Event::new("app", "explorer", Via::Click, "open");
+        a.time_ms = t;
+        log.record(a);
+        let mut b = Event::new("app", "shell", Via::Click, "split");
+        b.time_ms = t + 500;
+        log.record(b);
+    }
+    log.flush();
+    log.run_miners(&store);
+    log.flush();
+    assert!(log.suggestions(10)[0].measured_at.is_none());
 }

@@ -93,6 +93,8 @@ pub const MIGRATIONS: &[&str] = &[
         outcome        TEXT
     );
     CREATE INDEX idx_suggestions_status ON suggestions (app, status, created_at DESC);",
+    // 6: record when a suggestion was actually applied (separate from draft creation).
+    "ALTER TABLE suggestions ADD COLUMN applied_at INTEGER;",
 ];
 
 /// Configures WAL mode and runs any pending migrations.

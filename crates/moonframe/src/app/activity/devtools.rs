@@ -9,7 +9,7 @@
 use {
     super::{
         now_ms,
-        tailor::{
+        prep::{
             PreparedProposer, PreparedWriter, prepare_proposer_on_bg, prepare_writer_on_bg,
             run_cross_app_mining,
         },
@@ -66,14 +66,35 @@ impl MoonframeApp {
             self.deliver(from, with_fields(&reply, fields), cx);
             return;
         };
-        let (memory_dir, user_memory_dir, active_agent, active_model, usage_ratio) =
-            self.hub.read_with(cx, |hub, _| match &hub.tailor {
+        let (
+            memory_dir,
+            user_memory_dir,
+            active_agent,
+            active_model,
+            usage_ratio,
+            consent_epoch,
+            persist,
+        ) = self.hub.update(cx, |hub, _| {
+            // Bump consent epoch and cancel active runs immediately on revoke /
+            // level=off so no concurrent background preparation can start an
+            // agent with stale consent.
+            match action.as_str() {
+                "revoke_consent" => hub.cancel_active_tailor_runs(),
+                "set_level" if map_str(&data, "level") == Some("off") => {
+                    hub.cancel_active_tailor_runs();
+                },
+                "grant_consent" | "set_level" => hub.bump_tailor_consent_epoch(),
+                _ => {},
+            }
+            match &hub.tailor {
                 Some(t) => (
                     t.memory_dir.clone(),
                     t.user_memory_dir.clone(),
                     t.active_agent.clone(),
                     t.active_model.clone(),
                     t.usage_ratio,
+                    t.consent_epoch,
+                    Some(t.persist.clone()),
                 ),
                 None => (
                     paths::memory_dir(self.folders.profile.as_deref()),
@@ -81,8 +102,11 @@ impl MoonframeApp {
                     "claude".to_owned(),
                     "default".to_owned(),
                     None,
+                    0,
+                    None,
                 ),
-            });
+            }
+        });
 
         let from = from.to_owned();
         let bg = cx.background_executor().clone();
@@ -105,7 +129,8 @@ impl MoonframeApp {
                 "snapshot" => {},
                 "run_writer" => {
                     let report = log_for_bg.run_miners(&store);
-                    let prepared = prepare_writer_on_bg(&log_for_bg, &mem_dir_for_bg, &report);
+                    let prepared =
+                        prepare_writer_on_bg(&log_for_bg, &mem_dir_for_bg, &report, consent_epoch);
                     post = PostHubAction::StartWriter(Box::new(prepared));
                 },
                 "run_proposer" => match prepare_proposer_on_bg(
@@ -116,6 +141,7 @@ impl MoonframeApp {
                     &agent_for_bg,
                     &model_for_bg,
                     usage_ratio,
+                    consent_epoch,
                     now,
                 ) {
                     Ok(prepared) => post = PostHubAction::StartProposer(Box::new(prepared)),
@@ -130,6 +156,7 @@ impl MoonframeApp {
                         &agent_for_bg,
                         &model_for_bg,
                         usage_ratio,
+                        consent_epoch,
                         now,
                     ) {
                         Ok(prepared) => post = PostHubAction::StartProposer(Box::new(prepared)),
@@ -366,6 +393,9 @@ impl MoonframeApp {
                     PostHubAction::UndoRun(acp_id) => hub.undo_tailor_run(&acp_id),
                 });
             });
+            if let Some(persist) = persist {
+                let _ = persist.flush().await;
+            }
             let fields = cx
                 .background_executor()
                 .spawn(async move {

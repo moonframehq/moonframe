@@ -479,18 +479,19 @@ fn apply_batch(
                     "INSERT INTO suggestions (
                         id, memory_name, app, title, observed, change_summary, size,
                         signal_key, baseline_rate, acp_run_id, before_shot, after_shot,
-                        status, created_at, measured_at, outcome
-                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+                        status, created_at, applied_at, measured_at, outcome
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
                     ON CONFLICT(id) DO UPDATE SET
                         title = excluded.title,
                         observed = excluded.observed,
                         change_summary = excluded.change_summary,
-                        acp_run_id = COALESCE(excluded.acp_run_id, suggestions.acp_run_id),
+                        acp_run_id = excluded.acp_run_id,
                         before_shot = COALESCE(excluded.before_shot, suggestions.before_shot),
                         after_shot = COALESCE(excluded.after_shot, suggestions.after_shot),
                         status = excluded.status,
+                        applied_at = excluded.applied_at,
                         measured_at = COALESCE(excluded.measured_at, suggestions.measured_at),
-                        outcome = COALESCE(excluded.outcome, suggestions.outcome)",
+                        outcome = excluded.outcome",
                     params![
                         suggestion.id,
                         suggestion.memory_name,
@@ -506,6 +507,7 @@ fn apply_batch(
                         suggestion.after_shot,
                         suggestion.status.as_str(),
                         suggestion.created_at,
+                        suggestion.applied_at,
                         suggestion.measured_at,
                         suggestion.outcome,
                     ],

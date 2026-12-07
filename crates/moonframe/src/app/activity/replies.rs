@@ -1,21 +1,18 @@
 //! Handling `provider:acp` replies (`start`, `finished`, `verified`) for
 //! host-internal Tailor writer, suggester, and proposer runs.
 //!
-//! All SQLite persistence and `MemoryStore` updates run on
-//! [`gpui::BackgroundExecutor`], never on the UI thread.
+//! Every SQLite write and `MemoryStore` update is pushed onto
+//! `tailor.persist` (a single FIFO background worker) so earlier states can
+//! never overwrite later completed states and the UI thread never blocks.
 
 use {
     super::{
         TAILOR_PROPOSER, TAILOR_SUGGESTER, TAILOR_WRITER, now_ms,
-        tailor::{data_str, persist_audit, persist_audit_and_sug},
+        persist::PersistOp,
+        tailor::{VerifyingProposer, data_str, restore_pending_after_failure},
     },
     crate::app::*,
-    moonframe_activity::{
-        Event, Via,
-        memory::{MemoryStore, MemoryType, sanitize_memory_text},
-        miners::format_date,
-        tailor::{SuggestionStatus, parse_writer_output},
-    },
+    moonframe_activity::{Event, Via, memory::sanitize_memory_text, tailor::SuggestionStatus},
     std::collections::BTreeMap,
 };
 
@@ -71,7 +68,7 @@ impl Hub {
                 pending.audit.finished_at = Some(now);
                 pending.audit.status = "failed".to_owned();
                 pending.audit.summary = Some(err.chars().take(240).collect());
-                persist_audit(&tailor.bg, &tailor.log, pending.audit);
+                tailor.persist.audit(pending.audit);
                 return;
             }
             if let Some(prompt) = data_str(fields, "prompt") {
@@ -82,14 +79,14 @@ impl Hub {
                 pending.audit.finished_at = Some(now);
                 pending.audit.status = "cancelled".to_owned();
                 pending.audit.summary = Some("cancelled: consent revoked".to_owned());
-                persist_audit(&tailor.bg, &tailor.log, pending.audit);
+                tailor.persist.audit(pending.audit);
                 if let Some(id) = acp_run_id {
                     self.send_tailor_cancel(TAILOR_WRITER, &id);
                 }
                 return;
             }
             pending.audit.status = "running".to_owned();
-            persist_audit(&tailor.bg, &tailor.log, pending.audit.clone());
+            tailor.persist.audit(pending.audit.clone());
             tailor.pending_writer = Some(pending);
             return;
         }
@@ -100,96 +97,39 @@ impl Hub {
         if matches!(fields.get("model_mismatch"), Some(Data::Bool(true)))
             && let Some(actual) = data_str(fields, "actual_model")
             && !actual.is_empty()
+            && tailor.active_model != actual
         {
             tailor.active_model = actual.to_owned();
+            tailor.bump_consent_epoch();
         }
         if pending.cancel_requested {
             pending.audit.finished_at = Some(now);
             pending.audit.status = "cancelled".to_owned();
             pending.audit.summary = Some("cancelled: consent revoked".to_owned());
-            persist_audit(&tailor.bg, &tailor.log, pending.audit);
+            tailor.persist.audit(pending.audit);
             return;
         }
         let message = data_str(fields, "message")
             .or_else(|| data_str(fields, "error"))
             .unwrap_or("")
             .to_owned();
-        let actual_model = data_str(fields, "model").map(str::to_owned);
-        let log = tailor.log.clone();
-        let memory_dir = tailor.memory_dir.clone();
-        let app_name = tailor.app_name.clone();
-        let agent = tailor.active_agent.clone();
-        let model = tailor.active_model.clone();
         let mut audit = pending.audit;
-        let allowed_signals = pending.allowed_signals;
         audit.acp_run_id = acp_run_id.or(audit.acp_run_id);
-        if let Some(m) = actual_model {
-            audit.model = m;
+        if let Some(m) = data_str(fields, "model") {
+            audit.model = m.to_owned();
         }
         audit.finished_at = Some(now);
-        tailor
-            .bg
-            .spawn(async move {
-                let today = format_date(now);
-                let authorized = log.settings().agent_authorized(&agent, &model);
-                let mut summary = String::new();
-                if ok
-                    && authorized
-                    && let Some(output) = parse_writer_output(&message)
-                {
-                    let store = MemoryStore::new(memory_dir);
-                    let mut written = 0usize;
-                    for draft in output.upsert {
-                        let Some(sig) = draft.signal_key.as_deref() else {
-                            continue;
-                        };
-                        if !allowed_signals.contains(sig) {
-                            continue;
-                        }
-                        if let Some(existing) = store.get(&draft.name)
-                            && matches!(existing.kind, MemoryType::Rejected | MemoryType::Done)
-                        {
-                            continue;
-                        }
-                        if let Some(mut mem) = draft.into_memory(&app_name, &today) {
-                            if mem.baseline_rate.is_none()
-                                && let Some(existing) = store.get(&mem.name)
-                            {
-                                mem.baseline_rate = existing.baseline_rate;
-                            }
-                            if store.save(&mem).is_ok() {
-                                written += 1;
-                            }
-                        }
-                    }
-                    let mut dropped = 0usize;
-                    for name in output.drop {
-                        if let Some(existing) = store.get(&name)
-                            && existing.kind == MemoryType::Rejected
-                        {
-                            continue;
-                        }
-                        if matches!(store.remove(&name), Ok(true)) {
-                            dropped += 1;
-                        }
-                    }
-                    summary = format!("updated {written} memories, dropped {dropped}");
-                    log.save_setting("last_writer_at", &now.to_string());
-                } else if !authorized {
-                    summary = "discarded: consent revoked".to_owned();
-                } else if !message.is_empty() {
-                    summary = message.chars().take(200).collect();
-                }
-                audit.status = if ok && authorized {
-                    "done"
-                } else {
-                    "failed"
-                }
-                .to_owned();
-                audit.summary = (!summary.is_empty()).then_some(summary);
-                log.upsert_agent_run(audit);
-            })
-            .detach();
+        tailor.persist.send(PersistOp::FinishWriter {
+            memory_dir: tailor.memory_dir.clone(),
+            app_name: tailor.app_name.clone(),
+            agent: tailor.active_agent.clone(),
+            model: tailor.active_model.clone(),
+            ok,
+            message,
+            now,
+            allowed_signals: pending.allowed_signals,
+            audit,
+        });
     }
 
     fn finish_proposer_reply(
@@ -209,31 +149,22 @@ impl Hub {
             let Some(run_id) = acp_run_id else {
                 return;
             };
-            let Some((mut audit, mut sug)) = tailor.verifying_proposers.remove(&run_id) else {
+            let Some(mut verifying) = tailor.verifying_proposers.remove(&run_id) else {
                 return;
             };
             let changed = matches!(fields.get("changed"), Some(Data::Bool(true)));
             let undone = matches!(fields.get("undone"), Some(Data::Bool(true)));
             let warning = data_str(fields, "warning").map(str::to_owned);
-            let log = tailor.log.clone();
-            let agent = tailor.active_agent.clone();
-            let model = tailor.active_model.clone();
             if ok && changed && !undone {
-                sug.status = SuggestionStatus::Applied;
-                tailor
-                    .bg
-                    .spawn(async move {
-                        if !log.settings().agent_authorized(&agent, &model) {
-                            sug.status = SuggestionStatus::Dropped;
-                            sug.outcome = Some("cancelled: consent revoked".to_owned());
-                            audit.status = "cancelled".to_owned();
-                        } else {
-                            log.save_setting("last_proposer_at", &now.to_string());
-                        }
-                        log.upsert_agent_run(audit);
-                        log.upsert_suggestion(sug);
-                    })
-                    .detach();
+                verifying.suggestion.status = SuggestionStatus::Applied;
+                verifying.suggestion.applied_at = Some(now);
+                tailor.persist.send(PersistOp::VerifyProposer {
+                    agent: tailor.active_agent.clone(),
+                    model: tailor.active_model.clone(),
+                    now,
+                    audit: verifying.audit,
+                    suggestion: verifying.suggestion,
+                });
             } else {
                 let reason = warning.unwrap_or_else(|| {
                     if undone {
@@ -244,11 +175,23 @@ impl Hub {
                         "change failed verification".to_owned()
                     }
                 });
-                audit.status = "failed".to_owned();
-                audit.summary = Some(reason.chars().take(240).collect());
-                sug.status = SuggestionStatus::Dropped;
-                sug.outcome = Some(reason.chars().take(240).collect());
-                persist_audit_and_sug(&tailor.bg, &tailor.log, audit, sug);
+                verifying.audit.status = "failed".to_owned();
+                verifying.audit.summary = Some(reason.chars().take(240).collect());
+                if verifying.was_pending {
+                    restore_pending_after_failure(
+                        &mut verifying.suggestion,
+                        &verifying.previous_summary,
+                        &reason,
+                    );
+                } else {
+                    verifying.suggestion.status = SuggestionStatus::Dropped;
+                    verifying.suggestion.acp_run_id = None;
+                    verifying.suggestion.applied_at = None;
+                    verifying.suggestion.outcome = Some(reason.chars().take(240).collect());
+                }
+                tailor
+                    .persist
+                    .audit_and_sug(verifying.audit, verifying.suggestion);
             }
             return;
         }
@@ -267,13 +210,20 @@ impl Hub {
                 pending.audit.status = "failed".to_owned();
                 pending.audit.summary = Some(err.chars().take(240).collect());
                 if pending.was_pending {
-                    pending.suggestion.status = SuggestionStatus::Pending;
-                    pending.suggestion.outcome = Some(format!("apply failed: {err}"));
+                    restore_pending_after_failure(
+                        &mut pending.suggestion,
+                        &pending.previous_summary,
+                        err,
+                    );
                 } else {
                     pending.suggestion.status = SuggestionStatus::Dropped;
+                    pending.suggestion.acp_run_id = None;
+                    pending.suggestion.applied_at = None;
                     pending.suggestion.outcome = Some(format!("failed to start: {err}"));
                 }
-                persist_audit_and_sug(&tailor.bg, &tailor.log, pending.audit, pending.suggestion);
+                tailor
+                    .persist
+                    .audit_and_sug(pending.audit, pending.suggestion);
                 return;
             }
             if let Some(prompt) = data_str(fields, "prompt") {
@@ -288,20 +238,21 @@ impl Hub {
                 pending.audit.status = "cancelled".to_owned();
                 pending.audit.summary = Some("cancelled: consent revoked".to_owned());
                 pending.suggestion.status = SuggestionStatus::Dropped;
+                pending.suggestion.acp_run_id = None;
+                pending.suggestion.applied_at = None;
                 pending.suggestion.outcome = Some("cancelled: consent revoked".to_owned());
-                persist_audit_and_sug(&tailor.bg, &tailor.log, pending.audit, pending.suggestion);
+                tailor
+                    .persist
+                    .audit_and_sug(pending.audit, pending.suggestion);
                 if let Some(id) = acp_run_id {
                     self.send_tailor_cancel(sender, &id);
                 }
                 return;
             }
             pending.audit.status = "running".to_owned();
-            persist_audit_and_sug(
-                &tailor.bg,
-                &tailor.log,
-                pending.audit.clone(),
-                pending.suggestion.clone(),
-            );
+            tailor
+                .persist
+                .audit_and_sug(pending.audit.clone(), pending.suggestion.clone());
             tailor.pending_proposer = Some(pending);
             return;
         }
@@ -313,8 +264,10 @@ impl Hub {
         if matches!(fields.get("model_mismatch"), Some(Data::Bool(true)))
             && let Some(actual) = data_str(fields, "actual_model")
             && !actual.is_empty()
+            && tailor.active_model != actual
         {
             tailor.active_model = actual.to_owned();
+            tailor.bump_consent_epoch();
         }
         let status = data_str(fields, "status").unwrap_or("failed");
         let message = data_str(fields, "message")
@@ -337,13 +290,20 @@ impl Hub {
 
         if !succeeded {
             if pending.was_pending && !pending.cancel_requested {
-                pending.suggestion.status = SuggestionStatus::Pending;
-                pending.suggestion.outcome = Some(format!("apply failed: {status}"));
+                restore_pending_after_failure(
+                    &mut pending.suggestion,
+                    &pending.previous_summary,
+                    status,
+                );
             } else {
                 pending.suggestion.status = SuggestionStatus::Dropped;
+                pending.suggestion.acp_run_id = None;
+                pending.suggestion.applied_at = None;
                 pending.suggestion.outcome = Some(format!("dropped: {}", pending.audit.status));
             }
-            persist_audit_and_sug(&tailor.bg, &tailor.log, pending.audit, pending.suggestion);
+            tailor
+                .persist
+                .audit_and_sug(pending.audit, pending.suggestion);
             return;
         }
 
@@ -359,33 +319,30 @@ impl Hub {
                 .or_else(|| pending.audit.acp_run_id.clone());
             pending.suggestion.acp_run_id = run_key.clone();
             pending.suggestion.status = SuggestionStatus::Checking;
-            persist_audit_and_sug(
-                &tailor.bg,
-                &tailor.log,
-                pending.audit.clone(),
-                pending.suggestion.clone(),
-            );
+            tailor
+                .persist
+                .audit_and_sug(pending.audit.clone(), pending.suggestion.clone());
             if let Some(key) = run_key {
-                tailor
-                    .verifying_proposers
-                    .insert(key, (pending.audit, pending.suggestion));
+                tailor.verifying_proposers.insert(key, VerifyingProposer {
+                    audit: pending.audit,
+                    suggestion: pending.suggestion,
+                    was_pending: pending.was_pending,
+                    previous_summary: pending.previous_summary,
+                });
             }
         } else {
             // Read-only proposal (`TAILOR_SUGGESTER`): zero files were touched.
             // Card becomes Pending with Apply / Never actions.
             pending.suggestion.acp_run_id = None;
+            pending.suggestion.applied_at = None;
             pending.suggestion.status = SuggestionStatus::Pending;
-            let log = tailor.log.clone();
-            let audit = pending.audit;
-            let sug = pending.suggestion;
+            tailor.persist.send(PersistOp::SaveSetting(
+                "last_proposer_at".to_owned(),
+                now.to_string(),
+            ));
             tailor
-                .bg
-                .spawn(async move {
-                    log.save_setting("last_proposer_at", &now.to_string());
-                    log.upsert_agent_run(audit);
-                    log.upsert_suggestion(sug);
-                })
-                .detach();
+                .persist
+                .audit_and_sug(pending.audit, pending.suggestion);
         }
     }
 }

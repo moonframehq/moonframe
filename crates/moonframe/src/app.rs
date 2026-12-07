@@ -810,7 +810,8 @@ impl MoonframeApp {
             });
         }
         if !requests.is_empty() {
-            self.carry_out(requests, cx);
+            let gesture = self.activity_user_gesture;
+            self.carry_out(requests, gesture, cx);
         }
         // After the requests carried out above: whether the panel's item is there.
         cx.defer(panel::check);
@@ -824,7 +825,12 @@ impl MoonframeApp {
     /// Does what mods asked of the app (`to = "app:<what>"`), once the
     /// update that asked is done, in the main window: a command there
     /// runs as a control's `command` would.
-    fn carry_out(&mut self, requests: Vec<(String, Request)>, cx: &mut Context<Self>) {
+    fn carry_out(
+        &mut self,
+        requests: Vec<(String, Request)>,
+        activity_gesture: bool,
+        cx: &mut Context<Self>,
+    ) {
         let main = self.main_window;
         let app = cx.entity();
         cx.defer(move |cx| {
@@ -846,7 +852,9 @@ impl MoonframeApp {
                 };
                 let _ = window.update(cx, |_, window, cx| {
                     app.update(cx, |app, cx| {
+                        app.activity_user_gesture = activity_gesture;
                         app.request(&from, request, window, cx);
+                        app.activity_user_gesture = false;
                         app.flush("app", cx);
                     });
                 });

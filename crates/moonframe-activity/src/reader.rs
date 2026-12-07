@@ -360,7 +360,7 @@ fn query_suggestions(conn: &Connection, app: Option<&str>, limit: usize) -> Vec<
     let limit = i64::try_from(limit.clamp(1, 200)).unwrap_or(50);
     let sql = "SELECT id, memory_name, app, title, observed, change_summary, size,
                       signal_key, baseline_rate, acp_run_id, before_shot, after_shot,
-                      status, created_at, measured_at, outcome
+                      status, created_at, applied_at, measured_at, outcome
                FROM suggestions
                WHERE (?1 IS NULL OR app = ?1)
                ORDER BY created_at DESC
@@ -386,8 +386,9 @@ fn query_suggestions(conn: &Connection, app: Option<&str>, limit: usize) -> Vec<
             after_shot: row.get(11)?,
             status: SuggestionStatus::parse(&status_str).unwrap_or(SuggestionStatus::Pending),
             created_at: row.get(13)?,
-            measured_at: row.get(14)?,
-            outcome: row.get(15)?,
+            applied_at: row.get(14)?,
+            measured_at: row.get(15)?,
+            outcome: row.get(16)?,
         })
     });
     match rows {
