@@ -99,6 +99,21 @@ impl<'w> Draw<'w> for Stack {
                 cx,
             )
         });
+        let reach = self
+            .ends
+            .as_deref()
+            .and_then(|ends| ends.reach_end.as_ref())
+            .and_then(|reach| {
+                super::reach_end::reader(
+                    reach,
+                    super::ends::axes(self.direction, &self.frame),
+                    &handle,
+                    super::reach_end::items(&self.children),
+                    painter,
+                    place,
+                    cx,
+                )
+            });
         let element = element.children(children).scrollbars(
             &self.frame,
             self.direction,
@@ -117,7 +132,7 @@ impl<'w> Draw<'w> for Stack {
                 cx,
             )
         }));
-        let element = element.children(ends).children(revealed);
+        let element = element.children(ends).children(reach).children(revealed);
         // Hugging only says something across a column.
         let element = if self.frame.hug
             && self.frame.self_align.is_none()
@@ -435,12 +450,26 @@ impl<'w> Draw<'w> for Split {
                     body = body.opacity(amount);
                 }
                 let handle = painter.motion.scroll(&place.path);
-                let body = body.children(children).scrollbars(
-                    &pane.frame,
-                    Direction::Column,
-                    &handle,
-                    place.part("scrollbar").id(),
-                );
+                let reach = pane.reach_end.as_deref().and_then(|reach| {
+                    super::reach_end::reader(
+                        reach,
+                        super::ends::axes(Direction::Column, &pane.frame),
+                        &handle,
+                        super::reach_end::items(&pane.children),
+                        painter,
+                        &place,
+                        cx,
+                    )
+                });
+                let body = body
+                    .children(children)
+                    .scrollbars(
+                        &pane.frame,
+                        Direction::Column,
+                        &handle,
+                        place.part("scrollbar").id(),
+                    )
+                    .children(reach);
                 group.child(panel.child(body))
             });
         div()

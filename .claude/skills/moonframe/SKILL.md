@@ -1851,8 +1851,8 @@ Text-like elements take their main value positionally:
 | `ui.row { ... }`, `ui.column { ... }` | frame keys, `align`, `justify`, `wrap`, `drag`, `selected`, `key`, `outside` (a message sent when a click begins and ends outside it and the popovers inside it; the click still goes through: a floating panel that minimizes on a click elsewhere. GPUI window only; Rune does not send it yet), extras, and `msg`/`to`, `command` or `window` (a mod to open in a window of its own, as the title bar's layout button opens `mods/looks`; give the mod no `region` and a `title`, which titles the window, and a `window = { size, min_size }` to size it; `window` takes no `msg`, so to open it on a page send `app:window` instead) | flex containers; with `msg` or `command` the whole stack is clickable (style it with `.class:hover`). `drag = true` makes it a title bar: dragging it moves the window, a double click zooms it, and buttons and clickable stacks inside still take their clicks (see "Window and title bar"). Defaults: `gap = "normal"`, `padding = "none"` |
 | `ui.panel { ... }` | frame keys, `title`, `actions = { elements }` | header (title plus right-aligned actions) over a column body. Defaults: `gap` and `padding` `"normal"` |
 | `ui.hsplit { ... }`, `ui.vsplit { ... }` | `id`, `divider`, `resize`, `to` | user-resizable; children must be `ui.pane`. Always grows to fill. `divider = false` drops the hairline between panes (cards on a background), showing a handle only on hover. A clicked divider takes the keyboard: the arrows along the split move it 16 px (64 with Shift), Home and End take the pane before it to its `min` and `max`, and a double-click puts back the `reset` size of a pane beside it (the one before, else after), else a starting `size` the same way. The user's sizes last the session; `resize` keeps them across launches (see "Pane sizes that outlive the app") |
-| `ui.pane { ... }` | `size`, `reset`, `min`, `max`, `fixed`, `visible`, `lazy`, `gap`, `padding`, `surface`, `scroll` | only inside a split; content is a column. `fixed = true` keeps its size on window resize and needs `size`. `reset` is the size a double-click on its divider puts it back to, apart from `size` (default: the size it started with). `lazy = true` starts what it mounts only once it first shows and keeps it asleep (neither run nor drawn, state kept) while hidden: a heavy side panel or tab |
-| `ui.list { count = #rows, row_height = 24, row = function(i) ... end }` | `id`, `count`, `row_height`, `row`, `range`, `scroll_to`, frame keys, `class`, `style` | rows of which only those that show are built and drawn: use it for anything that can grow long (files, logs, search results, history). `row(i)` builds row `i` (from 1) and is called again as the list scrolls, so build the data in the view and keep `row` cheap. It scrolls itself and takes the space it is given (or its `height`). Two lists in one mod need two `id`s. See "Long lists" |
+| `ui.pane { ... }` | `size`, `reset`, `min`, `max`, `fixed`, `visible`, `lazy`, `gap`, `padding`, `surface`, `scroll`, `reach_end`, `reach_end_within`, `to` | only inside a split; content is a column. `reach_end`, with `scroll`, asks for more as its end comes near, as on a column (see Frame keys). `fixed = true` keeps its size on window resize and needs `size`. `reset` is the size a double-click on its divider puts it back to, apart from `size` (default: the size it started with). `lazy = true` starts what it mounts only once it first shows and keeps it asleep (neither run nor drawn, state kept) while hidden: a heavy side panel or tab |
+| `ui.list { count = #rows, row_height = 24, row = function(i) ... end }` | `id`, `count`, `row_height`, `row`, `range`, `scroll_to`, `follow`, `at_end`, `scroll_end`, `reach_end`, `reach_end_within`, `to`, frame keys, `class`, `style` | rows of which only those that show are built and drawn: use it for anything that can grow long (files, logs, search results, history). `row(i)` builds row `i` (from 1) and is called again as the list scrolls, so build the data in the view and keep `row` cheap. It scrolls itself and takes the space it is given (or its `height`). Two lists in one mod need two `id`s. See "Long lists" |
 | `ui.text "..."` | `text`, `tone`, `size`, `weight`, `truncate`, `lines`, `wrap`, `strike`, `syntax`, `marks`, extras | a bare string child is plain text. `marks = { { start, end }, ... }` draws spans marked (the `text-mark` part), as a search's hit in a row's title or an excerpt: character positions, 1-based and inclusive as `string.sub` takes them (`string.find` gives the same for plain ASCII), up to 256, joined where they overlap, cut at the text's end; a `case` from the stylesheet keeps them on their words |
 | `ui.button { "Label", ... }` | `label`, `icon` (alone: icon-only), `variant`, `small`, `disabled`, extras, and `msg`/`to` or `command` | |
 | `ui.item { "Label", ... }` | `label`, `detail`, `badge`, `selected`, extras, and `msg`/`to` or `command` | clickable list row for sidebars |
@@ -1903,6 +1903,27 @@ Text-like elements take their main value positionally:
   `scroll_end = value` scrolls to its end each time the value changes. A
   chat's "latest message" button shows while `at_end` is false and sets
   `state.jump = { seq = state.seq + 1 }` for `scroll_end = state.jump`.
+- `reach_end = msg`, with `scroll` (and on `ui.pane` with `scroll`, and
+  `ui.list`), sends `msg` (to `to`, else the drawing mod) once its end
+  comes within `reach_end_within` pixels (default: its own height, or
+  width for a row, a screenful): a notes page that loads older notes as
+  the reader scrolls down, with no "Load more" button. It asks once, and
+  again only once its content grew (the page arrived) or the reader
+  scrolled out of reach and came back; never on every frame or scroll.
+  Content shorter than the box is at its end, so a first page that does
+  not fill it asks for the next, and so on until one does. It only reads
+  where the box scrolled: a page arriving below what is read moves
+  nothing, and with `follow` the reader stays at the end, so each page
+  asks for the next until the mod has no more. Ignore it while a page is
+  on its way (keep a `loading` flag) and once there is no more. The GPUI
+  window only; Rune does not send it yet.
+
+  ```lua
+  ui.column { grow = true, scroll = true, reach_end = "more", reach_end_within = 400,
+  	table.unpack(rows) }
+  -- update: if msg == "more" and not state.loading and not state.done then
+  --   state.loading = true; return state, { send "acme:notes" { older = state.oldest } }
+  ```
 - `scroll_to`, with `scroll`, reveals what it names when it changes,
   scrolling only as far as needed, once the stack is laid out (an
   overlay's content as it opens): `12` the twelfth direct child, `"row-7"`
@@ -2557,6 +2578,12 @@ end
 ui.list { id = "people", count = app.people.total, row_height = 40, range = "rows",
 	row = function(i) local person = app.people.rows[i] ... end }
 ```
+
+A history that loads older pages as the reader scrolls down, with no
+"Load more" button, gives the list (or a scrolling column or pane)
+`reach_end = msg`: it is sent once as the end comes within
+`reach_end_within` pixels (default a screenful), and again only after
+`count` grew or the reader scrolled away and came back (see Frame keys).
 
 `scroll_to` moves a list when it changes: `scroll_to = 120` or `{ row =
 120, seq = n }` reveals row 120, scrolling only as far as needed, and `{ y

@@ -47,6 +47,8 @@ mod page_width_bench;
 mod panel_window;
 mod paste;
 mod pick_block;
+mod reach_end;
+mod reach_end_bench;
 mod regressions;
 mod revision_timeline;
 mod scratch_window;

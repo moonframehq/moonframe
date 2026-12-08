@@ -177,16 +177,32 @@ fn kind_of(value: &Value) -> Option<Element> {
 
 impl Build for Pane {
     const CHILDREN: bool = true;
-    const KEYS: &'static [&'static [&'static str]] = &[TYPE, LOOK, &[
-        "size", "reset", "min", "max", "fixed", "visible", "lazy", "gap", "padding", "surface",
-        "scroll",
-    ]];
+    const KEYS: &'static [&'static [&'static str]] = &[
+        TYPE,
+        LOOK,
+        &[
+            "size", "reset", "min", "max", "fixed", "visible", "lazy", "gap", "padding", "surface",
+            "scroll",
+        ],
+        ends::REACH_END,
+    ];
 
     fn build(_: Element, fields: &Fields, tree: &mut Tree<'_>) -> Result<Self, Error> {
         let size = fields.number("size", PIXELS)?;
         let fixed = fields.get("fixed")?.unwrap_or(false);
         if fixed && size.is_none() {
             return Err(fields.cx().key("fixed").fail("a fixed pane needs a `size`"));
+        }
+        let frame = Frame::from_fields(fields)?;
+        let reach_end = ReachEnd::from_fields(fields)?.map(Box::new);
+        if reach_end.is_some() && frame.scroll == Scroll::No {
+            return Err(fields
+                .cx()
+                .key("reach_end")
+                .fail("`reach_end` is a scrolling pane's end; give it `scroll`"));
+        }
+        if reach_end.is_none() && fields.raw("to").is_some() {
+            return Err(fields.cx().key("to").fail("`to` goes with a `reach_end`"));
         }
         Ok(Self {
             look: Look::from_fields(fields)?,
@@ -197,7 +213,8 @@ impl Build for Pane {
             fixed,
             visible: fields.get("visible")?.unwrap_or(true),
             lazy: fields.get("lazy")?.unwrap_or(false),
-            frame: Frame::from_fields(fields)?,
+            frame,
+            reach_end,
             children: tree.children(fields)?,
         })
     }
@@ -314,8 +331,11 @@ impl Build for List {
         let row_height = row_heights(fields, count)?;
         let row: mlua::Function = fields.need("row")?;
         let to: Option<String> = fields.get("to")?;
-        if to.is_some() && fields.raw("range").is_none() {
-            return Err(fields.cx().key("to").fail("`to` goes with a `range`"));
+        if to.is_some() && fields.raw("range").is_none() && fields.raw("reach_end").is_none() {
+            return Err(fields
+                .cx()
+                .key("to")
+                .fail("`to` goes with a `range` or `reach_end`"));
         }
         let window = tree.windows.get(&id).copied().unwrap_or(ListWindow::FIRST);
         let range = window.range(count);

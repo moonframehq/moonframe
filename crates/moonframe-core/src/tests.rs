@@ -72,6 +72,7 @@ mod packages;
 mod paint;
 mod pointer;
 mod qr_code;
+mod reach_end;
 mod revision_timeline;
 mod scratch;
 mod scroll_end;
