@@ -4,8 +4,8 @@
 use {
     crate::theme::Palette,
     moonframe_core::{
-        Align, Area, Border, Font, Frame, Resolved, Scroll, Shadow, ShadowPreset, Sides, Style,
-        TextSize, Token, Weight,
+        Align, Area, Border, Font, FontSize, Frame, Resolved, Scroll, Shadow, ShadowPreset, Sides,
+        Style, Token, Weight,
     },
     rune::{Color, El, Family, ScrollSpec, TextStyle, col, el, row},
 };
@@ -18,18 +18,15 @@ pub(crate) struct Ink {
     pub(crate) size: f32,
     pub(crate) weight: f32,
     pub(crate) mono: bool,
+    /// A line's height as a multiple of the size, when a style sets one;
+    /// GPUI's default otherwise.
+    pub(crate) line_height: Option<f32>,
 }
 
-pub(crate) fn pixels(size: TextSize, base: f32) -> f32 {
-    base * match size {
-        TextSize::Small => 0.85,
-        TextSize::Normal => 1.0,
-        TextSize::Large => 1.2,
-        TextSize::Title => 1.5,
-        TextSize::Headline => 1.75,
-        TextSize::Display => 2.25,
-        TextSize::Hero => 3.0,
-    }
+/// A size in pixels: a step from the theme's `base`, or pixels as given
+/// (Rune has no page zoom).
+pub(crate) fn pixels(size: FontSize, base: f32) -> f32 {
+    size.pixels(base, 1.)
 }
 
 pub(crate) fn weight(weight: Weight) -> f32 {
@@ -53,9 +50,8 @@ impl Ink {
                 .color
                 .as_ref()
                 .map_or(self.color, |color| palette.color(color)),
-            size: style
-                .font_size
-                .unwrap_or_else(|| style.size.map_or(self.size, |size| pixels(size, self.base))),
+            size: style.size.map_or(self.size, |size| pixels(size, self.base)),
+            line_height: style.line_height.or(self.line_height),
             weight: style.weight.map_or(self.weight, weight),
             mono: style.font.map_or(self.mono, |font| font == Font::Mono),
             ..self
@@ -72,7 +68,7 @@ impl Ink {
             self.weight
         };
         let mut style = TextStyle::new(self.size, weight);
-        style.line_height = self.size * LINE_HEIGHT;
+        style.line_height = self.size * self.line_height.unwrap_or(LINE_HEIGHT);
         style.features = "'trak' 0";
         if self.mono {
             style.family = Family::SystemMono;

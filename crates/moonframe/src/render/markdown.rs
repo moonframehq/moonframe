@@ -107,6 +107,11 @@ impl<'w> Draw<'w> for Markdown {
             .look(&look, theme)
             .edges(look.base.border, &look.base, theme)
             .padded(&look.base.padding);
+        // The body's size, which headings, code and the gaps between
+        // blocks scale from, over the stylesheet's.
+        if let Some(size) = self.size {
+            frame = frame.text_scaled(size, theme);
+        }
         if self.grow {
             frame = frame.flex_1();
         }

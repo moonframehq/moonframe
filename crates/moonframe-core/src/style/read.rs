@@ -45,6 +45,7 @@ pub(crate) const STYLE_KEYS: &[&str] = &[
     "shadow",
     "size",
     "font_size",
+    "line_height",
     "weight",
     "font",
     "case",
@@ -315,8 +316,12 @@ impl Read for Style {
             gap: fields.get::<Spacing>("gap")?.map(|gap| gap.0),
             margin: fields.get("margin")?.unwrap_or_default(),
             shadow: fields.get("shadow")?,
-            size: fields.get("size")?,
-            font_size: fields.number("font_size", 6.0..=64.0)?,
+            // `font_size`, the older spelling of pixels, wins in one table.
+            size: fields
+                .number("font_size", 6.0..=64.0)?
+                .map(FontSize::Pixels)
+                .or(fields.get("size")?),
+            line_height: fields.number("line_height", crate::LINE_HEIGHTS)?,
             weight: fields.get("weight")?,
             font: fields.get("font")?,
             case: fields.get("case")?,
