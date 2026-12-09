@@ -129,11 +129,17 @@ impl RenderOnce for Field {
             &self.rest
         };
         let theme = cx.theme();
-        let size = look
-            .base
-            .font_size
-            .map_or_else(|| text_pixels(look.base.size, theme), crate::zoom::px);
-        let line = (size * LINE).round();
+        let size = text_pixels(look.base.size, theme);
+        let inherited = window.text_style().line_height;
+        let line = match look.base.line_height {
+            Some(multiple) => (size * multiple).round(),
+            // Keep the field's 1.4 default when no ancestor set a line
+            // height (GPUI's default is `phi()`).
+            None if inherited != phi() => {
+                inherited.to_pixels(size.into(), window.rem_size()).round()
+            },
+            None => (size * LINE).round(),
+        };
         // What the field holds, read once: its rows and marks follow it.
         let held = editor
             .as_ref()
@@ -152,10 +158,11 @@ impl RenderOnce for Field {
             .flex_col()
             .min_w_0()
             .text_size(size)
-            .line_height(line)
             .py(px(PADDING.0))
             .px(px(PADDING.1))
             .look(look, theme)
+            // In whole pixels, after the look's own multiple, as rows count.
+            .line_height(line)
             .edges(look.base.border.or(Some(Border::All)), &look.base, theme)
             .padded(&look.base.padding);
         if self.input.mono {

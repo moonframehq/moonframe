@@ -14,6 +14,7 @@ mod blocking;
 mod document;
 mod embed;
 mod ends;
+mod font_size;
 mod gesture;
 mod icon;
 mod input;
@@ -32,9 +33,9 @@ mod video;
 // keep-sorted end
 
 pub use {
-    blocking::*, document::*, embed::*, ends::*, gesture::*, icon::*, input::*, instance::*,
-    layout::*, list_scroll::*, map::*, pointer::*, revision_timeline::*, rows::*, snapshot::*,
-    tokens::*, video::*,
+    blocking::*, document::*, embed::*, ends::*, font_size::*, gesture::*, icon::*, input::*,
+    instance::*, layout::*, list_scroll::*, map::*, pointer::*, revision_timeline::*, rows::*,
+    snapshot::*, tokens::*, video::*,
 };
 
 pub(crate) use read::{CapturedList, MAX_NODES, element_keys, read, read_list_row, read_view};
@@ -171,7 +172,7 @@ pub struct Text {
     pub look: Look,
     pub text: String,
     pub tone: Option<Tone>,
-    pub size: Option<TextSize>,
+    pub size: Option<FontSize>,
     pub weight: Option<Weight>,
     /// Cut to one line with an ellipsis rather than wrap.
     pub truncate: bool,
@@ -294,7 +295,7 @@ pub struct Icon {
     pub look: Look,
     pub name: IconName,
     pub tone: Option<Tone>,
-    pub size: Option<TextSize>,
+    pub size: Option<FontSize>,
     /// Turns without end, for a loader; `animation_speed` paces it.
     pub spin: bool,
     pub extras: Extras,
@@ -437,6 +438,9 @@ pub struct Hatch {
 pub struct Markdown {
     pub look: Look,
     pub text: String,
+    /// The body's size, which headings and code scale from; the size the
+    /// stylesheet gives, else the inherited one, when unset.
+    pub size: Option<FontSize>,
     /// Sent when a link is clicked, shaped as [`Markdown::message`].
     pub link: Option<Data>,
     /// `held = true`: a link's click says which keys were held and how it

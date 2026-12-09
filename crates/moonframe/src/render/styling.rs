@@ -12,24 +12,19 @@ use {
         *,
     },
     moonframe_core::{
-        Align, Border, Corners, Direction, Font, Frame, Gradient, Resolved, Scroll, Shadow,
-        ShadowPreset, Sides, Space, Style, TextSize, Weight,
+        Align, Border, Corners, Direction, Font, FontSize, Frame, Gradient, Resolved, Scroll,
+        Shadow, ShadowPreset, Sides, Space, Style, Weight,
     },
 };
 
-/// A text size in pixels: sizes scale from the theme's font size, which a
-/// stylesheet can set. No size is the theme's.
-pub(super) fn text_pixels(size: Option<TextSize>, theme: &Theme) -> Pixels {
-    let scale = match size {
-        Some(TextSize::Small) => 0.85,
-        None | Some(TextSize::Normal) => 1.0,
-        Some(TextSize::Large) => 1.2,
-        Some(TextSize::Title) => 1.5,
-        Some(TextSize::Headline) => 1.75,
-        Some(TextSize::Display) => 2.25,
-        Some(TextSize::Hero) => 3.0,
-    };
-    theme.font_size * scale
+/// A text size in pixels: steps scale from the theme's font size, which a
+/// stylesheet can set, and pixels follow the page zoom as the theme's size
+/// does. No size is the theme's.
+pub(super) fn text_pixels(size: Option<FontSize>, theme: &Theme) -> Pixels {
+    match size {
+        None => theme.font_size,
+        Some(size) => gpui_kit::px(size.pixels(f32::from(theme.font_size), crate::zoom::scale())),
+    }
 }
 
 /// A gradient as GPUI paints it.
@@ -43,7 +38,7 @@ fn paint(gradient: Gradient, theme: &Theme) -> Background {
 
 /// Styles that apply to any element.
 pub(super) trait StyleExt: Styled + Sized {
-    fn text_scaled(self, size: TextSize, theme: &Theme) -> Self {
+    fn text_scaled(self, size: FontSize, theme: &Theme) -> Self {
         self.text_size(text_pixels(Some(size), theme))
     }
 
@@ -57,7 +52,7 @@ pub(super) trait StyleExt: Styled + Sized {
         })
     }
 
-    /// Text color, size, and weight, which children inherit.
+    /// Text color, size, line height, and weight, which children inherit.
     fn typography(mut self, style: &Style, theme: &Theme) -> Self {
         if let Some(color) = style.color {
             self = self.text_color(color.hsla(theme));
@@ -65,8 +60,8 @@ pub(super) trait StyleExt: Styled + Sized {
         if let Some(size) = style.size {
             self = self.text_scaled(size, theme);
         }
-        if let Some(size) = style.font_size {
-            self = self.text_size(px(size));
+        if let Some(height) = style.line_height {
+            self = self.line_height(relative(height));
         }
         if let Some(weight) = style.weight {
             self = self.weighted(weight);
