@@ -3,9 +3,11 @@
 //! file, as a browser's Save as PDF does. On macOS that is WebKit, part of
 //! the `browser` feature; there is none elsewhere yet.
 
+// keep-sorted start
 #[cfg(all(feature = "browser", target_os = "macos"))]
 pub(crate) mod macos;
 mod page_size;
+// keep-sorted end
 
 use {
     futures::channel::oneshot,
