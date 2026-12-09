@@ -31,6 +31,7 @@ mod list_range;
 mod list_rows;
 mod list_scroll;
 mod list_scrollbar;
+mod markdown_frame_bench;
 mod markdown_link_held;
 mod markdown_scroll;
 mod markdown_tooltips;

@@ -12,12 +12,12 @@ use {
         send, tooltips,
     },
     gpui_kit::{
-        base::{StyledExt as _, text::CodeBlock},
+        base::{StyledExt as _, TextView, text::CodeBlock},
         component::{
             ActiveTheme as _, Icon as GpuiIcon,
             text::{
                 InlineElement, InlineRenderContext, MarkdownExtensions, MarkdownNode,
-                MarkdownParseContext, MarkdownPlugin, TextView, TextViewState, markdown_ast::Node,
+                MarkdownParseContext, MarkdownPlugin, TextViewState, markdown_ast::Node,
             },
         },
         *,
@@ -119,7 +119,10 @@ fn draw_alert(
         AlertKind::Warning => (theme.warning, "icons/triangle-alert.svg"),
         AlertKind::Caution => (theme.danger, "icons/octagon-alert.svg"),
     };
-    let look = shared.lock().map(|shared| shared.alert.clone()).ok();
+    let (look, link) = shared
+        .lock()
+        .map(|shared| (Some(shared.alert.clone()), shared.link_color))
+        .unwrap_or_default();
     let mut frame = div().flex().flex_col().gap_1().w_full().border_color(color);
     if let Some(look) = &look {
         let refined = super::refinement(look, theme);
@@ -142,7 +145,10 @@ fn draw_alert(
                 .child(GpuiIcon::default().path(icon))
                 .child(alert.kind.title()),
         )
-        .child(body.w_full())
+        .child(super::ink::Linked {
+            view: body.w_full(),
+            link,
+        })
         .into_any_element()
 }
 

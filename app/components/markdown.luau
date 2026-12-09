@@ -7,6 +7,7 @@
 
 type Props = {
 	text: string?,
+	tone: Tone?,
 	link: any,
 	tooltips: { [string]: string }?,
 	to: string?,
@@ -35,6 +36,7 @@ return component {
 	when = "Show markdown read-only: a README, notes, an agent's answer, release notes written in markdown. For editing a file use `markdown-editor`; for a chat answer streaming in, or one with source chips, use `chat-markdown`; for code alone use `code-view`; for one line of text use `ui.text`.",
 	props = {
 		["text"] = "the markdown, up to 1 MiB",
+		["tone"] = "its body text's color, as `ui.text`'s (`muted` for a quiet line); links take the `markdown-link` part's",
 		["link"] = "message a link click sends, with `url` added (a table gets the field; anything else arrives as { msg = link, url })",
 		["to"] = "mod to send its messages to, if not the drawing one",
 		["tooltips"] = "what a link to each address shows on hover, `{ [url] = text }`, over the link's own title (`[text](url \"title\")`): where a wrapped address leads",
@@ -79,6 +81,7 @@ markdown {
 		return ui.markdown {
 			class = "markdown",
 			text = props.text or "",
+			tone = props.tone,
 			link = props.link,
 			tooltips = props.tooltips,
 			to = props.to,

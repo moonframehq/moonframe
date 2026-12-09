@@ -2713,17 +2713,23 @@ export type HatchProps = {
 -- Markdown the host renders: headings, emphasis, lists, task lists, tables,
 -- quotes, GitHub alerts, footnotes, frontmatter and highlighted code with a
 -- copy button, up to 1 MiB; math too in a build with `math`. The `markdown`
--- rule styles the box, `markdown-code` its code, `markdown-quote` its quotes,
--- `markdown-alert` its alerts, `markdown-find` and `markdown-find-current`
--- the matches of `find`. A link never opens by itself: a click sends `link`, a
--- table getting a `url` field and anything else arriving as
--- `{ msg = link, url = url }`; a `#heading` link scrolls to its heading. A
--- `[label](cite:source)` link draws a source chip.
+-- rule styles the box, and its `color` (or an ancestor's, or `tone`) the
+-- body text; `markdown-code` its code, `markdown-quote` its quotes,
+-- `markdown-alert` its alerts, `markdown-link` its links (`color`, the
+-- underline's `border_color`, `border = "none"` for none, and on `:hover`
+-- `color`, `background`, `border_color`; GPUI takes only `color`),
+-- `markdown-find` and `markdown-find-current` the matches of `find`. A
+-- link never opens by itself: a click sends `link`, a table getting a `url`
+-- field and anything else arriving as `{ msg = link, url = url }`; a
+-- `#heading` link scrolls to its heading. A `[label](cite:source)` link
+-- draws a source chip.
 export type MarkdownProps = {
 	class: Class?,
 	style: Style?,
 	state: string?,
 	text: string?,
+	-- Its body text's color, as `ui.text`'s, over the stylesheet's.
+	tone: Tone?,
 	link: Data,
 	-- With `link`: its click also says which keys were held (`shift`,
 	-- `alt`, `ctrl`, `cmd`, `secondary`, each `true` when held, as a row's
@@ -6700,6 +6706,7 @@ type UseMarkdownEditorProps = {
 }
 type UseMarkdownProps = {
 	read text: string?,
+	read tone: Tone?,
 	read link: any,
 	read tooltips: { [string]: string }?,
 	read to: string?,

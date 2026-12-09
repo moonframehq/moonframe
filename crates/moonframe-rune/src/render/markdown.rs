@@ -1,6 +1,7 @@
 //! `ui.markdown`: Rune's document on the app's type scale, with GitHub's
 //! alerts, a `lines` limit, and search.
 
+mod links;
 #[allow(dead_code, reason = "shared with GPUI, which reads all of it")]
 #[path = "../../../moonframe/src/render/markdown/outline.rs"]
 mod outline;
@@ -9,6 +10,7 @@ mod scrolling;
 use {
     super::{Painter, Place},
     crate::{Ui, icons, style::Ink},
+    links::LinkLook,
     moonframe_core::{Data, IconName, Markdown, Part, Reveal, States, Token},
     outline::Outline,
     rune::{El, ScrollSpec, col, el, row, text},
@@ -125,13 +127,17 @@ fn fenced_alerts(text: &str) -> String {
 }
 
 impl<'w> Painter<'w> {
-    fn markdown_style(&self, ink: Ink) -> MarkdownStyle {
+    fn markdown_style(&self, ink: Ink, links: Option<LinkLook>) -> MarkdownStyle {
         let token = |token| self.palette.token(token);
-        // Links in the text's own ink, underlined, as on GPUI.
+        // Links in the text's own ink, underlined, unless the
+        // `markdown-link` part says otherwise.
+        let (link, underline) = links.map_or((ink.color, ink.color), |links| {
+            (links.color, links.underline.unwrap_or(links.color))
+        });
         let style = MarkdownStyle::neutral(self.palette.dark)
             .body_font(ink.text_style())
-            .link(ink.color)
-            .link_underline(ink.color)
+            .link(link)
+            .link_underline(underline)
             .task_checkbox(
                 TASK_BOX,
                 3.,
@@ -142,6 +148,7 @@ impl<'w> Painter<'w> {
                 token(Token::Background),
                 token(Token::MutedForeground),
             );
+        let style = links::body(style, ink, self.palette);
         HEADINGS
             .iter()
             .zip(1..)
@@ -278,6 +285,7 @@ impl<'w> Painter<'w> {
         &self,
         style: &MarkdownStyle,
         ink: Ink,
+        links: Option<LinkLook>,
     ) -> impl Fn(El, &CodeFrame<'_>) -> El + use<> {
         let kinds: Vec<(&'static str, rune::Color, Option<&'static rune::Icon>)> = ALERTS
             .iter()
@@ -320,7 +328,7 @@ impl<'w> Painter<'w> {
                         .fill(*color),
                 )
                 .child(heading)
-                .child(RuneMarkdown::new(frame.source.to_owned()).render(&style))
+                .child(with_links(RuneMarkdown::new(frame.source.to_owned()), links).render(&style))
         }
     }
 
@@ -342,7 +350,18 @@ impl<'w> Painter<'w> {
 
     pub(super) fn markdown(&self, markdown: &'w Markdown, place: &Place<'w>) -> El {
         let look = self.look(Part::Markdown, &markdown.look, States::default(), place);
-        let ink = place.ink.under(&look.base, self.palette);
+        let mut ink = place.ink.under(&look.base, self.palette);
+        // Its own key outranks the stylesheet, as a `ui.text`'s.
+        if let Some(tone) = markdown.tone {
+            ink.color = self.palette.tone(tone);
+        }
+        let link_part = self.look(
+            Part::MarkdownLink,
+            &Default::default(),
+            States::default(),
+            place,
+        );
+        let links = LinkLook::of(&link_part, ink.color, self.palette);
         let (source, notes) = linked_footnotes(&fenced_alerts(&markdown.text));
         let query = markdown.find.as_deref().filter(|query| !query.is_empty());
         let found = query.map_or_else(Vec::new, |query| find(&source, query, Case::Insensitive));
@@ -395,9 +414,10 @@ impl<'w> Painter<'w> {
                 }
             });
         let style = self
-            .markdown_style(ink)
+            .markdown_style(ink, links)
             .highlight_bg(self.palette.token(Token::Warning).alpha(0.35));
-        let document = document.code_frame(self.alert_frame(&style, ink));
+        let document = with_links(document, links);
+        let document = document.code_frame(self.alert_frame(&style, ink, links));
         // Each move of the text inside a scroll runs the view again, so the
         // section a reader is in follows them.
         let rendered = document
@@ -435,6 +455,14 @@ impl<'w> Painter<'w> {
             element
         };
         crate::style::looked(element, &look, None, self.palette)
+    }
+}
+
+/// `document` with its links in `links`, the `markdown-link` part's look.
+fn with_links(document: RuneMarkdown, links: Option<LinkLook>) -> RuneMarkdown {
+    match links {
+        Some(links) => document.link_style(move |_| Some((links.span(), links.paint()))),
+        None => document,
     }
 }
 

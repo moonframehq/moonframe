@@ -58,6 +58,7 @@ mod link_held;
 mod list_scoped;
 mod list_scroll;
 mod maps;
+mod markdown_links;
 mod markdown_tooltips;
 mod markdown_view_cost;
 mod menu_avatar_cost;

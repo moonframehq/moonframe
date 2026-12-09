@@ -437,6 +437,8 @@ pub struct Hatch {
 pub struct Markdown {
     pub look: Look,
     pub text: String,
+    /// Its body text's color, as `ui.text`'s `tone`, over the stylesheet's.
+    pub tone: Option<Tone>,
     /// Sent when a link is clicked, shaped as [`Markdown::message`].
     pub link: Option<Data>,
     /// `held = true`: a link's click says which keys were held and how it
