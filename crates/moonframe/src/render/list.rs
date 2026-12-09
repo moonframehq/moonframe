@@ -77,6 +77,7 @@ impl<'w> Draw<'w> for List {
                     reach,
                     (false, true),
                     &handle,
+                    super::reach_end::ContentLength::Fixed(rows_of.total(self.count)),
                     self.count,
                     painter,
                     place,

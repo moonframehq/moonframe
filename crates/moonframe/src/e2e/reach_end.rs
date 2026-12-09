@@ -138,3 +138,141 @@ fn a_pane_asks_while_its_column_still_fits(cx: &mut TestAppContext) {
     let mut window = open(cx, &notes(3, view));
     assert_eq!(window.settled_log(), "|more 3|more 6|more 9");
 }
+
+#[gpui_kit::test]
+fn a_pane_asks_through_a_mounted_mod_while_pages_still_fit(cx: &mut TestAppContext) {
+    let dir = folder(
+        r##"
+return mod {
+	init = function() return { log = "" } end,
+	update = function(state, msg)
+		if type(msg) == "table" and msg.asked then
+			logged(state, `more {msg.asked}`)
+		end
+	end,
+	view = function(state)
+		return shell(state, ui.column { grow = true, ui.hsplit {
+			ui.pane { scroll = true, reach_end = "more", to = "notes", ui.mount "notes" },
+		} })
+	end,
+}
+"##,
+    );
+    let mounted = dir.path().join("mods/notes");
+    std::fs::create_dir_all(&mounted).unwrap();
+    std::fs::write(
+        mounted.join("main.luau"),
+        r##"
+return mod {
+	init = function() return { count = 3 } end,
+	update = function(state, msg)
+		if msg == "more" then
+			local asked = state.count
+			if state.count < 9 then
+				state.count += 3
+			end
+			return state, { { to = "shell", msg = { asked = asked } } }
+		end
+	end,
+	view = function(state)
+		local notes = {}
+		for i = 1, state.count do
+			table.insert(notes, ui.row { height = 20, shrink = false, ui.text { `note {i}` } })
+		end
+		return ui.column { grow = true, table.unpack(notes) }
+	end,
+}
+"##,
+    )
+    .unwrap();
+    let mut window = open_in(cx, dir);
+    assert_eq!(window.settled_log(), "|more 3|more 6|more 9");
+}
+
+#[gpui_kit::test]
+fn a_pane_asks_through_a_mounted_instance_while_pages_still_fit(cx: &mut TestAppContext) {
+    let dir = folder(
+        r##"
+return mod {
+	init = function() return { log = "", count = 3 } end,
+	update = function(state, msg)
+		if msg == "more" then
+			logged(state, `more {state.count}`)
+			if state.count < 9 then
+				state.count += 3
+			end
+		end
+	end,
+	view = function(state)
+		return shell(state, ui.column { grow = true, ui.hsplit {
+			ui.pane { scroll = true, reach_end = "more",
+				ui.mount { mod = "feed", id = "a", props = { count = state.count } } },
+		} })
+	end,
+}
+"##,
+    );
+    let feed = dir.path().join("mods/feed");
+    std::fs::create_dir_all(&feed).unwrap();
+    std::fs::write(
+        feed.join("main.luau"),
+        r##"
+return mod {
+	view = function(_, _, props)
+		local notes = {}
+		for i = 1, (props and props.count or 0) do
+			table.insert(notes, ui.row { height = 20, shrink = false, ui.text { `note {i}` } })
+		end
+		return ui.column { grow = true, table.unpack(notes) }
+	end,
+}
+"##,
+    )
+    .unwrap();
+    let mut window = open_in(cx, dir);
+    assert_eq!(window.settled_log(), "|more 3|more 6|more 9");
+}
+
+#[gpui_kit::test]
+fn resizing_short_content_does_not_repeat_requests(cx: &mut TestAppContext) {
+    // Only one page (3 notes, 120 px) inside a column that grows with the
+    // window: making the window taller must not look like new content.
+    let view = r#"ui.column { class = "notes", grow = true, gap = "none", scroll = true,
+		reach_end = "more", reach_end_within = 40, table.unpack(notes) }"#;
+    let mut window = open(cx, &notes(1, view));
+    assert_eq!(window.settled_log(), "|more 3");
+    window
+        .cx
+        .simulate_resize(gpui_kit::size(px(800.), px(420.)));
+    window.settle();
+    let short = window.bounds("notes").size.height;
+    for height in [480., 560., 640., 460., 600., 900., 1100.] {
+        window
+            .cx
+            .simulate_resize(gpui_kit::size(px(800.), px(height)));
+        window.settle();
+    }
+    assert!(window.bounds("notes").size.height > short);
+    assert_eq!(window.log(), "|more 3");
+}
+
+#[gpui_kit::test]
+fn resizing_a_pane_with_a_filling_column_does_not_repeat_requests(cx: &mut TestAppContext) {
+    let view = r#"ui.column { grow = true, ui.hsplit { ui.pane { scroll = true,
+		reach_end = "more", ui.column { class = "notes", grow = true, table.unpack(notes) } } } }"#;
+    let mut window = open(cx, &notes(1, view));
+    assert_eq!(window.settled_log(), "|more 3");
+    window
+        .cx
+        .simulate_resize(gpui_kit::size(px(800.), px(420.)));
+    window.settle();
+    let short = window.bounds("notes").size.height;
+    for height in [480., 560., 640., 460., 600., 900., 1100.] {
+        window
+            .cx
+            .simulate_resize(gpui_kit::size(px(800.), px(height)));
+        window.settle();
+    }
+    assert!(window.bounds("notes").size.height > short);
+    assert_eq!(window.log(), "|more 3");
+}

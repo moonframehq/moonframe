@@ -108,7 +108,8 @@ impl<'w> Draw<'w> for Stack {
                     reach,
                     super::ends::axes(self.direction, &self.frame),
                     &handle,
-                    super::reach_end::items(&self.children),
+                    super::reach_end::ContentLength::Children(drawn),
+                    super::reach_end::items(&self.children, painter, place.owner),
                     painter,
                     place,
                     cx,
@@ -449,13 +450,15 @@ impl<'w> Draw<'w> for Split {
                 {
                     body = body.opacity(amount);
                 }
+                let drawn = children.len();
                 let handle = painter.motion.scroll(&place.path);
                 let reach = pane.reach_end.as_deref().and_then(|reach| {
                     super::reach_end::reader(
                         reach,
                         super::ends::axes(Direction::Column, &pane.frame),
                         &handle,
-                        super::reach_end::items(&pane.children),
+                        super::reach_end::ContentLength::Children(drawn),
+                        super::reach_end::items(&pane.children, painter, place.owner),
                         painter,
                         &place,
                         cx,
