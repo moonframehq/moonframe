@@ -48,6 +48,10 @@ tokens! {
     Paper {
         A4 = "a4",
         Letter = "letter",
+        /// What the page's own `@page { size }` asks (and its margins),
+        /// else the system's paper: as a browser that prefers the page's
+        /// CSS page size prints it.
+        Css = "css",
     }
 }
 
@@ -64,11 +68,14 @@ impl Pdf {
     }
 }
 
+/// What `paper` takes.
+const PAPER: &str = "`paper` is \"a4\", \"letter\" or \"css\" (the page's own `@page` size)";
+
 /// `{ html | html_file | url, pdf, paper, reply }`.
 pub(super) fn pdf(msg: &Data) -> Result<Pdf, Error> {
     let fail = |problem: &str| Error::new(format!("`{APP}pdf`: {problem}"));
     let usage = "takes { html = \"...\" or html_file = \"page.html\" or url = \"https://...\", \
-                 pdf = \"out.pdf\", paper = \"a4\" or \"letter\", reply = <msg> }";
+                 pdf = \"out.pdf\", paper = \"a4\", \"letter\" or \"css\", reply = <msg> }";
     let Data::Map(fields) = msg else {
         return Err(fail(usage));
     };
@@ -129,10 +136,8 @@ pub(super) fn pdf(msg: &Data) -> Result<Pdf, Error> {
     };
     let paper = match fields.get("paper") {
         None => None,
-        Some(Data::String(name)) => {
-            Some(Paper::parse(name).ok_or_else(|| fail("`paper` is \"a4\" or \"letter\""))?)
-        },
-        Some(_) => return Err(fail("`paper` is \"a4\" or \"letter\"")),
+        Some(Data::String(name)) => Some(Paper::parse(name).ok_or_else(|| fail(PAPER))?),
+        Some(_) => return Err(fail(PAPER)),
     };
     Ok(Pdf {
         source,
@@ -337,7 +342,7 @@ mod tests {
             ),
             (
                 map(&[html.clone(), out.clone(), ("paper", Data::from("a3"))]),
-                "\"a4\" or \"letter\"",
+                "\"a4\", \"letter\" or \"css\"",
             ),
             (map(&[html, out, ("title", Data::from("x"))]), "unknown key"),
             (Data::from("<p>x</p>"), "takes"),
