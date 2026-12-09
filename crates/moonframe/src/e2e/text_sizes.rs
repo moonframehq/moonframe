@@ -68,3 +68,36 @@ fn a_documents_headings_and_lines_follow_its_body_size(cx: &mut TestAppContext) 
     let loose = height(&mut window, "loose-body");
     near(loose - tight, 20., "a body line");
 }
+
+const INPUTS: &str = r##"
+return mod {
+	init = function() return { log = "" } end,
+	view = function(state)
+		return shell(state, ui.column { gap = "none",
+			ui.row { class = "default-one", ui.input { id = "default-one", value = "Notes" } },
+			ui.row { class = "direct-one", ui.input { id = "direct-one", value = "Notes", style = { line_height = 2 } } },
+			ui.row { class = "inherited-one", style = { line_height = 2 }, ui.input { id = "inherited-one", value = "Notes" } },
+			ui.row { class = "overridden-one", style = { line_height = 2 }, ui.input { id = "overridden-one", value = "Notes", style = { line_height = 1 } } },
+			ui.row { class = "default-many", ui.input { id = "default-many", multiline = true, rows = 3, value = "a\nb\nc" } },
+			ui.row { class = "inherited-many", style = { line_height = 2 }, ui.input { id = "inherited-many", multiline = true, rows = 3, value = "a\nb\nc" } },
+		})
+	end,
+}
+"##;
+
+#[gpui_kit::test]
+fn inputs_inherit_parent_line_height_and_can_override_it(cx: &mut TestAppContext) {
+    let mut window = open(cx, INPUTS);
+    // Default is 1.4 of 14 px, rounded (20 px); at 2 it is 28 px, at 1 it is 14 px.
+    let default_one = height(&mut window, "default-one");
+    let direct_one = height(&mut window, "direct-one");
+    let inherited_one = height(&mut window, "inherited-one");
+    let overridden_one = height(&mut window, "overridden-one");
+    near(direct_one - default_one, 8., "direct line_height");
+    near(inherited_one, direct_one, "inherited matches direct");
+    near(inherited_one - overridden_one, 14., "own line_height wins");
+    // Three rows grow by 3 * (28 - 20) = 24 px.
+    let default_many = height(&mut window, "default-many");
+    let inherited_many = height(&mut window, "inherited-many");
+    near(inherited_many - default_many, 24., "multiline rows");
+}

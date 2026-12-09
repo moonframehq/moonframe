@@ -130,7 +130,16 @@ impl RenderOnce for Field {
         };
         let theme = cx.theme();
         let size = text_pixels(look.base.size, theme);
-        let line = (size * look.base.line_height.unwrap_or(LINE)).round();
+        let inherited = window.text_style().line_height;
+        let line = match look.base.line_height {
+            Some(multiple) => (size * multiple).round(),
+            // Keep the field's 1.4 default when no ancestor set a line
+            // height (GPUI's default is `phi()`).
+            None if inherited != phi() => {
+                inherited.to_pixels(size.into(), window.rem_size()).round()
+            },
+            None => (size * LINE).round(),
+        };
         // What the field holds, read once: its rows and marks follow it.
         let held = editor
             .as_ref()
