@@ -62,6 +62,7 @@ mod stack_anchor;
 mod stack_anchor_bench;
 mod stack_anchor_steps;
 mod stack_measure;
+mod terminal_links;
 mod text_sizes;
 mod text_sizes_bench;
 mod view_access;
