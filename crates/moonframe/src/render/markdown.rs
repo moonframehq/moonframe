@@ -1,6 +1,7 @@
 //! `ui.markdown`: a document the host renders with gpui-component's
-//! `TextView`. The frame takes the `markdown` rule; code, quotes and alerts
-//! take `markdown-code`, `markdown-quote` and `markdown-alert`. A link click
+//! `TextView`. The frame takes the `markdown` rule, and its body text the
+//! color around it; code, quotes, alerts and links take `markdown-code`,
+//! `markdown-quote`, `markdown-alert` and `markdown-link`. A link click
 //! goes to the mod as its `link` message and never opens anything, a
 //! `#heading` link scrolls to its heading, and pictures show only with
 //! `images`, from files a `ui.image` could show.
@@ -12,6 +13,7 @@ mod diagram;
 mod document;
 mod emoji;
 mod holding;
+mod ink;
 #[cfg(feature = "math")]
 mod math;
 mod outline;
@@ -52,6 +54,7 @@ impl<'w> Draw<'w> for Markdown {
         let code = base(painter, Part::MarkdownCode);
         let quote = base(painter, Part::MarkdownQuote);
         let alert = base(painter, Part::MarkdownAlert);
+        let link = base(painter, Part::MarkdownLink);
         let find = base(painter, Part::MarkdownFind);
         let current = base(painter, Part::MarkdownFindCurrent);
         let theme = cx.theme();
@@ -85,6 +88,7 @@ impl<'w> Draw<'w> for Markdown {
             inline_code: inline(&code, theme),
             quote: refinement(&quote, theme),
             alert,
+            link: link.color.map(|color| color.hsla(theme)),
             colors: Colors {
                 pick: theme.selection,
                 find: find
@@ -111,6 +115,10 @@ impl<'w> Draw<'w> for Markdown {
         // blocks scale from, over the stylesheet's.
         if let Some(size) = self.size {
             frame = frame.text_scaled(size, theme);
+        }
+        // Its own key outranks the stylesheet, as a `ui.text`'s.
+        if let Some(tone) = self.tone {
+            frame = frame.text_color(tone.hsla(theme));
         }
         if self.grow {
             frame = frame.flex_1();

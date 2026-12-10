@@ -124,6 +124,10 @@ tokens! {
         /// A `ui.markdown`'s `> [!NOTE]` alerts: `background`, `border`,
         /// `radius`, `padding`, and a `color` for their text.
         MarkdownAlert = "markdown-alert",
+        /// A `ui.markdown`'s links: `color`, the underline's `border_color`,
+        /// `border = "none"` for no underline; `:hover` changes `color`,
+        /// `background` and `border_color`.
+        MarkdownLink = "markdown-link",
         /// Matches of `find` in a `ui.markdown`: its `background`.
         MarkdownFind = "markdown-find",
         /// The current match of `find`: its `background`.

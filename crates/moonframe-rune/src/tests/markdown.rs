@@ -97,3 +97,37 @@ fn a_link_to_a_heading_scrolls_there() {
     run(&mut window);
     assert!(shows(&window, "headings 2, at 2"), "{:?}", said(&window));
 }
+
+/// The color the element showing `text` draws it in.
+fn ink_of(window: &Runtime<Ui>, text: &str) -> Option<rune::Color> {
+    let elements = window.elements();
+    let element = elements
+        .iter()
+        .find(|element| element.text.as_deref() == Some(text));
+    element.and_then(|element| element.text_color)
+}
+
+#[test]
+fn a_document_body_takes_its_tone_and_the_color_around_it() {
+    let dir = folder(
+        r#"return mod {
+	styles = { [".quiet"] = { color = "muted-foreground" } },
+	view = function()
+		return ui.column {
+			ui.text { "Muted line", tone = "muted" },
+			ui.markdown "Plain notes",
+			ui.markdown { "Toned notes", tone = "muted" },
+			ui.markdown { "Ruled notes", class = "quiet" },
+			ui.column { class = "quiet", ui.markdown "Inherited notes" },
+		}
+	end,
+}"#,
+    );
+    let mut window = open(dir.path());
+    settle(&mut window);
+    let muted = ink_of(&window, "Muted line").unwrap();
+    assert_ne!(ink_of(&window, "Plain notes"), Some(muted));
+    for text in ["Toned notes", "Ruled notes", "Inherited notes"] {
+        assert_eq!(ink_of(&window, text), Some(muted), "{text}");
+    }
+}
