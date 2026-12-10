@@ -26,7 +26,7 @@ thread_local! {
 }
 
 /// The axes a stack of `direction` scrolls along: `(x, y)`.
-fn axes(direction: Direction, frame: &Frame) -> (bool, bool) {
+pub(super) fn axes(direction: Direction, frame: &Frame) -> (bool, bool) {
     match (direction, frame.scroll) {
         (_, Scroll::No) => (false, false),
         (Direction::Row, Scroll::Along) | (_, Scroll::X) => (true, false),

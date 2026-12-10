@@ -36,6 +36,7 @@ mod place;
 mod plot;
 mod pointer;
 mod popover;
+mod reach_end;
 mod reveal;
 mod revision_timeline;
 mod stack_measure;

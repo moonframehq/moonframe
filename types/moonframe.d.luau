@@ -310,6 +310,15 @@ export type StackProps = {
 	at_end: Data,
 	-- With `scroll`: scroll to the end each time this value changes.
 	scroll_end: Data,
+	-- With `scroll`: sent (to `to`, else this mod) once its end comes within
+	-- `reach_end_within` pixels, and again only after its content grew or
+	-- the reader scrolled out of reach and back; content shorter than the
+	-- box asks at once. Load older entries as the reader scrolls down. The
+	-- GPUI window only; Rune does not send it yet.
+	reach_end: Data,
+	-- How near the end `reach_end` asks, in pixels; default: a screenful
+	-- (the box's own height, or width for a row).
+	reach_end_within: number?,
 	-- false scrolls with no scrollbar drawn (the GPUI backend; Rune follows
 	-- the system's setting).
 	scrollbar: boolean?,
@@ -514,6 +523,14 @@ export type PaneProps = {
 	-- false scrolls with no scrollbar drawn (the GPUI backend; Rune follows
 	-- the system's setting).
 	scrollbar: boolean?,
+	-- With `scroll`: sent (to `to`, else this mod) once its end comes within
+	-- `reach_end_within` pixels (default: its height), and again only after
+	-- its content grew or the reader scrolled out of reach and back; as on
+	-- a column. The GPUI window only.
+	reach_end: Data,
+	reach_end_within: number?,
+	-- The mod `reach_end` goes to, if not the drawing one.
+	to: string?,
 	[number]: Child,
 }
 
@@ -3296,7 +3313,7 @@ export type ListProps = {
 	-- only as far as needed (`n` or `{ row = n, seq = s }`), or go back to
 	-- a `y` its `range` told (`{ y = px, seq = s }`).
 	scroll_to: (number | { row: number?, y: number?, seq: any? })?,
-	-- The mod `range` goes to, if not the drawing one.
+	-- The mod `range` and `reach_end` go to, if not the drawing one.
 	to: string?,
 	-- While at the bottom, stay there as new rows arrive (chat timelines, logs).
 	follow: boolean?,
@@ -3305,6 +3322,14 @@ export type ListProps = {
 	at_end: Data,
 	-- Scrolls to the bottom each time this value changes (e.g. `{ seq = n }`).
 	scroll_end: Data,
+	-- Sent (to `to`, else this mod) once the bottom comes within
+	-- `reach_end_within` pixels, and again only after `count` grew or the
+	-- reader scrolled out of reach and back; rows shorter than the list ask
+	-- at once. Load older rows as the reader scrolls down (GPUI only).
+	reach_end: Data,
+	-- How near the bottom `reach_end` asks, in pixels; default: the list's
+	-- height (a screenful).
+	reach_end_within: number?,
 	-- When the vertical scrollbar shows (the GPUI backend; Rune follows
 	-- the system's setting): "scrolling" (default, fades after idle),
 	-- "always", "hover", or "never" (false also hides it).

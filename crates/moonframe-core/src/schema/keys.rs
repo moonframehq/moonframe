@@ -145,8 +145,8 @@ fn by_key(key: &str) -> KeyType {
         "accept" | "at_end" | "blur" | "capture" | "carry" | "carry_end" | "change" | "context"
         | "dismiss" | "drop" | "exit" | "force" | "found" | "hover" | "image" | "link"
         | "loading" | "measure" | "move" | "msg" | "navigate" | "outline" | "outside"
-        | "pointer" | "props" | "resize" | "rotate" | "routed" | "scroll_end" | "scrolled"
-        | "section" | "select" | "smart_zoom" | "submit" | "swipe" | "wheel" => Data,
+        | "pointer" | "props" | "reach_end" | "resize" | "rotate" | "routed" | "scroll_end"
+        | "scrolled" | "section" | "select" | "smart_zoom" | "submit" | "swipe" | "wheel" => Data,
         "border" => OneOf(vec![Bool, Tokens(token_set!(Border))]),
         "carry_on" => Tokens(token_set!(CarryModifier)),
         "color" => Color,
@@ -188,7 +188,7 @@ fn by_key(key: &str) -> KeyType {
         "tone" => Tokens(token_set!(Tone)),
         "variant" => Tokens(token_set!(Variant)),
         "weight" => Tokens(token_set!(Weight)),
-        "width" | "height" | "max_width" | "max_height" => PIXELS,
+        "width" | "height" | "max_width" | "max_height" | "reach_end_within" => PIXELS,
         _ => Any,
     }
 }
