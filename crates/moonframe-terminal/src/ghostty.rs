@@ -116,6 +116,9 @@ impl Ghostty {
             bracketed_paste,
             exited: false,
             disconnected: false,
+            // Ghostty's hyperlinks are not read yet; addresses in the text
+            // still open (Screen::link_at).
+            links: Vec::new(),
         })
     }
 }

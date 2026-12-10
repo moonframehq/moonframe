@@ -453,3 +453,49 @@ fn flood_cost() {
         );
     }
 }
+
+
+#[test]
+fn a_cmd_click_finds_the_address_under_it() {
+    let text: Vec<char> = "see https://example.com/a_(b). ok".chars().collect();
+    assert_eq!(
+        crate::url_around(&text, 10),
+        Some("https://example.com/a_(b)".to_owned())
+    );
+    assert_eq!(crate::url_around(&text, 1), None);
+    let quoted: Vec<char> = "(http://x.io/y),".chars().collect();
+    assert_eq!(crate::url_around(&quoted, 5), Some("http://x.io/y".to_owned()));
+    let bare: Vec<char> = "https:// nothing".chars().collect();
+    assert_eq!(crate::url_around(&bare, 2), None);
+}
+
+#[test]
+fn an_osc8_link_is_kept_with_its_cells() {
+    let mut screen = Screen {
+        cols: 4,
+        rows: 1,
+        cells: vec![crate::Cell::default(); 4],
+        wrapped: vec![false],
+        links: vec!["https://gitlab.example/mr/1939".to_owned()],
+        ..Screen::default()
+    };
+    screen.cells[1].link = 1;
+    assert_eq!(screen.link_at(1, 0).as_deref(), Some("https://gitlab.example/mr/1939"));
+    assert_eq!(screen.link_at(0, 0), None);
+}
+
+#[test]
+fn an_osc8_link_from_the_program_opens_its_address() {
+    for (engine, mut emulator) in emulators() {
+        emulator.feed(b"MR \x1b]8;;https://gitlab.example/mr/1939\x07!1939\x1b]8;;\x07 ok");
+        let screen = emulator.screen();
+        assert_eq!(text(&screen, 0), "MR !1939 ok", "{engine:?}");
+        if engine == Engine::Alacritty {
+            assert_eq!(
+                screen.link_at(4, 0).as_deref(),
+                Some("https://gitlab.example/mr/1939")
+            );
+        }
+        assert_eq!(screen.link_at(0, 0), None, "{engine:?}");
+    }
+}

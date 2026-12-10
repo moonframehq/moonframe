@@ -103,10 +103,15 @@ impl<'w> Draw<'w> for Terminal {
             .track_focus(&view.focus)
             .cursor(CursorStyle::IBeam)
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                // Leave Cmd-presses alone so Cmd-dragging a pane (or a
-                // future Cmd-click link) never starts a text selection or
+                // A Cmd-press opens the link under it (OSC 8, or an
+                // address in the text); otherwise it is left alone so
+                // Cmd-dragging a pane never starts a text selection or
                 // overwrites the clipboard on mouse-up.
                 if event.modifiers.platform {
+                    if let Some(url) = link_under(&press_view, event.position) {
+                        cx.open_url(&url);
+                        cx.stop_propagation();
+                    }
                     return;
                 }
                 press_view.focus.focus(window, cx);
@@ -217,6 +222,14 @@ fn spot_at(view: &TerminalView, screen: &Screen, position: Point<Pixels>) -> Opt
         column: x.clamp(0., f32::from(screen.cols - 1)) as u16,
         row: y.clamp(0., f32::from(screen.rows - 1)) as u16,
     })
+}
+
+/// The link a Cmd-click at `position` opens, if any.
+fn link_under(view: &TerminalView, position: Point<Pixels>) -> Option<String> {
+    let session = view.session()?;
+    let screen = session.screen();
+    let at = spot_at(view, &screen, position)?;
+    screen.link_at(at.column, at.row)
 }
 
 /// A left press on the grid starts a selection: one click at a cell, two
