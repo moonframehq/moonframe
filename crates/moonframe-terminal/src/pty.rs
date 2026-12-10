@@ -36,6 +36,9 @@ impl Backend for Pty {
         let mut command = CommandBuilder::new_default_prog();
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
+        // ⌘-click opens OSC 8 hyperlinks; without this programs print
+        // the text alone.
+        command.env("FORCE_HYPERLINK", "1");
         for (name, value) in &open.env {
             command.env(name, value);
         }

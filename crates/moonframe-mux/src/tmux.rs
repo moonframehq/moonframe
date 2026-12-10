@@ -109,6 +109,7 @@ impl Tmux {
             &open.size.rows.max(1).to_string(),
             "-e",
             "COLORTERM=truecolor",
+            "FORCE_HYPERLINK=1",
         ]);
         for (variable, value) in &open.env {
             start.arg("-e").arg(format!("{variable}={value}"));
