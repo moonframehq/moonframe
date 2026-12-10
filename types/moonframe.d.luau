@@ -13,6 +13,9 @@ export type Data = nil | boolean | number | string | { [any]: any }
 export type Space = "none" | "small" | "normal" | "large"
 export type Tone = "normal" | "muted" | "accent" | "success" | "warning" | "danger"
 export type TextSize = "small" | "normal" | "large" | "title" | "headline" | "display" | "hero"
+-- A step on the theme's scale, or pixels from 6 to 96 at 100% zoom (both
+-- grow with the page zoom): `size = 15` for text that must match a design.
+export type FontSize = TextSize | number
 export type Weight = "light" | "normal" | "medium" | "semibold" | "bold"
 export type Align = "stretch" | "start" | "center" | "end"
 export type Justify = "start" | "center" | "end" | "between"
@@ -76,10 +79,14 @@ export type Style = {
 	gap: Spacing?,
 	margin: Sides?,
 	shadow: Shadow?,
-	size: TextSize?,
-	-- Text size in pixels, over `size` (6 to 64): text that must match
-	-- what another toolkit draws at a size the app was given.
+	-- A step, or pixels from 6 to 96 (`size = 15`); children inherit it.
+	size: FontSize?,
+	-- The older spelling of `size` in pixels (6 to 64); it wins over `size`
+	-- in the same table.
 	font_size: number?,
+	-- A line's height as a multiple of the text's size, 0.8 to 3 (1.7 for
+	-- a page meant for reading); children inherit it.
+	line_height: number?,
 	weight: Weight?,
 	font: ("sans" | "mono")?,
 	-- Letter case of a text: `upper` for headings.
@@ -547,7 +554,7 @@ export type TextProps = {
 	state: string?,
 	text: string?,
 	tone: Tone?,
-	size: TextSize?,
+	size: FontSize?,
 	weight: Weight?,
 	truncate: boolean?,
 	-- Wrap to at most this many lines, then an ellipsis.
@@ -2596,7 +2603,7 @@ export type IconProps = {
 	state: string?,
 	name: IconName?,
 	tone: Tone?,
-	size: TextSize?,
+	size: FontSize?,
 	-- Turns without end, for a loader (`loader-circle`); `animation_speed`
 	-- paces it and 0 stops it.
 	spin: boolean?,
@@ -2741,6 +2748,8 @@ export type MarkdownProps = {
 	style: Style?,
 	state: string?,
 	text: string?,
+	-- The body's size, a step or pixels; headings and code scale from it.
+	size: FontSize?,
 	link: Data,
 	-- With `link`: its click also says which keys were held (`shift`,
 	-- `alt`, `ctrl`, `cmd`, `secondary`, each `true` when held, as a row's
@@ -4545,8 +4554,10 @@ export type PdfMsg = {
 	url: string?,
 	-- Where: relative to the app's cache folder, or under its cache or state.
 	pdf: string,
-	-- The system's paper unless given.
-	paper: ("a4" | "letter")?,
+	-- The system's paper unless given. "css": the page's own `@page { size }`
+	-- (and its margins), else the system's paper, as a browser that prefers
+	-- the CSS page size prints it.
+	paper: ("a4" | "letter" | "css")?,
 	reply: Data?,
 }
 

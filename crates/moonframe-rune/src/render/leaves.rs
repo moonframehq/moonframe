@@ -370,8 +370,9 @@ impl<'w> Painter<'w> {
         };
         field.select = hearing(&input.select);
         field.change = hearing(&input.change);
+        let line = (pen.size * pen.line_height.unwrap_or(FIELD_LINE)).round();
         let mut font = pen.text_style();
-        font.line_height = (pen.size * FIELD_LINE).round();
+        font.line_height = line;
         let painted = super::prose::spans(input, &field.edit.text, field.edit.focus, pen.color);
         // Keeping the caret's line in the middle needs a field that scrolls
         // its text under the caret, which Rune's does not yet.
@@ -492,7 +493,7 @@ impl<'w> Painter<'w> {
         };
         let element = if input.multiline {
             let lines = input.visible_rows(&shown_text);
-            element.h(lines as f32 * pen.size * 1.4 + 12.)
+            element.h(lines as f32 * line + 12.)
         } else {
             element
         };

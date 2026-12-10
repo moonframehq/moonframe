@@ -255,6 +255,7 @@ fn code_language(fields: &Fields) -> Result<Option<String>, Error> {
 impl Build for Markdown {
     const KEYS: &'static [&'static [&'static str]] = &[TYPE, LOOK, &[
         "text",
+        "size",
         "link",
         "held",
         "tooltips",
@@ -325,6 +326,7 @@ impl Build for Markdown {
                 .get::<Document>("text")?
                 .map(|text| text.0)
                 .unwrap_or_default(),
+            size: fields.get("size")?,
             link,
             held: document::held_with_link(fields)?,
             tooltips: fields

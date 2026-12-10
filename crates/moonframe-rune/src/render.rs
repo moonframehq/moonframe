@@ -130,6 +130,7 @@ pub(crate) fn window(ui: &Ui) -> El {
             size: base,
             weight: 400.,
             mono: false,
+            line_height: None,
         },
         mounts: 0,
     };

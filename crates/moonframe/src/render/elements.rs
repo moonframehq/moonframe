@@ -16,9 +16,9 @@ use {
         *,
     },
     moonframe_core::{
-        Action, Align, Badge, Button, Color, Direction, Extras, Fit, Icon, Image, Item, Justify,
-        Look, Paint, Panel, Part, Region, Resolved, Sides, Space, Split, Stack, States, Text,
-        Token, Tone, TransitionKind, Variant,
+        Action, Align, Badge, Button, Color, Direction, Extras, Fit, FontSize, Icon, Image, Item,
+        Justify, Look, Paint, Panel, Part, Region, Resolved, Sides, Space, Split, Stack, States,
+        Text, Token, Tone, TransitionKind, Variant,
     },
     std::path::Path,
 };
@@ -579,8 +579,22 @@ impl<'w> Draw<'w> for Button {
         });
         let fade = super::styling::Fade::of(&look);
         let mut element = GpuiButton::new(place.id());
-        if !self.label.is_empty() {
-            element = element.label(self.label.clone());
+        match look.base.size {
+            _ if self.label.is_empty() => {},
+            // A size in pixels goes on the label, which the button otherwise
+            // sizes itself; the button keeps its height. A named step is
+            // left to the button, as it always was.
+            Some(size @ FontSize::Pixels(_)) => {
+                element = element.accessibility_label(self.label.clone()).child(
+                    div()
+                        .min_w_0()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_scaled(size, theme)
+                        .child(self.label.clone()),
+                );
+            },
+            _ => element = element.label(self.label.clone()),
         }
         element = super::named::button(element, self);
         if let Some(icon) = &self.icon {
