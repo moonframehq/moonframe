@@ -219,6 +219,7 @@ mod tests {
             size: 14.,
             weight: 400.,
             mono: false,
+            line_height: None,
         };
         let neutral = MarkdownStyle::neutral(false);
         let foreground = ink(palette().token(Token::Foreground));

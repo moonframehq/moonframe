@@ -32,9 +32,9 @@ use {
     },
     objc2_foundation::{NSError, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest},
     objc2_web_kit::{
-        WKContentRuleList, WKContentRuleListStore, WKNavigation, WKNavigationDelegate,
-        WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration,
-        WKWebsiteDataStore,
+        WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKNavigation,
+        WKNavigationDelegate, WKUserScript, WKUserScriptInjectionTime, WKWebView,
+        WKWebViewConfiguration, WKWebsiteDataStore,
     },
     std::{
         cell::{Cell, RefCell},
@@ -241,19 +241,27 @@ pub(crate) fn with_rules(
     }
 }
 
-/// The paper the PDF's pages are, in points.
-fn paper_size(paper: Option<Paper>) -> NSSize {
+/// The paper the PDF's pages are, in points: `None` for `css`, read from
+/// the page once it is loaded.
+fn paper_size(paper: Option<Paper>) -> Option<NSSize> {
     match paper {
-        Some(Paper::A4) => NSSize::new(595.28, 841.89),
-        Some(Paper::Letter) => NSSize::new(612.0, 792.0),
-        None => NSPrintInfo::sharedPrintInfo().paperSize(),
+        Some(Paper::A4) => Some(NSSize::new(595.28, 841.89)),
+        Some(Paper::Letter) => Some(NSSize::new(612.0, 792.0)),
+        Some(Paper::Css) => None,
+        None => Some(system_paper()),
     }
+}
+
+fn system_paper() -> NSSize {
+    NSPrintInfo::sharedPrintInfo().paperSize()
 }
 
 /// Loads the page in a view of its own; its delegate prints it.
 fn start(job: Pending, rules: &WKContentRuleList, main: MainThreadMarker) {
     let paper = paper_size(job.paper);
-    let width = (paper.width - 2.0 * MARGIN).max(100.0);
+    // Laid out for the paper it is printed on; for `css`, the system's until
+    // the page says.
+    let width = (paper.unwrap_or_else(system_paper).width - 2.0 * MARGIN).max(100.0);
     let online = matches!(job.source, Source::Url(_));
     let configuration = if online {
         web_configuration(rules, main)
@@ -278,6 +286,7 @@ fn start(job: Pending, rules: &WKContentRuleList, main: MainThreadMarker) {
         out: job.out,
         answer: RefCell::new(Some(job.answer)),
         printing: Cell::new(false),
+        started: Cell::new(false),
     });
     // SAFETY: the delegate lives in `RUNNING` as long as the view does.
     unsafe { view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
@@ -420,12 +429,16 @@ fn without_webrtc(
 /// What the delegate prints, and to whom it answers.
 struct Printing {
     id: u64,
-    paper: NSSize,
+    /// The paper; `None` reads the page's `@page` first (`paper = "css"`).
+    paper: Option<NSSize>,
     out: PathBuf,
     answer: RefCell<Option<oneshot::Sender<Result<(), String>>>>,
     /// A print operation is running: AppKit holds this delegate, unretained,
     /// until it calls `printed`.
     printing: Cell<bool>,
+    /// The page finished loading and is being printed (or, for `css`, read
+    /// first): a load after that prints nothing more.
+    started: Cell<bool>,
 }
 
 define_class!(
@@ -442,19 +455,23 @@ define_class!(
     unsafe impl WKNavigationDelegate for Delegate {
         #[unsafe(method(webView:didFinishNavigation:))]
         fn did_finish(&self, view: &WKWebView, _navigation: Option<&WKNavigation>) {
-            // A page that goes on to another (a redirect from script) is
-            // printed once, as it first finished.
-            if self.ivars().printing.get() || self.ivars().answer.borrow().is_none() {
+            // A page that goes on to another (a redirect from script, or a
+            // reload) is printed once, as it first finished.
+            if self.ivars().started.replace(true) || self.ivars().answer.borrow().is_none() {
                 return;
             }
-            if let Err(problem) = self.print(view) {
+            let printed = match self.ivars().paper {
+                Some(paper) => self.print(view, paper, [MARGIN; 4]),
+                None => self.print_as_css_asks(view),
+            };
+            if let Err(problem) = printed {
                 self.answer(Err(problem));
             }
         }
 
         #[unsafe(method(webView:didFailNavigation:withError:))]
         fn did_fail(&self, _view: &WKWebView, _navigation: Option<&WKNavigation>, error: &NSError) {
-            if self.ivars().printing.get() {
+            if self.ivars().started.get() {
                 return;
             }
             self.answer(Err(format!("the page did not load: {}", error.localizedDescription())));
@@ -467,7 +484,7 @@ define_class!(
             _navigation: Option<&WKNavigation>,
             error: &NSError,
         ) {
-            if self.ivars().printing.get() {
+            if self.ivars().started.get() {
                 return;
             }
             self.answer(Err(format!("the page did not load: {}", error.localizedDescription())));
@@ -503,9 +520,53 @@ impl Delegate {
         }
     }
 
-    /// Prints the loaded page to the PDF file, in its window, without a
-    /// panel; `printed` hears how it went.
-    fn print(&self, view: &WKWebView) -> Result<(), String> {
+    /// Reads the loaded page's `@page` rule, in a world of the app's own (the
+    /// page's script may be off), then prints on the paper and margins it
+    /// asks, the system's paper and half-inch margins where it says none.
+    fn print_as_css_asks(&self, view: &WKWebView) -> Result<(), String> {
+        let main = MainThreadMarker::from(self);
+        let delegate = self.retain();
+        let page = view.retain();
+        let done = RcBlock::new(move |result: *mut AnyObject, _error: *mut NSError| {
+            // SAFETY: WebKit passes the script's value, or null.
+            let json = unsafe { result.as_ref() }
+                .and_then(|value| value.downcast_ref::<NSString>())
+                .map(ToString::to_string)
+                .unwrap_or_default();
+            // Answered meanwhile (the load failed, or the PDF was given up).
+            if delegate.ivars().answer.borrow().is_none() {
+                return;
+            }
+            let asked = super::page_size::read(&json);
+            let fallback = system_paper();
+            let (width, height) = asked.paper((fallback.width, fallback.height));
+            let margins = asked.margins.map(|margin| margin.unwrap_or(MARGIN));
+            // The page laid out again for the paper's width, as it prints.
+            let mut frame = page.frame();
+            frame.size.width = (width - margins[1] - margins[3]).max(100.0);
+            page.setFrame(frame);
+            if let Err(problem) = delegate.print(&page, NSSize::new(width, height), margins) {
+                delegate.answer(Err(problem));
+            }
+        });
+        // SAFETY: a script string, the main frame, a world of WebKit's own
+        // for scripts the app runs, and a block WebKit calls once on the
+        // main thread.
+        unsafe {
+            view.evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+                &NSString::from_str(super::page_size::SCRIPT),
+                None,
+                &WKContentWorld::defaultClientWorld(main),
+                Some(&done),
+            );
+        }
+        Ok(())
+    }
+
+    /// Prints the loaded page to the PDF file on `paper`, with `margins`
+    /// (top, right, bottom, left), in its window, without a panel;
+    /// `printed` hears how it went.
+    fn print(&self, view: &WKWebView, paper: NSSize, margins: [f64; 4]) -> Result<(), String> {
         let printing = self.ivars();
         let window = RUNNING
             .with_borrow(|running| {
@@ -518,11 +579,12 @@ impl Delegate {
         // our own, its settings changed below before any operation runs.
         let info: Retained<NSPrintInfo> =
             unsafe { msg_send![&*NSPrintInfo::sharedPrintInfo(), copy] };
-        info.setPaperSize(printing.paper);
-        info.setTopMargin(MARGIN);
-        info.setBottomMargin(MARGIN);
-        info.setLeftMargin(MARGIN);
-        info.setRightMargin(MARGIN);
+        info.setPaperSize(paper);
+        let [top, right, bottom, left] = margins;
+        info.setTopMargin(top);
+        info.setRightMargin(right);
+        info.setBottomMargin(bottom);
+        info.setLeftMargin(left);
         info.setHorizontalPagination(NSPrintingPaginationMode::Fit);
         info.setVerticalPagination(NSPrintingPaginationMode::Automatic);
         info.setHorizontallyCentered(false);

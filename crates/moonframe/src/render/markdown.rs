@@ -111,6 +111,11 @@ impl<'w> Draw<'w> for Markdown {
             .look(&look, theme)
             .edges(look.base.border, &look.base, theme)
             .padded(&look.base.padding);
+        // The body's size, which headings, code and the gaps between
+        // blocks scale from, over the stylesheet's.
+        if let Some(size) = self.size {
+            frame = frame.text_scaled(size, theme);
+        }
         // Its own key outranks the stylesheet, as a `ui.text`'s.
         if let Some(tone) = self.tone {
             frame = frame.text_color(tone.hsla(theme));

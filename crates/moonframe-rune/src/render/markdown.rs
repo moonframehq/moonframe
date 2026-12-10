@@ -9,7 +9,10 @@ mod scrolling;
 
 use {
     super::{Painter, Place},
-    crate::{Ui, icons, style::Ink},
+    crate::{
+        Ui, icons,
+        style::{Ink, pixels},
+    },
     links::LinkLook,
     moonframe_core::{Data, IconName, Markdown, Part, Reveal, States, Token},
     outline::Outline,
@@ -153,9 +156,11 @@ impl<'w> Painter<'w> {
             .iter()
             .zip(1..)
             .fold(style, |style, (scale, level)| {
+                // Headings keep their own line height, as on GPUI.
                 let heading = Ink {
                     size: ink.size * scale,
                     weight: 600.,
+                    line_height: None,
                     ..ink
                 };
                 style.heading_font(level, heading.text_style())
@@ -351,6 +356,9 @@ impl<'w> Painter<'w> {
     pub(super) fn markdown(&self, markdown: &'w Markdown, place: &Place<'w>) -> El {
         let look = self.look(Part::Markdown, &markdown.look, States::default(), place);
         let mut ink = place.ink.under(&look.base, self.palette);
+        if let Some(size) = markdown.size {
+            ink.size = pixels(size, ink.base);
+        }
         // Its own key outranks the stylesheet, as a `ui.text`'s.
         if let Some(tone) = markdown.tone {
             ink.color = self.palette.tone(tone);
@@ -438,7 +446,7 @@ impl<'w> Painter<'w> {
         // Cut at a line, as a preview in a tile is.
         let element = match markdown.lines {
             Some(lines) => element
-                .max_h(lines as f32 * ink.size * LINE)
+                .max_h(lines as f32 * ink.size * ink.line_height.unwrap_or(LINE))
                 .clip_rounded(0.),
             None => element,
         };

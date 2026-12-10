@@ -176,7 +176,13 @@ fn by_key(key: &str) -> KeyType {
             String,
             Data,
         ]),
-        "size" => Tokens(token_set!(TextSize)),
+        "size" => OneOf(vec![
+            Tokens(token_set!(TextSize)),
+            number(
+                *crate::TEXT_PIXELS.start() as f64,
+                *crate::TEXT_PIXELS.end() as f64,
+            ),
+        ]),
         "style" => Style,
         "surface" => Tokens(token_set!(Surface)),
         "tone" => Tokens(token_set!(Tone)),

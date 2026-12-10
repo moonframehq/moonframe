@@ -34,7 +34,7 @@
 mod read;
 
 use {
-    crate::{Border, TextSize, Weight},
+    crate::{Border, FontSize, Weight},
     std::{
         collections::{BTreeMap, HashMap},
         time::Duration,
@@ -308,11 +308,12 @@ pub struct Style {
     pub gap: Option<f32>,
     pub margin: Sides,
     pub shadow: Option<Shadow>,
-    /// Text size; children inherit it.
-    pub size: Option<TextSize>,
-    /// Text size in pixels, over `size`, to match text another toolkit
-    /// draws at a size the app was given; children inherit it.
-    pub font_size: Option<f32>,
+    /// Text size, a step on the theme's scale or pixels; children inherit
+    /// it. `font_size = 14` is read as `size = 14`.
+    pub size: Option<FontSize>,
+    /// The height of a line of text, a multiple of its size; children
+    /// inherit it.
+    pub line_height: Option<f32>,
     pub weight: Option<Weight>,
     /// Typeface; children inherit it.
     pub font: Option<Font>,
@@ -356,7 +357,7 @@ impl Style {
             gap,
             shadow,
             size,
-            font_size,
+            line_height,
             weight,
             font,
             case,
