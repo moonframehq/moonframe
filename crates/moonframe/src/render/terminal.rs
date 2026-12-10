@@ -94,6 +94,14 @@ impl<'w> Draw<'w> for Terminal {
         view.on_shell(self.shell.as_ref());
         let press_view = view.clone();
         let scroll_view = view.clone();
+        let hover_view = view.clone();
+        let leave_view = view.clone();
+        // A hand over a link says a click opens it.
+        let cursor = if view.over_link.get() {
+            CursorStyle::PointingHand
+        } else {
+            CursorStyle::IBeam
+        };
         let selection = theme.primary.opacity(SELECTION_ALPHA);
         let hint = hint(view.backend(), theme.muted_foreground);
         let line = typeface.line;
@@ -101,7 +109,19 @@ impl<'w> Draw<'w> for Terminal {
             .relative()
             .key_context("Terminal")
             .track_focus(&view.focus)
-            .cursor(CursorStyle::IBeam)
+            .cursor(cursor)
+            .on_mouse_move(move |event: &MouseMoveEvent, window, _| {
+                let over = event.pressed_button.is_none()
+                    && link_under(&hover_view, event.position).is_some();
+                if hover_view.over_link.replace(over) != over {
+                    window.refresh();
+                }
+            })
+            .on_hover(move |hovered, window, _| {
+                if !*hovered && leave_view.over_link.replace(false) {
+                    window.refresh();
+                }
+            })
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 // A Cmd-press opens the link under it (OSC 8, or an
                 // address in the text); otherwise it is left alone so
@@ -224,7 +244,7 @@ fn spot_at(view: &TerminalView, screen: &Screen, position: Point<Pixels>) -> Opt
     })
 }
 
-/// The link a Cmd-click at `position` opens, if any.
+/// The link a click at `position` opens, if any.
 fn link_under(view: &TerminalView, position: Point<Pixels>) -> Option<String> {
     let session = view.session()?;
     let screen = session.screen();
