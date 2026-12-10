@@ -283,6 +283,10 @@ fn follow_pointer(view: &Rc<TerminalView>, window: &mut Window) {
         }
         if let Some(text) = released.selected_text() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
+        } else if let Some(url) = link_under(&released, event.position) {
+            // A click that selected nothing, on a link: open it. (⌘-press
+            // belongs to dragging panes, so a plain click is the way.)
+            cx.open_url(&url);
         }
     });
 }
