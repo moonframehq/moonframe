@@ -341,11 +341,11 @@ impl Terminals {
         if let Some(view) = self.views.get(key) {
             return view.clone();
         }
-        let owner = key.split_once('/').map_or(key, |(owner, _)| owner);
+        let owner = owner_of(key);
         let mine = self
             .views
             .keys()
-            .filter(|other| other.split_once('/').is_some_and(|(of, _)| of == owner))
+            .filter(|other| owner_of(other) == owner)
             .count();
         let limit = if mine >= PER_MOD {
             Some(format!("`{owner}` already has {PER_MOD} terminals"))
@@ -654,6 +654,13 @@ fn open(
 
 /// `~` and `~/…` are the home folder.
 /// `path` with links resolved, to compare two folders.
+/// The mod a terminal kept as `key` (`<mod>/<id>`) belongs to. A mod's
+/// name can have `/` itself (`shell/tabs#one`), so the id is what follows
+/// the last one: two such mods each have their own terminals to count.
+fn owner_of(key: &str) -> &str {
+    key.rsplit_once('/').map_or(key, |(owner, _)| owner)
+}
+
 fn canonical(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_owned())
 }
@@ -664,5 +671,19 @@ fn expand(cwd: &str) -> PathBuf {
             PathBuf::from(home).join(rest.trim_start_matches('/'))
         },
         _ => PathBuf::from(cwd),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::owner_of;
+
+    #[test]
+    fn a_terminal_belongs_to_the_whole_mod_name() {
+        assert_eq!(owner_of("notes/main"), "notes");
+        // Two tab sets of the shell do not share one count.
+        assert_eq!(owner_of("shell/tabs#one/t1"), "shell/tabs#one");
+        assert_ne!(owner_of("shell/tabs#one/t1"), owner_of("shell/tabs#two/t1"));
+        assert_eq!(owner_of("bare"), "bare");
     }
 }
