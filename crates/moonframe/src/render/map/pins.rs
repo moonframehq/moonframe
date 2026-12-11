@@ -310,7 +310,7 @@ fn oval(center: (f32, f32), wide: f32, high: f32) -> Vec<(f32, f32)> {
 }
 
 /// A filled path through `corners`, closed.
-fn polygon(corners: &[(f32, f32)]) -> Option<Path<Pixels>> {
+fn polygon(corners: &[(f32, f32)]) -> Option<Path> {
     let (&(x, y), rest) = corners.split_first()?;
     let mut path = PathBuilder::fill();
     path.move_to(point(px(x), px(y)));

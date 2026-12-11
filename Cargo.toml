@@ -54,7 +54,7 @@ edition      = "2024"
 license      = "MIT"
 publish      = false
 repository   = "https://github.com/moonframehq/moonframe"
-rust-version = "1.99"
+rust-version = "1.100"
 version      = "1.10.0"
 
 [workspace.lints.rust]
@@ -79,12 +79,13 @@ anstyle  = "1"
 block2   = "0.6"
 futures  = "0.3"
 # Pure-Rust git history per note in moonframe-notes (no libgit2 C dependency).
-gix      = { default-features = false, features = ["index", "sha1"], version = "0.91" }
+gix = { default-features = false, features = ["index", "sha1"], version = "0.91" }
 # Its first commit on the official GPUI 0.3.0; crates.io's 0.13.0 is still on the
 # gpui-pre snapshots. Back to a version once a release carries it.
 gpui-kit = { git = "https://github.com/longbridge/gpui-kit", rev = "8ee238fcef5ab071529a628fb5a506eb86111144" }
-# Vector maps drawn on the GPU, for `map-vector`.
-gpui-maps = { default-features = false, version = "0.8.1" }
+# Vector maps drawn on the GPU, for `map-vector`. A fork of 0.8.1
+# on the official GPUI; back to a version once a release is on it.
+gpui-maps = { default-features = false, git = "https://github.com/moonframehq/gpui-maps", rev = "982bcbe5f8d2b02c39859460d3f10beab09bcbec" }
 # The parser `gpui-kit` renders with, read here for headings and footnotes.
 latex-rust = { default-features = false, features = ["std"], version = "3.0" }
 markdown   = "1.0"

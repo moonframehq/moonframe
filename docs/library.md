@@ -239,7 +239,7 @@ from the app's Luau and provider manifests and prune the shipped toolbox.
 
 Use the GPUI the library re-exports, `moonframe::gpui_kit` (GPUI with
 gpui-component): one app links one GPUI. If your crates name `gpui`
-directly, pin the same version (`gpui-pre` 0.3.10 today).
+directly, pin the same version (`gpui` 0.3.0 today).
 
 ## The app
 

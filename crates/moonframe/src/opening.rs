@@ -73,8 +73,10 @@ fn next(cx: &mut App) -> Option<Waiting> {
 
 #[cfg(test)]
 mod tests {
-    use super::{settled, window};
-    use gpui_kit::{AppContext, Empty, Global, TestAppContext, WindowOptions};
+    use {
+        super::{settled, window},
+        gpui_kit::{AppContext, Empty, Global, TestAppContext, WindowOptions},
+    };
 
     #[derive(Default)]
     struct Log(Vec<&'static str>);
@@ -110,10 +112,12 @@ mod tests {
         cx.run_until_parked();
         cx.update(|cx| {
             assert_eq!(cx.windows().len(), 2);
-            assert_eq!(
-                cx.global::<Log>().0,
-                ["at once", "first", "second", "after second"]
-            );
+            assert_eq!(cx.global::<Log>().0, [
+                "at once",
+                "first",
+                "second",
+                "after second"
+            ]);
         });
     }
 }

@@ -213,17 +213,14 @@ fn make(layer: &Layer, window: &Window, cx: &mut App) -> Option<Held> {
     VIEWS.with_borrow_mut(|views| {
         // What is known of views since dropped goes with them.
         views.retain(|_, kept| kept.view.upgrade().is_some());
-        views.insert(
-            key.to_owned(),
-            Kept {
-                view: map.downgrade(),
-                seen: None,
-                seen_pitch: 0.0,
-                asked: None,
-                moved: None,
-                sender: layer.sender.clone(),
-            },
-        )
+        views.insert(key.to_owned(), Kept {
+            view: map.downgrade(),
+            seen: None,
+            seen_pitch: 0.0,
+            asked: None,
+            moved: None,
+            sender: layer.sender.clone(),
+        })
     });
     Some(Held {
         provider,
