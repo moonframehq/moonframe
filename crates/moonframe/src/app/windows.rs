@@ -3,6 +3,19 @@
 
 use super::*;
 
+/// Runs `f` after the current update, and after every window already asked
+/// for has opened, so it finds their handles.
+pub(super) fn after_opening(cx: &mut App, f: impl FnOnce(&mut App) + 'static) {
+    cx.defer(move |cx| crate::opening::settled(f, cx));
+}
+
+/// Whether the window of `handle` has not closed.
+pub(super) fn is_open(handle: WindowHandle<component::Root>, cx: &App) -> bool {
+    cx.windows()
+        .iter()
+        .any(|window| window.window_id() == handle.window_id())
+}
+
 impl MoonframeApp {
     /// Publishes a mod window's state, or forgets it when the window closes.
     pub(crate) fn sync_mod_window(
@@ -69,27 +82,25 @@ impl MoonframeApp {
         // The demos run only while their window is open.
         self.workspace.show_demos(true);
         self.flush("gallery", cx);
-        let open = self.gallery.filter(|gallery| {
-            cx.windows()
-                .iter()
-                .any(|window| window.window_id() == gallery.window_id())
-        });
         // Both after this update: the action may have come from the
         // browser's own window, which cannot be updated while it is busy,
-        // and a new window draws by asking the app.
-        match open {
-            Some(_) if crate::background() => {},
-            Some(gallery) => cx.defer(move |cx| {
-                let _ = gallery.update(cx, |_, window, _| window.activate_window());
-            }),
-            None => {
-                let app = cx.entity();
-                cx.defer(move |cx| {
-                    let gallery = Gallery::open(app.clone(), cx);
-                    app.update(cx, |app, _| app.gallery = gallery);
-                });
-            },
-        }
+        // and a new window draws by asking the app. Look up the handle then
+        // too: an earlier request may still be opening it.
+        let app = cx.entity();
+        after_opening(cx, move |cx| {
+            let open = app.read(cx).gallery.filter(|gallery| is_open(*gallery, cx));
+            match open {
+                Some(_) if crate::background() => {},
+                Some(gallery) => {
+                    let _ = gallery.update(cx, |_, window, _| window.activate_window());
+                },
+                None => Gallery::open(
+                    app.clone(),
+                    move |gallery, cx| app.update(cx, |app, _| app.gallery = gallery),
+                    cx,
+                ),
+            }
+        });
     }
 
     /// Opens the mod `name` in a window of its own, or raises it; `place`
@@ -139,17 +150,11 @@ impl MoonframeApp {
         // may be opening or closing the same mod's window.
         let app = cx.entity();
         let name = name.to_owned();
-        cx.defer(move |cx| {
-            let open = app
-                .read(cx)
-                .mod_windows
+        after_opening(cx, move |cx| {
+            let open = (app.read(cx).mod_windows)
                 .get(&name)
                 .copied()
-                .filter(|handle| {
-                    cx.windows()
-                        .iter()
-                        .any(|window| window.window_id() == handle.window_id())
-                });
+                .filter(|handle| is_open(*handle, cx));
             match open {
                 Some(_) if crate::background() => {},
                 Some(handle) => {
@@ -161,13 +166,23 @@ impl MoonframeApp {
                     });
                 },
                 None => {
-                    if let Some(handle) =
-                        ModWindow::open(app.clone(), name.clone(), title, sizing, cx)
-                    {
-                        app.update(cx, |app, _| app.mod_windows.insert(name, handle));
-                    } else {
-                        app.update(cx, |app, cx| app.scratch_closed(&name, cx));
-                    }
+                    let opened = app.clone();
+                    let opens = name.clone();
+                    ModWindow::open(
+                        app,
+                        opens,
+                        title,
+                        sizing,
+                        move |handle, cx| {
+                            opened.update(cx, |app, cx| match handle {
+                                Some(handle) => {
+                                    app.mod_windows.insert(name, handle);
+                                },
+                                None => app.scratch_closed(&name, cx),
+                            });
+                        },
+                        cx,
+                    );
                 },
             }
         });
@@ -227,7 +242,7 @@ impl MoonframeApp {
                 } else {
                     cx.entity()
                 };
-                cx.defer(move |cx| {
+                after_opening(cx, move |cx| {
                     let handle = target.update(cx, |app, _| app.mod_windows.remove(&name));
                     if let Some(handle) = handle {
                         let _ = handle.update(cx, |_, window, _| window.remove_window());

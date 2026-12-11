@@ -83,7 +83,7 @@ fn windows_with_entries(
         profile: None,
         bundled: None,
     };
-    let apps = cx.update(|cx| {
+    cx.update(|cx| {
         gpui_kit::init(cx);
         crate::actions::bind_keys(cx);
         let workspace = Workspace::open(dir.path(), false);
@@ -103,14 +103,18 @@ fn windows_with_entries(
             cx,
         );
         open_main_window(cx);
-        let first = main_windows(cx).pop().unwrap();
-        open_main_window(cx);
-        let second = main_windows(cx)
+    });
+    cx.run_until_parked();
+    let first = cx.update(|cx| main_windows(cx).pop().unwrap());
+    cx.update(open_main_window);
+    cx.run_until_parked();
+    let second = cx.update(|cx| {
+        main_windows(cx)
             .into_iter()
             .find(|app| *app != first)
-            .unwrap();
-        [first, second]
+            .unwrap()
     });
+    let apps = [first, second];
     (dir, apps)
 }
 

@@ -18,7 +18,8 @@ impl Render for MoonframeApp {
                 .iter()
                 .any(|window| window.window_id() == gallery.window_id())
         });
-        if !gallery_open {
+        // Asked for and still opening, it needs them as it first draws.
+        if !gallery_open && !crate::opening::any(cx) {
             self.workspace.show_demos(false);
         }
         self.cached.prepare(cx);

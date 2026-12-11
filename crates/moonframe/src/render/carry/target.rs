@@ -20,14 +20,6 @@ impl Measured {
     }
 }
 
-impl IntoElement for Measured {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Measured {
     type PrepaintState = Option<Hitbox>;
     type RequestLayoutState = <Stateful<Div> as Element>::RequestLayoutState;

@@ -593,24 +593,21 @@ impl MoonframeApp {
 
     /// Opens the theme picker's window, or raises it.
     pub(crate) fn show_themes(&mut self, cx: &mut Context<Self>) {
-        let open = self.themes.filter(|picker| {
-            cx.windows()
-                .iter()
-                .any(|window| window.window_id() == picker.window_id())
-        });
         // After this update, as for the component browser.
-        match open {
-            Some(picker) => cx.defer(move |cx| {
-                let _ = picker.update(cx, |_, window, _| window.activate_window());
-            }),
-            None => {
-                let app = cx.entity();
-                cx.defer(move |cx| {
-                    let picker = ThemePicker::open(app.clone(), cx);
-                    app.update(cx, |app, _| app.themes = picker);
-                });
-            },
-        }
+        let app = cx.entity();
+        windows::after_opening(cx, move |cx| {
+            let open = (app.read(cx).themes).filter(|picker| windows::is_open(*picker, cx));
+            match open {
+                Some(picker) => {
+                    let _ = picker.update(cx, |_, window, _| window.activate_window());
+                },
+                None => ThemePicker::open(
+                    app.clone(),
+                    move |picker, cx| app.update(cx, |app, _| app.themes = picker),
+                    cx,
+                ),
+            }
+        });
     }
 
     pub(crate) fn dispatch(

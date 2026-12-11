@@ -884,40 +884,46 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         };
         #[cfg(feature = "profiler")]
         let options = crate::frame_log::window_options(options);
-        let opened = cx.open_window(options, |window, cx| {
-            if panel {
-                crate::panel::attach(window, cx);
-            }
-            let view = cx.new(|cx| {
-                let mut app = MoonframeApp::new(
-                    workspace,
-                    chrome,
-                    folders.clone(),
-                    backends,
-                    views,
-                    window,
-                    cx,
-                );
-                if let Some(name) = &component {
-                    app.show_component(name, cx);
+        crate::opening::window(
+            options,
+            move |window, cx| {
+                if panel {
+                    crate::panel::attach(window, cx);
                 }
-                app
-            });
-            let kept = placement.map(|(path, _)| path);
-            let view = cx.new(|cx| crate::app::MainWindow::new(view, kept, window, cx));
-            cx.new(|cx| Root::new(view, window, cx))
-        });
-        if let Err(error) = opened {
-            eprintln!("{}: unable to open a window: {error}", paths::name());
-            cx.quit();
-        }
-        if !background && !panel {
-            cx.activate(true);
-        }
-        // After the window: nothing waits for it, and it takes a while.
-        if let Err(problem) = crate::dock::set_icon(icon.as_deref()) {
-            tracing::warn!("{problem}");
-        }
+                let view = cx.new(|cx| {
+                    let mut app = MoonframeApp::new(
+                        workspace,
+                        chrome,
+                        folders.clone(),
+                        backends,
+                        views,
+                        window,
+                        cx,
+                    );
+                    if let Some(name) = &component {
+                        app.show_component(name, cx);
+                    }
+                    app
+                });
+                let kept = placement.map(|(path, _)| path);
+                let view = cx.new(|cx| crate::app::MainWindow::new(view, kept, window, cx));
+                cx.new(|cx| Root::new(view, window, cx))
+            },
+            move |opened, cx| {
+                if let Err(error) = opened {
+                    eprintln!("{}: unable to open a window: {error}", paths::name());
+                    cx.quit();
+                }
+                if !background && !panel {
+                    cx.activate(true);
+                }
+                // After the window: nothing waits for it, and it takes a while.
+                if let Err(problem) = crate::dock::set_icon(icon.as_deref()) {
+                    tracing::warn!("{problem}");
+                }
+            },
+            cx,
+        );
     });
     ExitCode::SUCCESS
 }

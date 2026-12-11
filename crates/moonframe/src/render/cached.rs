@@ -233,14 +233,6 @@ struct Measured {
     pinned: Option<WeakEntity<MoonframeApp>>,
 }
 
-impl IntoElement for Measured {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Measured {
     type PrepaintState = ();
     type RequestLayoutState = ();

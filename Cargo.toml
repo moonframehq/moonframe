@@ -73,7 +73,9 @@ anstream = "1"
 anstyle  = "1"
 block2   = "0.6"
 futures  = "0.3"
-gpui-kit = "=0.9.1"
+# Its first commit on the official GPUI 0.3.0; crates.io's 0.13.0 is still on the
+# gpui-pre snapshots. Back to a version once a release carries it.
+gpui-kit = { git = "https://github.com/longbridge/gpui-kit", rev = "8ee238fcef5ab071529a628fb5a506eb86111144" }
 # Vector maps drawn on the GPU, for `map-vector`.
 gpui-maps = { default-features = false, version = "0.8.1" }
 # The parser `gpui-kit` renders with, read here for headings and footnotes.

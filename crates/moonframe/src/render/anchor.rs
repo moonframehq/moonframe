@@ -207,14 +207,6 @@ struct Keeper {
     key: String,
 }
 
-impl IntoElement for Keeper {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for Keeper {
     type PrepaintState = ();
     type RequestLayoutState = ();
@@ -309,14 +301,6 @@ struct Noter {
     inner: AnyElement,
     key: String,
     anchoring: Rc<Anchoring>,
-}
-
-impl IntoElement for Noter {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for Noter {
