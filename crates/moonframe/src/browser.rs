@@ -96,7 +96,10 @@ pub(crate) use native::SUPPORTED;
 
 /// Pages one mod can have, browsers and documents, and the whole app: each
 /// runs web content processes, so a mod drawing ids in a loop must not
-/// start them without end.
+/// start them without end. A page whose element is drawn no more (a pane
+/// that closed, a tab not shown) is kept while there is room, so coming
+/// back finds it as it was; once there is none, the one asked for longest
+/// ago gives its place to a new one (see `Browsers::room`).
 const PER_MOD: usize = 4;
 const TOTAL: usize = 16;
 /// Reports kept between two drains; later ones are dropped.
@@ -217,6 +220,8 @@ struct Report {
 pub(crate) struct Page {
     owner: String,
     generation: u64,
+    /// The frame an element last asked for it (see `Browsers::frame`).
+    asked: Cell<u64>,
     outbox: Outbox,
     native: RefCell<Option<native::Native>>,
     /// Whether the page shows a `file` address, which is what lets it go
@@ -570,6 +575,9 @@ pub(crate) struct Browsers {
     control_sender: Sender<(String, u64, Control)>,
     controls: Receiver<(String, u64, Control)>,
     next_generation: u64,
+    /// Counts the window's draws: each one asks for every page it shows,
+    /// then takes them all (`pages`).
+    frame: u64,
     wake: Arc<dyn Fn() + Send + Sync>,
     /// Where folder apps' storage is kept, by mod and key; none keeps it
     /// while each page is open only.
@@ -592,6 +600,7 @@ impl Browsers {
             control_sender,
             controls,
             next_generation: 0,
+            frame: 0,
             wake,
             storage: None,
             keepers: HashMap::new(),
@@ -664,14 +673,10 @@ impl Browsers {
                     blocking::settle(page);
                 }
                 page.update(element);
+                page.asked.set(self.frame);
                 return Ok(page.clone());
             }
-            if let Some(removed) = self.pages.remove(&key)
-                && let Some(app) = &removed.folder
-            {
-                self.closing.retain(|handle| !handle.exited());
-                self.closing.push(app.keeper.flush_handle());
-            }
+            self.close(&key);
         }
         self.room(owner)?;
         let folder = element.folder.as_ref().map(|root| {
@@ -709,6 +714,7 @@ impl Browsers {
         let page = Rc::new(Page {
             owner: owner.to_owned(),
             generation,
+            asked: Cell::new(self.frame),
             outbox: self.outbox(key.clone(), generation),
             native: RefCell::new(None),
             local: Arc::new(AtomicBool::new(false)),
@@ -733,24 +739,56 @@ impl Browsers {
         Ok(page)
     }
 
-    /// Whether `owner` may have another page, and the app another.
-    fn room(&self, owner: &str) -> Result<(), String> {
+    /// Lets go of the page `key`; a folder app's storage is saved first.
+    fn close(&mut self, key: &str) {
+        if let Some(removed) = self.pages.remove(key)
+            && let Some(app) = &removed.folder
+        {
+            self.closing.retain(|handle| !handle.exited());
+            self.closing.push(app.keeper.flush_handle());
+        }
+    }
+
+    /// The page that was asked for longest ago among those `mine` picks,
+    /// if no element asked for it in this draw or the one before: a page
+    /// on screen was asked for in one of the two, whichever comes first in
+    /// the tree.
+    fn idle(&self, mine: impl Fn(&Page) -> bool) -> Option<String> {
+        self.pages
+            .iter()
+            .filter(|(_, page)| mine(page) && page.asked.get() + 1 < self.frame)
+            .min_by_key(|(_, page)| page.asked.get())
+            .map(|(key, _)| key.clone())
+    }
+
+    /// Makes sure `owner` may have another page, and the app another: with
+    /// none left, a page no element shows any more gives its place. Err
+    /// when every page is on screen.
+    fn room(&mut self, owner: &str) -> Result<(), String> {
         let mine = self
             .pages
             .values()
             .filter(|page| page.owner == owner)
             .count();
         if mine >= PER_MOD {
-            return Err(format!("`{owner}` already has {PER_MOD} pages"));
+            match self.idle(|page| page.owner == owner) {
+                Some(key) => self.close(&key),
+                None => return Err(format!("`{owner}` already has {PER_MOD} pages")),
+            }
         }
         if self.pages.len() >= TOTAL {
-            return Err(format!("the app already has {TOTAL} pages"));
+            match self.idle(|_| true) {
+                Some(key) => self.close(&key),
+                None => return Err(format!("the app already has {TOTAL} pages")),
+            }
         }
         Ok(())
     }
 
-    /// Every page, for [`presenter`].
-    pub(crate) fn pages(&self) -> Vec<Rc<Page>> {
+    /// Every page, for [`presenter`]: the window calls it once a draw,
+    /// after its elements asked for theirs.
+    pub(crate) fn pages(&mut self) -> Vec<Rc<Page>> {
+        self.frame += 1;
         self.pages.values().cloned().collect()
     }
 
