@@ -36,6 +36,8 @@ impl Build for Input {
         "code",
         "line",
         "caret",
+        "placeholders",
+        "marks",
         "scrolled",
         "scroll_at",
     ]];
@@ -65,6 +67,16 @@ impl Build for Input {
                 .cx()
                 .key("secret")
                 .fail("a secret is one line; drop `multiline`"));
+        }
+        let marks = fields.get::<Vec<Vec<i64>>>("marks")?.unwrap_or_default();
+        // What is wrong with a pair is wrong whatever the text.
+        text_marks::byte_ranges("", &marks)
+            .map_err(|problem| fields.cx().key("marks").fail(problem))?;
+        if secret && !marks.is_empty() {
+            return Err(fields
+                .cx()
+                .key("marks")
+                .fail("a secret shows no marks; drop `marks` or `secret`"));
         }
         let rows = fields.get::<f32>("rows")?;
         if rows.is_some() && !multiline {
@@ -188,6 +200,8 @@ impl Build for Input {
             typewriter,
             line: caret_line(fields, code.is_some())?,
             caret: fields.get("caret")?,
+            placeholders: fields.get("placeholders")?.unwrap_or(false),
+            marks,
             code,
             scrolled,
             scroll_at,
@@ -241,7 +255,10 @@ fn code_language(fields: &Fields) -> Result<Option<String>, Error> {
 impl Build for Markdown {
     const KEYS: &'static [&'static [&'static str]] = &[TYPE, LOOK, &[
         "text",
+        "size",
+        "tone",
         "link",
+        "held",
         "tooltips",
         "to",
         "grow",
@@ -310,7 +327,10 @@ impl Build for Markdown {
                 .get::<Document>("text")?
                 .map(|text| text.0)
                 .unwrap_or_default(),
+            size: fields.get("size")?,
+            tone: fields.get("tone")?,
             link,
+            held: document::held_with_link(fields)?,
             tooltips: fields
                 .get::<LinkTooltips>("tooltips")?
                 .map(|tooltips| tooltips.0)
@@ -515,14 +535,29 @@ impl Read for Caret {
                     "`{other}` is no caret; use \"start\", \"end\" or a byte offset"
                 ))),
             },
+            Value::Table(_) => {
+                let ends = Vec::<f64>::read(value, cx)?;
+                match ends[..] {
+                    [start, end] if [start, end].iter().all(|at| is_offset(*at)) => {
+                        Ok(Self::Range(start as usize, end as usize))
+                    },
+                    _ => Err(cx.fail("a range is { start, end }: two byte offsets from 0")),
+                }
+            },
             _ => match f64::read(value, cx)? {
-                at if at.fract() == 0.0 && (0.0..=MAX_DOCUMENT as f64).contains(&at) => {
-                    Ok(Self::At(at as usize))
+                at if is_offset(at) => Ok(Self::At(at as usize)),
+                _ => {
+                    Err(cx
+                        .fail("a byte offset from 0, \"start\", \"end\" or a range { start, end }"))
                 },
-                _ => Err(cx.fail("a byte offset from 0, or \"start\" or \"end\"")),
             },
         }
     }
+}
+
+/// A byte offset a caret may be at: a whole number, within a document.
+fn is_offset(at: f64) -> bool {
+    at.fract() == 0.0 && (0.0..=MAX_DOCUMENT as f64).contains(&at)
 }
 
 /// An input's `id`, kept by the mod like a terminal's.

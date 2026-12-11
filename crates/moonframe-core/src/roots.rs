@@ -90,6 +90,7 @@ impl Layer {
             // Keeping the sparkle keeps the window it opens.
             Role::Toolbox(keep) => {
                 name == crate::DEVTOOLS
+                    || name == crate::DEVTOOLS_ACTIVITY
                     || keep.iter().any(|kept| {
                         kept == name || (kept == crate::FEEDBACK && name == crate::FEEDBACK_WINDOW)
                     })
@@ -377,21 +378,18 @@ impl Roots {
     /// Each file `dir/<name>.<extension>`, by name; a higher layer's file
     /// replaces a lower one's.
     pub fn entries(&self, dir: &str, extension: &str) -> BTreeMap<String, PathBuf> {
-        let mut found = BTreeMap::new();
-        for layer in self.folder_layers(dir) {
-            let Ok(entries) = fs::read_dir(layer.join(dir)) else {
-                continue;
-            };
-            for path in entries.flatten().map(|entry| entry.path()) {
-                if !path.is_file() || path.extension().is_none_or(|found| found != extension) {
-                    continue;
-                }
-                if let Some(name) = path.file_stem().and_then(|name| name.to_str()) {
-                    found.insert(name.to_owned(), path.clone());
-                }
-            }
-        }
-        found
+        files_in(self.folder_layers(dir), dir, extension)
+    }
+
+    /// The same, in single-mod packages too: what such a package ships
+    /// beside its `main.luau` (its `icons/`) is the app's as much.
+    pub fn entries_everywhere(&self, dir: &str, extension: &str) -> BTreeMap<String, PathBuf> {
+        let layers = self
+            .layers
+            .iter()
+            .filter(move |layer| layer.brings(dir))
+            .map(|layer| layer.path.as_path());
+        files_in(layers, dir, extension)
     }
 
     /// Each layer's folder `dir`, where it has one, lowest first.
@@ -445,4 +443,28 @@ impl fmt::Display for Roots {
         }
         Ok(())
     }
+}
+
+/// Each file `dir/<name>.<extension>` in `layers`, lowest first, by name: a
+/// higher layer's replaces a lower one's.
+fn files_in<'a>(
+    layers: impl Iterator<Item = &'a Path>,
+    dir: &str,
+    extension: &str,
+) -> BTreeMap<String, PathBuf> {
+    let mut found = BTreeMap::new();
+    for layer in layers {
+        let Ok(entries) = fs::read_dir(layer.join(dir)) else {
+            continue;
+        };
+        for path in entries.flatten().map(|entry| entry.path()) {
+            if !path.is_file() || path.extension().is_none_or(|found| found != extension) {
+                continue;
+            }
+            if let Some(name) = path.file_stem().and_then(|name| name.to_str()) {
+                found.insert(name.to_owned(), path.clone());
+            }
+        }
+    }
+    found
 }

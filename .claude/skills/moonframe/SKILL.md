@@ -132,7 +132,8 @@ in the Components window, then `use` it from the mod.
 **Markdown.** To show it: `local markdown = use "markdown"`, then
 `markdown { text = state.notes, grow = true, scroll = true, link =
 "open-link" }` (or `ui.markdown`); a link click sends `{ msg = "open-link",
-url = ... }` and opens nothing by itself, and pictures load only with
+url = ... }` and opens nothing by itself (with `held = true` it also says
+the keys held and `clicks`, as below), and pictures load only with
 `images` (a chat's custom emoji: `![:party:](<cached file> "emoji")`
 draws inline from the image cache without it). To
 edit a project file: `local markdown_editor = use "markdown-editor"`, then
@@ -569,7 +570,14 @@ ui.input { id = "docs-address", value = state.page.url, browser = "docs" }  -- i
 
 - **Lifetime:** the host keeps one page per mod and `id`, like a terminal.
   It survives reloads and hidden panes (hidden, it keeps its place and
-  history) and ends with the app.
+  history) and ends with the app. Its sign-ins outlast it: on macOS, the
+  app keeps each session cookie (a site's sign-in without an expiry) where
+  it keeps its secrets, not in WebKit's cookie file, and puts it back at
+  the next launch, so a reader stays signed in across launches and updates.
+  Each is kept 400 days from when it was first seen; one tied to a storage
+  partition is left as WebKit holds it. `command = "forget-sign-ins"` asks the
+  user whether to sign pages out of them and forget them: give the user a
+  control for it.
 - **`url`:** the page goes there when the mod passes an address different
   from the last one it passed. Links the user follows stand until then.
   To load the same address again, use `browser-reload`. Only `http://`,
@@ -598,6 +606,42 @@ ui.input { id = "docs-address", value = state.page.url, browser = "docs" }  -- i
   `.`) for the mod under that key across launches (up to 5 MiB, beside the
   app's state). `sessionStorage` starts empty each page. A new `folder` reloads the page; another `storage` makes a new
   one. `browser-open` does nothing for a folder app.
+- **Sign-in popups** (a web page, macOS so far): `popups = {
+  "login.acme.example" }` lists hosts (with their subdomains) a page may
+  open popups onto, besides its own. A `window.open` that gives a size, as
+  a sign-in button does, opens a window of its own that shares the page's
+  sign-ins and answers its opener (`postMessage`, `window.close()`). It
+  stays hidden and untitled until a page of its own commits, keeps its
+  main frame on those hosts, and closes if its first load ends without
+  one. At most four popups are open at once, across the app. A link opened in a new tab or window (a middle or modifier click,
+  `target="_blank"`) is the mod's `open` as before.
+- **Content blocking** (a web page, macOS so far): `block` lists hosts
+  whose loads are refused, each with its subdomains, where they are a
+  third party to the page: a listed site's own pages, and what they load
+  from it, still load (as other blockers do). `hide` lists CSS selectors
+  to hide, on every site (`["*"]`) or on one and its subdomains; each is a
+  rule of its own, so one WebKit cannot read (an ad list's `:has-text()`)
+  is passed over and the rest still hide.
+  A refused script, picture or stylesheet loads empty and a refused
+  `fetch` answers an empty 200, so a simple ad-blocker wall (one that
+  waits for its bait script to fail) lets the reader through; other loads
+  (an XHR) fail as refused. This is no stealth: a page that looks harder
+  can still tell blocking is on, and probe which hosts are listed, so
+  keep secrets out of `block`. `blocking = false`
+  turns both off and a change reloads the page: a switch beside a reader's
+  toolbar. The page's first load waits for the rules; when WebKit will not
+  take them at all it hides nothing but still refuses the hosts. Keep the lists in a module-level table: each
+  view reads them again (5,000 hosts cost about a millisecond per view).
+
+```lua
+local ADS = { "doubleclick.net", "ads.acme.example" }   -- read once, at load
+ui.browser {
+	id = "article", url = state.url,
+	block = ADS,
+	hide = { ["*"] = { ".ad-slot" }, ["news.example"] = { "#cookie-dock" } },
+	blocking = state.blocking,
+}
+```
 - **Address bar:** `ui.input { browser = "<id>" }` (with `to = "mod"` for
   another mod's) drives the page itself, with nothing in `update`: Enter
   loads the text, even the address already shown (`example.com` over
@@ -631,7 +675,8 @@ ui.input { id = "docs-address", value = state.page.url, browser = "docs" }  -- i
   in the window takes it back. While it has it, every key goes to the page
   (on macOS ⌘X, ⌘C, ⌘V, ⌘A, ⌘Z and ⇧⌘Z are its edit actions), except
   ⌘Q, ⌘H, ⌥⌘H, ⌘M and ⌘`` ` ``, which stay the app's. A focused terminal
-  never sees them.
+  never sees them. A `ui.document` hands back the keys its `app_keys`
+  lists (see "Documents").
 - **Limits:** `id` is 1 to 64 of `a-z A-Z 0-9 - _`. A mod can have 4
   browsers and the app 16; past that the element shows why.
 - **Linux:** wry has no working GPUI child-view backend there yet, so the
@@ -651,12 +696,17 @@ ui.document {
 	id = "brief",                     -- one page per mod and id
 	html = state.html,                -- or src = "briefs/acme.html"
 	link = "link",                    -- arrives as { msg = "link", url, text }
+	held = true,                      -- and the keys held (alt, cmd, ...) and clicks
 	scroll = "scroll",                -- { msg = "scroll", y, height, content_height }
 	scroll_to = state.place,          -- 480, "part-2", or { y = 480 | id = "part-2", seq = n }
 	select = "select",                -- { msg = "select", text, x, y, width, height }
 	editable = state.editing,
 	change = "change",                -- { msg = "change", html }: keep it, give it back as html
 	done = "done",                    -- { msg = "done", html, edited } as it loses the keyboard
+	find = state.query,               -- marked wherever it shows, as ui.markdown's
+	find_index = state.match,         -- the current one, from 1: marked strongly, scrolled to
+	found = "found",                  -- { msg = "found", count } as the number changes
+	app_keys = { "/", "?", "escape", "alt-up", "alt-down" }, -- the app's while it reads
 }
 ```
 
@@ -692,6 +742,28 @@ ui.document {
   given even untouched). An edit that grows
   the document past the 8 MB `html` takes comes with `error` instead of
   `html`.
+- **Find** works as `ui.markdown`'s (a ⌘F bar over a briefing): `find`
+  (up to 256 bytes) marks the text wherever it shows, as shown: ignoring
+  case, a run of spaces one space, never across a line break or block,
+  nothing hidden, matches never overlapping (at most 5,000), a match split
+  by tags (`<b>AC</b>ME`) included; `find_index` marks the current one
+  strongly and scrolls to it, opening a closed `<details>` that holds it;
+  `found` is sent with `count` as the number changes, after an edit too.
+  The marks are drawn over the page, never written into it, so `change`
+  and `done` never carry them.
+- **App keys:** once clicked, the document has the keyboard, so the app's
+  own keys would go dead while the user reads. `app_keys` lists keys it
+  hands back, named as a menu's `shortcut` names them (`/`, `?`,
+  `escape`, `alt-down`, `shift-j`): pressed in the document, each reaches
+  the window as if typed there with nothing focused (an open overlay's or
+  popover's `keys`, mods' `keys`, menus' shortcuts), and the document does
+  nothing with it. If the key focuses something in the window (a search
+  field), the document gives up the keyboard. A key is never handed back
+  while typing in the document (a field, or any of it while `editable`),
+  with ⌘ or Ctrl held (a name with `ctrl`, `cmd` or `secondary` is an
+  error), while composing, or, for Escape, while a popover or modal dialog
+  in the document is open. Plain arrows, Space and the Page keys scroll the
+  document; list them only to take that away.
 - **Lifetime, size, input and what lies over it** are a browser's (see
   "Browsers"): a mod has at most four browsers and documents together.
 - **Elsewhere:** Rune and Linux show a placeholder, so far.
@@ -729,6 +801,30 @@ ui.input {
   so the caret lands after the line, ready to edit; without it a new value
   may leave the caret at the start. A value the field already shows (the
   mod echoing what was typed) leaves the caret where the user put it.
+  `caret = { start, end }` selects those bytes instead, so what is typed
+  replaces them.
+- **Placeholders:** `placeholders = true` makes `[…]` spans in the text a
+  prompt's blanks: a new `value` (without a `caret`) selects the first, and
+  Tab and ⇧Tab select the next and the previous; past the last, Tab moves
+  on as usual. A "Try this" link that fills the composer with `Summarize
+  [topic] for [audience]` leaves `[topic]` selected, ready to type over.
+- **Marks:** `marks = { { start, end } }` paints spans of the text under
+  it in the `text-mark` look (the warning color at 30% unless a rule
+  sets its `background`), as a `ui.text`'s `marks`: character positions,
+  1-based and inclusive (`utf8.len` counts them), at most 256. They are
+  placed in the text the field holds as it draws, so compute them from
+  the `value` each `change` brings: a draft marks the @names it mentions
+  in place. A wrapped mark is painted on each row; only the background
+  shows (a mark's `color` and `weight` stay `ui.text`'s). Not with
+  `secret`. GPUI only; Rune draws none yet.
+
+  ```lua
+  -- in update, on { msg = "typed", value = ... }
+  state.draft = msg.value
+  state.marks = mentions(state.draft) -- { { 4, 7 }, ... }
+  -- in view
+  ui.input { id = "draft", multiline = true, change = { msg = "typed" }, marks = state.marks }
+  ```
 - **A chat's composer** is `multiline` with `enter = "submit"` (Enter
   sends, Shift-Enter makes a new line), `max_rows` (it grows with its
   lines, then scrolls), `history = state.sent` (the prompts sent, oldest
@@ -1104,7 +1200,13 @@ end,
   machine (Apple's Vision), a line each. The mod hears `reply` back with
   `path`, `width` and `height` (and `text`), with `cancelled = true` when
   the user pressed Escape, or with `error`. One capture at a time; macOS
-  asks for the Screen Recording permission the first time.
+  asks for the Screen Recording permission the first time. The words are
+  read in a helper (this program, started apart, held to the app's own
+  permissions) given 60 s: a Vision hang or crash answers `error` and
+  never touches the app. So does `app:selection`'s read, given 10 s: should
+  its helper end between the copy and putting the clipboard back, the app
+  puts it back (a clipboard over 48 MB, a large picture, is never copied
+  over: the selection is then Accessibility's selected text).
 - `app:selection`, `msg` `{ reply }`: what the app in front has selected
   (macOS), for a capture from a hotkey or the menu bar: the app is sent
   ⌘C, its rich copy is read (HTML, RTF, Safari's web archive, text) and
@@ -1124,6 +1226,23 @@ end,
   read other apps (macOS's Accessibility permission, which
   `app:selection` needs), heard back as `trusted`; with `prompt = true`
   macOS asks the user (the app may need opening again once allowed).
+- `app:web-window`, `msg` `{ open = "https://..." }`: opens that address
+  in a window of its own that shares the app's browsers' sign-ins (their
+  data store), not the system's browser: an emailed sign-in link the user
+  Option-clicks signs the app's pages in. https only; at most six are open
+  at once. Elsewhere than macOS it opens in the system's browser.
+- `app:privacy`, `msg` `{ check = <pane>, prompt?, reply }` or
+  `{ open = <pane> }`: what macOS guards in System Settings' Privacy &
+  Security, for a mod's permissions page. `check` answers with `reply`
+  plus `allowed` (and `check`, the pane), read without asking unless
+  `prompt = true` (then macOS asks, and the app may need opening again
+  once allowed; the answer comes back later, never holding the window);
+  `open` opens System Settings at that pane, where the user turns it on,
+  held to `app:open`'s pace (a few in a burst, then refused). Panes: `"accessibility"` (reading other apps, as
+  `app:selection` does; the same as `app:accessibility`) and
+  `"screen-recording"` (reading the screen, as `app:capture` does). Only
+  those: `app:open` takes web addresses alone. Off macOS nothing is
+  guarded this way: `allowed` is false and `open` does nothing.
 - `app:share`, `msg` `{ url?, text?, files?, reply? }`: the system's share
   menu (macOS's share picker: Mail, Messages, AirDrop, Notes, Copy...) at
   the pointer, so send it from the click that asks. `url` is a web address
@@ -1150,7 +1269,7 @@ ui.button { icon = "share", tooltip = "Share", to = "app:share",
 ```
 
 - `app:status-item`, `msg` `{ symbol | image, template?, title?, tooltip?,
-  items? }`: the mod's item in the menu bar (macOS), beside the clock. One
+  items?, drop? }`: the mod's item in the menu bar (macOS), beside the clock. One
   per mod: asking again changes it (send it only when what it shows
   changes, not every frame), `false` takes it away, and so does the mod
   going (reloaded without it, its package removed). A reload keeps it only
@@ -1164,7 +1283,11 @@ ui.button { icon = "share", tooltip = "Share", to = "app:share",
   menu: `"-"`, or `{ label, msg?, to?, enabled?, checked?, shortcut? }`; a
   click sends `msg` to the mod (or `to`), as a menu item's does; a line
   without `msg` is a heading, never clickable; `shortcut` only shows a key
-  beside the label (a hotkey's, say). `{ popup = items }` drops a menu down
+  beside the label (a hotkey's, say). `drop = <msg>` takes what is dragged
+  onto the icon: files (Finder) arrive as `{ ..., files = { paths } }` (at
+  most 20), else text as `text` and `html` (each at most 1 MiB), added to
+  `msg` as a drop on a window's `drop` is, so a menu bar capture keeps
+  them. `{ popup = items }` drops a menu down
   from the mod's item at once, as if clicked: what else there is when the
   hotkey's action has nothing to work on. Elsewhere than macOS it does
   nothing. What it sends goes to the front main window's mod, and the app
@@ -1294,7 +1417,26 @@ end,
   it away. Not with `display` or `fullscreen`. Only the app's own mods
   (the built-in app, the user's folder, a profile's app package) may open
   a panel: never an installed package's, an embedder's entry or a scratch
-  window, since a panel lies over every app and takes the keyboard. Close a mod's own window
+  window, since a panel lies over every app and takes the keyboard.
+  `on_top = true` keeps the window above every other app's, there while
+  another app is in front (a meeting's compact window); `private = true`
+  leaves it out of screen captures, recordings and screen sharing. Either
+  or both, with any other key, as the window opens (macOS, so far:
+  elsewhere it opens as any window). The same rule as a panel's: only the
+  app's own mods ask for them.
+  `closed = <msg>` beside `open` sends `<msg>` back to the asking mod,
+  once, when that window closes (its close button or `close`); asking
+  again replaces the message. It belongs to the window it was asked of: a
+  window closed and opened again in one update reports its own close
+  only. The update that hears it may not open a window (it is refused),
+  so no window is kept from closing. GPUI only; Rune refuses `closed`. A
+  Settings window's opener hears it shut and puts its toolbar back:
+
+  ```lua
+  return state, { { to = "app:window", msg = { open = "settings", closed = "settings closed" } } }
+  ```
+
+  Close a mod's own window
   from its `update` with `{ close = "<mod>" }`: `app:command`
   `close-window` runs in the main window and would close that.
 - `app:window` with a folder, `{ open = "/abs/path/to/mod", state =
@@ -1372,8 +1514,11 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   its network, by address or by a name that resolves to one: its every
   connection goes through a proxy in the app that checks the address it
   connects to (macOS 14 or later; earlier, `url` answers `error`). It loads in an offscreen view and prints to
-  paper pages (`paper = "a4"` or `"letter"`, else the system's; half-inch
-  margins; backgrounds print; CSS `@page` and `break-before: page` work).
+  paper pages (`paper = "a4"` or `"letter"`, else the system's; `paper =
+  "css"` takes the page's own `@page { size: 6in 4in; margin: ... }`, as a
+  browser that prefers the CSS page size prints, else the system's paper;
+  half-inch margins where the page gives none; backgrounds print;
+  `break-before: page` works).
   `pdf` is where: a path relative to the app's cache folder
   (`~/.cache/<app>`), or one under its cache or state folders; anywhere
   else is the sender's error. With `reply`, the mod hears it back with
@@ -1452,6 +1597,24 @@ the page's arrows stay the page's elsewhere:
 
 ```lua
 ui.column { class = "deck", keys = { left = "dismiss", right = "keep" }, ... }
+```
+
+A held key repeats. A key that decides (approve, send) should act once per
+press: name it in `once`, beside `keys` (a mod's, a row's or column's, an
+overlay's or popover's); its repeats send nothing and reach nothing else,
+while the others (arrows that step through a list) repeat as before. A menu
+item's `once = true` does the same for its shortcut. macOS tells repeats
+apart, so far; elsewhere every press acts.
+
+```lua
+return mod {
+	keys = { enter = "decide", down = "next", up = "previous" },
+	once = { "enter" },
+	menus = { { title = "Review", items = {
+		{ label = "Approve", msg = "approve", shortcut = "secondary-enter", once = true },
+	} } },
+	...
+}
 ```
 
 ## Tabs
@@ -1691,9 +1854,9 @@ Text-like elements take their main value positionally:
 | `ui.row { ... }`, `ui.column { ... }` | frame keys, `align`, `justify`, `wrap`, `drag`, `selected`, `key`, `outside` (a message sent when a click begins and ends outside it and the popovers inside it; the click still goes through: a floating panel that minimizes on a click elsewhere. GPUI window only; Rune does not send it yet), extras, and `msg`/`to`, `command` or `window` (a mod to open in a window of its own, as the title bar's layout button opens `mods/looks`; give the mod no `region` and a `title`, which titles the window, and a `window = { size, min_size }` to size it; `window` takes no `msg`, so to open it on a page send `app:window` instead) | flex containers; with `msg` or `command` the whole stack is clickable (style it with `.class:hover`). `drag = true` makes it a title bar: dragging it moves the window, a double click zooms it, and buttons and clickable stacks inside still take their clicks (see "Window and title bar"). Defaults: `gap = "normal"`, `padding = "none"` |
 | `ui.panel { ... }` | frame keys, `title`, `actions = { elements }` | header (title plus right-aligned actions) over a column body. Defaults: `gap` and `padding` `"normal"` |
 | `ui.hsplit { ... }`, `ui.vsplit { ... }` | `id`, `divider`, `resize`, `to` | user-resizable; children must be `ui.pane`. Always grows to fill. `divider = false` drops the hairline between panes (cards on a background), showing a handle only on hover. A clicked divider takes the keyboard: the arrows along the split move it 16 px (64 with Shift), Home and End take the pane before it to its `min` and `max`, and a double-click puts back the `reset` size of a pane beside it (the one before, else after), else a starting `size` the same way. The user's sizes last the session; `resize` keeps them across launches (see "Pane sizes that outlive the app") |
-| `ui.pane { ... }` | `size`, `reset`, `min`, `max`, `fixed`, `visible`, `lazy`, `gap`, `padding`, `surface`, `scroll` | only inside a split; content is a column. `fixed = true` keeps its size on window resize and needs `size`. `reset` is the size a double-click on its divider puts it back to, apart from `size` (default: the size it started with). `lazy = true` starts what it mounts only once it first shows and keeps it asleep (neither run nor drawn, state kept) while hidden: a heavy side panel or tab |
-| `ui.list { count = #rows, row_height = 24, row = function(i) ... end }` | `id`, `count`, `row_height`, `row`, `range`, `scroll_to`, frame keys, `class`, `style` | rows of which only those that show are built and drawn: use it for anything that can grow long (files, logs, search results, history). `row(i)` builds row `i` (from 1) and is called again as the list scrolls, so build the data in the view and keep `row` cheap. It scrolls itself and takes the space it is given (or its `height`). Two lists in one mod need two `id`s. See "Long lists" |
-| `ui.text "..."` | `text`, `tone`, `size`, `weight`, `truncate`, `lines`, `wrap`, `strike`, `syntax`, `marks`, extras | a bare string child is plain text. `marks = { { start, end }, ... }` draws spans marked (the `text-mark` part), as a search's hit in a row's title or an excerpt: character positions, 1-based and inclusive as `string.sub` takes them (`string.find` gives the same for plain ASCII), up to 256, joined where they overlap, cut at the text's end; a `case` from the stylesheet keeps them on their words |
+| `ui.pane { ... }` | `size`, `reset`, `min`, `max`, `fixed`, `visible`, `lazy`, `gap`, `padding`, `surface`, `scroll`, `reach_end`, `reach_end_within`, `to` | only inside a split; content is a column. `reach_end`, with `scroll`, asks for more as its end comes near, as on a column (see Frame keys). `fixed = true` keeps its size on window resize and needs `size`. `reset` is the size a double-click on its divider puts it back to, apart from `size` (default: the size it started with). `lazy = true` starts what it mounts only once it first shows and keeps it asleep (neither run nor drawn, state kept) while hidden: a heavy side panel or tab |
+| `ui.list { count = #rows, row_height = 24, row = function(i) ... end }` | `id`, `count`, `row_height`, `row`, `range`, `scroll_to`, `follow`, `at_end`, `scroll_end`, `reach_end`, `reach_end_within`, `to`, frame keys, `class`, `style` | rows of which only those that show are built and drawn: use it for anything that can grow long (files, logs, search results, history). `row(i)` builds row `i` (from 1) and is called again as the list scrolls, so build the data in the view and keep `row` cheap. It scrolls itself and takes the space it is given (or its `height`). Two lists in one mod need two `id`s. See "Long lists" |
+| `ui.text "..."` | `text`, `tone`, `size`, `weight`, `truncate`, `lines`, `wrap`, `strike`, `syntax`, `marks`, extras | a bare string child is plain text. `size` is a step or pixels (`size = 15`; see "Tokens"). `marks = { { start, end }, ... }` draws spans marked (the `text-mark` part), as a search's hit in a row's title or an excerpt: character positions, 1-based and inclusive as `string.sub` takes them (`string.find` gives the same for plain ASCII), up to 256, joined where they overlap, cut at the text's end; a `case` from the stylesheet keeps them on their words |
 | `ui.button { "Label", ... }` | `label`, `icon` (alone: icon-only), `variant`, `small`, `disabled`, extras, and `msg`/`to` or `command` | |
 | `ui.item { "Label", ... }` | `label`, `detail`, `badge`, `selected`, extras, and `msg`/`to` or `command` | clickable list row for sidebars |
 | `ui.revision_timeline { entries = { { id = "r1", day = "Today", label = "10:30" } }, select = "pick" }` | `entries`, `selected`, `select`, `to`, `id`, `width`, `height`, `grow`, `disabled`, `class`, `style`, `state` | native right-aligned revision ruler, with Dock-like pointer magnification; clicks and keyboard navigation choose revisions or days; `select` adds `revision`, `index`, `day`, `label` |
@@ -1702,10 +1865,10 @@ Text-like elements take their main value positionally:
 | `ui.diagram { id = "flow", document = { nodes = ..., edges = ... } }` | `id`, `shapes`/`links` or `document`, `mode`, `tool`, `selected`, `highlight`, `camera`, `scroll`, `class`, `style` | a diagram drawn and laid out in Rust (the `diagram` feature, in the starter): flows laid out in layers or placed, sequence diagrams, pan and zoom; `mode = "edit"` selects, drags, resizes, connects and creates, sending `selected`, `moved`, `resized`, `created`, `connected`, `deleted`, `edited` to this mod, which keeps the document. See "A diagram" |
 | `ui.view { name = "editor", id = "main", props = {...} }` | `name`, `id`, `props`, `class`, `style` | a view the app writes in Rust (apps on the library only; the starter registers none), kept by mod and `id`, told when `props` change; its messages reach this mod's `update`. See "Extending the host" |
 | `ui.browser { id = "docs", url = "https://example.com" }` | `id`, `url`, `zoom`, `navigate`, `loading`, `class`, `style` | a web page in a native view that fills the space it gets; see "Browsers" |
-| `ui.document { html = state.html }` | `id`, `html` or `src`, `link`, `scroll`, `scroll_to`, `select`, `editable`, `change`, `done`, `class`, `style` | HTML shown sealed (no script, no network, light or dark as the app), or edited in place; see "Documents" |
-| `ui.markdown "# Notes"` | `text`, `link`, `tooltips`, `to`, `grow`, `scroll`, `width`, `height`, `max_width`, `class`, `style` | markdown the host renders (headings, emphasis, lists, task lists, tables, quotes, highlighted code), up to 1 MiB; a link click sends `link` with `url` added, nothing opens by itself; pictures load only with `images` (from files a `ui.image` could show), except a picture titled `emoji` (`![:party:](~/.cache/moonframe/images/emoji/party.png "emoji")`), drawn inline at the line's height from the image cache alone, its alt text standing in until it loads. A link shows its title (`[text](url "title")`) on hover while every link to that address has the same one, or what `tooltips = { [url] = text }` gives for its address: where a wrapped (scanned) address really leads |
+| `ui.document { html = state.html }` | `id`, `html` or `src`, `link`, `scroll`, `scroll_to`, `select`, `editable`, `change`, `done`, `app_keys`, `find`, `find_index`, `found`, `class`, `style` | HTML shown sealed (no script, no network, light or dark as the app), or edited in place; see "Documents" |
+| `ui.markdown "# Notes"` | `text`, `size`, `tone`, `link`, `tooltips`, `to`, `grow`, `scroll`, `width`, `height`, `max_width`, `class`, `style` | markdown the host renders (headings, emphasis, lists, task lists, tables, quotes, highlighted code), up to 1 MiB; `size` (a step or pixels, else the inherited size) is the body's, and headings, code and the gaps between blocks scale from it; a `line_height` style spaces the body's lines; its body text takes the color around it, as a `ui.text` does (a `color` from its rules or `style`, an ancestor's, or `tone`, which outranks them), while code, quotes and alerts keep their parts' colors and links the `markdown-link` part's; a link click sends `link` with `url` added, nothing opens by itself; pictures load only with `images` (from files a `ui.image` could show), except a picture titled `emoji` (`![:party:](~/.cache/moonframe/images/emoji/party.png "emoji")`), drawn inline at the line's height from the image cache alone, its alt text standing in until it loads. A link shows its title (`[text](url "title")`) on hover while every link to that address has the same one, or what `tooltips = { [url] = text }` gives for its address: where a wrapped (scanned) address really leads |
 | `ui.input { id = "q", value = state.q, change = "q" }` | `id`, `value`, `placeholder`, `change`, `submit`, `keys`, `to`, `multiline`, `rows`, `disabled`, `focus`, `mono`, `secret`, `paste`, `width`, `grow`, `browser`, `class`, `style` | a text field the host edits (caret, selection, IME, undo); see "Text input" |
-| `ui.icon "cpu"` | `name`, `tone`, `size`, `spin`, extras | a bundled icon at the text's size and color: Lucide glyphs (`git-branch`, `git-pull-request`, `circle-dot`, `terminal`, `pin`, `trash-2`, ...), agent logos `agent-claude` `agent-codex` `agent-gemini` `agent-cursor` `agent-copilot` `agent-opencode` `agent-amp` `agent-droid` `agent-kiro` `agent-qwen` `agent-grok`, and brands `brand-anthropic` `brand-openai` `brand-mistral` `brand-ollama` `brand-github` `brand-gitlab` `brand-linkedin` `brand-x` `brand-slack` `brand-wikipedia` `brand-google-scholar`. An unknown name is an error that lists them all (also in `types/moonframe.d.luau` as `IconName`). `spin = true` turns it, for loaders |
+| `ui.icon "cpu"` | `name`, `tone`, `size`, `spin`, extras | a bundled icon at the text's size and color: Lucide glyphs (`git-branch`, `git-pull-request`, `circle-dot`, `terminal`, `pin`, `trash-2`, ...), agent logos `agent-claude` `agent-codex` `agent-gemini` `agent-cursor` `agent-copilot` `agent-opencode` `agent-amp` `agent-droid` `agent-kiro` `agent-qwen` `agent-grok`, and brands `brand-anthropic` `brand-openai` `brand-mistral` `brand-ollama` `brand-github` `brand-gitlab` `brand-linkedin` `brand-x` `brand-slack` `brand-wikipedia` `brand-google-scholar`. An unknown name is an error that lists them all (also in `types/moonframe.d.luau` as `IconName`). An app's own icon is `app-NAME`: the file `icons/app-NAME.svg` beside its Luau (in the app's folder, a package's, or the user's, a higher one winning) or in a host app's assets, a single-colour 24x24 SVG with `stroke="currentColor"` (or `fill`) so it takes the text's color; one nothing ships draws a dashed placeholder, and `--check` names it. `spin = true` turns it, for loaders |
 | `ui.image "avatar.png"` | `src`, `width`, `height`, `fit` (`contain` `cover` `fill` `scale-down` `none`), extras, `class`, `style` | a picture from a file: `src` is relative to the drawing mod's folder, `~/...`, or absolute, but must be inside the app's folders (`app/`, `~/.config/moonframe`) or the image cache `$XDG_CACHE_HOME/Moonframe/images` (default `~/.cache/moonframe/images`), at most 16 MB. Not a URL (the host has no HTTP client and views must not fetch): have a provider download into the image cache and pass the path. A missing or disallowed file draws an empty box of `width` x `height`, not an error. A `radius` rule rounds it (avatars); `fit = "cover"` fills a square |
 | `ui.line { points = { 3, 5, 2, 8 } }` | `points`, `min`, `max`, `baseline`, `area`, `dots` (`last` `all`), `stroke`, `dashed`, `width`, `height`, `class`, `style` | a line through values evenly spaced across its box (fills its parent without `width`/`height`): trends, curves in tables, forecasts. Style `color` strokes it, `background` fills the area to `baseline` (with `area = true`), `border_color` draws the baseline dashed. Use it for any line or curve, a dashed rule (two equal points with `dashed = true`) included |
 | `ui.hatch { width = 40, height = 12 }` | `gap`, `width`, `height`, `grow`, `class`, `style` | diagonal stripes in style `color` over `background`: what is held back, pending or still missing (in a stacked bar, under a floor) |
@@ -1743,6 +1906,27 @@ Text-like elements take their main value positionally:
   `scroll_end = value` scrolls to its end each time the value changes. A
   chat's "latest message" button shows while `at_end` is false and sets
   `state.jump = { seq = state.seq + 1 }` for `scroll_end = state.jump`.
+- `reach_end = msg`, with `scroll` (and on `ui.pane` with `scroll`, and
+  `ui.list`), sends `msg` (to `to`, else the drawing mod) once its end
+  comes within `reach_end_within` pixels (default: its own height, or
+  width for a row, a screenful): a notes page that loads older notes as
+  the reader scrolls down, with no "Load more" button. It asks once, and
+  again only once its content grew (the page arrived) or the reader
+  scrolled out of reach and came back; never on every frame or scroll.
+  Content shorter than the box is at its end, so a first page that does
+  not fill it asks for the next, and so on until one does. It only reads
+  where the box scrolled: a page arriving below what is read moves
+  nothing, and with `follow` the reader stays at the end, so each page
+  asks for the next until the mod has no more. Ignore it while a page is
+  on its way (keep a `loading` flag) and once there is no more. The GPUI
+  window only; Rune does not send it yet.
+
+  ```lua
+  ui.column { grow = true, scroll = true, reach_end = "more", reach_end_within = 400,
+  	table.unpack(rows) }
+  -- update: if msg == "more" and not state.loading and not state.done then
+  --   state.loading = true; return state, { send "acme:notes" { older = state.oldest } }
+  ```
 - `scroll_to`, with `scroll`, reveals what it names when it changes,
   scrolling only as far as needed, once the stack is laid out (an
   overlay's content as it opens): `12` the twelfth direct child, `"row-7"`
@@ -1782,7 +1966,7 @@ Text-like elements take their main value positionally:
 
 - space: `none` `small` (4px) `normal` (8px) `large` (16px)
 - tone: `normal` `muted` `accent` `success` `warning` `danger`
-- size (text): `small` `normal` `large` `title` (1.5x) `headline` (1.75x) `display` (2.25x: a page's greeting) `hero` (3x: hero figures on dashboards)
+- size (text): `small` `normal` `large` `title` (1.5x) `headline` (1.75x) `display` (2.25x: a page's greeting) `hero` (3x: hero figures on dashboards), steps of the stylesheet's `font_size`; or a number of pixels from 6 to 96 (`size = 15`), to match a design the steps miss (15 px body text beside a 14 px theme). Pixels are at 100% and grow with the page zoom as the steps do; another number is an error that gives the range
 - weight: `light` (300) `normal` (400) `medium` (500) `semibold` (600) `bold` (700)
 - align: `stretch` `start` `center` `end`
 - justify: `start` `center` `end` `between`
@@ -1806,7 +1990,19 @@ on a right-click, to open a context menu (with `to` like `msg`);
 `accessibility_label = "text"` (row, column, button, item) names the
 control for VoiceOver and UI checks, else an icon-only button takes its
 `tooltip` and a clickable row or column its `tooltip` or the words inside
-it. `selected =
+it. `held = true` (row, column, button, item, with `msg`) adds the keys
+held to the click's message, `shift`, `alt`, `ctrl`, `cmd` and `secondary`
+(⌘ on macOS, Ctrl elsewhere), each `true` when held (a non-table message
+arrives as `{ msg = ... }`), for a ⌘-click or ⇧-click selection; unlike
+`pointer`, it leaves a `carry` on the same row dragging:
+`ui.row { msg = { select = file.path }, held = true, carry = file.path, ... }`
+then `if msg.secondary then toggle(msg.select) elseif msg.shift then
+extend(msg.select) else only(msg.select) end`. A link in `ui.markdown`
+or `ui.document` takes `held = true` too: its message gains the keys held
+and `clicks` (0 for a key press on a focused link, else the clicks in a
+row), so an Option-click opens a sign-in link in a web window:
+`if msg.alt then return state, { { to = "app:web-window", msg = { open =
+msg.url } } } end`. Rune says 1 click always. `selected =
 true` on a row or column matches `:selected` rules, for tabs and segments.
 
 **Actions:** `msg = <data>` calls `update(state, msg)` on the mod that drew the
@@ -1896,11 +2092,30 @@ Picking a font for the user:
 
 **Selectors.**
 - An element type: `row` `column` `panel` `panel-header` `pane` `text`
-  `button` `item` `badge` `icon` `image` `line` `hatch` `revision-timeline` `terminal` `browser` `input` `markdown` `markdown-code` `markdown-quote` `divider` `popover` `tooltip`
+  `button` `item` `badge` `icon` `image` `line` `hatch` `revision-timeline` `terminal` `browser` `input` `markdown` `markdown-code` `markdown-quote` `markdown-link` `divider` `popover` `tooltip`
   `overlay` `overlay-backdrop`. `panel-header` is a panel's title bar;
   `tooltip` is every tooltip's box; `overlay-backdrop` is what dims the
   window behind an overlay with `backdrop = true` (its `background` and
   `opacity`; default black at 35%).
+- `markdown-link`: the links in a `ui.markdown`. `color` is their text
+  (the theme's link color by default on GPUI, the text's own on Rune),
+  `border_color` their underline (their color by default) and
+  `border = "none"` drops it; `markdown-link:hover` changes `color`,
+  `background` and `border_color` under the pointer, and its `border_color`
+  underlines a link that has none at rest. A quiet line with links in the
+  text color and a light underline:
+
+  ```lua
+  [".note-meta"] = { color = "muted-foreground" },  -- ui.markdown { class = "note-meta", ... }
+  ["markdown-link"] = { color = "foreground", border_color = "foreground/30" },
+  ["markdown-link:hover"] = { background = "muted", border_color = "foreground" },
+  ```
+
+  Like `markdown-code`, it styles every `ui.markdown` its mod draws (or the
+  whole app, from `style.luau`). GPUI takes only its `color` (its underline
+  stays that color at 40%, with no hover look), and colors a checked task
+  box with it; Rune takes all of it. The underline's thickness is the
+  renderer's own on both.
 - `text-mark`: the spans a `ui.text`'s `marks` draws marked (a search's
   hit in a row's title): its `background` (the warning color at 30% by
   default), `color` and `weight` (`weight` in GPUI only).
@@ -1911,7 +2126,7 @@ Picking a font for the user:
 - A class: `.name`.
 - Either one can take a state:
   - `:hover`: under the pointer. Hover rules only change `background`,
-    `color` and `border_color`.
+    `color`, `border_color` and `opacity`.
   - `:selected`: applies to `ui.item` and to a row or column with
     `selected = true`.
   - `:focus`: has keyboard focus; applies to `ui.input`. A focused input
@@ -1924,6 +2139,25 @@ Picking a font for the user:
   A state's rule layers over the same selector's resting rule, so
   `["input:hover"] = { border_color = "accent" }` keeps the `input` rule's
   background.
+- A hovered ancestor, a space, then an element or a class with no state:
+  `[".speaker:hover .pencil"]` styles a `.pencil` while the nearest
+  `.speaker` around it is under the pointer, with what a hover rule
+  changes. A rename pencil that shows only on its row's hover, beside a
+  field that saves on `blur`:
+
+  ```lua
+  [".pencil"] = { opacity = 0 },
+  [".speaker:hover .pencil"] = { opacity = 1 },
+  ```
+
+  The pencil is under the pointer only while its row is, so it is never
+  clicked hidden. An element follows one hovered ancestor (the first rule
+  that names one for it), and answers as one ancestor (its last class a
+  rule names). A button's opacity goes on a box around it, so its own
+  `:hover` opacity works too. Rune shows such an element as if its
+  ancestor were hovered (its colors and opacity only), and raises an
+  element's opacity to its own `:hover` opacity so hover-revealed controls
+  stay visible.
 
 **Classes and inline styles.** These elements take `class = "a b"` (or
 `{ "a", "b" }`), `style = { ...same properties... }` and `state = "name"`:
@@ -1986,7 +2220,9 @@ Leave an element's own keys off if the stylesheet should decide.
 | `padding`, `margin` | a space token or pixels for every edge, `{ y, x }`, `{ top, right, bottom, left }`, or named edges `{ x = 12, top = 4 }` (edge names win over `x`/`y`) |
 | `gap` | a space token or pixels |
 | `shadow` | a preset (`small` `medium` `large`, or `none` to remove one set by a lower rule), a CSS box-shadow string, a layer table, or a list of layers (see below) |
-| `size`, `weight` | text tokens (inherited) |
+| `size` | a text step or pixels, 6 to 96 (`size = 15`), inherited. On a `button` only pixels apply, to its label (its height stays). `font_size = 15` is the older spelling of pixels |
+| `line_height` | a line's height as a multiple of the text's size, 0.8 to 3 (`1.7` for a page meant for reading), inherited, so each size below keeps the spacing. In a `markdown` it spaces the body; headings and code blocks keep their own. Unset, text keeps the default |
+| `weight` | a text token (inherited) |
 | `font` | `sans` or `mono` (the terminal font, for code and paths; inherited) |
 | `case` | `upper`, `lower` or `none`: the letter case a `ui.text` shows (headings in capitals, restyleable) |
 | `gradient` | a linear gradient over the background: `"180deg, #ffa53a, #ff6200"` (CSS angles: 0 runs up, 180 down, the default; the angle is optional), or `{ from, to, angle }`. On any element `background` takes; `:hover` and `:selected` rules can set one too |
@@ -2138,9 +2374,10 @@ return mod {
   (kept within the screen), for apps whose layout needs room.
 - The window reopens where it last was: its place, size, screen, and
   whether it was maximized or fullscreen are kept per app (and profile) in
-  the app's state folder (`window.json` beside `state.sqlite`). A screen
-  that is gone, or a frame too far off it to reach, opens at `size`,
-  centered, instead; a frame too large for its screen shrinks to fit.
+  the app's state folder (`window.json` beside `state.sqlite`). It is never
+  dropped: when its screen is gone it opens on the screen it overlaps most
+  (else the primary one), and a frame moved off its screen comes back onto
+  it, sized between the window's smallest (640×400) and the screen.
   `remember = false` opens at `size`, centered, every launch. `--no-user`
   runs keep nothing, as for state.
 - `titlebar = "hidden"`: on macOS the layout runs under a transparent title
@@ -2151,6 +2388,24 @@ return mod {
   compositor that insists on its own frame keeps it (then
   `app.window.titlebar` says `"system"`). `"system"` (the default) is the
   normal title bar.
+- A mod's own window (not the shell's) also takes `material = "sidebar"`:
+  macOS's translucent sidebar backdrop shows wherever its layout paints no
+  background, light or dark as the app is, and greys while another window
+  is in front. Give the page beside the list a background of its own. Off
+  macOS the theme's background stays.
+
+  ```lua
+  return mod {
+  	title = "Settings",
+  	window = { titlebar = "hidden", traffic_lights = { x = 18, y = 18 }, material = "sidebar" },
+  	view = function(state)
+  		return ui.row { grow = true,
+  			ui.column { drag = true, style = { width = 200, padding = { 52, 10, 10, 10 } }, list(state) },
+  			ui.column { grow = true, style = { background = "background", padding = 24 }, page(state) },
+  		}
+  	end,
+  }
+  ```
 - **It applies when the window opens.** GPUI can't change a window's frame
   later, so after editing `window`, restart the app (the window says so).
 - Give the layout a `drag = true` row: with the title bar hidden it is the
@@ -2176,8 +2431,19 @@ return mod {
 The shell (`main.luau` only) can add menus to the menu bar and say what the
 About panel shows. The host puts its app menu first (About <App>, Quit, named
 after the app's title), then the shell's menus, then View (a shell menu titled
-"View" merges into it), and the shell's Window and Help last. In Developer
-Mode, **View > Components…** opens the Components gallery.
+"View" merges into it), and the shell's Window and Help last. A shell menu
+titled `"app"` is no menu of its own: its items join the app menu right after
+About, between lines (an app's own Check for Updates…, Include Beta Releases
+with `checked = { beta = true }`, Changelog), in a host's bar too. A row
+named like one the app menu already has (Quit, About, Moonframe's Check for
+Updates… when the app names its repository) or Developer Mode is left out,
+shortcut and all: those stay the host's. An Edit menu
+(Undo, Redo, Cut, Copy, Paste, Select All, acting on the field or selectable
+text in focus, each enabled only when that takes it) comes after the shell's
+File, or after the app menu; a shell menu titled "Edit" joins its items after
+those. A menu item names a window command as a button does: `{ label = "Enter
+Full Screen", command = "toggle-fullscreen", shortcut = "ctrl-secondary-f" }`.
+In Developer Mode, **View > Components…** opens the Components gallery.
 
 ```lua
 -- A typed local: items with `msg` and with `command` mix in one list.
@@ -2205,6 +2471,23 @@ return mod {
 - `shortcut` is a key named as `keys` names them (`secondary-t` is ⌘T on
   macOS, Ctrl-T elsewhere); it shows in the menu and works while the window
   has focus. A focused terminal keeps plain and Ctrl keys, not ⌘ ones.
+- With a mod's own window in front (Settings), the items act on it, picked
+  or by their shortcuts: a `command` acts on that window (Minimize, Enter
+  Full Screen) and `msg` says it is there, gaining `window = "<mod>"`. A
+  table gains the field; anything else arrives as `{ msg = msg, window =
+  "<mod>" }`. From the main window `msg` is as written. Escape and ⌘W stay
+  the mod window's, closing it, whatever item has them; typing keys work
+  only in the main window.
+
+  ```lua
+  -- { label = "Back", msg = { go = "back" }, shortcut = "secondary-[" }
+  if type(msg) == "table" and msg.go == "back" then
+  	if msg.window == "settings" then
+  		return state, { { to = "settings", msg = "back" } }
+  	end
+  	-- the main window's back
+  end
+  ```
 - A menu `shortcut` may also be one key that types text (`j`, `/`,
   `shift-u`), as a mail client's keys are: it works only while no text
   field or terminal has focus, so typing is never taken, and the menu does
@@ -2319,6 +2602,12 @@ end
 ui.list { id = "people", count = app.people.total, row_height = 40, range = "rows",
 	row = function(i) local person = app.people.rows[i] ... end }
 ```
+
+A history that loads older pages as the reader scrolls down, with no
+"Load more" button, gives the list (or a scrolling column or pane)
+`reach_end = msg`: it is sent once as the end comes within
+`reach_end_within` pixels (default a screenful), and again only after
+`count` grew or the reader scrolled away and came back (see Frame keys).
 
 `scroll_to` moves a list when it changes: `scroll_to = 120` or `{ row =
 120, seq = n }` reveals row 120, scrolling only as far as needed, and `{ y

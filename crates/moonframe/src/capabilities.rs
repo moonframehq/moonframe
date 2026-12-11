@@ -49,6 +49,7 @@ fn compiled() -> std::collections::BTreeMap<String, bool> {
         "map-vector",
         "markdown",
         "math",
+        "media",
         "messaging",
         "notes",
         "pi",
@@ -75,11 +76,13 @@ fn compiled() -> std::collections::BTreeMap<String, bool> {
         "tokio",
         "torrent",
         "torrent-native",
+        "tracks",
         "transcripts",
         "updates",
         "usage",
         "video",
         "wasm",
+        "words",
         // keep-sorted end
     ]
 }
@@ -89,7 +92,9 @@ pub(crate) fn open(
     dark: bool,
     persist: Option<Box<dyn Persist>>,
 ) -> Workspace {
-    Workspace::open_with_capabilities(roots, dark, persist, compiled())
+    let workspace = Workspace::open_with_capabilities(roots, dark, persist, compiled());
+    crate::assets::load_app_folders(workspace.roots());
+    workspace
 }
 
 /// The same for a window, whose component demos load only when its
@@ -99,7 +104,9 @@ pub(crate) fn open_for_window(
     dark: bool,
     persist: Option<Box<dyn Persist>>,
 ) -> Workspace {
-    Workspace::open_for_window(roots, dark, persist, compiled())
+    let workspace = Workspace::open_for_window(roots, dark, persist, compiled());
+    crate::assets::load_app_folders(workspace.roots());
+    workspace
 }
 
 #[cfg(test)]

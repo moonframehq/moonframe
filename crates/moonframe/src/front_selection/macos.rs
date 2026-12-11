@@ -6,7 +6,8 @@
 )]
 
 use {
-    super::{Copied, telling, vouched},
+    super::{Before, Copied, telling, vouched},
+    base64::{Engine as _, engine::general_purpose::STANDARD},
     moonframe_core::{FrontApp, FrontSelection},
     objc2::{
         msg_send,
@@ -38,6 +39,10 @@ use {
 const KEY_C: u16 = 8;
 /// How long an app has to copy once asked.
 const COPY_WAIT: Duration = Duration::from_millis(600);
+/// The most clipboard a helper hands over before it copies (a large
+/// picture, say): with more, it sends no ⌘C, as it could not be put back
+/// should the helper end, and the selection is read through Accessibility.
+const MOST_SAVED: usize = 48 * 1024 * 1024;
 /// The most Accessibility elements looked through for a page's address.
 const MAX_ELEMENTS: usize = 2000;
 
@@ -50,7 +55,7 @@ pub(super) fn trusted(prompt: bool) -> bool {
     unsafe { AXIsProcessTrustedWithOptions(Some(options.as_opaque())) }
 }
 
-pub(super) fn read() -> Result<FrontSelection, String> {
+pub(super) fn read(host: u32, copying: &dyn Fn(Before)) -> Result<FrontSelection, String> {
     // SAFETY: a plain query.
     if !unsafe { AXIsProcessTrusted() } {
         return Err(
@@ -70,7 +75,7 @@ pub(super) fn read() -> Result<FrontSelection, String> {
             Err("another app came in front while its selection was read".to_owned())
         }
     };
-    if u32::try_from(pid).is_ok_and(|pid| pid == std::process::id()) {
+    if u32::try_from(pid).is_ok_and(|pid| pid == host) {
         return Err("this app is in front: its own selection is app:text's".into());
     }
     let app = FrontApp {
@@ -103,7 +108,13 @@ pub(super) fn read() -> Result<FrontSelection, String> {
             .and_then(|focused| text(&focused, "AXSelectedText"))
             .filter(|selected| !selected.trim().is_empty())
     };
-    let copied = copy(pid, app.bundle.as_deref(), selected_now(), &selected_now)?;
+    let copied = copy(
+        pid,
+        app.bundle.as_deref(),
+        selected_now(),
+        &selected_now,
+        copying,
+    )?;
     // What was read must be the app named, not one the user switched to.
     still_in_front()?;
     let (copied, via) = match copied {
@@ -145,16 +156,27 @@ fn front_pid() -> Option<i32> {
 /// manager's), one marked as another app's (`org.nspasteboard.source`), or
 /// one nothing vouches for as the app's (see [`vouched`]: macOS names no
 /// pasteboard's writer). Only another app's marked write is left in place:
-/// after any other the clipboard is put back.
+/// after any other the clipboard is put back. `copying` hears the
+/// clipboard right before the ⌘C; a clipboard over [`MOST_SAVED`] is not
+/// copied over.
 fn copy(
     pid: i32,
     bundle: Option<&str>,
     before: Option<String>,
     now: &dyn Fn() -> Option<String>,
+    copying: &dyn Fn(Before),
 ) -> Result<Option<Copied>, String> {
     let pasteboard = NSPasteboard::generalPasteboard();
     let saved = save(&pasteboard);
     let before_count = pasteboard.changeCount();
+    let size: usize = saved.iter().flatten().map(|(_, data)| data.length()).sum();
+    if size > MOST_SAVED {
+        return Ok(None);
+    }
+    copying(Before {
+        count: before_count as i64,
+        items: encode(&saved),
+    });
     press_copy(pid)?;
     let started = Instant::now();
     while pasteboard.changeCount() == before_count && started.elapsed() < COPY_WAIT {
@@ -236,6 +258,48 @@ fn press_copy(pid: i32) -> Result<(), String> {
 
 /// Every item on the pasteboard, each type's data.
 type Saved = Vec<Vec<(Retained<NSString>, Retained<NSData>)>>;
+
+/// Puts back the clipboard a helper handed over right before it copied,
+/// should it have ended before putting it back itself: when exactly one
+/// write came since (the copy it asked for), unmarked. Any other write is
+/// someone else's, theirs to keep. Reads no other app's data: only the
+/// change count and the types' names.
+pub(super) fn put_back_after_copy(before: &Before) {
+    let pasteboard = NSPasteboard::generalPasteboard();
+    if pasteboard.changeCount() as i64 == before.count + 1 && !marked(&pasteboard) {
+        restore(&pasteboard, decode(&before.items));
+    }
+}
+
+/// `saved` as a helper hands it over: each type's name and data.
+fn encode(saved: &Saved) -> Vec<Vec<(String, String)>> {
+    saved
+        .iter()
+        .map(|types| {
+            types
+                .iter()
+                .map(|(kind, data)| (kind.to_string(), STANDARD.encode(data.to_vec())))
+                .collect()
+        })
+        .collect()
+}
+
+/// What [`encode`] handed over, as the pasteboard takes it; data that does
+/// not decode is left out.
+fn decode(items: &[Vec<(String, String)>]) -> Saved {
+    items
+        .iter()
+        .map(|types| {
+            types
+                .iter()
+                .filter_map(|(kind, data)| {
+                    let data = STANDARD.decode(data).ok()?;
+                    Some((NSString::from_str(kind), NSData::with_bytes(&data)))
+                })
+                .collect()
+        })
+        .collect()
+}
 
 fn save(pasteboard: &NSPasteboard) -> Saved {
     pasteboard
@@ -380,6 +444,24 @@ mod tests {
     /// A pasteboard of its own, never the user's.
     fn private() -> Retained<NSPasteboard> {
         NSPasteboard::pasteboardWithUniqueName()
+    }
+
+    #[test]
+    fn the_clipboard_handed_over_is_put_back_whole() {
+        let from = private();
+        put(&from, &[
+            &[
+                ("public.utf8-plain-text", "acme"),
+                ("public.html", "<b>acme</b>"),
+            ],
+            &[("public.utf8-plain-text", "second")],
+        ]);
+        let items = encode(&save(&from));
+        assert_eq!(items.len(), 2);
+        let to = private();
+        put(&to, &[&[("public.utf8-plain-text", "copied")]]);
+        restore(&to, decode(&items));
+        assert_eq!(encode(&save(&to)), items);
     }
 
     fn put(pasteboard: &NSPasteboard, items: &[&[(&str, &str)]]) {

@@ -45,6 +45,16 @@ impl Default for Titlebar {
 }
 
 tokens! {
+    /// What a mod's window shows behind its layout, wherever the layout
+    /// paints no background.
+    Material {
+        /// macOS's translucent sidebar backdrop, the desktop showing
+        /// through it as through Finder's sidebar.
+        Sidebar = "sidebar",
+    }
+}
+
+tokens! {
     /// The system the app runs on, for views that draw window buttons.
     Platform {
         Macos = "macos",
@@ -157,6 +167,9 @@ pub struct ModWindowSize {
     /// Where macOS puts its traffic lights under a hidden title bar: the
     /// first button's offset from the window's top left, in pixels.
     pub traffic_lights: Option<(f32, f32)>,
+    /// What shows behind its layout (`material = "sidebar"`); the theme's
+    /// background when unset.
+    pub material: Option<Material>,
 }
 
 /// Where a mod's window opens: on which screen, whether it fills it, and
@@ -171,6 +184,20 @@ pub struct WindowPlace {
     /// the keyboard without bringing the app forward, and closed when
     /// another window takes the keyboard.
     pub panel: bool,
+    /// Above every other app's windows (`on_top = true`), staying there
+    /// while another app is in front.
+    pub on_top: bool,
+    /// Left out of screen captures, recordings and screen sharing
+    /// (`private = true`), where the system allows it.
+    pub private: bool,
+}
+
+impl WindowPlace {
+    /// Whether it asks for what only the app's own mods may: a panel, a
+    /// window above every app, or one hidden from captures.
+    pub fn special(&self) -> bool {
+        self.panel || self.on_top || self.private
+    }
 }
 
 /// A corner of a screen.
@@ -250,6 +277,7 @@ impl Read for ModWindowSize {
             "fullscreen",
             "titlebar",
             "traffic_lights",
+            "material",
         ]])?;
         let pair = |key: &str| -> Result<Option<(f32, f32)>, Error> {
             let Some(value) = fields.raw(key) else {
@@ -298,9 +326,12 @@ impl Read for ModWindowSize {
                 fullscreen,
                 corner: None,
                 panel: false,
+                on_top: false,
+                private: false,
             },
             titlebar: fields.get("titlebar")?.unwrap_or_default(),
             traffic_lights: traffic_lights(&fields, cx)?,
+            material: fields.get("material")?,
         })
     }
 }

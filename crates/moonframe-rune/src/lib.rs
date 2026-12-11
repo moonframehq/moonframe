@@ -244,6 +244,8 @@ pub struct Ui {
     pub(crate) cell_width: Cell<Option<f32>>,
     /// Wakes the window from other threads; set once Rune has one.
     pub(crate) waker: Option<Waker>,
+    /// Last folder-icon version this window drew with.
+    icons_version: Cell<u64>,
     /// The elements a view asked for that only GPUI draws, by `ui.` name.
     pub(crate) left_out: RefCell<BTreeSet<String>>,
 }
@@ -323,7 +325,18 @@ impl Ui {
             },
             // A preview opens nothing, as on GPUI.
             Request::Window(_) if from.starts_with(DEMO) => false,
-            Request::Window(WindowRequest::Open { name, place, .. }) => {
+            Request::Window(WindowRequest::Open {
+                name,
+                place,
+                closed,
+                ..
+            }) => {
+                if closed.is_some() {
+                    self.workspace_mut().refuse(
+                        from,
+                        Error::new("`app:window`: `closed` is heard on GPUI only"),
+                    );
+                }
                 self.show_mod_window(from, &name, place);
                 true
             },
@@ -403,6 +416,7 @@ impl Ui {
             Some(Command::Maximize) => tx.toggle_maximized(),
             Some(Command::Reload) => {
                 self.workspace_mut().reload();
+                icons::reload_app_folders(self.workspace().roots().clone(), self.icon_wakers());
                 self.shared.loaded.set(true);
             },
             // The other of light and dark, whatever the system is.
@@ -551,6 +565,7 @@ fn compiled() -> BTreeMap<String, bool> {
 impl Ui {
     fn open(roots: impl Into<Roots>, store: Option<Box<dyn Persist>>) -> Self {
         let mut workspace = Workspace::open_with_capabilities(roots, true, store, compiled());
+        icons::load_app_folders(workspace.roots());
         workspace.set_host("renderer", Data::from("rune"));
         // Rune's default window has macOS's buttons over its content, and a
         // native frame elsewhere: a view has to leave them room only there.
@@ -629,8 +644,18 @@ impl Ui {
             settle: None,
             cell_width: Cell::new(None),
             waker: None,
+            icons_version: Cell::new(icons::version()),
             left_out: RefCell::default(),
         }
+    }
+
+    /// Wakers for every window so a background icon reload wakes all of them.
+    pub(crate) fn icon_wakers(&self) -> Vec<Waker> {
+        let wakers = self.shared.wakers();
+        if !wakers.is_empty() {
+            return wakers;
+        }
+        self.waker.clone().into_iter().collect()
     }
 }
 
@@ -638,6 +663,7 @@ impl Ui {
 fn setup(ui: &mut Ui, waker: Waker) {
     ui.images = Some(ImageCache::new(Arc::clone(&waker)));
     ui.waker = Some(Arc::clone(&waker));
+    ui.shared.add_waker(Arc::clone(&waker));
     // A mod's window draws what the main window's providers said.
     if let Some(name) = &ui.shows {
         ui.shared.opening_step(name, "set up");
@@ -720,6 +746,13 @@ fn polled(ui: &mut Ui, tx: &mut Tx) -> bool {
         changed = true;
     }
     changed |= ui.reload_changed();
+    let icons_version = icons::version();
+    if ui.icons_version.replace(icons_version) != icons_version {
+        changed = true;
+        if ui.is_main() {
+            ui.changed_workspace();
+        }
+    }
     changed |= ui.settle_browsers();
     changed |= ui.tell_selections();
     for (document, y, at_once) in ui.markdown_reveals.take() {

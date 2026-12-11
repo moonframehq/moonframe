@@ -27,6 +27,9 @@ const MIN_WIDTH: f32 = 160.;
 /// The selection, when `input-selection` sets no background: the accent,
 /// light enough to read the text through.
 const SELECTION_ALPHA: f32 = 0.3;
+/// A mark, when `text-mark` sets no background: the warning color, as a
+/// `ui.text`'s marks.
+const MARK_ALPHA: f32 = 0.3;
 
 impl<'w> Draw<'w> for Input {
     fn draw(&'w self, painter: &mut Painter<'w, '_>, place: &Place<'w>, cx: Cx) -> AnyElement {
@@ -56,6 +59,9 @@ impl<'w> Draw<'w> for Input {
         let caret = colors(Part::InputCaret)
             .background
             .map_or(theme.primary, |color| color.hsla(theme));
+        let mark = colors(Part::TextMark)
+            .background
+            .map_or(theme.warning.opacity(MARK_ALPHA), |color| color.hsla(theme));
         // Focus outranks hover: a focused field keeps its focus look under
         // the pointer.
         let mut focused = painter.look_in(Part::Input, &self.look, at(true), place);
@@ -74,6 +80,7 @@ impl<'w> Draw<'w> for Input {
             placeholder,
             selection,
             caret,
+            mark,
             inputs: painter.inputs.clone(),
             app: cx.entity().downgrade(),
             // A demo runs live and keeps to itself, so its fields edit;
@@ -98,6 +105,7 @@ struct Field {
     placeholder: Hsla,
     selection: Hsla,
     caret: Hsla,
+    mark: Hsla,
     inputs: Inputs,
     app: WeakEntity<MoonframeApp>,
     /// In the component browser outside a demo: drawn, never edited.
@@ -121,14 +129,25 @@ impl RenderOnce for Field {
             &self.rest
         };
         let theme = cx.theme();
-        let size = look
-            .base
-            .font_size
-            .map_or_else(|| text_pixels(look.base.size, theme), crate::zoom::px);
-        let line = (size * LINE).round();
-        let rows = match (&editor, self.input.multiline) {
+        let size = text_pixels(look.base.size, theme);
+        let inherited = window.text_style().line_height;
+        let line = match look.base.line_height {
+            Some(multiple) => (size * multiple).round(),
+            // Keep the field's 1.4 default when no ancestor set a line
+            // height (GPUI's default is `phi()`).
+            None if inherited != phi() => {
+                inherited.to_pixels(size.into(), window.rem_size()).round()
+            },
+            None => (size * LINE).round(),
+        };
+        // What the field holds, read once: its rows and marks follow it.
+        let held = editor
+            .as_ref()
+            .filter(|_| self.input.multiline || !self.input.marks.is_empty())
+            .map(|editor| editor.value(cx));
+        let rows = match (&held, self.input.multiline) {
             (_, false) => 1,
-            (Some(editor), true) => self.input.visible_rows(&editor.value(cx)),
+            (Some(held), true) => self.input.visible_rows(held),
             (None, true) => self
                 .input
                 .visible_rows(self.input.value.as_deref().unwrap_or_default()),
@@ -139,10 +158,11 @@ impl RenderOnce for Field {
             .flex_col()
             .min_w_0()
             .text_size(size)
-            .line_height(line)
             .py(px(PADDING.0))
             .px(px(PADDING.1))
             .look(look, theme)
+            // In whole pixels, after the look's own multiple, as rows count.
+            .line_height(line)
             .edges(look.base.border.or(Some(Border::All)), &look.base, theme)
             .padded(&look.base.padding);
         if self.input.mono {
@@ -204,6 +224,19 @@ impl RenderOnce for Field {
                 },
             );
         }
+        // Under the text, from what the field holds now.
+        let marks = held
+            .filter(|_| !self.input.marks.is_empty())
+            .map(|held| self.input.mark_ranges(&held))
+            .filter(|ranges| !ranges.is_empty());
+        let body = match marks {
+            Some(ranges) => body.child(crate::input::marks::under(
+                editor.clone(),
+                ranges,
+                self.mark,
+            )),
+            None => body,
+        };
         frame.child(body.child(editor.element())).into_any_element()
     }
 }

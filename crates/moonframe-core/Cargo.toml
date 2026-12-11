@@ -20,6 +20,7 @@ icu_decimal.workspace     = true
 icu_locale_core.workspace = true
 intl-memoizer.workspace   = true
 mlua.workspace            = true
+roxmltree.workspace       = true
 sys-locale.workspace      = true
 thiserror.workspace       = true
 tracing.workspace         = true

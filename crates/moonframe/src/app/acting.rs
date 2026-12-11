@@ -213,12 +213,12 @@ impl MoonframeApp {
     }
 
     /// What the mods `owners` (those a view read reached) report wrong, as
-    /// `name: problem` lines.
+    /// `name: problem` lines, and the stylesheet (`<entry>/style.luau`) of
+    /// an entry the read reached, itself or a mounted copy (`<entry>#id`).
     pub(crate) fn view_problems(&self, owners: &BTreeSet<String>) -> Vec<String> {
         self.workspace
-            .problems()
+            .view_problems(owners)
             .into_iter()
-            .filter(|(name, _)| owners.contains(*name))
             .map(|(name, problem)| format!("{name}: {problem}"))
             .collect()
     }

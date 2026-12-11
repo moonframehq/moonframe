@@ -125,6 +125,7 @@ ship only their selected components.
 | `alacritty`, `ghostty` | Each enables `terminal` and its respective emulator. |
 | `herdr-core` | herdr-core state storage and, with `terminal`, persistent terminals. |
 | `video` | `ui.video`: live frames from another process in a 16-bit, colour-managed Metal view (macOS). Off by default. See [Live video](video.md). |
+| `media` | The `media` native provider: previews an edit document into `ui.video` with its sound, and exports it to .mp4, through Moonframe's media engine. Off by default. See [Media](media.md). |
 | `map` | `ui.map` street maps: tiles from OpenStreetMap and other listed providers, pins, and routes along streets, fetched over HTTP. Off by default. |
 | `map-benchmark` | A `ui.map` run with `MOONFRAME_MAP_BENCHMARK` drives itself through input events, reports what that cost, and quits. For measuring; off by default. |
 | `map-vector` | `vector-*` map providers: OpenFreeMap vector tiles drawn on the GPU by [gpui-maps](https://github.com/swatmobility/gpui-maps), tiltable, under the same pins, routes and buttons as the raster map. Off by default: it brings in wgpu and the map engine. |
@@ -136,6 +137,7 @@ ship only their selected components.
 | `updates` | Release checks, downloads and in-place app updates. Omitting it hides the updater menu and disables automatic checks. |
 | `acp`, `chat`, `docs`, `forge`, `git`, `shell`, `usage` | The respective built-in native providers. |
 | `speech` | The `speech` native provider: dictation from the microphone (`use "dictation"`), through Apple's on-device recognizer, a local program or a remote service. Opt-in. |
+| `words` | The `words` native provider: the words spoken in a media file, each with its start and end, through Apple's on-device recognizer or a local program such as whisper.cpp, for editors and captions. Opt-in. |
 | `terminals` | The `terminals` native provider: every terminal herdr-core and tmux run, the coding agents in them and what each is doing, for an agent workspace such as Moonmux. Opt-in. |
 | `tokio` | Async native-provider support. |
 | `wasm` | Wasmtime and building/running Wasm providers. |
@@ -276,9 +278,43 @@ fn main() -> std::process::ExitCode {
 | `.tokio(handle)` | the tokio runtime async providers and `on_runtime` use (below) |
 | `.view(name, make)` | a view (below) |
 | `.speech_engine(name, title, engine)` | a speech engine the app answers itself, for dictation (below) |
-| `.assets(source)` | the app's own `AssetSource`, for its views: its paths win over Moonframe's, and the rest fall through |
+| `.assets(source)` | the app's own `AssetSource`, for its views: its paths win over Moonframe's, and the rest fall through. Its `icons/app-NAME.svg` is the icon `ui.icon "app-NAME"`; an app with no Rust assets puts the same file in its app folder's `icons/` instead |
 | `.log(filter)` | the log filter when `RUST_LOG` is unset |
+| `.single_instance()` | one instance at a time, per user folder and profile: a second launch brings the running window forward (restoring it if minimized), hands it the links to the app's schemes its command line carried (delivered on `app/url`, as an opened link; Windows passes one as an argument), and quits; a relaunch (`app:command` `relaunch`, an update) waits for the old one to let go instead |
+| `.hand_over_if_running()` | for a `single_instance` app, at the very top of `main`, before its own start-up: `Some(code)` when the app already runs (asked to come forward with the command line's links: return the code), else `None` and this launch holds the lock (start up, then `run()` the same builder). Commands that open no window (`--check`, `mod`, ...) always get `None` |
+| `.option(name, takes)` | a command-line option of the app's own (below): `OptionTakes::Flag` (`--name`) or `OptionTakes::Value` (`--name=value` or `--name value`); Moonframe leaves it to the app, and still refuses any option nobody declared |
+| `.on_options(hook)` | runs with the app's options (`AppOptions`) before anything else (in `hand_over_if_running`, when the app calls it): before logging starts, the instance lock is taken or any state is opened; an `Err` ends the launch with its message |
 | `.run()` | the command line: the window, `--check`, `--release`, `--profile`, `mod`, `app`, `init`, `bundle`; see `--help` |
+
+An app's own options, chosen before anything is opened (a profile of its
+own, a folder for its data):
+
+```rust
+use moonframe::{Moonframe, OptionTakes};
+
+Moonframe::new("acme")
+    .option("acme-profile", OptionTakes::Value)
+    .option("safe-mode", OptionTakes::Flag)
+    .on_options(|options| {
+        if let Some(profile) = options.value("acme-profile") {
+            choose_profile(profile)?;
+        }
+        Ok(())
+    })
+    .run()
+```
+
+`acme --acme-profile=work`, `acme --acme-profile work --safe-mode` and
+`acme --check --acme-profile work` all run; `acme --other` is refused, as
+any option nobody declared. `options.value(name)` is the last value given,
+`values(name)` each one, `given(name)` whether it came at all; the same are
+readable later anywhere as `moonframe::app_options()`. Moonframe's own
+options (`--profile`, `--check`, `--user`...) are never an app's: declaring
+one is an error at `run`, as is a name outside a-z, 0-9 and `-`. An app's
+options come before any word that is no option: the app's folder or a
+command (`acme init DIR --name notes`) ends them, and what follows is the
+command's, as is anything after `--`. A relaunch (`app:command`
+`relaunch`, an update) starts the app with the same options and values.
 
 The debug branch bar reads the selected app folder (`DIR`, then the bundle's
 app folder, then `.app_dir`). An embedded app instead uses `.project_dir`;

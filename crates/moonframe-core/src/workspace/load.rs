@@ -117,6 +117,14 @@ impl Workspace {
                 mounted.slot.load_error =
                     Some(Error::new("a scratch window's mod cannot be mounted"));
             },
+            InstanceOf::Mod(name) if name == DEVTOOLS => {
+                mounted.slot.load_error = Some(Error::new(format!("`{name}` cannot be mounted")));
+            },
+            InstanceOf::Mod(name) if name == DEVTOOLS_ACTIVITY && mounted.owner != DEVTOOLS => {
+                mounted.slot.load_error = Some(Error::new(format!(
+                    "`{name}` may only be mounted by `{DEVTOOLS}`"
+                )));
+            },
             InstanceOf::Mod(name) => {
                 let candidates = self.roots.mod_candidates(name);
                 if candidates.is_empty() {

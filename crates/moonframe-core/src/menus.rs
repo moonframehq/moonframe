@@ -17,7 +17,8 @@
 //! ```
 //!
 //! The host draws them after its own app menu (About, Quit) and before its
-//! View menu, into which a menu of the same title merges.
+//! View menu, into which a menu of the same title merges. A menu titled
+//! `app` joins its items to the app menu, after About.
 
 use crate::{
     Action, Error,
@@ -55,6 +56,9 @@ pub struct MenuCommand {
     pub shortcut: Option<Chord>,
     /// Whether it shows a check mark now.
     pub checked: bool,
+    /// Whether it runs once per press of its shortcut (`once = true`): a
+    /// held shortcut's repeats run nothing.
+    pub once: bool,
     /// `checked = { layout = "library" }`: checked while the shell's state
     /// has each of these values, so a choice the shell keeps shows as
     /// ticked. None for an item checked always or never.
@@ -140,7 +144,7 @@ impl Read for Menus {
     }
 }
 
-/// `"-"`, or `{ label, msg, to, command, shortcut, checked }`.
+/// `"-"`, or `{ label, msg, to, command, shortcut, checked, once }`.
 fn entry(item: &mlua::Value, cx: &Cx) -> Result<MenuEntry, Error> {
     if let mlua::Value::String(text) = item {
         return match &*text.to_str().map_err(|error| cx.fail(error.to_string()))? {
@@ -149,7 +153,7 @@ fn entry(item: &mlua::Value, cx: &Cx) -> Result<MenuEntry, Error> {
         };
     }
     let fields = Fields::read(item, cx, &[&[
-        "label", "msg", "to", "command", "shortcut", "checked",
+        "label", "msg", "to", "command", "shortcut", "checked", "once",
     ]])?;
     let label: String = fields.need("label")?;
     let action = Action::from_fields(&fields)?
@@ -190,5 +194,6 @@ fn entry(item: &mlua::Value, cx: &Cx) -> Result<MenuEntry, Error> {
         shortcut,
         checked,
         check,
+        once: fields.get("once")?.unwrap_or(false),
     }))
 }

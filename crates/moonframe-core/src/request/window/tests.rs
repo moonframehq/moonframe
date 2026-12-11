@@ -103,6 +103,7 @@ fn update_opens_raises_and_closes_a_mods_window() {
         send: None,
         place: None,
         size: None,
+        closed: None,
     };
     assert_eq!(workspace.take_requests(), [
         ("asker".to_owned(), Request::Window(open.clone())),
@@ -112,6 +113,29 @@ fn update_opens_raises_and_closes_a_mods_window() {
             Request::Window(WindowRequest::Close("settings".to_owned()))
         ),
     ]);
+}
+
+#[test]
+fn a_window_tells_its_opener_what_it_asked_to_hear_on_close() {
+    let (_dir, mut workspace) = workspace();
+    ask(
+        &mut workspace,
+        map(&[
+            ("open", Data::from("settings")),
+            ("closed", Data::from("settings closed")),
+        ]),
+    );
+    assert_eq!(error(&workspace), "");
+    assert_eq!(workspace.take_requests(), [(
+        "asker".to_owned(),
+        Request::Window(WindowRequest::Open {
+            name: "settings".to_owned(),
+            send: None,
+            place: None,
+            size: None,
+            closed: Some(Data::from("settings closed")),
+        })
+    )]);
 }
 
 #[test]
@@ -136,8 +160,11 @@ fn a_window_can_ask_for_a_screen_and_to_fill_it() {
                 fullscreen: true,
                 corner: None,
                 panel: false,
+                on_top: false,
+                private: false,
             }),
             size: None,
+            closed: None,
         })
     )]);
     ask(
@@ -171,6 +198,7 @@ fn a_window_can_ask_for_a_size() {
             send: None,
             place: None,
             size: Some((760., 460.)),
+            closed: None,
         })
     )]);
     ask(
@@ -205,6 +233,7 @@ fn what_a_window_opens_with_reaches_its_mod_first() {
             send: Some(send),
             place: None,
             size: None,
+            closed: None,
         })
     )]);
 }
@@ -256,6 +285,10 @@ fn a_bad_window_request_is_the_senders_error() {
         (
             map(&[("close", Data::from("a")), ("send", Data::from("x"))]),
             "`send` goes with `open`",
+        ),
+        (
+            map(&[("close", Data::from("a")), ("closed", Data::from("x"))]),
+            "`closed` goes with `open`",
         ),
         (
             map(&[("open", Data::from("a")), ("size", Data::Integer(3))]),
@@ -311,7 +344,11 @@ fn a_mod_can_hide_its_windows_title_bar() {
         dir.path(),
         "mods/settings/main.luau",
         r#"return mod {
-            window = { titlebar = "hidden", traffic_lights = { x = 20, y = 18 } },
+            window = {
+                titlebar = "hidden",
+                traffic_lights = { x = 20, y = 18 },
+                material = "sidebar",
+            },
             view = function() return ui.text "settings" end,
         }"#,
     );
@@ -322,6 +359,7 @@ fn a_mod_can_hide_its_windows_title_bar() {
         Some(crate::ModWindowSize {
             titlebar: crate::Titlebar::Hidden,
             traffic_lights: Some((20., 18.)),
+            material: Some(crate::Material::Sidebar),
             ..Default::default()
         })
     );
@@ -341,6 +379,7 @@ fn a_mods_window_size_is_checked() {
         ),
         ("{ titlebar = \"glass\" }", "titlebar"),
         ("{ traffic_lights = { x = 900 } }", "traffic_lights"),
+        ("{ material = \"glass\" }", "material"),
     ] {
         let dir = tempfile::tempdir().unwrap();
         write(dir.path(), "main.luau", SHELL_SOURCE);

@@ -195,6 +195,9 @@ pub struct Pane {
     /// while it is hidden: neither its view nor its drawing runs.
     pub lazy: bool,
     pub frame: Frame,
+    /// Asks for more as its end comes within reach; boxed, as most panes
+    /// have none.
+    pub reach_end: Option<Box<ReachEnd>>,
     pub children: Vec<Node>,
 }
 

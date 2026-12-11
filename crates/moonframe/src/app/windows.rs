@@ -141,6 +141,8 @@ impl MoonframeApp {
         {
             sizing.place = moonframe_core::WindowPlace {
                 panel: sizing.place.panel,
+                on_top: sizing.place.on_top,
+                private: sizing.place.private,
                 ..moonframe_core::WindowPlace::default()
             };
         }
@@ -201,19 +203,26 @@ impl MoonframeApp {
             return;
         }
         // A panel lies over every app and takes the keyboard without the
-        // app coming forward: only the app's own mods may open one, never
-        // a package's, an embedder's entry or a scratch window.
-        let panel = match &request {
-            WindowRequest::Open { place, .. } => place.is_some_and(|place| place.panel),
-            WindowRequest::Scratch(request) => request.place.is_some_and(|place| place.panel),
-            WindowRequest::Close(_) => false,
+        // app coming forward; a window on top lies over every app, and a
+        // private one hides from screen shares: only the app's own mods
+        // may open one, never a package's, an embedder's entry or a
+        // scratch window.
+        let place = match &request {
+            WindowRequest::Open { place, .. } => *place,
+            WindowRequest::Scratch(request) => request.place,
+            WindowRequest::Close(_) => None,
         };
-        if panel
+        if place.is_some_and(|place| place.special())
             && (matches!(request, WindowRequest::Scratch(_)) || !self.workspace.own_module(from))
         {
+            let what = if place.is_some_and(|place| place.panel) {
+                "panels"
+            } else {
+                "windows on top or private"
+            };
             self.workspace.refuse(
                 from,
-                Error::new("`app:window`: only the app's own mods open panels"),
+                Error::new(format!("`app:window`: only the app's own mods open {what}")),
             );
             return;
         }
@@ -225,8 +234,17 @@ impl MoonframeApp {
                 );
             },
             WindowRequest::Open {
-                name, place, size, ..
-            } => self.show_mod_window(&name, place, size, None, cx),
+                name,
+                place,
+                size,
+                closed,
+                ..
+            } => {
+                self.show_mod_window(&name, place, size, None, cx);
+                if let Some(msg) = closed {
+                    self.tell_on_close(from, &name, msg, cx);
+                }
+            },
             WindowRequest::Scratch(request) => self.scratch_window(from, request, cx),
             WindowRequest::Close(name) => {
                 // After this update: the mod may have asked from its own
@@ -271,6 +289,7 @@ impl MoonframeApp {
         // Inspect Element picks here too, once the pointer comes here.
         let inspected = self.inspector.in_window(id);
         let sink = inspected.then(|| self.inspector.sink()).flatten();
+        self.inputs.begin_frame(window.window_handle().window_id());
         // What this window draws now replaces what it drew last.
         #[cfg(feature = "terminal")]
         self.terminals
@@ -350,9 +369,11 @@ impl MoonframeApp {
         &mut self,
         query: &str,
         search: AnyElement,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> (AnyElement, bool) {
         crate::render::sync_lists(&mut self.workspace, &mut self.motion, None);
+        self.inputs.begin_frame(window.window_handle().window_id());
         let mut painter = Painter::new(
             &self.workspace,
             &mut self.motion,

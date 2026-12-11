@@ -12,12 +12,12 @@ use {
         send, tooltips,
     },
     gpui_kit::{
-        base::{StyledExt as _, text::CodeBlock},
+        base::{StyledExt as _, TextView, text::CodeBlock},
         component::{
             ActiveTheme as _, Icon as GpuiIcon,
             text::{
                 InlineElement, InlineRenderContext, MarkdownExtensions, MarkdownNode,
-                MarkdownParseContext, MarkdownPlugin, TextView, TextViewState, markdown_ast::Node,
+                MarkdownParseContext, MarkdownPlugin, TextViewState, markdown_ast::Node,
             },
         },
         *,
@@ -119,7 +119,10 @@ fn draw_alert(
         AlertKind::Warning => (theme.warning, "icons/triangle-alert.svg"),
         AlertKind::Caution => (theme.danger, "icons/octagon-alert.svg"),
     };
-    let look = shared.lock().map(|shared| shared.alert.clone()).ok();
+    let (look, link) = shared
+        .lock()
+        .map(|shared| (Some(shared.alert.clone()), shared.link_color))
+        .unwrap_or_default();
     let mut frame = div().flex().flex_col().gap_1().w_full().border_color(color);
     if let Some(look) = &look {
         let refined = super::refinement(look, theme);
@@ -142,7 +145,10 @@ fn draw_alert(
                 .child(GpuiIcon::default().path(icon))
                 .child(alert.kind.title()),
         )
-        .child(body.w_full())
+        .child(super::ink::Linked {
+            view: body.w_full(),
+            link,
+        })
         .into_any_element()
 }
 
@@ -275,7 +281,7 @@ pub(super) fn link_click(
     shared: &SharedRef,
 ) -> impl Fn(&SharedString, &ClickEvent, &mut Window, &mut App) + Send + Sync + 'static {
     let shared = shared.clone();
-    move |url, _, window, cx| {
+    move |url, event, window, cx| {
         if let Some(fragment) = url.strip_prefix('#')
             && jump(&shared, cx, |outline| {
                 outline.anchor(fragment).map(|heading| heading.at)
@@ -287,7 +293,18 @@ pub(super) fn link_click(
             return;
         };
         if let Some(link) = &shared.link {
-            let msg = Markdown::message(link, url);
+            let msg = if shared.held {
+                // A key press on a focused link is no click: 0.
+                let clicks = if event.is_keyboard() {
+                    0
+                } else {
+                    u32::try_from(event.click_count()).unwrap_or(u32::MAX)
+                };
+                let held = crate::render::pointer::held(&event.modifiers());
+                Markdown::clicked(link, url, held, clicks)
+            } else {
+                Markdown::message(link, url)
+            };
             send(
                 &shared.app,
                 &shared.owner,

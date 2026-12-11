@@ -609,6 +609,9 @@ feedback, shows at once.
       <sub><b>Strata</b> (<code>strata</code>): a git browser: your repositories, a repository's history as a graph or its branches, and each commit's message, parents and diff, file by file.</sub>
     </td>
     <td width="50%" valign="top">
+      <img src="docs/screenshots/apps/cutaway.png" alt="Cutaway: an agent chat on the left, the preview and its shots on the right, and a timeline of captions, titles, B-roll, camera, voice and music below">
+      <br>
+      <sub><b>Cutaway</b> (<code>cutaway</code>): an agent-first video editor. Tell the assistant what to make and it cuts the edit on a multitrack timeline (<code>ui.tracks</code>) you can always change by hand, through the <code>edit</code> provider; View switches between Talk and Edit layouts. Its assistant needs Claude Code, Codex or Gemini, signed in.</sub>
     </td>
   </tr>
 </table>

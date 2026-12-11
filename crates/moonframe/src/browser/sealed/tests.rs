@@ -1,6 +1,8 @@
 use {
     super::{Reported, State, Work, read, sealed},
-    moonframe_core::{Data, Document, DocumentScroll, DocumentScrollTo, DocumentSource, Look},
+    moonframe_core::{
+        Chord, Data, Document, DocumentScroll, DocumentScrollTo, DocumentSource, Look,
+    },
 };
 
 fn element(editable: bool, scroll_to: Option<DocumentScroll>) -> Document {
@@ -9,12 +11,17 @@ fn element(editable: bool, scroll_to: Option<DocumentScroll>) -> Document {
         id: "acme".into(),
         source: DocumentSource::Html(String::new()),
         link: Some(Data::from("link")),
+        held: false,
         scroll: Some(Data::from("scroll")),
         scroll_to: scroll_to.map(|to| DocumentScrollTo { to, seq: Data::Nil }),
         select: Some(Data::from("select")),
         editable,
         change: Some(Data::from("change")),
         done: Some(Data::from("done")),
+        find: None,
+        find_index: None,
+        found: Some(Data::from("found")),
+        app_keys: Vec::new(),
     }
 }
 
@@ -152,15 +159,14 @@ fn reports_become_the_messages_asked_for() {
     let mut state = State::default();
     state.update(&element(false, None), "", false);
     let link = state
-        .report(Reported::Link {
-            url: "https://acme.example/".into(),
-            text: "Acme".into(),
-        })
+        .report(Reported::link("https://acme.example/", "Acme"))
         .unwrap();
     assert_eq!(
         field(&link, "url"),
         Some(Data::from("https://acme.example/"))
     );
+    // Without `held`, nothing of the click is told.
+    assert_eq!(field(&link, "clicks"), None);
     let scroll = state
         .report(Reported::Scroll {
             y: 120.4,
@@ -189,7 +195,26 @@ fn only_what_the_script_reports_is_read() {
         read(r#"{"kind":"link","url":"https://acme.example/"}"#),
         Some(Reported::Link {
             url: "https://acme.example/".into(),
-            text: String::new()
+            text: String::new(),
+            shift: false,
+            alt: false,
+            ctrl: false,
+            meta: false,
+            detail: 0,
+        })
+    );
+    assert_eq!(
+        read(
+            r#"{"kind":"link","url":"x","text":"","shift":false,"alt":true,"ctrl":false,"meta":false,"detail":2}"#
+        ),
+        Some(Reported::Link {
+            url: "x".into(),
+            text: String::new(),
+            shift: false,
+            alt: true,
+            ctrl: false,
+            meta: false,
+            detail: 2,
         })
     );
     assert_eq!(read(r#"{"kind":"open","url":"x"}"#), None);
@@ -247,4 +272,245 @@ fn done_says_whether_the_page_was_typed_into() {
             edited: true
         })
     );
+}
+
+fn finding(query: Option<&str>, index: Option<usize>) -> Document {
+    Document {
+        find: query.map(str::to_owned),
+        find_index: index,
+        ..element(false, None)
+    }
+}
+
+#[test]
+fn the_script_finds_what_the_element_asks_after_each_load() {
+    let mut state = State::default();
+    state.seal();
+    state.update(&finding(Some("acme"), Some(2)), "<p>a</p>", false);
+    let calls = |state: &mut State| state.work(Some(false)).calls;
+    // Not loaded yet: it waits.
+    assert!(calls(&mut state).is_empty());
+    state.loaded();
+    let asked = serde_json::json!({ "query": "acme", "index": 2 });
+    assert!(calls(&mut state).contains(&("setFind", asked.clone())));
+    // Asked once; a new index or query is asked again.
+    assert!(
+        calls(&mut state)
+            .iter()
+            .all(|(function, _)| *function != "setFind")
+    );
+    state.update(&finding(Some("acme"), Some(3)), "<p>a</p>", false);
+    assert_eq!(calls(&mut state), vec![(
+        "setFind",
+        serde_json::json!({ "query": "acme", "index": 3 })
+    )]);
+    // Cleared: told so.
+    state.update(&finding(None, None), "<p>a</p>", false);
+    assert_eq!(calls(&mut state), vec![(
+        "setFind",
+        serde_json::json!({ "query": "", "index": 0 })
+    )]);
+    // A new document starts its script afresh: asked again once it loads.
+    state.update(&finding(Some("acme"), Some(1)), "<p>b</p>", false);
+    let work = state.work(Some(false));
+    assert!(work.load.is_some() && work.calls.is_empty());
+    state.loaded();
+    assert!(
+        calls(&mut state)
+            .iter()
+            .any(|(function, _)| *function == "setFind")
+    );
+}
+
+#[test]
+fn a_document_without_find_asks_nothing_and_tells_its_count() {
+    let mut state = State::default();
+    state.seal();
+    state.update(&element(false, None), "<p>a</p>", false);
+    state.work(Some(false));
+    state.loaded();
+    assert!(
+        state
+            .work(Some(false))
+            .calls
+            .iter()
+            .all(|(function, _)| *function != "setFind")
+    );
+    assert_eq!(
+        read(r#"{"kind":"found","count":3}"#),
+        Some(Reported::Found { count: 3 })
+    );
+    let found = state.report(Reported::Found { count: 3 }).unwrap();
+    assert_eq!(field(&found, "msg"), Some(Data::from("found")));
+    assert_eq!(field(&found, "count"), Some(Data::Number(3.0)));
+}
+
+fn with_keys(names: &[&str]) -> Document {
+    Document {
+        app_keys: names
+            .iter()
+            .map(|name| Chord::parse_typed(name).unwrap())
+            .collect(),
+        ..element(false, None)
+    }
+}
+
+fn calls(state: &mut State) -> Vec<(&'static str, serde_json::Value)> {
+    state.work(Some(false)).calls
+}
+
+#[test]
+fn the_script_is_given_the_app_keys_after_each_load_and_as_they_change() {
+    let mut state = State::default();
+    state.seal();
+    state.update(&with_keys(&["/", "alt-down", "shift-j"]), "<p>a</p>", false);
+    // Not loaded yet: the keys wait.
+    assert!(calls(&mut state).is_empty());
+    state.loaded();
+    let keys = serde_json::json!([
+        { "key": "/", "alt": false, "shift": false },
+        { "key": "down", "alt": true, "shift": false },
+        { "key": "j", "alt": false, "shift": true },
+    ]);
+    assert!(calls(&mut state).contains(&("setAppKeys", keys.clone())));
+    // Given once.
+    assert!(calls(&mut state).is_empty());
+    state.update(&with_keys(&["/", "alt-down", "shift-j"]), "<p>a</p>", false);
+    assert!(calls(&mut state).is_empty());
+    // A changed list is given again; none at all, as an empty one.
+    state.update(&with_keys(&["escape"]), "<p>a</p>", false);
+    assert_eq!(calls(&mut state), vec![(
+        "setAppKeys",
+        serde_json::json!([{ "key": "escape", "alt": false, "shift": false }])
+    )]);
+    state.update(&with_keys(&[]), "<p>a</p>", false);
+    assert_eq!(calls(&mut state), vec![(
+        "setAppKeys",
+        serde_json::json!([])
+    )]);
+    // A new load starts the script without them: it is given them again.
+    state.update(&with_keys(&["escape"]), "<p>b</p>", false);
+    let work = state.work(Some(false));
+    assert!(work.load.is_some() && work.calls.is_empty());
+    state.loaded();
+    assert!(
+        calls(&mut state)
+            .iter()
+            .any(|(function, _)| *function == "setAppKeys")
+    );
+}
+
+#[test]
+fn a_document_without_app_keys_gives_the_script_none() {
+    let mut state = State::default();
+    state.seal();
+    state.update(&element(false, None), "<p>a</p>", false);
+    state.work(Some(false));
+    state.loaded();
+    assert!(
+        calls(&mut state)
+            .iter()
+            .all(|(function, _)| *function != "setAppKeys")
+    );
+}
+
+#[test]
+fn a_key_is_read_from_the_script_and_taken_only_if_listed() {
+    let key = |key: &str, alt, shift| Reported::Key {
+        key: key.into(),
+        alt,
+        shift,
+    };
+    assert_eq!(
+        read(r#"{"kind":"key","key":"down","alt":true,"shift":false}"#),
+        Some(key("down", true, false))
+    );
+    assert_eq!(
+        read(r#"{"kind":"key","key":"/"}"#),
+        Some(key("/", false, false))
+    );
+    assert_eq!(read(r#"{"kind":"key","key":"/","ctrl":true}"#), None);
+    assert_eq!(read(r#"{"kind":"key"}"#), None);
+
+    let mut state = State::default();
+    state.update(&with_keys(&["/", "?", "alt-down", "shift-j"]), "", false);
+    let taken = |state: &State, key: &str, alt, shift| state.app_key(key, alt, shift).cloned();
+    let chord = |name: &str| Some(Chord::parse_typed(name).unwrap());
+    assert_eq!(taken(&state, "/", false, false), chord("/"));
+    assert_eq!(taken(&state, "?", false, false), chord("?"));
+    assert_eq!(taken(&state, "down", true, false), chord("alt-down"));
+    assert_eq!(taken(&state, "j", false, true), chord("shift-j"));
+    // Not listed, or not with these modifiers: the page's word is not enough.
+    assert_eq!(taken(&state, "down", false, false), None);
+    assert_eq!(taken(&state, "j", false, false), None);
+    assert_eq!(taken(&state, "/", true, false), None);
+    assert_eq!(taken(&state, "escape", false, false), None);
+    // A key is never a message for the mod.
+    assert_eq!(state.report(key("/", false, false)), None);
+    // A chord held with cmd, which a host could give in Rust, is never taken.
+    state.update(&with_keys(&["cmd-k"]), "", false);
+    assert_eq!(taken(&state, "k", false, false), None);
+}
+
+#[test]
+fn an_edited_document_hands_the_app_no_key() {
+    let mut state = State::default();
+    state.update(
+        &Document {
+            editable: true,
+            ..with_keys(&["/", "escape"])
+        },
+        "",
+        false,
+    );
+    assert_eq!(state.app_key("/", false, false), None);
+    assert_eq!(state.app_key("escape", false, false), None);
+    state.update(&with_keys(&["/", "escape"]), "", false);
+    assert_eq!(
+        state.app_key("/", false, false),
+        Some(&Chord::parse_typed("/").unwrap())
+    );
+}
+
+#[test]
+fn with_held_a_link_says_the_keys_held_and_how_it_was_clicked() {
+    let mut state = State::default();
+    let mut asked = element(false, None);
+    asked.held = true;
+    state.update(&asked, "", false);
+    let alt = state
+        .report(Reported::Link {
+            url: "https://acme.example/".into(),
+            text: "Acme".into(),
+            shift: false,
+            alt: true,
+            ctrl: false,
+            meta: true,
+            detail: 1,
+        })
+        .unwrap();
+    assert_eq!(field(&alt, "alt"), Some(Data::Bool(true)));
+    assert_eq!(field(&alt, "cmd"), Some(Data::Bool(true)));
+    assert_eq!(
+        field(&alt, "secondary"),
+        cfg!(target_os = "macos").then_some(Data::Bool(true))
+    );
+    // Only the keys held are there.
+    assert_eq!(field(&alt, "shift"), None);
+    assert_eq!(field(&alt, "clicks"), Some(Data::Integer(1)));
+    assert_eq!(field(&alt, "text"), Some(Data::from("Acme")));
+    // A key press on a focused link: 0 clicks.
+    let pressed = state
+        .report(Reported::Link {
+            url: "https://acme.example/".into(),
+            text: String::new(),
+            shift: false,
+            alt: false,
+            ctrl: false,
+            meta: false,
+            detail: 0,
+        })
+        .unwrap();
+    assert_eq!(field(&pressed, "clicks"), Some(Data::Integer(0)));
+    assert_eq!(field(&pressed, "alt"), None);
 }

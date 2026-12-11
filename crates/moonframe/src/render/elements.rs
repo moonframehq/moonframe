@@ -16,9 +16,9 @@ use {
         *,
     },
     moonframe_core::{
-        Action, Align, Badge, Button, Color, Direction, Extras, Fit, Icon, Image, Item, Justify,
-        Look, Paint, Panel, Part, Region, Resolved, Sides, Space, Split, Stack, States, Text,
-        Token, Tone, TransitionKind, Variant,
+        Action, Align, Badge, Button, Color, Direction, Extras, Fit, FontSize, Icon, Image, Item,
+        Justify, Look, Paint, Panel, Part, Region, Resolved, Sides, Space, Split, Stack, States,
+        Text, Token, Tone, TransitionKind, Variant,
     },
     std::path::Path,
 };
@@ -99,6 +99,22 @@ impl<'w> Draw<'w> for Stack {
                 cx,
             )
         });
+        let reach = self
+            .ends
+            .as_deref()
+            .and_then(|ends| ends.reach_end.as_ref())
+            .and_then(|reach| {
+                super::reach_end::reader(
+                    reach,
+                    super::ends::axes(self.direction, &self.frame),
+                    &handle,
+                    super::reach_end::ContentLength::Children(drawn),
+                    super::reach_end::items(&self.children, painter, place.owner),
+                    painter,
+                    place,
+                    cx,
+                )
+            });
         let element = element.children(children).scrollbars(
             &self.frame,
             self.direction,
@@ -117,7 +133,7 @@ impl<'w> Draw<'w> for Stack {
                 cx,
             )
         }));
-        let element = element.children(ends).children(revealed);
+        let element = element.children(ends).children(reach).children(revealed);
         // Hugging only says something across a column.
         let element = if self.frame.hug
             && self.frame.self_align.is_none()
@@ -149,7 +165,7 @@ impl<'w> Draw<'w> for Stack {
         let element = match &self.action {
             Some(action) => covering(element, in_drag)
                 .cursor_pointer()
-                .on_click(place.click(action, cx)),
+                .on_click(place.click(action, self.extras.held, cx)),
             None => element,
         };
         let element = painter.at_root(element, place);
@@ -434,13 +450,29 @@ impl<'w> Draw<'w> for Split {
                 {
                     body = body.opacity(amount);
                 }
+                let drawn = children.len();
                 let handle = painter.motion.scroll(&place.path);
-                let body = body.children(children).scrollbars(
-                    &pane.frame,
-                    Direction::Column,
-                    &handle,
-                    place.part("scrollbar").id(),
-                );
+                let reach = pane.reach_end.as_deref().and_then(|reach| {
+                    super::reach_end::reader(
+                        reach,
+                        super::ends::axes(Direction::Column, &pane.frame),
+                        &handle,
+                        super::reach_end::ContentLength::Children(drawn),
+                        super::reach_end::items(&pane.children, painter, place.owner),
+                        painter,
+                        &place,
+                        cx,
+                    )
+                });
+                let body = body
+                    .children(children)
+                    .scrollbars(
+                        &pane.frame,
+                        Direction::Column,
+                        &handle,
+                        place.part("scrollbar").id(),
+                    )
+                    .children(reach);
                 group.child(panel.child(body))
             });
         div()
@@ -536,9 +568,33 @@ impl<'w> Draw<'w> for Button {
         };
         let look = painter.look_in(Part::Button, &self.look, states, place);
         let theme = cx.theme();
+        // Colored as a hovered ancestor colors it (`.row:hover .pencil`);
+        // its opacity is the box around it's, as `faded` says.
+        let revealed = look.within_hover.first().and_then(|(group, hover)| {
+            let colors = moonframe_core::Style {
+                opacity: None,
+                ..hover.clone()
+            };
+            super::styling::hovered(&colors, theme).map(|refine| (group.clone(), refine))
+        });
+        let fade = super::styling::Fade::of(&look);
         let mut element = GpuiButton::new(place.id());
-        if !self.label.is_empty() {
-            element = element.label(self.label.clone());
+        match look.base.size {
+            _ if self.label.is_empty() => {},
+            // A size in pixels goes on the label, which the button otherwise
+            // sizes itself; the button keeps its height. A named step is
+            // left to the button, as it always was.
+            Some(size @ FontSize::Pixels(_)) => {
+                element = element.accessibility_label(self.label.clone()).child(
+                    div()
+                        .min_w_0()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_scaled(size, theme)
+                        .child(self.label.clone()),
+                );
+            },
+            _ => element = element.label(self.label.clone()),
         }
         element = super::named::button(element, self);
         if let Some(icon) = &self.icon {
@@ -588,7 +644,10 @@ impl<'w> Draw<'w> for Button {
             }
         }
         // One handler for both: a button keeps only the last `on_click`.
-        let send = self.action.as_ref().map(|action| place.click(action, cx));
+        let send = self
+            .action
+            .as_ref()
+            .map(|action| place.click(action, self.extras.held, cx));
         let copy = self.extras.copy.clone();
         if send.is_some() || copy.is_some() {
             element = element.on_click(move |event, window, cx| {
@@ -600,9 +659,12 @@ impl<'w> Draw<'w> for Button {
                 }
             });
         }
-        let element = element.disabled(self.disabled);
+        let mut element = element.disabled(self.disabled);
+        if let Some((group, refine)) = revealed {
+            element = element.group_hover(group, refine);
+        }
         if self.extras.tooltip.is_none() && self.extras.context.is_none() && !painter.in_drag {
-            return element.into_any_element();
+            return fade.around(element.into_any_element());
         }
         // The tooltip and right-click go on a box around the button, which
         // also keeps its clicks from a drag area.
@@ -613,7 +675,7 @@ impl<'w> Draw<'w> for Button {
         let wrapper = covering(div().id(place.part("control").id()), painter.in_drag)
             .flex_shrink_0()
             .child(element);
-        with_extras(wrapper, &extras, painter, place, cx).into_any_element()
+        fade.around(with_extras(wrapper, &extras, painter, place, cx).into_any_element())
     }
 }
 
@@ -673,7 +735,7 @@ impl<'w> Draw<'w> for Item {
         let element = match &self.action {
             Some(action) => covering(element, painter.in_drag)
                 .cursor_pointer()
-                .on_click(place.click(action, cx)),
+                .on_click(place.click(action, self.extras.held, cx)),
             None => element,
         };
         let element = with_extras(element, &self.extras, painter, place, cx);

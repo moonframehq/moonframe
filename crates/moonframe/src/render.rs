@@ -36,6 +36,7 @@ mod place;
 mod plot;
 mod pointer;
 mod popover;
+mod reach_end;
 mod reveal;
 mod revision_timeline;
 mod stack_measure;
@@ -213,18 +214,27 @@ impl<'w> Place<'w> {
         ElementId::Name(SharedString::from(self.path.clone()))
     }
 
-    /// Sends `action` from this node's mod when clicked.
+    /// Sends `action` from this node's mod when clicked; with `held`, its
+    /// message says which keys were held.
     fn click(
         &self,
         action: &Action,
+        held: bool,
         cx: Cx,
     ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         let owner = self.owner.to_owned();
         let action = action.clone();
-        cx.listener(move |this, _: &ClickEvent, window, cx| {
+        cx.listener(move |this, event: &ClickEvent, window, cx| {
             // The innermost control takes the click: a tab's close button
             // does not also select the tab.
             cx.stop_propagation();
+            let action = match &action {
+                Action::Send { to, msg } if held => Action::Send {
+                    to: to.clone(),
+                    msg: pointer::held(&event.modifiers()).added_to(msg),
+                },
+                action => action.clone(),
+            };
             this.dispatch(&owner, &action, window, cx)
         })
     }
@@ -812,7 +822,23 @@ fn draw_node<'w>(
         Node::Region(region) => region.draw(painter, place, cx),
         Node::Divider => elements::divider(painter, place, cx),
         Node::Spacer => div().flex_1().into_any_element(),
-        Node::Mount(name) => painter.slot(name, Some(place), cx),
+        Node::Mount(name) => {
+            if name == moonframe_core::DEVTOOLS {
+                problem(format!("`{name}` cannot be mounted"), cx)
+            } else if name == moonframe_core::DEVTOOLS_ACTIVITY
+                && place.owner != moonframe_core::DEVTOOLS
+            {
+                problem(
+                    format!(
+                        "`{name}` may only be mounted by `{}`",
+                        moonframe_core::DEVTOOLS
+                    ),
+                    cx,
+                )
+            } else {
+                painter.slot(name, Some(place), cx)
+            }
+        },
         // Drawn where it is, from the state the app keeps for it.
         Node::Instance(instance) => match painter.workspace.instance(place.owner, instance) {
             Some((key, _)) => painter.slot(key, Some(place), cx),

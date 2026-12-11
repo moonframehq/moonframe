@@ -135,7 +135,7 @@ fn by_key(key: &str) -> KeyType {
         "actions" | "overlay" => Elements,
         "align" | "self_align" => Tokens(token_set!(Align)),
         "anchor_clicks" | "backdrop" | "dashed" | "disabled" | "divider" | "drag" | "extended"
-        | "fixed" | "focus" | "follow" | "glide" | "grow" | "hug" | "lazy" | "mono"
+        | "fixed" | "focus" | "follow" | "glide" | "grow" | "held" | "hug" | "lazy" | "mono"
         | "multiline" | "open" | "prose" | "scrollbar" | "selected" | "shrink" | "small"
         | "spin" | "spread" | "strike" | "truncate" | "typewriter" | "visible" | "wrap" => Bool,
         "badge" | "browser" | "carry_label" | "class" | "code" | "component" | "copy" | "cwd"
@@ -145,8 +145,8 @@ fn by_key(key: &str) -> KeyType {
         "accept" | "at_end" | "blur" | "capture" | "carry" | "carry_end" | "change" | "context"
         | "dismiss" | "drop" | "exit" | "force" | "found" | "hover" | "image" | "link"
         | "loading" | "measure" | "move" | "msg" | "navigate" | "outline" | "outside"
-        | "pointer" | "props" | "resize" | "rotate" | "routed" | "scroll_end" | "scrolled"
-        | "section" | "select" | "smart_zoom" | "submit" | "swipe" | "wheel" => Data,
+        | "pointer" | "props" | "reach_end" | "resize" | "rotate" | "routed" | "scroll_end"
+        | "scrolled" | "section" | "select" | "smart_zoom" | "submit" | "swipe" | "wheel" => Data,
         "border" => OneOf(vec![Bool, Tokens(token_set!(Border))]),
         "carry_on" => Tokens(token_set!(CarryModifier)),
         "color" => Color,
@@ -176,13 +176,19 @@ fn by_key(key: &str) -> KeyType {
             String,
             Data,
         ]),
-        "size" => Tokens(token_set!(TextSize)),
+        "size" => OneOf(vec![
+            Tokens(token_set!(TextSize)),
+            number(
+                *crate::TEXT_PIXELS.start() as f64,
+                *crate::TEXT_PIXELS.end() as f64,
+            ),
+        ]),
         "style" => Style,
         "surface" => Tokens(token_set!(Surface)),
         "tone" => Tokens(token_set!(Tone)),
         "variant" => Tokens(token_set!(Variant)),
         "weight" => Tokens(token_set!(Weight)),
-        "width" | "height" | "max_width" | "max_height" => PIXELS,
+        "width" | "height" | "max_width" | "max_height" | "reach_end_within" => PIXELS,
         _ => Any,
     }
 }

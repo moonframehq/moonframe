@@ -12,24 +12,19 @@ use {
         *,
     },
     moonframe_core::{
-        Align, Border, Corners, Direction, Font, Frame, Gradient, Resolved, Scroll, Shadow,
-        ShadowPreset, Sides, Space, Style, TextSize, Weight,
+        Align, Border, Corners, Direction, Font, FontSize, Frame, Gradient, Resolved, Scroll,
+        Shadow, ShadowPreset, Sides, Space, Style, Weight,
     },
 };
 
-/// A text size in pixels: sizes scale from the theme's font size, which a
-/// stylesheet can set. No size is the theme's.
-pub(super) fn text_pixels(size: Option<TextSize>, theme: &Theme) -> Pixels {
-    let scale = match size {
-        Some(TextSize::Small) => 0.85,
-        None | Some(TextSize::Normal) => 1.0,
-        Some(TextSize::Large) => 1.2,
-        Some(TextSize::Title) => 1.5,
-        Some(TextSize::Headline) => 1.75,
-        Some(TextSize::Display) => 2.25,
-        Some(TextSize::Hero) => 3.0,
-    };
-    theme.font_size * scale
+/// A text size in pixels: steps scale from the theme's font size, which a
+/// stylesheet can set, and pixels follow the page zoom as the theme's size
+/// does. No size is the theme's.
+pub(super) fn text_pixels(size: Option<FontSize>, theme: &Theme) -> Pixels {
+    match size {
+        None => theme.font_size,
+        Some(size) => gpui_kit::px(size.pixels(f32::from(theme.font_size), crate::zoom::scale())),
+    }
 }
 
 /// A gradient as GPUI paints it.
@@ -43,7 +38,7 @@ fn paint(gradient: Gradient, theme: &Theme) -> Background {
 
 /// Styles that apply to any element.
 pub(super) trait StyleExt: Styled + Sized {
-    fn text_scaled(self, size: TextSize, theme: &Theme) -> Self {
+    fn text_scaled(self, size: FontSize, theme: &Theme) -> Self {
         self.text_size(text_pixels(Some(size), theme))
     }
 
@@ -57,7 +52,7 @@ pub(super) trait StyleExt: Styled + Sized {
         })
     }
 
-    /// Text color, size, and weight, which children inherit.
+    /// Text color, size, line height, and weight, which children inherit.
     fn typography(mut self, style: &Style, theme: &Theme) -> Self {
         if let Some(color) = style.color {
             self = self.text_color(color.hsla(theme));
@@ -65,8 +60,8 @@ pub(super) trait StyleExt: Styled + Sized {
         if let Some(size) = style.size {
             self = self.text_scaled(size, theme);
         }
-        if let Some(size) = style.font_size {
-            self = self.text_size(px(size));
+        if let Some(height) = style.line_height {
+            self = self.line_height(relative(height));
         }
         if let Some(weight) = style.weight {
             self = self.weighted(weight);
@@ -189,31 +184,98 @@ pub(super) trait LookExt: StyleExt + InteractiveElement {
         if style.clip == Some(true) {
             self = self.overflow_hidden();
         }
-        // GPUI takes one hover style per element: everything goes in it.
-        let hover = &look.hover;
-        let background = hover.background.map(|color| color.hsla(theme));
-        let gradient = hover.gradient.map(|gradient| paint(gradient, theme));
-        let color = hover.color.map(|color| color.hsla(theme));
-        let border = hover.border_color.map(|color| color.hsla(theme));
-        if background.is_none() && gradient.is_none() && color.is_none() && border.is_none() {
-            return self;
+        if let Some(group) = &look.group {
+            self = self.group(group.clone());
         }
-        self.hover(move |mut style| {
-            if let Some(background) = background {
-                style = style.bg(background);
-            }
-            if let Some(gradient) = gradient {
-                style = style.bg(gradient);
-            }
-            if let Some(color) = color {
-                style = style.text_color(color);
-            }
-            if let Some(border) = border {
-                style = style.border_color(border);
-            }
-            style
-        })
+        // GPUI takes one hover style per element: everything goes in it;
+        // and one hovered ancestor's, the first a rule names.
+        if let Some((group, hover)) = look.within_hover.first()
+            && let Some(refine) = hovered(hover, theme)
+        {
+            self = self.group_hover(group.clone(), refine);
+        }
+        match hovered(&look.hover, theme) {
+            Some(refine) => self.hover(refine),
+            None => self,
+        }
     }
+}
+
+/// The opacity a stylesheet gives an element that sets its own hover (a
+/// button: gpui-component replaces any hover style given it), at rest,
+/// under the pointer and inside a hovered ancestor, put on a box around it.
+pub(super) struct Fade {
+    rest: Option<f32>,
+    hover: Option<f32>,
+    within: Option<(String, f32)>,
+}
+
+impl Fade {
+    pub(super) fn of(look: &Resolved) -> Self {
+        Self {
+            rest: look.base.opacity,
+            hover: look.hover.opacity,
+            within: (look.within_hover.first())
+                .and_then(|(group, hover)| Some((group.clone(), hover.opacity?))),
+        }
+    }
+
+    /// `element` in a box with these opacities, or as it is without any.
+    pub(super) fn around(self, element: AnyElement) -> AnyElement {
+        if self.rest.is_none() && self.hover.is_none() && self.within.is_none() {
+            return element;
+        }
+        let mut faded = div().flex_shrink_0().child(element);
+        if let Some(opacity) = self.rest {
+            faded = faded.opacity(opacity);
+        }
+        if let Some(opacity) = self.hover {
+            faded = faded.hover(move |style| style.opacity(opacity));
+        }
+        if let Some((group, opacity)) = self.within {
+            faded = faded.group_hover(group, move |style| style.opacity(opacity));
+        }
+        faded.into_any_element()
+    }
+}
+
+/// What a hover rule changes (`background`, `color`, `border_color`,
+/// `opacity`), as GPUI refines a style; `None` when it changes nothing.
+pub(super) fn hovered(
+    hover: &Style,
+    theme: &Theme,
+) -> Option<impl FnOnce(StyleRefinement) -> StyleRefinement + 'static + use<>> {
+    let background = hover.background.map(|color| color.hsla(theme));
+    let gradient = hover.gradient.map(|gradient| paint(gradient, theme));
+    let color = hover.color.map(|color| color.hsla(theme));
+    let border = hover.border_color.map(|color| color.hsla(theme));
+    let opacity = hover.opacity;
+    if background.is_none()
+        && gradient.is_none()
+        && color.is_none()
+        && border.is_none()
+        && opacity.is_none()
+    {
+        return None;
+    }
+    Some(move |mut style: StyleRefinement| {
+        if let Some(background) = background {
+            style = style.bg(background);
+        }
+        if let Some(gradient) = gradient {
+            style = style.bg(gradient);
+        }
+        if let Some(color) = color {
+            style = style.text_color(color);
+        }
+        if let Some(border) = border {
+            style = style.border_color(border);
+        }
+        if let Some(opacity) = opacity {
+            style = style.opacity(opacity);
+        }
+        style
+    })
 }
 
 impl<E: StyleExt + InteractiveElement> LookExt for E {}

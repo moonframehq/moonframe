@@ -155,6 +155,21 @@ impl Workspace {
                 }
                 continue;
             }
+            // Only `devtools-activity` itself (its own UI controls / host
+            // replies) or `devtools` sending `"refresh"` may message
+            // `devtools-activity`: prevents arbitrary loaded mods from driving
+            // privileged `app:devtools` activity actions.
+            if to == DEVTOOLS_ACTIVITY
+                && from != DEVTOOLS_ACTIVITY
+                && !(from == DEVTOOLS && msg == Data::from("refresh"))
+            {
+                if let Some(slot) = self.slot_mut(&from) {
+                    slot.update_error = Some(Error::new(format!(
+                        "`{to}` only accepts messages from itself or `{DEVTOOLS}`"
+                    )));
+                }
+                continue;
+            }
             // What arrives as `provider/` or `app/` topic news comes from
             // the host only: a mod cannot pass one off to another.
             if !from.starts_with(TOPIC) && forged_topic(&msg) {

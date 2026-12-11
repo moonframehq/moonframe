@@ -115,13 +115,21 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Dismiss, Some("Gallery")),
         KeyBinding::new("cmd-w", Dismiss, Some("Gallery")),
         KeyBinding::new("cmd-w", Dismiss, Some("ThemePicker")),
-        KeyBinding::new("escape", Dismiss, Some("ModWindow")),
-        KeyBinding::new("cmd-w", Dismiss, Some("ModWindow")),
     ]);
+    cx.bind_keys(
+        CLOSES_MOD_WINDOW
+            .iter()
+            .map(|keystroke| KeyBinding::new(keystroke, Dismiss, Some("ModWindow"))),
+    );
 }
 
-/// The menu bar: the app menu (About, Check for Updates and Beta Releases
-/// when the app names its repository, Quit), the shell's `menus`, then
+/// The keys that close a mod's window: a shell menu item never takes them
+/// there.
+const CLOSES_MOD_WINDOW: &[&str] = &["escape", "cmd-w"];
+
+/// The menu bar: the app menu (About, the shell's `app` menu's items,
+/// Check for Updates and Beta Releases when the app names its repository,
+/// Quit), the shell's other `menus`, then
 /// View, into which a shell menu called View merges, and the shell's
 /// Window and Help. View's Components… opens the gallery, which lists
 /// every component itself.
@@ -163,21 +171,30 @@ pub(crate) fn menus(shell: &[AppMenu]) -> Vec<Menu> {
         ]);
     }
     app_items.push(MenuItem::action(format!("Quit {title}"), Quit));
-    let mut bar = vec![Menu::new(title.clone()).items(app_items)];
+    let mut app = Menu::new(title.clone()).items(app_items);
+    crate::app_menu::join(&mut app, shell);
+    let mut bar = vec![app];
     let mut view_items = Vec::new();
+    let mut edit_items = Vec::new();
     // Window and Help go last, after View, as macOS orders them.
     let mut last = Vec::new();
-    for menu in shell {
+    for menu in shell
+        .iter()
+        .filter(|menu| crate::app_menu::stands_alone(menu))
+    {
         let items = shell_items(menu);
         if menu.title == "View" {
             view_items.extend(items);
             view_items.push(MenuItem::separator());
+        } else if menu.title == crate::edit_menu::TITLE {
+            edit_items.extend(items);
         } else if matches!(menu.title.as_str(), "Window" | "Help") {
             last.push(Menu::new(menu.title.clone()).items(items));
         } else {
             bar.push(Menu::new(menu.title.clone()).items(items));
         }
     }
+    crate::edit_menu::place(&mut bar, edit_items);
     let shown = APPEARANCE.get();
     let appearances = [
         ("System", Appearance::System),
@@ -213,7 +230,7 @@ pub(crate) fn menus(shell: &[AppMenu]) -> Vec<Menu> {
 }
 
 /// A shell menu's items, each sending its id when chosen.
-fn shell_items(menu: &AppMenu) -> Vec<MenuItem> {
+pub(crate) fn shell_items(menu: &AppMenu) -> Vec<MenuItem> {
     menu.items
         .iter()
         .map(|entry| match entry {
@@ -285,11 +302,22 @@ pub(crate) fn bind_menu_keys(shell: &[AppMenu], cx: &mut App) {
                 // GPUI takes a key's name for the app's life; each is bound
                 // once, so these few strings are all that is kept.
                 let name: &'static str = Box::leak(keystroke.clone().into_boxed_str());
-                bindings.push(KeyBinding::new(
-                    name,
-                    MenuKey { keystroke },
-                    Some("MoonframeApp"),
-                ));
+                // In a mod's window too, acting on it, but for the keys
+                // that close it.
+                let contexts: &[&str] = if CLOSES_MOD_WINDOW.contains(&name) {
+                    &["MoonframeApp"]
+                } else {
+                    &["MoonframeApp", "ModWindow"]
+                };
+                bindings.extend(contexts.iter().map(|context| {
+                    KeyBinding::new(
+                        name,
+                        MenuKey {
+                            keystroke: keystroke.clone(),
+                        },
+                        Some(context),
+                    )
+                }));
             }
         }
     }

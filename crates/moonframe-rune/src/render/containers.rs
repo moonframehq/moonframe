@@ -219,7 +219,7 @@ impl<'w> Painter<'w> {
         };
         let element = match &stack.action {
             Some(action) => {
-                let element = self.clicked(element, Some(action), place);
+                let element = self.clicked(element, Some(action), stack.extras.held, place);
                 self.named(element, stack.accessible_name())
             },
             None => element,
@@ -286,7 +286,7 @@ impl<'w> Painter<'w> {
                 padding: look.base.padding,
                 ..Style::default()
             },
-            hover: Style::default(),
+            ..Resolved::default()
         };
         let body = looked(body, &padding, None, self.palette);
         let body = match panel.frame.padding {

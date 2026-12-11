@@ -20,6 +20,7 @@ impl Build for Stack {
             "drag",
             "key",
             "keys",
+            "once",
             "scroll_to",
             "measure",
             "outside",
@@ -75,7 +76,7 @@ impl Build for Stack {
             extras: Extras::from_fields(fields)?,
             drag: fields.get("drag")?.unwrap_or(false),
             key: fields.get::<PlainId>("key")?.map(|key| key.0),
-            keys: fields.get("keys")?.unwrap_or_default(),
+            keys: crate::keys::Keys::from_fields(fields, false)?,
             pointer: Some(Pointer::from_fields(fields)?)
                 .filter(|pointer| !pointer.is_empty())
                 .map(Box::new),
@@ -176,16 +177,32 @@ fn kind_of(value: &Value) -> Option<Element> {
 
 impl Build for Pane {
     const CHILDREN: bool = true;
-    const KEYS: &'static [&'static [&'static str]] = &[TYPE, LOOK, &[
-        "size", "reset", "min", "max", "fixed", "visible", "lazy", "gap", "padding", "surface",
-        "scroll",
-    ]];
+    const KEYS: &'static [&'static [&'static str]] = &[
+        TYPE,
+        LOOK,
+        &[
+            "size", "reset", "min", "max", "fixed", "visible", "lazy", "gap", "padding", "surface",
+            "scroll",
+        ],
+        ends::REACH_END,
+    ];
 
     fn build(_: Element, fields: &Fields, tree: &mut Tree<'_>) -> Result<Self, Error> {
         let size = fields.number("size", PIXELS)?;
         let fixed = fields.get("fixed")?.unwrap_or(false);
         if fixed && size.is_none() {
             return Err(fields.cx().key("fixed").fail("a fixed pane needs a `size`"));
+        }
+        let frame = Frame::from_fields(fields)?;
+        let reach_end = ReachEnd::from_fields(fields)?.map(Box::new);
+        if reach_end.is_some() && frame.scroll == Scroll::No {
+            return Err(fields
+                .cx()
+                .key("reach_end")
+                .fail("`reach_end` is a scrolling pane's end; give it `scroll`"));
+        }
+        if reach_end.is_none() && fields.raw("to").is_some() {
+            return Err(fields.cx().key("to").fail("`to` goes with a `reach_end`"));
         }
         Ok(Self {
             look: Look::from_fields(fields)?,
@@ -196,7 +213,8 @@ impl Build for Pane {
             fixed,
             visible: fields.get("visible")?.unwrap_or(true),
             lazy: fields.get("lazy")?.unwrap_or(false),
-            frame: Frame::from_fields(fields)?,
+            frame,
+            reach_end,
             children: tree.children(fields)?,
         })
     }
@@ -227,6 +245,7 @@ impl Build for Popover {
         "gap",
         "width",
         "keys",
+        "once",
         "anchor_clicks",
         "content",
     ]];
@@ -242,10 +261,7 @@ impl Build for Popover {
             align: fields.get("align")?.unwrap_or(Anchor::Start),
             gap: fields.number("gap", 0.0..=1000.0)?.unwrap_or(6.0),
             width: fields.number("width", PIXELS)?,
-            keys: fields
-                .get::<crate::keys::LayerKeys>("keys")?
-                .map(|keys| keys.0)
-                .unwrap_or_default(),
+            keys: crate::keys::Keys::from_fields(fields, true)?,
             anchor_clicks: fields.get("anchor_clicks")?.unwrap_or(false),
             anchor: tree.children(fields)?,
             content: Box::new(tree.node(content, &fields.cx().nested("content"))?),
@@ -255,7 +271,7 @@ impl Build for Popover {
 
 impl Build for Overlay {
     const KEYS: &'static [&'static [&'static str]] = &[TYPE, LOOK, &[
-        "open", "dismiss", "to", "place", "backdrop", "width", "height", "keys", "content",
+        "open", "dismiss", "to", "place", "backdrop", "width", "height", "keys", "once", "content",
     ]];
 
     fn build(_: Element, fields: &Fields, tree: &mut Tree<'_>) -> Result<Self, Error> {
@@ -269,10 +285,7 @@ impl Build for Overlay {
             backdrop: fields.get("backdrop")?.unwrap_or(false),
             width: fields.number("width", PIXELS)?,
             height: fields.number("height", PIXELS)?,
-            keys: fields
-                .get::<crate::keys::LayerKeys>("keys")?
-                .map(|keys| keys.0)
-                .unwrap_or_default(),
+            keys: crate::keys::Keys::from_fields(fields, true)?,
             content: Box::new(tree.node(content, &fields.cx().nested("content"))?),
         })
     }
@@ -318,8 +331,11 @@ impl Build for List {
         let row_height = row_heights(fields, count)?;
         let row: mlua::Function = fields.need("row")?;
         let to: Option<String> = fields.get("to")?;
-        if to.is_some() && fields.raw("range").is_none() {
-            return Err(fields.cx().key("to").fail("`to` goes with a `range`"));
+        if to.is_some() && fields.raw("range").is_none() && fields.raw("reach_end").is_none() {
+            return Err(fields
+                .cx()
+                .key("to")
+                .fail("`to` goes with a `range` or `reach_end`"));
         }
         let window = tree.windows.get(&id).copied().unwrap_or(ListWindow::FIRST);
         let range = window.range(count);

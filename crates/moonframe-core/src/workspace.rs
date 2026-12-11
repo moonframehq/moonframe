@@ -44,6 +44,9 @@ use {
 /// The mod the Developer tools are: docked beside the window or in a
 /// window of its own, with the source and state of what is picked.
 pub const DEVTOOLS: &str = "devtools";
+/// The Developer tools' Activity & Tailor tab mod, brought beside `devtools`
+/// and granted access to `app:devtools` activity queries.
+pub const DEVTOOLS_ACTIVITY: &str = "devtools-activity";
 /// The mod that asks agents for a change (the sparkle), whose runs are the
 /// Developer tools' agent sessions.
 pub const FEEDBACK: &str = "feedback";
@@ -826,6 +829,7 @@ impl Workspace {
             .iter()
             .map(|error| ("style", error))
             .chain(self.words_errors.iter().map(|error| ("locales", error)))
+            .chain(self.scope_problems())
             .chain(modules)
             .chain(components)
             .chain(demos)

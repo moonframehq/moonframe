@@ -8,6 +8,7 @@ mod macos;
 
 use {
     moonframe_core::FrontSelection,
+    serde::{Deserialize, Serialize},
     std::sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -45,13 +46,53 @@ pub(crate) fn trusted(prompt: bool) -> bool {
     }
 }
 
-/// What the app in front has selected, and where. Blocks a moment while it
-/// copies: run it off the window's thread.
+/// How long a read may take before its helper is stopped: Accessibility's
+/// answers and the app's copy, with room to spare.
+#[cfg(target_os = "macos")]
+const DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The clipboard as a helper found it right before it sent the front app
+/// ⌘C, handed to this app so it can put it back should the helper end
+/// before it does: the pasteboard's change count then, and each item's
+/// types with their data (base64).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub(crate) struct Before {
+    pub(crate) count: i64,
+    pub(crate) items: Vec<Vec<(String, String)>>,
+}
+
+/// What the app in front has selected, and where, read in a helper (see
+/// `crate::helper`): a hang or crash in another app's Accessibility ends
+/// the helper, not this app. This app never reads the clipboard itself:
+/// the helper hands it over right before it copies, and should it end
+/// between that copy and putting the clipboard back, this app puts it back.
+/// Blocks a moment while it copies: run it off the window's thread.
 pub(crate) fn read() -> Result<FrontSelection, String> {
     #[cfg(target_os = "macos")]
-    return macos::read();
+    {
+        let (found, before) = crate::helper::selection(DEADLINE);
+        if found.is_err()
+            && let Some(before) = before
+        {
+            macos::put_back_after_copy(&before);
+        }
+        found
+    }
     #[cfg(not(target_os = "macos"))]
     Err("reading another app's selection is macOS's alone, so far".into())
+}
+
+/// The same, read here: what the helper runs for the app `host` (whose own
+/// selection is `app:text`'s, never read this way). `copying` hears the
+/// clipboard right before the front app is sent ⌘C.
+pub(crate) fn read_here(host: u32, copying: &dyn Fn(Before)) -> Result<FrontSelection, String> {
+    #[cfg(target_os = "macos")]
+    return macos::read(host, copying);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (host, copying);
+        Err("reading another app's selection is macOS's alone, so far".into())
+    }
 }
 
 /// What a copy put on the pasteboard.

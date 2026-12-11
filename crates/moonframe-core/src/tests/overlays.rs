@@ -279,7 +279,10 @@ fn key_names_match_keystrokes_on_each_platform() {
         Some(&dismiss)
     );
     assert_eq!(none.message(None, &escape, true, false), None);
-    let own = Keys(vec![(Chord::parse("escape").unwrap(), Data::from("back"))]);
+    let own = Keys(
+        vec![(Chord::parse("escape").unwrap(), Data::from("back"))],
+        crate::Once::default(),
+    );
     assert_eq!(
         own.message(Some(&dismiss), &escape, true, false),
         Some(&Data::from("back"))

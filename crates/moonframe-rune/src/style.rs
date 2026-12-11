@@ -4,8 +4,8 @@
 use {
     crate::theme::Palette,
     moonframe_core::{
-        Align, Area, Border, Font, Frame, Resolved, Scroll, Shadow, ShadowPreset, Sides, Style,
-        TextSize, Token, Weight,
+        Align, Area, Border, Font, FontSize, Frame, Resolved, Scroll, Shadow, ShadowPreset, Sides,
+        Style, Token, Weight,
     },
     rune::{Color, El, Family, ScrollSpec, TextStyle, col, el, row},
 };
@@ -18,18 +18,15 @@ pub(crate) struct Ink {
     pub(crate) size: f32,
     pub(crate) weight: f32,
     pub(crate) mono: bool,
+    /// A line's height as a multiple of the size, when a style sets one;
+    /// GPUI's default otherwise.
+    pub(crate) line_height: Option<f32>,
 }
 
-pub(crate) fn pixels(size: TextSize, base: f32) -> f32 {
-    base * match size {
-        TextSize::Small => 0.85,
-        TextSize::Normal => 1.0,
-        TextSize::Large => 1.2,
-        TextSize::Title => 1.5,
-        TextSize::Headline => 1.75,
-        TextSize::Display => 2.25,
-        TextSize::Hero => 3.0,
-    }
+/// A size in pixels: a step from the theme's `base`, or pixels as given
+/// (Rune has no page zoom).
+pub(crate) fn pixels(size: FontSize, base: f32) -> f32 {
+    size.pixels(base, 1.)
 }
 
 pub(crate) fn weight(weight: Weight) -> f32 {
@@ -53,9 +50,8 @@ impl Ink {
                 .color
                 .as_ref()
                 .map_or(self.color, |color| palette.color(color)),
-            size: style
-                .font_size
-                .unwrap_or_else(|| style.size.map_or(self.size, |size| pixels(size, self.base))),
+            size: style.size.map_or(self.size, |size| pixels(size, self.base)),
+            line_height: style.line_height.or(self.line_height),
             weight: style.weight.map_or(self.weight, weight),
             mono: style.font.map_or(self.mono, |font| font == Font::Mono),
             ..self
@@ -72,7 +68,7 @@ impl Ink {
             self.weight
         };
         let mut style = TextStyle::new(self.size, weight);
-        style.line_height = self.size * LINE_HEIGHT;
+        style.line_height = self.size * self.line_height.unwrap_or(LINE_HEIGHT);
         style.features = "'trak' 0";
         if self.mono {
             style.family = Family::SystemMono;
@@ -138,6 +134,38 @@ fn edge(side: Border, color: Color) -> Option<El> {
         Border::Right => line.pin(None, Some(0.), Some(0.), Some(0.)).w(1.),
         Border::None | Border::All => return None,
     })
+}
+
+/// Rune knows no hovered ancestor, nor own-hover opacity: what either would
+/// show (`.row:hover .pencil`, or `.pencil:hover`) stays shown, never hidden
+/// for good. Only what a hover changes on GPUI is taken (its colors and
+/// opacity), and before the look is used, so a text's color comes from it too.
+pub(crate) fn revealed(look: &mut Resolved) {
+    for (_, hover) in std::mem::take(&mut look.within_hover) {
+        let base = &mut look.base;
+        if hover.background.is_some() {
+            base.background = hover.background;
+            base.gradient = None;
+        }
+        if hover.gradient.is_some() {
+            base.gradient = hover.gradient;
+            base.background = None;
+        }
+        if hover.color.is_some() {
+            base.color = hover.color;
+        }
+        if hover.border_color.is_some() {
+            base.border_color = hover.border_color;
+        }
+        if hover.opacity.is_some() {
+            base.opacity = hover.opacity;
+        }
+    }
+    if let Some(opacity) = look.hover.opacity
+        && opacity > look.base.opacity.unwrap_or(1.)
+    {
+        look.base.opacity = Some(opacity);
+    }
 }
 
 /// A resolved look: everything but what the element's frame says.
@@ -316,4 +344,162 @@ fn in_area(element: El, area: Area) -> El {
         .child(gap(top))
         .child(across)
         .child(gap(bottom))
+}
+
+#[cfg(test)]
+mod tests {
+    use {
+        super::revealed,
+        moonframe_core::{Color, Gradient, Paint, Resolved, Style, Token},
+    };
+
+    fn color(token: Token) -> Color {
+        Color {
+            paint: Paint::Token(token),
+            alpha: 1.,
+        }
+    }
+
+    fn gradient(from: Token, to: Token) -> Gradient {
+        Gradient {
+            angle: 180.,
+            from: color(from),
+            to: color(to),
+        }
+    }
+
+    #[test]
+    fn what_a_hovered_ancestor_shows_stays_shown_without_its_sizes() {
+        let hidden = Style {
+            opacity: Some(0.),
+            width: Some(24.),
+            ..Style::default()
+        };
+        let hover = Style {
+            opacity: Some(1.),
+            width: Some(0.),
+            ..Style::default()
+        };
+        let mut look = Resolved {
+            base: hidden,
+            within_hover: vec![(".speaker".to_owned(), hover)],
+            ..Resolved::default()
+        };
+        revealed(&mut look);
+        assert_eq!(look.base.opacity, Some(1.));
+        assert_eq!(look.base.width, Some(24.), "a hover changes no size");
+        assert!(look.within_hover.is_empty());
+    }
+
+    #[test]
+    fn own_hover_opacity_reveals_a_hidden_element_without_dimming_a_visible_one() {
+        let mut hidden = Resolved {
+            base: Style {
+                opacity: Some(0.),
+                ..Style::default()
+            },
+            hover: Style {
+                opacity: Some(1.),
+                ..Style::default()
+            },
+            ..Resolved::default()
+        };
+        revealed(&mut hidden);
+        assert_eq!(hidden.base.opacity, Some(1.));
+
+        let mut raised = Resolved {
+            base: Style {
+                opacity: Some(0.),
+                ..Style::default()
+            },
+            hover: Style {
+                opacity: Some(1.),
+                ..Style::default()
+            },
+            within_hover: vec![(".speaker".to_owned(), Style {
+                opacity: Some(0.5),
+                ..Style::default()
+            })],
+            ..Resolved::default()
+        };
+        revealed(&mut raised);
+        assert_eq!(raised.base.opacity, Some(1.));
+
+        let mut dimmed_on_hover = Resolved {
+            base: Style::default(),
+            hover: Style {
+                opacity: Some(0.5),
+                ..Style::default()
+            },
+            ..Resolved::default()
+        };
+        revealed(&mut dimmed_on_hover);
+        assert_eq!(dimmed_on_hover.base.opacity, None);
+
+        let mut hidden_on_hover = Resolved {
+            base: Style {
+                opacity: Some(0.8),
+                ..Style::default()
+            },
+            hover: Style {
+                opacity: Some(0.),
+                ..Style::default()
+            },
+            ..Resolved::default()
+        };
+        revealed(&mut hidden_on_hover);
+        assert_eq!(hidden_on_hover.base.opacity, Some(0.8));
+    }
+
+    #[test]
+    fn hover_background_clears_a_resting_gradient_unless_hover_sets_one() {
+        let resting = gradient(Token::Foreground, Token::Background);
+        let flat = color(Token::Accent);
+        let mut replaced_by_flat = Resolved {
+            base: Style {
+                gradient: Some(resting),
+                ..Style::default()
+            },
+            within_hover: vec![(".speaker".to_owned(), Style {
+                background: Some(flat),
+                ..Style::default()
+            })],
+            ..Resolved::default()
+        };
+        revealed(&mut replaced_by_flat);
+        assert_eq!(replaced_by_flat.base.background, Some(flat));
+        assert_eq!(replaced_by_flat.base.gradient, None);
+
+        let hover_grad = gradient(Token::Accent, Token::Danger);
+        let mut replaced_by_gradient = Resolved {
+            base: Style {
+                gradient: Some(resting),
+                ..Style::default()
+            },
+            within_hover: vec![(".speaker".to_owned(), Style {
+                background: Some(flat),
+                gradient: Some(hover_grad),
+                ..Style::default()
+            })],
+            ..Resolved::default()
+        };
+        revealed(&mut replaced_by_gradient);
+        assert_eq!(replaced_by_gradient.base.gradient, Some(hover_grad));
+        assert_eq!(replaced_by_gradient.base.background, None);
+
+        let mut kept_when_unset = Resolved {
+            base: Style {
+                gradient: Some(resting),
+                ..Style::default()
+            },
+            within_hover: vec![(".speaker".to_owned(), Style {
+                opacity: Some(1.),
+                ..Style::default()
+            })],
+            ..Resolved::default()
+        };
+        revealed(&mut kept_when_unset);
+        assert_eq!(kept_when_unset.base.gradient, Some(resting));
+        assert_eq!(kept_when_unset.base.opacity, Some(1.));
+    }
 }

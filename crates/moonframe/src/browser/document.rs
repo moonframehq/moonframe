@@ -3,7 +3,7 @@
 //! look, editing switch and scrolling as the view can take them.
 
 use {
-    super::{Browsers, Event, Page, State, sealed},
+    super::{Browsers, Event, Page, State, app_keys, sealed},
     moonframe_core::{Data, Document},
     std::{
         cell::{Cell, RefCell},
@@ -48,6 +48,10 @@ impl Browsers {
             document: Some(RefCell::new(document)),
             folder: None,
             dark: Cell::new(None),
+            popups: super::popups::Popups::default(),
+            blocking: super::blocking::Blocker::default(),
+            window: Cell::new(None),
+            handoff: app_keys::Handoff::default(),
         });
         self.pages.insert(key, page.clone());
         Ok(page)

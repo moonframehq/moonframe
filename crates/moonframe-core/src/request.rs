@@ -23,11 +23,13 @@ mod mailto;
 mod pdf;
 mod pick;
 mod pick_block;
+mod privacy;
 mod selection;
 mod share;
 mod status_item;
 mod text;
 mod variants;
+mod web_window;
 mod window;
 mod zoom;
 // keep-sorted end
@@ -47,9 +49,10 @@ pub use {
     pdf::{Paper, Pdf, PdfSource, public_address},
     pick::{Pick, PickKind},
     pick_block::{PickBlock, PickedBlock},
+    privacy::{PrivacyPane, PrivacyRequest},
     selection::{AccessibilityRequest, FrontApp, FrontSelection, MAX_SELECTION, SelectionRequest},
     share::Share,
-    status_item::{StatusEntry, StatusIcon, StatusItem, StatusLook},
+    status_item::{MAX_DROPPED, StatusEntry, StatusIcon, StatusItem, StatusLook},
     text::{Selected, TextOf, TextRequest},
     variants::TryVariant,
     window::{ScratchWindow, WindowRequest},
@@ -147,12 +150,18 @@ pub enum Request {
     /// `app:pdf`: a page rendered to a PDF file under the app's cache or
     /// state; the file's path (or why not) goes back to the mod.
     Pdf(Pdf),
+    /// `app:privacy`: whether the app is allowed what a pane of System
+    /// Settings' Privacy & Security guards, or opening it there.
+    Privacy(PrivacyRequest),
     /// `app:text`: the text a mod or a region draws, and the window's most
     /// recent text selection, back to the mod that asked.
     Text(TextRequest),
     /// `app:zoom`: the page zoom of every window, 0.8 to 2 (1 is 100%);
     /// kept across launches and shared as `app.zoom`.
     Zoom(f32),
+    /// `app:web-window`: an https address opened in a window of its own
+    /// that shares the app's browsers' sign-ins.
+    WebWindow(String),
     /// `app:variants`: opens one version of the app from a variants
     /// folder live, in a window of its own (Developer Mode only).
     Variants(TryVariant),
@@ -281,9 +290,11 @@ requests! {
     "hotkey" => |msg| hotkey::hotkey(msg).map(Request::Hotkey),
     "corner" => |msg| corner::corner(msg).map(Request::Corner),
     "pdf" => |msg| pdf::pdf(msg).map(Request::Pdf),
+    "privacy" => |msg| privacy::privacy(msg).map(Request::Privacy),
     "text" => |msg| text::text(msg).map(Request::Text),
     "zoom" => |msg| zoom::zoom(msg).map(Request::Zoom),
     "variants" => |msg| variants::variants(msg).map(Request::Variants),
+    "web-window" => |msg| web_window::web_window(msg).map(Request::WebWindow),
 }
 
 /// Longest address `app:open` opens.

@@ -6,7 +6,7 @@
 
 local menu = use "menu"
 
-type Recipient = { name: string?, email: string, invalid: boolean? }
+type Recipient = { name: string?, email: string, invalid: boolean?, src: string? }
 
 type Props = {
 	label: string?,
@@ -58,7 +58,7 @@ return component {
 		["submit"] = "sent on Enter, with `value`: add the highlighted suggestion or the typed address",
 		["focus"] = "take focus when it appears",
 		["keys"] = "more keys while typing, such as { up = \"up\", down = \"down\", tab = \"add\", escape = \"close\" }",
-		["suggestions"] = "contacts matching the text: { name?, email }; a menu under the field while there are some",
+		["suggestions"] = "contacts matching the text: { name?, email, src? }, `src` the person's picture (as `avatar`'s: a file, not a URL) shown as a small round avatar instead of the person icon; a menu under the field while there are some",
 		["highlighted"] = "index of the keyboard-highlighted suggestion",
 		["pick"] = "key of the message a suggestion sends, default \"pick\": { pick = email }",
 		["remove"] = "key of the message a chip's × sends, default \"remove\": { remove = index }",
@@ -134,7 +134,10 @@ recipient_field {
 				id = person.email,
 				label = person.name or person.email,
 				detail = if person.name then person.email else nil,
-				icon = "user",
+				-- The person's face when there is a picture, else the icon.
+				icon = if person.src then nil else "user",
+				avatar = if person.src then person.name or person.email else nil,
+				avatar_src = person.src,
 			}
 		end
 

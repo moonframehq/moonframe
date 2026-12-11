@@ -2,7 +2,7 @@
 //! no network, following the app's light or dark look: a briefing, a
 //! shared file's preview, a note to edit in place.
 
-use crate::{Data, Look};
+use crate::{Chord, Data, Look};
 
 /// The most HTML a document takes, in bytes: pictures in it come inline,
 /// as `data:` addresses, since it loads nothing else.
@@ -19,6 +19,9 @@ pub struct Document {
     /// Sent when a link is clicked, with `url` (and `text`) added: the
     /// document never follows one itself; a fragment (`#part`) scrolls it.
     pub link: Option<Data>,
+    /// `held = true`: a link's click also says which keys were held and
+    /// how it was made, as `Markdown::clicked` adds them.
+    pub held: bool,
     /// Sent as it scrolls, with `y`, `height` and `content_height` added,
     /// at most every 100 ms and always the last.
     pub scroll: Option<Data>,
@@ -36,6 +39,17 @@ pub struct Document {
     /// Sent, while editable, with `html` added as the document loses the
     /// keyboard.
     pub done: Option<Data>,
+    /// Text to mark wherever it shows, as `ui.markdown`'s `find`.
+    pub find: Option<String>,
+    /// The match to mark as current and scroll to, from 1.
+    pub find_index: Option<usize>,
+    /// Sent with `count` each time the number of matches changes.
+    pub found: Option<Data>,
+    /// Keys the document hands back to the app while it has the keyboard:
+    /// pressed in it (not while typing in it), each reaches the window as
+    /// if typed with nothing focused there, and the document does nothing
+    /// with it. None holds ctrl, cmd or secondary.
+    pub app_keys: Vec<Chord>,
 }
 
 /// What a document shows.

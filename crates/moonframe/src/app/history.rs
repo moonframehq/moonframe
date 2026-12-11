@@ -20,6 +20,7 @@ impl MoonframeApp {
             self.show_toast("No history to undo: the app runs without your folder", cx);
             return;
         };
+        self.record_history_step(back);
         let step = cx.background_executor().spawn(async move {
             if back {
                 history.undo()

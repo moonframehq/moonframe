@@ -7,6 +7,7 @@ use {
     super::{
         blocks,
         holding::Holding,
+        ink,
         outline::Outline,
         picking,
         scrolling::{Applied, Scrolling},
@@ -15,9 +16,12 @@ use {
     },
     crate::app::MoonframeApp,
     gpui_kit::{
-        component::text::{
-            MarkdownExtensions, RangeHighlight, RenderedText, TextView, TextViewMotion,
-            TextViewState, TextViewStyle,
+        base::TextView,
+        component::{
+            ActiveTheme as _,
+            text::{
+                MarkdownExtensions, RangeHighlight, RenderedText, TextViewMotion, TextViewState,
+            },
         },
         *,
     },
@@ -49,11 +53,15 @@ pub(super) struct Shared {
     pub(super) to: Option<String>,
     pub(super) app: WeakEntity<MoonframeApp>,
     pub(super) link: Option<Data>,
+    /// A link's click says which keys were held (`held = true`).
+    pub(super) held: bool,
     pub(super) image: Option<Data>,
     pub(super) images: bool,
     pub(super) folder: PathBuf,
     pub(super) roots: Vec<PathBuf>,
     pub(super) alert: Style,
+    /// The `markdown-link` rule's color, for the views inside it.
+    pub(super) link_color: Option<Hsla>,
     pub(super) state: Option<WeakEntity<TextViewState>>,
     pub(super) scroll: bool,
     /// What its links show on hover, for the views inside it (an alert's
@@ -128,6 +136,8 @@ pub(super) struct Document {
     pub(super) inline_code: StyleRefinement,
     pub(super) quote: StyleRefinement,
     pub(super) alert: Style,
+    /// Its links' color, the `markdown-link` rule's.
+    pub(super) link: Option<Hsla>,
     pub(super) colors: Colors,
     /// Where it leaves its view's state for the frame around it to watch
     /// what the user selects.
@@ -148,11 +158,13 @@ impl RenderOnce for Document {
             to: self.markdown.to.clone(),
             app: self.app.clone(),
             link: self.markdown.link.clone(),
+            held: self.markdown.held,
             image: self.markdown.image.clone(),
             images: self.markdown.images,
             folder: self.folder.clone(),
             roots: self.roots.clone(),
             alert: self.alert.clone(),
+            link_color: self.link,
             state: Some(state.downgrade()),
             scroll: self.markdown.scroll,
             tips: Tips::default(),
@@ -194,6 +206,9 @@ impl RenderOnce for Document {
             let kept = kept.read(cx);
             (kept.extensions.clone(), kept.titling.tips())
         };
+        // The color around it, the frame's or an ancestor's, as laid out.
+        let body = window.text_style().color;
+        let style = ink::style(cx.theme(), &self.code, body, self.link);
         let mut view = TextView::new(&state)
             // A preview is for looking at: a click on it belongs to its card.
             .selectable(self.markdown.lines.is_none())
@@ -201,10 +216,7 @@ impl RenderOnce for Document {
             .markdown_extensions(extensions)
             .image_source(blocks::image_source(&shared))
             .code_block_actions(blocks::code_actions)
-            .style(TextViewStyle {
-                code_block: self.code,
-                ..TextViewStyle::default()
-            })
+            .style(style)
             .inline_code_style(self.inline_code)
             .blockquote_style(self.quote)
             .on_link_click(blocks::link_click(&shared))

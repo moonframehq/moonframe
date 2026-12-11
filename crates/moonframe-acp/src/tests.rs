@@ -727,6 +727,91 @@ fn restoring_many_heavy_runs_stays_within_the_hosts_publish_limit() {
     assert_eq!(published["runs"].as_array().unwrap().len(), MAX_RUNS);
 }
 
+#[test]
+#[cfg(unix)]
+fn tailor_aborts_before_prompt_when_session_model_mismatches() {
+    let agent = r#"
+out=$1
+reply() { printf '%s\n' "$1"; }
+read -r line; printf '%s\n' "$line" >>"$out"
+reply '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}'
+read -r line; printf '%s\n' "$line" >>"$out"
+reply '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1","models":{"currentModelId":"claude-opus-next"}}}'
+while read -r line; do printf '%s\n' "$line" >>"$out"; done
+"#;
+    let mut rig = rig_with(agent, json!({}));
+    rig.send(
+        TAILOR_WRITER,
+        json!({
+            "start": "Distil aggregates.",
+            "id": "w-1",
+            "expected_model": "claude-sonnet-old",
+            "context": { "tailor_aggregates": "SECRET_AGGREGATE_MARKER" }
+        }),
+    );
+    let run = rig.wait_for("failed");
+    assert_eq!(run["model"], "claude-opus-next");
+
+    let sent = std::fs::read_to_string(&rig.sent).unwrap();
+    assert!(
+        !sent.contains("session/prompt"),
+        "must abort before sending session/prompt: {sent}"
+    );
+    assert!(
+        !sent.contains("SECRET_AGGREGATE_MARKER"),
+        "must not transmit Tailor data on model mismatch: {sent}"
+    );
+    let replies = rig.replies();
+    assert!(
+        replies.iter().any(|(to, msg)| to == TAILOR_WRITER
+            && msg["action"] == "start"
+            && msg["prompt"].is_string()),
+        "start reply should carry final composed prompt for audit: {replies:?}"
+    );
+    assert!(
+        replies.iter().any(|(to, msg)| {
+            to == TAILOR_WRITER
+                && msg["action"] == "finished"
+                && msg["model_mismatch"] == true
+                && msg["actual_model"] == "claude-opus-next"
+        }),
+        "finished reply should report actual_model on mismatch: {replies:?}"
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn tailor_writer_auto_rejects_file_reads_without_waiting() {
+    let agent = r#"
+out=$1
+reply() { printf '%s\n' "$1"; }
+read -r line; printf '%s\n' "$line" >>"$out"
+reply '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}'
+read -r line; printf '%s\n' "$line" >>"$out"
+reply '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}'
+read -r line; printf '%s\n' "$line" >>"$out"
+reply '{"jsonrpc":"2.0","id":"p1","method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"t1","kind":"read","locations":[{"path":"/etc/passwd"}]},"options":[{"optionId":"yes","name":"Allow","kind":"allow_once"},{"optionId":"no","name":"Reject","kind":"reject_once"}]}}'
+read -r line; printf '%s\n' "$line" >>"$out"
+reply '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+"#;
+    let mut rig = rig_with(agent, json!({}));
+    rig.send(
+        TAILOR_WRITER,
+        json!({
+            "start": "Distil aggregates.",
+            "id": "w-2",
+            "expected_model": "default",
+        }),
+    );
+    let run = rig.wait_for("done");
+    assert_eq!(run["status"], "done");
+    let sent = std::fs::read_to_string(&rig.sent).unwrap();
+    assert!(
+        sent.contains(r#""optionId":"no""#),
+        "writer must auto-reject read tool calls: {sent}"
+    );
+}
+
 #[cfg(unix)]
 mod app;
 mod bench;

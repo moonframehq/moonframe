@@ -46,7 +46,13 @@ fn limit(query: &Value, default: usize) -> usize {
 }
 
 /// The data for `query` now.
-pub(super) fn run(root: &Path, index: &Index, query: &Value, today: &str) -> Result<Value, Error> {
+pub(super) fn run(
+    root: &Path,
+    index: &Index,
+    #[cfg(feature = "history")] history: Option<&crate::History>,
+    query: &Value,
+    today: &str,
+) -> Result<Value, Error> {
     let kind = text(query, "kind");
     let offset = number(query, "offset", 0);
     Ok(match kind.as_str() {
@@ -87,13 +93,99 @@ pub(super) fn run(root: &Path, index: &Index, query: &Value, today: &str) -> Res
         "context" => {
             // Everything a side panel shows of one note, in one answer.
             let path = text(query, "path");
+            #[cfg(feature = "history")]
+            let (entries, locks) = match history {
+                Some(h) => (
+                    h.log_path(&path, 30, None).unwrap_or_default(),
+                    h.locks(&path).unwrap_or_default(),
+                ),
+                None => (Vec::new(), crate::Locks::default()),
+            };
+            #[cfg(not(feature = "history"))]
+            let (entries, locks) = (Vec::<Value>::new(), Value::Null);
             json!({
                 "path": path,
                 "info": index.info(&path)?,
                 "backlinks": index.backlinks(&path, 0, limit(query, 50))?,
                 "mentions": index.mentions(&path, 10)?,
                 "outgoing": index.outgoing(&path)?,
+                "relations_out": index.relations_out(&path)?,
+                "relations_in": index.relations_in(&path)?,
+                "embeds_in": index.embeds_of(&path, 20)?,
+                "citations": index.citations(&path)?,
+                "graph": index.local_graph(&path, 12)?,
+                "history": entries,
+                "locks": locks,
             })
+        },
+        "types" => {
+            let include_days = query
+                .get("include_days")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            json!({ "rows": index.types(include_days)? })
+        },
+        "by_type" => {
+            let note_type = text(query, "type");
+            let order = if text(query, "order") == "title" {
+                Order::Title
+            } else {
+                Order::Modified
+            };
+            json!({
+                "type": note_type,
+                "rows": index.list_by_type(&note_type, order, offset, limit(query, 100))?,
+                "total": index.count_by_type(&note_type)?,
+                "offset": offset,
+            })
+        },
+        "relations" => {
+            let path = text(query, "path");
+            json!({
+                "path": path,
+                "out": index.relations_out(&path)?,
+                "incoming": index.relations_in(&path)?,
+            })
+        },
+        "graph" => {
+            let path = text(query, "path");
+            json!({ "graph": index.local_graph(&path, limit(query, 12))? })
+        },
+        "files" => {
+            json!({ "rows": index.files(offset, limit(query, 100))?, "offset": offset })
+        },
+        "embed" => {
+            let target = text(query, "target");
+            let from = text(query, "from");
+            let display = query.get("display").and_then(Value::as_str);
+            json!({ "embed": crate::embed::resolve_embed_in(root, index, &target, &from, display)? })
+        },
+        #[cfg(feature = "history")]
+        "history" => {
+            let path = text(query, "path");
+            let before = query.get("before").and_then(Value::as_str);
+            let (rows, locks) = match history {
+                Some(h) => (
+                    h.log_path(&path, limit(query, 50), before)?,
+                    h.locks(&path)?,
+                ),
+                None => (Vec::new(), crate::Locks::default()),
+            };
+            json!({
+                "path": path,
+                "rows": rows,
+                "locks": locks,
+            })
+        },
+        #[cfg(feature = "history")]
+        "diff" => {
+            let path = text(query, "path");
+            let from = text(query, "from");
+            let to = query.get("to").and_then(Value::as_str);
+            let Some(h) = history else {
+                return Err(Error::Invalid("vault history not initialized".to_string()));
+            };
+            json!({ "diff": h.diff_node(&path, &from, to)? })
         },
         "backlinks" => {
             json!({ "rows": index.backlinks(&text(query, "path"), offset, limit(query, 50))? })
@@ -125,7 +217,7 @@ pub(super) fn run(root: &Path, index: &Index, query: &Value, today: &str) -> Res
                 }
                 rows.push(day);
             }
-            json!({ "rows": rows })
+            json!({ "rows": rows, "standing": crate::journal::standing_points_in(root, index, None)? })
         },
         other => return Err(Error::Invalid(format!("no view of kind {other:?}"))),
     })
@@ -196,6 +288,8 @@ mod tests {
             run(
                 vault.root(),
                 vault.index(),
+                #[cfg(feature = "history")]
+                vault.history(),
                 &json!({ "kind": "resolve", "target": target, "from": "notes/A.md" }),
                 "2026-11-28",
             )
@@ -230,6 +324,8 @@ mod tests {
             let answer = run(
                 vault.root(),
                 vault.index(),
+                #[cfg(feature = "history")]
+                vault.history(),
                 &json!({ "kind": "journal", "days": 3 }),
                 today,
             )
@@ -251,5 +347,54 @@ mod tests {
             "2026-11-19",
             "2026-11-18"
         ]);
+    }
+}
+
+/// What an agent is not told: the links a person removed (`refused`) from
+/// the locks in `answer`, and the messages and past paths of history rows,
+/// which name notes as they were before a person renamed or removed them.
+pub(super) fn forget_refused(answer: &mut Value) {
+    for rows in ["rows", "history"] {
+        if let Some(rows) = answer.get_mut(rows).and_then(Value::as_array_mut) {
+            for row in rows.iter_mut().filter_map(Value::as_object_mut) {
+                if row.contains_key("oid") {
+                    row.remove("message");
+                    row.remove("path");
+                }
+            }
+        }
+    }
+    if let Some(entries) = answer
+        .pointer_mut("/locks/entries")
+        .and_then(Value::as_object_mut)
+    {
+        for lock in entries.values_mut() {
+            if let Some(lock) = lock.as_object_mut() {
+                lock.remove("refused");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod forget_tests {
+    use {super::forget_refused, serde_json::json};
+
+    #[test]
+    fn old_names_are_left_out_of_history_for_agents() {
+        let mut answer = json!({ "rows": [{ "oid": "a", "message": "Rename notes/Old.md -> notes/New.md", "path": "notes/Old.md", "actor": "you" }] });
+        forget_refused(&mut answer);
+        assert_eq!(answer["rows"][0], json!({ "oid": "a", "actor": "you" }));
+    }
+
+    #[test]
+    fn removed_links_are_left_out_for_agents() {
+        let mut answer =
+            json!({ "locks": { "entries": { "related": { "kept": ["a"], "refused": ["b"] } } } });
+        forget_refused(&mut answer);
+        assert_eq!(
+            answer["locks"]["entries"]["related"],
+            json!({ "kept": ["a"] })
+        );
     }
 }

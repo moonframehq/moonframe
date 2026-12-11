@@ -15,13 +15,21 @@
 //! they queue it, and the app hands it to the mod as the `navigate` and
 //! `loading` messages it asked for.
 
+// keep-sorted start
+mod app_keys;
+mod blocking;
 mod document;
 mod folder;
-mod native;
-pub(crate) mod sealed;
-
+#[cfg(all(feature = "browser", target_os = "macos"))]
+mod kept_cookies;
 #[cfg(all(feature = "browser", target_os = "macos"))]
 mod keys;
+mod native;
+mod popups;
+pub(crate) mod sealed;
+// keep-sorted end
+
+pub(crate) use popups::web_window;
 
 use {
     crate::app::MoonframeApp,
@@ -48,8 +56,12 @@ use {
     allow(dead_code)
 )]
 pub(crate) enum Build {
-    /// Web pages, from this address.
-    Web { url: String, local: Arc<AtomicBool> },
+    /// Web pages, from this address, and where their popups may go.
+    Web {
+        url: String,
+        local: Arc<AtomicBool>,
+        popups: popups::Popups,
+    },
     /// A `ui.document`'s sealed HTML.
     Sealed,
     /// A folder app.
@@ -220,6 +232,14 @@ pub(crate) struct Page {
     dark: Cell<Option<bool>>,
     /// A folder app's.
     folder: Option<AppFolder>,
+    /// Where a web page's sign-in popups may go.
+    popups: popups::Popups,
+    /// What a web page blocks, and where that stands.
+    blocking: blocking::Blocker,
+    /// The window its view was built in, which a key it hands back reaches.
+    window: Cell<Option<AnyWindowHandle>>,
+    /// The focus a key it handed back found, until the window draws next.
+    handoff: app_keys::Handoff,
 }
 
 impl Page {
@@ -241,6 +261,7 @@ impl Page {
             state.building = true;
             state.pending.take().unwrap_or_else(|| BLANK.to_owned())
         };
+        self.window.set(Some(window.window_handle()));
         self.local
             .store(moonframe_core::is_file_url(&url), Ordering::Relaxed);
         let build = match (&self.folder, &self.document) {
@@ -251,8 +272,9 @@ impl Page {
             }),
             (None, Some(_)) => Build::Sealed,
             (None, None) => Build::Web {
-                url,
+                url: self.blocking.first(url),
                 local: self.local.clone(),
+                popups: self.popups.clone(),
             },
         };
         native::start(self.clone(), build, self.outbox.clone(), window, cx);
@@ -303,6 +325,7 @@ impl Page {
         let mut state = self.state.borrow_mut();
         state.navigate = element.navigate.clone();
         state.loading = element.loading.clone();
+        self.popups.set_hosts(&element.popups);
         if state.zoom != element.zoom {
             state.zoom = element.zoom;
             if let Some(view) = &*self.native.borrow() {
@@ -329,6 +352,10 @@ impl Page {
     }
 
     fn go(&self, state: &mut State, url: &str) {
+        // Waiting for its rules, the page goes there once they are in place.
+        if self.blocking.hold(url) {
+            return;
+        }
         // The mod's own address may be a file; a page may then follow links
         // among files, which a web page may not.
         self.local
@@ -483,6 +510,37 @@ impl Page {
     }
 }
 
+/// Where pages' session sign-ins are kept, beside the app's state: one for
+/// each profile.
+pub(crate) fn sign_ins_folder(profile: Option<&str>) -> PathBuf {
+    crate::paths::state(profile).with_file_name(match profile {
+        Some(profile) => format!("browser-sign-ins-{profile}"),
+        None => "browser-sign-ins".to_owned(),
+    })
+}
+
+/// Done once pages' sign-ins changed a moment ago are read to be kept (a
+/// second at most; macOS): quitting waits for it.
+pub(crate) fn sign_ins_settled(cx: &App) -> futures::future::LocalBoxFuture<'static, ()> {
+    #[cfg(all(feature = "browser", target_os = "macos"))]
+    return kept_cookies::settled(cx.background_executor());
+    #[cfg(not(all(feature = "browser", target_os = "macos")))]
+    {
+        let _ = cx;
+        Box::pin(async {})
+    }
+}
+
+/// Asks the user whether to sign pages out of the session sign-ins the app
+/// kept, and forget them: whichever mod asks, only the user decides
+/// (macOS; elsewhere none are kept).
+pub(crate) fn forget_sign_ins(window: &mut Window, cx: &mut App) {
+    #[cfg(all(feature = "browser", target_os = "macos"))]
+    kept_cookies::ask_to_forget(window, cx);
+    #[cfg(not(all(feature = "browser", target_os = "macos")))]
+    let _ = (window, cx);
+}
+
 /// Where folder apps' storage is kept, beside the app's state: one for
 /// each profile.
 pub(crate) fn storage_folder(profile: Option<&str>) -> PathBuf {
@@ -563,6 +621,18 @@ impl Browsers {
         self
     }
 
+    /// Keeps pages' session sign-ins across launches in `folder` (macOS);
+    /// none are kept without one.
+    pub(crate) fn keeping_sign_ins(self, folder: Option<PathBuf>) -> Self {
+        #[cfg(all(feature = "browser", target_os = "macos"))]
+        if let Some(folder) = folder {
+            kept_cookies::keep_in(folder);
+        }
+        #[cfg(not(all(feature = "browser", target_os = "macos")))]
+        let _ = folder;
+        self
+    }
+
     /// Saves every folder app's pending storage changes and waits for them
     /// (and any recently-closed folder pages) to reach disk.
     pub(crate) fn flush(&self) {
@@ -574,6 +644,8 @@ impl Browsers {
         for handle in &self.closing {
             handle.flush();
         }
+        #[cfg(all(feature = "browser", target_os = "macos"))]
+        kept_cookies::flush();
     }
 
     /// The page `element` of the mod `owner` shows, made now if it is new,
@@ -586,6 +658,11 @@ impl Browsers {
             // another storage, is made again: its view was built for that.
             let made_for = page.folder.as_ref().map(|app| &app.key);
             if made_for == element.folder.as_ref().map(|_| &element.storage) {
+                // Rules first: an address that changes with them waits
+                // for them (see `Blocker::hold`).
+                if page.blocking.update(element) {
+                    blocking::settle(page);
+                }
                 page.update(element);
                 return Ok(page.clone());
             }
@@ -647,6 +724,10 @@ impl Browsers {
             document: None,
             dark: Cell::new(None),
             folder,
+            popups: popups::Popups::new(&element.popups),
+            blocking: blocking::Blocker::new(element),
+            window: Cell::new(None),
+            handoff: app_keys::Handoff::default(),
         });
         self.pages.insert(key, page.clone());
         Ok(page)
@@ -699,10 +780,12 @@ impl Browsers {
     }
 
     /// What the pages reported since the last call, as messages for their
-    /// mods: `(mod, message)`, and whether any page failed and needs a redraw.
-    fn take(&self) -> (Vec<(String, Data)>, bool) {
+    /// mods: `(mod, message)`; whether any page failed and needs a redraw;
+    /// and the keys documents handed back to the app.
+    fn take(&self) -> (Vec<(String, Data)>, bool, Vec<(Rc<Page>, Keystroke)>) {
         let mut sends = Vec::new();
         let mut failed = false;
+        let mut keys = Vec::new();
         // Drain every lifecycle control event first without truncation so
         // bursts of page reports can never drop a probe verification or error.
         for (key, generation, control) in self.controls.try_iter() {
@@ -716,6 +799,9 @@ impl Browsers {
             if let Some(page) = self.pages.get(&key)
                 && page.generation == generation
             {
+                if let Some(typed) = page.app_key(&event) {
+                    keys.push((page.clone(), typed));
+                }
                 for msg in page.report(event) {
                     sends.push((page.owner.clone(), msg));
                 }
@@ -723,16 +809,19 @@ impl Browsers {
         }
         // Whatever is left past the backlog is stale by now.
         while self.events.try_recv().is_ok() {}
-        (sends, failed)
+        (sends, failed, keys)
     }
 }
 
 impl MoonframeApp {
     /// Hands what the pages reported to their mods.
     fn browser_reports(&mut self, cx: &mut Context<Self>) {
-        let (sends, failed) = self.browsers.take();
+        let (sends, failed, keys) = self.browsers.take();
         for (owner, msg) in sends {
             self.deliver(&owner, msg, cx);
+        }
+        for (page, keystroke) in keys {
+            app_keys::dispatch(page, keystroke, cx);
         }
         if failed {
             cx.notify();

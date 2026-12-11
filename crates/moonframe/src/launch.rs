@@ -2,6 +2,10 @@
 //! it adds, then runs.
 
 mod entries;
+mod options;
+
+pub use options::{AppOptions, OptionTakes, app_options};
+pub(crate) use options::{first_word, take as take_options, this_run};
 
 pub use entries::EmbeddedEntries;
 
@@ -33,6 +37,11 @@ pub struct Moonframe {
     /// Where `moonframe.view` calls reach the app's main windows.
     pub(crate) windows: crate::app::Windows,
     pub(crate) errors: Vec<String>,
+    /// One instance at a time (see `crate::instance`).
+    pub(crate) single_instance: bool,
+    /// The app's own command-line options, and what runs with them.
+    pub(crate) options: Vec<(String, OptionTakes)>,
+    pub(crate) on_options: Option<options::OnOptions>,
     pub(crate) identity: Identity,
     pub(crate) app: Option<AppSource>,
     pub(crate) assets: Option<Arc<dyn AssetSource>>,
@@ -111,6 +120,9 @@ impl Moonframe {
             providers,
             windows,
             errors,
+            single_instance: false,
+            options: Vec::new(),
+            on_options: None,
             log: format!("error,moonframe=info,{}=info", name.replace('-', "_")),
             identity,
             app: None,
@@ -127,6 +139,41 @@ impl Moonframe {
             #[cfg(feature = "speech")]
             speech_engines: Vec::new(),
         }
+    }
+
+    /// Runs one instance at a time, per user folder and profile: a second
+    /// launch brings the running window forward, hands it the links its
+    /// command line carried (to `app/url`, as an opened link), and quits.
+    pub fn single_instance(mut self) -> Self {
+        self.single_instance = true;
+        self
+    }
+
+    /// For an app that runs once ([`single_instance`](Self::single_instance)),
+    /// at the very top of its `main`, before any start-up of its own: when
+    /// the app is already running, asks it to come forward with the links on
+    /// the command line and returns the code to exit with. Otherwise
+    /// returns `None` and this launch holds the instance lock: go on with the
+    /// app's start-up, then [`run`](Self::run) this same builder, set up as
+    /// it will run (its name, app folder and [`option`](Self::option)s
+    /// choose which instance it is; the options' hook runs here, once).
+    /// Commands that open no window (`--check`, `mod`, `--help`, ...) and
+    /// apps without `single_instance` always get `None`.
+    ///
+    /// ```no_run
+    /// # use moonframe::Moonframe;
+    /// # use std::process::ExitCode;
+    /// fn main() -> ExitCode {
+    ///     let mut app = Moonframe::new("notes").single_instance();
+    ///     if let Some(code) = app.hand_over_if_running() {
+    ///         return code;
+    ///     }
+    ///     // The app's own start-up: its store, its services...
+    ///     app.run()
+    /// }
+    /// ```
+    pub fn hand_over_if_running(&mut self) -> Option<ExitCode> {
+        crate::cli::hand_over_if_running(self)
     }
 
     /// The starter app: `moonframe`, on the `app/` folder of this
@@ -394,6 +441,11 @@ impl Moonframe {
     /// Reads the command line and runs: the window, or `--check`, `mod`,
     /// `app`, `init` and `bundle`. Returns once the app quits.
     pub fn run(self) -> ExitCode {
+        // Started as a helper for a read the app runs apart (see
+        // `crate::helper`): only that, no window.
+        if let Some(code) = crate::helper::serve() {
+            return code;
+        }
         if !self.errors.is_empty() {
             for error in &self.errors {
                 eprintln!("{error}");
@@ -404,12 +456,15 @@ impl Moonframe {
     }
 }
 
-/// The views every app has: `ui.diagram`'s, with the `diagram` feature.
+/// The views every app has: `ui.diagram`'s, with the `diagram` feature,
+/// and `ui.tracks`'s, with `tracks`.
 pub(crate) fn built_in_views() -> Registry {
     #[allow(unused_mut)]
     let mut views = Registry::default();
     #[cfg(feature = "diagram")]
     crate::diagram::register(&mut views);
+    #[cfg(feature = "tracks")]
+    crate::tracks::register(&mut views);
     views
 }
 

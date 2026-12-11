@@ -35,13 +35,30 @@ fn pill(said: &str, pen: Ink, color: rune::Color) -> El {
 }
 
 impl<'w> Painter<'w> {
-    /// What a click on `element` does.
-    pub(super) fn clicked(&self, element: El, action: Option<&Action>, place: &Place) -> El {
+    /// What a click on `element` does; with `held`, a sent message says
+    /// which keys were held, as in the GPUI build.
+    pub(super) fn clicked(
+        &self,
+        element: El,
+        action: Option<&Action>,
+        held: bool,
+        place: &Place,
+    ) -> El {
         let Some(action) = action else {
             return element;
         };
         let (owner, action) = (place.owner.to_owned(), action.clone());
-        element.on_press_tx(move |ui: &mut Ui, tx: &mut Tx| ui.act(&owner, &action, tx))
+        element.on_press_tx(move |ui: &mut Ui, tx: &mut Tx| match &action {
+            Action::Send { to, msg } if held => {
+                let msg = ui.workspace().modifiers().added_to(msg);
+                let action = Action::Send {
+                    to: to.clone(),
+                    msg,
+                };
+                ui.act(&owner, &action, tx);
+            },
+            action => ui.act(&owner, action, tx),
+        })
     }
 
     /// What a screen reader calls a control that takes a click: VoiceOver
@@ -208,7 +225,7 @@ impl<'w> Painter<'w> {
         let element = if button.disabled {
             element.opacity(0.5)
         } else {
-            self.clicked(element, button.action.as_ref(), place)
+            self.clicked(element, button.action.as_ref(), button.extras.held, place)
         };
         let element = self.named(element, button.accessible_name());
         self.extras(element, &button.extras, place)
@@ -258,7 +275,7 @@ impl<'w> Painter<'w> {
         let element = looked(element, &look, None, self.palette);
         let element = match &item.action {
             Some(action) => {
-                let element = self.clicked(element, Some(action), place);
+                let element = self.clicked(element, Some(action), item.extras.held, place);
                 self.named(element, item.accessible_name())
             },
             None => element,
@@ -353,8 +370,9 @@ impl<'w> Painter<'w> {
         };
         field.select = hearing(&input.select);
         field.change = hearing(&input.change);
+        let line = (pen.size * pen.line_height.unwrap_or(FIELD_LINE)).round();
         let mut font = pen.text_style();
-        font.line_height = (pen.size * FIELD_LINE).round();
+        font.line_height = line;
         let painted = super::prose::spans(input, &field.edit.text, field.edit.focus, pen.color);
         // Keeping the caret's line in the middle needs a field that scrolls
         // its text under the caret, which Rune's does not yet.
@@ -475,7 +493,7 @@ impl<'w> Painter<'w> {
         };
         let element = if input.multiline {
             let lines = input.visible_rows(&shown_text);
-            element.h(lines as f32 * pen.size * 1.4 + 12.)
+            element.h(lines as f32 * line + 12.)
         } else {
             element
         };

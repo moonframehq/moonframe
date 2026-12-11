@@ -188,6 +188,27 @@ impl List {
     }
 }
 
+/// Whether `user` (the app's own folder or profile folder) contains an
+/// installed (cloned, non-linked) app package in `packages.toml`.
+///
+/// Fails closed to `true` if `packages.toml` exists but cannot be parsed so
+/// opt-in prompts (such as Tailor's local logging ask) are never skipped.
+pub(crate) fn has_installed_app(user: &Path) -> bool {
+    if !user.join(FILE).exists() {
+        return false;
+    }
+    let Ok(list) = List::read(user) else {
+        return true;
+    };
+    list.package.iter().any(|(id, entry)| {
+        if !entry.enabled || entry.link {
+            return false;
+        }
+        let folder = entry.folder(user, id);
+        !matches!(App::read(&folder), Ok(None))
+    })
+}
+
 /// The folders of the enabled packages, in the order they are laid: by id.
 /// A broken `packages.toml` is logged and loads none. An app package is
 /// laid on its own, above the others, when `apps` allows one (in a
@@ -305,6 +326,9 @@ const GATE_KEYS: &[&str] = &[
     // keep-sorted start
     "accounts",
     "allow",
+    "askers",
+    "editors",
+    "files",
     "folders",
     "recorders",
     "starters",
@@ -353,6 +377,11 @@ const GATED: &[(&str, &str, &[&str])] = &[
         "usage",
         include_str!("../../../app/providers/usage/provider.toml"),
         &["writers"],
+    ),
+    (
+        "words",
+        include_str!("../../../app/providers/words/provider.toml"),
+        &["askers"],
     ),
     // keep-sorted end
 ];

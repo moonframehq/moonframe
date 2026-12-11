@@ -16,7 +16,6 @@
 use {
     serde::{Deserialize, Serialize},
     std::{
-        ffi::OsString,
         fs,
         path::{Path, PathBuf},
         process::{Command, ExitCode, Stdio},
@@ -69,9 +68,26 @@ pub(crate) struct Request {
     /// Seconds since the epoch, when the command made it.
     #[serde(default)]
     pub(crate) created: u64,
+    /// Not a tab: a second launch of an app that runs once (see
+    /// `crate::instance`) asking the running one to come forward, and to
+    /// open `links`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) forward: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) links: Vec<String>,
 }
 
 impl Request {
+    /// A second launch's request: come forward, and open `links`.
+    pub(crate) fn forward(links: Vec<String>) -> Self {
+        Self {
+            forward: true,
+            links,
+            created: now(),
+            ..Self::default()
+        }
+    }
+
     /// The tab's title.
     pub(crate) fn title(&self) -> Option<String> {
         self.title.clone().or_else(|| self.agent.clone())
@@ -103,7 +119,14 @@ impl Request {
         self.prompt.as_deref().map(clean).filter(|p| !p.is_empty())
     }
 
-    fn expired(&self, now: u64) -> bool {
+    /// Whether it waited too long, at `now`, for a window that holds the
+    /// instance lock since `claimed` (if it does): a hand-over left since
+    /// then was for this window, however long it took to start, and never
+    /// expires; another, one left before (for a window that never came).
+    fn expired(&self, now: u64, claimed: Option<u64>) -> bool {
+        if self.forward && claimed.is_some_and(|claimed| self.created >= claimed) {
+            return false;
+        }
         now.saturating_sub(self.created) > MAX_AGE.as_secs()
     }
 }
@@ -252,14 +275,14 @@ fn fnv(bytes: &[u8]) -> u64 {
     })
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())
 }
 
 /// Leaves `request` in `inbox`, whole or not at all, and returns its path.
-fn leave(inbox: &Path, request: &Request) -> std::io::Result<PathBuf> {
+pub(crate) fn leave(inbox: &Path, request: &Request) -> std::io::Result<PathBuf> {
     fs::create_dir_all(inbox)?;
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -287,7 +310,7 @@ pub(crate) fn take(inbox: &Path) -> Vec<Request> {
         .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
         .collect();
     paths.sort();
-    let now = now();
+    let (now, lock_taken) = (now(), crate::instance::claimed_at());
     paths
         .into_iter()
         .filter_map(|path| {
@@ -303,7 +326,7 @@ pub(crate) fn take(inbox: &Path) -> Vec<Request> {
                     return None;
                 },
             };
-            if request.expired(now) {
+            if request.expired(now, lock_taken) {
                 tracing::info!("pane request {}: too old, dropped", path.display());
                 return None;
             }
@@ -388,14 +411,14 @@ fn taken(path: &Path, wait: Duration) -> bool {
 /// was started from does not close it.
 fn launch() -> std::io::Result<()> {
     let exe = std::env::current_exe()?;
-    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    let before = args
-        .iter()
-        .position(|arg| arg == "pane" || arg == "panes")
-        .unwrap_or(args.len());
+    // The app's options and Moonframe's, up to `pane`: a value such as
+    // `--acme-profile pane` is never taken for the command.
+    let (app, rest) = crate::launch::this_run();
+    let before = crate::launch::first_word(&rest);
     let mut command = Command::new(exe);
     command
-        .args(&args[..before])
+        .args(app)
+        .args(&rest[..before])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -634,5 +657,28 @@ mod tests {
         fs::write(dir.path().join("broken.json"), "{").unwrap();
         assert!(take(dir.path()).is_empty());
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_hand_over_waits_for_the_window_it_was_left_for() {
+        let at = 1_000_000;
+        let forward = Request {
+            created: at,
+            ..Request::forward(Vec::new())
+        };
+        let tab = Request {
+            created: at,
+            ..Request::default()
+        };
+        let late = at + MAX_AGE.as_secs() + 600;
+        // A window that took the lock before it was left, and took ten
+        // minutes to start: still for it.
+        assert!(!forward.expired(late, Some(at - 5)));
+        // Left before this window took the lock (for one that never came),
+        // or a tab: too old.
+        assert!(forward.expired(late, Some(at + 1)));
+        assert!(forward.expired(late, None));
+        assert!(tab.expired(late, Some(at - 5)));
+        assert!(!tab.expired(at + 1, None));
     }
 }

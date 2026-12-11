@@ -8,8 +8,9 @@
 //! where the rules do not reach (Windows), and with `color-scheme`, so its
 //! defaults follow the app's light or dark look. The host's own script
 //! ([`SCRIPT`]), the only one that runs, reports links, scrolling, the
-//! selection and edits; nothing is followed: every navigation but the load
-//! itself is refused.
+//! selection and edits, finds text, and hands the app back the keys its
+//! element lists ([`Reported::Key`]); nothing is followed: every navigation
+//! but the load itself is refused.
 
 #![cfg_attr(
     not(all(feature = "browser", any(target_os = "macos", windows))),
@@ -18,12 +19,19 @@
 
 use {
     super::with,
-    moonframe_core::{Data, Document, DocumentScroll, DocumentScrollTo, MAX_HTML},
+    moonframe_core::{Chord, Data, Document, DocumentScroll, DocumentScrollTo, Held, MAX_HTML},
     serde::Deserialize,
 };
 
-/// The host's script, run in every load before the document's own content.
-pub(crate) const SCRIPT: &str = include_str!("sealed.js");
+/// The host's script, run in every load before the document's own content:
+/// find (`sealed/find.js`) and the rest, in one block keeping their names
+/// to themselves.
+pub(crate) const SCRIPT: &str = concat!(
+    "{\n",
+    include_str!("sealed/find.js"),
+    include_str!("sealed.js"),
+    "}\n"
+);
 
 /// The address a sealed page shows, the only one it may load.
 pub(crate) const BLANK: &str = "about:blank";
@@ -60,6 +68,19 @@ pub(crate) enum Reported {
         url: String,
         #[serde(default)]
         text: String,
+        /// The keys held as it was clicked, as the page's event says.
+        #[serde(default)]
+        shift: bool,
+        #[serde(default)]
+        alt: bool,
+        #[serde(default)]
+        ctrl: bool,
+        /// ⌘ on macOS, Super or the Windows key elsewhere.
+        #[serde(default)]
+        meta: bool,
+        /// The event's `detail`: 0 for a key press, else the clicks in a row.
+        #[serde(default)]
+        detail: u32,
     },
     Scroll {
         y: f64,
@@ -81,6 +102,10 @@ pub(crate) enum Reported {
         #[serde(default)]
         large: bool,
     },
+    /// How many matches of the element's `find` the document holds now.
+    Found {
+        count: usize,
+    },
     /// The document lost the keyboard; `edited` when typed into since the
     /// last `done`, or since it loaded.
     Done {
@@ -90,6 +115,15 @@ pub(crate) enum Reported {
         large: bool,
         #[serde(default)]
         edited: bool,
+    },
+    /// A key of the element's `app_keys` pressed in the document, as the
+    /// chord names it, for the app to take.
+    Key {
+        key: String,
+        #[serde(default)]
+        alt: bool,
+        #[serde(default)]
+        shift: bool,
     },
 }
 
@@ -122,15 +156,42 @@ pub(crate) struct State {
     /// The view may load: built, and on macOS with its rules in place.
     sealed: bool,
     editable: bool,
+    /// The keys the document hands back to the app.
+    app_keys: Vec<Chord>,
+    /// The keys the loaded document was last given: none as it loads.
+    handed: Vec<Chord>,
     dark: Option<bool>,
     asked: Option<DocumentScrollTo>,
     /// Where to scroll once the document is loaded.
     pending: Option<DocumentScroll>,
     link: Option<Data>,
+    /// A link's click says which keys were held (`held = true`).
+    held: bool,
     scroll: Option<Data>,
     select: Option<Data>,
     change: Option<Data>,
     done: Option<Data>,
+    /// The element's `find` and `find_index` (none: `""` and 0), and what
+    /// the loaded document was last given; `found` to tell its count.
+    find: (String, usize),
+    finding: (String, usize),
+    found: Option<Data>,
+}
+
+#[cfg(test)]
+impl Reported {
+    /// A plain click on a link, no key held.
+    pub(crate) fn link(url: &str, text: &str) -> Self {
+        Self::Link {
+            url: url.to_owned(),
+            text: text.to_owned(),
+            shift: false,
+            alt: false,
+            ctrl: false,
+            meta: false,
+            detail: 1,
+        }
+    }
 }
 
 /// What the view is to do now.
@@ -150,15 +211,22 @@ impl State {
     /// look.
     pub(crate) fn update(&mut self, element: &Document, html: &str, dark: bool) {
         self.link.clone_from(&element.link);
+        self.held = element.held;
         self.scroll.clone_from(&element.scroll);
         self.select.clone_from(&element.select);
         self.change.clone_from(&element.change);
         self.done.clone_from(&element.done);
+        self.found.clone_from(&element.found);
+        self.find = (
+            element.find.clone().unwrap_or_default(),
+            element.find_index.unwrap_or(0),
+        );
         if self.html != html {
             html.clone_into(&mut self.html);
             self.given = true;
         }
         self.editable = element.editable;
+        self.app_keys.clone_from(&element.app_keys);
         self.dark = Some(dark);
         if self.asked != element.scroll_to {
             self.asked.clone_from(&element.scroll_to);
@@ -195,12 +263,27 @@ impl State {
             self.shown = Some(self.html.clone());
             self.ready = false;
             self.switched = None;
+            // A new page's script has found nothing yet.
+            self.finding = (String::new(), 0);
+            self.handed.clear();
         }
         if self.ready {
             if self.switched != Some(self.editable) {
                 self.switched = Some(self.editable);
                 work.calls
                     .push(("setEditable", serde_json::Value::Bool(self.editable)));
+            }
+            if self.finding != self.find {
+                self.finding.clone_from(&self.find);
+                let (query, index) = &self.find;
+                work.calls.push((
+                    "setFind",
+                    serde_json::json!({ "query": query, "index": index }),
+                ));
+            }
+            if self.handed != self.app_keys {
+                self.handed.clone_from(&self.app_keys);
+                work.calls.push(("setAppKeys", app_keys(&self.app_keys)));
             }
             match self.pending.take() {
                 Some(DocumentScroll::Y(y)) => work.calls.push(("scrollToY", serde_json::json!(y))),
@@ -218,10 +301,38 @@ impl State {
     pub(crate) fn report(&mut self, reported: Reported) -> Option<Data> {
         let number = |value: f64| Data::Number(value.round());
         match reported {
-            Reported::Link { url, text } => Some(with(self.link.as_ref()?, [
-                ("url", Data::String(url)),
-                ("text", Data::String(text)),
-            ])),
+            Reported::Link {
+                url,
+                text,
+                shift,
+                alt,
+                ctrl,
+                meta,
+                detail,
+            } => {
+                let msg = with(self.link.as_ref()?, [
+                    ("url", Data::String(url)),
+                    ("text", Data::String(text)),
+                ]);
+                if !self.held {
+                    return Some(msg);
+                }
+                let held = Held {
+                    shift,
+                    alt,
+                    ctrl,
+                    cmd: meta,
+                    secondary: if cfg!(target_os = "macos") {
+                        meta
+                    } else {
+                        ctrl
+                    },
+                };
+                Some(with(&held.added_to(&msg), [(
+                    "clicks",
+                    Data::Integer(i64::from(detail)),
+                )]))
+            },
             Reported::Scroll { y, height, content } => Some(with(self.scroll.as_ref()?, [
                 ("y", number(y)),
                 ("height", number(height)),
@@ -254,9 +365,39 @@ impl State {
                     .map(|done| with(done, [("edited", Data::Bool(edited))]));
                 self.edited(html, large, done)
             },
-            Reported::Change { .. } | Reported::Done { .. } => None,
+            Reported::Found { count } => Some(with(self.found.as_ref()?, [(
+                "count",
+                Data::Number(count as f64),
+            )])),
+            // A key is the app's, never a message: see [`State::app_key`].
+            Reported::Change { .. } | Reported::Done { .. } | Reported::Key { .. } => None,
         }
     }
+
+    /// The chord of `app_keys` a [`Reported::Key`] names, if the element
+    /// lists it: the page's word alone hands the app no key, never one held
+    /// with ctrl or cmd, and none while the document is edited.
+    pub(crate) fn app_key(&self, key: &str, alt: bool, shift: bool) -> Option<&Chord> {
+        if self.editable {
+            return None;
+        }
+        self.app_keys.iter().find(|chord| {
+            chord.key == key
+                && chord.alt == alt
+                && chord.shift == shift
+                && !(chord.ctrl || chord.cmd || chord.secondary)
+        })
+    }
+}
+
+/// `keys` as the host's script takes them: the key, as the chord names it,
+/// and whether alt and shift are held.
+fn app_keys(keys: &[Chord]) -> serde_json::Value {
+    keys.iter()
+        .map(
+            |chord| serde_json::json!({ "key": chord.key, "alt": chord.alt, "shift": chord.shift }),
+        )
+        .collect()
 }
 
 impl State {

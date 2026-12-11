@@ -13,6 +13,9 @@ export type Data = nil | boolean | number | string | { [any]: any }
 export type Space = "none" | "small" | "normal" | "large"
 export type Tone = "normal" | "muted" | "accent" | "success" | "warning" | "danger"
 export type TextSize = "small" | "normal" | "large" | "title" | "headline" | "display" | "hero"
+-- A step on the theme's scale, or pixels from 6 to 96 at 100% zoom (both
+-- grow with the page zoom): `size = 15` for text that must match a design.
+export type FontSize = TextSize | number
 export type Weight = "light" | "normal" | "medium" | "semibold" | "bold"
 export type Align = "stretch" | "start" | "center" | "end"
 export type Justify = "start" | "center" | "end" | "between"
@@ -21,7 +24,7 @@ export type Edge = "none" | "all" | "top" | "bottom" | "left" | "right"
 export type Border = boolean | Edge
 export type Direction = "row" | "column"
 export type Variant = "normal" | "primary" | "ghost" | "outline" | "danger"
-export type Command = "quit" | "relaunch" | "reload" | "toggle-theme" | "show-themes" | "inspect" | "minimize" | "maximize" | "toggle-fullscreen" | "close-window" | "check-for-updates" | "new-window" | "activate" | BrowserCommand
+export type Command = "quit" | "relaunch" | "reload" | "toggle-theme" | "show-themes" | "inspect" | "minimize" | "maximize" | "toggle-fullscreen" | "close-window" | "check-for-updates" | "forget-sign-ins" | "new-window" | "activate" | BrowserCommand
 -- Run on the `ui.browser` the control's `browser` key names.
 export type BrowserCommand = "browser-back" | "browser-forward" | "browser-reload" | "browser-stop" | "browser-open"
 
@@ -76,10 +79,14 @@ export type Style = {
 	gap: Spacing?,
 	margin: Sides?,
 	shadow: Shadow?,
-	size: TextSize?,
-	-- Text size in pixels, over `size` (6 to 64): text that must match
-	-- what another toolkit draws at a size the app was given.
+	-- A step, or pixels from 6 to 96 (`size = 15`); children inherit it.
+	size: FontSize?,
+	-- The older spelling of `size` in pixels (6 to 64); it wins over `size`
+	-- in the same table.
 	font_size: number?,
+	-- A line's height as a multiple of the text's size, 0.8 to 3 (1.7 for
+	-- a page meant for reading); children inherit it.
+	line_height: number?,
 	weight: Weight?,
 	font: ("sans" | "mono")?,
 	-- Letter case of a text: `upper` for headings.
@@ -303,6 +310,15 @@ export type StackProps = {
 	at_end: Data,
 	-- With `scroll`: scroll to the end each time this value changes.
 	scroll_end: Data,
+	-- With `scroll`: sent (to `to`, else this mod) once its end comes within
+	-- `reach_end_within` pixels, and again only after its content grew or
+	-- the reader scrolled out of reach and back; content shorter than the
+	-- box asks at once. Load older entries as the reader scrolls down. The
+	-- GPUI window only; Rune does not send it yet.
+	reach_end: Data,
+	-- How near the end `reach_end` asks, in pixels; default: a screenful
+	-- (the box's own height, or width for a row).
+	reach_end_within: number?,
 	-- false scrolls with no scrollbar drawn (the GPUI backend; Rune follows
 	-- the system's setting).
 	scrollbar: boolean?,
@@ -334,6 +350,11 @@ export type StackProps = {
 	-- With `msg`, `command` or `copy`: what a screen reader calls it, over
 	-- its tooltip, else the words inside it.
 	accessibility_label: string?,
+	-- With `msg`: the click's message says which keys were held (`shift`,
+	-- `alt`, `ctrl`, `cmd`, `secondary`, each `true` when it was; a
+	-- non-table message arrives as `{ msg = ... }`), for a ⌘- or ⇧-click
+	-- selection; a `carry` around it still drags.
+	held: boolean?,
 	-- Moves the window when dragged and zooms it on a double click, like a
 	-- title bar; buttons and clickable stacks inside still take clicks.
 	drag: boolean?,
@@ -344,6 +365,9 @@ export type StackProps = {
 	-- Keys it takes while focus is inside it (a click in it gives it focus)
 	-- and no text field has it, ahead of the mod's own `keys`.
 	keys: Keys?,
+	-- Of `keys`, those that act once per press: a held key's repeats send
+	-- nothing (macOS so far). `once = { "enter" }`.
+	once: { string }?,
 	-- Opens the mod named this in a window of its own (or raises it) when
 	-- clicked: a tool that stays open beside the main window. Takes no `msg`;
 	-- to open it on a page, send `app:window` `{ open = "<mod>", send = ... }`.
@@ -499,6 +523,14 @@ export type PaneProps = {
 	-- false scrolls with no scrollbar drawn (the GPUI backend; Rune follows
 	-- the system's setting).
 	scrollbar: boolean?,
+	-- With `scroll`: sent (to `to`, else this mod) once its end comes within
+	-- `reach_end_within` pixels (default: its height), and again only after
+	-- its content grew or the reader scrolled out of reach and back; as on
+	-- a column. The GPUI window only.
+	reach_end: Data,
+	reach_end_within: number?,
+	-- The mod `reach_end` goes to, if not the drawing one.
+	to: string?,
 	[number]: Child,
 }
 
@@ -522,7 +554,7 @@ export type TextProps = {
 	state: string?,
 	text: string?,
 	tone: Tone?,
-	size: TextSize?,
+	size: FontSize?,
 	weight: Weight?,
 	truncate: boolean?,
 	-- Wrap to at most this many lines, then an ellipsis.
@@ -571,6 +603,11 @@ export type ButtonProps = {
 	-- What a screen reader calls it, over its label, else its tooltip, else
 	-- its icon's name.
 	accessibility_label: string?,
+	-- With `msg`: the click's message says which keys were held (`shift`,
+	-- `alt`, `ctrl`, `cmd`, `secondary`, each `true` when it was; a
+	-- non-table message arrives as `{ msg = ... }`), for a ⌘- or ⇧-click
+	-- selection; a `carry` around it still drags.
+	held: boolean?,
 	[number]: string,
 }
 
@@ -592,6 +629,11 @@ export type ItemProps = {
 	copy: string?,
 	-- What a screen reader calls it, over its label.
 	accessibility_label: string?,
+	-- With `msg`: the click's message says which keys were held (`shift`,
+	-- `alt`, `ctrl`, `cmd`, `secondary`, each `true` when it was; a
+	-- non-table message arrives as `{ msg = ... }`), for a ⌘- or ⇧-click
+	-- selection; a `carry` around it still drags.
+	held: boolean?,
 	[number]: string,
 }
 
@@ -611,9 +653,10 @@ export type BadgeProps = {
 }
 
 -- The bundled icons (Lucide); the host refuses any other name, except an
--- app's own, `app-NAME` (its `icons/app-NAME.svg`), which a mod passes as a
+-- app's own, `app-NAME` (its `icons/app-NAME.svg`, in the host's assets or
+-- in one of the app's folders beside its Luau), which a mod passes as a
 -- string from its data: `ui.icon(name :: any)`. One the app lacks draws a
--- dashed circle, a placeholder.
+-- dashed circle, a placeholder, and `--check` names it.
 type IconNameA =
 	| "a-arrow-down"
 	| "a-arrow-up"
@@ -2560,7 +2603,7 @@ export type IconProps = {
 	state: string?,
 	name: IconName?,
 	tone: Tone?,
-	size: TextSize?,
+	size: FontSize?,
 	-- Turns without end, for a loader (`loader-circle`); `animation_speed`
 	-- paces it and 0 stops it.
 	spin: boolean?,
@@ -2694,18 +2737,31 @@ export type HatchProps = {
 -- Markdown the host renders: headings, emphasis, lists, task lists, tables,
 -- quotes, GitHub alerts, footnotes, frontmatter and highlighted code with a
 -- copy button, up to 1 MiB; math too in a build with `math`. The `markdown`
--- rule styles the box, `markdown-code` its code, `markdown-quote` its quotes,
--- `markdown-alert` its alerts, `markdown-find` and `markdown-find-current`
--- the matches of `find`. A link never opens by itself: a click sends `link`, a
--- table getting a `url` field and anything else arriving as
--- `{ msg = link, url = url }`; a `#heading` link scrolls to its heading. A
--- `[label](cite:source)` link draws a source chip.
+-- rule styles the box, and its `color` (or an ancestor's, or `tone`) the
+-- body text; `markdown-code` its code, `markdown-quote` its quotes,
+-- `markdown-alert` its alerts, `markdown-link` its links (`color`, the
+-- underline's `border_color`, `border = "none"` for none, and on `:hover`
+-- `color`, `background`, `border_color`; GPUI takes only `color`),
+-- `markdown-find` and `markdown-find-current` the matches of `find`. A
+-- link never opens by itself: a click sends `link`, a table getting a `url`
+-- field and anything else arriving as `{ msg = link, url = url }`; a
+-- `#heading` link scrolls to its heading. A `[label](cite:source)` link
+-- draws a source chip.
 export type MarkdownProps = {
 	class: Class?,
 	style: Style?,
 	state: string?,
 	text: string?,
+	-- The body's size, a step or pixels; headings and code scale from it.
+	size: FontSize?,
+	-- Its body text's color, as `ui.text`'s, over the stylesheet's.
+	tone: Tone?,
 	link: Data,
+	-- With `link`: its click also says which keys were held (`shift`,
+	-- `alt`, `ctrl`, `cmd`, `secondary`, each `true` when held, as a row's
+	-- `held`) and `clicks`, 0 for a key press on a focused link, else the
+	-- clicks in a row (Rune always says 1).
+	held: boolean?,
 	-- A link's tooltip by its address, over the link's own title
 	-- (`[text](url "title")`, which shows when this names none and every
 	-- link to that address has the same title).
@@ -2805,6 +2861,27 @@ export type BrowserProps = {
 	navigate: Data,
 	-- Sent as a load starts and finishes, with `loading` and `url` added.
 	loading: Data,
+	-- Hosts (with their subdomains) its pages may open sign-in popups onto,
+	-- besides the page's own: a `window.open` with a size opens a window of
+	-- its own that shares the page's sign-ins and answers its opener (macOS).
+	-- At most 64.
+	popups: { string }?,
+	-- Content blocking for a web page (macOS, so far): loads from these hosts
+	-- and their subdomains are refused where they are a third party to the
+	-- page (a listed site's own pages still load), and look to the page like empty
+	-- successes (a script or picture loads empty, a fetch answers 200), which
+	-- gets a reader past a simple ad-blocker wall; a page that looks harder
+	-- can still tell, and probe which hosts are listed.
+	-- `{ "doubleclick.net" }`; at most 20,000.
+	block: { string }?,
+	-- CSS selectors hidden, on every site (`["*"]`) or on a site and its
+	-- subdomains: `{ ["*"] = { ".ad-slot" }, ["news.example"] = { "#cookie-dock" } }`.
+	-- Each is a rule of its own: one WebKit cannot read hides nothing, the
+	-- rest still do.
+	hide: { [string]: { string } }?,
+	-- Whether `block` and `hide` apply (default true); a change reloads the
+	-- page, as a switch beside a reader's toolbar does.
+	blocking: boolean?,
 	[number]: string,
 }
 
@@ -2824,6 +2901,9 @@ export type DocumentProps = {
 	src: string?,
 	-- Sent as a link is clicked, with `url` (as written) and `text` added.
 	link: Data,
+	-- With `link`: its click also says which keys were held and `clicks`,
+	-- as `MarkdownProps.held` does.
+	held: boolean?,
 	-- Sent as it scrolls, at most every 100 ms, with `y`, `height` and
 	-- `content_height` (points) added.
 	scroll: Data,
@@ -2844,6 +2924,21 @@ export type DocumentProps = {
 	-- and `edited`, whether it was typed into since the last `done` (or
 	-- since it loaded): skip saving a blur that changed nothing.
 	done: Data,
+	-- Text to mark wherever it shows, ignoring case, as `ui.markdown`'s;
+	-- up to 256 bytes.
+	find: string?,
+	-- Which match is current, from 1: marked strongly and scrolled to, a
+	-- closed <details> holding it opened.
+	find_index: number?,
+	-- Sent as the number of matches changes, with `count` added.
+	found: Data,
+	-- Keys the document hands back to the app while it has the keyboard,
+	-- named as a menu's `shortcut` (`"/"`, `"?"`, `"escape"`,
+	-- `"alt-down"`): each reaches the window as if typed with nothing
+	-- focused, never while typing in the document, and Escape not while a
+	-- popover or modal dialog in it is open. No `ctrl`, `cmd` or
+	-- `secondary`.
+	app_keys: { string }?,
 	[number]: string,
 }
 
@@ -2936,6 +3031,75 @@ export type DiagramProps = {
 	[string]: any,
 }
 
+-- An edit document for `ui.tracks` (moonframe-edit; the format is in
+-- plans/cutaway.md). Times are seconds.
+export type EditClip = {
+	id: string,
+	start: number,
+	duration: number,
+	media: string?,
+	-- Where in its media it reads from.
+	["in"]: number?,
+	-- A title's or caption's words.
+	text: string?,
+	name: string?,
+	-- Clips sharing a link move, trim and split together.
+	link: string?,
+	gain_db: number?,
+	[string]: any,
+}
+
+export type EditTrack = {
+	id: string,
+	kind: ("video" | "audio" | "title" | "caption")?,
+	name: string?,
+	muted: boolean?,
+	hidden: boolean?,
+	locked: boolean?,
+	clips: { EditClip },
+	[string]: any,
+}
+
+export type EditDocument = {
+	name: string?,
+	fps: number?,
+	width: number?,
+	height: number?,
+	media: { [string]: { path: string, name: string?, duration: number?, [string]: any } }?,
+	tracks: { EditTrack },
+	markers: { { id: string, at: number, label: string?, tone: string? } }?,
+	[string]: any,
+}
+
+-- `ui.tracks` (the `tracks` feature): a multitrack timeline drawn in
+-- Rust. It never changes the document: the mod hears `{ edit = { ops,
+-- label } }` (operations to apply, e.g. by sending them to a provider
+-- that keeps the document), `{ selected = ids }`, `{ seek = t }`,
+-- `{ play = true }`, `{ open = id }`, `{ tool = name }`, `{ zoom = pps }`.
+export type TracksProps = {
+	id: string?,
+	class: Class?,
+	style: Style?,
+	-- A table, or the same as JSON text, whole or in parts
+	-- (`app.edit.document_json`).
+	document: EditDocument | { [string]: any } | string | { string },
+	playhead: number?,
+	-- Clip ids, or the same as JSON text (`app.edit.selected_json`).
+	selected: ({ string } | string)?,
+	-- Loudness per media id, 0 to 1, `rate` values a second of it.
+	peaks: { [string]: { rate: number, values: { number } } }?,
+	tool: ("select" | "blade")?,
+	-- Drags snap to edges, the playhead and markers (default true).
+	snap: boolean?,
+	-- Keep the playhead in sight as it moves (default true).
+	follow: boolean?,
+	-- Asked again with each new `seq`: fit the sequence or zoom to `zoom`
+	-- pixels per second.
+	camera: { fit: boolean?, zoom: number?, seq: any }?,
+	scroll_needs_focus: boolean?,
+	[string]: any,
+}
+
 export type ViewProps = {
 	class: Class?,
 	style: Style?,
@@ -3025,8 +3189,18 @@ export type InputProps = {
 	line: number?,
 	-- Where the caret goes when the field takes a new `value`, or when this
 	-- changes: "start", "end" (after a recalled line), or a byte offset, as
-	-- `change` and `select` count `caret`.
-	caret: ("start" | "end" | number)?,
+	-- `change` and `select` count `caret`; or `{ start, end }`, a range of
+	-- bytes it selects.
+	caret: ("start" | "end" | number | { number })?,
+	-- Tab and shift-Tab select the next and previous `[…]` span in the text
+	-- (Tab moves on as usual past the last), and a new `value` without a
+	-- `caret` selects its first: a prompt's placeholders.
+	placeholders: boolean?,
+	-- Spans painted under the text in the `text-mark` look, as a `ui.text`'s
+	-- `marks`: `{ start, end }` character positions, 1-based and inclusive,
+	-- placed in the text the field holds (the @names a draft mentions). At
+	-- most 256; not with `secret`. GPUI only for now.
+	marks: { { number } }?,
 	-- With `multiline`: sent as the text scrolls (the wheel, the scrollbar,
 	-- the caret carrying it), with `fraction` added, from 0 (the top) to 1
 	-- (the last line at the bottom). Not sent for `scroll_at`.
@@ -3073,6 +3247,7 @@ export type PopoverProps = {
 	gap: number?,
 	width: number?,
 	keys: Keys?,
+	once: { string }?,
 	-- While open, a click on the anchor reaches it instead of sending
 	-- `dismiss`: a field whose suggestions show under it.
 	anchor_clicks: boolean?,
@@ -3110,6 +3285,8 @@ export type OverlayProps = {
 	width: number?,
 	height: number?,
 	keys: Keys?,
+	-- Of `keys`, those that act once per press, as a row's `once`.
+	once: { string }?,
 	content: Element,
 }
 
@@ -3136,7 +3313,7 @@ export type ListProps = {
 	-- only as far as needed (`n` or `{ row = n, seq = s }`), or go back to
 	-- a `y` its `range` told (`{ y = px, seq = s }`).
 	scroll_to: (number | { row: number?, y: number?, seq: any? })?,
-	-- The mod `range` goes to, if not the drawing one.
+	-- The mod `range` and `reach_end` go to, if not the drawing one.
 	to: string?,
 	-- While at the bottom, stay there as new rows arrive (chat timelines, logs).
 	follow: boolean?,
@@ -3145,6 +3322,14 @@ export type ListProps = {
 	at_end: Data,
 	-- Scrolls to the bottom each time this value changes (e.g. `{ seq = n }`).
 	scroll_end: Data,
+	-- Sent (to `to`, else this mod) once the bottom comes within
+	-- `reach_end_within` pixels, and again only after `count` grew or the
+	-- reader scrolled out of reach and back; rows shorter than the list ask
+	-- at once. Load older rows as the reader scrolls down (GPUI only).
+	reach_end: Data,
+	-- How near the bottom `reach_end` asks, in pixels; default: the list's
+	-- height (a screenful).
+	reach_end_within: number?,
 	-- When the vertical scrollbar shows (the GPUI backend; Rune follows
 	-- the system's setting): "scrolling" (default, fades after idle),
 	-- "always", "hover", or "never" (false also hides it).
@@ -3342,6 +3527,7 @@ declare ui: {
 	video: (props: string | VideoProps) -> Element,
 	view: (props: string | ViewProps) -> Element,
 	diagram: (props: DiagramProps) -> Element,
+	tracks: (props: TracksProps) -> Element,
 	input: (props: InputProps) -> Element,
 	markdown: (props: string | MarkdownProps) -> Element,
 	divider: () -> Element,
@@ -4121,6 +4307,7 @@ export type App = {
 	diagrams: ProviderDiagramsPublished?,
 	system: ProviderSystemPublished?,
 	t3: ProviderT3Published?,
+	words: ProviderWordsPublished?,
 	-- generated: provider fields end
 	-- What any other provider publishes, as `app.<name>`.
 	[string]: any,
@@ -4269,6 +4456,20 @@ export type ZoomMsg = {
 	scale: number,
 }
 
+-- What `{ to = "app:web-window", msg = ... }` opens: an https address in a
+-- window of its own sharing the app's browsers' sign-ins (macOS; elsewhere
+-- the system's browser).
+export type WebWindowMsg = { open: string }
+
+-- What `{ to = "app:privacy", msg = ... }` asks: whether the app is allowed
+-- what a pane of System Settings' Privacy & Security guards (`reply` comes
+-- back with `allowed` and `check`), read without asking unless `prompt`;
+-- or System Settings opened at that pane (macOS).
+export type PrivacyPane = "accessibility" | "screen-recording"
+export type PrivacyMsg =
+	{ check: PrivacyPane, prompt: boolean?, reply: Data }
+	| { open: PrivacyPane }
+
 -- What `{ to = "app:variants", msg = ... }` opens: one version of the app
 -- from a variants folder `moonframe variants` drew, live in a window of
 -- its own that keeps nothing, once the user says yes in a system dialog.
@@ -4308,6 +4509,9 @@ export type StatusItemMsg = {
 	title: string?,
 	tooltip: string?,
 	items: { StatusLine }?,
+	-- Sent when files or text are dragged onto the icon, with `files` (at
+	-- most 20 paths) or `text` and `html` added.
+	drop: Data,
 }
 
 -- A line of a menu bar item's menu: "-", or an item whose click sends `msg`
@@ -4356,8 +4560,10 @@ export type PdfMsg = {
 	url: string?,
 	-- Where: relative to the app's cache folder, or under its cache or state.
 	pdf: string,
-	-- The system's paper unless given.
-	paper: ("a4" | "letter")?,
+	-- The system's paper unless given. "css": the page's own `@page { size }`
+	-- (and its margins), else the system's paper, as a browser that prefers
+	-- the CSS page size prints it.
+	paper: ("a4" | "letter" | "css")?,
 	reply: Data?,
 }
 
@@ -4399,8 +4605,10 @@ export type EditMsg = {
 -- `{ open = "<mod>", send = <msg> }` first delivers `send` to its `update`,
 -- so it opens on a page; `size` opens it at that size over its `window`
 -- key's, and grows it to that size if it is open (never shrinking it);
--- `{ close = "<mod>" }` closes it. Any mod may ask for any mod's window;
--- never the shell's.
+-- `{ close = "<mod>" }` closes it. `closed` is what the asking mod hears,
+-- once, when that window closes (its close button or `close`); asked
+-- again, what it asked last. The update that hears it opens no window. Any mod may ask for any mod's window; never
+-- the shell's.
 --
 -- `{ open = "/abs/folder", state = "scratch" }` opens the mod in that folder
 -- (outside the app's, read only) in a window of its own as
@@ -4412,9 +4620,19 @@ export type EditMsg = {
 -- pointer and kept on its screen, over every Space and full-screen app,
 -- taking the keyboard without bringing the app forward, and closed once
 -- another window takes the keyboard (a capture card a shortcut brings up).
+-- `on_top = true` keeps it above every other app's windows, and
+-- `private = true` leaves it out of screen captures and sharing (macOS).
 export type WindowMsg =
 	string
-	| { open: string, send: Data?, size: { width: number, height: number }?, panel: boolean? }
+	| {
+		open: string,
+		send: Data?,
+		size: { width: number, height: number }?,
+		panel: boolean?,
+		on_top: boolean?,
+		private: boolean?,
+		closed: Data?,
+	}
 	| {
 		open: string,
 		state: "scratch",
@@ -4437,6 +4655,7 @@ export type DevtoolsMsg =
 	| { save: string, text: string, reply: Data? }
 	| { state: string, reply: Data? }
 	| { select: string }
+	| { activity: string, data: Data?, reply: Data? }
 
 -- A message `update` sends on. `to` is a mod, `"parent"`, `"shell"`,
 -- `"provider:<name>"`, `"topic:<name>"`, or the app itself:
@@ -4450,7 +4669,7 @@ export type DevtoolsMsg =
 -- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
 -- `"app:devtools"` (`msg` a `DevtoolsMsg`), `"app:capture"` (`msg` a `CaptureMsg`), `"app:share"` (`msg` a `ShareMsg`), `"app:selection"` (`msg` a `SelectionMsg`), `"app:accessibility"` (`msg` an `AccessibilityMsg`), `"app:status-item"` (`msg` a
--- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:variants"` (`msg` a `VariantsMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
+-- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
 export type Send = {
 	to: string,
 	msg: Data,
@@ -4655,6 +4874,90 @@ type ProviderT3Write = {
 	id: string,
 }
 type ProviderT3Message = "refresh" | "connect" | ProviderT3Write
+type ProviderWordsWord = {
+	-- With the punctuation that follows it ("morning,").
+	text: string,
+	start: number,
+	["end"]: number,
+	-- How sure the engine is, from 0 to 1.
+	confidence: number?,
+	-- Who says it, when the engine tells speakers apart.
+	speaker: string?,
+	-- Another speaker talks after this word.
+	turn: boolean?,
+}
+type ProviderWordsSentence = {
+	text: string,
+	start: number,
+	["end"]: number,
+	-- Its first and last words, as indexes of `words`.
+	first: number,
+	last: number,
+	-- Counts up from 1 at each change of speaker.
+	turn: number,
+	speaker: string?,
+}
+type ProviderWordsMedia = {
+	path: string,
+	-- "extracting" is reading the sound out of the file.
+	state: "queued" | "extracting" | "transcribing" | "done" | "failed",
+	engine: string,
+	-- From 0 to 1 while transcribing, when the engine says.
+	progress: number?,
+	error: string?,
+	-- Once done: its language when asked for one, how long its sound is
+	-- and how many words it has.
+	language: string?,
+	duration: number?,
+	count: number?,
+}
+type ProviderWordsAnswer = {
+	reply: any,
+	action: "transcribe",
+	ok: boolean,
+	path: string?,
+	engine: string?,
+	count: number?,
+	language: string?,
+	duration: number?,
+	text: string?,
+	words: { ProviderWordsWord }?,
+	sentences: { ProviderWordsSentence }?,
+	-- The cache file holding the transcript as JSON.
+	file: string?,
+	-- Answered from before, without hearing it again.
+	cached: boolean?,
+	error: string?,
+	cancelled: boolean?,
+}
+type ProviderWordsEngine = {
+	name: string,
+	title: string,
+	kind: "apple" | "command" | "remote" | "host",
+	remote: boolean,
+	-- Ready to hear a file now.
+	ready: boolean,
+	reason: string?,
+}
+type ProviderWordsPublished = {
+	-- Some engine in `prefer` is ready; `reason` says why not otherwise.
+	available: boolean,
+	reason: string?,
+	-- The engine a file that names none is heard by.
+	engine: string?,
+	engines: { ProviderWordsEngine },
+	-- The files waiting or being heard, and the last 64 done or failed.
+	media: { [string]: ProviderWordsMedia },
+}
+type ProviderWordsMessage = {
+	transcribe: string | {
+		path: string,
+		id: any?,
+		engine: string?,
+		language: string?,
+		fresh: boolean?,
+	},
+} | { cancel: any } | { forget: string }
 
 -- A message for `update` to return: `send "provider:desk" { watch = id }`
 -- is `{ to = "provider:desk", msg = { watch = id } }`, its `msg` typed
@@ -4664,6 +4967,7 @@ declare send:
 	& ((to: "provider:diagrams") -> (msg: ProviderDiagramsMessage) -> Send)
 	& ((to: "provider:system") -> (msg: ProviderSystemMessage) -> Send)
 	& ((to: "provider:t3") -> (msg: ProviderT3Message) -> Send)
+	& ((to: "provider:words") -> (msg: ProviderWordsMessage) -> Send)
 	& ((to: string) -> (msg: Data) -> Send)
 -- generated: provider types end
 
@@ -4694,6 +4998,10 @@ export type ModWindow = {
 	fullscreen: boolean?,
 	titlebar: Titlebar?,
 	traffic_lights: { x: number?, y: number? }?,
+	-- What shows wherever the layout paints no background: "sidebar" is
+	-- macOS's translucent sidebar backdrop, light or dark as the app is.
+	-- Elsewhere the theme's background stays.
+	material: "sidebar"?,
 }
 
 -- What a mod's `window` takes: a `Window` in main.luau, a `ModWindow` in
@@ -4708,13 +5016,18 @@ export type WindowFrame = {
 	min_size: { width: number, height: number }?,
 	display: ("primary" | "external" | number)?,
 	fullscreen: boolean?,
+	material: "sidebar"?,
 }
 
 -- A menu item in the shell's `menus`: it sends `msg` (to the shell, or to
 -- `to`) or runs `command`; `shortcut` is a key as `keys` take them, such as
 -- "secondary-t". "-" between items draws a line. `checked` ticks it: true,
 -- or `{ key = value }` to tick it while the shell's state has those values
--- (`checked = { layout = "library" }`).
+-- (`checked = { layout = "library" }`). `once = true` runs it once per
+-- press of its shortcut: a held shortcut's repeats run nothing (macOS so
+-- far). With a mod's own window in front, the item acts on it: its `msg`
+-- gains `window = "<mod>"` (a table's own field; anything else arrives as
+-- `{ msg = msg, window = "<mod>" }`) and its `command` acts on that window.
 export type MenuItem = {
 	label: string,
 	msg: Data?,
@@ -4722,6 +5035,7 @@ export type MenuItem = {
 	command: Command?,
 	shortcut: string?,
 	checked: (boolean | { [string]: Data })?,
+	once: boolean?,
 }
 
 -- `items` holds `MenuItem`s and "-"; typed loosely so items with `msg` and
@@ -4781,6 +5095,9 @@ export type Mod<State> = {
 	-- `{ ["secondary-1"] = "histogram" }`; every mounted copy hears them
 	-- too. Keys that type text need ctrl, alt, cmd or secondary.
 	keys: Keys?,
+	-- Of `keys`, those that act once per press: a held key's repeats send
+	-- nothing, and reach nothing else (macOS so far). `once = { "enter" }`.
+	once: { string }?,
 	-- Sent with `files` (paths) and, for a picture, `image = { path, width,
 	-- height }` when files or a picture are pasted while no text field or
 	-- terminal has focus. A paste of text is not.
@@ -5058,6 +5375,7 @@ type UseBarChartProps = {
 	read ticks: number?,
 	read grid: boolean?,
 	read grow: boolean?,
+	read to: string?,
 }
 type UseBoardCardProps = {
 	read title: string,
@@ -6424,6 +6742,7 @@ type UseMarkdownEditorProps = {
 }
 type UseMarkdownProps = {
 	read text: string?,
+	read tone: Tone?,
 	read link: any,
 	read tooltips: { [string]: string }?,
 	read to: string?,

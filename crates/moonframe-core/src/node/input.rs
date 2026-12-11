@@ -78,8 +78,18 @@ pub struct Input {
     /// view, when it changes or the field takes a new `value`.
     pub line: Option<u32>,
     /// Where the caret goes when the field takes a new `value`, or when
-    /// this changes: after a recalled line, rather than before it.
+    /// this changes: after a recalled line, rather than before it; or the
+    /// range it selects.
     pub caret: Option<Caret>,
+    /// Tab and shift-Tab select the next and the previous `[…]` span in
+    /// the text (Tab moves on as usual past the last), and a new `value`
+    /// without a `caret` selects its first: a prompt's placeholders.
+    pub placeholders: bool,
+    /// `{ start, end }` pairs of character positions in the text (1-based,
+    /// inclusive), drawn marked as `ui.text`'s `marks` are: an @name a
+    /// draft mentions. [`Input::mark_ranges`] places them in the text the
+    /// field holds.
+    pub marks: Vec<Vec<i64>>,
     /// Sent with `fraction` as the text scrolls (a multiline field).
     pub scrolled: Option<Data>,
     /// Where to scroll the text to; a new one scrolls.
@@ -95,22 +105,44 @@ pub enum Caret {
     End,
     /// This many bytes in, as `change` and `select` count them.
     At(usize),
+    /// The bytes from the first to the second selected (`{ start, end }`).
+    Range(usize, usize),
 }
 
 impl Caret {
     /// Its offset in `text`, in bytes: past the end it is the end, and off
     /// a character's edge it moves back to it.
+    /// A range's is its end, where the caret stands as it is selected.
     pub fn offset(self, text: &str) -> usize {
-        let mut at = match self {
+        let at = match self {
             Self::Start => 0,
             Self::End => text.len(),
-            Self::At(at) => at.min(text.len()),
+            Self::At(at) | Self::Range(_, at) => at,
         };
-        while !text.is_char_boundary(at) {
-            at -= 1;
-        }
-        at
+        edge(text, at)
     }
+
+    /// What it selects in `text`, in bytes: empty for a caret alone; a
+    /// range in order, within the text and on characters' edges.
+    pub fn range(self, text: &str) -> std::ops::Range<usize> {
+        match self {
+            Self::Range(start, end) => edge(text, start.min(end))..edge(text, start.max(end)),
+            caret => {
+                let at = caret.offset(text);
+                at..at
+            },
+        }
+    }
+}
+
+/// `at` in `text`: past the end it is the end, and off a character's edge
+/// it moves back to it.
+fn edge(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
 }
 
 /// What a writing field keeps in full while the rest of its text fades.
@@ -138,6 +170,13 @@ impl Input {
         };
         let lines = u32::try_from(text.split('\n').count()).unwrap_or(u32::MAX);
         lines.clamp(self.rows, most.max(self.rows))
+    }
+
+    /// Its `marks` as byte ranges into `text`, what the field holds now
+    /// (a keystroke may be ahead of the mod): in order, apart, and cut at
+    /// its end.
+    pub fn mark_ranges(&self, text: &str) -> Vec<std::ops::Range<usize>> {
+        text_marks::byte_ranges(text, &self.marks).unwrap_or_default()
     }
 
     /// What the field sends for `msg` when its text is `value` with the
