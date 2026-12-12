@@ -46,6 +46,40 @@ uv run --with pillow website/tools/component-shots.py NAME ...
 
 A component without a picture shows a pointer to the app instead.
 
+## The desktop collection
+
+The Apps link opens [the collection](https://moonframe.dev/apps/). Each
+featured app has a static page at `/<id>/`. Edit `website/apps.json` in
+display order, then regenerate with Python 3.11 or newer from the repo root.
+
+```sh
+python3 website/tools/apps.py
+python3 website/tools/apps.py --check --verify-releases
+```
+
+The generator writes the directory, product HTML and `site/data/releases.js`.
+CI runs the offline `--check` to catch stale output and missing media.
+The optional `--verify-releases` checks every download against published
+assets using `gh`. Update the catalog's `release` after an `apps-v` release.
+The homepage picker takes its names and casks from the same manifests as
+the release workflow.
+
+- For a bundled app, use the folder name under `examples/`. For a separate
+  repository following Moonmap's packaging convention, also set `repository`,
+  `title` and `version`. Check the filenames and installation steps.
+- Supply `site/img/<id>.webp` for the directory. A screen lists its label,
+  image path and alt text. Paths start at the app folder or at the site
+  root. The first screen is the default unless `cover` names another.
+- List three features, setup requirements and a first-use or data note.
+  A captioned MP4 and its displayed length go in `video` and `duration`.
+  Without a movie, the tour steps through the screenshots.
+- The shipped Commonplace movie and extra screenshots come from
+  `docs/screenshots/apps/`. Moonmap's images come from
+  `moonframehq/moonmap` at v1.0.1 under `docs/screenshots/`. Keep the
+  site's copies in sync when refreshing the catalog.
+- Preview from the root of `site/` over HTTP. The pages share
+  `apps/collection.css`, `apps/seal.svg` and `apps/gallery.js`.
+
 ## Linking to an app
 
 Each plate has an anchor, `#app-<id>`, with the id from `APPS` in

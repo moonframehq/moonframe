@@ -163,6 +163,7 @@ kbd { font:12px var(--mono); border:1px solid var(--rule); border-bottom-width:2
 .comp-strip p { font:13px/1.45 var(--sans); color:var(--dim); margin-top:8px } .comp-strip b { color:var(--ink) }
 
 /* Plates */
+.collection-link, .plate a { color:var(--acc); text-decoration:underline; text-underline-offset:3px }
 .plates-head { display:flex; justify-content:space-between; align-items:flex-end; gap:40px }
 .plates { display:grid; grid-template-columns:repeat(4, 1fr); gap:26px 22px; align-items:start; margin-top:48px }
 .plate { margin:0 }

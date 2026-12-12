@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 140" fill="#a32c16">
+  <defs>
+    <path id="rim" d="M70 70m-51 0a51 51 0 1 1 102 0a51 51 0 1 1-102 0"/>
+    <path id="point" d="M0 -43L6 -5 0 0 -6 -5Z"/>
+    <g id="star">
+      <use href="#point"/>
+      <use href="#point" transform="rotate(90)"/>
+      <use href="#point" transform="rotate(180)"/>
+      <use href="#point" transform="rotate(270)"/>
+    </g>
+  </defs>
+  <circle cx="70" cy="70" r="67" fill="#faf2dd" stroke="#a32c16" stroke-width="2"/>
+  <circle cx="70" cy="70" r="61" fill="none" stroke="#a32c16"/>
+  <text font-family="Georgia,serif" font-size="11" letter-spacing="2">
+    <textPath href="#rim" textLength="308">MOONFRAME ✦ DESKTOP APPS ✦</textPath>
+  </text>
+  <g transform="translate(70 70)">
+    <use href="#star"/>
+    <use href="#star" transform="rotate(45) scale(.68)"/>
+    <circle r="4" fill="#faf2dd"/>
+  </g>
+</svg>

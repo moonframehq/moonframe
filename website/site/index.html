@@ -30,7 +30,7 @@
   <header class="mast">
     <span>Open source · MIT</span>
     <a class="name" href="#"><img src="img/icon.png" alt="">Moonframe</a>
-    <nav><a href="#tour">Tour</a><a class="wide" href="#components">Components</a><a href="#apps">Apps</a><a href="/docs/">Docs</a><a class="repo" aria-label="GitHub" href="https://github.com/moonframehq/moonframe"><span class="mark" aria-hidden="true"></span><span class="repo-name">GitHub</span></a></nav>
+    <nav><a href="#tour">Tour</a><a class="wide" href="#components">Components</a><a href="/apps/">Apps</a><a href="/docs/">Docs</a><a class="repo" aria-label="GitHub" href="https://github.com/moonframehq/moonframe"><span class="mark" aria-hidden="true"></span><span class="repo-name">GitHub</span></a></nav>
   </header>
   <div class="sub"><span>Native desktop apps, <b>written in Rust</b></span><span>macOS · Linux · Windows</span></div>
 
@@ -167,7 +167,7 @@ just install   # into /Applications</pre></div>
   <section id="apps">
     <div class="plates-head">
       <div><p class="kicker">The plates</p><h2>Every one of these is <i>built on Moonframe.</i></h2>
-        <p class="lead">Whole apps install beside the starter as profiles, each with its own shell, mods, menus, icon and theme, and bundle into a standalone release.</p></div>
+        <p class="lead">Whole apps install beside the starter as profiles, each with its own shell, mods, menus, icon and theme, and bundle into a standalone release. <a class="collection-link" href="/apps/">Browse the desktop collection →</a></p></div>
       <div class="big-num" id="app-count"></div>
     </div>
     <div class="plates" id="plates"></div>
@@ -375,7 +375,7 @@ end,</pre></div>
   <section id="experimental">
     <p class="kicker">Experimental apps</p>
     <h2>Real apps, <i>still being built.</i></h2>
-    <p class="lead">Three apps in progress on Moonframe, rough edges included. Read how they're made, or follow along.</p>
+    <p class="lead">Two apps in progress on Moonframe, rough edges included. Read how they're made, or follow along.</p>
     <div class="exp-row" data-id="moonmux">
       <button class="exp-shot" type="button" aria-label="View the Moonmux screenshot full size"><img src="img/moonmux.webp" width="2800" height="1762" loading="lazy" alt="The Moonmux window: spaces and agents on the left, a tab split into three terminal panes, and the Files panel on the right"></button>
       <div class="exp-text"><img src="img/moonmux-icon.png" width="64" height="64" loading="lazy" alt=""><h3>Moonmux</h3><p>A workspace for terminals and coding agents. Every shell and agent keeps running when the window closes.</p><ul><li>Spaces, split panes and an agents sidebar</li><li>Files and Changes panels</li><li>Terminals kept in herdr-core or tmux</li></ul><a class="exp-link" href="https://github.com/moonframehq/moonmux">github.com/moonframehq/moonmux ↗</a></div>
@@ -383,10 +383,6 @@ end,</pre></div>
     <div class="exp-row flip" data-id="moonmail">
       <button class="exp-shot" type="button" aria-label="View the Moonmail screenshot full size"><img src="img/moonmail.webp" width="3000" height="1880" loading="lazy" alt="The Moonmail window with demo mail: mailboxes on the left, a table of messages across the top, and the Correspondence list beside the reader below it"></button>
       <div class="exp-text"><img src="img/moonmail-icon.png" width="64" height="64" loading="lazy" alt=""><h3>Moonmail</h3><p>A local-first mail client built around a separate Correspondence pane, with search, IMAP sync and SMTP sending.</p><ul><li>Correspondence beside the reader</li><li>Persistent, searchable local mail</li><li>Multi-provider sign-in, IMAP and SMTP</li></ul><a class="exp-link" href="https://github.com/moonframehq/moonmail">github.com/moonframehq/moonmail ↗</a></div>
-    </div>
-    <div class="exp-row" data-id="moonmap">
-      <button class="exp-shot" type="button" aria-label="View the Moonmap screenshot full size"><img src="img/moonmap.webp" width="1800" height="1126" loading="lazy" alt="The Moonmap window over San Francisco: a sidebar of places and recents on the left, and the map controls down the right edge"></button>
-      <div class="exp-text"><img src="img/moonmap-icon.png" width="64" height="64" loading="lazy" alt=""><h3>Moonmap</h3><p>A desktop map app with switchable tile providers, place sheets and directions.</p><ul><li>Switchable tile providers</li><li>Search with results pinned on the map</li><li>Place sheets and directions</li></ul><a class="exp-link" href="https://github.com/moonframehq/moonmap">github.com/moonframehq/moonmap ↗</a></div>
     </div>
   </section>
 
@@ -408,6 +404,7 @@ end,</pre></div>
 
 <script src="data/components.js"></script>
 <script src="components-browser.js"></script>
+<script src="data/releases.js"></script>
 <script src="home.js"></script>
 <script src="app-links.js"></script>
 <script src="film.js"></script>

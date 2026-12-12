@@ -1,0 +1,82 @@
+{
+  "release": "1.10.0",
+  "collection": [
+    {
+      "id": "moonmap",
+      "title": "Moonmap",
+      "repository": "moonframehq/moonmap",
+      "version": "1.0.1",
+      "category": "Desktop maps",
+      "intro": "A desktop atlas for finding new places, tracing routes and wandering at street level.",
+      "features": [
+        ["Find a stop", "Search for coffee nearby. Open a pin for photos, a description and details from OpenStreetMap."],
+        ["Choose a route", "Plan a walk, a bike ride or a drive. Follow the route along the streets and save places for later."],
+        ["Look around", "Explore street panoramas where coverage is available. Switch tile providers to change the view."]
+      ],
+      "screens": [
+        ["Map", "/img/full/moonmap.png", "San Francisco with pinned places and recent destinations in the sidebar"],
+        ["Places", "place.png", "Photos and details for the Palace of Fine Arts"],
+        ["Directions", "directions.png", "The route from Union Square to the Palace of Fine Arts"],
+        ["Look Around", "look.png", "A street panorama beside the Louvre in Paris"]
+      ],
+      "cover": "Directions",
+      "note": "My Location works on macOS only. Some maps require an API key. The Windows build is available but untested.",
+      "data": "Map tiles, search, routes and panoramas come from online providers. Coverage depends on the provider and location."
+    },
+    {
+      "id": "commonplace",
+      "category": "Notes & research",
+      "intro": "Keep your journal, sources and linked notes in a folder of Markdown files you can open anywhere.",
+      "features": [
+        ["Capture a thought", "Write in today’s journal. Keep loose ideas in the inbox until you know where they belong."],
+        ["Follow the links", "Read a note beside the pages that mention it. Open several in tabs to compare sources."],
+        ["Build a wiki", "Collect sources, then ask a coding agent to connect them and maintain a wiki in your vault."]
+      ],
+      "screens": [
+        ["Library", "/img/full/commonplace.png", "A note on spaced repetition with its backlinks and related pages"],
+        ["Journal", "journal.png", "Daily outlines with an inbox for new ideas"],
+        ["Workspace", "workspace.png", "A folder tree beside the open notes and wiki tools"],
+        ["Dark mode", "dark.png", "The notes library in dark mode"]
+      ],
+      "video": "tour.mp4",
+      "duration": "1:27",
+      "note": "Read and write notes on your own. Agent chat requires a signed-in Claude Code, Codex or Gemini installation.",
+      "data": "The vault uses Obsidian-compatible Markdown. Its hidden .git folder keeps previous versions, including text you later delete."
+    },
+    {
+      "id": "daybook",
+      "category": "Daily planner",
+      "intro": "Give today a little shape. Keep tasks, events and notes together, with an inbox for everything else.",
+      "features": [
+        ["Start with today", "See what’s scheduled alongside the things you want to get done. Bring tasks over from the inbox."],
+        ["Look ahead", "Open the month to check upcoming events and see where there’s room."],
+        ["Keep notes nearby", "Write down the details of a meeting or a plan in the same window as your schedule."]
+      ],
+      "screens": [
+        ["Today", "today.png", "Today’s events and tasks beside the inbox and a week strip"],
+        ["Calendar", "calendar.png", "The monthly calendar with upcoming events"],
+        ["Notes", "note.png", "A note open in the planner"],
+        ["Dark mode", "dark.png", "Daybook in dark mode"]
+      ],
+      "note": "Daybook starts empty. The screenshots show an example schedule.",
+      "data": "Start by adding a task to the inbox. Give it a date to put it on your schedule."
+    },
+    {
+      "id": "folio",
+      "category": "Markdown editor",
+      "intro": "Write in plain Markdown. Keep a sentence, a paragraph or the whole page in focus.",
+      "features": [
+        ["Find a draft", "Search the library or star the documents you return to most. Restore discarded drafts from the Trash."],
+        ["Stay on the line", "Dim the surrounding text in focus mode. Turn on typewriter mode to keep the current line centered."],
+        ["Read it back", "Preview the finished page. Click the word count to see characters, sentences or reading time."]
+      ],
+      "screens": [
+        ["Library", "/img/full/folio.png", "The document library beside a centered Markdown page"],
+        ["Focus", "focus.png", "The active passage in focus with surrounding text dimmed"],
+        ["Light mode", "light.png", "Folio’s editor in light mode"]
+      ],
+      "note": "Folio opens with sample documents. Start a new one from the library.",
+      "data": "Edits save automatically to local Markdown files. A recovery journal protects changes still waiting to be written."
+    }
+  ]
+}

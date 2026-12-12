@@ -41,33 +41,28 @@ const APPS = [
   ["cutaway","Cutaway","an agent-first video editor: say what to make, an agent you use cuts it on a timeline","Its assistant needs Claude Code, Codex or Gemini, signed in."],
   ["riptide","Riptide","a BitTorrent client for private trackers that keeps every torrent on your VPN","Needs qBittorrent with its Web UI on, or a build with Riptide's own engine."],
 ];
-// The apps that ship on their own (a [release] table in their moonframe.toml),
-// each a Homebrew cask moonframe-<id> and an asset of the apps-v release.
-const RELEASED = {
-  cairn:["Cairn","chat with a coding agent in your folders","Needs Claude Code, Codex or Gemini, signed in."],
-  cinder:["Cinder","run a coding agent in a folder, beside your CLI sessions","Needs Claude Code, Codex or Gemini, signed in."],
-  daybook:["Daybook","a planner for tasks and events, starting empty",""],
-  folio:["Folio","a quiet place to write markdown",""],
-  hangar:["Hangar","parallel coding agents on one repository, each in its own worktree","Needs git."],
-  lantern:["Lantern","a terminal workspace with a process monitor",""],
-  pilot:["Pilot","a desktop app for the pi coding agent","Needs pi installed."],
-  sessions:["Sessions","coding sessions across your repositories",""],
-  switchyard:["Switchyard","coding agents across repositories and worktrees",""],
-  "t3-overview":["T3 Overview","follow local coding agents and their pull requests","New to T3? The app walks you through installing T3 Code and connecting it. Requires Python 3. If your release predates this app, see the <a href=\"https://github.com/moonframehq/moonframe/tree/main/examples/t3-overview\">setup and source instructions</a>."],
-  trellis:["Trellis","a terminal multiplexer around work trees",""],
-  workbench:["Workbench","a terminal, an editor and files, side by side",""],
+// data/releases.js comes from the app manifests. Extra setup for a few apps:
+const setup = {
+  cairn: "Needs Claude Code, Codex or Gemini, signed in.",
+  cinder: "Needs Claude Code, Codex or Gemini, signed in.",
+  hangar: "Needs git.",
+  pilot: "Needs pi installed.",
+  "t3-overview": 'New to T3? The app walks you through installing T3 Code and connecting it. Requires Python 3. See the <a href="https://github.com/moonframehq/moonframe/tree/main/examples/t3-overview">setup and source instructions</a>.',
 };
-const brew = id => `brew install moonframehq/tap/moonframe-${id}`;
+const needsFor = id => setup[id] || APPS.find(([name]) => name === id)?.[3] || "";
+const brew = id => `brew install moonframehq/tap/${RELEASED[id].cask}`;
+const appLink = (id, label) => RELEASED[id]?.page ? `<a href="/${id}/">${label}</a>` : label;
 {
   const pick = document.getElementById("app-pick"), what = document.getElementById("app-what"), code = document.getElementById("app-cmd");
   const choose = id => {
-    const [title, d, needs] = RELEASED[id];
+    const { title, description } = RELEASED[id];
+    const needs = needsFor(id);
     for (const b of pick.children) b.setAttribute("aria-pressed", b.dataset.id === id);
-    what.innerHTML = `<b>${title}</b>: ${d}.${needs ? ` <i>${needs}</i>` : ""}`;
+    what.innerHTML = `<b>${appLink(id, title)}</b> · ${description}.${needs ? ` <i>${needs}</i>` : ""}`;
     code.textContent = brew(id);
     code.nextElementSibling.textContent = "Copy";
   };
-  pick.innerHTML = Object.entries(RELEASED).map(([id, [title]]) =>
+  pick.innerHTML = Object.entries(RELEASED).map(([id, { title }]) =>
     `<button type="button" data-id="${id}" aria-pressed="false">${title}</button>`).join("");
   pick.onclick = e => { const b = e.target.closest("button"); if (b) choose(b.dataset.id); };
   choose("folio");
@@ -81,7 +76,7 @@ function roman(n) {
 }
 document.getElementById("app-count").textContent = APPS.length;
 document.getElementById("plates").innerHTML = APPS.map(([id, title, d], i) =>
-  `<figure class="plate" id="app-${id}" data-i="${i}"><img src="img/${id}.webp" alt="${title}" loading="lazy"><p><span>PL. ${roman(i + 1)}</span><b>${title}.</b> ${d[0].toUpperCase() + d.slice(1)}.</p></figure>`).join("");
+  `<figure class="plate" id="app-${id}" data-i="${i}"><img src="img/${id}.webp" alt="${title}" loading="lazy"><p><span>PL. ${roman(i + 1)}</span><b>${appLink(id, title)}.</b> ${d[0].toUpperCase() + d.slice(1)}.</p></figure>`).join("");
 
 // Plates open full size. The thumbnail shows at once, blurred; the full PNG
 // streams in behind it with a progress bar, then fades over it.
@@ -120,7 +115,8 @@ const PLATES = APPS.map(([id, title, d, needs]) => ({ id, lo:`img/${id}.webp`, f
   // example in place, then open its profile. The link refuses a profile that
   // already exists, so the open runs either way.
   cmd: RELEASED[id] ? brew(id) : `moonframe app link examples/${id} --yes; moonframe --profile ${id}`,
-  how: RELEASED[id] ? `<b>Install ${title}</b> on a Mac; Linux and Windows builds are in the <a href="https://github.com/moonframehq/moonframe/releases?q=apps-v&amp;expanded=true">apps release</a>. ${RELEASED[id][2]}`
+  how: RELEASED[id]?.page ? `<a href="/${id}/#install">Get ${title} for macOS, Windows or Linux →</a> ${needsFor(id)}`
+    : RELEASED[id] ? `<b>Install ${title}</b> on a Mac; Linux and Windows builds are in the <a href="https://github.com/moonframehq/moonframe/releases?q=apps-v&amp;expanded=true">apps release</a>. ${needsFor(id)}`
     : `<b>Run ${title}</b> from a clone of the repository, with Moonframe installed.${needs ? ` ${needs}` : ""}` }));
 const SHOTS = [["week-calendar","Week calendar","Day, week and month, with events"],["palette","Command palette","Spotlight, classic, compact or cards"],
   ["table","Table","Sortable, filterable, paged"],["notification-drawer","Notification drawer","Behind a bell, with a badge"]]
@@ -157,7 +153,7 @@ async function openPlate(i, set = lbSet) {
   loadFull(set[(lbIndex + 1) % set.length].full, () => {});
 }
 function closePlate() { lb.classList.remove("on"); document.body.style.overflow = ""; lbToken++; lb.dispatchEvent(new CustomEvent("plate")); }
-document.getElementById("plates").addEventListener("click", e => { const f = e.target.closest(".plate"); if (f) openPlate(+f.dataset.i, PLATES); });
+document.getElementById("plates").addEventListener("click", e => { if (e.target.closest("a")) return; const f = e.target.closest(".plate"); if (f) openPlate(+f.dataset.i, PLATES); });
 [...document.querySelectorAll("#cstrip img")].forEach((img, i) => img.onclick = () => openPlate(i, SHOTS));
 const EXPERIMENTAL = [...document.querySelectorAll(".exp-row")].map(row => ({ lo:`img/${row.dataset.id}.webp`, full:`img/full/${row.dataset.id}.png`,
   caption:`<b>${row.querySelector("h3").textContent}</b> ${row.querySelector("p").textContent}` }));
