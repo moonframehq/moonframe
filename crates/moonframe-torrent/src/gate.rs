@@ -15,12 +15,16 @@ use serde_json::Value;
 /// The messages any mod may send.
 const OPEN: &[&str] = &[
     // keep-sorted start
+    "check",
+    "check_all",
     "dismiss",
     "filter",
+    "focus",
     "forget_created",
     "page",
     "query",
     "reconnect",
+    "review",
     "select",
     "sort",
     "tab",
@@ -28,7 +32,22 @@ const OPEN: &[&str] = &[
 ];
 
 /// The messages whose sending a dialog waits for, to close.
-const ACTED: &[&str] = &["add", "remove", "rss_add_feed", "rss_rule"];
+const ACTED: &[&str] = &[
+    // keep-sorted start
+    "add",
+    "automation",
+    "connection",
+    "manage",
+    "preferences",
+    "remove",
+    "rss_add_feed",
+    "rss_rule",
+    "save_rule",
+    "server",
+    "set_category",
+    "tags",
+    // keep-sorted end
+];
 
 /// Whether any mod may send `message`.
 pub(crate) fn open(message: &Value) -> bool {
@@ -41,4 +60,11 @@ pub(crate) fn open(message: &Value) -> bool {
 pub(crate) fn acted(message: &Value) -> Option<&'static str> {
     let keys = message.as_object()?;
     ACTED.iter().copied().find(|kind| keys.contains_key(*kind))
+}
+
+/// Luau can send the same whole number as an integer or a double.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub(crate) fn whole(value: &Value) -> Option<u32> {
+    let n = value.as_f64()?;
+    (n.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&n)).then_some(n as u32)
 }

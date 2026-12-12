@@ -2,6 +2,7 @@
 -- passkeys hidden), Peers and Files. The torrent provider fetches only the
 -- open tab's list, every two seconds while it shows.
 
+local checkbox = use "checkbox"
 local empty_state = use "empty-state"
 local key_values = use "key-values"
 local loading = use "loading"
@@ -18,7 +19,7 @@ local TABS = {
 }
 
 -- A click on a file's priority steps to the next: qBittorrent's numbers.
-local NEXT_PRIORITY = { Normal = 6, High = 0, Maximum = 0, Skip = 1 }
+local NEXT_PRIORITY = { Normal = 6, High = 7, Maximum = 0, Skip = 1 }
 
 local function trackers(list: { any })
 	local rows: { any } = {}
@@ -82,19 +83,27 @@ local function peers(list: { any })
 	}
 end
 
-local function files(list: { any })
+local function files(list: { any }, hash: string)
 	local rows: { any } = {}
 	for _, file in list do
 		table.insert(rows, {
 			id = file.id,
-			name = file.name,
+			name = ui.row {
+				align = "center", gap = "small",
+				checkbox {
+					checked = file.priority ~= "Skip", label = file.name,
+					msg = { file_priority = { hash = hash, id = file.id, priority = if file.priority == "Skip" then 1 else 0 } },
+					to = "provider:torrent",
+				},
+				ui.button { "Rename…", small = true, variant = "ghost", msg = { panel = "rename", old = file.name, hashes = { hash } }, to = "toolbar" },
+			},
 			size = file.size,
 			progress = progress { value = file.progress, detail = file.percent, width = 90, height = 4 },
 			priority = pill {
 				label = file.priority,
 				tone = file.priority == "Skip" and "neutral" or "accent",
-				tooltip = "Click: Normal, High, Skip",
-				msg = { file_priority = { id = file.id, priority = NEXT_PRIORITY[file.priority] or 1 } },
+				tooltip = "Click: Normal, High, Maximum, Skip",
+				msg = { file_priority = { hash = hash, id = file.id, priority = NEXT_PRIORITY[file.priority] or 1 } },
 				to = "provider:torrent",
 			},
 		})
@@ -154,7 +163,7 @@ return mod {
 		elseif tab == "peers" then
 			body = peers(selected.peers)
 		else
-			body = files(selected.files)
+			body = files(selected.files, selected.id)
 		end
 		return ui.column {
 			grow = true,

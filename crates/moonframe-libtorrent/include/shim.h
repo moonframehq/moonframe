@@ -21,7 +21,13 @@ struct PeerInfo;
 
 class Session {
 public:
-    explicit Session(Settings const& settings);
+    Session(Settings const& settings, bool paused);
+    void hold(bool paused);
+    bool bound(Settings const& settings) const;
+    rust::Vec<uint8_t> export_torrent(rust::Str hash) const;
+    int64_t dht_nodes() const { return dht_nodes_; }
+    void move_storage(rust::Str hash, rust::Str path);
+    void rename_file(rust::Str hash, int32_t index, rust::Str path);
     ~Session();
 
     void apply(Settings const& settings);
@@ -57,6 +63,7 @@ private:
     void load_resume();
 
     std::unique_ptr<lt::session> session_;
+    int64_t dht_nodes_ = 0;
     std::string state_dir_;
     std::string listen_error_;
     std::string external_v4_;
@@ -67,7 +74,7 @@ private:
     std::set<std::string> check_only_;
 };
 
-std::unique_ptr<Session> new_session(Settings const& settings);
+std::unique_ptr<Session> new_session(Settings const& settings, bool paused);
 rust::String libtorrent_version();
 
 } // namespace riptide

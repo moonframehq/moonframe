@@ -2,12 +2,16 @@
 //! the same Web API qBittorrent answers: `sync/maindata`, `torrents/*`,
 //! `app/preferences` and the rest are answered here, in process, so the
 //! views, the actions and the VPN guard work on either engine unchanged.
-//! The same answers can later be served over HTTP for Sonarr, Radarr and
-//! the like (plans/riptide.md, phase 5).
+//! The loopback API serves a subset to Sonarr and Radarr.
 //!
 //! It announces as `-RT0100-` (Riptide 0.1.0.0), never as another client.
 
+// keep-sorted start
+mod delta;
+mod feeds;
+mod files;
 mod store;
+// keep-sorted end
 
 use {
     crate::qbit::Failure,
@@ -33,35 +37,39 @@ const TRACKERS: Duration = Duration::from_secs(10);
 const RESUME: Duration = Duration::from_secs(60);
 
 pub(crate) struct Native {
+    feeds: feeds::Feeds,
     engine: Engine,
     store: Store,
     file: PathBuf,
-    rid: u64,
+    cursor: delta::Cursor,
     /// Per torrent: its tracker URLs, an error, an unreachable one.
     trackers: BTreeMap<String, (Vec<String>, bool, bool)>,
     trackers_at: Option<Instant>,
     saved_at: Instant,
     problems: Vec<String>,
+    dormant: bool,
 }
 
 impl Native {
     /// Start the engine, its state under `folder` (fast-resume data and the
     /// store), downloading to `~/Downloads/Riptide` unless the store says
     /// otherwise.
-    pub(crate) fn start(folder: &Path) -> Result<Self, String> {
+    pub(crate) fn start(folder: &Path, dormant: bool) -> Result<Self, String> {
         let home = env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         let file = folder.join("native.json");
         let store = Store::load(&file, &home.join("Downloads").join("Riptide"));
-        let engine = Engine::new(&settings(&store, &folder.join("resume")))?;
+        let engine = Engine::start(&settings(&store, &folder.join("resume")), dormant)?;
         Ok(Self {
+            feeds: feeds::Feeds::open(folder.join("rss.json"))?,
             engine,
             store,
             file,
-            rid: 0,
+            cursor: delta::Cursor::default(),
             trackers: BTreeMap::new(),
             trackers_at: None,
             saved_at: Instant::now(),
             problems: Vec::new(),
+            dormant,
         })
     }
 
@@ -69,9 +77,31 @@ impl Native {
         format!("v{VERSION} (libtorrent {})", Engine::version())
     }
 
+    pub(crate) fn hold(&mut self, held: bool) {
+        if !held && self.dormant {
+            self.activate();
+        }
+        self.engine.hold(held);
+    }
+
+    pub(crate) fn verify(&mut self) -> bool {
+        if self.dormant {
+            self.activate();
+        }
+        self.engine
+            .bound(&settings(&self.store, &self.file.with_file_name("resume")))
+    }
+
+    fn activate(&mut self) {
+        self.dormant = false;
+        self.engine
+            .apply(&settings(&self.store, &self.file.with_file_name("resume")));
+    }
+
     fn apply(&mut self) {
-        let resume = self.file.with_file_name("resume");
-        self.engine.apply(&settings(&self.store, &resume));
+        if !self.dormant {
+            self.activate();
+        }
         self.store.save(&self.file);
     }
 
@@ -126,10 +156,10 @@ impl Native {
         };
         let param = |key: &str| given(key).unwrap_or_default();
         match route {
-            "sync/maindata" => Ok(self.maindata()),
+            "sync/maindata" => Ok(self.maindata(Some(param("rid").parse().unwrap_or(0)))),
             // What Sonarr, Radarr and the like read through the Web API.
             "torrents/info" => {
-                let data = self.maindata();
+                let data = self.maindata(None);
                 // Absent: every category; empty: the uncategorized, as
                 // qBittorrent does.
                 let category = given("category");
@@ -174,7 +204,7 @@ impl Native {
                 .into()),
             "torrents/properties" => {
                 let hash = param("hash");
-                let data = self.maindata();
+                let data = self.maindata(None);
                 let fields = data
                     .pointer(&format!("/torrents/{hash}"))
                     .cloned()
@@ -192,7 +222,7 @@ impl Native {
                 }))
             },
             "transfer/info" => {
-                let data = self.maindata();
+                let data = self.maindata(None);
                 Ok(data["server_state"].clone())
             },
             "torrents/trackers" => Ok(self.trackers_of(&param("hash"))),
@@ -212,9 +242,7 @@ impl Native {
                     .map(Value::String)
                     .collect())
             },
-            route if route.starts_with("rss/") => Err(Failure::Body(
-                "RSS runs in qBittorrent; Riptide's own engine has none yet".to_owned(),
-            )),
+            route if route.starts_with("rss/") => self.feeds.read(route),
             _ => Err(Failure::Status(404)),
         }
     }
@@ -232,12 +260,20 @@ impl Native {
         };
         let hashes = self.hashes(&field("hashes"));
         let each = |native: &mut Self, act: fn(&mut Engine, &str) -> bool| {
-            for hash in &hashes {
-                act(&mut native.engine, hash);
+            let failed = hashes
+                .iter()
+                .filter(|hash| !act(&mut native.engine, hash))
+                .count();
+            if failed > 0 {
+                return Err(crate::storage::invalid(&format!(
+                    "{failed} of {} operations failed",
+                    hashes.len()
+                )));
             }
             Ok(String::new())
         };
         match path {
+            route if route.starts_with("rss/") => self.feeds.act(route, field),
             "auth/login" => Ok("Ok.".to_owned()),
             "torrents/start" | "torrents/resume" => each(self, Engine::resume),
             "torrents/stop" | "torrents/pause" => each(self, Engine::pause),
@@ -245,12 +281,21 @@ impl Native {
             "torrents/recheck" => each(self, Engine::recheck),
             "torrents/delete" => {
                 let files = field("deleteFiles") == "true";
+                if files {
+                    self.exclusive(&hashes)?;
+                }
                 for hash in &hashes {
-                    self.engine.remove(hash, files);
+                    if !self.engine.remove(hash, files) {
+                        return Err(crate::storage::invalid("Torrent no longer exists"));
+                    }
                     self.store.torrents.remove(hash);
                 }
                 self.store.save(&self.file);
                 Ok(String::new())
+            },
+            "torrents/setLocation" => self.relocate(&hashes, &field("location")),
+            "torrents/renameFile" => {
+                self.rename(&field("hash"), &field("oldPath"), &field("newPath"))
             },
             "torrents/setCategory" => {
                 let category = field("category");
@@ -326,6 +371,11 @@ impl Native {
             "app/setPreferences" => {
                 let preferences: Value = serde_json::from_str(&field("json"))
                     .map_err(|e| Failure::Body(e.to_string()))?;
+                if preferences.get("rss_processing_enabled").is_some()
+                    || preferences.get("rss_auto_downloading_enabled").is_some()
+                {
+                    self.feeds.configure(&preferences)?;
+                }
                 self.set_preferences(&preferences);
                 Ok(String::new())
             },
@@ -426,111 +476,6 @@ impl Native {
             .collect()
     }
 
-    /// Every torrent, as qBittorrent's `sync/maindata` names its fields:
-    /// always a full update (the provider merges either way).
-    fn maindata(&mut self) -> Value {
-        self.housekeeping();
-        let statuses = self.engine.statuses();
-        self.read_trackers(&statuses);
-        self.rid += 1;
-        let mut torrents = Map::new();
-        let mut trackers: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        let (mut down, mut up, mut peers) = (0i64, 0i64, 0i64);
-        for status in &statuses {
-            let (urls, error, unreachable) =
-                self.trackers.get(&status.hash).cloned().unwrap_or_default();
-            for url in urls {
-                trackers.entry(url).or_default().push(status.hash.clone());
-            }
-            down += i64::from(status.download_rate);
-            up += i64::from(status.upload_rate);
-            peers += i64::from(status.num_peers);
-            torrents.insert(status.hash.clone(), self.fields(status, error, unreachable));
-        }
-        let categories: Map<String, Value> = self
-            .store
-            .categories
-            .keys()
-            .map(|name| {
-                (
-                    name.clone(),
-                    json!({ "name": name, "savePath": self.store.folder(name) }),
-                )
-            })
-            .collect();
-        let listening = self.engine.listen_error().is_empty();
-        json!({
-            "rid": self.rid,
-            "full_update": true,
-            "torrents": torrents,
-            "categories": categories,
-            "tags": self.store.tags,
-            "trackers": trackers,
-            "server_state": {
-                "dl_info_speed": down,
-                "up_info_speed": up,
-                "free_space_on_disk": free_space(Path::new(&self.store.save_path)),
-                "dht_nodes": 0,
-                "connection_status": if listening { "connected" } else { "disconnected" },
-                "use_alt_speed_limits": self.store.alt_speeds,
-                "total_peer_connections": peers,
-                "global_ratio": global_ratio(&statuses),
-                // What trackers said they saw us at, for the leak check.
-                "last_external_address_v4": self.engine.external_address(),
-            },
-        })
-    }
-
-    fn fields(&self, s: &Status, error: bool, unreachable: bool) -> Value {
-        let downloaded = s.all_time_download;
-        let ratio = if downloaded > 0 {
-            #[allow(clippy::cast_precision_loss)]
-            let r = s.all_time_upload as f64 / downloaded as f64;
-            r
-        } else if s.total_done > 0 {
-            #[allow(clippy::cast_precision_loss)]
-            let r = s.all_time_upload as f64 / s.total_done as f64;
-            r
-        } else {
-            0.0
-        };
-        let left = (s.total_wanted - s.total_done).max(0);
-        let eta = if s.download_rate > 0 {
-            left / i64::from(s.download_rate)
-        } else {
-            8_640_000
-        };
-        json!({
-            "name": s.name,
-            "size": s.total_wanted,
-            "total_size": s.total_size,
-            "progress": s.progress,
-            "state": state(s),
-            "dlspeed": s.download_rate,
-            "upspeed": s.upload_rate,
-            "ratio": ratio,
-            "eta": eta,
-            "num_seeds": s.num_seeds,
-            "num_complete": s.num_complete,
-            "num_leechs": (s.num_peers - s.num_seeds).max(0),
-            "num_incomplete": s.num_incomplete,
-            "category": self.store.category(&s.hash),
-            "tags": self.store.torrent_tags(&s.hash).join(", "),
-            "tracker": s.current_tracker,
-            "private": s.is_private,
-            "has_metadata": s.has_metadata,
-            "has_tracker_error": error,
-            "has_tracker_warning": false,
-            "has_other_announce_error": unreachable,
-            "added_on": s.added_time,
-            "completion_on": if s.completed_time > 0 { s.completed_time } else { -1 },
-            "seeding_time": s.seeding_seconds,
-            "uploaded": s.all_time_upload,
-            "downloaded": s.all_time_download,
-            "save_path": s.save_path,
-        })
-    }
-
     fn trackers_of(&self, hash: &str) -> Value {
         let private = self
             .engine
@@ -613,6 +558,7 @@ impl Native {
             "upnp": self.store.upnp,
             "lsd": self.store.lsd,
             "dht": self.store.dht,
+            "dl_limit": self.store.down,"up_limit":self.store.up,"alt_dl_limit":self.store.alt_down,"alt_up_limit":self.store.alt_up,
             "save_path": self.store.save_path,
             "proxy_type": if self.store.proxy.is_empty() { "None" } else { "SOCKS5" },
             "proxy_ip": self.store.proxy.rsplit_once(':').map_or("", |(host, _)| host),
@@ -620,8 +566,12 @@ impl Native {
             "proxy_peer_connections": !self.store.proxy.is_empty(),
             "proxy_bittorrent": !self.store.proxy.is_empty(),
             "proxy_hostname_lookup": true,
-            "rss_processing_enabled": false,
-            "rss_auto_downloading_enabled": false,
+            "rss_processing_enabled": self.feeds.enabled(),
+            "rss_auto_downloading_enabled": self.feeds.auto(),
+            "queueing_enabled":false,
+            "max_ratio_enabled":false,
+            "max_seeding_time_enabled":false,
+            "max_inactive_seeding_time_enabled":false,
         })
     }
 
@@ -682,6 +632,7 @@ impl Native {
                 self.store.proxy.clear();
             }
         }
+        self.store.limits(preferences);
         if let Some(path) = preferences.get("save_path").and_then(Value::as_str) {
             self.store.save_path = path.to_owned();
         }
@@ -708,7 +659,7 @@ fn settings(store: &Store, resume: &Path) -> Settings {
     let (down, up) = if store.alt_speeds {
         (store.alt_down, store.alt_up)
     } else {
-        (0, 0)
+        (store.down, store.up)
     };
     Settings {
         listen_interfaces: listen,
@@ -840,15 +791,16 @@ impl Native {
     /// this computer's own address).
     fn download(&self, url: &str) -> Result<Vec<u8>, String> {
         let refused = "Riptide fetches .torrent links only when the VPN carries all traffic: add the file or a magnet link instead";
-        if !self.store.proxy.is_empty() {
-            return Err(refused.to_owned());
-        }
-        if !self.store.interface.is_empty()
-            && crate::vpn::default_route().as_deref() != Some(self.store.interface.as_str())
-        {
+        if !self.http_allowed() {
             return Err(refused.to_owned());
         }
         download(url)
+    }
+
+    fn http_allowed(&self) -> bool {
+        self.store.proxy.is_empty()
+            && (self.store.interface.is_empty()
+                || crate::vpn::default_route().as_deref() == Some(self.store.interface.as_str()))
     }
 }
 

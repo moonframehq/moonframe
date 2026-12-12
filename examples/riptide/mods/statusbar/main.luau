@@ -23,6 +23,9 @@ local function guard_item(vpn: any): any
 	if state == "protected" then
 		item.text = `VPN · {vpn.interface} · {vpn.address}`
 		item.tone = "success"
+	elseif state == "unverified" then
+		item.text = "VPN status unknown"
+		item.tone = "danger"
 	elseif state == "binding" then
 		item.text = `Binding to {vpn.interface}…`
 		item.tone = "accent"
@@ -86,7 +89,7 @@ return mod<<State>> {
 			open = state.open,
 			dismiss = "vpn-close",
 			title = "VPN & privacy",
-			subtitle = "Torrent traffic only leaves through the VPN",
+			subtitle = "Network binding, port forwarding and leak checks",
 			icon = "shield",
 			width = 520,
 			riptide_vpn { vpn = vpn, port = state.port, proxy = state.proxy, menu = state.menu, to = "statusbar" },
@@ -125,6 +128,9 @@ return mod<<State>> {
 			table.insert(left, { icon = "plug", text = `Port {vpn.port}`, tone = "success", mono = true, msg = "vpn-open" })
 		end
 		table.insert(left, connection)
+		if status.problem then
+			table.insert(left, { icon = "triangle-alert", text = "Engine error", tone = "danger", tooltip = status.problem })
+		end
 		table.insert(left, { icon = "network", text = `DHT {status.dht} nodes`, tone = "muted" })
 		table.insert(left, { icon = "server", text = `{engine.name} {engine.version}`, tone = "muted", tooltip = engine.url })
 		local bar = status_bar {

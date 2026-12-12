@@ -29,7 +29,8 @@ local PROVIDER = "provider:torrent"
 -- How each state reads, in the sheet and the status bar.
 local STATES = {
 	off = { icon = "shield", tone = "warning", title = "The guard is off", text = "qBittorrent uses whatever connection this computer has." },
-	protected = { icon = "shield", tone = "success", title = "Protected", text = "Every torrent goes through the VPN." },
+	unverified = { icon = "triangle-alert", tone = "danger", title = "Status unknown", text = "The engine is unreachable. Riptide cannot confirm that transfers stopped." },
+	protected = { icon = "shield", tone = "success", title = "Binding verified", text = "The engine reports the requested network settings." },
 	binding = { icon = "loader-circle", tone = "accent", title = "Binding qBittorrent", text = "Telling qBittorrent to use the VPN only." },
 	blocked = { icon = "shield", tone = "danger", title = "VPN down: torrents stopped", text = "They start again on their own when it is back." },
 	exposed = { icon = "triangle-alert", tone = "danger", title = "VPN down, kill switch off", text = "qBittorrent stays bound to the VPN's interface, but torrents keep trying." },

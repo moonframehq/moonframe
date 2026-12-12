@@ -1,7 +1,5 @@
-//! The `torrent` native provider: Riptide's torrents. For now its engine is
-//! a qBittorrent the user already runs, read over qBittorrent's Web API, so
-//! Riptide works on every private tracker that lists qBittorrent; a native
-//! engine comes later behind the same data (plans/riptide.md).
+//! Riptide's torrent provider. It drives qBittorrent over the Web API or,
+//! with torrent-native, an in-process libtorrent session.
 //!
 //! Settings (provider.toml `[settings]`), each overridden by an environment
 //! variable: `url` (`RIPTIDE_QBITTORRENT_URL`, default
@@ -22,9 +20,14 @@
 //!   "Untagged" or "Trackerless".
 //! - `choice`: `{ filter = { kind, id }, query, sort, descending, selected,
 //!   tab }`
-//! - `rows`: the torrents the filter and search let through, sorted: `{ id,
+//! - `rows`: virtual list of the filtered torrents in sort order: `{ id,
 //!   name, size, progress (0-1), percent, status, icon, tone, tracker, seeds,
-//!   peers, down, up, ratio, eta, category, tags, private }`
+//!   peers, down, up, ratio, eta, category, tags, private, checked, hit_and_run }`
+//! - `checked`: virtual list of visible checked hashes. `check_all = true`
+//!   selects the filtered list and false clears it.
+//! - `selection`: the toolbar target, with a name, count, risk count and
+//!   `hashes`. Pass the latter unchanged to actions. Multi-row targets are
+//!   tied to the current selection so old dialogs cannot act on a new one.
 //! - `total`: how many torrents there are in all
 //! - `selected`: the chosen torrent, or nil: `{ id, name, general = { {
 //!   label, value } }, trackers, files, peers }` (only the open tab's list
@@ -60,18 +63,27 @@
 
 // keep-sorted start
 mod actions;
+mod automation;
 mod built;
 mod creator;
+mod dispatch;
 mod format;
 mod gate;
+mod library;
 mod metainfo;
 #[cfg(feature = "native")]
 mod migrate;
 mod model;
 #[cfg(feature = "native")]
 mod native;
+mod policies;
+mod preferences;
+mod profiles;
+mod publication;
 mod qbit;
 mod rss;
+mod servers;
+mod storage;
 mod sync;
 mod tools;
 mod view;
@@ -106,9 +118,18 @@ pub fn native() -> Box<dyn Native> {
 
 #[derive(Default)]
 struct Provider {
+    servers: servers::Servers,
+    automation: automation::Automation,
+    feed_url: String,
     client: Option<Client>,
     data: Maindata,
     choice: Choice,
+    checked: std::collections::BTreeSet<String>,
+    password: Option<(String, String)>,
+    action_error: Option<String>,
+    preferences: Value,
+    policies: policies::Policies,
+    library: library::Library,
     version: String,
     api: actions::Api,
     notices: Vec<Notice>,
@@ -121,7 +142,7 @@ struct Provider {
     details: Option<(String, String, Value)>,
     fetched: Option<Instant>,
     /// What was published last.
-    last: Option<String>,
+    last: Option<Data>,
     guard: Option<vpn::Guard>,
     /// What the last .torrent files looked into hold.
     inspected: Value,
@@ -145,12 +166,37 @@ struct Provider {
     /// Cross-seeds being checked, and when each was added: started once
     /// every piece is there.
     cross_seeds: Vec<(String, Instant)>,
+    #[cfg(feature = "native")]
+    migration: Option<migrate::Migration>,
     /// qBittorrent's Web API, served by the native engine for *arr apps.
     #[cfg(feature = "native")]
     web_api: Option<(webapi::Server, webapi::Gate)>,
 }
 
 impl Provider {
+    fn step(&mut self) {
+        self.notices.retain(|notice| notice.at.elapsed() < NOTICE);
+        self.refresh();
+        self.guard_tick();
+        self.seed_when_created();
+        self.finish_cross_seeds();
+        self.read_rss();
+        self.library.step(self.client.as_mut(), self.connected);
+        #[cfg(feature = "native")]
+        self.answer_api();
+        #[cfg(feature = "native")]
+        self.import_step();
+        self.automate();
+        #[cfg(feature = "native")]
+        if let Some(Client::Native(engine)) = &mut self.client {
+            let held = self.guard.as_ref().is_some_and(vpn::Guard::holds);
+            if let Some((level, message)) = engine.poll_feeds(held) {
+                self.rss_at = None;
+                self.notify(level, message, String::new());
+            }
+        }
+    }
+
     fn connect(&mut self) -> Result<(), Failure> {
         let Some(client) = &mut self.client else {
             return Ok(());
@@ -180,7 +226,14 @@ impl Provider {
             };
             let answer = client.get_json(&format!("sync/maindata?rid={}", self.data.rid))?;
             self.data.apply(&answer);
-            self.fetch_details()
+            self.automation.observe(&self.data, &answer);
+            self.checked
+                .retain(|hash| self.data.torrents.contains_key(hash));
+            if let Err(failure) = self.fetch_details() {
+                self.details = None;
+                tracing::warn!("torrent details: {failure}");
+            }
+            Ok::<(), Failure>(())
         })();
         match result {
             Ok(()) => {
@@ -235,90 +288,6 @@ impl Provider {
         Ok(())
     }
 
-    fn published(&self) -> Value {
-        // Rows are built again only for the torrents that changed.
-        let mut built = self.built.borrow_mut();
-        built.update(&self.data);
-        let built = &*built;
-        let all = built.torrents();
-        let mut shown: Vec<_> = all
-            .iter()
-            .filter(|t| view::shown(&self.data, &self.choice, t))
-            .collect();
-        view::sort(&mut shown, &self.choice.sort, self.choice.descending);
-        let rows: Vec<Value> = shown.iter().map(|t| built.row(t)).collect();
-        let selected = self
-            .choice
-            .selected
-            .as_ref()
-            .and_then(|hash| all.iter().find(|t| &t.hash == hash))
-            .map(|torrent| {
-                let mut out = json!({
-                    "id": torrent.hash,
-                    "name": torrent.name,
-                    "general": view::general(torrent, now()),
-                    "private": torrent.private == Some(true),
-                    "ratio": format::ratio(torrent.ratio),
-                    "seeded": format::duration(torrent.seeding_time),
-                    "hit_and_run": view::hit_and_run(torrent),
-                    "stopped": torrent.activity() == model::Activity::Stopped,
-                    "category": torrent.category,
-                    "tags": torrent.tags,
-                });
-                if let Some((hash, tab, rows)) = &self.details
-                    && hash == &torrent.hash
-                {
-                    out[tab.as_str()] = rows.clone();
-                }
-                out
-            });
-        let name = self.client.as_ref().map_or("qBittorrent", Client::name);
-        let url = self
-            .client
-            .as_ref()
-            .map(|c| c.url().to_owned())
-            .unwrap_or_default();
-        json!({
-            "engine": {
-                "kind": if name == "qBittorrent" { "qbittorrent" } else { "native" },
-                "name": name,
-                "version": self.version,
-                "url": url,
-                "connected": self.connected,
-                "error": self.error,
-            },
-            "status": view::status(&self.data.server),
-            "filters": view::filters(&self.data, all),
-            "choice": {
-                "filter": { "kind": self.choice.filter_kind, "id": self.choice.filter_id },
-                "query": self.choice.query,
-                "sort": self.choice.sort,
-                "descending": self.choice.descending,
-                "selected": self.choice.selected,
-                "tab": self.choice.tab,
-                "page": self.choice.page,
-            },
-            "rows": rows,
-            "total": all.len(),
-            "selected": selected,
-            "notices": self.notices.iter().map(Notice::json).collect::<Vec<_>>(),
-            "vpn": self.guard.as_ref().map(vpn::Guard::json),
-            "creating": self.creating.as_ref().map(tools::job_json),
-            "rss": self.rss,
-            "acted": { "seq": self.acted.0, "kind": self.acted.1 },
-            "trackers": if self.choice.page == "trackers" { view::tracker_page(&self.data, all) } else { Value::Null },
-        })
-    }
-
-    fn publish(&mut self, host: &Handle) {
-        let value = self.published();
-        let line = value.to_string();
-        if self.last.as_ref() != Some(&line) {
-            host.publish_json(&value);
-            self.last = Some(line);
-        }
-    }
-
     /// Take a message from a mod. Returns whether the open tab must be
     /// fetched again at once.
     fn receive_json(&mut self, message: &Value) -> bool {
@@ -326,6 +295,28 @@ impl Provider {
             return false;
         };
         let text = |value: &Value| value.as_str().unwrap_or("").to_owned();
+        if message.contains_key("filter") || message.contains_key("query") {
+            self.checked.clear();
+        }
+        if let Some(hash) = message.get("check").and_then(Value::as_str)
+            && self.data.torrents.contains_key(hash)
+            && !self.checked.remove(hash)
+        {
+            self.checked.insert(hash.to_owned());
+        }
+        if let Some(list) = message.get("check_all") {
+            self.checked = if list == true {
+                self.visible_hashes(false)
+            } else {
+                list.as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .filter(|h| self.data.torrents.contains_key(*h))
+                    .map(str::to_owned)
+                    .collect()
+            };
+        }
         if let Some(filter) = message.get("filter").and_then(Value::as_object) {
             self.choice.filter_kind = filter
                 .get("kind")
@@ -346,6 +337,16 @@ impl Provider {
             }
         }
         let mut fetch = false;
+        if let Some(hash) = message.get("focus").and_then(Value::as_str)
+            && self.data.torrents.contains_key(hash)
+        {
+            self.choice = Choice {
+                selected: Some(hash.to_owned()),
+                ..Choice::default()
+            };
+            self.checked.clear();
+            return true;
+        }
         if let Some(select) = message.get("select") {
             let hash = select.as_str().map(str::to_owned);
             self.choice.selected = if hash == self.choice.selected {
@@ -354,6 +355,15 @@ impl Provider {
                 hash
             };
             fetch = true;
+        }
+        if let Some(review) = message.get("review")
+            && let Some(group @ ("trackers" | "error" | "risk" | "inactive" | "eligible")) =
+                review["group"].as_str()
+        {
+            self.choice.review = group.to_owned();
+            self.choice.offset = gate::whole(&review["offset"])
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or_default();
         }
         if let Some(page) = message.get("page").and_then(Value::as_str) {
             self.choice.page = page.to_owned();
@@ -385,43 +395,103 @@ impl Native for Provider {
             self.serve_api(&settings);
         }
         self.settings = settings;
-        self.guard = Some(vpn::Guard::new(vpn::file(), client.url()));
-        self.client = Some(client);
-        self.refresh();
+        self.servers =
+            servers::Servers::open(vpn::file().with_file_name("servers.json"), client.url())?;
+        self.prepare_server(self.servers.guard_file(client.url()), client)?;
         self.publish(host);
         Ok(())
     }
 
     fn tick(&mut self, host: &Handle) {
-        self.notices.retain(|notice| notice.at.elapsed() < NOTICE);
-        self.refresh();
-        self.guard_tick();
-        self.seed_when_created();
-        self.finish_cross_seeds();
-        self.read_rss();
-        #[cfg(feature = "native")]
-        self.answer_api();
+        if self.finish_login() {
+            host.send("servers", Data::String("reset".into()));
+            host.send("automation", Data::String("reset".into()));
+        }
+        self.step();
+        self.background_notices();
         self.publish(host);
     }
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
-        let message = to_json(&message);
+        let mut message = to_json(&message);
         if !gate::open(&message) && !self.writers.allows(from) {
             tracing::warn!("torrent: {from} is not among the provider's writers");
             return;
         }
-        if let Some(kind) = gate::acted(&message) {
-            self.acted.0 += 1;
-            self.acted.1 = kind;
+        if message.get("feed_url").is_some() {
+            self.feed_url = message["value"].as_str().unwrap_or("").trim().to_owned();
+            return;
+        }
+        if message.get("rss_add_feed").is_some() {
+            message["rss_add_feed"] = json!({"url":self.feed_url});
+        }
+        if !self.expand_batch(&mut message) {
+            self.notify(
+                "error",
+                "Selection changed".into(),
+                "Review the selected torrents and try again.".into(),
+            );
+            self.publish(host);
+            return;
+        }
+        if let Some(request) = message.get("library") {
+            self.library_request(request, host, from);
+            self.publish(host);
+            return;
+        }
+        if message.get("save_rule").is_some() {
+            self.save_rule(&message);
+            self.publish(host);
+            return;
+        }
+        let before = self.acted.0;
+        if self.configure(&message) {
+            if before != self.acted.0 {
+                let reset = || Data::String("reset".into());
+                match self.acted.1 {
+                    "automation" => host.send("automation", reset()),
+                    "server" if self.choice.page == "torrents" => {
+                        host.send("servers", reset());
+                        host.send("automation", reset());
+                    },
+                    _ => {},
+                }
+            }
+            self.publish(host);
+            return;
         }
         // Several adds in one click (cross-seeds, each at its own folder).
         if let Some(Value::Array(adds)) = message.get("add") {
-            for add in adds {
-                if let Some(action) = actions::parse(&json!({ "add": add }), None) {
-                    self.act(&action);
+            let mut failed = Vec::new();
+            for (index, add) in adds.iter().enumerate() {
+                if !actions::parse(&json!({ "add": add }), None)
+                    .is_some_and(|action| self.act(&action))
+                {
+                    failed.push(index + 1);
                 }
             }
+            if failed.is_empty() && !adds.is_empty() {
+                self.acknowledge(&message);
+            } else if let Ok(answer) = moonframe_providers::from_json(&json!({"retry_add":failed}))
+            {
+                host.send(moonframe_providers::owner(from), answer);
+            }
             self.refresh();
+            if failed.is_empty()
+                && let Some(hash) = message.get("review_files").and_then(Value::as_str)
+                && self.data.torrents.contains_key(hash)
+            {
+                self.choice = Choice {
+                    selected: Some(hash.to_owned()),
+                    tab: "files".to_owned(),
+                    ..Choice::default()
+                };
+                self.checked.clear();
+                self.fetched = None;
+                if let Err(e) = self.fetch_details() {
+                    self.notify("error", "Could not load files".to_owned(), e.to_string());
+                }
+            }
             self.publish(host);
             return;
         }
@@ -457,8 +527,12 @@ impl Native for Provider {
                 },
             }
         }
+        let message = self.bulk_action(message);
         if let Some(action) = actions::parse(&message, self.choice.selected.as_deref()) {
-            self.act(&action);
+            if self.act(&action) {
+                self.acknowledge(&message);
+            }
+            self.fetched = None;
             // What it changed shows at the next sync; ask for it now.
             self.refresh();
             self.publish(host);
@@ -569,35 +643,15 @@ impl Provider {
     /// `cancel_create = true`, `forget_created = true`. Returns whether it
     /// was one.
     fn receive_tool(&mut self, message: &Value) -> bool {
-        #[cfg(feature = "native")]
-        if let Some(from) = message.get("import_qbittorrent") {
-            // Where qBittorrent is: the message's, else provider.toml's.
-            let account = account(if from.get("url").is_some() {
-                from
-            } else {
-                &self.settings
-            });
-            let stop_there = from.get("stop").and_then(Value::as_bool).unwrap_or(true);
-            let result = match &mut self.client {
-                Some(client @ Client::Native(_)) => {
-                    migrate::from_qbittorrent(account, client, stop_there)
-                },
-                _ => Err(Failure::Body(
-                    "switch to Riptide's own engine first".to_owned(),
-                )),
-            };
-            match result {
-                Ok(report) => self.notify(
-                    "success",
-                    "Moved from qBittorrent".to_owned(),
-                    report.sentence(),
-                ),
-                Err(failure) => self.notify(
-                    "error",
-                    "The move from qBittorrent failed".to_owned(),
-                    failure.to_string(),
-                ),
-            }
+        if let Some(_command) = message.get("import_qbittorrent") {
+            #[cfg(feature = "native")]
+            self.import(_command);
+            #[cfg(not(feature = "native"))]
+            self.notify(
+                "error",
+                "Import unavailable".to_owned(),
+                "Build with torrent-native to import".to_owned(),
+            );
             return true;
         }
         if let Some(download) = message.get("rss_download") {
@@ -607,10 +661,16 @@ impl Provider {
                 None => Err(Failure::Network("not connected".to_owned())),
             };
             match url {
-                Ok(url) => self.act(&actions::Action::Add(actions::Add {
-                    links: vec![url],
-                    ..actions::Add::default()
-                })),
+                Ok(url) => {
+                    if self.act(&actions::Action::Add(actions::Add {
+                        links: vec![url],
+                        ..actions::Add::default()
+                    })) {
+                        self.receive_tool(
+                            &json!({"rss_read":{"path":text("feed"),"id":text("id")}}),
+                        );
+                    }
+                },
                 Err(failure) => self.notify(
                     "error",
                     "RSS: that didn't work".to_owned(),
@@ -622,6 +682,12 @@ impl Provider {
         if let Some(client) = &mut self.client
             && let Some(result) = rss::act(client, message)
         {
+            if result.is_ok() {
+                if message.get("rss_add_feed").is_some() {
+                    self.feed_url.clear();
+                }
+                self.acknowledge(message);
+            }
             match result {
                 Ok(done) if done.is_empty() => {},
                 Ok(done) => self.notify("success", done, String::new()),
@@ -787,12 +853,13 @@ impl Provider {
 
     /// Let the VPN guard watch, bind, stop or start, and tell what it did.
     fn guard_tick(&mut self) {
-        if !self.connected {
-            return;
-        }
         let (Some(guard), Some(client)) = (&mut self.guard, &mut self.client) else {
             return;
         };
+        if !self.connected {
+            guard.disconnected(client);
+            return;
+        }
         if let Some((level, title, body)) = guard.tick(client, &self.data, self.api) {
             self.notify(level, title, body);
         }
@@ -809,128 +876,6 @@ impl Provider {
         });
         let excess = self.notices.len().saturating_sub(3);
         self.notices.drain(..excess);
-    }
-
-    /// Run an action against qBittorrent and say how it went.
-    fn act(&mut self, action: &actions::Action) {
-        // The kill switch holds: what is added stays stopped, nothing starts.
-        let holds = self.guard.as_ref().is_some_and(vpn::Guard::holds);
-        // A cross-seed's folder is the matched torrent's, found here.
-        let crossed;
-        let action = match action {
-            actions::Action::Add(add) if !add.cross_from.is_empty() => {
-                if holds {
-                    // Added stopped, it would skip its check: started later,
-                    // it could download over the other torrent's files.
-                    self.notify(
-                        "error",
-                        "Not cross-seeded".to_owned(),
-                        "The VPN is down: cross-seed once it is back".to_owned(),
-                    );
-                    return;
-                }
-                match tools::cross_folder(&add.files, &add.cross_from, &self.data) {
-                    Ok(folder) => {
-                        // Only the checked .torrent goes in that folder: no
-                        // links, no skipped check, whatever else came with it.
-                        crossed = actions::Action::Add(actions::Add {
-                            files: add.files.clone(),
-                            category: add.category.clone(),
-                            tags: add.tags.clone(),
-                            save_path: folder,
-                            cross_seed: true,
-                            ..actions::Add::default()
-                        });
-                        &crossed
-                    },
-                    Err(problem) => {
-                        self.notify("error", "Not cross-seeded".to_owned(), problem);
-                        return;
-                    },
-                }
-            },
-            _ => action,
-        };
-        let held;
-        let action = match action {
-            actions::Action::Start(_) if holds => {
-                self.notify(
-                    "error",
-                    "The VPN is down".to_owned(),
-                    "Torrents stay stopped until it is back".to_owned(),
-                );
-                return;
-            },
-            actions::Action::Add(add) if holds && (!add.stopped || add.cross_seed) => {
-                held = actions::Action::Add(actions::Add {
-                    stopped: true,
-                    cross_seed: false,
-                    ..add.clone()
-                });
-                &held
-            },
-            _ => action,
-        };
-        let result = match &mut self.client {
-            Some(client) if self.connected => actions::run(client, self.api, action),
-            _ => Err(Failure::Network("not connected".to_owned())),
-        };
-        if let (Ok(_), actions::Action::Add(add)) = (&result, action)
-            && add.cross_seed
-        {
-            let now = Instant::now();
-            self.cross_seeds.extend(
-                tools::hashes(&add.files)
-                    .into_iter()
-                    .map(|hash| (hash, now)),
-            );
-        }
-        let (level, title, body) = match result {
-            Ok(done) => ("success", done, self.subject(action)),
-            Err(failure) => ("error", "That didn't work".to_owned(), failure.to_string()),
-        };
-        if let actions::Action::Remove { hashes, .. } = action
-            && level == "success"
-            && self
-                .choice
-                .selected
-                .as_ref()
-                .is_some_and(|hash| hashes.contains(hash))
-        {
-            self.choice.selected = None;
-        }
-        self.notify(level, title, body);
-    }
-
-    /// The torrent an action was about, by name, for its notice.
-    fn subject(&self, action: &actions::Action) -> String {
-        let hashes = match action {
-            actions::Action::Start(h)
-            | actions::Action::Stop(h)
-            | actions::Action::Reannounce(h)
-            | actions::Action::Recheck(h)
-            | actions::Action::Remove { hashes: h, .. }
-            | actions::Action::Category { hashes: h, .. }
-            | actions::Action::Tags { hashes: h, .. } => h.clone(),
-            actions::Action::FilePriority { hash, .. } => vec![hash.clone()],
-            actions::Action::Add(add) => return add.category.clone(),
-            actions::Action::ToggleAltSpeeds => return String::new(),
-        };
-        let names: Vec<String> = hashes
-            .iter()
-            .filter_map(|hash| self.data.torrents.get(hash))
-            .filter_map(|fields| {
-                fields
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            })
-            .collect();
-        match names.as_slice() {
-            [] => String::new(),
-            [one] => one.clone(),
-            [first, rest @ ..] => format!("{first} and {} more", rest.len()),
-        }
     }
 }
 
@@ -951,7 +896,8 @@ fn engine(settings: &Value) -> Result<Client, String> {
         #[cfg(feature = "native")]
         {
             let folder = vpn::file().with_file_name("native");
-            return native::Native::start(&folder).map(|native| Client::Native(Box::new(native)));
+            return native::Native::start(&folder, true)
+                .map(|native| Client::Native(Box::new(native)));
         }
         #[cfg(not(feature = "native"))]
         return Err(

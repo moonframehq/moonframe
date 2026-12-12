@@ -1,8 +1,7 @@
 -- The RSS page: feeds on the left with their unread counts, the chosen
 -- feed's articles (Download adds one), and the auto-download rules, each
 -- with what a title must and must not hold and the category it lands in.
--- qBittorrent keeps and runs all of it, so rules keep downloading while
--- Riptide is closed.
+-- Rules run on the selected server.
 --
 -- Adding a feed and saving a rule go straight to the provider from the
 -- button clicked, never from `update` (another mod could make it send);
@@ -32,7 +31,8 @@ type Rule = {
 
 type State = {
 	feed: string?,
-	url: string,
+	generation: number,
+	server: string?,
 	editing: Rule?,
 	category_open: boolean,
 	-- The provider's last `acted.seq` seen.
@@ -68,16 +68,16 @@ local function feeds_column(state: State, rss: any)
 		},
 		ui.row {
 			gap = "small",
-			ui.input { id = "riptide-rss-url", value = state.url, placeholder = "Feed URL", grow = true, change = "url" },
+			ui.input { id = `feed-{state.generation}`, secret = true, placeholder = "Feed URL", grow = true, change = { feed_url = true }, to = PROVIDER },
 			icon_button {
 				icon = "plus",
 				tooltip = "Add the feed",
 				size = "small",
-				disabled = state.url == "",
-				msg = if state.url ~= "" then { rss_add_feed = { url = state.url } } else nil,
-				to = if state.url ~= "" then PROVIDER else nil,
+				msg = { rss_add_feed = true },
+				to = PROVIDER,
 			},
 		},
+		if rss.native then ui.text { "Every 15 minutes while Riptide runs. Rules can add unread items immediately.", tone = "muted", size = "small", wrap = true } else nil,
 		#rows > 0 and ui.column(rows) or ui.text { "No feeds yet", tone = "muted", size = "small" },
 	}
 end
@@ -123,6 +123,7 @@ local function articles_column(state: State, rss: any)
 			gap = "small",
 			ui.text { chosen.title, weight = "semibold", truncate = true },
 			ui.spacer(),
+			icon_button { icon = "check", tooltip = "Mark all as read", size = "small", msg = { rss_read = { path = chosen.path } }, to = PROVIDER },
 			icon_button { icon = "refresh-cw", tooltip = "Fetch it now", size = "small", msg = { rss_refresh = chosen.path }, to = PROVIDER },
 			icon_button { icon = "trash-2", tooltip = "Remove the feed", size = "small", tone = "danger", msg = { rss_remove = chosen.path }, to = PROVIDER },
 		},
@@ -172,7 +173,7 @@ local function rule_editor(state: State, rss: any, categories: { any })
 					label = "Options",
 					control = ui.column {
 						gap = "small",
-						checkbox { label = "Regular expressions", checked = rule.regex, msg = "rule-regex" },
+						if rss.native then ui.text { "Select at least one feed", tone = "muted", size = "small" } else checkbox { label = "Regular expressions", checked = rule.regex, msg = "rule-regex" },
 						checkbox { label = "On", checked = rule.enabled, msg = "rule-enabled" },
 					},
 				},
@@ -235,18 +236,25 @@ return mod<<State>> {
 	title = "RSS",
 
 	init = function(previous)
-		return { feed = previous and previous.feed or nil, url = "", editing = nil, category_open = false }
+		return { feed = previous and previous.feed or nil, generation = 0, editing = nil, category_open = false }
 	end,
 
 	update = function(state, msg)
 		local rule = state.editing
 		if type(msg) == "table" and msg.topic == "provider/torrent" then
 			-- The provider took the feed or the rule: clear what sent it.
+			local url = msg.value and msg.value.engine and msg.value.engine.url
+			if url ~= state.server then
+				state.server = url
+				state.feed = nil
+				state.editing = nil
+				state.generation += 1
+			end
 			local acted = msg.value and msg.value.acted
 			if acted and acted.seq ~= state.acted then
 				if state.acted ~= nil then
 					if acted.kind == "rss_add_feed" then
-						state.url = ""
+						state.generation += 1
 					elseif acted.kind == "rss_rule" then
 						state.editing = nil
 					end
@@ -258,8 +266,6 @@ return mod<<State>> {
 		if type(msg) == "table" then
 			if msg.feed then
 				state.feed = msg.feed
-			elseif msg.msg == "url" then
-				state.url = msg.value or ""
 			elseif msg.edit_rule then
 				local existing = msg.edit_rule
 				state.editing = {
@@ -311,7 +317,7 @@ return mod<<State>> {
 		local torrent = app.torrent
 		local rss = torrent and torrent.rss
 		if not rss then
-			return loading { block = true, text = "Reading qBittorrent's feeds…" }
+			return loading { block = true, text = "Reading feeds…" }
 		end
 		if rss.error then
 			return error_state { block = true, title = "Couldn't read the feeds", details = rss.error, retry = { page = "rss" }, to = PROVIDER }

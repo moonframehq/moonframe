@@ -1,4 +1,4 @@
--- Riptide's shell: a strip of pages on the left (Torrents, Trackers, RSS),
+-- Riptide's shell: a strip of pages on the left (Torrents, Trackers, RSS, Library),
 -- the toolbar across the top, and the page. Torrents holds the filters, the
 -- list and the selected torrent's details; the status bar runs along the
 -- bottom of every page. Every mod reads `app.torrent`
@@ -12,7 +12,8 @@ local MENUS: { { title: string, items: { any } } } = {
 		{ label = "Add Torrents…", msg = "open-add", to = "toolbar", shortcut = "secondary-o" },
 		{ label = "Create a Torrent…", msg = "open-create", to = "toolbar", shortcut = "secondary-n" },
 		"-",
-		{ label = "Move Everything from qBittorrent", msg = { import_qbittorrent = { stop = true } }, to = "provider:torrent" },
+		{ label = "Import from qBittorrent…", msg = "import", to = "toolbar" },
+		{ label = "Settings…", msg = "settings", to = "toolbar", shortcut = "secondary-," },
 	} },
 	{ title = "Torrent", items = {
 		{ label = "Start", msg = { start = true }, to = "provider:torrent" },
@@ -27,11 +28,14 @@ local MENUS: { { title: string, items: { any } } } = {
 		{ label = "Torrents", msg = { activity = "torrents" }, shortcut = "secondary-1" },
 		{ label = "Trackers", msg = { activity = "trackers" }, shortcut = "secondary-2" },
 		{ label = "RSS", msg = { activity = "rss" }, shortcut = "secondary-3" },
+		{ label = "Library", msg = { activity = "library" }, shortcut = "secondary-4" },
+		{ label = "Automation", msg = { activity = "automation" }, shortcut = "secondary-5" },
+		{ label = "Servers", msg = { activity = "servers" }, shortcut = "secondary-6" },
 		"-",
 		{ label = "Show or Hide the Filters", msg = "toggle-left", shortcut = "secondary-s" },
 		{ label = "Show or Hide the Details", msg = "toggle-bottom", shortcut = "secondary-i" },
 		"-",
-		{ label = "VPN & Privacy…", msg = "vpn-open", to = "statusbar", shortcut = "secondary-," },
+		{ label = "VPN & Privacy…", msg = "vpn-open", to = "statusbar" },
 		{ label = "Run the Leak Check", msg = { leak_check = true }, to = "provider:torrent" },
 		"-",
 		{ label = "Reconnect to qBittorrent", msg = { reconnect = true }, to = "provider:torrent", shortcut = "secondary-r" },
@@ -46,6 +50,9 @@ local PAGES = {
 	{ id = "torrents", icon = "layers", tooltip = "Torrents" },
 	{ id = "trackers", icon = "network", tooltip = "Trackers" },
 	{ id = "rss", icon = "inbox", tooltip = "RSS" },
+	{ id = "library", icon = "hard-drive", tooltip = "Library" },
+	{ id = "automation", icon = "workflow", tooltip = "Automation" },
+	{ id = "servers", icon = "server", tooltip = "Servers" },
 }
 
 type State = {
@@ -59,7 +66,7 @@ return mod<<State>> {
 
 	about = {
 		version = "0.1",
-		description = "A BitTorrent client for private-tracker seeding, bound to a VPN. Runs on a qBittorrent you have.",
+		description = "A BitTorrent client for private-tracker seeding, bound to a VPN. Runs with qBittorrent or the built-in libtorrent engine.",
 		website = "https://github.com/moonframehq/moonframe",
 		copyright = "MIT licensed",
 	},

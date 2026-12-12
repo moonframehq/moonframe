@@ -1,198 +1,272 @@
-//! Moving from qBittorrent to Riptide's own engine without downloading a
-//! byte again: every torrent's .torrent (qBittorrent's `torrents/export`),
-//! added where its files already are with the check skipped, under the
-//! same category, tags and file priorities, stopped if it was.
-//! qBittorrent's copy can then be stopped, so one client, not two,
-//! announces for each torrent; a stop that fails is reported, and moving
-//! again stops it then.
-
+//! A read-only preview, then one stopped import per tick. Never stop an
+//! existing duplicate. A failed handoff leaves the destination stopped.
 use {
     crate::{
+        Provider, account,
         actions::Api,
-        qbit::{Account, Client, Failure, Remote},
+        metainfo,
+        qbit::{Client, Failure},
+        storage::{folder, invalid, local, relative},
     },
-    serde_json::Value,
-    std::collections::BTreeMap,
+    serde_json::{Value, json},
+    std::{
+        collections::{BTreeMap, VecDeque},
+        path::Path,
+    },
 };
 
-/// How a move went.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Report {
-    pub moved: usize,
-    pub already: usize,
-    /// Magnets still fetching their metadata: nothing to export yet.
-    pub waiting: usize,
-    pub failed: Vec<String>,
-    /// Here, but still running in qBittorrent: its stop failed.
-    pub not_stopped: Vec<String>,
+pub(crate) struct Migration {
+    remote: Client,
+    stop_path: &'static str,
+    queue: VecDeque<Value>,
+    total: usize,
+    copied: usize,
+    skipped: usize,
+    issues: Vec<String>,
+    running: bool,
+    stop: bool,
+    categories: Value,
 }
 
-impl Report {
-    pub(crate) fn sentence(&self) -> String {
-        let mut words = format!("{} moved", self.moved);
-        if self.already > 0 {
-            words.push_str(&format!(", {} already here", self.already));
+fn validate_files(root: &Path, files: &Value) -> Result<(), Failure> {
+    let files = files
+        .as_array()
+        .filter(|a| !a.is_empty())
+        .ok_or_else(|| invalid("No file list"))?;
+    for file in files {
+        if file["priority"] == 0 {
+            continue;
         }
-        if self.waiting > 0 {
-            words.push_str(&format!(
-                ", {} still fetching metadata (move them later)",
-                self.waiting
+        let name = file["name"]
+            .as_str()
+            .filter(|n| relative(n))
+            .ok_or_else(|| invalid("Unsafe file name"))?;
+        let path = root.join(name);
+        if !path.is_file() || path.metadata().ok().map(|m| m.len()) != file["size"].as_u64() {
+            return Err(invalid(
+                "Local files missing or incomplete. Finish downloading in qBittorrent first.",
             ));
         }
-        if !self.failed.is_empty() {
-            words.push_str(&format!(
-                ", {} failed ({})",
-                self.failed.len(),
-                self.failed.join("; ")
-            ));
-        }
-        if !self.not_stopped.is_empty() {
-            words.push_str(&format!(
-                ", {} still running in qBittorrent ({}): move again to stop them",
-                self.not_stopped.len(),
-                self.not_stopped.join("; ")
-            ));
-        }
-        words
     }
+    Ok(())
 }
 
-/// Move every torrent of the qBittorrent at `account` into `native`;
-/// `stop_there` stops each in qBittorrent once it is here.
-pub(crate) fn from_qbittorrent(
-    account: Account,
-    native: &mut Client,
-    stop_there: bool,
-) -> Result<Report, Failure> {
-    let mut remote = Remote::new(account);
-    if !remote.is_open() {
-        remote.login()?;
+impl Migration {
+    #[cfg(test)]
+    pub(crate) fn into_source(self) -> Client {
+        self.remote
     }
-    // Categories first, with their folders.
-    let categories = remote.get_json("torrents/categories")?;
-    for (name, category) in categories.as_object().into_iter().flatten() {
-        let path = category
-            .get("savePath")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        native.post_form("torrents/createCategory", &[
-            ("category", name),
-            ("savePath", path),
-        ])?;
-    }
-    let here = native.get_json("sync/maindata?rid=0")?;
-    let torrents = remote.get_json("torrents/info")?;
-    let stop_path = if remote
-        .get_text("app/webapiVersion")
-        .is_ok_and(|v| Api::parse(&v).stop_start())
-    {
-        "torrents/stop"
-    } else {
-        "torrents/pause"
-    };
-    let mut report = Report::default();
-    for torrent in torrents.as_array().into_iter().flatten() {
-        let text = |key: &str| {
-            torrent
-                .get(key)
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned()
+
+    pub(crate) fn preview(mut remote: Client) -> Result<Self, Failure> {
+        if !local(remote.url()) {
+            return Err(invalid(
+                "Import requires a local qBittorrent and local files",
+            ));
+        }
+
+        if !remote.is_open() {
+            remote.login()?;
+        }
+        let categories = remote.get_json("torrents/categories")?;
+        let queue: VecDeque<Value> = serde_json::from_value(remote.get_json("torrents/info")?)
+            .map_err(|_| invalid("No torrent list"))?;
+        let stop_path = if Api::parse(&remote.get_text("app/webapiVersion")?).stop_start() {
+            "torrents/stop"
+        } else {
+            "torrents/pause"
         };
+        Ok(Self {
+            remote,
+            stop_path,
+            total: queue.len(),
+            queue,
+            copied: 0,
+            skipped: 0,
+            issues: Vec::new(),
+            running: false,
+            stop: false,
+            categories,
+        })
+    }
+
+    pub(crate) fn json(&self) -> Value {
+        let sample: Vec<_> = self
+            .queue
+            .iter()
+            .take(5)
+            .map(|row| json!({"name":row["name"],"path":row["save_path"]}))
+            .collect();
+        json!({
+            "total":self.total, "sample":sample, "running":self.running,
+            "done":self.total-self.queue.len(), "copied":self.copied, "skipped":self.skipped,
+            "issues":self.issues.len(), "last":self.issues.last(), "source":self.remote.url(),
+            "report":self.issues.iter().take(100).cloned().collect::<Vec<_>>().join("\n"),
+        })
+    }
+
+    fn copy(&mut self, native: &mut Client, item: &Value) -> Result<(), Failure> {
+        let text = |key: &str| item[key].as_str().unwrap_or("");
         let hash = text("hash");
-        let name = text("name");
-        let state = text("state");
-        let stopped = state.starts_with("stopped") || state.starts_with("paused");
-        let running_there = stop_there && !stopped;
-        if here.pointer(&format!("/torrents/{hash}")).is_some() {
-            report.already += 1;
-            // Moved before, its stop there may have failed: try it again.
-            if running_there {
-                stop(&mut remote, stop_path, &hash, &name, &mut report);
-            }
-            continue;
+        if hash.len() != 40 || !hash.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return Err(invalid("Invalid torrent ID"));
         }
-        // A magnet without metadata has no .torrent to export yet.
-        if torrent.get("has_metadata").and_then(Value::as_bool) == Some(false) {
-            report.waiting += 1;
-            continue;
+        let save = text("save_path");
+        folder(save)?;
+        if !Path::new(save).is_dir() {
+            return Err(invalid("Local download folder missing"));
         }
-        let fetched = remote
-            .get_bytes(&format!("torrents/export?hash={hash}"))
-            .and_then(|bytes| {
-                Ok((
-                    bytes,
-                    priorities(&remote.get_json(&format!("torrents/files?hash={hash}"))?),
-                ))
-            });
-        let (bytes, priorities) = match fetched {
-            Ok(fetched) => fetched,
-            Err(failure) => {
-                report.failed.push(format!("{name}: {failure}"));
-                continue;
-            },
-        };
-        // Skipped files are not on disk: only a torrent with every file
-        // there may seed unchecked.
-        let done = torrent
-            .get("progress")
-            .and_then(Value::as_f64)
-            .unwrap_or(0.0)
-            >= 1.0
-            && !priorities.contains_key(&0);
-        let save_path = text("save_path");
+        let current = self
+            .remote
+            .get_json(&format!("torrents/info?hashes={hash}"))?;
+        let live = &current[0];
+        if live["hash"] != hash
+            || live["save_path"] != save
+            || live["progress"].as_f64() != Some(1.0)
+        {
+            return Err(invalid(
+                "Changed or incomplete since preview. Preview again when complete.",
+            ));
+        }
+        let files = self
+            .remote
+            .get_json(&format!("torrents/files?hash={hash}"))?;
+        validate_files(Path::new(save), &files)?;
+        let bytes = self.remote.export(hash)?;
+        let info = metainfo::read(&bytes).map_err(|e| invalid(&e))?;
+        if info.hash != hash {
+            return Err(invalid("Exported hash differs from preview"));
+        }
         let category = text("category");
-        let tags = text("tags");
-        let flag = |on: bool| {
-            if on {
-                "true"
-            } else {
-                "false"
+        if !category.is_empty()
+            && native
+                .get_json("torrents/categories")?
+                .get(category)
+                .is_none()
+        {
+            let path = self.categories[category]["savePath"].as_str().unwrap_or("");
+            if !path.is_empty() {
+                folder(path)?;
             }
-        };
-        let fields = [
-            ("savepath", save_path.as_str()),
-            ("category", category.as_str()),
-            ("tags", tags.as_str()),
-            ("stopped", flag(stopped)),
-            // Finished ones seed at once; the rest are checked against
-            // what is on disk.
-            ("skip_checking", flag(done)),
-        ];
-        match native.post_multipart("torrents/add", &fields, &[(
-            "torrents",
-            "export.torrent",
-            bytes.as_slice(),
-        )]) {
-            Ok(_) => {
-                report.moved += 1;
-                for (priority, ids) in &priorities {
-                    let ids = ids.join("|");
-                    let priority = priority.to_string();
-                    if let Err(failure) = native.post_form("torrents/filePrio", &[
-                        ("hash", &hash),
-                        ("id", &ids),
-                        ("priority", &priority),
-                    ]) {
-                        report
-                            .failed
-                            .push(format!("{name}'s file priorities: {failure}"));
-                    }
-                }
-                if running_there {
-                    stop(&mut remote, stop_path, &hash, &name, &mut report);
-                }
-            },
-            Err(failure) => report.failed.push(format!("{name}: {failure}")),
+            native.post_form("torrents/createCategory", &[
+                ("category", category),
+                ("savePath", path),
+            ])?;
         }
+        let reply = native.post_multipart(
+            "torrents/add",
+            &[
+                ("savepath", save),
+                ("category", category),
+                ("tags", text("tags")),
+                ("stopped", "true"),
+            ],
+            &[("torrents", "export.torrent", &bytes)],
+        )?;
+        let answer: Value =
+            serde_json::from_str(&reply).map_err(|_| invalid("Could not verify import"))?;
+        if answer["added_torrent_ids"][0] != hash {
+            return Err(invalid("Unexpected import ID. Check the stopped copy."));
+        }
+        let mut configure = || -> Result<(), Failure> {
+            let actual = native.get_json(&format!("torrents/files?hash={hash}"))?;
+            let layout = |rows: &Value| {
+                rows.as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|f| (f["index"].clone(), f["name"].clone(), f["size"].clone()))
+                    .collect::<Vec<_>>()
+            };
+            if layout(&actual) != layout(&files) {
+                return Err(invalid(
+                    "File layout differs. Check renamed files in qBittorrent.",
+                ));
+            }
+            for (priority, ids) in priorities(&files) {
+                native.post_form("torrents/filePrio", &[
+                    ("hash", hash),
+                    ("id", &ids.join("|")),
+                    ("priority", &priority.to_string()),
+                ])?;
+            }
+            Ok(())
+        };
+        if let Err(problem) = configure() {
+            native.post_form("torrents/delete", &[
+                ("hashes", hash),
+                ("deleteFiles", "false"),
+            ])?;
+            return Err(problem);
+        }
+        self.copied += 1;
+        if self.stop {
+            self.remote
+                .post_form(self.stop_path, &[("hashes", hash)])
+                .map_err(|_| {
+                    invalid("Copied. Stop the original manually before starting this copy.")
+                })?;
+        }
+        Ok(())
     }
-    Ok(report)
 }
 
-/// Stop a torrent in qBittorrent, noting a failure.
-fn stop(remote: &mut Remote, path: &str, hash: &str, name: &str, report: &mut Report) {
-    if let Err(failure) = remote.post_form(path, &[("hashes", hash)]) {
-        report.not_stopped.push(format!("{name}: {failure}"));
+impl Provider {
+    pub(crate) fn import(&mut self, command: &Value) {
+        let result = match command.as_str() {
+            Some("preview") if matches!(self.client, Some(Client::Native(_))) => {
+                self.migration = None;
+                Migration::preview(Client::new(account(&self.settings)))
+                    .map(|plan| self.migration = Some(plan))
+            },
+            Some("cancel") => {
+                self.migration = None;
+                Ok(())
+            },
+            Some(kind @ ("copy" | "move")) if self.connected => {
+                if let Some(plan) = &mut self.migration
+                    && !plan.running
+                    && !plan.queue.is_empty()
+                {
+                    plan.running = true;
+                    plan.stop = kind == "move";
+                    Ok(())
+                } else {
+                    Err(invalid("Preview the import first"))
+                }
+            },
+            _ => Err(invalid("Import requires Riptide’s native engine")),
+        };
+        if let Err(error) = result {
+            self.notify("error", "Import unavailable".to_owned(), error.to_string());
+        }
+    }
+
+    pub(crate) fn import_step(&mut self) {
+        let (Some(plan), Some(client @ Client::Native(_))) =
+            (&mut self.migration, &mut self.client)
+        else {
+            return;
+        };
+        if !plan.running
+            || !self.connected
+            || self.guard.as_ref().is_some_and(crate::vpn::Guard::holds)
+        {
+            return;
+        }
+        if let Some(row) = plan.queue.pop_front() {
+            if row["hash"]
+                .as_str()
+                .is_some_and(|hash| self.data.torrents.contains_key(hash))
+                || row["has_metadata"] == false
+            {
+                plan.skipped += 1;
+            } else if let Err(e) = plan.copy(client, &row) {
+                plan.issues.push(format!(
+                    "{}: {e}",
+                    row["name"].as_str().unwrap_or("Torrent")
+                ));
+            }
+        }
+        plan.running = !plan.queue.is_empty();
     }
 }
 
@@ -215,8 +289,24 @@ fn priorities(files: &Value) -> BTreeMap<i64, Vec<String>> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
-    use {super::*, serde_json::json};
+    use {
+        crate::migrate::{priorities, validate_files},
+        serde_json::json,
+    };
+
+    #[test]
+    fn migration_requires_complete_local_files() {
+        let dir = std::env::temp_dir().join(format!("riptide-validate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let list = json!([{"name":"movie","size":3},{"name":"extra","priority":0}]);
+        assert!(validate_files(&dir, &list).is_err());
+        std::fs::write(dir.join("movie"), b"abc").unwrap();
+        assert!(validate_files(&dir, &list).is_ok());
+        assert!(validate_files(&dir, &json!([{"name":"../movie","size":3}])).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn priorities_other_than_normal_are_kept_by_index() {

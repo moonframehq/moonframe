@@ -209,7 +209,6 @@ impl Remote {
     }
 
     /// GET `path` as bytes (a .torrent from `torrents/export`).
-    #[cfg(feature = "native")]
     pub(crate) fn get_bytes(&mut self, path: &str) -> Result<Vec<u8>, Failure> {
         let fetch = |remote: &Self| -> Result<Vec<u8>, Failure> {
             let url = format!("{}/api/v2/{path}", remote.account.url);
@@ -354,6 +353,14 @@ impl Client {
             Self::Remote(_) => "qBittorrent",
             #[cfg(feature = "native")]
             Self::Native(_) => "Riptide",
+        }
+    }
+
+    pub(crate) fn export(&mut self, hash: &str) -> Result<Vec<u8>, Failure> {
+        match self {
+            Self::Remote(remote) => remote.get_bytes(&format!("torrents/export?hash={hash}")),
+            #[cfg(feature = "native")]
+            Self::Native(native) => native.export(hash),
         }
     }
 

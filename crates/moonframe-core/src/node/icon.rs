@@ -256,13 +256,8 @@ const FORBIDDEN_ATTR_VALUES: &[&str] =
 /// elements cannot slip past to the renderer.
 fn shapes_alone(bytes: &[u8]) -> Result<(), String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "is not UTF-8 text".to_owned())?;
-    let options = roxmltree::ParsingOptions {
-        allow_dtd: false,
-        nodes_limit: MAX_ICON_NODES,
-        ..roxmltree::ParsingOptions::default()
-    };
-    let doc = roxmltree::Document::parse_with_options(text, options)
-        .map_err(|error| format!("is no SVG: {error}"))?;
+    let doc =
+        crate::xml::parse(text, MAX_ICON_NODES).map_err(|error| format!("is no SVG: {error}"))?;
     let root = doc.root_element();
     if root.tag_name().name() != "svg"
         || !matches!(root.tag_name().namespace(), None | Some(SVG_NS))

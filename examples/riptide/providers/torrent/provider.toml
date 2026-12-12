@@ -1,7 +1,7 @@
 # Riptide's torrents, shared as `app.torrent`. A native provider: Rust built
 # into the app (crates/moonframe-torrent, the `torrent` feature), which
-# documents what it publishes. For now it reads a qBittorrent you already
-# run, over its Web UI's API: turn that on in qBittorrent's Options > Web UI.
+# documents what it publishes. Turn on Options > Web UI in qBittorrent.
+# File > Settings connects for this session. Set launch defaults below.
 #
 # The password is best left out of this file: set
 # RIPTIDE_QBITTORRENT_PASSWORD before launching (each setting here has
@@ -30,4 +30,4 @@ username = "admin"
 # change the VPN guard; any mod may change what is shown. Each sends those
 # straight from the control clicked, never from its update (where another
 # mod could make it send). `shell` is the menus'.
-writers = ["details", "rss", "shell", "statusbar", "toolbar", "trackers"]
+writers = ["automation", "details", "library", "rss", "servers", "shell", "statusbar", "toolbar", "trackers"]

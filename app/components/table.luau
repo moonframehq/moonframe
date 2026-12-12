@@ -23,6 +23,9 @@ type Column = {
 type Props = {
 	columns: { Column },
 	rows: { { [string]: any } }?,
+	row: ((index: number) -> any)?,
+	count: number?,
+	checked_count: number?,
 	selected: any,
 	sort: string?,
 	descending: boolean?,
@@ -63,6 +66,9 @@ return component {
 	when = "Tabular data with several aligned fields per row: devices, processes, files, runs; an admin list (audit log, orders) as `bordered` and `checkable`, with `filter-dropdown`s over it and `pagination` under it. For one field per row use `list`; for pull requests use `pr-row`; for label/value pairs use `key-values`.",
 	props = {
 		["columns"] = "list of { key, title, width (px; else it grows), align (left|center|right), mono, muted, sortable }",
+		["row"] = "optional builder (index) -> row for a flat list. Supply count instead of rows. With checkable, return checked on each row and supply checked_count",
+		["count"] = "number of rows for the row builder",
+		["checked_count"] = "number of checked rows for the row builder",
 		["rows"] = "list of maps: `id` plus a value per column key; a value may be a string, a number or an element. A row's `key`, else its `id`, that can be a key (a plain string or a whole number, 1 to 64 of a-z A-Z 0-9 - _, unique) keeps it in place, scrolled down, as rows arrive above it; give `key` when ids carry other characters (`open:docs/a.md`), as `select` and `selected` still use the id",
 		["selected"] = "id of the selected row",
 		["sort"] = "key of the sorted column (shows an arrow)",
@@ -244,7 +250,7 @@ table_view {
 				align = "center",
 				justify = (JUSTIFY[column.align or "left"] or "start") :: any,
 				msg = if clickable then { sort = column.key } else nil,
-				to = props.to,
+				to = if clickable then props.to else nil,
 				ui.text {
 					column.title or column.key,
 					class = if bordered then { "table-heading-text", "table-heading-text-bordered" } else "table-heading-text",
@@ -255,7 +261,7 @@ table_view {
 		end
 
 		local plain: { { [string]: any } } = props.rows or {}
-		local count = #plain
+		local count = if props.row then props.count or 0 else #plain
 		local total, checked_count = 0, 0
 		local function tally(rows: { any })
 			for index, row in rows do
@@ -282,13 +288,15 @@ table_view {
 					end
 				end
 			end
+		elseif props.row then
+			total, checked_count = count, props.checked_count or 0
 		else
 			tally(plain)
 		end
 		local all, some = total > 0 and checked_count == total, checked_count > 0
 		local scrolls = props.height ~= nil or props.grow == true
 		local shown_count = if props.groups then #entries else count
-		local listed = scrolls and shown_count > LIST_AFTER
+		local listed = scrolls and (shown_count > LIST_AFTER or (props.row ~= nil and shown_count > 0))
 		local row_height = if bordered then BORDERED_ROW_HEIGHT else ROW_HEIGHT
 		local marker = props.marker or {}
 		-- Markers float inside their row, keeping virtual rows equal-height
@@ -302,29 +310,30 @@ table_view {
 		-- when that can be one. The body keeps the first row showing in place
 		-- by it as rows arrive or move above; `select` and `selected` stay
 		-- the id's, so an id of any characters (a path) still keeps its row.
-		local keyed: { [string]: boolean } = {}
-		local function as_key(value: any): string?
+		local keyed: { [string]: number } = {}
+		local function as_key(value: any, index: number): string?
 			local text = if type(value) == "string"
 				then value
 				elseif type(value) == "number" and value == math.floor(value) then tostring(value)
 				else nil
-			if text == nil or #text == 0 or #text > 64 or keyed[text] or not string.match(text, "^[%w_%-]+$") then
+			if text == nil or #text == 0 or #text > 64 or (keyed[text] and (props.groups or keyed[text] ~= index)) or not string.match(text, "^[%w_%-]+$") then
 				return nil
 			end
 			return text
 		end
-		local function row_key(row: any): string?
-			local text = as_key(row.key) or as_key(row.id)
+		local function row_key(row: any, index: number): string?
+			-- A virtual row can be rebuilt at the same index after scrolling.
+			local text = as_key(row.key, index) or as_key(row.id, index)
 			if text then
-				keyed[text] = true
+				keyed[text] = index
 			end
 			return text
 		end
 
 		local function draw(index: number, given: any?, group: any?)
-			local row: any = given or plain[index]
+			local row: any = given or (if props.row then props.row(index) else plain[index])
 			local id = row.id or index
-			local on = checked[id] == true
+			local on = if props.row then row.checked == true else checked[id] == true
 			local cells: { Element } = {}
 			if props.checkable then
 				cells[1] = checkbox(on, false, { [props.check or "check"] = id })
@@ -351,7 +360,7 @@ table_view {
 			end
 			return ui.row {
 				class = classes,
-				key = row_key(row),
+				key = row_key(row, index),
 				shrink = false,
 				align = "center",
 				height = if listed then row_height else nil,

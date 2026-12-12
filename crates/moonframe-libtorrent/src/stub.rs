@@ -12,6 +12,32 @@ impl Engine {
         Err(MISSING.to_owned())
     }
 
+    pub fn start(s: &Settings, _paused: bool) -> Result<Self, String> {
+        Self::new(s)
+    }
+
+    pub fn hold(&mut self, _paused: bool) {}
+
+    pub fn bound(&self, _s: &Settings) -> bool {
+        false
+    }
+
+    pub fn export_torrent(&self, _hash: &str) -> Result<Vec<u8>, String> {
+        Err("no session".to_owned())
+    }
+
+    pub fn dht_nodes(&self) -> i64 {
+        0
+    }
+
+    pub fn move_storage(&mut self, _hash: &str, _path: &str) -> Result<(), String> {
+        Err("no session".to_owned())
+    }
+
+    pub fn rename_file(&mut self, _hash: &str, _index: i32, _path: &str) -> Result<(), String> {
+        Err("no session".to_owned())
+    }
+
     pub fn version() -> String {
         String::new()
     }

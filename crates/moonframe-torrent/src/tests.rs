@@ -1,9 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use {
-    super::*,
-    crate::{format, model::Torrent, qbit::sid_from_cookie},
-};
+use crate::{format, model::Torrent, qbit::sid_from_cookie, *};
 
 /// The live tests share one qBittorrent: one at a time, or one re-adds a
 /// torrent while another checks that everything is stopped.
@@ -14,6 +11,13 @@ const DELTA: &str = include_str!("../tests/fixtures/maindata-delta.json");
 const PRIVATE: &str = "aaaabbbbccccddddeeeeffff0000111122223333";
 const BUNNY: &str = "dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c";
 const TEARS: &str = "209c8226b299b308beaf2b9cd3fb49212dbd13ec";
+
+impl Provider {
+    /// Assertions that inspect every row can materialize the native list.
+    pub(crate) fn published(&self) -> Value {
+        to_json(&self.snapshot().expect("valid provider snapshot"))
+    }
+}
 
 fn provider() -> Provider {
     let mut provider = Provider::default();
@@ -602,4 +606,185 @@ fn a_private_torrent_whose_tracker_is_unreachable_is_a_tracker_error() {
         !Torrent::from_qbittorrent("b", &fields(false)).tracker_error,
         "public ones have DHT"
     );
+}
+
+#[test]
+fn checked_torrents_are_limited_to_visible_rows() {
+    let mut provider = provider();
+    provider.receive_json(&json!({"check_all":[TEARS,BUNNY,"unknown"]}));
+    let value = provider.published();
+    let ids = value["checked"].as_array().unwrap();
+    assert!(ids.contains(&json!(TEARS)) && ids.contains(&json!(BUNNY)));
+    assert!(!ids.contains(&json!("unknown")));
+    provider.receive_json(&json!({"check":BUNNY}));
+    assert_eq!(provider.published()["checked"], json!([TEARS]));
+    assert_eq!(
+        provider.bulk_action(json!({"stop":true})),
+        json!({"stop":[TEARS]})
+    );
+    assert_eq!(
+        provider.bulk_action(json!({"start":BUNNY})),
+        json!({"start":BUNNY})
+    );
+    provider.receive_json(&json!({"query":"bunny"}));
+    assert_eq!(provider.published()["checked"], json!([]));
+}
+
+#[test]
+fn failed_settings_keep_dialog_open_and_secrets_private() {
+    let mut provider = provider();
+    assert!(
+        provider
+            .configure(&json!({"password_for":"http://localhost","value":"never-publish-this"}))
+    );
+    assert!(
+        provider.configure(&json!({"connection":{"url":"file:///invalid","username":"admin"}}))
+    );
+    assert_eq!(provider.acted.0, 0);
+    assert!(
+        !provider
+            .published()
+            .to_string()
+            .contains("never-publish-this")
+    );
+    assert_eq!(provider.notices.last().unwrap().level, "error");
+}
+
+#[test]
+fn riptide_draws_management_dialogs_and_context_menu() {
+    let mut provider = provider();
+    provider.connected = true;
+    provider.receive_json(&json!({"select":BUNNY,"check_all":[BUNNY,TEARS]}));
+    let batch = provider.published()["selection"]["hashes"].clone();
+    for (name, messages) in [
+        ("trackers", vec![
+            json!({"edit":"archivo.example","rule":{"ratio":1,"hours":72,"both":false,"freeleech":false}}),
+            json!("both"),
+            json!("freeleech"),
+            json!({"msg":"ratio","value":"2.5"}),
+            json!("cancel"),
+        ]),
+        ("library", vec![json!("verify"), json!("orphans")]),
+        ("servers", vec![
+            json!({"profile":{"name":"Home","url":"http://localhost"}}),
+            json!({"edit":"username","value":"admin"}),
+        ]),
+        ("automation", vec![
+            json!({"edit":"name","value":"Complete"}),
+            json!("notify"),
+            json!("seed"),
+        ]),
+        ("toolbar", vec![
+            json!("settings"),
+            json!("import"),
+            json!("open-add"),
+            json!({"files":["test.torrent"]}),
+            json!({"inspected":[{"path":"test.torrent","hash":BUNNY,"name":"Movie","size":"1 GiB","trackers":[],"source":""}]}),
+            json!({"retry_add":[1]}),
+            json!("close-add"),
+            json!({"panel":"manage","hashes":batch}),
+            json!({"panel":"export","hashes":[BUNNY]}),
+            json!({"panel":"tags","hashes":[BUNNY]}),
+            json!({"panel":"category","hashes":[BUNNY]}),
+            json!({"panel":"move","hashes":[BUNNY]}),
+            json!({"panel":"rename","old":"video.mkv","hashes":[BUNNY]}),
+            json!({"panel":"remove","hashes":batch}),
+        ]),
+        ("torrents", vec![json!({"menu":BUNNY}), json!("dismiss")]),
+    ] {
+        provider.choice.page = name.to_owned();
+        draw_riptide(name, &provider.published(), &messages);
+    }
+}
+
+pub(crate) fn draw_riptide(name: &str, torrent: &Value, messages: &[Value]) {
+    use {
+        moonframe_core::{
+            AppLayer, Roots,
+            entries::{CheckOptions, RootPolicy, check_in},
+        },
+        moonframe_providers::from_json,
+    };
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let example = repo.join("examples/riptide");
+    let roots = Roots::bundled(repo.join("app"), vec![], AppLayer {
+        path: example.clone(),
+        keep: vec![],
+    });
+    let app = from_json(&json!({"torrent":torrent})).unwrap();
+    let options = CheckOptions {
+        name: Some(format!("user:{name}")),
+        roots: Some(roots),
+        app: vec![app],
+        messages: messages.iter().map(|msg| from_json(msg).unwrap()).collect(),
+        ..CheckOptions::default()
+    };
+    let problems = check_in(
+        &example.join("mods").join(name),
+        &RootPolicy::default(),
+        &options,
+    );
+    assert!(problems.is_empty(), "{name}: {problems:?}");
+}
+
+#[test]
+fn incremental_snapshots_keep_old_rows_and_skip_unchanged_updates() {
+    let mut p = provider();
+    p.receive_json(&json!({"sort":"up"}));
+    let before = p.changed().unwrap().unwrap();
+    let Data::VirtualList(original) = before.get("rows").unwrap() else {
+        panic!("expected virtual rows")
+    };
+    let unchanged = original.get(0);
+    assert!(
+        !p.data
+            .apply(&json!({"rid":2,"torrents":{(PRIVATE):{"ratio":0.74}}}))
+    );
+    assert!(p.changed().unwrap().is_none());
+    p.data
+        .apply(&json!({"torrents":{(PRIVATE):{"seeding_time":220001}}}));
+    assert!(
+        p.changed().unwrap().is_none(),
+        "no change to the displayed duration"
+    );
+    p.data.apply(&json!({"torrents":{(PRIVATE):{"seeding_time":259200,"upspeed":10000000,"has_tracker_error":false}}}));
+    let after = p.changed().unwrap().unwrap();
+    let Data::VirtualList(rows) = after.get("rows").unwrap() else {
+        panic!("expected virtual rows")
+    };
+    assert_ne!(rows, original);
+    assert_eq!(rows.field(0, "id"), Some(PRIVATE.into()));
+    assert_eq!(rows.field(0, "hit_and_run"), Some(false.into()));
+    assert_eq!(original.get(0), unchanged);
+    assert_eq!(count(&p.published(), "status", "tracker-error"), 0);
+    p.data.apply(&json!({"trackers_removed":["https://archivo.example/announce/0123456789abcdef0123456789abcdef"]}));
+    assert_eq!(count(&p.published(), "trackers", ""), 1);
+    p.data.apply(&json!({"full_update":true,"torrents":{}}));
+    assert_eq!(count(&p.published(), "status", "all"), 0);
+    assert_eq!(original.get(0), unchanged);
+}
+
+#[test]
+fn bulk_tokens_pin_visible_hashes_across_actions_and_invalidate_on_changes() {
+    let mut p = provider();
+    p.receive_json(&json!({"query":"a"}));
+    p.receive_json(&json!({"check_all":true}));
+    let snapshot = p.published();
+    let token = &snapshot["selection"]["hashes"];
+    let ids = &snapshot["checked"];
+    assert!(ids.as_array().unwrap().len() > 1);
+    for mut message in [
+        json!({"start":token}),
+        json!({"set_category":{"hashes":token,"category":"Open movies"}}),
+        json!({"manage":{"kind":"move","hashes":token}}),
+    ] {
+        assert!(p.expand_batch(&mut message));
+        let body = message.as_object().unwrap().values().next().unwrap();
+        assert_eq!(body.get("hashes").unwrap_or(body), ids);
+    }
+    p.receive_json(&json!({"sort":"size"}));
+    assert_eq!(p.published()["selection"]["hashes"], *token);
+    p.receive_json(&json!({"check_all":false}));
+    assert_eq!(p.published()["checked"], json!([]));
+    assert!(!p.expand_batch(&mut json!({"remove":{"hashes":token}})));
 }

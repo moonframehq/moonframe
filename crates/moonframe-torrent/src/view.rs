@@ -25,8 +25,10 @@ pub(crate) struct Choice {
     pub selected: Option<String>,
     /// The detail tab: general, trackers, peers or files.
     pub tab: String,
-    /// The page shown: torrents, trackers or rss.
+    /// The page shown: torrents, trackers, library or rss.
     pub page: String,
+    pub review: String,
+    pub offset: usize,
 }
 
 impl Default for Choice {
@@ -40,6 +42,8 @@ impl Default for Choice {
             selected: None,
             tab: "general".to_owned(),
             page: "torrents".to_owned(),
+            review: "trackers".to_owned(),
+            offset: 0,
         }
     }
 }
@@ -166,82 +170,102 @@ fn matches_query(query: &str, name: &str) -> bool {
         .all(|word| name.contains(&word.to_lowercase()))
 }
 
-/// Sort in place by the chosen column; the name breaks ties. Each name
-/// (and tracker host) is lowered once, not at every comparison.
-pub(crate) fn sort(torrents: &mut [&Torrent], key: &str, descending: bool) {
-    let mut keyed: Vec<(String, String, &Torrent)> = torrents
-        .iter()
-        .map(|t| {
-            let host = if key == "tracker" {
-                format::tracker_name(&t.tracker)
-            } else {
-                String::new()
-            };
-            (t.name.to_lowercase(), host, *t)
-        })
-        .collect();
-    keyed.sort_by(|(a_name, a_host, a), (b_name, b_host, b)| {
-        let order = match key {
-            "name" => a_name.cmp(b_name),
-            "size" => a.size.cmp(&b.size),
-            "progress" => a.progress.total_cmp(&b.progress),
-            "status" => a.look().0.cmp(b.look().0),
-            "tracker" => a_host.cmp(b_host),
-            "seeds" => a.seeds.cmp(&b.seeds),
-            "peers" => a.peers.cmp(&b.peers),
-            "down" => a.down.cmp(&b.down),
-            "up" => a.up.cmp(&b.up),
-            "ratio" => a.ratio.total_cmp(&b.ratio),
-            "eta" => a.eta.cmp(&b.eta),
-            "added" => a.added.cmp(&b.added),
-            _ => Ordering::Equal,
-        };
-        let order = if descending {
-            order.reverse()
-        } else {
-            order
-        };
-        order.then_with(|| a_name.cmp(b_name))
-    });
-    for (slot, (_, _, torrent)) in torrents.iter_mut().zip(keyed) {
-        *slot = torrent;
+fn compare(a: &Torrent, b: &Torrent, key: &str) -> Ordering {
+    match key {
+        "size" => a.size.cmp(&b.size),
+        "progress" => a.progress.total_cmp(&b.progress),
+        "status" => a.look().0.cmp(b.look().0),
+        "seeds" => a.seeds.cmp(&b.seeds),
+        "peers" => a.peers.cmp(&b.peers),
+        "down" => a.down.cmp(&b.down),
+        "up" => a.up.cmp(&b.up),
+        "ratio" => a.ratio.total_cmp(&b.ratio),
+        "eta" => a.eta.cmp(&b.eta),
+        "added" => a.added.cmp(&b.added),
+        _ => Ordering::Equal,
     }
 }
 
-/// One table row, every cell already text.
-pub(crate) fn row(torrent: &Torrent) -> Value {
-    let (label, icon, tone) = torrent.look();
-    let downloading = torrent.progress < 1.0;
-    json!({
-        "id": torrent.hash,
-        "name": torrent.name,
-        "size": format::size(torrent.size),
-        "progress": torrent.progress,
-        "percent": format!("{:.0}%", (torrent.progress * 100.0).floor()),
-        "status": label,
-        "icon": icon,
-        "tone": tone,
-        "tracker": if torrent.tracker.is_empty() { String::new() } else { format::tracker_name(&torrent.tracker) },
-        "seeds": format!("{} ({})", torrent.seeds, torrent.seeds_total.max(0)),
-        "peers": format!("{} ({})", torrent.peers, torrent.peers_total.max(0)),
-        "down": format::speed(torrent.down),
-        "up": format::speed(torrent.up),
-        "ratio": format::ratio(torrent.ratio),
-        "eta": if downloading { format::eta(torrent.eta) } else { String::new() },
-        "category": torrent.category,
-        "tags": torrent.tags,
-        "private": torrent.private == Some(true),
-        "seeded": format::duration(torrent.seeding_time),
-        "hit_and_run": hit_and_run(torrent),
-    })
+pub(crate) fn same_order(a: &Torrent, b: &Torrent, key: &str) -> bool {
+    a.name == b.name
+        && (key != "tracker" || a.tracker == b.tracker)
+        && compare(a, b, key) == Ordering::Equal
 }
 
-/// Whether removing it now could count as a hit and run: a private torrent
-/// with less than a full share and less than three days seeded, the rule
-/// most private trackers start from. Riptide does not know each tracker's
-/// own rule yet, so it only warns.
-pub(crate) fn hit_and_run(torrent: &Torrent) -> bool {
-    torrent.private == Some(true) && torrent.ratio < 1.0 && torrent.seeding_time < 72 * 3600
+/// Sort indices once. A speed delta need not sort a library ordered by name.
+pub(crate) fn order(all: &[Torrent], key: &str, descending: bool) -> Vec<usize> {
+    let keys: Vec<_> = all
+        .iter()
+        .map(|t| {
+            (
+                t.name.to_lowercase(),
+                if key == "tracker" {
+                    format::tracker_name(&t.tracker)
+                } else {
+                    String::new()
+                },
+            )
+        })
+        .collect();
+    let mut order: Vec<usize> = (0..all.len()).collect();
+    order.sort_by(|&i, &j| {
+        let primary = match key {
+            "name" => keys[i].0.cmp(&keys[j].0),
+            "tracker" => keys[i].1.cmp(&keys[j].1),
+            _ => compare(&all[i], &all[j], key),
+        };
+        (if descending {
+            primary.reverse()
+        } else {
+            primary
+        })
+        .then_with(|| keys[i].0.cmp(&keys[j].0))
+    });
+    order
+}
+
+/// The immutable, displayable part of a row. Never include announce URLs.
+pub(crate) fn row(t: &Torrent) -> moonframe_core::Data {
+    use moonframe_core::Data;
+    let (label, icon, tone) = t.look();
+    Data::map([
+        ("id", t.hash.clone().into()),
+        ("name", t.name.clone().into()),
+        ("size", format::size(t.size).into()),
+        ("progress", t.progress.into()),
+        (
+            "percent",
+            format!("{:.0}%", (t.progress * 100.0).floor()).into(),
+        ),
+        ("status", label.into()),
+        ("icon", icon.into()),
+        ("tone", tone.into()),
+        ("tracker", format::tracker_name(&t.tracker).into()),
+        (
+            "seeds",
+            format!("{} ({})", t.seeds, t.seeds_total.max(0)).into(),
+        ),
+        (
+            "peers",
+            format!("{} ({})", t.peers, t.peers_total.max(0)).into(),
+        ),
+        ("down", format::speed(t.down).into()),
+        ("up", format::speed(t.up).into()),
+        ("ratio", format::ratio(t.ratio).into()),
+        (
+            "eta",
+            if t.progress < 1.0 {
+                format::eta(t.eta)
+            } else {
+                String::new()
+            }
+            .into(),
+        ),
+        ("category", t.category.clone().into()),
+        ("tags", t.tags.clone().into()),
+        ("private", (t.private == Some(true)).into()),
+        ("seeded", format::duration(t.seeding_time).into()),
+    ])
 }
 
 /// The status bar: speeds, free space, DHT, how qBittorrent is connected.
@@ -259,6 +283,7 @@ pub(crate) fn status(server: &Map<String, Value>) -> Value {
         "up": format::rate(int("up_info_speed")),
         "free": format::size(int("free_space_on_disk")),
         "dht": int("dht_nodes"),
+        "problem":server.get("engine_problem"),
         "connection": text("connection_status"),
         "alt_speeds": server.get("use_alt_speed_limits").and_then(Value::as_bool).unwrap_or(false),
         "peers": int("total_peer_connections"),
@@ -440,72 +465,4 @@ pub(crate) fn peer_rows(answer: &Value) -> Value {
         })
         .collect();
     Value::Array(rows)
-}
-
-/// The trackers page: every tracker host with its torrents, what they
-/// uploaded and their share ratio, tracker errors, and the private
-/// torrents that could count as a hit and run if removed now.
-pub(crate) fn tracker_page(data: &Maindata, all: &[Torrent]) -> Value {
-    let by_hash: BTreeMap<&str, &Torrent> = all.iter().map(|t| (t.hash.as_str(), t)).collect();
-    let mut hosts: BTreeMap<String, std::collections::BTreeSet<&str>> = BTreeMap::new();
-    for (url, hashes) in &data.trackers {
-        hosts.entry(format::tracker_name(url)).or_default().extend(
-            hashes
-                .iter()
-                .map(String::as_str)
-                .filter(|h| by_hash.contains_key(h)),
-        );
-    }
-    let mut rows: Vec<(i64, Value)> = hosts
-        .into_iter()
-        .map(|(host, hashes)| {
-            let torrents: Vec<&Torrent> = hashes
-                .iter()
-                .filter_map(|h| by_hash.get(h).copied())
-                .collect();
-            let uploaded: i64 = torrents.iter().map(|t| t.uploaded).sum();
-            let downloaded: i64 = torrents.iter().map(|t| t.downloaded).sum();
-            let size: i64 = torrents.iter().map(|t| t.size).sum();
-            let seeding = torrents.iter().filter(|t| t.in_status("seeding")).count();
-            let errors = torrents.iter().filter(|t| t.tracker_error).count();
-            #[allow(clippy::cast_precision_loss)]
-            let ratio = uploaded as f64 / downloaded.max(size).max(1) as f64;
-            let row = json!({
-                "id": host,
-                "label": host,
-                "private": !torrents.is_empty() && torrents.iter().all(|t| t.private == Some(true)),
-                "torrents": torrents.len(),
-                "seeding": seeding,
-                "uploaded": format::size(uploaded),
-                "ratio": format::ratio(ratio),
-                "errors": errors,
-            });
-            (uploaded, row)
-        })
-        .collect();
-    rows.sort_by_key(|row| std::cmp::Reverse(row.0));
-    let at_risk: Vec<Value> = all
-        .iter()
-        .filter(|t| hit_and_run(t))
-        .map(|t| {
-            #[allow(clippy::cast_precision_loss)]
-            let toward = (t.seeding_time as f64 / (72.0 * 3600.0)).max(t.ratio).clamp(0.0, 1.0);
-            json!({
-                "id": t.hash,
-                "name": t.name,
-                "tracker": format::tracker_name(&t.tracker),
-                "detail": format!("ratio {} · seeded {}", format::ratio(t.ratio), format::duration(t.seeding_time)),
-                "progress": toward,
-            })
-        })
-        .collect();
-    let uploaded: i64 = all.iter().map(|t| t.uploaded).sum();
-    json!({
-        "trackers": rows.into_iter().map(|(_, row)| row).collect::<Vec<_>>(),
-        "at_risk": at_risk,
-        "uploaded": format::size(uploaded),
-        "seeding": all.iter().filter(|t| t.in_status("seeding")).count(),
-        "total": all.len(),
-        "errors": all.iter().filter(|t| t.tracker_error).count(),
-    })
 }

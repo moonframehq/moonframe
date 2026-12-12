@@ -1,7 +1,7 @@
 [app]
 # A BitTorrent client for seeding on private trackers, bound to a VPN
-# (plans/riptide.md). For now it shows the torrents of a qBittorrent you
-# already run, over its Web API. `moonframe --profile riptide` opens it.
+# (plans/riptide.md). Use qBittorrent or the optional libtorrent engine.
+# After linking this app, open it with `moonframe --profile riptide`.
 name     = "riptide"
 requires = []
 title    = "Riptide"

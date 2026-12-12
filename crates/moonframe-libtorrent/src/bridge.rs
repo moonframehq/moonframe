@@ -82,7 +82,13 @@ pub(crate) mod ffi {
 
         type Session;
 
-        fn new_session(settings: &Settings) -> Result<UniquePtr<Session>>;
+        fn hold(self: Pin<&mut Session>, paused: bool);
+        fn bound(self: &Session, settings: &Settings) -> bool;
+        fn export_torrent(self: &Session, hash: &str) -> Result<Vec<u8>>;
+        fn dht_nodes(self: &Session) -> i64;
+        fn move_storage(self: Pin<&mut Session>, hash: &str, path: &str) -> Result<()>;
+        fn rename_file(self: Pin<&mut Session>, hash: &str, index: i32, path: &str) -> Result<()>;
+        fn new_session(settings: &Settings, paused: bool) -> Result<UniquePtr<Session>>;
         fn libtorrent_version() -> String;
         fn apply(self: Pin<&mut Session>, settings: &Settings);
         fn add_magnet(

@@ -18,6 +18,7 @@
 #include <libtorrent/peer_info.hpp>
 #include <libtorrent/read_resume_data.hpp>
 #include <libtorrent/session_params.hpp>
+#include <libtorrent/session_stats.hpp>
 #include <libtorrent/settings_pack.hpp>
 #include <libtorrent/torrent_info.hpp>
 #include <libtorrent/torrent_status.hpp>
@@ -105,9 +106,23 @@ int64_t seconds(lt::time_point at) {
 
 } // namespace
 
-Session::Session(Settings const& settings) : state_dir_(std::string(settings.state_dir)) {
+Session::Session(Settings const& settings, bool paused) : state_dir_(std::string(settings.state_dir)) {
     lt::session_params params(pack(settings));
+    // No listener, discovery or port mapping until the guard chooses a route.
+    if (paused) {
+        params.settings.set_str(lt::settings_pack::listen_interfaces, "");
+        params.settings.set_bool(lt::settings_pack::enable_dht, false);
+        params.settings.set_bool(lt::settings_pack::enable_lsd, false);
+        params.settings.set_bool(lt::settings_pack::enable_natpmp, false);
+        params.settings.set_bool(lt::settings_pack::enable_upnp, false);
+    }
+#if LIBTORRENT_VERSION_NUM >= 20100
+    if (paused) params.flags |= lt::session::paused;
     session_ = std::make_unique<lt::session>(std::move(params));
+#else
+    session_ = std::make_unique<lt::session>(std::move(params));
+    if (paused) session_->pause();
+#endif
     if (!state_dir_.empty()) {
         std::error_code ec;
         fs::create_directories(state_dir_, ec);
@@ -117,6 +132,57 @@ Session::Session(Settings const& settings) : state_dir_(std::string(settings.sta
 
 Session::~Session() {
     save_all();
+}
+
+void Session::hold(bool paused) {
+    if (paused == session_->is_paused()) return;
+    if (paused) session_->pause();
+    else session_->resume();
+}
+
+bool Session::bound(Settings const& settings) const {
+    auto active = session_->get_settings();
+    auto wanted = pack(settings);
+    using sp = lt::settings_pack;
+    if (active.get_str(sp::outgoing_interfaces) != wanted.get_str(sp::outgoing_interfaces)
+        || active.get_str(sp::listen_interfaces) != wanted.get_str(sp::listen_interfaces)
+        || active.get_int(sp::proxy_type) != wanted.get_int(sp::proxy_type)) return false;
+    if (!settings.proxy_host.empty())
+        return active.get_str(sp::proxy_hostname) == wanted.get_str(sp::proxy_hostname)
+            && active.get_int(sp::proxy_port) == wanted.get_int(sp::proxy_port);
+    return session_->is_listening() && listen_error_.empty();
+}
+
+rust::Vec<uint8_t> Session::export_torrent(rust::Str hash) const {
+    auto h = find(hash);
+    if (!h.is_valid() || !h.torrent_file()) throw std::runtime_error("metadata unavailable");
+#if LIBTORRENT_VERSION_NUM >= 20100
+    auto params = h.get_resume_data(lt::torrent_handle::save_info_dict);
+#else
+    lt::add_torrent_params params;
+    params.ti = h.torrent_file_with_hashes();
+    for (auto const& tracker : h.trackers()) {
+        params.trackers.push_back(tracker.url);
+        params.tracker_tiers.push_back(tracker.tier);
+    }
+#endif
+    auto buffer = lt::write_torrent_file_buf(params, {});
+    rust::Vec<uint8_t> out;
+    out.reserve(buffer.size());
+    for (auto byte : buffer) out.push_back(static_cast<uint8_t>(byte));
+    return out;
+}
+
+void Session::move_storage(rust::Str hash, rust::Str path) {
+    auto h = find(hash);
+    if (!h.is_valid()) throw std::runtime_error("torrent no longer exists");
+    h.move_storage(std::string(path), lt::move_flags_t::fail_if_exist);
+}
+
+void Session::rename_file(rust::Str hash, int32_t index, rust::Str path) {
+    auto h = find(hash);
+    if (!h.is_valid()) throw std::runtime_error("torrent no longer exists");
+    h.rename_file(lt::file_index_t(index), std::string(path));
 }
 
 void Session::apply(Settings const& settings) {
@@ -133,6 +199,7 @@ rust::String Session::add_magnet(rust::Str uri, rust::Str save_path, bool paused
     lt::error_code ec;
     lt::add_torrent_params p = lt::parse_magnet_uri(std::string(uri), ec);
     if (ec) throw std::runtime_error("not a magnet link: " + ec.message());
+    p.flags |= lt::torrent_flags::duplicate_is_error;
     p.save_path = std::string(save_path);
     if (paused) {
         p.flags |= lt::torrent_flags::paused;
@@ -152,6 +219,7 @@ rust::String Session::add_torrent(rust::Slice<const uint8_t> bytes, rust::Str sa
     if (ec) throw std::runtime_error("not a torrent: " + ec.message());
     lt::add_torrent_params p;
     p.ti = info;
+    p.flags |= lt::torrent_flags::duplicate_is_error;
     p.save_path = std::string(save_path);
     if (paused) {
         p.flags |= lt::torrent_flags::paused;
@@ -312,6 +380,9 @@ rust::Vec<FileInfo> Session::files(rust::Str hash) const {
     auto info = h.torrent_file();
     if (!info) return out;
     auto const& storage = info->files();
+#if LIBTORRENT_VERSION_NUM >= 20100
+    auto renames = h.get_renamed_files();
+#endif
     std::vector<std::int64_t> progress;
     h.file_progress(progress, lt::torrent_handle::piece_granularity);
     auto priorities = h.get_file_priorities();
@@ -320,7 +391,11 @@ rust::Vec<FileInfo> Session::files(rust::Str hash) const {
         FileInfo f;
         int i = static_cast<int>(index);
         f.index = i;
+#if LIBTORRENT_VERSION_NUM >= 20100
+        f.path = renames.file_path(storage, index);
+#else
         f.path = storage.file_path(index);
+#endif
         f.size = storage.file_size(index);
         f.done = std::size_t(i) < progress.size() ? progress[std::size_t(i)] : 0;
         f.priority = std::size_t(i) < priorities.size() ? int32_t(std::uint8_t(priorities[std::size_t(i)])) : 4;
@@ -391,10 +466,18 @@ void Session::load_resume() {
 rust::Vec<rust::String> Session::poll() {
     rust::Vec<rust::String> problems;
     std::vector<lt::alert*> alerts;
+    session_->post_session_stats();
     session_->pop_alerts(&alerts);
     for (lt::alert* a : alerts) {
         if (auto* saved = lt::alert_cast<lt::save_resume_data_alert>(a)) {
             write_resume(saved->params);
+        } else if (auto* stats = lt::alert_cast<lt::session_stats_alert>(a)) {
+            auto const index = lt::find_metric_idx("dht.dht_nodes");
+            if (index >= 0 && index < stats->counters().size()) dht_nodes_ = stats->counters()[index];
+        } else if (lt::alert_cast<lt::file_rename_failed_alert>(a)
+                   || lt::alert_cast<lt::storage_moved_failed_alert>(a)
+                   || lt::alert_cast<lt::torrent_delete_failed_alert>(a)) {
+            problems.push_back(rust::String(a->message()));
         } else if (auto* failed = lt::alert_cast<lt::listen_failed_alert>(a)) {
             listen_error_ = failed->message();
             problems.push_back(rust::String(listen_error_));
@@ -457,8 +540,8 @@ rust::String Session::external_address() const {
     return rust::String(external_v4_);
 }
 
-std::unique_ptr<Session> new_session(Settings const& settings) {
-    return std::make_unique<Session>(settings);
+std::unique_ptr<Session> new_session(Settings const& settings, bool paused) {
+    return std::make_unique<Session>(settings, paused);
 }
 
 rust::String libtorrent_version() {

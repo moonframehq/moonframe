@@ -1,8 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use {
-    super::{leak::*, natpmp::*, *},
-    crate::{Provider, account, qbit::Client},
+    crate::{
+        Provider, account,
+        qbit::Client,
+        vpn::{leak::*, natpmp::*, *},
+    },
     std::env,
 };
 
@@ -116,7 +119,11 @@ fn settings_merge_save_and_load() {
     assert_eq!(config.port_method, "static", "an unknown method is ignored");
     config.stopped = vec!["abc".to_owned()];
     config.save(&file).unwrap();
-    assert_eq!(Config::load(&file), config);
+    assert_eq!(Config::load(&file).unwrap(), config);
+    std::fs::write(&file, "{").unwrap();
+    assert!(Guard::new(file.clone(), "native").is_err());
+    std::fs::write(&file, "{}").unwrap();
+    assert!(Guard::new(file.clone(), "native").is_err());
     let _ = std::fs::remove_dir_all(folder);
 }
 
@@ -197,7 +204,8 @@ fn live_guard() {
     let mut guard = Guard::new(
         folder.join("vpn.json"),
         provider.client.as_ref().unwrap().url(),
-    );
+    )
+    .unwrap();
     // The leak check asks the internet; not this test's business.
     guard.leak_due = false;
     guard.leak.at = Some(Instant::now());
@@ -324,7 +332,8 @@ fn live_socks_route() {
     let mut guard = Guard::new(
         folder.join("vpn.json"),
         provider.client.as_ref().unwrap().url(),
-    );
+    )
+    .unwrap();
     guard
         .receive(&json!({ "vpn": { "enabled": true, "route": "socks", "proxy": proxy } }))
         .unwrap();
@@ -364,7 +373,7 @@ fn live_socks_route() {
 #[test]
 fn the_guard_holds_until_it_sees_the_vpn_carry_torrents() {
     let file = env::temp_dir().join(format!("riptide-holds-{}.json", std::process::id()));
-    let mut guard = Guard::new(file.clone(), "native");
+    let mut guard = Guard::new(file.clone(), "native").unwrap();
     assert!(guard.local, "Riptide's own engine runs on this computer");
     guard.config.enabled = true;
     guard.config.kill_switch = true;
@@ -383,7 +392,7 @@ fn the_guard_holds_until_it_sees_the_vpn_carry_torrents() {
 #[test]
 fn a_leak_check_that_cannot_finish_does_not_clear_a_leak() {
     let file = env::temp_dir().join(format!("riptide-leaked-{}.json", std::process::id()));
-    let mut guard = Guard::new(file.clone(), "http://127.0.0.1:8080");
+    let mut guard = Guard::new(file.clone(), "http://127.0.0.1:8080").unwrap();
     guard.leaked = true;
     // No address from the trackers yet: the check finds nothing either way.
     guard.check_leak(&Maindata::default());
