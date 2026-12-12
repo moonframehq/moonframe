@@ -57,6 +57,48 @@ pub(crate) fn pasted(item: &ClipboardItem) -> Option<Pasted> {
     })
 }
 
+/// What ⌘V (Ctrl-V elsewhere) types into a terminal.
+#[derive(Debug, PartialEq)]
+pub(crate) enum TerminalPaste {
+    /// Text, bracketed if the program asked for it.
+    Text(String),
+    /// Ctrl-V (0x16): a picture with no text beside it. Agents in the
+    /// terminal (Claude Code, Codex) read the picture from the clipboard
+    /// themselves on Ctrl-V; the terminal cannot type a picture.
+    ControlV,
+}
+
+/// What a paste of `item` into a terminal types: copied files as their
+/// paths, quoted for a shell and spaced (Finder's text beside them is only
+/// their names), a picture as Ctrl-V, else the text. `None` for nothing.
+pub(crate) fn terminal_paste(item: &ClipboardItem) -> Option<TerminalPaste> {
+    match pasted(item) {
+        Some(Pasted::Files(paths)) => Some(TerminalPaste::Text(
+            paths
+                .iter()
+                .map(|path| shell_quoted(&path.to_string_lossy()))
+                .collect::<Vec<_>>()
+                .join(" "),
+        )),
+        Some(Pasted::Image(..)) => Some(TerminalPaste::ControlV),
+        None => item.text().map(TerminalPaste::Text),
+    }
+}
+
+/// `text` as one shell word: as it is when it has nothing a shell reads,
+/// else in single quotes.
+fn shell_quoted(text: &str) -> String {
+    let plain = !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '+' | ',' | ':' | '@' | '%' | '='));
+    if plain {
+        text.to_owned()
+    } else {
+        format!("'{}'", text.replace('\'', "'\\''"))
+    }
+}
+
 fn extension(format: ImageFormat) -> &'static str {
     match format {
         ImageFormat::Png => "png",
@@ -207,7 +249,7 @@ impl MoonframeApp {
 #[cfg(test)]
 mod tests {
     use {
-        super::{Pasted, pasted, payload},
+        super::{Pasted, TerminalPaste, pasted, payload, terminal_paste},
         gpui_kit::{ClipboardEntry, ClipboardItem, ExternalPaths, Image, ImageFormat},
         moonframe_core::Data,
         std::path::PathBuf,
@@ -228,6 +270,38 @@ mod tests {
             Some(Pasted::Files(vec![PathBuf::from("/tmp/a.pdf")]))
         );
         assert_eq!(pasted(&ClipboardItem::new_string("hello".into())), None);
+    }
+
+    #[test]
+    fn a_terminal_gets_text_paths_or_control_v() {
+        assert_eq!(
+            terminal_paste(&ClipboardItem::new_string("ls -la".into())),
+            Some(TerminalPaste::Text("ls -la".into()))
+        );
+        let files = ClipboardItem {
+            entries: vec![
+                ClipboardEntry::ExternalPaths(ExternalPaths(
+                    vec![
+                        PathBuf::from("/tmp/shot.png"),
+                        PathBuf::from("/tmp/My Shot's.png"),
+                    ]
+                    .into(),
+                )),
+                ClipboardEntry::String("shot.png".to_owned().into()),
+            ],
+        };
+        assert_eq!(
+            terminal_paste(&files),
+            Some(TerminalPaste::Text("/tmp/shot.png '/tmp/My Shot'\\''s.png'".into()))
+        );
+        let picture = ClipboardItem {
+            entries: vec![ClipboardEntry::Image(Image::from_bytes(
+                ImageFormat::Png,
+                vec![0x89, 0x50, 0x4e, 0x47],
+            ))],
+        };
+        assert_eq!(terminal_paste(&picture), Some(TerminalPaste::ControlV));
+        assert_eq!(terminal_paste(&ClipboardItem { entries: vec![] }), None);
     }
 
     #[test]
