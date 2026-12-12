@@ -54,8 +54,7 @@ pub(crate) struct Add {
     /// The files are already there: seed without checking them.
     pub skip_check: bool,
     pub sequential: bool,
-    /// Where the content already is: set by the provider alone (a
-    /// created torrent's folder, a cross-seed's), never taken from a mod.
+    /// The destination selected by the writer, or derived from a verified cross-seed.
     /// Empty: the category's folder, or the engine's own.
     pub save_path: String,
     /// A cross-seed: its files are checked, and it stops once checked, so
@@ -187,8 +186,12 @@ pub(crate) fn parse(message: &Value, selected: Option<&str>) -> Option<Action> {
                 .get("sequential")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
-            // Never a folder from a mod: the provider finds a cross-seed's.
-            save_path: String::new(),
+            save_path: value
+                .get("destination")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_owned(),
             cross_seed: false,
             cross_from: value
                 .get("cross_from")
@@ -262,6 +265,7 @@ pub(crate) fn run(client: &mut Client, api: Api, action: &Action) -> Result<Stri
                 return Err(none());
             }
             let delete = if *files {
+                crate::storage::check_remote(client, hashes)?;
                 "true"
             } else {
                 "false"
@@ -379,6 +383,7 @@ fn add_torrents(client: &mut Client, api: Api, add: &Add) -> Result<String, Fail
         fields.push(("tags", &tags));
     }
     if !add.save_path.is_empty() {
+        crate::storage::folder(&add.save_path)?;
         // Exactly where the files are, whatever the category says.
         fields.retain(|(key, _)| *key != "autoTMM");
         fields.push(("autoTMM", "false"));

@@ -435,7 +435,12 @@ fn rows_built_before_a_reconnect_are_not_taken_for_current() {
     data.apply(&answer("stoppedUP"));
     built.update(&data);
     assert_eq!(built.torrents()[0].state, "stoppedUP");
-    assert_eq!(built.row(&built.torrents()[0])["status"], "Stopped");
+    assert_eq!(
+        crate::view::row(&built.torrents()[0])
+            .get("status")
+            .and_then(moonframe_core::Data::as_str),
+        Some("Stopped")
+    );
 }
 
 #[test]
@@ -471,7 +476,7 @@ fn a_cross_seed_goes_only_where_its_match_is() {
 fn a_cross_seed_carries_nothing_else_and_waits_for_the_vpn() {
     use crate::{Provider, actions, vpn::Guard};
     let file = env::temp_dir().join(format!("riptide-held-{}.json", std::process::id()));
-    let mut guard = Guard::new(file.clone(), "native");
+    let mut guard = Guard::new(file.clone(), "native").unwrap();
     guard.config.enabled = true;
     guard.config.kill_switch = true;
     let mut provider = Provider {

@@ -38,7 +38,8 @@ use {
     },
 };
 
-pub(crate) use config::{Config, file};
+use crate::vpn::config::Config;
+pub(crate) use crate::vpn::config::file;
 
 /// How often the interfaces and qBittorrent's settings are read again.
 const LOOK: Duration = Duration::from_secs(3);
@@ -121,16 +122,10 @@ pub(crate) struct Guard {
 }
 
 impl Guard {
-    pub(crate) fn new(file: PathBuf, url: &str) -> Self {
-        let rest = url.split("://").nth(1).unwrap_or(url);
-        let host = rest.split(['/', ':']).next().unwrap_or("");
-        // Riptide's own engine ("native") runs in this process.
-        let local = url == "native"
-            || rest.starts_with("[::1]")
-            || host == "localhost"
-            || host.starts_with("127.");
-        Self {
-            config: Config::load(&file),
+    pub(crate) fn new(file: PathBuf, url: &str) -> Result<Self, String> {
+        let local = crate::storage::local(url);
+        Ok(Self {
+            config: Config::load(&file)?,
             file,
             local,
             interfaces: Vec::new(),
@@ -146,7 +141,7 @@ impl Guard {
             proxy_up: false,
             state: "off",
             since: Instant::now(),
-        }
+        })
     }
 
     /// Whether torrents must not start now: the kill switch is on and the
@@ -163,6 +158,12 @@ impl Guard {
         if let Some(settings) = message.get("vpn") {
             let before = self.config.clone();
             self.config.merge(settings);
+            if let Err(error) = self.config.save(&self.file) {
+                self.config = before;
+                return Err(error);
+            }
+            self.bound = false;
+            self.set_state("binding");
             if self.config.port_method != before.port_method
                 || self.config.gateway != before.gateway
             {
@@ -172,7 +173,6 @@ impl Guard {
             }
             self.looked = None;
             self.leak_due = true;
-            self.config.save(&self.file)?;
             return Ok(true);
         }
         if message.get("leak_check").is_some() {
@@ -181,6 +181,24 @@ impl Guard {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    pub(crate) fn disconnected(&mut self, client: &mut Client) {
+        self.bound = false;
+        self.looked = None;
+        self.set_state(if self.config.enabled {
+            "unverified"
+        } else {
+            "off"
+        });
+        Self::hold_session(client, self.holds());
+    }
+
+    fn hold_session(_client: &mut Client, _held: bool) {
+        #[cfg(feature = "native")]
+        if let Client::Native(native) = _client {
+            native.hold(_held);
+        }
     }
 
     /// Watch, bind and stop or start what needs it. Returns a notice when
@@ -193,12 +211,14 @@ impl Guard {
     ) -> Option<(&'static str, String, String)> {
         if !self.config.enabled {
             self.set_state("off");
+            Self::hold_session(client, false);
             return None;
         }
         let looked = self.looked.is_none_or(|at| at.elapsed() >= LOOK);
         if looked {
             self.looked = Some(Instant::now());
             if let Err(failure) = self.look(client) {
+                self.chosen = None;
                 tracing::debug!("vpn guard: {failure}");
             }
         }
@@ -225,6 +245,11 @@ impl Guard {
                 if let Err(failure) = self.bind(client) {
                     tracing::debug!("vpn guard: binding: {failure}");
                 }
+            }
+            if !self.bound && self.config.kill_switch {
+                self.set_state("binding");
+                Self::hold_session(client, true);
+                return self.stop_all(client, data, api, "Could not verify the VPN binding");
             }
             let again = if self.leak.error.is_some() {
                 LEAK_RETRY
@@ -253,6 +278,7 @@ impl Guard {
             self.bound = false;
             self.set_state("exposed");
         }
+        Self::hold_session(client, self.holds());
         notice
     }
 
@@ -389,13 +415,26 @@ impl Guard {
             .filter(|(key, value)| preferences.get(key.as_str()) != Some(value))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
-        if !differs.is_empty() {
+        let actual = if differs.is_empty() {
+            preferences
+        } else {
             client.post_form("app/setPreferences", &[(
                 "json",
                 &Value::Object(differs).to_string(),
             )])?;
+            client.get_json("app/preferences")?
+        };
+        self.bound = want.as_object().is_some_and(|fields| {
+            fields
+                .iter()
+                .all(|(key, value)| actual.get(key) == Some(value))
+        });
+        #[cfg(feature = "native")]
+        if self.bound
+            && let Client::Native(native) = client
+        {
+            self.bound = native.verify();
         }
-        self.bound = true;
         Ok(())
     }
 
@@ -519,6 +558,17 @@ impl Guard {
                 format!("{why}, and stopping failed"),
                 failure.to_string(),
             )),
+        }
+    }
+
+    /// A manual stop or removal cancels any outstanding automatic restart.
+    pub(crate) fn forget(&mut self, ids: &[String]) {
+        let before = self.config.stopped.len();
+        self.config.stopped.retain(|id| !ids.contains(id));
+        if before != self.config.stopped.len()
+            && let Err(error) = self.config.save(&self.file)
+        {
+            tracing::warn!("Could not persist VPN resume list: {error}");
         }
     }
 

@@ -23,10 +23,13 @@ local file_card = use "file-card"
 local form_grid = use "form-grid"
 local icon_button = use "icon-button"
 local riptide_create = use "riptide-create"
+local manage = use "riptide-manage"
 local search = use "search-field"
 
 type State = {
 	query: string,
+	other_page: boolean?,
+	server: string?,
 	adding: boolean,
 	links: string,
 	files: { string },
@@ -36,7 +39,9 @@ type State = {
 	sequential: boolean,
 	skip_check: boolean,
 	category_open: boolean,
-	removing: boolean,
+	panel: any,
+	destination: string,
+	retry: string?,
 	delete_files: boolean,
 	-- Cross-seeding: the seeded torrent (its hash) each picked .torrent's
 	-- content is that of, by the .torrent's path. The provider finds the
@@ -63,6 +68,8 @@ type State = {
 
 local function fresh_add(state: State)
 	state.links = ""
+	state.destination = ""
+	state.retry = nil
 	state.files = {}
 	state.tags = {}
 	state.start = true
@@ -173,7 +180,12 @@ local function add_body(state: State, filters: any, inspected: any)
 			ui.button { "Choose .torrent files…", icon = "file", small = true, variant = "outline", msg = "pick" },
 			ui.text { "or drop them on the list", tone = "muted", size = "small" },
 		},
+		state.retry and ui.text { state.retry, tone = "danger" } or nil,
 		#files > 0 and ui.column(files) or nil,
+		ui.row {
+			ui.input { id = "riptide-destination", grow = true, value = state.destination, change = "destination", placeholder = "Destination on server (default or category folder)" },
+			ui.button { "Browse…", small = true, variant = "outline", msg = "pick-destination" },
+		},
 		-- What the files hold and the cross-seeds they offer are read on a
 		-- click, sent straight to the provider: never on what a message
 		-- named alone.
@@ -201,7 +213,7 @@ local function add_body(state: State, filters: any, inspected: any)
 						event = "category",
 						trigger_width = 220,
 					},
-					hint = "Its save path comes from the category in qBittorrent",
+					hint = "Explicit destinations override the category. Cross-seeds use the matched folder.",
 				},
 				#tags > 0 and {
 					label = "Tags",
@@ -226,66 +238,81 @@ local function add_body(state: State, filters: any, inspected: any)
 	}
 end
 
--- The adds the Add button sends, in one message: each cross-seed on its
--- own, at its own match's folder; the links and other files together.
-local function adds(state: State): { any }
-	local plain = {}
+-- Send one item per result, so retrying never resubmits a successful add.
+local function adds(state: State, review: boolean?): { any }
 	local list = {}
-	for _, path in state.files do
-		local from = state.cross[path]
-		if from then
-			table.insert(list, {
-				files = { path },
-				category = state.category,
-				tags = state.tags,
-				cross_from = from,
-			})
-		else
-			table.insert(plain, path)
+	local function entry(path: string?, link: string?)
+		local from = path and state.cross[path]
+		table.insert(list, {
+			links = link, files = if path then { path } else nil,
+			category = state.category, tags = state.tags, cross_from = from,
+			stopped = review or not state.start, skip_check = not review and state.skip_check, sequential = state.sequential,
+			destination = state.destination,
+		})
+	end
+	for line in string.gmatch(state.links, "[^\r\n]+") do
+		if string.find(line, "%S") then
+			entry(nil, line)
 		end
 	end
-	if #plain > 0 or string.find(state.links, "%S") then
-		table.insert(list, 1, {
-			links = state.links,
-			files = plain,
-			category = state.category,
-			tags = state.tags,
-			stopped = not state.start,
-			skip_check = state.skip_check,
-			sequential = state.sequential,
-		})
+	for _, path in state.files do
+		entry(path, nil)
 	end
 	return list
 end
 
--- What removing the selected torrent asks.
+local function retry(state: State, indices: { number })
+	local sent = adds(state)
+	local links, files = {}, {}
+	for _, index in indices do
+		local item = sent[index]
+		if item and item.links then
+			table.insert(links, item.links)
+		elseif item and item.files then
+			table.insert(files, item.files[1])
+		end
+	end
+	state.files = files
+	state.links = table.concat(links, "\n")
+	state.retry = `{#indices} of {#sent} failed. Only failed items remain.`
+end
+
+-- A batch stays in Rust. A single context-menu target is pinned by hash,
+-- so sorting or filtering cannot redirect the action to another torrent.
+local function targets(data: any, panel: any): any
+	local ids = panel and panel.hashes
+	local selection = data.selection
+	if selection and (not ids or (ids.batch and ids.batch == selection.hashes.batch)
+		or (ids[1] and #ids == 1 and ids[1] == selection.hashes[1])) then
+		return { hashes = selection.hashes, name = selection.name, risk = selection.risk, valid = true }
+	end
+	if ids and #ids == 1 then
+		local row = if panel.index then data.rows[panel.index] else data.selected
+		if row and row.id == ids[1] then
+			return { hashes = ids, name = row.name, risk = if row.hit_and_run then 1 else 0, valid = true }
+		end
+	end
+	return { hashes = {}, name = "", risk = 0, valid = false }
+end
+
 local function remove_question(state: State, selected: any)
-	local message = "Its files stay where they are unless you tick below."
-	if selected.hit_and_run then
-		message = `This private torrent has a ratio of {selected.ratio} after {selected.seeded} of seeding. Most private trackers ask for a full share or about 72 hours: removing it now may count as a hit and run.`
+	local message = "Files stay on disk unless you choose to delete them."
+	if selected.risk > 0 then
+		message = `{selected.risk} torrent(s) still have seeding obligations. Review Trackers before removing them.`
 	end
 	return dialog {
-		open = state.removing,
-		dismiss = "remove-cancel",
-		title = `Remove {selected.name}?`,
-		icon = selected.hit_and_run and "triangle-alert" or "trash-2",
-		tone = selected.hit_and_run and "warning" or "danger",
-		size = "small",
-		plain = true,
+		open = true, dismiss = "remove-cancel", title = `Remove {selected.name}?`,
+		icon = "trash-2", tone = "danger", size = "medium", plain = true,
 		actions = {
 			ui.button { "Cancel", msg = "remove-cancel", variant = "ghost" },
 			ui.button {
 				state.delete_files and "Remove with files" or "Remove",
-				msg = { remove = { hashes = selected.id, files = state.delete_files } },
-				to = "provider:torrent",
-				variant = "danger",
+				msg = { remove = { hashes = selected.hashes, files = state.delete_files } },
+				to = "provider:torrent", variant = "danger", disabled = not selected.valid,
 			},
 		},
-		ui.column {
-			gap = "normal",
-			ui.text { message, tone = if selected.hit_and_run then nil else "muted" },
-			checkbox { label = "Also delete its files", checked = state.delete_files, msg = "toggle-delete" },
-		},
+		ui.text { message, tone = if selected.risk > 0 then "warning" else "muted" },
+		checkbox { label = "Also delete files from disk", checked = state.delete_files, msg = "toggle-delete" },
 	}
 end
 
@@ -358,7 +385,7 @@ return mod<<State>> {
 		state.query = state.query or ""
 		state.category = state.category or ""
 		state.adding = false
-		state.removing = false
+		state.panel = nil
 		state.delete_files = false
 		state.creating = false
 		fresh_add(state)
@@ -369,13 +396,27 @@ return mod<<State>> {
 	update = function(state, msg)
 		if type(msg) == "table" and msg.topic == "provider/torrent" then
 			-- The provider acted on what a dialog sent: close that dialog.
+			local url = msg.value and msg.value.engine and msg.value.engine.url
+			if state.server and state.server ~= url then
+				state.adding, state.creating, state.delete_files = false, false, false
+				state.panel = nil
+				state.query, state.category = "", ""
+				fresh_add(state)
+				fresh_create(state)
+			end
+			state.server = url
 			local acted = msg.value and msg.value.acted
+			if msg.value and msg.value.choice and msg.value.choice.page == "torrents" and state.other_page then
+				state.query = msg.value.choice.query
+			end
+			state.other_page = msg.value and msg.value.choice and msg.value.choice.page ~= "torrents"
 			if acted and acted.seq ~= state.acted then
 				if state.acted ~= nil then
 					if acted.kind == "add" then
 						state.adding = false
-					elseif acted.kind == "remove" then
-						state.removing = false
+						fresh_add(state)
+					elseif acted.kind == "remove" or acted.kind == "connection" or acted.kind == "preferences" or acted.kind == "manage" or acted.kind == "tags" or acted.kind == "set_category" then
+						state.panel = nil
 					end
 				end
 				state.acted = acted.seq
@@ -387,7 +428,20 @@ return mod<<State>> {
 			return state
 		end
 		if type(msg) == "table" then
-			if msg.msg == "query" then
+			if msg.panel then
+				state.panel = { kind = msg.panel, hashes = msg.hashes, index = msg.index, old = msg.old, draft = {} }
+				state.delete_files = false
+			elseif msg.retry_add then
+				retry(state, msg.retry_add)
+			elseif msg.edit and state.panel then
+				state.panel.draft[msg.edit] = msg.value
+			elseif msg.msg == "destination" then
+				state.destination = msg.value or ""
+			elseif msg.reply == "destination" and msg.paths and msg.paths[1] then
+				state.destination = msg.paths[1]
+			elseif msg.reply == "move" and state.panel and msg.paths and msg.paths[1] then
+				state.panel.draft.value = msg.paths[1]
+			elseif msg.msg == "query" then
 				state.query = msg.value or ""
 				return state, { torrent { query = state.query } }
 			elseif msg.msg == "links" then
@@ -444,6 +498,7 @@ return mod<<State>> {
 			state.adding = true
 		elseif msg == "close-add" then
 			state.adding = false
+			fresh_add(state)
 		elseif msg == "pick" then
 			return state, { { to = "app:pick", msg = { kind = "open", types = { "torrent" }, multiple = true, reply = "picked" } } }
 		elseif msg == "category-menu" then
@@ -475,11 +530,16 @@ return mod<<State>> {
 			state.create.category_open = not state.create.category_open
 		elseif msg == "create-category-close" then
 			state.create.category_open = false
-		elseif msg == "remove" then
-			state.removing = true
+		elseif msg == "pick-move" or msg == "pick-destination" then
+			return state, { { to = "app:pick", msg = { kind = "folder", reply = if msg == "pick-move" then "move" else "destination" } } }
+		elseif msg == "remove" or msg == "settings" or msg == "import" then
+			state.panel = { kind = msg, draft = {} }
 			state.delete_files = false
-		elseif msg == "remove-cancel" then
-			state.removing = false
+			if msg == "settings" then
+				return state, { torrent { preferences = "read" } }
+			end
+		elseif msg == "remove-cancel" or msg == "close-panel" then
+			state.panel = nil
 		elseif msg == "toggle-delete" then
 			state.delete_files = not state.delete_files
 		end
@@ -489,14 +549,34 @@ return mod<<State>> {
 	view = function(state, app)
 		local torrent_data = app.torrent
 		local engine = torrent_data and torrent_data.engine
-		local selected = torrent_data and torrent_data.selected
+		local selected = targets(torrent_data or { rows = {} }, nil)
+		local panel = state.panel
+		local subject = panel and torrent_data and targets(torrent_data, panel)
+		local editor
+		if panel and subject and (not panel.hashes or subject.valid) then
+			if panel.kind == "remove" then
+				editor = remove_question(state, subject)
+			else
+				editor = manage { panel = panel, data = torrent_data, subject = if panel.hashes then subject.name else nil }
+			end
+		end
 		local label = engine and engine.name or "qBittorrent"
 		if engine and engine.version ~= "" then
 			label = `{engine.name} {engine.version}`
 		end
 		local connected = engine ~= nil and engine.connected
-		local none = selected == nil
-		local can_add = state.links ~= "" or #state.files > 0
+		local none = not connected or not selected.valid
+		local review
+		if state.adding and #state.files == 1 and not state.cross[state.files[1]] and not string.find(state.links, "%S") then
+			local info = state.inspected and state.inspected[1]
+			if info and info.path == state.files[1] and info.hash and not info.already then
+				review = ui.button {
+					"Add stopped and choose files", variant = "outline", to = "provider:torrent",
+					msg = { add = adds(state, true), review_files = info.hash },
+				}
+			end
+		end
+		local can_add = string.find(state.links, "%S") ~= nil or #state.files > 0
 		return ui.row {
 			grow = true,
 			gap = "small",
@@ -505,15 +585,17 @@ return mod<<State>> {
 			ui.icon { "share", tone = "accent" },
 			ui.text { "Riptide", weight = "semibold" },
 			ui.text { "·", tone = "muted" },
-			ui.text { label, tone = "muted", size = "small" },
+			ui.text { if torrent_data and #torrent_data.checked > 0 then `{#torrent_data.checked} checked` else label, tone = "muted", size = "small" },
 			ui.divider(),
 			ui.button { "Add", icon = "plus", small = true, variant = "primary", msg = "open-add", disabled = not connected },
 			icon_button { icon = "square-pen", tooltip = "Create a torrent", size = "small", msg = "open-create" },
-			icon_button { icon = "play", tooltip = "Start", size = "small", disabled = none, msg = { start = true }, to = "provider:torrent" },
-			icon_button { icon = "pause", tooltip = "Stop", size = "small", disabled = none, msg = { stop = true }, to = "provider:torrent" },
-			icon_button { icon = "refresh-cw", tooltip = "Announce again to its trackers", size = "small", disabled = none, msg = { reannounce = true }, to = "provider:torrent" },
-			icon_button { icon = "list-checks", tooltip = "Check its files again", size = "small", disabled = none, msg = { recheck = true }, to = "provider:torrent" },
-			icon_button { icon = "trash-2", tooltip = "Remove", size = "small", tone = "danger", disabled = none, msg = "remove" },
+			icon_button { icon = "play", tooltip = "Start", size = "small", disabled = none, msg = { start = selected.hashes }, to = "provider:torrent" },
+			icon_button { icon = "pause", tooltip = "Stop", size = "small", disabled = none, msg = { stop = selected.hashes }, to = "provider:torrent" },
+			icon_button { icon = "refresh-cw", tooltip = "Announce again to its trackers", size = "small", disabled = none, msg = { reannounce = selected.hashes }, to = "provider:torrent" },
+			icon_button { icon = "list-checks", tooltip = "Check its files again", size = "small", disabled = none, msg = { recheck = selected.hashes }, to = "provider:torrent" },
+			icon_button { icon = "trash-2", tooltip = "Remove", size = "small", tone = "danger", disabled = none, msg = { panel = "remove", hashes = selected.hashes } },
+			icon_button { icon = "ellipsis", tooltip = "Manage selection", size = "small", disabled = none, msg = { panel = "manage", hashes = selected.hashes } },
+			icon_button { icon = "settings", tooltip = "Settings", size = "small", msg = "settings" },
 			ui.spacer(),
 			search {
 				id = "riptide-search",
@@ -535,6 +617,7 @@ return mod<<State>> {
 				open = state.adding,
 				dismiss = "close-add",
 				title = "Add torrents",
+				height = 470,
 				icon = "plus",
 				size = "large",
 				actions = {
@@ -546,11 +629,12 @@ return mod<<State>> {
 						msg = if can_add then { add = adds(state) } else nil,
 						to = if can_add then "provider:torrent" else nil,
 					},
+					review,
 				},
 				add_body(state, torrent_data.filters or {}, state.inspected),
 			} or nil,
 			torrent_data and create_dialog(state, torrent_data) or nil,
-			selected and remove_question(state, selected) or nil,
+			editor,
 		}
 	end,
 }

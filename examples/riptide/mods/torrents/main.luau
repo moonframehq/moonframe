@@ -4,6 +4,7 @@
 -- .torrent files dropped on it open the toolbar's Add dialog. A red strip
 -- across the top says so while the VPN guard holds the torrents.
 
+local context_menu = use "context-menu"
 local banner = use "banner"
 local empty_state = use "empty-state"
 local error_state = use "error-state"
@@ -28,23 +29,39 @@ local COLUMNS = {
 
 -- The strip shown while the guard holds or warns, by its state.
 local GUARD = {
-	blocked = "The VPN is down: every torrent is stopped, and nothing goes out another way. They start again when it is back.",
+	blocked = "VPN unavailable. The guard is requesting a stop and blocking new starts.",
+	binding = "Waiting for the engine to confirm its VPN binding.",
 	leak = "Trackers saw this computer's own address, so every torrent is stopped. Check the VPN, then run the leak check again.",
 	exposed = "The VPN is down and the kill switch is off: torrents are still trying.",
 }
 
 local BAR = { success = "success", danger = "danger", muted = "muted", warning = "warning" }
 
-local function cells(row: any): any
+local function cells(row: any, menu: string?, index: number): any
+	local name = ui.row {
+		context = { menu = row.id, index = index },
+		gap = "small",
+		align = "center",
+		ui.icon { row.icon, tone = row.tone },
+		ui.text { row.name, truncate = true },
+		if row.hit_and_run then ui.icon { "clock", tone = "warning", tooltip = "Seeding requirement outstanding. Review Trackers before stopping or removing." }
+		elseif row.private then ui.icon { "lock", tone = "muted", tooltip = "Private torrent" } else nil,
+	}
 	return {
 		id = row.id,
-		name = ui.row {
-			gap = "small",
-			align = "center",
-			ui.icon { row.icon, tone = row.tone },
-			ui.text { row.name, truncate = true },
-			row.private and ui.icon { "lock", tone = "muted", tooltip = "Private torrent" },
-		},
+		checked = row.checked,
+		name = if menu == row.id then context_menu {
+			open = true, dismiss = "dismiss", context = "dismiss",
+			items = {
+				{ id = "manage", label = "Manage torrent…", icon = "settings" },
+				{ id = "category", label = "Change category…", icon = "folder" },
+				{ id = "tags", label = "Edit tags…", icon = "tag" },
+				{ id = "move", label = "Move storage…", icon = "folder-open" },
+				"separator",
+				{ id = "remove", label = "Remove…", icon = "trash-2", danger = true },
+			},
+			name,
+		} else name,
 		size = row.size,
 		progress = progress { value = row.progress, detail = row.percent, width = 90, height = 4, tone = BAR[row.tone] or "accent" },
 		status = pill { label = row.status, tone = row.tone == "muted" and "neutral" or row.tone },
@@ -62,14 +79,27 @@ return mod {
 	region = "main",
 	title = "Torrents",
 
+	init = function()
+		return { menu = nil } :: any
+	end,
+
 	update = function(state, msg)
-		if type(msg) == "table" and msg.paths then
+		if msg == "dismiss" then
+			state.menu = nil
+		elseif type(msg) == "table" and msg.menu then
+			state.menu = msg.menu
+			state.index = msg.index
+		elseif type(msg) == "table" and msg.pick and state.menu then
+			local id = state.menu
+			state.menu = nil
+			return state, { { to = "toolbar", msg = { panel = msg.pick, hashes = { id }, index = state.index } } }
+		elseif type(msg) == "table" and msg.paths then
 			return state, { { to = "toolbar", msg = { files = msg.paths } } }
 		end
 		return state
 	end,
 
-	view = function(_state, app)
+	view = function(state, app)
 		local torrent = app.torrent
 		if not torrent then
 			return loading { block = true, text = "Starting…" }
@@ -80,7 +110,7 @@ return mod {
 				return error_state {
 					block = true,
 					title = "Can't reach qBittorrent",
-					message = `Riptide reads the torrents of a qBittorrent you run, at {engine.url}. Turn on its Web UI (Options > Web UI), and set the user name in providers/torrent/provider.toml and the password in RIPTIDE_QBITTORRENT_PASSWORD.`,
+					message = `Check the Web UI at {engine.url}, or open Settings to change the connection.`,
 					details = engine.error,
 					retry = { reconnect = true },
 					to = "provider:torrent",
@@ -101,10 +131,6 @@ return mod {
 				},
 			}
 		end
-		local rows: { any } = {}
-		for _, row in torrent.rows do
-			table.insert(rows, cells(row))
-		end
 		local choice = torrent.choice
 		local vpn = torrent.vpn
 		local warning: string? = if vpn then GUARD[vpn.state] else nil
@@ -123,7 +149,14 @@ return mod {
 				grow = true,
 				zebra = true,
 				columns = COLUMNS,
-				rows = rows,
+				count = #torrent.rows,
+				row = function(index: number)
+					return cells(torrent.rows[index], state.menu, index)
+				end,
+				checkable = true,
+				checked_count = #torrent.checked,
+				check_all = { check_all = #torrent.checked ~= #torrent.rows },
+				scroll_to = { row = 1, seq = { choice.query, choice.filter.kind, choice.filter.id } },
 				selected = choice.selected,
 				sort = choice.sort,
 				descending = choice.descending,

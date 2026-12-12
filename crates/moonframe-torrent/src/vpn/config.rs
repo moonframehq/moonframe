@@ -115,12 +115,25 @@ impl Config {
         })
     }
 
-    pub(crate) fn load(file: &PathBuf) -> Self {
-        fs::read_to_string(file)
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .map(|value| Self::from_json(&value))
-            .unwrap_or_default()
+    pub(crate) fn load(file: &PathBuf) -> Result<Self, String> {
+        let text = match fs::read_to_string(file) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => {
+                return Err(format!(
+                    "Cannot read VPN settings at {}: {e}",
+                    file.display()
+                ));
+            },
+        };
+        let value: Value = serde_json::from_str(&text)
+            .map_err(|e| format!("Invalid VPN settings at {}: {e}", file.display()))?;
+        if !value["enabled"].is_boolean()
+            || value.get("kill_switch").is_some_and(|v| !v.is_boolean())
+        {
+            return Err(format!("Invalid VPN settings at {}", file.display()));
+        }
+        Ok(Self::from_json(&value))
     }
 
     pub(crate) fn save(&self, file: &PathBuf) -> Result<(), String> {

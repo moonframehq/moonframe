@@ -605,20 +605,38 @@ pub(crate) fn answer(
         return Answer::text(403, "Forbidden");
     }
     // Network settings are the VPN guard's and the user's.
-    if route == "app/setPreferences" {
+    if route.starts_with("rss/")
+        || matches!(
+            route,
+            "app/setPreferences" | "torrents/setLocation" | "torrents/renameFile"
+        )
+    {
         return Answer::text(403, "Riptide's settings are changed in Riptide");
     }
-    if holds && matches!(route, "torrents/start" | "torrents/resume") {
+    if holds
+        && matches!(
+            route,
+            "torrents/start" | "torrents/resume" | "torrents/recheck" | "torrents/reannounce"
+        )
+    {
         return Answer::text(409, "The VPN is down: Riptide keeps torrents stopped");
     }
     let mut form: Vec<(&str, &str)> = call
         .form
         .iter()
         .filter(|(k, _)| !FORBIDDEN_FIELDS.contains(&k.as_str()))
-        .filter(|(k, _)| !(holds && matches!(k.as_str(), "stopped" | "paused")))
+        .filter(|(k, _)| !(holds && matches!(k.as_str(), "stopped" | "paused" | "stopCondition")))
         .map(|(k, v)| (k.as_str(), v.as_str()))
         .collect();
     if holds && route == "torrents/add" {
+        if form.iter().any(|(key, value)| {
+            *key == "urls"
+                && value.lines().map(str::trim).any(|line| {
+                    !line.is_empty() && !line.to_ascii_lowercase().starts_with("magnet:")
+                })
+        }) {
+            return Answer::text(409, "URL downloads must wait for the VPN");
+        }
         form.extend([("stopped", "true"), ("paused", "true")]);
     }
     let result = if call.method == "POST" && route == "torrents/add" {
@@ -656,8 +674,10 @@ pub(crate) fn answer(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use {
-        super::{Call, GUESSES, Gate, HEAD, answer, decode, head_line, refused, urlencoded},
-        crate::qbit::{Account, Client},
+        crate::{
+            qbit::{Account, Client},
+            webapi::{Call, GUESSES, Gate, HEAD, answer, decode, head_line, refused, urlencoded},
+        },
         std::{io::Cursor, sync::mpsc},
     };
 
@@ -724,7 +744,7 @@ mod tests {
     #[test]
     fn a_drip_fed_head_runs_out_of_time() {
         use {
-            super::Deadline,
+            crate::webapi::Deadline,
             std::{
                 io::{BufRead, BufReader, Write},
                 net::{TcpListener, TcpStream},
@@ -764,7 +784,7 @@ mod tests {
         let mut body = format!("--{boundary}").into_bytes();
         body.extend(b"AB".repeat(2_000_000));
         let started = std::time::Instant::now();
-        let (form, files) = super::multipart(&body, &boundary);
+        let (form, files) = crate::webapi::multipart(&body, &boundary);
         assert!(form.is_empty() && files.is_empty());
         assert!(started.elapsed() < std::time::Duration::from_secs(1));
     }

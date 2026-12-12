@@ -51,6 +51,7 @@ mod vm;
 mod window;
 pub mod words;
 mod workspace;
+pub mod xml;
 // keep-sorted end
 
 pub use {

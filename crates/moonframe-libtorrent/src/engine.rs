@@ -29,7 +29,51 @@ fn settings(s: &Settings) -> ffi::Settings {
 
 impl Engine {
     pub fn new(s: &Settings) -> Result<Self, String> {
-        let session = ffi::new_session(&settings(s)).map_err(|e| e.to_string())?;
+        Self::start(s, false)
+    }
+
+    pub fn hold(&mut self, paused: bool) {
+        if let Some(session) = self.session.as_mut() {
+            session.hold(paused);
+        }
+    }
+
+    pub fn bound(&self, s: &Settings) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|session| session.bound(&settings(s)))
+    }
+
+    pub fn export_torrent(&self, hash: &str) -> Result<Vec<u8>, String> {
+        self.session
+            .as_ref()
+            .ok_or("no session")?
+            .export_torrent(hash)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn dht_nodes(&self) -> i64 {
+        self.session.as_ref().map_or(0, ffi::Session::dht_nodes)
+    }
+
+    pub fn move_storage(&mut self, hash: &str, path: &str) -> Result<(), String> {
+        self.session
+            .as_mut()
+            .ok_or("no session")?
+            .move_storage(hash, path)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn rename_file(&mut self, hash: &str, index: i32, path: &str) -> Result<(), String> {
+        self.session
+            .as_mut()
+            .ok_or("no session")?
+            .rename_file(hash, index, path)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn start(s: &Settings, paused: bool) -> Result<Self, String> {
+        let session = ffi::new_session(&settings(s), paused).map_err(|e| e.to_string())?;
         if session.is_null() {
             return Err("libtorrent did not start".to_owned());
         }

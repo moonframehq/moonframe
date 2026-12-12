@@ -1,6 +1,5 @@
-//! RSS: feeds and auto-download rules, kept and run by qBittorrent itself
-//! (so they keep working while Riptide is closed), read and edited here.
-//! Riptide reads them only while the RSS page is open.
+//! Feeds and auto-download rules live on the selected engine. Riptide
+//! prepares this projection only while the RSS page is open.
 //!
 //! A private tracker's feed and download addresses carry the user's
 //! passkey, so none leaves the provider: feeds are named by their path
@@ -44,6 +43,7 @@ pub(crate) fn read(client: &mut Client) -> Result<Value, Failure> {
         .map(|(name, rule)| rule_json(name, rule, &addresses))
         .collect();
     Ok(json!({
+        "native":client.url()=="native",
         "fetching": preferences.get("rss_processing_enabled").and_then(Value::as_bool).unwrap_or(false),
         "downloading": preferences.get("rss_auto_downloading_enabled").and_then(Value::as_bool).unwrap_or(false),
         "feeds": feeds,

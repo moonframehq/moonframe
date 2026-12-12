@@ -15,6 +15,14 @@ use {
 /// gave, so a row built from it is never taken for current.
 static CHANGES: AtomicU64 = AtomicU64::new(1);
 
+/// Keep the seed clock separate. On a quiet library it advances for
+/// thousands of torrents without changing any other field.
+#[derive(Debug, Default)]
+pub(crate) struct Version {
+    pub fields: u64,
+    pub seeded: i64,
+}
+
 /// Everything `sync/maindata` told so far.
 #[derive(Debug, Default)]
 pub(crate) struct Maindata {
@@ -31,7 +39,9 @@ pub(crate) struct Maindata {
     pub server: Map<String, Value>,
     /// When each torrent last changed, so its row is built again only
     /// then (`built.rs`): numbers from [`CHANGES`], never reused.
-    pub versions: BTreeMap<String, u64>,
+    pub versions: BTreeMap<String, Version>,
+    pub revision: u64,
+    pub groups_revision: u64,
 }
 
 impl Maindata {
@@ -43,7 +53,8 @@ impl Maindata {
         if let Some(rid) = answer.get("rid").and_then(Value::as_u64) {
             self.rid = rid;
         }
-        if answer.get("full_update").and_then(Value::as_bool) == Some(true) {
+        let full = answer.get("full_update").and_then(Value::as_bool) == Some(true);
+        if full {
             self.torrents.clear();
             self.categories.clear();
             self.tags.clear();
@@ -51,13 +62,29 @@ impl Maindata {
             self.server.clear();
             self.versions.clear();
         }
-        let mut changed = false;
+        let mut changed = full;
         if let Some(torrents) = answer.get("torrents").and_then(Value::as_object) {
             for (hash, fields) in torrents {
-                if let Some(fields) = fields.as_object() {
-                    merge(self.torrents.entry(hash.clone()).or_default(), fields);
-                    let version = CHANGES.fetch_add(1, Ordering::Relaxed);
-                    self.versions.insert(hash.clone(), version);
+                let Some(fields) = fields.as_object() else {
+                    continue;
+                };
+                let row = self.torrents.entry(hash.clone()).or_default();
+                let version = self.versions.entry(hash.clone()).or_default();
+                let mut rebuild = version.fields == 0;
+                for (key, value) in fields {
+                    if row.get(key) == Some(value) {
+                        continue;
+                    }
+                    if key == "seeding_time" {
+                        version.seeded = value.as_i64().unwrap_or_default();
+                    } else {
+                        rebuild = true;
+                    }
+                    changed = true;
+                    row.insert(key.clone(), value.clone());
+                }
+                if rebuild {
+                    version.fields = CHANGES.fetch_add(1, Ordering::Relaxed);
                     changed = true;
                 }
             }
@@ -69,45 +96,58 @@ impl Maindata {
                 hashes.remove(&hash);
             }
         }
+        if changed {
+            self.revision = CHANGES.fetch_add(1, Ordering::Relaxed);
+        }
+        let mut groups = full;
         if let Some(categories) = answer.get("categories").and_then(Value::as_object) {
             for (name, fields) in categories {
                 if let Some(fields) = fields.as_object() {
-                    merge(self.categories.entry(name.clone()).or_default(), fields);
-                    changed = true;
+                    groups |= !self.categories.contains_key(name);
+                    groups |= merge(self.categories.entry(name.clone()).or_default(), fields);
                 }
             }
         }
         for name in strings(answer.get("categories_removed")) {
-            changed |= self.categories.remove(&name).is_some();
+            groups |= self.categories.remove(&name).is_some();
         }
         for tag in strings(answer.get("tags")) {
-            changed |= self.tags.insert(tag);
+            groups |= self.tags.insert(tag);
         }
         for tag in strings(answer.get("tags_removed")) {
-            changed |= self.tags.remove(&tag);
+            groups |= self.tags.remove(&tag);
         }
         if let Some(trackers) = answer.get("trackers").and_then(Value::as_object) {
             for (url, hashes) in trackers {
-                self.trackers
-                    .insert(url.clone(), strings(Some(hashes)).collect());
-                changed = true;
+                let ids = strings(Some(hashes)).collect();
+                if self.trackers.get(url) != Some(&ids) {
+                    self.trackers.insert(url.clone(), ids);
+                    groups = true;
+                }
             }
         }
         for url in strings(answer.get("trackers_removed")) {
-            changed |= self.trackers.remove(&url).is_some();
+            groups |= self.trackers.remove(&url).is_some();
+        }
+        if groups {
+            self.groups_revision = CHANGES.fetch_add(1, Ordering::Relaxed);
         }
         if let Some(server) = answer.get("server_state").and_then(Value::as_object) {
-            merge(&mut self.server, server);
-            changed = true;
+            changed |= merge(&mut self.server, server);
         }
-        changed
+        changed || groups
     }
 }
 
-fn merge(into: &mut Map<String, Value>, fields: &Map<String, Value>) {
+fn merge(into: &mut Map<String, Value>, fields: &Map<String, Value>) -> bool {
+    let mut changed = false;
     for (key, value) in fields {
-        into.insert(key.clone(), value.clone());
+        if into.get(key) != Some(value) {
+            into.insert(key.clone(), value.clone());
+            changed = true;
+        }
     }
+    changed
 }
 
 fn strings(value: Option<&Value>) -> impl Iterator<Item = String> + '_ {

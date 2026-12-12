@@ -8124,6 +8124,9 @@ type UseTableColumn = any
 type UseTableProps = {
 	read columns: { UseTableColumn },
 	read rows: { { [string]: any } }?,
+	read row: ((index: number) -> any)?,
+	read count: number?,
+	read checked_count: number?,
 	read selected: any,
 	read sort: string?,
 	read descending: boolean?,

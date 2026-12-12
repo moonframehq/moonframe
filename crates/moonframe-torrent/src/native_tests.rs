@@ -25,7 +25,9 @@ fn loopback() -> &'static str {
 
 fn start(folder: &Path) -> Provider {
     let mut provider = Provider {
-        client: Some(Client::Native(Box::new(Native::start(folder).unwrap()))),
+        client: Some(Client::Native(Box::new(
+            Native::start(folder, false).unwrap(),
+        ))),
         ..Provider::default()
     };
     provider.refresh();
@@ -130,6 +132,50 @@ fn the_native_engine_runs_the_app() {
     assert_eq!(row["category"], "Archive");
     assert_eq!(row["tags"], json!(["keep"]));
 
+    // A full info request by another consumer must not steal our cursor.
+    let client = provider.client.as_mut().unwrap();
+    let rid = provider.data.rid;
+    let info = client.get_json("torrents/info").unwrap();
+    assert_eq!(info[0]["hash"], hash);
+    let delta = client
+        .get_json(&format!("sync/maindata?rid={rid}"))
+        .unwrap();
+    assert_eq!(delta["full_update"], false);
+    assert!(delta["torrents"][&hash].get("name").is_none());
+    assert_eq!(delta["trackers"], json!({}));
+    provider.data.apply(&delta);
+    let stale = client
+        .get_json(&format!("sync/maindata?rid={rid}"))
+        .unwrap();
+    assert_eq!(stale["full_update"], true);
+    assert_eq!(stale["torrents"][&hash]["name"], row["name"]);
+    provider.data.apply(&stale);
+
+    // Preview and copy from the live client into a second loopback session.
+    // Nothing starts on the destination, and the original stays up.
+    let target = root.join("migration");
+    fs::create_dir_all(&target).unwrap();
+    fs::copy(state.join("native.json"), target.join("native.json")).unwrap();
+    let mut destination = start(&target);
+    destination.migration =
+        Some(crate::migrate::Migration::preview(provider.client.take().unwrap()).unwrap());
+    destination.import_step();
+    assert_eq!(destination.published()["migration"]["done"], 0);
+    destination.import(&json!("copy"));
+    destination.import_step();
+    let imported = settle(&mut destination);
+    assert_eq!(
+        imported["migration"]["issues"], 0,
+        "{}",
+        imported["migration"]
+    );
+    assert_eq!(imported["migration"]["copied"], 1);
+    assert_eq!(imported["rows"][0]["status"], "Stopped");
+    assert_eq!(imported["rows"][0]["tags"], json!(["keep"]));
+    provider.client = Some(destination.migration.take().unwrap().into_source());
+    drop(destination);
+    assert_eq!(settle(&mut provider)["rows"][0]["status"], "Seeding");
+
     let run = |provider: &mut Provider, message: Value| {
         provider.act(&actions::parse(&message, Some(hash.as_str())).unwrap());
         assert_eq!(
@@ -149,10 +195,11 @@ fn the_native_engine_runs_the_app() {
         status(&run(&mut provider, json!({ "start": true }))),
         "Seeding"
     );
-    run(
+    let tagged = run(
         &mut provider,
         json!({ "tags": { "add": "cross-seed", "remove": "keep" } }),
     );
+    assert_eq!(tagged["rows"][0]["tags"], json!(["cross-seed"]));
 
     provider.receive_json(&json!({ "select": hash, "tab": "trackers" }));
     provider.fetched = None;
@@ -235,38 +282,24 @@ fn live_move_from_qbittorrent() {
     )
     .unwrap();
     let mut provider = start(&root);
-    provider.receive_tool(&json!({ "import_qbittorrent": { "stop": false } }));
-    let (level, body) = {
-        let notice = provider.notices.last().unwrap();
-        (notice.level, notice.body.clone())
-    };
-    assert_eq!(level, "success", "{body}");
-    let value = settle(&mut provider);
-    let mut remote = crate::qbit::Remote::new(crate::account(&Value::Null));
-    remote.login().unwrap();
-    let theirs = remote.get_json("torrents/info").unwrap();
-    let with_metadata: Vec<&Value> = theirs
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|t| t["has_metadata"] != false)
-        .collect();
-    assert!(
-        body.starts_with(&format!("{} moved", with_metadata.len())),
-        "{body}"
-    );
-    for torrent in with_metadata {
-        let row = value["rows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|r| r["id"] == torrent["hash"])
-            .expect("moved");
-        assert_eq!(row["category"], torrent["category"]);
+    for pass in 0..2 {
+        provider.import(&json!("preview"));
+        provider.import(&json!("copy"));
+        while provider.published()["migration"]["running"] == true {
+            provider.import_step();
+            provider.refresh();
+        }
+        let result = settle(&mut provider);
+        let plan = &result["migration"];
+        assert_eq!(plan["issues"], 0, "{plan}");
+        if pass == 1 {
+            assert_eq!(plan["copied"], 0);
+        }
+        assert_eq!(
+            plan["total"].as_u64(),
+            Some(plan["copied"].as_u64().unwrap() + plan["skipped"].as_u64().unwrap())
+        );
     }
-    // Again: nothing moves twice.
-    provider.receive_tool(&json!({ "import_qbittorrent": { "stop": false } }));
-    assert!(provider.notices.last().unwrap().body.starts_with("0 moved"));
     drop(provider);
     let _ = fs::remove_dir_all(root);
 }
@@ -355,6 +388,12 @@ fn the_native_engine_serves_qbittorrents_web_api() {
                 .unwrap()["save_path"]
                 .is_string()
         );
+        for route in ["rss/items?withData=true", "rss/rules"] {
+            assert!(
+                sonarr.get_json(route).is_err(),
+                "private RSS data must stay local"
+            );
+        }
         // Network settings are Riptide's (the VPN guard's), not the API's.
         assert!(
             sonarr
@@ -458,7 +497,7 @@ fn api_filters_are_decoded_and_proxy_updates_merge() {
         thread::sleep(Duration::from_millis(10));
     }
     let bytes = fs::read(root.join("episode.torrent")).unwrap();
-    let mut client = Client::Native(Box::new(Native::start(&state).unwrap()));
+    let mut client = Client::Native(Box::new(Native::start(&state, false).unwrap()));
     client
         .post_multipart(
             "torrents/add",
@@ -517,4 +556,284 @@ fn api_filters_are_decoded_and_proxy_updates_merge() {
     );
     assert_eq!(set(&mut client, json!({ "proxy_type": "None" })).0, "None");
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn guarded_storage_and_preferences_on_loopback() {
+    if !moonframe_libtorrent::available() {
+        return;
+    }
+    let root = env::temp_dir().join(format!("riptide-storage-{}", std::process::id()));
+    let dir = root.join("files");
+    let moved = root.join("moved");
+    fs::create_dir_all(&dir).unwrap();
+    fs::create_dir_all(&moved).unwrap();
+    fs::write(root.join("native.json"),json!({"interface":loopback(),"listen_port":0,"lsd":false,"upnp":false,"dht":false,"save_path":dir}).to_string()).unwrap();
+    let source = dir.join("film.mkv");
+    fs::write(&source, vec![42; 32000]).unwrap();
+    let mut hashes = Vec::new();
+    let mut provider = start(&root);
+    for tag in ["ONE", "TWO"] {
+        let output = root.join(format!("{tag}.torrent"));
+        let job = Job::start(Request {
+            source: source.clone(),
+            output: output.clone(),
+            private: true,
+            tag: tag.to_owned(),
+            trackers: "http://127.0.0.1:9/announce".to_owned(),
+            ..Request::default()
+        });
+        for _ in 0..200 {
+            if job.progress().finished {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        hashes.push(job.progress().hash.unwrap());
+        let add = actions::parse(
+            &json!({"add":{"files":[output],"destination":dir,"stopped":true}}),
+            None,
+        )
+        .unwrap();
+        assert!(provider.act(&add));
+    }
+    assert_ne!(hashes[0], hashes[1]);
+    let value = settle(&mut provider);
+    assert_eq!(value["total"], 2);
+    provider.choice.page = "library".into();
+    fs::write(dir.join("untracked.bin"), b"unused").unwrap();
+    provider.scan_library(&json!({"verify":true,"orphans":true}));
+    for _ in 0..100 {
+        provider
+            .library
+            .step(provider.client.as_mut(), provider.connected);
+        if provider.published()["library"]["progress"].is_null() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let summary = provider.published();
+    assert_eq!(
+        summary["library"]["summary"]["counts"]["shared"], 2,
+        "{}",
+        summary["library"]
+    );
+    assert_eq!(summary["library"]["summary"]["counts"]["orphans"], 1);
+    assert!(!summary.to_string().contains("untracked.bin"));
+    let page = provider
+        .library
+        .rows(&json!({"kind":"shared","offset":0}))
+        .unwrap();
+    assert_eq!(page["rows"][0]["label"], "2 torrents");
+    assert!(
+        page["rows"][0]["detail"]
+            .as_str()
+            .unwrap()
+            .ends_with("film.mkv")
+    );
+    crate::tests::draw_riptide("library", &summary, &[json!({"library_page":page})]);
+    provider.scan_library(&json!({"cancel":true}));
+    assert!(provider.published()["library"]["summary"].is_null());
+    let client = provider.client.as_mut().unwrap();
+    let export = json!({"kind":"export","hashes":[hashes[0]],"value":root});
+    crate::storage::manage(client, &export).unwrap();
+    assert!(
+        crate::storage::manage(client, &export).is_err(),
+        "never overwrite an export"
+    );
+    let bytes = fs::read(root.join(format!("{}.torrent", hashes[0]))).unwrap();
+    let info = crate::metainfo::read(&bytes).unwrap();
+    assert_eq!(info.hash, hashes[0]);
+    assert!(!info.trackers.is_empty());
+    assert!(
+        client
+            .post_form("torrents/delete", &[
+                ("hashes", &hashes[0]),
+                ("deleteFiles", "true")
+            ])
+            .is_err()
+    );
+    assert!(
+        client
+            .post_form("torrents/setLocation", &[
+                ("hashes", &hashes[0]),
+                ("location", moved.to_str().unwrap())
+            ])
+            .is_err()
+    );
+    assert!(source.is_file());
+    client
+        .post_form("torrents/delete", &[
+            ("hashes", &hashes[1]),
+            ("deleteFiles", "false"),
+        ])
+        .unwrap();
+    let rename =
+        json!({"manage":{"kind":"rename","hashes":[hashes[0]],"old":"film.mkv","value":"new.mkv"}});
+    assert!(provider.configure(&rename));
+    assert_eq!(provider.acted, (1, "manage"));
+    for _ in 0..50 {
+        if dir.join("new.mkv").exists() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(dir.join("new.mkv").exists());
+    assert!(
+        provider.configure(&json!({"manage":{"kind":"move","hashes":[hashes[0]],"value":moved}}))
+    );
+    for _ in 0..50 {
+        if moved.join("new.mkv").exists() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(fs::read(moved.join("new.mkv")).unwrap(), vec![42; 32000]);
+    assert!(provider.configure(&json!({"preferences":{"dl_limit":"120","alt_up_limit":"9"}})));
+    assert_eq!(provider.preferences["dl_limit"], 120);
+    drop(provider);
+    let mut native = Native::start(&root, true).unwrap();
+    let prefs = native.get_json("app/preferences").unwrap();
+    assert_eq!(prefs["alt_up_limit"], 9 * 1024);
+    assert_eq!(prefs["dl_limit"], 120 * 1024);
+    let mut client = Client::Native(Box::new(native));
+    let mut guard = crate::vpn::Guard::new(root.join("vpn.json"), "native").unwrap();
+    guard
+        .receive(&json!({"vpn":{"enabled":true,"interface":"missing-tunnel"}}))
+        .unwrap();
+    let mut data = crate::sync::Maindata::default();
+    data.apply(&client.get_json("sync/maindata").unwrap());
+    guard.tick(&mut client, &data, actions::Api::parse("2.11"));
+    assert!(guard.holds());
+    assert_eq!(guard.json()["state"], "blocked");
+    guard.disconnected(&mut client);
+    assert!(guard.holds());
+    assert_eq!(guard.json()["state"], "unverified");
+    drop(client);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "requires SONARR_BIN and RADARR_BIN pointing to the installed executables"]
+fn validate_arr_clients() {
+    assert!(moonframe_libtorrent::available());
+    let root = env::temp_dir().join(format!("riptide-arr-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("native.json"), json!({
+        "interface":loopback(),"listen_port":0,"dht":false,"lsd":false,"upnp":false,"save_path":root,
+    }).to_string()).unwrap();
+    let mut provider = start(&root);
+    let server = crate::webapi::serve(0).unwrap();
+    let port = server.port;
+    let mut secret = [0u8; 32];
+    getrandom::fill(&mut secret).unwrap();
+    let password = format!("{secret:02x?}");
+    provider.web_api = Some((server, crate::webapi::Gate::new(password.clone(), port)));
+    let mut child = std::process::Command::new("python3")
+        .arg("../../examples/riptide/validate_arr.py")
+        .env("RIPTIDE_API_PORT", port.to_string())
+        .env("RIPTIDE_API_PASSWORD", password)
+        .spawn()
+        .unwrap();
+    let status = loop {
+        provider.answer_api();
+        if let Some(done) = child.try_wait().unwrap() {
+            break done;
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    let labels = provider
+        .client
+        .as_mut()
+        .unwrap()
+        .get_json("torrents/categories")
+        .unwrap();
+    drop(provider);
+    fs::remove_dir_all(root).unwrap();
+    assert!(status.success());
+    for name in ["sonarr", "radarr"] {
+        assert_eq!(labels[name]["name"], name);
+    }
+}
+
+#[test]
+fn server_profiles_switch_between_live_engines_without_sharing_credentials() {
+    if !moonframe_libtorrent::available() {
+        return;
+    }
+    let root = env::temp_dir().join(format!("riptide-servers-{}", std::process::id()));
+    for name in ["local", "remote"] {
+        let folder = root.join(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("native.json"),
+            json!({
+                "interface":loopback(),"listen_port":0,"lsd":false,"dht":false,"upnp":false,
+                "save_path":folder,"categories":{(name):""},
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
+    let mut local = start(&root.join("local"));
+    let parked_rules = local.policies.clone();
+    let file = root.join("servers.json");
+    local.servers = crate::servers::Servers::open(file.clone(), "native").unwrap();
+    let mut remote = start(&root.join("remote"));
+    let api = crate::webapi::serve(0).unwrap();
+    let port = api.port;
+    let url = format!("http://127.0.0.1:{port}");
+    let password = "session-only-1234";
+    remote.web_api = Some((api, crate::webapi::Gate::new(password.into(), port)));
+    let (shutdown, wait) = std::sync::mpsc::channel();
+    let service = thread::spawn(move || {
+        while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+            wait.recv_timeout(Duration::from_millis(10))
+        {
+            remote.answer_api();
+        }
+    });
+    let profile = json!({"name":"Remote","url":url,"username":"admin","password":password});
+    local.server_action(&profile).unwrap();
+    local.servers = crate::servers::Servers::open(file.clone(), "native").unwrap();
+    assert!(!fs::read_to_string(&file).unwrap().contains(password));
+    local.password = Some(("http://wrong.invalid".into(), password.into()));
+    assert!(local.change_server(&profile).is_err());
+    assert_eq!(local.client.as_ref().unwrap().url(), "native");
+    local.password = Some((url.clone(), password.into()));
+    local.checked.insert("stale".into());
+    local.change_server(&profile).unwrap();
+    let start_time = std::time::Instant::now();
+    while local.connecting() {
+        local.finish_login();
+        assert!(start_time.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(local.action_error.is_none());
+    assert!(local.checked.is_empty());
+    assert!(local.password.is_none());
+    assert!(
+        parked_rules
+            .index(&local.data, false)
+            .is_current(&local.policies)
+    );
+    assert!(local.data.categories.contains_key("remote"));
+    assert!(!local.data.categories.contains_key("local"));
+    local.choice.page = "servers".into();
+    let page = local.published();
+    assert!(!page.to_string().contains(password));
+    crate::tests::draw_riptide("servers", &page, &[json!({"profile":profile})]);
+    local.server_action(&json!({"switch":"native"})).unwrap();
+    assert!(local.data.categories.contains_key("local"));
+    local.server_action(&json!({"switch":url})).unwrap();
+    assert_eq!(local.client.as_ref().unwrap().url(), url);
+    local.server_action(&json!({"switch":"native"})).unwrap();
+    local
+        .server_action(&json!({"forget":true,"url":url}))
+        .unwrap();
+    assert!(!local.server_page().to_string().contains(&url));
+    drop(local);
+    shutdown.send(()).unwrap();
+    service.join().unwrap();
+    fs::remove_dir_all(root).unwrap();
 }

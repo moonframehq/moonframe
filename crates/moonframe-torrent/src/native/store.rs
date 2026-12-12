@@ -26,7 +26,9 @@ pub(crate) struct Store {
     pub lsd: bool,
     pub dht: bool,
     pub alt_speeds: bool,
-    /// Bytes a second while alternative speeds are on.
+    /// Bytes a second, with separate normal and alternative limits.
+    pub down: i32,
+    pub up: i32,
     pub alt_down: i32,
     pub alt_up: i32,
     /// A SOCKS5 proxy as `host:port`; empty: none.
@@ -46,6 +48,8 @@ impl Store {
             lsd: true,
             dht: true,
             alt_speeds: false,
+            down: 0,
+            up: 0,
             alt_down: 1024 * 1024,
             alt_up: 512 * 1024,
             proxy: String::new(),
@@ -95,6 +99,7 @@ impl Store {
             "lsd": self.lsd,
             "dht": self.dht,
             "alt_speeds": self.alt_speeds,
+            "dl_limit": self.down,"up_limit":self.up,"alt_dl_limit":self.alt_down,"alt_up_limit":self.alt_up,
             "alt_down": self.alt_down,
             "alt_up": self.alt_up,
             "proxy": self.proxy,
@@ -153,8 +158,22 @@ impl Store {
         store.lsd = flag("lsd").unwrap_or(store.lsd);
         store.dht = flag("dht").unwrap_or(store.dht);
         store.alt_speeds = flag("alt_speeds").unwrap_or(false);
+        store.limits(&value);
         store.proxy = text("proxy").unwrap_or_default();
         store
+    }
+
+    pub(crate) fn limits(&mut self, v: &Value) {
+        for (key, slot) in [
+            ("dl_limit", &mut self.down),
+            ("up_limit", &mut self.up),
+            ("alt_dl_limit", &mut self.alt_down),
+            ("alt_up_limit", &mut self.alt_up),
+        ] {
+            if let Some(n) = v[key].as_i64().and_then(|i| i32::try_from(i).ok()) {
+                *slot = n.max(0);
+            }
+        }
     }
 
     pub(crate) fn save(&self, file: &PathBuf) {
