@@ -92,14 +92,6 @@ pub(super) struct PageElement {
     pub(super) page: Rc<Page>,
 }
 
-impl IntoElement for PageElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for PageElement {
     type PrepaintState = ();
     type RequestLayoutState = ();

@@ -688,10 +688,7 @@ pub(super) fn is_trackable_path(rel: &str) -> bool {
         return false;
     }
     let lower = rel.to_ascii_lowercase();
-    if lower.starts_with("attachments/") || lower.starts_with("raw/assets/") {
-        return false;
-    }
-    true
+    !(lower.starts_with("attachments/") || lower.starts_with("raw/assets/"))
 }
 
 /// Whether history may read `disk` whole: no larger than the index reads a

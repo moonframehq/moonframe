@@ -210,14 +210,6 @@ struct Placeholder {
     placements: Rc<RefCell<Option<Rc<[Placement]>>>>,
 }
 
-impl IntoElement for Placeholder {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Placeholder {
     type PrepaintState = ();
     type RequestLayoutState = ();
@@ -289,14 +281,6 @@ pub(crate) struct HostLayers {
 pub(crate) struct Drawn {
     placements: Rc<[Placement]>,
     elements: Vec<AnyElement>,
-}
-
-impl IntoElement for HostLayers {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl Element for HostLayers {

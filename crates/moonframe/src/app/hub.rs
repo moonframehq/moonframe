@@ -590,6 +590,11 @@ fn on_every(cx: &mut App, f: impl Fn(&mut MoonframeApp, &mut Context<MoonframeAp
 /// state across launches (only the first window does). Does nothing
 /// before the app has started.
 pub fn open_main_window(cx: &mut App) {
+    // After any window still opening, which this one cascades from.
+    crate::opening::settled(open_settled, cx);
+}
+
+fn open_settled(cx: &mut App) {
     let Some(hub) = hub_of(cx) else {
         tracing::warn!("no window opened: the app has not started");
         return;
@@ -614,27 +619,31 @@ pub fn open_main_window(cx: &mut App) {
         app_id: Some(crate::app_id()),
         ..crate::cli::framed(launch.chrome)
     };
-    let opened = cx.open_window(options, |window, cx| {
-        let app = cx.new(|cx| {
-            MoonframeApp::new(
-                workspace,
-                launch.chrome,
-                launch.folders,
-                launch.backends,
-                launch.views,
-                window,
-                cx,
-            )
-        });
-        // It cascades rather than reopening where it was: only the first
-        // window's place is kept.
-        let view = cx.new(|cx| MainWindow::new(app, None, window, cx));
-        cx.new(|cx| Root::new(view, window, cx))
-    });
-    match opened {
-        Ok(_) => cx.activate(true),
-        Err(error) => tracing::warn!("cannot open another window: {error}"),
-    }
+    crate::opening::window(
+        options,
+        move |window, cx| {
+            let app = cx.new(|cx| {
+                MoonframeApp::new(
+                    workspace,
+                    launch.chrome,
+                    launch.folders,
+                    launch.backends,
+                    launch.views,
+                    window,
+                    cx,
+                )
+            });
+            // It cascades rather than reopening where it was: only the first
+            // window's place is kept.
+            let view = cx.new(|cx| MainWindow::new(app, None, window, cx));
+            cx.new(|cx| Root::new(view, window, cx))
+        },
+        |opened, cx| match opened {
+            Ok(_) => cx.activate(true),
+            Err(error) => tracing::warn!("cannot open another window: {error}"),
+        },
+        cx,
+    );
 }
 
 /// Where another window opens: below and right of the front main window,

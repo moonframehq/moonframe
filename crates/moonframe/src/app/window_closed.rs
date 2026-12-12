@@ -24,9 +24,9 @@ impl MoonframeApp {
     ) {
         let app = cx.entity();
         let (asker, name) = (asker.to_owned(), name.to_owned());
-        // After the deferred open `show_mod_window` queued, and any close
-        // queued before it.
-        cx.defer(move |cx| {
+        // After the open `show_mod_window` queued has finished, as GPUI opens
+        // a window in a task, and any close queued before it.
+        windows::after_opening(cx, move |cx| {
             let open = (app.read(cx).mod_windows.get(&name).copied()).filter(|handle| {
                 cx.windows()
                     .iter()

@@ -30,8 +30,12 @@ pub(crate) struct Gallery {
 }
 
 impl Gallery {
-    /// Opens the window; the caller keeps the handle to raise or close it.
-    pub(crate) fn open(app: Entity<MoonframeApp>, cx: &mut App) -> Option<WindowHandle<Root>> {
+    /// Opens the window; `then` gets the handle to raise or close it.
+    pub(crate) fn open(
+        app: Entity<MoonframeApp>,
+        then: impl FnOnce(Option<WindowHandle<Root>>, &mut App) + 'static,
+        cx: &mut App,
+    ) {
         let bounds = Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx);
         let options = WindowOptions {
             focus: !crate::background(),
@@ -44,12 +48,20 @@ impl Gallery {
             app_id: Some(crate::app_id()),
             ..Default::default()
         };
-        cx.open_window(options, |window, cx| {
-            let view = cx.new(|cx| Self::new(app, window, cx));
-            cx.new(|cx| Root::new(view, window, cx))
-        })
-        .inspect_err(|error| tracing::warn!("cannot open the components window: {error}"))
-        .ok()
+        crate::opening::window(
+            options,
+            |window, cx| {
+                let view = cx.new(|cx| Self::new(app, window, cx));
+                cx.new(|cx| Root::new(view, window, cx))
+            },
+            |opened, cx| {
+                let opened = opened.inspect_err(|error| {
+                    tracing::warn!("cannot open the components window: {error}")
+                });
+                then(opened.ok(), cx);
+            },
+            cx,
+        );
     }
 
     fn new(app: Entity<MoonframeApp>, window: &mut Window, cx: &mut Context<Self>) -> Self {

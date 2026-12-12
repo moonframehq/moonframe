@@ -2,7 +2,7 @@
 # authority for rustup and CI; keep the version here identical to that file's
 # `channel` so both entry points build with the same compiler.
 [tools]
-rust = { components = "clippy,rustfmt", profile = "minimal", version = "1.99.0" }
+rust = { components = "clippy,rustfmt", profile = "minimal", version = "1.100.1" }
 # libghostty-vt (the `ghostty` terminal feature) is built from Ghostty's
 # source with Zig; the version Ghostty's build.zig.zon asks for.
 zig = "0.17.0"

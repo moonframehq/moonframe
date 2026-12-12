@@ -200,14 +200,6 @@ struct Lifted {
     child: Option<AnyElement>,
 }
 
-impl IntoElement for Lifted {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Lifted {
     type PrepaintState = ();
     type RequestLayoutState = ();

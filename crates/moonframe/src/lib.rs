@@ -24,6 +24,9 @@
 //! A view hears a trackpad's rotate, smart zoom and swipe through
 //! [`gestures`], beside GPUI's own `on_pinch` and `on_mouse_pressure`.
 
+// GPUI's macros write `::gpui::` paths; this crate has GPUI through the kit.
+extern crate gpui_kit as gpui;
+
 mod actions;
 mod agent_entries;
 mod agent_files;
@@ -78,6 +81,7 @@ mod mockup;
 mod mod_window;
 mod motion;
 mod natives;
+mod opening;
 mod overlay;
 mod panel;
 mod panes;

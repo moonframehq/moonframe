@@ -39,14 +39,13 @@ thread_local! {
 
 /// Whether the keystroke being handled is a repeat of a held key.
 pub(crate) fn repeating() -> bool {
-    #[cfg(test)]
-    if TYPED_AS_REPEATS.get() {
-        return true;
-    }
     #[cfg(target_os = "macos")]
-    return macos::repeating();
+    let repeating = macos::repeating();
     #[cfg(not(target_os = "macos"))]
-    false
+    let repeating = false;
+    #[cfg(test)]
+    let repeating = repeating || TYPED_AS_REPEATS.get();
+    repeating
 }
 
 #[cfg(target_os = "macos")]

@@ -289,14 +289,6 @@ struct Layer {
     child: Option<AnyElement>,
 }
 
-impl IntoElement for Layer {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for Layer {
     type PrepaintState = ();
     type RequestLayoutState = ();

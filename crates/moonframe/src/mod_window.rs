@@ -51,14 +51,15 @@ pub(crate) struct ModWindow {
 
 impl ModWindow {
     /// Opens the window titled `title`, at the size the mod asks for;
-    /// the caller keeps the handle to raise or close it.
+    /// `then` gets the handle to raise or close it.
     pub(crate) fn open(
         app: Entity<MoonframeApp>,
         name: String,
         title: String,
         sizing: ModWindowSize,
+        then: impl FnOnce(Option<WindowHandle<Root>>, &mut App) + 'static,
         cx: &mut App,
-    ) -> Option<WindowHandle<Root>> {
+    ) {
         let display = chosen(sizing.place.display, cx);
         // A panel fits the screen the pointer is on; another window, the
         // one it opens on.
@@ -126,68 +127,75 @@ impl ModWindow {
             },
             ..Default::default()
         };
-        cx.open_window(options, |window, cx| {
-            crate::window_flags::apply(window, on_top, private);
-            let view = cx.new(|cx: &mut Context<Self>| {
-                let focus = cx.focus_handle();
-                focus.focus(window, cx);
-                let id = window.window_handle().window_id();
-                let subscriptions = vec![
-                    cx.observe(&app, |this: &mut Self, app, cx| {
-                        if let Some(backdrop) = &mut this.backdrop {
-                            backdrop.set_dark(app.read(cx).dark());
-                        }
-                        cx.notify();
-                    }),
-                    cx.observe_window_bounds(window, |this, window, cx| {
-                        this.sync_window(window, cx);
-                    }),
-                    cx.observe_window_activation(window, |this, window, cx| {
-                        this.sync_window(window, cx);
-                        // A panel goes once another window takes the keyboard.
-                        if this.panel {
-                            if window.is_window_active() {
-                                this.keyed = true;
-                            } else if this.keyed {
-                                window.remove_window();
+        crate::opening::window(
+            options,
+            move |window, cx| {
+                crate::window_flags::apply(window, on_top, private);
+                let view = cx.new(|cx: &mut Context<Self>| {
+                    let focus = cx.focus_handle();
+                    focus.focus(window, cx);
+                    let id = window.window_handle().window_id();
+                    let subscriptions = vec![
+                        cx.observe(&app, |this: &mut Self, app, cx| {
+                            if let Some(backdrop) = &mut this.backdrop {
+                                backdrop.set_dark(app.read(cx).dark());
                             }
-                        }
-                    }),
-                    cx.on_release(move |this, cx| {
-                        this.app.update(cx, |app, cx| {
-                            app.sync_mod_window(&this.name, None, cx);
-                            app.mod_window_gone(id, cx);
-                        });
-                    }),
-                ];
-                let this = Self {
-                    _subscriptions: subscriptions,
-                    app,
-                    name,
-                    titlebar: sizing.titlebar,
-                    focus,
-                    zoomed: crate::zoom::scale(),
-                    panel,
-                    keyed: window.is_window_active(),
-                    material,
-                    backdrop: (sizing.material).filter(|_| material).and_then(|material| {
-                        crate::window_material::Backdrop::attach(window, material, dark)
-                    }),
-                };
-                this.sync_window(window, cx);
-                this
-            });
-            cx.new(|cx| {
-                let root = Root::new(view, window, cx);
-                if material {
-                    root.bg(transparent_black())
-                } else {
-                    root
-                }
-            })
-        })
-        .inspect_err(|error| tracing::warn!("cannot open a mod's window: {error}"))
-        .ok()
+                            cx.notify();
+                        }),
+                        cx.observe_window_bounds(window, |this, window, cx| {
+                            this.sync_window(window, cx);
+                        }),
+                        cx.observe_window_activation(window, |this, window, cx| {
+                            this.sync_window(window, cx);
+                            // A panel goes once another window takes the keyboard.
+                            if this.panel {
+                                if window.is_window_active() {
+                                    this.keyed = true;
+                                } else if this.keyed {
+                                    window.remove_window();
+                                }
+                            }
+                        }),
+                        cx.on_release(move |this, cx| {
+                            this.app.update(cx, |app, cx| {
+                                app.sync_mod_window(&this.name, None, cx);
+                                app.mod_window_gone(id, cx);
+                            });
+                        }),
+                    ];
+                    let this = Self {
+                        _subscriptions: subscriptions,
+                        app,
+                        name,
+                        titlebar: sizing.titlebar,
+                        focus,
+                        zoomed: crate::zoom::scale(),
+                        panel,
+                        keyed: window.is_window_active(),
+                        material,
+                        backdrop: (sizing.material).filter(|_| material).and_then(|material| {
+                            crate::window_material::Backdrop::attach(window, material, dark)
+                        }),
+                    };
+                    this.sync_window(window, cx);
+                    this
+                });
+                cx.new(|cx| {
+                    let root = Root::new(view, window, cx);
+                    if material {
+                        root.bg(transparent_black())
+                    } else {
+                        root
+                    }
+                })
+            },
+            |opened, cx| {
+                let opened = opened
+                    .inspect_err(|error| tracing::warn!("cannot open a mod's window: {error}"));
+                then(opened.ok(), cx);
+            },
+            cx,
+        );
     }
 
     fn sync_window(&self, window: &mut Window, cx: &mut Context<Self>) {

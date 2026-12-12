@@ -214,11 +214,16 @@ pub(super) fn wire(
             (divider.focus.clone(), divider.bounds.clone())
         });
         let (reset, clicked) = (key.clone(), bounds.clone());
+        let pressed = focus.clone();
         Some(
             div()
                 .id(("moonframe-divider", index))
                 .size_full()
                 .track_focus(&focus)
+                // The kit's handle keeps a press from moving focus.
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    window.focus(&pressed, cx);
+                })
                 .on_click(move |event, window, cx| {
                     if event.click_count() == 2 {
                         restore(&reset, clicked.get(), window, cx);
