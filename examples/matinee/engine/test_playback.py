@@ -44,7 +44,7 @@ def exercise(process, directory, binaries, video):
     def send(command):
         print(json.dumps({"message": command}), file=process.stdin, flush=True)
 
-    def until(ready):
+    def until(ready, *, allow_error=False):
         deadline = time.monotonic() + 12
         state = None
         while time.monotonic() < deadline:
@@ -52,7 +52,7 @@ def exercise(process, directory, binaries, video):
                 state = messages.get(timeout=1)
             except queue.Empty:
                 continue
-            assert not state.get("error"), state
+            assert allow_error or not state.get("error"), state
             if ready(state):
                 return state
         raise AssertionError(f"no matching state, last was {state}")
@@ -129,6 +129,20 @@ def exercise(process, directory, binaries, video):
     until(lambda s: s.get("file") == str(other) and s["state"] == "playing")
     send("stop")
     until(lambda s: s["state"] == "idle")
+    missing = str(directory / "Missing.mkv")
+    send({"open": video, "paths": [video, missing, str(other)], "start": 0})
+    until(lambda s: s["state"] == "playing" and s["next"] == "Missing.mkv")
+    send("next")
+    failed = until(lambda s: s["state"] == "error", allow_error=True)
+    assert failed["next"] == other.name and "Missing.mkv" in failed["error"], failed
+    send("next")
+    recovered = until(lambda s: s["state"] == "playing" and s["file"] == str(other))
+    assert recovered["next"] is None
+    send({"open": missing, "paths": [missing, video]})
+    failed = until(lambda s: s["state"] == "error", allow_error=True)
+    assert failed["next"] == "Film.mkv"
+    send("stop")
+    assert until(lambda s: s["state"] == "idle")["next"] is None
     print(f"Playback passed, measured {speed:.2f}× at 2×")
 
 

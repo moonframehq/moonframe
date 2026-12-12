@@ -174,3 +174,22 @@ Jellyfin marks a video under five minutes watched when it stops, instead
 of keeping a resume point, so test resuming with a longer one.
 A window capture (`MOONFRAME_CAPTURE`) can't see the native video layer, so
 use `grab` to look at the picture.
+
+## Measuring the player window
+
+Build the engine as above and run the frame profiler on macOS. The benchmark
+creates an isolated profile and a muted, generated 720p clip. It waits for real
+playback, shows the controls for four seconds, then moves the scrubber 120
+times over four seconds. The player, engine and native video surface are the
+ones being measured. The driver replaces only the shell and supplies input.
+
+```sh
+cargo build --locked -p moonframe-app --no-default-features --features gpui,video,studio,exec,restart,profiler
+uv run --no-project scripts/matinee-bench.py --binary target/debug/moonframe --engine target/matinee/release/matinee-engine
+```
+
+The JSON reports GPUI draw and main-thread work times in milliseconds,
+including p50, p95, p99 and the count over 8.33 ms. The native video decoder
+runs separately. Keep the window visible, or use `--foreground` in a VM.
+For comparisons, run the same script back to back on one machine, passing
+each build's `--binary`, `--engine` and `--app /path/to/examples/matinee`.

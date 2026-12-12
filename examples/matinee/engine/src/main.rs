@@ -144,6 +144,7 @@ impl Engine {
                     self.remember();
                     self.end_remote();
                     self.player = None;
+                    self.error = None;
                     self.prepared = None;
                 },
                 _ => eprintln!("unknown command {word}"),
@@ -309,6 +310,8 @@ impl Engine {
             return;
         }
         self.end_remote();
+        // A new server selection supersedes any local queue even if opening fails.
+        self.queue = queue::Queue::default();
         match jellyfin::Session::open(text("server"), text("item")) {
             Ok((url, headers, session)) => {
                 self.open(&url, Some(&headers), Some(start), None, !prepare);
@@ -317,11 +320,9 @@ impl Engine {
                 // start over, as for a file.
                 self.resumed = (start > 0.).then_some(start);
                 if self.player.is_some() {
-                    self.queue = if prepare {
-                        queue::Queue::default()
-                    } else {
-                        queue::Queue::remote(play.clone())
-                    };
+                    if !prepare {
+                        self.queue = queue::Queue::remote(play.clone());
+                    }
                     self.remote = Some(session);
                 }
                 self.prepared = prepare.then(|| text("item").to_owned());
@@ -404,6 +405,7 @@ impl Engine {
             return json!({
                 "state": if self.error.is_some() { "error" } else { "idle" },
                 "error": self.error,
+                "next": self.queue.title(),
                 "volume": self.volume,
                 "muted": self.muted,
             });

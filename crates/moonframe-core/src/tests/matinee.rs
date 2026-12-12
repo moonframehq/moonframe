@@ -1,16 +1,19 @@
 //! Exercise the real player mod through its provider and host protocols.
 use {
-    crate::{AppLayer, Data, Request, Roots, Workspace},
+    crate::{AppLayer, Data, Request, Roots, WindowRequest, Workspace, tests::Memory},
     std::path::Path,
 };
 
-fn player() -> Workspace {
+fn roots() -> Roots {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let roots = Roots::bundled(root.join("app"), vec![], AppLayer {
+    Roots::bundled(root.join("app"), vec![], AppLayer {
         path: root.join("examples/matinee"),
         keep: vec![],
-    });
-    let mut app = Workspace::open_with(roots, false, None);
+    })
+}
+
+fn player() -> Workspace {
+    let mut app = Workspace::open_with(roots(), false, None);
     app.send("player", "shell", fields(&[("screen", "player".into())]));
     app.take_outbox();
     app
@@ -138,4 +141,60 @@ fn prepared_titles_stay_private_and_media_commands_follow_the_queue() {
     );
     assert!(publish(&mut app, &[("state", "ended".into())]).is_none());
     assert!(input(&mut app, media("toggle")).is_empty());
+}
+
+#[test]
+fn floating_window_and_paused_session_survive_reload_but_not_relaunch() {
+    let memory = Memory::default();
+    let launch = || Workspace::open_with(roots(), false, Some(Box::new(memory.clone())));
+    let open = |app: &mut Workspace| {
+        input(app, "mini".into());
+        assert!(app.take_requests().iter().any(
+            |(_, request)| matches!(request, Request::Window(WindowRequest::Open {name, closed, ..})
+                if name == "mini" && *closed == Some(Data::from("returned")))
+        ));
+    };
+    let close = |app: &mut Workspace, message: &str| {
+        input(app, message.into());
+        assert!(app.take_requests().iter().any(|(_, request)|
+            matches!(request, Request::Window(WindowRequest::Close(name)) if name == "mini")));
+        input(app, "returned".into());
+    };
+    let mut app = launch();
+    app.set_host(
+        "engine",
+        fields(&[
+            ("state", "paused".into()),
+            ("file", "Film".into()),
+            ("duration", 30.into()),
+            ("position", 10.into()),
+            ("next", "Sequel".into()),
+        ]),
+    );
+    open(&mut app);
+    app.reload();
+    assert!(app.take_requests().iter().any(|(_, request)|
+        matches!(request, Request::NowPlaying(Some(item)) if item.position == 10. && item.rate == 0.)));
+    assert_eq!(input(&mut app, fields(&[("media", "next".into())])), [
+        Data::from("next")
+    ]);
+    close(&mut app, "mini");
+    open(&mut app);
+    app.reload();
+    close(&mut app, "leaving");
+    app.set_host(
+        "engine",
+        fields(&[("state", "paused".into()), ("file", "Film".into())]),
+    );
+    open(&mut app);
+    app.flush();
+    drop(app);
+    let mut restarted = launch();
+    assert!(
+        !restarted
+            .take_requests()
+            .iter()
+            .any(|(_, request)| matches!(request, Request::NowPlaying(Some(_))))
+    );
+    open(&mut restarted);
 }

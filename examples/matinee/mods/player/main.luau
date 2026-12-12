@@ -11,6 +11,7 @@ type State = {
 	preview: number?,
 	file: string?,
 	queued: boolean?,
+	nowPlaying: (boolean | { [string]: any })?,
 	stats: { [string]: any },
 	tracks: boolean,
 	idle: number,
@@ -87,13 +88,25 @@ return mod<<State>> {
 		["secondary-["] = "back",
 	} :: { [string]: any },
 
-	init = function()
-		return { stats = {}, tracks = false, idle = 0, over = false, mini = false }
+	init = function(previous, _, restored)
+		local state: State = { stats = {}, tracks = false, idle = 0, over = false, mini = false }
+		-- A reload keeps the live window and engine. A launch restores only data.
+		if previous and not restored then
+			state.mini = previous.mini == true
+			state.file, state.queued = previous.file, previous.queued
+			state.nowPlaying = previous.nowPlaying
+			-- A paused engine may not publish again until a media key is pressed.
+			if state.nowPlaying then
+				return state, { { to = "app:now-playing", msg = state.nowPlaying } }
+			end
+		end
+		return state
 	end,
 
 	update = function(state, msg)
 		if typeof(msg) == "table" and msg.topic == "provider/engine" then
-			return state, { { to = "app:now-playing", msg = session(state, msg.value or {}) } }
+			state.nowPlaying = session(state, msg.value or {})
+			return state, { { to = "app:now-playing", msg = state.nowPlaying } }
 		elseif typeof(msg) == "table" and msg.media then
 			if not state.file then
 				return state
@@ -135,13 +148,14 @@ return mod<<State>> {
 			state.mini = false
 			return state
 		elseif msg == "leaving" then
-			state.preview, state.file = nil, nil
+			state.preview, state.file, state.nowPlaying = nil, nil, nil
 			state.tracks, state.over, state.scrubbing = false, false, nil
+			local sends: { Send } = { { to = "app:now-playing", msg = false } }
 			if state.mini then
 				state.mini = false
-				return state, { { to = "app:window", msg = { close = "mini" } } }
+				table.insert(sends, { to = "app:window", msg = { close = "mini" } })
 			end
-			return state
+			return state, sends
 		elseif msg == "fullscreen" then
 			return state, { { to = "app:command", msg = "toggle-fullscreen" } }
 		elseif msg == "tracks" then
