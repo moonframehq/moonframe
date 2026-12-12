@@ -23,7 +23,12 @@ impl Output {
             .default_output_config()
             .map_err(|error| format!("sound output: {error}"))?;
         let rate = config.sample_rate();
-        let channels = config.channels().min(2);
+        // Use the device's standard surround layout when available.
+        // Nonstandard interfaces may expose dozens of discrete channels.
+        let channels = match config.channels() {
+            n @ (1 | 6 | 8) => n,
+            _ => 2,
+        };
         let stream_config = cpal::StreamConfig {
             channels,
             sample_rate: rate,

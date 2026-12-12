@@ -8,6 +8,7 @@ type Props = {
 	width: number?,
 	change: any,
 	disabled: boolean?,
+	hover: boolean?,
 }
 
 local TRACK = 4
@@ -24,6 +25,7 @@ return component {
 		max = "the right end (the left is 0)",
 		width = "the bar's width in pixels",
 		change = "message a drag sends, with `value` and `phase` (down, move, up) added",
+		hover = "also send hover and leave for timeline previews",
 		disabled = "greyed out, not draggable",
 	},
 	styles = {
@@ -42,6 +44,7 @@ return component {
 			class = if live then nil else "scrubber-disabled",
 			width = width,
 			height = AREA,
+			hover = live and props.hover == true,
 			pointer = if live then props.change else nil,
 			range = if live then { min = 0, max = max, value = props.value or 0 } else nil,
 			cursor = if live then "pointer" else nil,

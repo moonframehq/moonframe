@@ -5,7 +5,7 @@
 #![allow(unsafe_code, reason = "libass's C API")]
 
 use {
-    super::blend::Target,
+    crate::subtitles::blend::Target,
     ffmpeg_next as ffmpeg,
     std::{
         ffi::{CString, c_char, c_int, c_longlong, c_uchar, c_void},
@@ -39,6 +39,7 @@ unsafe extern "C" {
     fn ass_add_font(library: *mut c_void, name: *const c_char, data: *const c_char, size: c_int);
     fn ass_renderer_init(library: *mut c_void) -> *mut c_void;
     fn ass_renderer_done(renderer: *mut c_void);
+    fn ass_set_font_scale(renderer: *mut c_void, scale: f64);
     fn ass_set_frame_size(renderer: *mut c_void, width: c_int, height: c_int);
     fn ass_set_storage_size(renderer: *mut c_void, width: c_int, height: c_int);
     fn ass_set_fonts(
@@ -145,6 +146,13 @@ impl Ass {
                 track,
                 size: (0, 0),
             })
+        }
+    }
+
+    pub fn scale(&mut self, scale: f64) {
+        // SAFETY: the renderer lives for the duration of this exclusive borrow.
+        unsafe {
+            ass_set_font_scale(self.renderer, scale);
         }
     }
 

@@ -68,8 +68,30 @@ pub struct VideoView {
     pub probe: Option<[f32; 2]>,
 }
 
+/// A floating control panel revealed through the native video layer.
+/// Dimensions match a stack floated from the bottom in logical points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VideoPanel {
+    pub inset: f32,
+    pub bottom: f32,
+    pub height: f32,
+    pub radius: f32,
+    pub visible: bool,
+    pub preview: Option<VideoPreview>,
+}
+
+/// A second cutout above the transport for a floating thumbnail.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VideoPreview {
+    pub left: f32,
+    pub width: f32,
+    pub height: f32,
+    pub gap: f32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Video {
+    pub panel: Option<VideoPanel>,
     pub look: Look,
     pub id: String,
     /// The ring's name.

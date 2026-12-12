@@ -66,15 +66,64 @@ judge pictures in `ui.video`.
 
 ## Over the picture
 
-The picture is a native view above the window's drawing, like `ui.browser`'s
-page, so nothing the window draws can lie over it, and it hides while a
-popover or dialog reaches it. Crop frames and guides are `guides`, which the
-host draws in the picture. Events pass through it, so `pointer` and `wheel` on
-an element around it work. `video-viewer` puts this together, with zoom, pan,
-100 % and pixel reading, its controls under the picture.
+The native picture sits above GPUI. To float a control bar over the
+picture, give `ui.video` a `panel` and float a sibling at the same offsets.
+The host masks out that rounded rectangle, exposing the ordinary,
+interactive controls underneath. Use an opaque background. Keep the
+sibling mounted and set `visible = false` on the panel to fade the picture
+back over it. Hiding the panel changes only visibility, so handle pointer
+motion to reveal it again. See `examples/matinee/mods/player`.
+
+```luau
+ui.column {
+    grow = true,
+    ui.video {
+        source = "film",
+        panel = { inset = 16, bottom = 20, height = 48, radius = 12 },
+    },
+    ui.row {
+        float = { left = 16, right = 16, bottom = 20 },
+        height = 48,
+        style = { background = "card", radius = 12 },
+        ui.button { "Pause", msg = "pause" },
+    },
+}
+```
+
+For a second floating rectangle above the panel, set
+`panel.preview = { left = 80, width = 200, height = 138, gap = 8 }`.
+Float the thumbnail sibling at the same `left` from the video's edge and
+at `bottom = panel.bottom + panel.height + preview.gap`. Both cutouts
+use the panel's radius and visibility. Remove `preview` to close the second.
+
+Events pass through the native view, so `pointer` and `wheel` on an
+element around it work. Popovers and dialogs that reach the picture
+hide it. Use `guides` for crop frames and lines drawn directly in the
+picture. See `video-viewer` for zoom, pan and pixel reading.
 
 `zoom` counts device pixels: at 1, one picture pixel is one on the screen.
 From 200 % pixels show square (`filter` changes that).
+
+## System media controls
+
+On macOS with the `video` feature, a mod can publish a display title and
+playback clock to Now Playing. Give times in seconds and set `rate` to
+zero when paused. Update the clock on seeks, rate changes and item changes.
+The host ignores ticks that match the system's projected clock.
+
+```luau
+return state, { { to = "app:now-playing", msg = {
+    title = "Film", position = 45, duration = 300, rate = 1,
+    next = true, previous = false,
+} } }
+```
+
+The publishing mod receives `{ media = "play" }`, `"pause"`, `"toggle"`,
+`"forward"` or `"backward"` (ten seconds), and
+`{ media = "seek", position = seconds }`. Enable `next` and `previous` to
+receive those commands too. Only one mod owns the system session at a
+time. Send `{ to = "app:now-playing", msg = false }` on stop or completion.
+Window close and reload also release the owner's commands and metadata.
 
 ## Measuring
 

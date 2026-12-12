@@ -61,6 +61,7 @@ mod maps;
 mod markdown_links;
 mod markdown_tooltips;
 mod markdown_view_cost;
+mod matinee;
 mod menu_avatar_cost;
 mod menu_checks;
 mod messaging;

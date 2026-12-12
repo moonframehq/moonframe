@@ -8,7 +8,7 @@ const MAX_GUIDES: usize = 256;
 impl Build for Video {
     const KEYS: &'static [&'static [&'static str]] = &[TYPE, LOOK, ATTACHED, &[
         "id", "source", "width", "height", "zoom", "center", "filter", "color", "extended",
-        "black", "white", "gain", "gamma", "guides", "probe", "stats", "probed",
+        "black", "white", "gain", "gamma", "guides", "panel", "probe", "stats", "probed",
     ]];
 
     fn build(_: Element, fields: &Fields, _: &mut Tree<'_>) -> Result<Self, Error> {
@@ -29,6 +29,7 @@ impl Build for Video {
                 .fail(format!("is at most {MAX_GUIDES} guides")));
         }
         Ok(Self {
+            panel: fields.get("panel")?,
             look: Look::from_fields(fields)?,
             id: fields
                 .get::<BrowserId>("id")?
@@ -52,6 +53,41 @@ impl Build for Video {
             stats: fields.get("stats")?,
             probed: fields.get("probed")?,
             extras: Extras::from_fields(fields)?,
+        })
+    }
+}
+
+impl Read for VideoPanel {
+    fn read(value: &Value, cx: &Cx) -> Result<Self, Error> {
+        let fields = Fields::read(value, cx, &[&[
+            "inset", "bottom", "height", "radius", "visible", "preview",
+        ]])?;
+        Ok(Self {
+            inset: fields.number("inset", PIXELS)?.unwrap_or_default(),
+            bottom: fields.number("bottom", PIXELS)?.unwrap_or_default(),
+            height: fields
+                .number("height", 1.0..=100_000.)?
+                .ok_or_else(|| cx.key("height").fail("is required"))?,
+            radius: fields.number("radius", PIXELS)?.unwrap_or_default(),
+            visible: fields.get("visible")?.unwrap_or(true),
+            preview: fields.get("preview")?,
+        })
+    }
+}
+
+impl Read for VideoPreview {
+    fn read(value: &Value, cx: &Cx) -> Result<Self, Error> {
+        let fields = Fields::read(value, cx, &[&["left", "width", "height", "gap"]])?;
+        let required = |key| {
+            fields
+                .number(key, 1.0..=100_000.)?
+                .ok_or_else(|| cx.key(key).fail("is required"))
+        };
+        Ok(Self {
+            left: fields.number("left", PIXELS)?.unwrap_or_default(),
+            width: required("width")?,
+            height: required("height")?,
+            gap: fields.number("gap", PIXELS)?.unwrap_or_default(),
         })
     }
 }

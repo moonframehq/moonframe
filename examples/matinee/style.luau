@@ -1,9 +1,7 @@
--- Matinee's look: the picture on black, its controls in a quiet bar under it.
+-- Matinee's look: the picture on black, its controls in a floating panel.
 return style {
 	rules = {
 		[".stage"] = { background = "#000000" },
-		[".top-bar"] = { padding = { 8, 14, 8, 84 }, gap = 10, border = "bottom", border_color = "border" },
-		[".controls"] = { padding = { 10, 14 }, gap = 12, border = "top", border_color = "border" },
 		[".time"] = { size = "small", color = "muted-foreground" },
 		[".sidebar"] = { width = 220, padding = { 44, 10, 10, 10 }, gap = 2, background = "sidebar", border = "right", border_color = "border" },
 		[".nav"] = { padding = { 7, 10 }, gap = 10, radius = 8, margin = { left = 4, right = 4 } },
@@ -19,7 +17,5 @@ return style {
 		[".sign-in-title"] = { size = "title", weight = "bold" },
 		[".quick-connect"] = { gap = 8, padding = 12, radius = 10, background = "muted" },
 		[".quick-connect-code"] = { size = "display", weight = "bold", font = "mono" },
-		[".facts-bar"] = { padding = { 0, 14, 8, 14 } },
-		[".facts"] = { size = "small", color = "muted-foreground" },
 	},
 }

@@ -31,13 +31,7 @@ fn now() -> u64 {
 
 impl Places {
     pub fn load() -> Self {
-        let folder = std::env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state"))
-            })
-            .unwrap_or_else(std::env::temp_dir)
-            .join("moonframe/matinee");
+        let folder = folder();
         Self::at(folder.join("places.json"))
     }
 
@@ -86,36 +80,48 @@ impl Places {
     /// Saves the places, this user's alone (what they watched): the
     /// folder 0700, the file 0600.
     fn save(&self) {
-        use std::{
-            io::Write,
-            os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
-        };
-        if let Some(folder) = self.path.parent() {
-            let _ = fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(folder);
-            let _ = fs::set_permissions(folder, fs::Permissions::from_mode(0o700));
-        }
-        let text = Value::Object(self.places.clone()).to_string();
-        // Written beside, then moved: a crash never leaves half a file.
-        let partial = self.path.with_extension("json.partial");
-        let written = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&partial)
-            .and_then(|mut file| file.write_all(text.as_bytes()));
-        if written.is_ok() {
-            let _ = fs::rename(&partial, &self.path);
-        }
+        save(&self.path, &Value::Object(self.places.clone()).to_string());
+    }
+}
+
+pub fn folder() -> PathBuf {
+    std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))
+        .unwrap_or_else(std::env::temp_dir)
+        .join("moonframe/matinee")
+}
+
+pub fn save(path: &std::path::Path, text: &str) {
+    use std::{
+        io::Write,
+        os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    };
+    if let Some(folder) = path.parent() {
+        let _ = fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(folder);
+        let _ = fs::set_permissions(folder, fs::Permissions::from_mode(0o700));
+    }
+
+    // Written beside, then moved: a crash never leaves half a file.
+    let partial = path.with_extension("json.partial");
+    let written = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&partial)
+        .and_then(|mut file| file.write_all(text.as_bytes()));
+    if written.is_ok() {
+        let _ = fs::rename(&partial, path);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::resume::{Places, fs};
 
     #[test]
     fn a_place_is_kept_between_the_ends_only() {

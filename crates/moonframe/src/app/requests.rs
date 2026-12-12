@@ -72,6 +72,12 @@ impl MoonframeApp {
             Request::Window(request) => self.window_request(from, request, cx),
             Request::Guard(request) => self.guard_request(from, request, window, cx),
             Request::Awake(request) => self.awake_request(from, request, cx),
+            Request::NowPlaying(info) => {
+                #[cfg(all(feature = "video", target_os = "macos"))]
+                crate::video::now_playing::update(self.main_window, from, info, cx);
+                #[cfg(not(all(feature = "video", target_os = "macos")))]
+                let _ = info;
+            },
             Request::Dock(dock) => self.dock_request(from, &dock),
             Request::Restart(name) => self.restart_provider(from, &name, cx),
             Request::AllowHttp(request) => self.allow_http(from, &request, cx),

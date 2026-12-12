@@ -237,6 +237,8 @@ def item_of(server_id, raw):
     }
     if kind in ("Movie", "Episode"):
         item["play"] = {"server": server_id, "item": raw["Id"], "start": position, "title": title}
+        if kind == "Episode":
+            item["play"]["series"] = raw.get("SeriesId")
     return item
 
 

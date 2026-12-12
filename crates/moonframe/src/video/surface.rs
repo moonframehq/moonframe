@@ -8,7 +8,7 @@
 )]
 
 use {
-    super::render::LAYER_FORMAT,
+    crate::video::render::LAYER_FORMAT,
     core_graphics_types::geometry::CGSize,
     gpui_kit::{Bounds, Pixels, Window},
     metal::{MetalLayer, foreign_types::ForeignType as _},
@@ -17,6 +17,7 @@ use {
         MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained, runtime::AnyObject,
     },
     objc2_app_kit::{NSAutoresizingMaskOptions, NSView},
+    objc2_core_graphics::CGColorSpace,
     objc2_foundation::{NSPoint, NSRect, NSSize},
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
     std::{cell::Cell, ffi::c_void, ptr},
@@ -59,11 +60,12 @@ unsafe extern "C" {
     static kCGColorSpaceExtendedDisplayP3: *const c_void;
     static kCGColorSpaceExtendedLinearSRGB: *const c_void;
     static kCGColorSpaceExtendedLinearDisplayP3: *const c_void;
-    fn CGColorSpaceCreateWithName(name: *const c_void) -> *mut c_void;
-    fn CGColorSpaceRelease(space: *mut c_void);
+    fn CGColorSpaceCreateWithName(name: *const c_void) -> *mut CGColorSpace;
+    fn CGColorSpaceRelease(space: *mut CGColorSpace);
 }
 
 pub(super) struct Surface {
+    mask: crate::video::panel::Mask,
     clip: Retained<PassThrough>,
     view: Retained<PassThrough>,
     layer: MetalLayer,
@@ -105,6 +107,7 @@ impl Surface {
         parent.addSubview(&clip);
         clip.addSubview(&view);
         Ok(Self {
+            mask: crate::video::panel::Mask::default(),
             clip,
             view,
             layer,
@@ -203,6 +206,14 @@ impl Surface {
             full_height * f64::from(scale),
         ));
         true
+    }
+
+    pub(super) fn panel(
+        &self,
+        panel: Option<moonframe_core::VideoPanel>,
+        size: gpui_kit::Size<Pixels>,
+    ) {
+        self.mask.update(&self.layer, panel, size);
     }
 
     pub(super) fn show(&self, shown: bool) {

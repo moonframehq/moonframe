@@ -7,6 +7,7 @@ fn a_video_reads_its_source_view_and_guides() {
         return ui.video {
             source = "nova-1",
             id = "preview",
+            panel = { height = 80, inset = 16, visible = false, preview = { left = 26, width = 192, height = 108 } },
             zoom = 2,
             center = { 0.25, 0.75 },
             filter = "nearest",
@@ -36,6 +37,10 @@ fn a_video_reads_its_source_view_and_guides() {
     assert_eq!(video.view.white, Some(4095.));
     assert_eq!(video.view.probe, Some([0.5, 0.5]));
     assert!(video.stats.is_some());
+    let panel = video.panel.unwrap();
+    assert_eq!((panel.height, panel.inset, panel.bottom), (80., 16., 0.));
+    assert!(!panel.visible);
+    assert_eq!(panel.preview.unwrap().left, 26.);
     let guide = video.view.guides[0];
     assert_eq!(guide.color[0], 1.);
     assert!((guide.color[3] - 128. / 255.).abs() < 1e-6);
@@ -60,6 +65,15 @@ fn a_string_is_a_videos_source_and_the_defaults_change_nothing() {
 fn what_a_video_cannot_use_is_refused() {
     for (view, expected) in [
         ("ui.video {}", "source"),
+        (
+            r#"ui.video { source = "a", panel = { height = -1 } }"#,
+            "height",
+        ),
+        (r#"ui.video { source = "a", panel = {} }"#, "height"),
+        (
+            r#"ui.video { source = "a", panel = { height = 1, preview = { width = 0 } } }"#,
+            "width",
+        ),
         (r#"ui.video "../secret""#, "a video's `source`"),
         (r#"ui.video "/etc/passwd""#, "a video's `source`"),
         (r#"ui.video { source = "a", color = "cmyk" }"#, "srgb"),
