@@ -19,6 +19,7 @@ pub struct Queue {
 }
 
 pub struct Clock {
+    pub speed: f64,
     pub paused: AtomicBool,
     /// `f32` bits, 0 to 1.
     volume: AtomicU32,
@@ -30,8 +31,9 @@ pub struct Clock {
 }
 
 impl Clock {
-    pub fn new() -> Self {
+    pub fn new(speed: f64) -> Self {
         Self {
+            speed,
             paused: AtomicBool::new(true),
             volume: AtomicU32::new(1f32.to_bits()),
             audio: Mutex::new(None),
@@ -90,13 +92,13 @@ impl Clock {
     pub fn now(&self) -> f64 {
         if let Some((queue, rate, channels)) = self.lock_audio().as_ref() {
             let waiting = queue.samples.len() as f64 / f64::from(*rate) / f64::from(*channels);
-            return queue.end - waiting;
+            return queue.end - waiting * self.speed;
         }
         let (at, since) = *self.wall.lock().unwrap_or_else(PoisonError::into_inner);
         if self.paused.load(Ordering::Acquire) {
             at
         } else {
-            at + since.elapsed().as_secs_f64()
+            at + since.elapsed().as_secs_f64() * self.speed
         }
     }
 
@@ -122,11 +124,25 @@ impl Clock {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::clock::Clock;
+
+    #[test]
+    fn waiting_samples_are_measured_in_media_seconds() {
+        let clock = Clock::new(2.);
+        clock.use_audio(1000, 2, 3.);
+        {
+            let mut audio = clock.lock_audio();
+            let queue = &mut audio.as_mut().unwrap().0;
+            queue.samples.extend([0.; 1000]);
+            queue.end = 4.;
+        }
+        assert_eq!(clock.queued(), Some(0.5));
+        assert_eq!(clock.now(), 3.);
+    }
 
     #[test]
     fn with_sound_the_clock_is_what_is_left_to_play() {
-        let clock = Clock::new();
+        let clock = Clock::new(1.);
         clock.use_audio(1000, 2, 10.);
         {
             let mut audio = clock.lock_audio();
@@ -143,7 +159,7 @@ mod tests {
 
     #[test]
     fn when_the_sound_ends_the_wall_clock_carries_on() {
-        let clock = Clock::new();
+        let clock = Clock::new(1.);
         clock.use_audio(1000, 1, 10.);
         clock.pause(false);
         clock.finish_audio();
@@ -154,7 +170,7 @@ mod tests {
 
     #[test]
     fn without_sound_a_paused_clock_stands_still() {
-        let clock = Clock::new();
+        let clock = Clock::new(1.);
         clock.jump(5.);
         assert!((clock.now() - 5.).abs() < 1e-9);
         clock.pause(false);

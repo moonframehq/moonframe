@@ -20,6 +20,7 @@ mod guard;
 mod hotkey;
 mod icon;
 mod mailto;
+mod now_playing;
 mod pdf;
 mod pick;
 mod pick_block;
@@ -46,6 +47,7 @@ pub use {
     guard::Guard,
     hotkey::Hotkey,
     icon::{AppIcon, ICON_TYPES},
+    now_playing::NowPlaying,
     pdf::{Paper, Pdf, PdfSource, public_address},
     pick::{Pick, PickKind},
     pick_block::{PickBlock, PickedBlock},
@@ -112,6 +114,8 @@ pub enum Request {
     Capture(Capture),
     /// `app:dock`: a badge or a progress bar on the app's Dock icon.
     Dock(Dock),
+    /// A media session and its remote commands. None releases the sender's session.
+    NowPlaying(Option<NowPlaying>),
     /// `app:restart`: starts a provider again, by name.
     Restart(String),
     /// `app:allow-http`: lets a provider with the `http` capability reach
@@ -277,6 +281,7 @@ requests! {
     "awake" => |msg| awake::awake(msg).map(Request::Awake),
     "capture" => |msg| capture::capture(msg).map(Request::Capture),
     "dock" => |msg| dock::dock(msg).map(Request::Dock),
+    "now-playing" => |msg| now_playing::parse(msg).map(Request::NowPlaying),
     "restart" => |msg| restart(msg).map(Request::Restart),
     "allow-http" => |msg| allow_http::allow_http(msg).map(Request::AllowHttp),
     "allow-files" => |msg| allow_files::allow_files(msg).map(Request::AllowFiles),

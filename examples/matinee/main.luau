@@ -69,6 +69,19 @@ return mod {
 				{ label = "Sign Out", msg = "sign-out" },
 			},
 		},
+		{
+			title = "Playback",
+			items = {
+				{ label = "Play or Pause", msg = "toggle", shortcut = "space" },
+				{ label = "Previous Chapter", msg = "previous-chapter", shortcut = "secondary-left" },
+				{ label = "Next Chapter", msg = "next-chapter", shortcut = "secondary-right" },
+				{ label = "Next Video", msg = "next", shortcut = "secondary-shift-n" },
+				"-",
+				{ label = "Toggle Floating Player", msg = "mini", shortcut = "ctrl-secondary-p" },
+				{ label = "Playback Settings…", msg = "tracks", shortcut = "secondary-shift-t" },
+				{ label = "Add Subtitles…", msg = "import", shortcut = "secondary-shift-u" },
+			},
+		},
 		{ title = "View", items = style_items() },
 	} :: { { title: string, items: { any } } },
 
@@ -87,6 +100,7 @@ return mod {
 		local sends: { any } = {}
 		local function leave_player()
 			if state.screen == "player" then
+				table.insert(sends, { to = "player", msg = "leaving" })
 				table.insert(sends, { to = "provider:engine", msg = "stop" })
 				table.insert(sends, { to = "provider:library", msg = "refresh" })
 				state.screen = "home"
@@ -105,6 +119,9 @@ return mod {
 			return state, sends
 		end
 		if typeof(msg) ~= "table" then
+			if state.screen == "player" then
+				return state, { { to = "player", msg = msg } }
+			end
 			return
 		end
 		if msg.go then

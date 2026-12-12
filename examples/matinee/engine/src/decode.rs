@@ -4,8 +4,8 @@
 
 use {
     crate::{
-        clock::Queue,
         player::{Shared, lock},
+        tempo::Tempo,
         video::Sink,
     },
     ffmpeg_next::{
@@ -124,7 +124,8 @@ pub fn video(
                 // Wait for the frame's time, unless a seek or stop
                 // overtakes it.
                 while shared.current(place.generation) {
-                    let wait = at - shared.clock.now();
+                    let delay = f64::from_bits(shared.audio_delay.load(Ordering::Relaxed));
+                    let wait = (at - delay - shared.clock.now()) / shared.clock.speed;
                     if !shared.clock.is_paused() && wait <= 0.002 {
                         break;
                     }
@@ -133,7 +134,10 @@ pub fn video(
                 if !shared.current(place.generation) {
                     continue;
                 }
-                if shared.clock.now() - at > TOO_LATE {
+                if shared.clock.now() + f64::from_bits(shared.audio_delay.load(Ordering::Relaxed))
+                    - at
+                    > TOO_LATE * shared.clock.speed
+                {
                     shared.dropped.fetch_add(1, Ordering::Relaxed);
                     continue;
                 }
@@ -141,7 +145,11 @@ pub fn video(
             let mut subtitles = lock(&shared.subtitles);
             sink.write(&frame, epoch_nanos(), &mut |info, planes| {
                 if let Some(subtitles) = subtitles.as_mut() {
-                    subtitles.blend(info, planes, at);
+                    subtitles.blend(
+                        info,
+                        planes,
+                        at - f64::from_bits(shared.delay.load(Ordering::Relaxed)),
+                    );
                 }
             })?;
             drop(subtitles);
@@ -166,6 +174,9 @@ pub fn audio(
     Sound { rate, channels }: Sound,
 ) -> Result<(), String> {
     let layout = ChannelLayout::default(i32::from(channels));
+    let speed = shared.clock.speed;
+    let mut tempo: Option<Tempo> = None;
+    let mut timeline = None;
     let mut resampler: Option<ffmpeg::software::resampling::Context> = None;
     let mut frame = AudioFrame::empty();
     let mut out = AudioFrame::empty();
@@ -193,6 +204,8 @@ pub fn audio(
         match place.take(item, || {
             decoder.flush();
             resampler = None;
+            tempo = None;
+            timeline = None;
         }) {
             None => {
                 // After a seek the sound is the clock again, even if it
@@ -207,6 +220,8 @@ pub fn audio(
                 if drained {
                     decoder.flush();
                     resampler = None;
+                    tempo = None;
+                    timeline = None;
                     drained = false;
                 }
                 if let Err(error) = decoder.send_packet(&packet) {
@@ -248,44 +263,28 @@ pub fn audio(
             if resampler.run(&frame, &mut out).is_err() {
                 continue;
             }
-            let count = out.samples() * usize::from(channels);
-            let bytes = &out.data(0)[..count * 4];
-            let samples = bytes
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|word| f32::from_le_bytes(*word));
-            // Keep about AHEAD seconds queued.
-            while shared.clock.queued().is_some_and(|queued| queued > AHEAD)
-                && shared.current(place.generation)
-            {
-                thread::sleep(Duration::from_millis(5));
-            }
-            if !shared.current(place.generation) {
-                break;
-            }
-            // The sound came back after it ended: it is the clock again.
-            if !shared.clock.has_audio() {
-                shared.clock.use_audio(rate, channels, at);
-            }
-            let mut audio = shared.clock.lock_audio();
-            if let Some((
-                Queue {
-                    samples: queue,
-                    end,
-                },
-                ..,
-            )) = audio.as_mut()
-            {
-                // The first sound after a seek sets where the clock is.
-                if queue.is_empty() {
-                    *end = at;
+            let next = timeline.get_or_insert(at);
+            if speed == 1. {
+                enqueue(shared, place.generation, rate, channels, &out, at);
+            } else {
+                if tempo.is_none() {
+                    tempo = Some(Tempo::new(speed, rate, layout)?);
                 }
-                queue.extend(samples);
-                *end += out.samples() as f64 / f64::from(rate);
+                if let Some(filter) = &mut tempo {
+                    filter.process(Some(&out), |frame| {
+                        enqueue(shared, place.generation, rate, channels, frame, *next);
+                        *next += frame.samples() as f64 * speed / f64::from(rate);
+                    })?;
+                }
             }
         }
         if ending {
+            if let (Some(filter), Some(mut at)) = (tempo.as_mut(), timeline) {
+                filter.process(None, |frame| {
+                    enqueue(shared, place.generation, rate, channels, frame, at);
+                    at += frame.samples() as f64 * speed / f64::from(rate);
+                })?;
+            }
             // The sound ended before the picture may: once what is queued
             // has played, the wall clock carries on from there.
             while shared.clock.queued().is_some_and(|queued| queued > 0.)
@@ -299,4 +298,42 @@ pub fn audio(
         }
     }
     Ok(())
+}
+
+fn enqueue(
+    shared: &Shared,
+    generation: u64,
+    rate: u32,
+    channels: u16,
+    frame: &AudioFrame,
+    at: f64,
+) {
+    if frame.planes() == 0 {
+        return;
+    }
+    let count = frame.samples() * usize::from(channels);
+    let Some(bytes) = frame.data(0).get(..count * 4) else {
+        return;
+    };
+    let samples = bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|word| f32::from_le_bytes(*word));
+    while shared.clock.queued().is_some_and(|queued| queued > AHEAD) && shared.current(generation) {
+        thread::sleep(Duration::from_millis(5));
+    }
+    if !shared.current(generation) {
+        return;
+    }
+    if !shared.clock.has_audio() {
+        shared.clock.use_audio(rate, channels, at);
+    }
+    if let Some((queue, ..)) = shared.clock.lock_audio().as_mut() {
+        if queue.samples.is_empty() {
+            queue.end = at;
+        }
+        queue.samples.extend(samples);
+        queue.end += frame.samples() as f64 * shared.clock.speed / f64::from(rate);
+    }
 }

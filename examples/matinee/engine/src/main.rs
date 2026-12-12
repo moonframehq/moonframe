@@ -5,6 +5,7 @@
 //!
 //! Commands: `{"open": PATH, "start": SECONDS?}` (without `start`, where
 //! it was left), `"play"`, `"pause"`, `"toggle"`, `{"seek": SECONDS}`,
+//! `{"preview": WHOLE_SECONDS}` (false to cancel),
 //! `{"skip": SECONDS}`, `{"volume": 0-1}`, `{"nudge": -1-1}` (the volume, by
 //! that much), `"mute"`, `{"audio": INDEX}`,
 //! `{"subtitles": INDEX}` (-1 for none), `"stop"`, and
@@ -29,8 +30,13 @@ mod input;
 mod jellyfin;
 mod output;
 mod player;
+mod preferences;
+mod preview;
+mod queue;
 mod resume;
+mod sidecar;
 mod subtitles;
+mod tempo;
 mod tracks;
 mod video;
 // keep-sorted end
@@ -56,7 +62,15 @@ const TICK: Duration = Duration::from_millis(250);
 /// How often the place in a playing file is saved.
 const SAVE: Duration = Duration::from_secs(10);
 
+enum Event {
+    Command(Value),
+    Preview,
+    Quit,
+}
+
 struct Engine {
+    queue: queue::Queue,
+    prefs: preferences::Preferences,
     player: Option<Player>,
     error: Option<String>,
     volume: f32,
@@ -76,6 +90,8 @@ struct Engine {
 impl Engine {
     fn new() -> Self {
         Self {
+            queue: queue::Queue::default(),
+            prefs: preferences::Preferences::load(),
             player: None,
             error: None,
             volume: 1.,
@@ -89,7 +105,7 @@ impl Engine {
         }
     }
 
-    fn obey(&mut self, message: &Value) {
+    fn obey(&mut self, message: &Value, events: &mpsc::Sender<Event>) {
         let number = |key: &str| message.get(key).and_then(Value::as_f64);
         let index = |key: &str| number(key).map(|value| (value >= 0.).then_some(value as usize));
         match message {
@@ -97,20 +113,38 @@ impl Engine {
                 "play" => self.pause(false),
                 "pause" => self.pause(true),
                 "toggle" => {
-                    let paused = self
-                        .player
-                        .as_ref()
-                        .is_some_and(|player| player.shared.clock.is_paused());
+                    let paused = self.player.as_ref().is_some_and(|player| {
+                        player.shared.clock.is_paused()
+                            || player.shared.ended.load(Ordering::Acquire)
+                    });
                     self.pause(!paused);
                 },
                 "mute" => {
                     self.muted = !self.muted;
                     self.apply_volume();
                 },
+                "next" => self.advance(),
+                "cancel-next" => self.queue.cancel(),
+                "previous-chapter" | "next-chapter" => {
+                    if let Some(player) = &self.player
+                        && let Some(chapters) = player.info["chapters"].as_array()
+                    {
+                        let position = player.position();
+                        let starts = chapters.iter().filter_map(|c| c["start"].as_f64());
+                        if word == "previous-chapter" {
+                            player.seek(starts.rev().find(|s| *s < position - 2.).unwrap_or(0.));
+                        } else if let Some(start) = starts.into_iter().find(|s| *s > position + 0.1)
+                        {
+                            player.seek(start);
+                        }
+                    }
+                },
                 "stop" => {
+                    self.queue = queue::Queue::default();
                     self.remember();
                     self.end_remote();
                     self.player = None;
+                    self.error = None;
                     self.prepared = None;
                 },
                 _ => eprintln!("unknown command {word}"),
@@ -118,6 +152,7 @@ impl Engine {
             Value::Object(fields) => {
                 if let Some(path) = fields.get("open").and_then(Value::as_str) {
                     self.end_remote();
+                    self.queue = queue::Queue::local(&message["paths"]);
                     self.title = None;
                     self.prepared = None;
                     self.open(path, None, number("start"), None, true);
@@ -127,6 +162,26 @@ impl Engine {
                     self.play(play, true);
                 } else if let Some(show) = fields.get("prepare_next") {
                     self.prepare_next(show);
+                } else if let Some(change) = fields.get("preferences") {
+                    self.prefs.update(change);
+                    self.prefs.save();
+                    if change.get("speed").is_some() {
+                        self.switch(|_| {});
+                    }
+                    if let Some(player) = &self.player {
+                        player.shared.adjust(&self.prefs);
+                    }
+                } else if fields.contains_key("preview") {
+                    if let Some(player) = &mut self.player {
+                        let at = number("preview").filter(|at| *at >= 0. && *at < player.duration);
+                        player.previews.request(
+                            at.map(|at| at as u64),
+                            &player.file,
+                            player.headers.as_deref(),
+                            &player.shared,
+                            events,
+                        );
+                    }
                 } else if let Some(at) = number("seek") {
                     if let Some(player) = &self.player {
                         player.seek(at);
@@ -144,10 +199,28 @@ impl Engine {
                 } else if let Some(audio) = index("audio") {
                     self.switch(|choice| choice.audio = audio);
                 } else if let Some(subtitles) = index("subtitles") {
-                    self.switch(|choice| choice.subtitles = subtitles);
+                    self.switch(|choice| {
+                        choice.subtitles = subtitles;
+                        choice.external = None;
+                    });
+                } else if let Some(path) = fields.get("external").and_then(Value::as_str) {
+                    self.switch(|choice| {
+                        choice.subtitles = None;
+                        choice.external = Some(path.into());
+                    });
                 }
             },
             _ => {},
+        }
+    }
+
+    fn advance(&mut self) {
+        if let Some(next) = self.queue.pop() {
+            if let Some(path) = next["open"].as_str() {
+                self.open(path, None, None, None, true);
+            } else {
+                self.play(&next, false);
+            }
         }
     }
 
@@ -180,12 +253,17 @@ impl Engine {
         } else {
             None
         };
+        if choice.is_none() {
+            self.prefs.delay = 0.;
+            self.prefs.audio_delay = 0.;
+        }
         match Player::open(
             path,
             headers,
             start.or(resumed).unwrap_or(0.),
             choice,
             autoplay,
+            &self.prefs,
         ) {
             Ok(player) => {
                 self.player = Some(player);
@@ -206,6 +284,7 @@ impl Engine {
             && let Some(player) = &self.player
         {
             if !prepare {
+                self.queue = queue::Queue::remote(play.clone());
                 // Opened ahead: start it, from elsewhere if asked to.
                 self.prepared = None;
                 if (player.position() - start).abs() > 2. {
@@ -231,6 +310,8 @@ impl Engine {
             return;
         }
         self.end_remote();
+        // A new server selection supersedes any local queue even if opening fails.
+        self.queue = queue::Queue::default();
         match jellyfin::Session::open(text("server"), text("item")) {
             Ok((url, headers, session)) => {
                 self.open(&url, Some(&headers), Some(start), None, !prepare);
@@ -239,6 +320,9 @@ impl Engine {
                 // start over, as for a file.
                 self.resumed = (start > 0.).then_some(start);
                 if self.player.is_some() {
+                    if !prepare {
+                        self.queue = queue::Queue::remote(play.clone());
+                    }
                     self.remote = Some(session);
                 }
                 self.prepared = prepare.then(|| text("item").to_owned());
@@ -274,7 +358,7 @@ impl Engine {
         let Some(player) = &self.player else {
             return;
         };
-        let mut choice = player.choice;
+        let mut choice = player.choice.clone();
         change(&mut choice);
         let (file, headers, at) = (
             player.file.clone(),
@@ -321,6 +405,7 @@ impl Engine {
             return json!({
                 "state": if self.error.is_some() { "error" } else { "idle" },
                 "error": self.error,
+                "next": self.queue.title(),
                 "volume": self.volume,
                 "muted": self.muted,
             });
@@ -340,7 +425,18 @@ impl Engine {
         } else {
             "playing"
         };
+        let countdown = self.queue.update(
+            state == "ended" && self.prepared.is_none(),
+            self.prefs.autoplay,
+        );
+        if countdown == Some(0) {
+            self.advance();
+            return self.state();
+        }
         let value = json!({
+            "next": self.queue.title(),
+            "countdown": countdown,
+            "segment": self.queue.segment(position),
             "state": state,
             "file": self.title.as_deref().unwrap_or(&player.file),
             "remote": self.remote.is_some(),
@@ -350,7 +446,9 @@ impl Engine {
             "muted": self.muted,
             "resumed": self.resumed,
             "prepared": self.prepared,
+            "preview": player.previews.picture(),
             "media": player.info,
+            "preferences": self.prefs.value(),
             "format": *lock(&shared.format),
             "written": shared.written.load(Ordering::Relaxed),
             "dropped": shared.dropped.load(Ordering::Relaxed),
@@ -409,7 +507,8 @@ fn main() {
     {
         engine.play(&play, false);
     }
-    let (sender, messages) = mpsc::channel::<Option<Value>>();
+    let (events, messages) = mpsc::channel();
+    let sender = events.clone();
     thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else {
@@ -418,22 +517,22 @@ fn main() {
             match serde_json::from_str::<Value>(&line) {
                 Ok(value) => {
                     let message = value.get("message").cloned().unwrap_or(value);
-                    if sender.send(Some(message)).is_err() {
+                    if sender.send(Event::Command(message)).is_err() {
                         return;
                     }
                 },
                 Err(_) => eprintln!("not a message: {line}"),
             }
         }
-        let _ = sender.send(None);
+        let _ = sender.send(Event::Quit);
     });
     print(&engine.state());
     let mut told = Value::Null;
     loop {
         match messages.recv_timeout(TICK) {
-            Ok(Some(message)) => engine.obey(&message),
-            Ok(None) | Err(RecvTimeoutError::Disconnected) => break,
-            Err(RecvTimeoutError::Timeout) => {},
+            Ok(Event::Command(message)) => engine.obey(&message, &events),
+            Ok(Event::Quit) | Err(RecvTimeoutError::Disconnected) => break,
+            Ok(Event::Preview) | Err(RecvTimeoutError::Timeout) => {},
         }
         let state = engine.state();
         if state != told {

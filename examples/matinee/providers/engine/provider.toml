@@ -9,4 +9,4 @@ restart = "on-failure"
 urgent = ["stop", "pause"]
 # A dragged scrubber or volume leaves one value in the queue, not one per
 # pixel.
-latest = ["seek", "volume"]
+latest = ["preview", "seek", "volume"]

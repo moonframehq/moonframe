@@ -36,6 +36,8 @@ const PACKETS: usize = 64;
 /// What the player's threads share, and tell the world.
 pub struct Shared {
     pub clock: Clock,
+    pub audio_delay: AtomicU64,
+    pub delay: AtomicU64,
     pub generation: AtomicU64,
     pub stop: AtomicBool,
     /// A seek waits: the reader drops what it was handing a full decoder
@@ -63,6 +65,15 @@ pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Shared {
+    pub fn adjust(&self, prefs: &crate::preferences::Preferences) {
+        self.audio_delay
+            .store(prefs.audio_delay.to_bits(), Ordering::Relaxed);
+        self.delay.store(prefs.delay.to_bits(), Ordering::Relaxed);
+        if let Some(subtitles) = lock(&self.subtitles).as_mut() {
+            subtitles.scale(prefs.scale);
+        }
+    }
+
     /// Where the container's timeline starts, in seconds.
     pub fn origin(&self) -> f64 {
         f64::from_bits(self.origin.load(Ordering::Relaxed))
@@ -78,6 +89,7 @@ impl Shared {
 }
 
 pub struct Player {
+    pub previews: crate::preview::Previews,
     pub file: String,
     /// HTTP headers the stream is asked with, such as a server's token:
     /// kept out of the address, which is shown and logged.
@@ -118,11 +130,14 @@ impl Player {
         start: f64,
         choice: Option<Choice>,
         autoplay: bool,
+        prefs: &crate::preferences::Preferences,
     ) -> Result<Self, String> {
         // Made first: the input's interrupt reads its `stop`, and the
         // threads read `autoplay` from their start.
         let shared = Arc::new(Shared {
-            clock: Clock::new(),
+            clock: Clock::new(prefs.speed),
+            audio_delay: AtomicU64::new(0),
+            delay: AtomicU64::new(0),
             generation: AtomicU64::new(1),
             stop: AtomicBool::new(false),
             seek_pending: AtomicBool::new(false),
@@ -136,26 +151,6 @@ impl Player {
             format: Mutex::new(""),
             subtitles: Mutex::new(None),
         });
-        let mut options = ffmpeg::Dictionary::new();
-        if file.contains("://") {
-            // A server's stream: keep going through a dropped connection.
-            options.set("reconnect", "1");
-            options.set("reconnect_streamed", "1");
-            options.set("reconnect_delay_max", "5");
-            options.set("user_agent", "Matinee");
-            // A far server pays a round trip and a slow start for each new
-            // request: keep the connection for the seeks that follow, and
-            // read no more than it takes to know the streams (Matroska and
-            // MP4 say most of it in their headers).
-            options.set("multiple_requests", "1");
-            options.set("probesize", "524288");
-            options.set("analyzeduration", "500000");
-            // A server gone quiet fails the read after 15 s (microseconds).
-            options.set("rw_timeout", "15000000");
-            if let Some(headers) = headers {
-                options.set("headers", headers);
-            }
-        }
         // The address may hold a token: errors name only what follows the
         // last slash, without its query.
         let label = file
@@ -164,7 +159,7 @@ impl Player {
             .and_then(|last| last.split('?').next())
             .unwrap_or(file);
         let mut opened =
-            input::open(file, options, &shared).map_err(|error| format!("{label}: {error}"))?;
+            input::open(file, headers, &shared).map_err(|error| format!("{label}: {error}"))?;
         let input = &mut opened.input;
         #[allow(unsafe_code, reason = "a field ffmpeg-next doesn't expose")]
         // SAFETY: the context is open and owned by `input`.
@@ -174,7 +169,8 @@ impl Player {
             shared.origin.store(origin.to_bits(), Ordering::Relaxed);
         }
         let duration = (input.duration() as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE)).max(0.);
-        let mut choice = choice.unwrap_or_else(|| tracks::default_choice(input));
+        let defaults = choice.is_none();
+        let mut choice = choice.unwrap_or_else(|| tracks::default_choice(input, prefs));
         choice.audio = choice
             .audio
             .filter(|index| tracks::valid(input, *index, Type::Audio));
@@ -192,6 +188,27 @@ impl Player {
         let video_rate = f64::from(video_stream.avg_frame_rate());
         let (video_decoder, hardware) = video::decoder(parameters)?;
         let codec_name = |id: ffmpeg::codec::Id| format!("{id:?}").to_lowercase();
+        let mut files = crate::sidecar::discover(file);
+        if let Some(path) = &choice.external
+            && !files.contains(path)
+        {
+            files.push(path.clone());
+        }
+        if defaults && choice.subtitles.is_none() && prefs.subtitles != "off" {
+            choice.external = files
+                .iter()
+                .find(|path| {
+                    path.file_stem().is_some_and(|stem| {
+                        Some(stem) == std::path::Path::new(file).file_stem()
+                            || (!prefs.subtitles.is_empty()
+                                && stem
+                                    .to_string_lossy()
+                                    .to_lowercase()
+                                    .ends_with(&format!(".{}", prefs.subtitles)))
+                    })
+                })
+                .cloned();
+        }
         let mut info = json!({
             "video": {
                 "codec": codec_name(video_decoder.id()),
@@ -203,21 +220,39 @@ impl Player {
                 "hdr": hdr,
             },
             "audio": null,
+            "chapters": input.chapters().take(512).map(|chapter| {
+                let start = chapter.start() as f64 * f64::from(chapter.time_base()) - shared.origin();
+                json!({"start":start.max(0.),"title":chapter.metadata().get("title")})
+            }).collect::<Vec<_>>(),
+            "external": files,
             "tracks": tracks::list(input),
             "chosen": { "audio": choice.audio, "subtitles": choice.subtitles },
         });
 
-        if let Some(index) = choice.subtitles {
+        if let Some(path) = &choice.external {
+            match crate::sidecar::load(path, transfer) {
+                Ok(subtitles) => {
+                    *lock(&shared.subtitles) = Some(subtitles);
+                    info["chosen"]["external"] = json!(path);
+                },
+                Err(error) => {
+                    choice.external = None;
+                    info["subtitle_error"] = json!(error);
+                },
+            }
+        } else if let Some(index) = choice.subtitles {
             let size = (video_decoder.width(), video_decoder.height());
             match Subtitles::open(input, index, size, transfer) {
                 Ok(subtitles) => *lock(&shared.subtitles) = Some(subtitles),
                 Err(error) => {
                     eprintln!("{error}");
                     choice.subtitles = None;
+                    info["chosen"]["subtitles"] = Value::Null;
                 },
             }
         }
 
+        shared.adjust(prefs);
         let mut threads = Vec::new();
         let mut output = None;
         let mut audio_link = None;
@@ -233,6 +268,7 @@ impl Player {
                     info["audio"] = json!({
                         "codec": codec_name(decoder.id()),
                         "channels": decoder.channels(),
+                        "output_channels": opened.channels,
                         "rate": decoder.rate(),
                     });
                     let sound = Sound {
@@ -274,6 +310,7 @@ impl Player {
             Ok(())
         })?);
         Ok(Self {
+            previews: Default::default(),
             file: file.to_owned(),
             headers: headers.map(str::to_owned),
             duration,

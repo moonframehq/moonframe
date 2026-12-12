@@ -81,6 +81,12 @@ impl Subtitles {
         })
     }
 
+    pub fn scale(&mut self, scale: f64) {
+        if let Drawer::Text(text) = &mut self.drawer {
+            text.scale(scale);
+        }
+    }
+
     /// Takes one packet of the stream, whose timeline starts at `origin`
     /// seconds.
     pub fn feed(&mut self, packet: &ffmpeg::Packet, origin: f64) {
@@ -88,6 +94,15 @@ impl Subtitles {
         if !matches!(self.decoder.decode(packet, &mut subtitle), Ok(true)) {
             return;
         }
+        self.cue(packet, origin, &subtitle);
+        // SAFETY: ffmpeg-next's Subtitle does not implement Drop. Drawing
+        // has copied the event or bitmap before we release its rectangles.
+        unsafe {
+            ffi::avsubtitle_free(subtitle.as_mut_ptr());
+        }
+    }
+
+    fn cue(&mut self, packet: &ffmpeg::Packet, origin: f64, subtitle: &ffmpeg::Subtitle) {
         let seconds = |at: i64| at as f64 * f64::from(self.base);
         let Some(at) = packet.pts().or(packet.dts()).map(|at| seconds(at) - origin) else {
             return;

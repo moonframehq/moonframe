@@ -156,7 +156,18 @@ map-benchmark = ["map"]
 map-vector = ["dep:gpui-maps", "dep:tokio-maps", "map"]
 # `ui.video`: frames from another process in a Metal view of their own,
 # 16-bit and colour managed (macOS). Off by default: few apps need it.
-video = ["dep:core-graphics-types", "dep:metal", "dep:moonframe-frames"]
+video = [
+  # keep-sorted start
+  "dep:core-graphics-types",
+  "dep:metal",
+  "dep:moonframe-frames",
+  "objc2-app-kit/NSCursor",
+  "objc2-core-graphics/CGAffineTransform",
+  "objc2-core-graphics/CGColorSpace",
+  "objc2-core-graphics/CGPath",
+  "objc2-core-graphics/objc2",
+  # keep-sorted end
+]
 # Rich read-only Markdown and the long-form writing editor are independent.
 # Markdown takes `syntax`, for its code blocks.
 markdown = ["dep:markdown", "syntax"]

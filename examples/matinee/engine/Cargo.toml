@@ -7,7 +7,7 @@ version     = "0.1.0"
 
 [dependencies]
 cpal             = "0.18"
-ffmpeg-next      = { default-features = false, features = ["codec", "format", "software-resampling", "software-scaling"], version = "7.1" }
+ffmpeg-next      = { default-features = false, features = ["codec", "filter", "format", "software-resampling", "software-scaling"], version = "7.1" }
 moonframe-frames = { path = "../../../crates/moonframe-frames" }
 serde_json       = "1"
 ureq             = "3"

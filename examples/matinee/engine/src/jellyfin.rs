@@ -7,7 +7,6 @@
 use {
     serde_json::{Value, json},
     std::{
-        path::PathBuf,
         process::Command,
         thread,
         time::{Duration, Instant},
@@ -30,17 +29,9 @@ pub struct Session {
     paused: bool,
 }
 
-fn state_folder() -> PathBuf {
-    std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))
-        .unwrap_or_else(std::env::temp_dir)
-        .join("moonframe/matinee")
-}
-
 /// The address, user and device kept for `server`, and its token.
 fn signed_in(server: &str) -> Result<(String, String, String, String), String> {
-    let text = std::fs::read_to_string(state_folder().join("servers.json"))
+    let text = std::fs::read_to_string(crate::resume::folder().join("servers.json"))
         .map_err(|_| "no Jellyfin server signed in".to_owned())?;
     let kept: Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
     let entry = kept["servers"]
@@ -170,5 +161,90 @@ impl Session {
         if self.reported.is_some() {
             self.post("/Sessions/Playing/Stopped", self.body(position, false));
         }
+    }
+}
+
+/// Optional playback metadata, looked up off the command loop. The
+/// episode list starts with the playing item, including across seasons.
+pub fn extras(play: &Value) -> (Option<Value>, Value) {
+    let Some(server) = play["server"].as_str() else {
+        return (None, Value::Null);
+    };
+    let Some(item) = play["item"].as_str() else {
+        return (None, Value::Null);
+    };
+    let Ok((address, user, device, token)) = signed_in(server) else {
+        return (None, Value::Null);
+    };
+    let get = |path: &str| -> Option<Value> {
+        let body = ureq::get(&format!("{address}{path}"))
+            .header("Authorization", &authorization(&device, &token))
+            .config()
+            .timeout_global(Some(Duration::from_secs(8)))
+            .build()
+            .call()
+            .ok()?
+            .body_mut()
+            .read_to_string()
+            .ok()?;
+        serde_json::from_str(&body).ok()
+    };
+    let next = play["series"].as_str().and_then(|series| {
+        let response = get(&format!(
+            "/Shows/{series}/Episodes?userId={user}&startItemId={item}&limit=2"
+        ))?;
+        following(&response, server, series, item)
+    });
+    let markers = get(&format!("/MediaSegments/{item}")).unwrap_or_default();
+    let segments = markers["Items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(segment)
+        .collect();
+    (next, Value::Array(segments))
+}
+
+fn segment(marker: &Value) -> Option<Value> {
+    let kind = marker["Type"].as_str()?;
+    if !matches!(kind, "Intro" | "Recap" | "Outro" | "Preview" | "Commercial") {
+        return None;
+    }
+    let start = marker["StartTicks"].as_f64()? / TICKS;
+    let end = marker["EndTicks"].as_f64()? / TICKS;
+    (start >= 0. && end > start).then(|| json!({"kind": kind, "start": start, "end": end}))
+}
+
+fn following(response: &Value, server: &str, series: &str, item: &str) -> Option<Value> {
+    let list = response["Items"].as_array()?;
+    let episode = list.get(list.iter().position(|e| e["Id"] == item)? + 1)?;
+    let id = episode["Id"].as_str()?;
+    if id == item {
+        return None;
+    }
+    Some(json!({"server":server,"item":id,"series":series,
+        "title":episode["Name"].as_str().unwrap_or("Next episode"),
+        "start":episode["UserData"]["PlaybackPositionTicks"].as_f64().unwrap_or_default()/TICKS}))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::jellyfin::{following, json};
+    #[test]
+    fn skip_requires_a_known_segment_with_an_end() {
+        let mut marker = json!({"Type":"Intro","StartTicks":5000000,"EndTicks":20000000});
+        assert_eq!(crate::jellyfin::segment(&marker).unwrap()["start"], 0.5);
+        marker["EndTicks"] = json!(0);
+        assert!(crate::jellyfin::segment(&marker).is_none());
+    }
+
+    #[test]
+    fn follows_the_playing_episode_only() {
+        let episodes = json!({"Items":[{"Id":"a"},{"Id":"b","Name":"Second","UserData":{"PlaybackPositionTicks":20000000}}]});
+        let next = following(&episodes, "server", "show", "a").unwrap();
+        assert_eq!(next["item"], "b");
+        assert_eq!(next["start"], 2.);
+        assert!(following(&episodes, "server", "show", "b").is_none());
+        assert!(following(&episodes, "server", "show", "c").is_none());
     }
 }

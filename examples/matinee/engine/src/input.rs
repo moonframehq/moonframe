@@ -42,12 +42,32 @@ unsafe extern "C" fn interrupted(opaque: *mut c_void) -> c_int {
     c_int::from(shared.stop.load(Ordering::Acquire))
 }
 
-/// Opens `path` with `options`, interruptible through `shared.stop`.
+/// Opens `path` with optional HTTP headers, interruptible through `shared.stop`.
 pub fn open(
     path: &str,
-    options: Dictionary,
+    headers: Option<&str>,
     shared: &Arc<Shared>,
 ) -> Result<Opened, ffmpeg::Error> {
+    let mut options = ffmpeg::Dictionary::new();
+    if path.contains("://") {
+        // A server's stream: keep going through a dropped connection.
+        options.set("reconnect", "1");
+        options.set("reconnect_streamed", "1");
+        options.set("reconnect_delay_max", "5");
+        options.set("user_agent", "Matinee");
+        // A far server pays a round trip and a slow start for each new
+        // request: keep the connection for the seeks that follow, and
+        // read no more than it takes to know the streams (Matroska and
+        // MP4 say most of it in their headers).
+        options.set("multiple_requests", "1");
+        options.set("probesize", "524288");
+        options.set("analyzeduration", "500000");
+        // A server gone quiet fails the read after 15 s (microseconds).
+        options.set("rw_timeout", "15000000");
+        if let Some(headers) = headers {
+            options.set("headers", headers);
+        }
+    }
     let path = CString::new(path).map_err(|_| ffmpeg::Error::InvalidData)?;
     let callback = Callback(Arc::into_raw(shared.clone()));
     unsafe {

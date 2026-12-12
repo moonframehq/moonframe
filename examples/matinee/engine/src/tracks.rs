@@ -7,10 +7,11 @@ use {
 };
 
 /// The streams to play, by index in the file; `None` for none.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Choice {
     pub audio: Option<usize>,
     pub subtitles: Option<usize>,
+    pub external: Option<std::path::PathBuf>,
 }
 
 /// Subtitle codecs the engine draws: every text format (through libass)
@@ -62,7 +63,6 @@ pub fn list(input: &Input) -> Value {
                 "forced": stream
                     .disposition()
                     .contains(ffmpeg::format::stream::Disposition::FORCED),
-                // Bitmap subtitles (PGS, VobSub) aren't drawn yet.
                 "drawable": drawable(parameters.id()),
             })),
             _ => {},
@@ -73,7 +73,21 @@ pub fn list(input: &Input) -> Value {
 
 /// What plays when nothing was chosen: the file's best sound, and its
 /// forced or default subtitles if they can be drawn.
-pub fn default_choice(input: &Input) -> Choice {
+pub fn default_choice(input: &Input, prefs: &crate::preferences::Preferences) -> Choice {
+    let preferred = |kind, lang: &str| {
+        input
+            .streams()
+            .find(|s| {
+                let p = s.parameters();
+                p.medium() == kind
+                    && (kind != Type::Subtitle || drawable(p.id()))
+                    && !lang.is_empty()
+                    && s.metadata()
+                        .get("language")
+                        .is_some_and(|code| code.eq_ignore_ascii_case(lang))
+            })
+            .map(|s| s.index())
+    };
     let audio = input
         .streams()
         .best(Type::Audio)
@@ -89,7 +103,15 @@ pub fn default_choice(input: &Input) -> Choice {
                 || disposition.contains(ffmpeg::format::stream::Disposition::DEFAULT)
         })
         .map(|stream| stream.index());
-    Choice { audio, subtitles }
+    Choice {
+        audio: preferred(Type::Audio, &prefs.audio).or(audio),
+        subtitles: if prefs.subtitles == "off" {
+            None
+        } else {
+            preferred(Type::Subtitle, &prefs.subtitles).or(subtitles)
+        },
+        external: None,
+    }
 }
 
 /// Whether `index` is a stream of `medium` in the file.

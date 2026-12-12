@@ -23,8 +23,20 @@ PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.cargo/bin"
 [ "$(uname -s)" = Darwin ] || fail "The player needs macOS (VideoToolbox)."
 if [ ! -x "$binary" ] || [ -n "$(find "$crate/src" "$crate/Cargo.toml" -newer "$binary" 2>/dev/null)" ]; then
     command -v cargo >/dev/null || fail "Building the engine needs Rust: https://rustup.rs"
-    pkg-config --exists libavformat libavcodec libass 2>/dev/null ||
-        fail "Building the engine needs FFmpeg and libass: brew install ffmpeg libass pkg-config"
+    # ffmpeg-next 7 still imports avfft.h, removed in FFmpeg 8.
+    if ! pkg-config --exists 'libavcodec < 62'; then
+        for root in /opt/homebrew /usr/local; do
+            for version in 7 6 5; do
+                pc="$root/opt/ffmpeg@$version/lib/pkgconfig"
+                if [ -f "$pc/libavcodec.pc" ]; then
+                    export PKG_CONFIG_PATH="$pc${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+                    break 2
+                fi
+            done
+        done
+    fi
+    pkg-config --exists libavformat 'libavcodec < 62' libavfilter libass 2>/dev/null ||
+        fail "Building the engine needs FFmpeg and libass: brew install ffmpeg@7 libass pkg-config"
     echo "building the engine..." >&2
     if cargo build --quiet --release --manifest-path "$crate/Cargo.toml" --target-dir "$target" >&2; then
         # Cargo leaves a binary that was already up to date alone.

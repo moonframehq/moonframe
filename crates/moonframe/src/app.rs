@@ -327,6 +327,9 @@ impl MoonframeApp {
         let watcher = watching(&workspace, &folders, cx);
         let messages = deliver_from_views(cx);
         crate::video::deliver_to(window.window_handle().window_id(), messages.clone());
+        #[cfg(all(feature = "video", target_os = "macos"))]
+        cx.on_release(|this, cx| crate::video::now_playing::close(this.main_window, cx))
+            .detach();
         let views = Views::new(views, messages);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -911,6 +914,8 @@ impl MoonframeApp {
     /// (as `ui.image` finds one), or the chime.
     fn reload(&mut self, cx: &mut Context<Self>) {
         crate::render::images::forget();
+        #[cfg(all(feature = "video", target_os = "macos"))]
+        crate::video::now_playing::close(self.main_window, cx);
         self.workspace.reload();
         crate::assets::reload_app_folders(self.workspace.roots().clone(), cx);
         self.forward("reload", cx);

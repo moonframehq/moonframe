@@ -1,20 +1,53 @@
 # Matinee
 
-Films and shows from Jellyfin and network shares (`plans/matinee.md`). So
-far:
+Films and shows from Jellyfin and local files.
 - Your Jellyfin libraries: Continue Watching, Next Up, the latest of each
   library, shelves, and a title's page with its seasons and episodes.
 - The player for those and for local files, with sound and subtitle
   tracks. It opens again where you left off.
 
 ```sh
-brew install ffmpeg libass pkg-config   # the engine links FFmpeg and libass
+brew install ffmpeg@7 libass pkg-config   # the engine links FFmpeg and libass
 moonframe app link examples/matinee
 moonframe --profile matinee
 ```
 
 The first launch builds the engine (`engine/`, a Rust crate of its own) into
 `~/.cache/moonframe/matinee-engine`. That takes about a minute.
+
+The launcher looks for Homebrew FFmpeg 7, 6 or 5 when the default is too
+new for the engine's FFmpeg 7 bindings. For direct Cargo builds set
+`PKG_CONFIG_PATH` to that installation's `lib/pkgconfig` directory.
+
+## Playback
+
+- Open multiple files with ⌘O to queue them. At the end of a video you
+  have five seconds to cancel autoplay or start the next item immediately.
+  Jellyfin episodes follow the server's episode order across seasons.
+  Skip buttons appear when the server supplies media segments.
+- Drop videos or subtitle files on the picture. Swipe horizontally to
+  skip ten seconds. Move the pointer to reveal the transport. It fades
+  while playing.
+  Space plays or pauses outside text fields. ⌘← and ⌘→ navigate chapters.
+  ⌃⌘P toggles a separate always-on-top player.
+- Hover over the timeline or drag to preview a frame and its timestamp.
+  Release to seek once. A second FFmpeg reader opens on first use and
+  keeps up to 32 previews in a private cache. Remote previews use the
+  same authenticated stream and need a seekable connection.
+- macOS Now Playing and media keys control playback even in the floating
+  player. Skip ten seconds, seek, or go to the next queued video. With
+  chapters, Previous goes back a chapter and Next advances a chapter
+  when the queue is empty. Preloading a title leaves Now Playing alone.
+- Open Playback Settings with ⇧⌘T for chapters, audio and subtitles,
+  playback speed (0.5× to 3× with pitch correction), text size and timing.
+  Speed, autoplay, size and preferred track languages persist. Audio and
+  subtitle offsets reset for each file. Language choices apply on next open.
+- Put `Film.srt` or `Film.eng.ass` beside `Film.mkv` or add a subtitle
+  file with ⇧⌘U. SRT, ASS, SSA and WebVTT files up to 16 MB are supported.
+  An exact stem match is selected when there is no preferred or default
+  embedded subtitle and subtitles are enabled.
+- Standard six- and eight-channel output devices receive surround PCM.
+  The speaker layout depends on your CoreAudio device.
 
 ## Styles
 
@@ -92,8 +125,7 @@ in a big MKV takes several requests, each starting slow. So:
   once from the decoder's planes. The window's shader turns them into
   colour with the frame's matrix and range. HDR10 and HLG show with
   `color = "rec2100-pq"` / `"rec2100-hlg"` and `extended`.
-- **Subtitles are drawn into the frame** by the engine, as nothing can be
-  drawn over `ui.video`. Text formats (SRT, WebVTT, ASS with its styles and
+- **Subtitles are drawn into the frame** by the engine. Text formats (SRT, WebVTT, ASS with its styles and
   the file's fonts) go through libass. Picture formats (PGS, VobSub, DVB)
   are blended as they are. Over HDR video, white is a paper white
   (203 cd/m²), not the brightest the screen can do.
@@ -110,12 +142,14 @@ in a big MKV takes several requests, each starting slow. So:
 | **Audio & Subtitles** (⇧⌘T) | A panel beside the picture; switching plays on from the same place |
 | ↑ / ↓, ⇧⌘M, ⌃⌘F | Volume, mute, full screen (`app:command` `toggle-fullscreen`) |
 | ← / → (⇧ for a minute) | Skip 10 s, with the new frame shown at once even when paused |
-| Drag the scrubber | Seeks as it moves (`latest = ["seek"]` keeps one in the queue) |
+| Drag the scrubber | Preview the target without interrupting playback, then seek on release |
 
 ## Testing without the app
 
 ```sh
+export PKG_CONFIG_PATH="$(brew --prefix ffmpeg@7)/lib/pkgconfig"
 cargo build --release --manifest-path examples/matinee/engine/Cargo.toml --target-dir target/matinee
+uv run --no-project examples/matinee/engine/test_playback.py target/matinee/release
 target/matinee/release/matinee-engine FILE --for 10 --volume 0   # prints its state each second
 target/matinee/release/grab /tmp/frame.ppm                          # the newest frame, while it plays
 ```
@@ -140,3 +174,22 @@ Jellyfin marks a video under five minutes watched when it stops, instead
 of keeping a resume point, so test resuming with a longer one.
 A window capture (`MOONFRAME_CAPTURE`) can't see the native video layer, so
 use `grab` to look at the picture.
+
+## Measuring the player window
+
+Build the engine as above and run the frame profiler on macOS. The benchmark
+creates an isolated profile and a muted, generated 720p clip. It waits for real
+playback, shows the controls for four seconds, then moves the scrubber 120
+times over four seconds. The player, engine and native video surface are the
+ones being measured. The driver replaces only the shell and supplies input.
+
+```sh
+cargo build --locked -p moonframe-app --no-default-features --features gpui,video,studio,exec,restart,profiler
+uv run --no-project scripts/matinee-bench.py --binary target/debug/moonframe --engine target/matinee/release/matinee-engine
+```
+
+The JSON reports GPUI draw and main-thread work times in milliseconds,
+including p50, p95, p99 and the count over 8.33 ms. The native video decoder
+runs separately. Keep the window visible, or use `--foreground` in a VM.
+For comparisons, run the same script back to back on one machine, passing
+each build's `--binary`, `--engine` and `--app /path/to/examples/matinee`.

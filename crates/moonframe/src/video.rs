@@ -9,6 +9,8 @@
 //! does.
 
 mod geometry;
+pub(crate) mod now_playing;
+mod panel;
 mod render;
 mod stream;
 mod surface;
@@ -58,6 +60,7 @@ struct Live {
     shared: Arc<Shared>,
     /// Painted since the window last swept.
     painted: bool,
+    panel_visible: bool,
 }
 
 impl Drop for Live {
@@ -104,6 +107,19 @@ pub(crate) fn paint(
             this.shared.set_density(window.scale_factor());
             this.shared.touch();
         }
+        if shows {
+            this.surface.panel(video.panel, bounds.size);
+            let panel_visible = video.panel.is_some_and(|p| p.visible);
+            if this.panel_visible
+                && video.panel.is_some()
+                && !panel_visible
+                && window.is_window_active()
+                && visible.contains(&window.mouse_position())
+            {
+                objc2_app_kit::NSCursor::setHiddenUntilMouseMoves(true);
+            }
+            this.panel_visible = panel_visible;
+        }
         this.surface.show(shows);
         this.shared.pause(!shows);
         Ok(())
@@ -126,6 +142,7 @@ fn start(owner: &str, video: &Video, id: WindowId, window: &Window) -> Result<Li
         surface,
         shared,
         painted: false,
+        panel_visible: false,
     })
 }
 

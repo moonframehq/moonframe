@@ -3378,6 +3378,11 @@ export type VideoProps = {
 	gain: number?,
 	gamma: number?,
 	guides: { VideoGuide }?,
+	-- Reveal a floating sibling through the native surface. Match its left
+	-- and right inset, bottom offset, height and radius. Keep the sibling
+	-- mounted while changing visible so the panel can fade in and out.
+	panel: { read inset: number?, read bottom: number?, read height: number, read radius: number?, read visible: boolean?,
+        read preview: { read left: number?, read width: number, read height: number, read gap: number? }? }?,
 	-- A point to read, in fractions of the box, as `pointer` gives it.
 	probe: { number }?,
 	-- Sent each second with `fps`, `shown`, `skipped`, `latency`, `live`,
