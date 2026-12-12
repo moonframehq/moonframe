@@ -207,6 +207,7 @@ impl Provider {
         guard_file: PathBuf,
         client: Client,
     ) -> Result<(), String> {
+        self.policies = policies::Policies::open();
         self.load_rules(guard_file, client.url())?;
         self.client = Some(client);
         self.refresh();
@@ -218,7 +219,6 @@ impl Provider {
         self.automation =
             Automation::open(guard_file.with_file_name(format!("automation-{}.json", id(url))))?;
         self.guard = Some(vpn::Guard::new(guard_file, url)?);
-        self.policies = policies::Policies::open();
         Ok(())
     }
 
@@ -368,6 +368,7 @@ impl Provider {
                 .map_err(|e| invalid(&e.to_string()))?;
             next.servers = std::mem::take(&mut self.servers);
             next.writers = self.writers.clone();
+            next.policies = self.policies.clone();
             next.settings = self.settings.clone();
             next.acted = self.acted;
             next.next_notice = self.next_notice.max(next.next_notice);
@@ -397,7 +398,6 @@ impl Provider {
         *self = *next;
         self.password = None;
         self.last = None;
-        self.policies = policies::Policies::open();
         Ok("Server selected".into())
     }
 }

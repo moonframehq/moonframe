@@ -30,4 +30,14 @@ username = "admin"
 # change the VPN guard; any mod may change what is shown. Each sends those
 # straight from the control clicked, never from its update (where another
 # mod could make it send). `shell` is the menus'.
-writers = ["automation", "details", "library", "rss", "servers", "shell", "statusbar", "toolbar", "trackers"]
+writers = [
+  "automation",
+  "details",
+  "library",
+  "rss",
+  "servers",
+  "shell",
+  "statusbar",
+  "toolbar",
+  "trackers",
+]

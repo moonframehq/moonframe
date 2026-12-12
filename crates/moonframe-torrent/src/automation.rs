@@ -12,13 +12,19 @@ use {
         vpn,
     },
     serde_json::{Value, json},
-    std::{collections::BTreeSet, path::PathBuf},
+    std::{
+        collections::BTreeSet,
+        path::PathBuf,
+        time::{Duration, Instant},
+    },
 };
 
 #[derive(Default)]
 pub(crate) struct Automation {
     file: PathBuf,
     state: Value,
+    queue_dirty: bool,
+    last_stop: Option<Instant>,
     downloading: BTreeSet<String>,
     completed: Vec<String>,
     recent: Vec<String>,
@@ -106,12 +112,30 @@ impl Automation {
         }
         profiles::save(&self.file, &state).map_err(|e| invalid(&e))?;
         self.state = state;
+        self.queue_dirty = false;
         Ok(if v["remove"] == true {
             "Rule removed"
         } else {
             "Rule saved"
         }
         .into())
+    }
+
+    fn save_queue(&mut self, retired: &[String]) -> Result<(), String> {
+        if !self.queue_dirty && retired.is_empty() {
+            return Ok(());
+        }
+        // Keep the live queue intact until the replacement is durable.
+        let mut next = self.state.clone();
+        if let Some(queue) = next["seeding"].as_object_mut() {
+            for hash in retired {
+                queue.remove(hash);
+            }
+        }
+        profiles::save(&self.file, &next)?;
+        self.state = next;
+        self.queue_dirty = false;
+        Ok(())
     }
 
     pub(crate) fn baseline(&mut self, data: &Maindata) {
@@ -188,7 +212,6 @@ impl Provider {
         if !self.connected || self.guard.as_ref().is_some_and(vpn::Guard::holds) {
             return;
         }
-        let mut changed = false;
         for hash in std::mem::take(&mut self.automation.completed) {
             let Some(fields) = self.data.torrents.get(&hash) else {
                 continue;
@@ -229,51 +252,51 @@ impl Provider {
             })();
             if let Err(e) = result {
                 self.record("error", format!("{} · {e}", t.name));
-                continue;
             }
             if rule["seed"] == true {
                 self.automation.state["seeding"][&hash] =
                     json!({"rule":rule["name"],"added":t.added});
-                changed = true;
+                self.automation.queue_dirty = true;
             }
             if rule["notify"] == true {
                 self.record("success", format!("Completed · {}", t.name));
             }
         }
-        if !self.automation.state["seeding"]
-            .as_object()
-            .is_some_and(|m| !m.is_empty())
-        {
+        let Some(pending) = self.automation.state["seeding"].as_object() else {
+            return;
+        };
+        if pending.is_empty() {
             return;
         }
         let policies = self.policies.index(&self.data, true);
         let mut stop = Vec::new();
-        if let Some(pending) = self.automation.state["seeding"].as_object_mut() {
-            let count = pending.len();
-            pending.retain(|hash, entry| {
-                let Some(fields) = self.data.torrents.get(hash) else {
-                    return false;
-                };
-                let t = Torrent::from_qbittorrent(hash, fields);
-                if entry["added"] != t.added
-                    || t.progress < 1.0
-                    || t.activity() == Activity::Stopped
-                {
-                    return false;
-                }
-                if t.activity() == Activity::Seeding && policies.eligible(&t) {
-                    stop.push(hash.clone());
-                    return false;
-                }
-                true
-            });
-            changed |= count != pending.len();
+        let mut retired = Vec::new();
+        for (hash, entry) in pending {
+            let Some(fields) = self.data.torrents.get(hash) else {
+                retired.push(hash.clone());
+                continue;
+            };
+            let t = Torrent::from_qbittorrent(hash, fields);
+            if entry["added"] != t.added || t.progress < 1.0 || t.activity() == Activity::Stopped {
+                retired.push(hash.clone());
+            } else if t.activity() == Activity::Seeding && policies.eligible(&t) {
+                stop.push(hash.clone());
+            }
         }
-        if changed && let Err(e) = profiles::save(&self.automation.file, &self.automation.state) {
+        if let Err(e) = self.automation.save_queue(&retired) {
             self.record("error", format!("Could not save seeding queue · {e}"));
             return;
         }
-        if !stop.is_empty() {
+        // A batch may only partially succeed. Retire each entry on a later
+        // server update confirming the stop, and rate-limit retries.
+        if !stop.is_empty()
+            && self
+                .automation
+                .last_stop
+                .is_none_or(|at| at.elapsed() >= Duration::from_secs(10))
+            && policies.is_current(&self.policies)
+        {
+            self.automation.last_stop = Some(Instant::now());
             self.act(&Action::Stop(stop));
         }
     }
@@ -284,16 +307,63 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use {
         crate::{
+            Provider,
             automation::{Automation, matches},
             model::Torrent,
+            qbit::{Account, Client},
             sync::Maindata,
         },
         serde_json::json,
     };
 
     #[test]
+    fn failed_saves_and_stops_retry_until_the_server_confirms() {
+        let file = std::env::temp_dir().join(format!("riptide-queue-{}.json", std::process::id()));
+        let mut p = Provider {
+            automation: Automation::open(file.clone()).unwrap(),
+            client: Some(Client::new(Account {
+                url: "http://127.0.0.1:0".into(),
+                ..Account::default()
+            })),
+            connected: true,
+            ..Provider::default()
+        };
+        p.automation
+            .edit(&json!({"name":"stop","seed":true}))
+            .unwrap();
+        for (state, progress) in [("downloading", 0.9), ("uploading", 1.0)] {
+            let delta = json!({"torrents":{"ab":{"state":state,"progress":progress,"private":false,"added_on":12}}});
+            p.data.apply(&delta);
+            p.automation.observe(&p.data, &delta);
+        }
+        p.automation.file = file.join("blocked");
+        p.automate();
+        assert_eq!(p.automation.page()["waiting"], 1);
+        assert!(p.automation.last_stop.is_none());
+        p.automation.file = file.clone();
+        p.automate();
+        assert!(p.automation.last_stop.is_some());
+        assert_eq!(p.automation.page()["waiting"], 1);
+        p.automation = Automation::open(file.clone()).unwrap();
+        assert_eq!(p.automation.page()["waiting"], 1);
+        p.automate();
+        assert!(p.automation.last_stop.is_some());
+        p.data
+            .apply(&json!({"torrents":{"ab":{"state":"stoppedUP"}}}));
+        p.automation.file = file.join("blocked");
+        p.automate();
+        assert_eq!(p.automation.page()["waiting"], 1);
+        p.automation.file = file.clone();
+        p.automate();
+        assert_eq!(p.automation.page()["waiting"], 0);
+        assert_eq!(Automation::open(file.clone()).unwrap().page()["waiting"], 0);
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
     fn completion_rules_ignore_existing_seeds_rechecks_and_repeated_updates() {
-        let file = std::env::temp_dir().join(format!("riptide-rules-{}.json", std::process::id()));
+        let file =
+            std::env::temp_dir().join(format!("riptide-completion-{}.json", std::process::id()));
         let mut rules = Automation::open(file.clone()).unwrap();
         assert!(
             rules

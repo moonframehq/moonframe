@@ -12,6 +12,7 @@ use {
         collections::{BTreeMap, BTreeSet},
         fs,
         path::Path,
+        sync::{Arc, Mutex},
     },
 };
 
@@ -108,8 +109,13 @@ impl Rule {
     }
 }
 
+// Only the foreground session edits rules. All servers take an immutable
+// snapshot for each pass, without holding a lock during disk or network I/O.
+#[derive(Clone, Default)]
+pub(crate) struct Policies(Arc<Mutex<Arc<RuleSet>>>);
+
 #[derive(Default)]
-pub(crate) struct Policies {
+struct RuleSet {
     rules: BTreeMap<String, Rule>,
     problem: Option<String>,
 }
@@ -123,6 +129,17 @@ fn host(url: &str) -> Option<String> {
 }
 
 impl Policies {
+    fn new(rules: RuleSet) -> Self {
+        Self(Arc::new(Mutex::new(Arc::new(rules))))
+    }
+
+    fn snapshot(&self) -> Arc<RuleSet> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
     fn load(path: &Path) -> Result<Self, String> {
         let bytes = match fs::read(path) {
             Ok(bytes) => bytes,
@@ -131,24 +148,25 @@ impl Policies {
         };
         let values: BTreeMap<String, Value> =
             serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-        let mut result = Self::default();
+        let mut result = RuleSet::default();
         for (name, value) in values {
             result.rules.insert(name, Rule::parse(&value)?);
         }
-        Ok(result)
+        Ok(Self::new(result))
     }
 
     pub(crate) fn open() -> Self {
         Self::load(&vpn::file().with_file_name("riptide-rules.json")).unwrap_or_else(|problem| {
-            Self {
+            Self::new(RuleSet {
                 problem: Some(problem),
-                ..Self::default()
-            }
+                ..RuleSet::default()
+            })
         })
     }
 
     fn save(&mut self, path: &Path, data: &Maindata, value: &Value) -> Result<(), String> {
-        if self.problem.is_some() {
+        let current = self.snapshot();
+        if current.problem.is_some() {
             return Err("Repair riptide-rules.json and restart before editing rules".into());
         }
         let name = value["host"].as_str().unwrap_or_default();
@@ -165,31 +183,30 @@ impl Policies {
         {
             return Err("This tracker is no longer in the library".into());
         }
-        let mut rules = self.rules.clone();
+        let mut rules = current.rules.clone();
         if value["reset"] == true {
             rules.remove(name);
         } else {
             rules.insert(name.to_owned(), Rule::parse(value)?);
         }
         let values: BTreeMap<_, _> = rules.iter().map(|(k, v)| (k, v.json())).collect();
-        let bytes = serde_json::to_vec_pretty(&values).map_err(|e| e.to_string())?;
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, bytes)
-            .and_then(|()| fs::rename(&tmp, path))
-            .map_err(|e| e.to_string())?;
-        self.rules = rules;
+        crate::profiles::save(path, &json!(values))?;
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::new(RuleSet {
+            rules,
+            problem: None,
+        });
         Ok(())
     }
 
-    pub(crate) fn index<'a>(&'a self, data: &'a Maindata, dashboard: bool) -> Index<'a> {
+    pub(crate) fn index<'a>(&self, data: &'a Maindata, dashboard: bool) -> Index<'a> {
         let mut index = Index {
-            policies: self,
+            policies: self.snapshot(),
             hosts: BTreeMap::new(),
         };
-        if dashboard || !self.rules.is_empty() {
+        if dashboard || !index.policies.rules.is_empty() {
             for (url, hashes) in &data.trackers {
                 if let Some(name) = host(url) {
                     for hash in hashes {
@@ -208,11 +225,15 @@ impl Policies {
 }
 
 pub(crate) struct Index<'a> {
-    policies: &'a Policies,
+    policies: Arc<RuleSet>,
     hosts: BTreeMap<&'a str, BTreeSet<String>>,
 }
 
 impl Index<'_> {
+    pub(crate) fn is_current(&self, policies: &Policies) -> bool {
+        Arc::ptr_eq(&self.policies, &policies.snapshot())
+    }
+
     fn rule(&self, name: &str) -> Rule {
         self.policies.rules.get(name).copied().unwrap_or_default()
     }
@@ -484,7 +505,20 @@ mod tests {
             "trackers":{"https://a.example/passkey":["ab"],"https://b.example/passkey":["ab"],"https://b.example:99/passkey":["ab"]}}));
         assert_eq!(p.published()["rows"][0]["hit_and_run"], false);
         let rule = json!({"host":"b.example","ratio":1.5,"hours":4.0,"both":true});
+        let background = p.policies.clone();
+        let old = background.index(&p.data, true);
+        let seed = Torrent::from_qbittorrent("ab", &p.data.torrents["ab"]);
+        assert!(old.eligible(&seed));
+        fs::write(&file, "{}").unwrap();
+        assert!(
+            p.policies
+                .save(&file.join("missing"), &p.data, &rule)
+                .is_err()
+        );
+        assert!(old.is_current(&background));
         p.policies.save(&file, &p.data, &rule).unwrap();
+        assert!(!old.is_current(&background));
+        assert!(!background.index(&p.data, true).eligible(&seed));
         assert!(!fs::read_to_string(&file).unwrap().contains("passkey"));
         p.policies = Policies::load(&file).unwrap();
         assert!(!gate::open(&json!({"save_rule":rule})));
@@ -514,7 +548,7 @@ mod tests {
         p.policies
             .save(&file, &p.data, &json!({"host":"b.example","reset":true}))
             .unwrap();
-        assert!(Policies::load(&file).unwrap().rules.is_empty());
+        assert!(Policies::load(&file).unwrap().snapshot().rules.is_empty());
         fs::remove_file(&file).unwrap();
         assert_eq!(p.published()["trackers"]["counts"]["eligible"], 1);
         p.data

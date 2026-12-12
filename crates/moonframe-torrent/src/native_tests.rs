@@ -776,6 +776,7 @@ fn server_profiles_switch_between_live_engines_without_sharing_credentials() {
         .unwrap();
     }
     let mut local = start(&root.join("local"));
+    let parked_rules = local.policies.clone();
     let file = root.join("servers.json");
     local.servers = crate::servers::Servers::open(file.clone(), "native").unwrap();
     let mut remote = start(&root.join("remote"));
@@ -811,6 +812,11 @@ fn server_profiles_switch_between_live_engines_without_sharing_credentials() {
     assert!(local.action_error.is_none());
     assert!(local.checked.is_empty());
     assert!(local.password.is_none());
+    assert!(
+        parked_rules
+            .index(&local.data, false)
+            .is_current(&local.policies)
+    );
     assert!(local.data.categories.contains_key("remote"));
     assert!(!local.data.categories.contains_key("local"));
     local.choice.page = "servers".into();
