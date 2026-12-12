@@ -69,7 +69,7 @@ return component {
 				class = class,
 				align = if option.description then "start" else "center",
 				msg = if option.disabled then nil else (option.msg or { [event] = id }),
-				to = props.to,
+				to = if option.disabled then nil else props.to,
 				ui.column {
 					style = { padding = { top = if option.description then 2 else 0 } },
 					ui.row {

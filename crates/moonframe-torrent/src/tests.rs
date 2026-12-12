@@ -651,6 +651,19 @@ fn failed_settings_keep_dialog_open_and_secrets_private() {
 }
 
 #[test]
+fn riptide_draws_vpn_options_with_the_guard_off() {
+    let mut provider = provider();
+    provider.connected = true;
+    let path = env::temp_dir().join(format!("riptide-off-{}.json", std::process::id()));
+    provider.guard = Some(vpn::Guard::new(path, "native").unwrap());
+    draw_riptide("statusbar", &provider.published(), &[
+        json!("vpn-open"),
+        json!("vpn-menu"),
+        json!("vpn-close"),
+    ]);
+}
+
+#[test]
 fn riptide_draws_management_dialogs_and_context_menu() {
     let mut provider = provider();
     provider.connected = true;
