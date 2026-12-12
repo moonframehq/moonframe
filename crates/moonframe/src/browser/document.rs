@@ -27,6 +27,7 @@ impl Browsers {
         let key = format!("{owner}/#document/{}", element.id);
         if let Some(page) = self.pages.get(&key) {
             page.update_document(element, html, dark);
+            page.asked.set(self.frame);
             return Ok(page.clone());
         }
         self.room(owner)?;
@@ -36,6 +37,7 @@ impl Browsers {
         let page = Rc::new(Page {
             owner: owner.to_owned(),
             generation,
+            asked: Cell::new(self.frame),
             outbox: self.outbox(key.clone(), generation),
             native: RefCell::new(None),
             local: Arc::new(AtomicBool::new(false)),
