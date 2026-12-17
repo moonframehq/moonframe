@@ -99,6 +99,7 @@ impl Emulator for Alacritty {
         let offset = i32::try_from(content.display_offset).unwrap_or(0);
         let mut cells = vec![Cell::default(); usize::from(cols) * usize::from(rows)];
         let mut wrapped = vec![false; usize::from(rows)];
+        let mut links: Vec<String> = Vec::new();
         for indexed in content.display_iter {
             let (Ok(row), column) = (
                 usize::try_from(indexed.point.line.0 + offset),
@@ -138,6 +139,14 @@ impl Emulator for Alacritty {
                 strike: flags.contains(Flags::STRIKEOUT),
                 spacer: flags.contains(Flags::WIDE_CHAR_SPACER),
                 wrap_spacer: flags.contains(Flags::LEADING_WIDE_CHAR_SPACER),
+                link: indexed.cell.hyperlink().map_or(0, |link| {
+                    let uri = link.uri();
+                    let index = links.iter().position(|known| known == uri).unwrap_or_else(|| {
+                        links.push(uri.to_owned());
+                        links.len() - 1
+                    });
+                    u16::try_from(index + 1).unwrap_or(0)
+                }),
             };
         }
         let cursor = (content.mode.contains(TermMode::SHOW_CURSOR)
@@ -160,6 +169,7 @@ impl Emulator for Alacritty {
             bracketed_paste: content.mode.contains(TermMode::BRACKETED_PASTE),
             exited: false,
             disconnected: false,
+            links,
         }
     }
 

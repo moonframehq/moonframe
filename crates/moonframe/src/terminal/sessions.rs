@@ -82,6 +82,8 @@ pub(crate) struct TerminalView {
     pub(crate) selection: RefCell<Option<Selection>>,
     /// The left button went down on the grid and is still held.
     pub(crate) selecting: Cell<bool>,
+    /// The pointer is over a link: the cursor is a hand.
+    pub(crate) over_link: Cell<bool>,
     /// Where the grid was last painted: its first cell's corner and a
     /// cell's size, to find the cell under the pointer.
     pub(crate) grid: Cell<Option<(Point<Pixels>, Size<Pixels>)>>,
@@ -102,6 +104,7 @@ impl TerminalView {
             untracked: Cell::new(false),
             selection: RefCell::new(None),
             selecting: Cell::new(false),
+            over_link: Cell::new(false),
             grid: Cell::new(None),
         }
     }

@@ -94,6 +94,14 @@ impl<'w> Draw<'w> for Terminal {
         view.on_shell(self.shell.as_ref());
         let press_view = view.clone();
         let scroll_view = view.clone();
+        let hover_view = view.clone();
+        let leave_view = view.clone();
+        // A hand over a link says a click opens it.
+        let cursor = if view.over_link.get() {
+            CursorStyle::PointingHand
+        } else {
+            CursorStyle::IBeam
+        };
         let selection = theme.primary.opacity(SELECTION_ALPHA);
         let hint = hint(view.backend(), theme.muted_foreground);
         let line = typeface.line;
@@ -101,12 +109,29 @@ impl<'w> Draw<'w> for Terminal {
             .relative()
             .key_context("Terminal")
             .track_focus(&view.focus)
-            .cursor(CursorStyle::IBeam)
+            .cursor(cursor)
+            .on_mouse_move(move |event: &MouseMoveEvent, window, _| {
+                let over = event.pressed_button.is_none()
+                    && link_under(&hover_view, event.position).is_some();
+                if hover_view.over_link.replace(over) != over {
+                    window.refresh();
+                }
+            })
+            .on_hover(move |hovered, window, _| {
+                if !*hovered && leave_view.over_link.replace(false) {
+                    window.refresh();
+                }
+            })
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                // Leave Cmd-presses alone so Cmd-dragging a pane (or a
-                // future Cmd-click link) never starts a text selection or
+                // A Cmd-press opens the link under it (OSC 8, or an
+                // address in the text); otherwise it is left alone so
+                // Cmd-dragging a pane never starts a text selection or
                 // overwrites the clipboard on mouse-up.
                 if event.modifiers.platform {
+                    if let Some(url) = link_under(&press_view, event.position) {
+                        cx.open_url(&url);
+                        cx.stop_propagation();
+                    }
                     return;
                 }
                 press_view.focus.focus(window, cx);
@@ -219,6 +244,14 @@ fn spot_at(view: &TerminalView, screen: &Screen, position: Point<Pixels>) -> Opt
     })
 }
 
+/// The link a click at `position` opens, if any.
+fn link_under(view: &TerminalView, position: Point<Pixels>) -> Option<String> {
+    let session = view.session()?;
+    let screen = session.screen();
+    let at = spot_at(view, &screen, position)?;
+    screen.link_at(at.column, at.row)
+}
+
 /// A left press on the grid starts a selection: one click at a cell, two
 /// its word, three its line.
 fn press(view: &TerminalView, event: &MouseDownEvent, window: &mut Window) {
@@ -270,6 +303,10 @@ fn follow_pointer(view: &Rc<TerminalView>, window: &mut Window) {
         }
         if let Some(text) = released.selected_text() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
+        } else if let Some(url) = link_under(&released, event.position) {
+            // A click that selected nothing, on a link: open it. (⌘-press
+            // belongs to dragging panes, so a plain click is the way.)
+            cx.open_url(&url);
         }
     });
 }
