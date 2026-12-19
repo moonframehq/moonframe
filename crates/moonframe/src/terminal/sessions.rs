@@ -16,6 +16,7 @@ mod selection;
 mod shell_events;
 
 pub(crate) use selection::{Selection, Spot};
+use crate::paste::TerminalPaste;
 
 use {
     crate::app::MoonframeApp,
@@ -583,12 +584,20 @@ impl MoonframeApp {
                 return true;
             }
             if keystroke.key == "v"
-                && let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
+                && let Some(pasted) = cx
+                    .read_from_clipboard()
+                    .as_ref()
+                    .and_then(crate::paste::terminal_paste)
             {
                 if view.clear_selection() {
                     cx.notify();
                 }
-                session.write(&paste(&text, screen.bracketed_paste));
+                match pasted {
+                    TerminalPaste::Text(text) => {
+                        session.write(&paste(&text, screen.bracketed_paste));
+                    },
+                    TerminalPaste::ControlV => session.write(&[0x16]),
+                }
                 return true;
             }
             return false;
