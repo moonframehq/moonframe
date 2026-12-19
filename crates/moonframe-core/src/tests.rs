@@ -73,6 +73,7 @@ mod outside;
 mod overlays;
 mod packages;
 mod paint;
+mod persist_idle;
 mod pointer;
 mod qr_code;
 mod reach_end;

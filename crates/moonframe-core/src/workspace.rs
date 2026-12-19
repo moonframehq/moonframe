@@ -494,7 +494,7 @@ impl Workspace {
                     .map(|(key, mounted)| (key.as_str(), &mut mounted.slot)),
             );
         for (name, slot) in slots {
-            let state = match slot.module.as_ref().map(Module::state) {
+            let state = match slot.module.as_mut().and_then(Module::state_for_save) {
                 Some(Ok(state)) => state,
                 Some(Err(error)) => {
                     slot.update_error.get_or_insert_with(|| lost_state(error));
@@ -573,13 +573,7 @@ impl Workspace {
         } else {
             self.versions.sources.remove(key);
         }
-        // Pushed to whoever subscribes to `provider/<key>`, then drawn.
-        let topic = format!("{PROVIDER_TOPIC}{key}");
-        let deliveries = self.deliveries(&topic, &value);
-        self.host.insert(key.to_owned(), SharedData::new(value));
-        self.host_problems.remove(key);
-        self.process(deliveries.into());
-        self.settle();
+        self.apply_publication(key, value);
         crate::perf::mark("applied", key);
         let drawn = self.views_run - before;
         if let Some(source) = input {

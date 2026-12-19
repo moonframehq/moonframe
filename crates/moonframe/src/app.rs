@@ -445,7 +445,7 @@ impl MoonframeApp {
         // `app.window` at the zoom just loaded, before the views draw.
         app.workspace
             .set_window(window_state(app.chrome.titlebar, window, cx));
-        live::ticking(cx);
+        cx.observe_self(Self::schedule_report).detach();
         app.load_inspect_shortcut(cx);
         app.apply_theme(cx);
         // What the mods' `init` sent providers as they started.
@@ -794,6 +794,8 @@ impl MoonframeApp {
         reloaded: Option<watch::ReloadScope<'_>>,
         cx: &mut Context<Self>,
     ) {
+        // Includes the initial workspace and updates that need no paint.
+        self.schedule_report(cx);
         // What the views read and the mods hear now may want a provider
         // that hasn't started; one a message is for starts as it is sent.
         let wanted = self.workspace.wanted_providers();

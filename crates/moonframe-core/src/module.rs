@@ -328,6 +328,8 @@ pub(crate) struct Module {
     lens: Lens,
     definition: Definition,
     state: Value,
+    /// Only calls into this Lua state can change what persistence sees.
+    needs_save: bool,
     /// What an instance was mounted with; nil for a mod in its own place.
     props: Value,
     /// What `init` sent, for the workspace to deliver once it is loaded.
@@ -524,6 +526,7 @@ impl Module {
             peaks,
             definition,
             state,
+            needs_save: true,
             props,
             menus_changed: false,
             lists: list_rows::ListRows::default(),
@@ -667,6 +670,8 @@ impl Module {
         let Some(update) = &self.definition.update else {
             return Ok(Vec::new());
         };
+        // Even a throwing update can have mutated its table in place.
+        self.needs_save = true;
         self.meter.reset();
         let (state, sends) = update
             .call::<(Value, Value)>((
@@ -696,6 +701,7 @@ impl Module {
         strict: bool,
         previous: Option<&mut Node>,
     ) -> Result<(Node, Vec<Error>, Reads), Error> {
+        self.needs_save = true;
         self.lists.clear();
         let checked = std::mem::take(&mut self.checked);
         let previous = previous.map(|view| (view, checked));
@@ -730,6 +736,8 @@ impl Module {
         let meter = &self.meter;
         let peaks = &self.peaks;
         let lens = &self.lens;
+        // Retained row closures can capture the state table too.
+        self.needs_save = true;
         let result = self.lists.update(
             id,
             window,
@@ -832,6 +840,17 @@ impl Module {
     pub(crate) fn state_field(&self, key: &str) -> Option<Data> {
         let value = self.state.as_table()?.raw_get::<Value>(key).ok()?;
         Data::read(&value).ok()
+    }
+
+    /// Skip conversion for modules untouched since the previous save. A
+    /// failed read stays pending; inspecting state never consumes this flag.
+    pub(crate) fn state_for_save(&mut self) -> Option<Result<Data, Error>> {
+        if !self.needs_save {
+            return None;
+        }
+        let state = self.state();
+        self.needs_save = state.is_err();
+        Some(state)
     }
 
     /// The state as plain data, to carry over a reload; an error when it

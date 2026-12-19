@@ -138,6 +138,7 @@ pub struct Speech {
     /// Single-flight guard so concurrent refreshes cannot spawn unbounded threads.
     checking: Arc<AtomicBool>,
     phase: Phase,
+    check_pending: bool,
     last: Option<Value>,
 }
 
@@ -153,6 +154,7 @@ impl Speech {
             statuses: Arc::default(),
             checking: Arc::new(AtomicBool::new(false)),
             phase: Phase::Idle,
+            check_pending: false,
             last: None,
         }
     }
@@ -310,6 +312,9 @@ impl Speech {
     }
 
     fn publish(&mut self, host: &Handle) {
+        // Sample before reading results. If a check ends between these
+        // reads we take one extra tick rather than sleeping through it.
+        self.check_pending = self.checking.load(Ordering::Acquire);
         let statuses = lock(&self.statuses).clone();
         let list = statuses.as_deref().unwrap_or_default();
         let engines: Vec<Value> = self
@@ -377,6 +382,10 @@ impl Native for Speech {
         self.check_engines();
         self.publish(host);
         Ok(())
+    }
+
+    fn needs_tick(&self) -> bool {
+        self.check_pending || !matches!(self.phase, Phase::Idle)
     }
 
     fn tick(&mut self, host: &Handle) {

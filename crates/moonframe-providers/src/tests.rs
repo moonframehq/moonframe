@@ -563,6 +563,57 @@ fn a_higher_layer_replaces_a_provider_of_the_same_name() {
     assert_eq!(published, Some(Data::from("user")));
 }
 
+#[test]
+fn dormant_native_resumes_on_a_message_then_parks_and_stops() {
+    struct Park(bool, mpsc::Sender<&'static str>);
+    impl crate::Native for Park {
+        fn start(&mut self, _: &crate::Handle) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn needs_tick(&self) -> bool {
+            self.0
+        }
+
+        fn tick(&mut self, _: &crate::Handle) {
+            assert!(self.0);
+            self.0 = false;
+            self.1.send("tick").unwrap();
+        }
+
+        fn receive(&mut self, _: &crate::Handle, _: &str, _: Data) {
+            self.0 = true;
+        }
+    }
+    impl Drop for Park {
+        fn drop(&mut self) {
+            let _ = self.1.send("stopped");
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "providers/park/provider.toml",
+        "kind = 'native'\ninterval = 0.1\n",
+    );
+    let (tx, rx) = mpsc::channel();
+    let factory: crate::native::Factory = Arc::new(move || Box::new(Park(false, tx.clone())));
+    let mut providers = Providers::start_with(
+        root.into(),
+        root.join("build"),
+        events().0,
+        crate::Natives::from([("park".to_owned(), factory)]),
+    );
+    let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    for _ in 0..2 {
+        providers.send("park", "editor", Data::Nil).unwrap();
+        assert_eq!(next(), "tick");
+    }
+    providers.shutdown();
+    assert_eq!(next(), "stopped");
+}
+
 /// Echoes each message back to the mod that sent it, and panics on "boom".
 struct Echo;
 

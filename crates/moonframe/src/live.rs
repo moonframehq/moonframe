@@ -24,7 +24,7 @@ use {
 const WAIT: Duration = Duration::from_secs(5);
 /// How often a check looks again while it waits.
 const POLL: Duration = Duration::from_millis(100);
-/// How often a window looks at its problems.
+/// How long to coalesce changes before checking a window's problems.
 pub(crate) const TICK: Duration = Duration::from_millis(200);
 /// How deep a check looks for the newest edit.
 const MAX_DEPTH: usize = 8;
@@ -68,6 +68,7 @@ pub(crate) struct Live {
     loaded: u64,
     watching: bool,
     written: Option<(u64, Vec<String>)>,
+    pending: bool,
 }
 
 impl Live {
@@ -80,6 +81,7 @@ impl Live {
             loaded: now(),
             watching,
             written: None,
+            pending: false,
         }
     }
 
@@ -89,31 +91,47 @@ impl Live {
         self.watching = watching;
     }
 
-    /// Writes the report when what it says changed.
-    pub(crate) fn tick(&mut self, workspace: &Workspace) {
+    /// Reserve one trailing check for a burst of changes, without pushing
+    /// the deadline out on each frame of a continuously animating window.
+    pub(crate) fn schedule(&mut self, inspecting: bool) -> bool {
+        if self.pending || (self.path.is_none() && !inspecting) {
+            return false;
+        }
+        self.pending = true;
+        true
+    }
+
+    /// Whether the write needs retrying even if the window goes quiet.
+    pub(crate) fn retry_needed(&mut self, workspace: &Workspace) -> bool {
+        self.pending = false;
         let Some(path) = &self.path else {
-            return;
+            return false;
         };
         let problems: Vec<String> = workspace
             .problems()
             .into_iter()
             .map(|(name, error)| format!("{name}: {error}"))
             .collect();
-        if self.written.as_ref() == Some(&(self.loaded, problems.clone())) {
-            return;
+        if self
+            .written
+            .as_ref()
+            .is_some_and(|(loaded, previous)| *loaded == self.loaded && *previous == problems)
+        {
+            return false;
         }
         let report = Report {
             pid: std::process::id(),
             roots: workspace.roots().to_string(),
             loaded: self.loaded,
             watching: self.watching,
-            problems: problems.clone(),
+            problems,
         };
         if let Err(error) = write(path, &report) {
             tracing::debug!("cannot write {}: {error}", path.display());
-            return;
+            return true;
         }
-        self.written = Some((self.loaded, problems));
+        self.written = Some((self.loaded, report.problems));
+        false
     }
 }
 
@@ -261,6 +279,24 @@ fn newest_edit(roots: &Roots) -> u64 {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_windows_park_and_changes_share_one_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(dir.path(), false);
+        let mut live = Live::default();
+        assert!(!live.schedule(false));
+        assert!(live.schedule(true));
+        assert!(!live.schedule(true));
+        assert!(!live.retry_needed(&workspace));
+        live.path = Some(dir.path().join("report.json"));
+        assert!(live.schedule(false));
+        assert!(!live.schedule(false));
+        assert!(!live.retry_needed(&workspace));
+        assert!(live.written.is_some());
+        assert!(live.schedule(false));
+        assert!(!live.retry_needed(&workspace));
+    }
 
     #[test]
     fn a_report_reads_back_as_written() {

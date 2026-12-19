@@ -255,6 +255,28 @@ jobs:
         with:
           version: 0.17.0
           use-cache: false
+      # Zig's Git transport intermittently fails to unpack Aro on Windows.
+      # Seed the same global cache Ghostty uses, with translate_c's exact pin.
+      - name: Prefetch Ghostty's Aro dependency over HTTPS
+        if: runner.os == 'Windows'
+        run: |
+          rev=d0c8c4d9c55daa7ef6e40cf0f630a5b5e900989b
+          expected=aro-0.0.0-JSD1QtuBNwCASyBtNF3pqTl_W3oAJQGEVyFAtrBSE_Pa
+          cd "$(mktemp -d)"
+          if curl -fsSL --retry 3 --retry-all-errors --max-time 60 \
+            "https://codeberg.org/ziglang/arocc/archive/$rev.tar.gz" -o aro.tar.gz &&
+            echo '42f5ac4d1fb7c55ad4073dc462b02d485ace4da6d7fc29b35acfa99e28f2cb7d  aro.tar.gz' | sha256sum -c -; then
+            # Zig 0.17 reports the right hash for the tarball but keeps its
+            # arocc/ wrapper in the cache, so translate_c rejects it on reuse.
+            tar -xzf aro.tar.gz
+            actual=$(zig fetch ./arocc)
+            if [[ "${actual%$'\r'}" != "$expected" ]]; then
+              echo 'Unexpected Aro package hash' >&2
+              exit 1
+            fi
+          else
+            echo 'Aro archive unavailable or repacked; Zig will fetch the original Git dependency.'
+          fi
       # Four platforms' caches overflow the repository's 10 GB, so they
       # evicted each other and runs built cold. ARM Linux, the largest,
       # builds cold every time instead, beside the `rune` and `features` jobs

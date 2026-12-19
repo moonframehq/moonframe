@@ -282,6 +282,21 @@ impl Workspace {
         Ok(deliveries)
     }
 
+    /// Subscribers hear every event, but an equal snapshot can keep its
+    /// shared backing and cached size estimate even when someone listens.
+    pub(super) fn apply_publication(&mut self, key: &str, value: Data) {
+        let deliveries = self.deliveries(&format!("{PROVIDER_TOPIC}{key}"), &value);
+        let changed = self.host_value(key) != Some(&value);
+        if changed {
+            self.host.insert(key.to_owned(), SharedData::new(value));
+            self.host_problems.remove(key);
+        }
+        if changed || !deliveries.is_empty() {
+            self.process(deliveries.into());
+            self.settle();
+        }
+    }
+
     /// A message for each module subscribed to the topic `name`, carrying
     /// `value`. Previews hear nothing: they keep to themselves.
     pub(super) fn deliveries(&self, name: &str, value: &Data) -> Vec<(String, String, Data)> {
