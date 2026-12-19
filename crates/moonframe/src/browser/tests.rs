@@ -46,6 +46,42 @@ fn pages_are_kept_by_mod_and_id_and_bounded() {
 }
 
 #[test]
+fn a_page_no_element_shows_gives_its_place_to_a_new_one() {
+    let mut browsers = browsers();
+    // Four panes, drawn once; then three of them close and the window
+    // draws twice more with only `a`.
+    for id in ["a", "b", "c", "d"] {
+        browsers.open("docs", &element(id, None)).unwrap();
+    }
+    browsers.pages();
+    let shown = browsers.open("docs", &element("a", None)).unwrap();
+    browsers.pages();
+    browsers.open("docs", &element("a", None)).unwrap();
+    browsers.pages();
+    // New panes open in the closed ones' place, as often as asked.
+    for id in ["e", "f", "g", "h", "i"] {
+        browsers.open("docs", &element("a", None)).unwrap();
+        browsers.open("docs", &element(id, None)).unwrap();
+        browsers.pages();
+        browsers.open("docs", &element("a", None)).unwrap();
+        browsers.pages();
+    }
+    assert_eq!(browsers.pages().len(), 4);
+    assert!(Rc::ptr_eq(
+        &shown,
+        &browsers.open("docs", &element("a", None)).unwrap()
+    ));
+    // Four on screen at once still leave no room for a fifth, whichever
+    // comes first in the tree.
+    for id in ["i", "j", "k"] {
+        browsers.open("docs", &element(id, None)).unwrap();
+    }
+    browsers.pages();
+    let refused = browsers.open("docs", &element("z", None));
+    assert!(refused.is_err_and(|error| error.contains("already has")));
+}
+
+#[test]
 fn a_new_url_from_the_mod_navigates_and_the_same_one_does_not() {
     let mut browsers = browsers();
     let page = browsers
