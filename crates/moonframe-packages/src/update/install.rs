@@ -140,6 +140,10 @@ pub fn stage(release: &Release, source: &Source) -> Result<Staged, String> {
     if asset.name.contains(['/', '\\']) || asset.name.starts_with('.') {
         return Err(format!("unexpected download name {:?}", asset.name));
     }
+    let sums = release
+        .sums
+        .as_deref()
+        .ok_or("the release has no SHA256SUMS checksums; download it from the release page")?;
     let work = tempfile::Builder::new()
         .prefix("update-")
         .tempdir_in(ensure(crate::paths::cache().join("updates"))?)
@@ -147,11 +151,7 @@ pub fn stage(release: &Release, source: &Source) -> Result<Staged, String> {
     let file = work.path().join(&asset.name);
     tracing::info!("downloading {} to {}", asset.url, file.display());
     download(&asset.url, &file)?;
-    if let Some(sums) = &release.sums {
-        verify(sums, &asset.name, &file)?;
-    } else {
-        tracing::warn!("{} has no SHA256SUMS: not checked", release.page);
-    }
+    verify(sums, &asset.name, &file)?;
     match target {
         Target::MacApp(bundle) => macos::stage(&file, &asset.name, work.path(), bundle),
         Target::LinuxPrefix { prefix, bin } => linux::stage_prefix(&file, work.path(), prefix, bin),
@@ -365,5 +365,31 @@ mod tests {
         // Handed to the helper, it stays until the helper removes it.
         let path = lock.release_to_helper();
         assert!(path.is_dir());
+    }
+
+    #[test]
+    fn refuses_in_place_update_without_checksums() {
+        let source = Source {
+            repo: "owner/app".to_owned(),
+            version: "1.0.0".to_owned(),
+            tag_prefix: None,
+            asset_prefix: None,
+            target: Some(Target::LinuxFlat {
+                root: PathBuf::from("/tmp/app"),
+                exe: "app".to_owned(),
+            }),
+        };
+        let release = Release {
+            version: "1.1.0".to_owned(),
+            page: "https://example.com/release".to_owned(),
+            asset: Some(super::super::release::Asset {
+                name: "app-1.1.0-x86_64-unknown-linux-gnu.tar.gz".to_owned(),
+                url: "https://example.com/app.tar.gz".to_owned(),
+            }),
+            sums: None,
+        };
+        assert!(!release.installable(&source));
+        let err = stage(&release, &source).expect_err("must refuse without SHA256SUMS");
+        assert!(err.contains("SHA256SUMS"), "{err}");
     }
 }

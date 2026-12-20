@@ -19,10 +19,23 @@ pub(super) fn stage_prefix(
 ) -> Result<Staged, String> {
     let lock = Lock::take_in(&prefix.join("bin"), &format!(".{bin}.updating"), prefix)?;
     let extracted = extract_tar(file, work)?;
-    let source = find_root(&extracted, |dir| dir.join("bin").join(bin).is_file())
-        .ok_or_else(|| format!("the download does not hold bin/{bin}"))?;
     let staged_root = lock.path().join("new");
-    copy_dir_all(&source, &staged_root)?;
+    if let Some(source) = find_root(&extracted, |dir| dir.join("bin").join(bin).is_file()) {
+        copy_dir_all(&source, &staged_root)?;
+    } else if let Some(source) = find_root(&extracted, |dir| dir.join(bin).is_file()) {
+        // Single-binary flat releases (such as Moonmux or msgvault) can be
+        // installed into ~/.local/bin/<bin>; stage them into bin/<bin> so the
+        // prefix helper replaces only that binary without touching siblings.
+        let bin_dir = staged_root.join("bin");
+        fs::create_dir_all(&bin_dir)
+            .map_err(|error| format!("cannot create {}: {error}", bin_dir.display()))?;
+        run(Command::new("cp")
+            .args(["-p"])
+            .arg(source.join(bin))
+            .arg(bin_dir.join(bin)))?;
+    } else {
+        return Err(format!("the download does not hold bin/{bin} or {bin}"));
+    }
     Ok(Staged {
         plan: Plan::LinuxPrefix {
             staged_root,
@@ -337,5 +350,45 @@ mod tests {
             fs::read_to_string(root.join("notes.txt")).expect("keep"),
             "keep"
         );
+    }
+
+    #[test]
+    fn stage_prefix_accepts_flat_single_binary_tarball() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let prefix = dir.path().join("local");
+        fs::create_dir_all(prefix.join("bin")).expect("bin");
+        write_script(&prefix.join("bin/moonmux"), "#!/bin/sh\necho old\n");
+
+        // Flat single-binary archive (no bin/ subdirectory, as moonmux/msgvault ship).
+        let src = dir.path().join("src");
+        let pkg = src.join("moonmux-0.2.0-x86_64-unknown-linux-gnu");
+        fs::create_dir_all(&pkg).expect("pkg");
+        write_script(&pkg.join("moonmux"), "#!/bin/sh\necho new\n");
+        let tarball = dir.path().join("moonmux.tar.gz");
+        let status = Command::new("tar")
+            .args(["-C"])
+            .arg(&src)
+            .args(["-czf"])
+            .arg(&tarball)
+            .arg("moonmux-0.2.0-x86_64-unknown-linux-gnu")
+            .status()
+            .expect("tar");
+        assert!(status.success());
+
+        let work = dir.path().join("work");
+        fs::create_dir_all(&work).expect("work");
+        let staged = stage_prefix(&tarball, &work, &prefix, "moonmux").expect("stage flat tarball");
+        match &staged.plan {
+            Plan::LinuxPrefix {
+                staged_root, bin, ..
+            } => {
+                assert_eq!(bin, "moonmux");
+                assert_eq!(
+                    fs::read_to_string(staged_root.join("bin/moonmux")).expect("staged bin"),
+                    "#!/bin/sh\necho new\n"
+                );
+            },
+            other => panic!("unexpected plan: {other:?}"),
+        }
     }
 }

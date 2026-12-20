@@ -17,7 +17,17 @@ import sys
 import time
 from pathlib import Path
 
-SKILL_SCRIPTS = Path("/Users/penso/.agents/skills/feature-screencast/scripts")
+SKILL_SCRIPTS = Path(
+    os.environ.get(
+        "FEATURE_SCREENCAST_SCRIPTS",
+        str(Path.home() / ".agents/skills/feature-screencast/scripts"),
+    )
+)
+if not (SKILL_SCRIPTS / "screencast.py").is_file():
+    raise SystemExit(
+        f"Missing screencast.py in {SKILL_SCRIPTS}. "
+        "Install the feature-screencast skill or set FEATURE_SCREENCAST_SCRIPTS."
+    )
 sys.path.insert(0, str(SKILL_SCRIPTS))
 import screencast  # noqa: E402
 
@@ -36,11 +46,11 @@ def _machine(name, *args):
 
 
 def _launch(name, variant, work):
-    # Quit any running instance and restore the clean synthetic fixture archive.
+    # Quit any running instance and restore only the isolated demo directories.
     screencast.sh(
         name,
         "pkill -x moonmail 2>/dev/null || true; sleep 0.8; "
-        "rm -rf ~/moonmail-demo ~/.local/state/moonmail* ~/.config/moonmail* "
+        "rm -rf ~/moonmail-demo ~/.local/state/moonmail-demo ~/.config/moonmail-demo "
         "/tmp/moonmail-demo-draft-id /tmp/send-draft.out; "
         "if [ -d ~/moonmail-fixture-base ]; then cp -R ~/moonmail-fixture-base ~/moonmail-demo; fi",
     )

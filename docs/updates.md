@@ -189,8 +189,9 @@ Any release that follows GitHub's usual path works:
    | Windows | `Notes-1.2.3-x86_64-pc-windows-msvc.zip`, `.msi` | `windows`/`msvc` and the architecture |
 
    A build naming only another architecture is never picked.
-4. Optionally attach `SHA256SUMS` (`sha256sum * > SHA256SUMS`): a download
-   that does not match its line is refused.
+4. Attach `SHA256SUMS` (`sha256sum * > SHA256SUMS`): required for in-place
+   **Install and Relaunch** updates; a release without `SHA256SUMS` falls back
+   to **Download**, and a download that does not match its line is refused.
 
 The disk image must hold the `.app` at its top, with the same bundle id as
 the running one (`dev.moonframe.app.NAME` for a profile's bundle) and a

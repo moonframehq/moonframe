@@ -59,10 +59,14 @@ pub enum Found {
 
 impl Release {
     /// Whether it can replace the running app in place on this platform.
+    /// Requires a `SHA256SUMS` asset so every in-place update is integrity-checked.
     pub fn installable(&self, source: &Source) -> bool {
         let Some(asset) = &self.asset else {
             return false;
         };
+        if self.sums.is_none() {
+            return false;
+        }
         let name = asset.name.to_ascii_lowercase();
         match &source.target {
             Some(Target::MacApp(_)) => name.ends_with(".dmg") || name.ends_with(".zip"),
