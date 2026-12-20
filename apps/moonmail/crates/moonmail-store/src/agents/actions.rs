@@ -42,22 +42,31 @@ impl Archive {
         account: &str,
         undo_payload: Option<&str>,
     ) -> Result<String> {
-        let action_id = generate_prefixed_id(ACTION_ID_PREFIX);
-        let reversible = undo_payload.is_some();
-        self.connection.execute(
-            "INSERT INTO agent_actions(action_id,activity_id,agent_id,tool,account,reversible,undo_payload)
-             VALUES (?1,?2,?3,?4,?5,?6,?7)",
-            params![
-                action_id,
-                activity_id,
-                agent_id,
-                tool,
-                account,
-                i64::from(reversible),
-                undo_payload,
-            ],
+        insert_agent_action_in_tx(
+            &self.connection,
+            activity_id,
+            agent_id,
+            tool,
+            account,
+            undo_payload,
+        )
+    }
+
+    /// All non-empty account identifiers present across mailboxes, messages,
+    /// drafts, outbox, and mail events (used to expand wildcard `*` grants).
+    pub fn distinct_accounts(&self) -> Result<Vec<String>> {
+        let mut stmt = self.connection.prepare(
+            "SELECT DISTINCT account FROM (
+                SELECT account FROM mailboxes
+                UNION SELECT account FROM messages
+                UNION SELECT account FROM drafts
+                UNION SELECT account FROM outbox
+                UNION SELECT account FROM mail_events
+             ) WHERE TRIM(account) != '' ORDER BY account",
         )?;
-        Ok(action_id)
+        Ok(stmt
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     /// Look up one recorded agent action by its `act_*` ID.
@@ -257,6 +266,32 @@ impl Archive {
             )
             .optional()?)
     }
+}
+
+pub(crate) fn insert_agent_action_in_tx(
+    conn: &Connection,
+    activity_id: i64,
+    agent_id: Option<&str>,
+    tool: &str,
+    account: &str,
+    undo_payload: Option<&str>,
+) -> Result<String> {
+    let action_id = generate_prefixed_id(ACTION_ID_PREFIX);
+    let reversible = undo_payload.is_some();
+    conn.execute(
+        "INSERT INTO agent_actions(action_id,activity_id,agent_id,tool,account,reversible,undo_payload)
+         VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![
+            action_id,
+            activity_id,
+            agent_id,
+            tool,
+            account,
+            i64::from(reversible),
+            undo_payload,
+        ],
+    )?;
+    Ok(action_id)
 }
 
 fn flag_column(flag: &str) -> Result<&'static str> {

@@ -350,6 +350,24 @@ impl Archive {
             })?)
     }
 
+    /// Latest `mail_events.id` restricted to `allowed_accounts`, or `0`.
+    pub fn latest_mail_event_id_for_accounts(&self, allowed_accounts: &[String]) -> Result<i64> {
+        if allowed_accounts.is_empty() {
+            return Ok(0);
+        }
+        let placeholders = vec!["?"; allowed_accounts.len()].join(",");
+        let values: Vec<Value> = allowed_accounts
+            .iter()
+            .map(|acc| Value::Text(acc.clone()))
+            .collect();
+        let sql = format!(
+            "SELECT COALESCE(MAX(id), 0) FROM mail_events WHERE account IN ({placeholders})"
+        );
+        Ok(self
+            .connection
+            .query_row(&sql, rusqlite::params_from_iter(values), |r| r.get(0))?)
+    }
+
     /// Durable arrival events strictly after `after_id`, oldest first.
     pub fn mail_events_after(
         &self,
@@ -359,8 +377,65 @@ impl Archive {
         include_initial: bool,
         limit: usize,
     ) -> Result<Vec<MailEvent>> {
+        self.mail_events_after_filtered(after_id, mailbox, account, None, include_initial, limit)
+    }
+
+    /// Durable arrival events strictly after `after_id` restricted to
+    /// `allowed_accounts` in SQL before `LIMIT`.
+    pub fn mail_events_after_for_accounts(
+        &self,
+        after_id: i64,
+        mailbox: Option<i64>,
+        account: Option<&str>,
+        allowed_accounts: &[String],
+        include_initial: bool,
+        limit: usize,
+    ) -> Result<Vec<MailEvent>> {
+        if allowed_accounts.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.mail_events_after_filtered(
+            after_id,
+            mailbox,
+            account,
+            Some(allowed_accounts),
+            include_initial,
+            limit,
+        )
+    }
+
+    fn mail_events_after_filtered(
+        &self,
+        after_id: i64,
+        mailbox: Option<i64>,
+        account: Option<&str>,
+        allowed_accounts: Option<&[String]>,
+        include_initial: bool,
+        limit: usize,
+    ) -> Result<Vec<MailEvent>> {
         let limit = limit.clamp(1, 500) as i64;
-        let mut query = self.connection.prepare(
+        let mut clauses = vec!["e.id>?".to_owned()];
+        let mut values: Vec<Value> = vec![Value::Integer(after_id)];
+        if let Some(mailbox_id) = mailbox {
+            clauses.push("e.mailbox_id=?".to_owned());
+            values.push(Value::Integer(mailbox_id));
+        }
+        if let Some(acc) = account {
+            clauses.push("e.account=?".to_owned());
+            values.push(Value::Text(acc.to_owned()));
+        }
+        if let Some(allowed) = allowed_accounts {
+            let placeholders = vec!["?"; allowed.len()].join(",");
+            clauses.push(format!("e.account IN ({placeholders})"));
+            for acc in allowed {
+                values.push(Value::Text(acc.clone()));
+            }
+        }
+        if !include_initial {
+            clauses.push("e.initial_sync=0".to_owned());
+        }
+        values.push(Value::Integer(limit));
+        let sql = format!(
             "SELECT e.id, e.at, e.kind, e.account, e.mailbox_id, b.name, e.message_id,
                     m.sender, m.address, m.subject, m.date,
                     COALESCE((SELECT NOT o.seen FROM occurrences o WHERE o.message_id=e.message_id AND o.mailbox_id=e.mailbox_id), 0),
@@ -368,41 +443,31 @@ impl Archive {
              FROM mail_events e
              JOIN mailboxes b ON b.id=e.mailbox_id
              JOIN messages m ON m.id=e.message_id
-             WHERE e.id>?1
-               AND (?2 IS NULL OR e.mailbox_id=?2)
-               AND (?3 IS NULL OR e.account=?3)
-               AND (?4 = 1 OR e.initial_sync = 0)
+             WHERE {}
              ORDER BY e.id ASC
-             LIMIT ?5",
-        )?;
+             LIMIT ?",
+            clauses.join(" AND ")
+        );
+        let mut query = self.connection.prepare(&sql)?;
         Ok(query
-            .query_map(
-                params![
-                    after_id,
-                    mailbox,
-                    account,
-                    i64::from(include_initial),
-                    limit
-                ],
-                |r| {
-                    Ok(MailEvent {
-                        id: r.get(0)?,
-                        at: r.get(1)?,
-                        kind: r.get(2)?,
-                        account: r.get(3)?,
-                        mailbox_id: r.get(4)?,
-                        mailbox: r.get(5)?,
-                        message_id: MessageId(r.get::<_, i64>(6)? as u64),
-                        sender: r.get(7)?,
-                        address: r.get(8)?,
-                        subject: r.get(9)?,
-                        date: r.get(10)?,
-                        unread: r.get(11)?,
-                        snippet: r.get(12)?,
-                        initial_sync: r.get(13)?,
-                    })
-                },
-            )?
+            .query_map(rusqlite::params_from_iter(values), |r| {
+                Ok(MailEvent {
+                    id: r.get(0)?,
+                    at: r.get(1)?,
+                    kind: r.get(2)?,
+                    account: r.get(3)?,
+                    mailbox_id: r.get(4)?,
+                    mailbox: r.get(5)?,
+                    message_id: MessageId(r.get::<_, i64>(6)? as u64),
+                    sender: r.get(7)?,
+                    address: r.get(8)?,
+                    subject: r.get(9)?,
+                    date: r.get(10)?,
+                    unread: r.get(11)?,
+                    snippet: r.get(12)?,
+                    initial_sync: r.get(13)?,
+                })
+            })?
             .collect::<rusqlite::Result<_>>()?)
     }
 

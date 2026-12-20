@@ -60,7 +60,7 @@ pub fn call(root: &Path, access: &AccessContext, name: &str, args: &Args<'_>) ->
                 access.require_any(Capability::Read)?;
             }
             let allowed_accounts = if account.is_none() && mailbox.is_none() {
-                access.allowed_accounts(Capability::Read)
+                access.allowed_accounts(root, &archive, Capability::Read)?
             } else {
                 None
             };
@@ -168,7 +168,7 @@ pub fn call(root: &Path, access: &AccessContext, name: &str, args: &Args<'_>) ->
         "drafts" => {
             access.require_any(Capability::Read)?;
             let limit = args.limit(20, 50)?;
-            let drafts = match access.allowed_accounts(Capability::Read) {
+            let drafts = match access.allowed_accounts(root, &archive, Capability::Read)? {
                 Some(accounts) => archive.drafts_for_accounts(&accounts, None, limit)?.rows,
                 None => archive.drafts(None, limit)?.rows,
             };
@@ -188,7 +188,7 @@ pub fn call(root: &Path, access: &AccessContext, name: &str, args: &Args<'_>) ->
         "outbox" => {
             access.require_any(Capability::Read)?;
             let limit = args.limit(20, 50)?;
-            let outbox = match access.allowed_accounts(Capability::Read) {
+            let outbox = match access.allowed_accounts(root, &archive, Capability::Read)? {
                 Some(accounts) => {
                     archive
                         .outbox_page_for_accounts(&accounts, None, limit)?
@@ -225,20 +225,38 @@ pub fn call(root: &Path, access: &AccessContext, name: &str, args: &Args<'_>) ->
             if account.is_none() && mailbox.is_none() {
                 access.require_any(Capability::Read)?;
             }
-            let events: Vec<_> = archive
-                .mail_events_after(
-                    args.integer("after")?.unwrap_or(0),
-                    mailbox,
-                    account,
-                    args.boolean("include_initial")?.unwrap_or(false),
-                    args.limit(50, 500)?,
-                )?
-                .into_iter()
-                .filter(|event| access.allows(&event.account, Capability::Read))
-                .collect();
+            let after = args.integer("after")?.unwrap_or(0);
+            let include_initial = args.boolean("include_initial")?.unwrap_or(false);
+            let limit = args.limit(50, 500)?;
+            let (events, latest) =
+                match access.allowed_accounts(root, &archive, Capability::Read)? {
+                    Some(allowed) => (
+                        archive.mail_events_after_for_accounts(
+                            after,
+                            mailbox,
+                            account,
+                            &allowed,
+                            include_initial,
+                            limit,
+                        )?,
+                        archive.latest_mail_event_id_for_accounts(&allowed)?,
+                    ),
+                    None => (
+                        archive.mail_events_after(
+                            after,
+                            mailbox,
+                            account,
+                            include_initial,
+                            limit,
+                        )?,
+                        archive.latest_mail_event_id()?,
+                    ),
+                };
+            let next = events.last().map_or(after, |event| event.id);
             json!({
                 "events": events,
-                "latest": archive.latest_mail_event_id()?,
+                "next": next,
+                "latest": latest,
             })
         },
         "hooks" => {
@@ -273,19 +291,12 @@ pub fn call(root: &Path, access: &AccessContext, name: &str, args: &Args<'_>) ->
                 access.require(&account, Capability::Read)?;
             }
             let limit = args.limit(50, 200)?;
-            let runs = archive.ai_hook_runs(args.integer("hook")?, message, limit)?;
-            let runs: Vec<_> = if access.agent().is_none() {
-                runs
-            } else {
-                let mut filtered = Vec::with_capacity(runs.len());
-                for run in runs {
-                    if let Ok(account) = archive.message_account(run.message_id)
-                        && access.allows(&account, Capability::Read)
-                    {
-                        filtered.push(run);
-                    }
-                }
-                filtered
+            let hook = args.integer("hook")?;
+            let runs = match access.allowed_accounts(root, &archive, Capability::Read)? {
+                Some(allowed) => {
+                    archive.ai_hook_runs_for_accounts(hook, message, &allowed, limit)?
+                },
+                None => archive.ai_hook_runs(hook, message, limit)?,
             };
             json!({
                 "runs": runs,

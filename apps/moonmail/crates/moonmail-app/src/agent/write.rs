@@ -650,6 +650,9 @@ pub fn call(
             let msg_id = args.message("message")?;
             let account = archive.message_account(msg_id)?;
             access.require(&account, Capability::Rules)?;
+            for cap in hook_profile_capabilities(existing.profile) {
+                access.require(&account, *cap)?;
+            }
             let queue_id = archive.enqueue_manual_hook(hook_id, msg_id)?;
             WriteOutcome {
                 value: json!({ "queued": queue_id, "hook": hook_id, "message": msg_id }),
@@ -672,6 +675,24 @@ fn is_command_hook(hook: &moonmail_store::AiHook) -> bool {
     hook.runner.eq_ignore_ascii_case("command") || !hook.command.trim().is_empty()
 }
 
+fn hook_profile_capabilities(profile: moonmail_store::HookProfile) -> &'static [Capability] {
+    // Matches `agent::scope::allowed_tool_names`: Draft includes all Triage
+    // tools (`set_flag`, `set_keyword`, `move` including Trash, `mark_thread`)
+    // plus `create_draft`/`update_draft`.
+    match profile {
+        moonmail_store::HookProfile::ReadOnly => &[Capability::Read],
+        moonmail_store::HookProfile::Triage => {
+            &[Capability::Flags, Capability::Move, Capability::Trash]
+        },
+        moonmail_store::HookProfile::Draft => &[
+            Capability::Flags,
+            Capability::Move,
+            Capability::Trash,
+            Capability::Draft,
+        ],
+    }
+}
+
 /// Prevent an agent from escalating its own capabilities by saving or running
 /// an AI hook whose profile/mail_scope grants broader access than the caller holds.
 fn require_hook_execution_grants(
@@ -686,39 +707,21 @@ fn require_hook_execution_grants(
     if access.agent().is_none() {
         return Ok(());
     }
-    match profile {
-        moonmail_store::HookProfile::ReadOnly => {},
-        moonmail_store::HookProfile::Triage => {
-            require_hook_mailbox_access(
-                root,
-                archive,
-                access,
-                mailboxes,
-                mailbox,
-                Capability::Flags,
-            )?;
-            require_hook_mailbox_access(
-                root,
-                archive,
-                access,
-                mailboxes,
-                mailbox,
-                Capability::Move,
-            )?;
-        },
-        moonmail_store::HookProfile::Draft => {
-            require_hook_mailbox_access(
-                root,
-                archive,
-                access,
-                mailboxes,
-                mailbox,
-                Capability::Draft,
-            )?;
-        },
-    }
-    if mail_scope == moonmail_store::HookMailScope::Archive {
+    let cross_account = mailbox.is_none()
+        || matches!(
+            mail_scope,
+            moonmail_store::HookMailScope::Archive | moonmail_store::HookMailScope::Correspondence
+        );
+    let required_caps = hook_profile_capabilities(profile);
+    if cross_account {
         access.require_all_known(root, archive, Capability::Read)?;
+        for &cap in required_caps {
+            access.require_all_known(root, archive, cap)?;
+        }
+    } else {
+        for &cap in required_caps {
+            require_hook_mailbox_access(root, archive, access, mailboxes, mailbox, cap)?;
+        }
     }
     Ok(())
 }

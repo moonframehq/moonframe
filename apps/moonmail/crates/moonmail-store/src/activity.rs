@@ -56,22 +56,31 @@ impl Archive {
 
     /// Log an activity entry tagged with the exact non-colliding `agent_id`.
     pub fn record_activity_for(&self, call: &Call<'_>, agent_id: Option<&str>) -> Result<i64> {
-        if call.source.is_empty() || call.source.len() > 32 || call.tool.len() > 64 {
-            return Err(Error::Invalid("Invalid activity entry"));
-        }
-        // A long summary (an error chain) is cut, not refused: the log keeps every call.
-        let mut end = call.summary.len().min(500);
-        while !call.summary.is_char_boundary(end) {
-            end -= 1;
-        }
-        self.connection.execute(
-            "INSERT INTO activity(at,source,agent_id,tool,writes,ok,summary) VALUES (unixepoch(),?1,?2,?3,?4,?5,?6)",
-            params![call.source, agent_id, call.tool, call.writes, call.ok, &call.summary[..end]],
+        insert_activity_in_tx(&self.connection, call, agent_id)
+    }
+
+    /// Atomically commit an activity row AND its linked `act_*` action record
+    /// in ONE SQLite transaction so the open window can never observe an
+    /// activity entry before its Undo metadata is present.
+    pub fn record_activity_and_action(
+        &mut self,
+        call: &Call<'_>,
+        agent_id: Option<&str>,
+        account: &str,
+        undo_payload: Option<&str>,
+    ) -> Result<(i64, String)> {
+        let tx = self.connection.transaction()?;
+        let activity_id = insert_activity_in_tx(&tx, call, agent_id)?;
+        let action_id = crate::agents::insert_agent_action_in_tx(
+            &tx,
+            activity_id,
+            agent_id,
+            call.tool,
+            account,
+            undo_payload,
         )?;
-        let id = self.connection.last_insert_rowid();
-        self.connection
-            .execute("DELETE FROM activity WHERE id<=?1", [id - KEEP])?;
-        Ok(id)
+        tx.commit()?;
+        Ok((activity_id, action_id))
     }
 
     /// Entries after `after`, oldest first, at most `limit`.
@@ -118,6 +127,35 @@ impl Archive {
                 row.get(0)
             })?)
     }
+}
+
+fn insert_activity_in_tx(
+    conn: &rusqlite::Connection,
+    call: &Call<'_>,
+    agent_id: Option<&str>,
+) -> Result<i64> {
+    if call.source.is_empty() || call.source.len() > 32 || call.tool.len() > 64 {
+        return Err(Error::Invalid("Invalid activity entry"));
+    }
+    // A long summary (an error chain) is cut, not refused: the log keeps every call.
+    let mut end = call.summary.len().min(500);
+    while !call.summary.is_char_boundary(end) {
+        end -= 1;
+    }
+    conn.execute(
+        "INSERT INTO activity(at,source,agent_id,tool,writes,ok,summary) VALUES (unixepoch(),?1,?2,?3,?4,?5,?6)",
+        params![
+            call.source,
+            agent_id,
+            call.tool,
+            call.writes,
+            call.ok,
+            &call.summary[..end]
+        ],
+    )?;
+    let id = conn.last_insert_rowid();
+    conn.execute("DELETE FROM activity WHERE id<=?1", [id - KEEP])?;
+    Ok(id)
 }
 
 fn decode_activity(row: &rusqlite::Row<'_>) -> rusqlite::Result<Activity> {

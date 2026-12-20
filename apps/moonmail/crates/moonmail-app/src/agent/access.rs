@@ -4,7 +4,6 @@
 use {
     super::tools::Tool,
     anyhow::{Result, bail},
-    moonmail_core::MailRepository,
     moonmail_network::Account,
     moonmail_store::{AgentRecord, Archive, Capability},
     secrecy::SecretString,
@@ -198,15 +197,29 @@ impl AccessContext {
     }
 
     /// Accounts granted `cap` for this caller (`None` when unrestricted).
-    pub fn allowed_accounts(&self, cap: Capability) -> Option<Vec<String>> {
-        self.agent.as_ref().map(|agent| {
-            agent
-                .permissions
-                .keys()
+    /// Expands wildcard `"*"` grants across every known account in the archive
+    /// while preserving explicit per-account overrides/denials.
+    pub fn allowed_accounts(
+        &self,
+        root: &Path,
+        archive: &Archive,
+        cap: Capability,
+    ) -> Result<Option<Vec<String>>> {
+        let Some(agent) = &self.agent else {
+            return Ok(None);
+        };
+        let mut candidates: BTreeSet<String> = known_accounts(root, archive)?.into_iter().collect();
+        for key in agent.permissions.keys() {
+            if key != "*" && !key.trim().is_empty() {
+                candidates.insert(key.clone());
+            }
+        }
+        Ok(Some(
+            candidates
+                .into_iter()
                 .filter(|account| agent.allows(account, cap))
-                .cloned()
-                .collect()
-        })
+                .collect(),
+        ))
     }
 
     /// Enforce capability for a UI `app_action` command by action name.
@@ -287,7 +300,8 @@ pub fn app_action_capability(action: &str) -> Option<Capability> {
     }
 }
 
-/// All accounts known in this archive (connected accounts + mailbox accounts).
+/// All accounts known in this archive (connected accounts + mailboxes,
+/// messages, drafts, outbox, and mail events).
 pub fn known_accounts(root: &Path, archive: &Archive) -> Result<Vec<String>> {
     let mut accounts = BTreeSet::new();
     for account in Account::load_all(root)? {
@@ -295,10 +309,234 @@ pub fn known_accounts(root: &Path, archive: &Archive) -> Result<Vec<String>> {
             accounts.insert(account.email);
         }
     }
-    for mailbox in archive.mailboxes()? {
-        if !mailbox.account.trim().is_empty() {
-            accounts.insert(mailbox.account);
+    for account in archive.distinct_accounts()? {
+        if !account.trim().is_empty() {
+            accounts.insert(account);
         }
     }
     Ok(accounts.into_iter().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use {
+        super::*,
+        anyhow::Context,
+        moonmail_store::{AgentPreset, Draft, FileBlobs, IncomingMessage},
+        serde_json::json,
+    };
+
+    fn call(
+        root: &Path,
+        key: &SecretString,
+        tool: &str,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        crate::agent::tools::call_with_auth(
+            root,
+            "mcp",
+            &AgentAuth::Key(key.clone()),
+            tool,
+            args.as_object().context("args")?,
+        )
+    }
+
+    #[test]
+    fn draft_and_archive_hooks_enforce_full_write_capabilities() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut archive = Archive::open(dir.path())?;
+        let box_a = archive.mailbox("a@example.com", "INBOX")?;
+        let _box_b = archive.mailbox("b@example.com", "INBOX")?;
+
+        // Agent with Read + Rules + Draft (NO Flags/Move/Trash) on A.
+        let (agent, key) = archive.create_agent(
+            "DraftNoFlags",
+            AgentPreset::ReadOnly,
+            &["a@example.com".to_owned()],
+        )?;
+        archive.set_agent_account_capability(
+            &agent.id,
+            "a@example.com",
+            Capability::Rules,
+            true,
+        )?;
+        archive.set_agent_account_capability(
+            &agent.id,
+            "a@example.com",
+            Capability::Draft,
+            true,
+        )?;
+
+        // Full agent on A ONLY (no access on B).
+        let (_, key_full_a) = archive.create_agent(
+            "FullOnlyA",
+            AgentPreset::Full,
+            &["a@example.com".to_owned()],
+        )?;
+        drop(archive);
+
+        // Draft hook exposes set_flag/set_keyword/move, so Draft-only agent is denied.
+        assert!(
+            call(
+                dir.path(),
+                &key,
+                "hook_save",
+                json!({
+                    "name": "Draft bypass",
+                    "mailbox": box_a,
+                    "profile": "draft",
+                    "mail_scope": "message",
+                    "prompt": "triage and draft",
+                }),
+            )
+            .is_err()
+        );
+        // Archive-scoped triage hook on A-only full agent is denied (could touch B).
+        assert!(
+            call(
+                dir.path(),
+                &key_full_a,
+                "hook_save",
+                json!({
+                    "name": "Archive write",
+                    "mailbox": box_a,
+                    "profile": "triage",
+                    "mail_scope": "archive",
+                    "prompt": "triage all",
+                }),
+            )
+            .is_err()
+        );
+        // Message-scoped draft hook on A-only full agent succeeds.
+        assert!(
+            call(
+                dir.path(),
+                &key_full_a,
+                "hook_save",
+                json!({
+                    "name": "Scoped draft hook",
+                    "mailbox": box_a,
+                    "profile": "draft",
+                    "mail_scope": "message",
+                    "prompt": "draft reply",
+                }),
+            )
+            .is_ok()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn wildcard_grants_and_events_sql_filtering_work_without_starvation() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let blobs = FileBlobs::new(dir.path());
+        let parser = moonmail_mime::StalwartParser::default();
+        let mut archive = Archive::open(dir.path())?;
+        let box_a = archive.mailbox("a@example.com", "INBOX")?;
+        let box_b = archive.mailbox("b@example.com", "INBOX")?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(1_700_000_000, |d| d.as_secs() as i64);
+
+        // 6 events in denied account B FIRST, followed by 2 events in allowed account A.
+        for i in 0..6 {
+            archive.ingest(
+                &parser,
+                &blobs,
+                IncomingMessage {
+                    account: "b@example.com",
+                    mailbox: box_b,
+                    origin: &format!("ev:b:{i}"),
+                    epoch: 1,
+                    uid: Some(i + 1),
+                    seen: false,
+                    starred: false,
+                    received_at: now,
+                    raw: format!(
+                        "Message-ID: <ev-b-{i}@example.com>\r\nFrom: b@example.com\r\nSubject: B-{i}\r\n\r\nb"
+                    )
+                    .as_bytes(),
+                },
+            )?;
+        }
+        for i in 0..2 {
+            archive.ingest(
+                &parser,
+                &blobs,
+                IncomingMessage {
+                    account: "a@example.com",
+                    mailbox: box_a,
+                    origin: &format!("ev:a:{i}"),
+                    epoch: 1,
+                    uid: Some(i + 1),
+                    seen: false,
+                    starred: false,
+                    received_at: now,
+                    raw: format!(
+                        "Message-ID: <ev-a-{i}@example.com>\r\nFrom: a@example.com\r\nSubject: A-{i}\r\n\r\na"
+                    )
+                    .as_bytes(),
+                },
+            )?;
+            archive.save_draft(&Draft {
+                id: format!("wc-draft-a-{i}"),
+                account: "a@example.com".into(),
+                recipients: "x@example.com".into(),
+                subject: format!("WC A {i}"),
+                body: "a".into(),
+                ..Default::default()
+            })?;
+        }
+        archive.save_draft(&Draft {
+            id: "wc-draft-b".into(),
+            account: "b@example.com".into(),
+            recipients: "y@example.com".into(),
+            subject: "WC B".into(),
+            body: "b".into(),
+            ..Default::default()
+        })?;
+
+        // Grant wildcard `*` Read + Flags, with explicit denial on b@example.com.
+        let (agent, key) = archive.create_agent("WildcardBot", AgentPreset::ReadOnly, &[])?;
+        archive.set_agent_account_capability(&agent.id, "*", Capability::Read, true)?;
+        archive.set_agent_account_capability(&agent.id, "*", Capability::Flags, true)?;
+        archive.set_agent_account_capability(
+            &agent.id,
+            "b@example.com",
+            Capability::Read,
+            false,
+        )?;
+        drop(archive);
+
+        // Wildcard expands to real account A while respecting explicit denial on B.
+        let search = call(dir.path(), &key, "search", json!({"limit": 10}))?;
+        assert_eq!(search["messages"].as_array().map_or(0, Vec::len), 2);
+        let drafts = call(dir.path(), &key, "drafts", json!({"limit": 10}))?;
+        assert_eq!(drafts["drafts"].as_array().map_or(0, Vec::len), 2);
+
+        // Events SQL filter skips the 6 denied B events before LIMIT=2 and returns A's 2 events!
+        let evs = call(dir.path(), &key, "events", json!({"after": 0, "limit": 2}))?;
+        let list = evs["events"].as_array().context("events")?;
+        assert_eq!(list.len(), 2);
+        assert!(list.iter().all(|e| e["account"] == "a@example.com"));
+        assert_eq!(evs["next"], list[1]["id"]);
+        assert_eq!(evs["latest"], list[1]["id"]);
+
+        // Atomic activity + action commit exposes action_id immediately in activity_after.
+        let msg_a_id = list[0]["message_id"].as_u64().context("msg_a")?;
+        let res = call(
+            dir.path(),
+            &key,
+            "set_flag",
+            json!({"ids": [msg_a_id], "flag": "seen", "value": true}),
+        )?;
+        let action_id = res["action_id"].as_str().context("action_id")?;
+        let entries = Archive::open(dir.path())?.activity_after(0, 100)?;
+        let row = entries
+            .iter()
+            .find(|e| e.action_id.as_deref() == Some(action_id))
+            .context("activity row has action_id atomically")?;
+        assert!(row.reversible);
+        Ok(())
+    }
 }

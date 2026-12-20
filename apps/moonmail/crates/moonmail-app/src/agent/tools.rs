@@ -805,17 +805,14 @@ pub fn call_with_auth(
         Ok(outcome) => outcome.summary.clone(),
         Err(error) => format!("{error:#}"),
     };
-    let archive = moonmail_store::Archive::open(root)?;
-    let activity_id = archive.record_activity_for(
-        &moonmail_store::Call {
-            source: &source_label,
-            tool: name,
-            writes: tool.writes(),
-            ok: result.is_ok(),
-            summary: &summary,
-        },
-        access.agent_id(),
-    )?;
+    let mut archive = moonmail_store::Archive::open(root)?;
+    let call = moonmail_store::Call {
+        source: &source_label,
+        tool: name,
+        writes: tool.writes(),
+        ok: result.is_ok(),
+        summary: &summary,
+    };
     match result {
         Ok(mut outcome) => {
             if tool.writes() && name != "undo" {
@@ -825,10 +822,9 @@ pub fn call_with_auth(
                     .map(serde_json::to_string)
                     .transpose()?;
                 let reversible = undo_json.is_some();
-                let action_id = archive.record_agent_action(
-                    activity_id,
+                let (_, action_id) = archive.record_activity_and_action(
+                    &call,
                     access.agent_id(),
-                    name,
                     &outcome.account,
                     undo_json.as_deref(),
                 )?;
@@ -836,10 +832,15 @@ pub fn call_with_auth(
                     obj.insert("action_id".into(), json!(action_id));
                     obj.insert("reversible".into(), json!(reversible));
                 }
+            } else {
+                archive.record_activity_for(&call, access.agent_id())?;
             }
             Ok(outcome.value)
         },
-        Err(error) => Err(error),
+        Err(error) => {
+            archive.record_activity_for(&call, access.agent_id())?;
+            Err(error)
+        },
     }
 }
 
