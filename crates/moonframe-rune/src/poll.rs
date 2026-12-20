@@ -1,8 +1,11 @@
 //! Bounded provider delivery before Rune runs input handlers.
+
+// keep-sorted start
 #[path = "../../moonframe/src/app/hub/budget.rs"]
 mod budget;
 #[cfg(all(test, unix))]
 mod tests;
+// keep-sorted end
 
 use super::{Data, Error, Event, PROVIDER, Ui};
 
