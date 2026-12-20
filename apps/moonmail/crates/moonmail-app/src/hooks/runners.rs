@@ -23,7 +23,13 @@ use {
 
 #[derive(Debug)]
 pub enum RunnerError {
-    Unavailable(String),
+    // keep-sorted start
+    ExitFailure {
+        runner: &'static str,
+        status: String,
+        detail: String,
+    },
+    Io(std::io::Error),
     Spawn {
         runner: &'static str,
         source: std::io::Error,
@@ -32,12 +38,8 @@ pub enum RunnerError {
         runner: &'static str,
         secs: u64,
     },
-    ExitFailure {
-        runner: &'static str,
-        status: String,
-        detail: String,
-    },
-    Io(std::io::Error),
+    Unavailable(String),
+    // keep-sorted end
 }
 
 impl std::fmt::Display for RunnerError {

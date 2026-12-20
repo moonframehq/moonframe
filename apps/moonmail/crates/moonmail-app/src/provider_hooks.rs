@@ -91,31 +91,38 @@ impl Mail {
             return Ok(changed);
         };
         let mut flush = false;
-        for event in worker.events.try_iter() {
+        let events: Vec<_> = worker.events.try_iter().collect();
+        for event in events {
             changed = true;
-            match event {
-                crate::hooks::HookWorkerEvent::Finished {
-                    hook_name,
-                    state,
-                    wrote_mail,
-                } => {
-                    self.status = format!("AI hook “{hook_name}”: {state}");
-                    if state == "done" {
-                        self.hooks.error = None;
-                    }
-                    if wrote_mail {
-                        flush = true;
-                    }
-                },
-                crate::hooks::HookWorkerEvent::CircuitBroken(reason) => {
-                    self.hooks.error = Some(reason);
-                },
+            if self.apply_hook_worker_event(event) {
+                flush = true;
             }
         }
         if flush && self.workers.running() {
             self.workers.flush_all();
         }
         Ok(changed)
+    }
+
+    fn apply_hook_worker_event(&mut self, event: crate::hooks::HookWorkerEvent) -> bool {
+        match event {
+            crate::hooks::HookWorkerEvent::Finished {
+                hook_name,
+                state,
+                wrote_mail,
+                circuit_open,
+            } => {
+                self.status = format!("AI hook “{hook_name}”: {state}");
+                if state == "done" && !circuit_open {
+                    self.hooks.error = None;
+                }
+                wrote_mail
+            },
+            crate::hooks::HookWorkerEvent::CircuitBroken(reason) => {
+                self.hooks.error = Some(reason);
+                false
+            },
+        }
     }
 
     pub(super) fn hook_snapshot(&self, snapshot: &mut serde_json::Value) -> Result<()> {
@@ -531,6 +538,25 @@ mod tests {
             "revision": hook.revision
         })))?;
         assert!(mail.archive()?.ai_hooks()?.is_empty());
+
+        // A successful manual test while the circuit is open keeps the stopped
+        // error banner visible until an explicit retry clears it.
+        mail.apply_hook_worker_event(crate::hooks::HookWorkerEvent::CircuitBroken(
+            "AI hooks paused after 3 consecutive failures".into(),
+        ));
+        assert!(mail.hooks.error.is_some());
+        mail.apply_hook_worker_event(crate::hooks::HookWorkerEvent::Finished {
+            hook_name: "Manual test".into(),
+            state: "done".into(),
+            wrote_mail: false,
+            circuit_open: true,
+        });
+        assert!(
+            mail.hooks.error.is_some(),
+            "successful manual test must not hide open circuit warning"
+        );
+        mail.handle(data(json!({ "action": "hook_retry" })))?;
+        assert!(mail.hooks.error.is_none());
         Ok(())
     }
 }

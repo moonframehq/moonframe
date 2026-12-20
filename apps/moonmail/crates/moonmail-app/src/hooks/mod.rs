@@ -33,6 +33,7 @@ pub use {
 
 /// Built-in agent tools explicitly denied during autonomous hook execution.
 pub const CLAUDE_DISALLOWED_TOOLS: &[&str] = &[
+    // keep-sorted start
     "Agent",
     "Bash",
     "Edit",
@@ -44,6 +45,7 @@ pub const CLAUDE_DISALLOWED_TOOLS: &[&str] = &[
     "WebFetch",
     "WebSearch",
     "Write",
+    // keep-sorted end
 ];
 
 /// Narrow execution boundary for AI hook runners.

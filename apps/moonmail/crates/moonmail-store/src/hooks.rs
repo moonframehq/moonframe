@@ -19,9 +19,11 @@ const INITIAL_SYNC_AGE_SECS: i64 = 86_400;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HookProfile {
+    // keep-sorted start
+    Draft,
     ReadOnly,
     Triage,
-    Draft,
+    // keep-sorted end
 }
 
 impl HookProfile {
@@ -49,10 +51,12 @@ impl HookProfile {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HookMailScope {
+    // keep-sorted start
+    Archive,
+    Correspondence,
     Message,
     Thread,
-    Correspondence,
-    Archive,
+    // keep-sorted end
 }
 
 impl HookMailScope {

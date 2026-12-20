@@ -21,18 +21,23 @@ const CIRCUIT_BREAKER_LIMIT: u32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Wake {
+    // keep-sorted start
     Commit,
     Retry,
+    // keep-sorted end
 }
 
 #[derive(Clone, Debug)]
 pub enum HookWorkerEvent {
+    // keep-sorted start
+    CircuitBroken(String),
     Finished {
         hook_name: String,
         state: String,
         wrote_mail: bool,
+        circuit_open: bool,
     },
-    CircuitBroken(String),
+    // keep-sorted end
 }
 
 pub struct Worker {
@@ -189,13 +194,17 @@ fn run_loop(
                     if !job.manual {
                         consecutive_failures += 1;
                     }
+                    let tripped = !job.manual && consecutive_failures >= CIRCUIT_BREAKER_LIMIT;
+                    if tripped {
+                        circuit_open = true;
+                    }
                     let _ = outbox.send(HookWorkerEvent::Finished {
                         hook_name: job.hook.name.clone(),
                         state: "failed".into(),
                         wrote_mail: false,
+                        circuit_open,
                     });
-                    if consecutive_failures >= CIRCUIT_BREAKER_LIMIT {
-                        circuit_open = true;
+                    if tripped {
                         let _ = outbox.send(HookWorkerEvent::CircuitBroken(msg));
                         break;
                     }
@@ -206,18 +215,24 @@ fn run_loop(
             let wrote_profile = job.hook.profile != moonmail_store::HookProfile::ReadOnly;
             match execute_job(root, writer, &job, &runner, moonmail_bin) {
                 Ok(state) => {
-                    if state == "done" || state == "skipped" || state == "rate_limited" {
-                        consecutive_failures = 0;
-                    } else if !job.manual {
-                        consecutive_failures += 1;
+                    if !job.manual {
+                        if state == "done" || state == "skipped" || state == "rate_limited" {
+                            consecutive_failures = 0;
+                        } else {
+                            consecutive_failures += 1;
+                        }
+                    }
+                    let tripped = !job.manual && consecutive_failures >= CIRCUIT_BREAKER_LIMIT;
+                    if tripped {
+                        circuit_open = true;
                     }
                     let _ = outbox.send(HookWorkerEvent::Finished {
                         hook_name: job.hook.name.clone(),
                         state: state.clone(),
                         wrote_mail: wrote_profile && state == "done",
+                        circuit_open,
                     });
-                    if consecutive_failures >= CIRCUIT_BREAKER_LIMIT {
-                        circuit_open = true;
+                    if tripped {
                         let _ = outbox.send(HookWorkerEvent::CircuitBroken(format!(
                             "AI hooks paused after {CIRCUIT_BREAKER_LIMIT} consecutive failures ({state})"
                         )));
@@ -229,11 +244,11 @@ fn run_loop(
                     tracing::warn!(hook = %job.hook.name, %msg, "ai hook execution failed");
                     if !job.manual {
                         consecutive_failures += 1;
-                    }
-                    if consecutive_failures >= CIRCUIT_BREAKER_LIMIT {
-                        circuit_open = true;
-                        let _ = outbox.send(HookWorkerEvent::CircuitBroken(msg));
-                        break;
+                        if consecutive_failures >= CIRCUIT_BREAKER_LIMIT {
+                            circuit_open = true;
+                            let _ = outbox.send(HookWorkerEvent::CircuitBroken(msg));
+                            break;
+                        }
                     }
                 },
             }
@@ -315,10 +330,12 @@ mod tests {
                 hook_name,
                 state,
                 wrote_mail,
+                circuit_open,
             } => {
                 assert_eq!(hook_name, "Echo command");
                 assert_eq!(state, "done");
                 assert!(!wrote_mail);
+                assert!(!circuit_open);
             },
             HookWorkerEvent::CircuitBroken(err) => anyhow::bail!("unexpected circuit break: {err}"),
         }
@@ -418,11 +435,67 @@ mod tests {
                 .is_some()
         );
 
+        // A successful manual test while the circuit is open reports `circuit_open: true`
+        // and does not reopen automatic draining.
+        let manual_hook_id = handle.write_high(move |a| {
+            a.save_ai_hook(&AiHook {
+                id: 0,
+                revision: 0,
+                name: "Manual echo".into(),
+                enabled: false,
+                armed_at: 0,
+                mailbox: None,
+                smart_mailbox: None,
+                source: String::new(),
+                predicate: None,
+                runner: "command".into(),
+                model: String::new(),
+                command: r#"printf '{"result":"manual ok"}\n'"#.into(),
+                prompt: "Manual".into(),
+                profile: HookProfile::ReadOnly,
+                mail_scope: HookMailScope::Message,
+                unread_only: true,
+                timeout_secs: 10,
+                max_per_hour: 50,
+            })
+        })?;
+        let target = Archive::open_read_only(dir.path())?
+            .page(&moonmail_core::MailQuery::default(), 1)?
+            .rows[0]
+            .id;
+        handle.write_high(move |a| a.enqueue_manual_hook(manual_hook_id, target))?;
+        match worker.events.recv_timeout(Duration::from_secs(5)) {
+            Ok(HookWorkerEvent::Finished {
+                hook_name,
+                state,
+                circuit_open,
+                ..
+            }) => {
+                assert_eq!(hook_name, "Manual echo");
+                assert_eq!(state, "done");
+                assert!(
+                    circuit_open,
+                    "successful manual test must preserve open circuit state"
+                );
+            },
+            other => anyhow::bail!("expected manual Finished event, got {other:?}"),
+        }
+        assert!(
+            worker
+                .events
+                .recv_timeout(Duration::from_millis(300))
+                .is_err(),
+            "manual test completion must not resume automatic jobs"
+        );
+
         // Explicit retry reopens the circuit and drains job #4.
         worker.retry();
         assert!(matches!(
             worker.events.recv_timeout(Duration::from_secs(5)),
-            Ok(HookWorkerEvent::Finished { .. })
+            Ok(HookWorkerEvent::Finished {
+                circuit_open: false,
+                ..
+            })
         ));
         Ok(())
     }
