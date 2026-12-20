@@ -35,7 +35,7 @@ tempfile      = "3"
 thiserror     = "2"
 toml          = "1"
 tracing       = "0.1"
-ureq          = { features = ["json"], version = "3" }
+ureq          = { features = ["json"], version = "3.5" }
 urlencoding   = "2"
 zstd          = "0.14"
 

@@ -25,7 +25,7 @@ serde_json          = "1"
 tempfile            = "3"
 thiserror           = "2"
 ureq                = { features = ["json"], version = "3.5" }
-url                 = "2"
+url                 = "2.5"
 
 [workspace.lints.rust]
 unsafe_code           = "deny"
