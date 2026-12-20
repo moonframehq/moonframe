@@ -8,18 +8,26 @@ Updates…**, under About:
   (`/repos/OWNER/REPO/releases/latest`: published, not a draft or
   pre-release, unless Beta Releases is on) and compares the release's tag
   with the running version.
-- If the release is newer, a dialog offers it. On macOS, an app running from
-  its own `.app` gets **Install and Relaunch**: the release's disk image (or
-  zip) downloads, is checked against the release's `SHA256SUMS` when there is
-  one, must hold an app with the same bundle id, signed by the same team as
-  the running app, and takes the old app's place once it quits; then the
-  new one opens, with the arguments the old one had (`--user`, `--profile`).
-  If it cannot open (it needs a newer macOS, say), the old app goes back.
+- If the release is newer, a dialog offers it. Installed builds get
+  **Install and Relaunch** on every desktop platform:
+  - **macOS**: downloads the release's `.dmg` (or `.zip`), verifies it
+    against `SHA256SUMS`, checks that its `.app` has the same bundle id and
+    Developer ID team as the running app, swaps it in on quit, and relaunches
+    with the same arguments (`--user`, `--profile`), rolling back if the new
+    app cannot open.
+  - **Windows**: downloads the release's `-setup.exe` installer (or portable
+    `.zip`), verifies it against `SHA256SUMS`, checks that its Authenticode
+    signer matches the running executable when signed, installs silently or
+    swaps the folder on quit, and relaunches.
+  - **Linux**: downloads the release's `.tar.gz`, verifies it against
+    `SHA256SUMS`, surgically swaps the installed binary and its `share/` or
+    `app/` assets on quit (leaving sibling apps in shared prefixes untouched),
+    and relaunches.
   It waits while a mod holds `app:guard`: the dialog refuses to start, and
   an install already downloading waits for the app to leave.
-  One copy of the app installs at a time. Anywhere else (Linux, Windows, a run from source) the
-  dialog offers **Download**, which opens the build for this platform in
-  the browser, and **Release Notes**, which opens the release's page.
+  One copy of the app installs at a time. Runs from source offer
+  **Download**, which opens the build for this platform in the browser, and
+  **Release Notes**, which opens the release's page.
 - An installed app (a bundle, a Linux install, or an app on the library
   built for release) also checks by itself once a day, at launch and while
   it stays open, whatever Developer Mode says, and says something only when
@@ -61,9 +69,13 @@ version = "1.2.0"
 updates = "example/notes"
 ```
 
-A profile without `updates` has no Check for Updates: Moonframe's own
-updates are the starter's. A profile running in the starter's `.app` (not a
-bundle of its own) never replaces that `.app`; it opens the release instead.
+A profile with `[release]` in `moonframe.toml` (all apps shipped in
+Moonframe's `apps-v<version>` releases) automatically checks
+`moonframehq/moonframe`'s `apps-v*` releases and matches only its own
+`<Title>-*` platform asset. A profile with neither `updates` nor `[release]`
+has no Check for Updates: Moonframe's own updates are the starter's. A profile
+running in the starter's `.app` (not a bundle of its own) never replaces that
+`.app`; it opens the release instead.
 
 A shell can also place the check itself, in a menu or on a button, with the
 command `check-for-updates`:

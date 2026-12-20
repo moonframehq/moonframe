@@ -30,7 +30,7 @@
   <header class="mast">
     <span>Open source · MIT</span>
     <a class="name" href="#"><img src="img/icon.png" alt="">Moonframe</a>
-    <nav><a href="#tour">Tour</a><a class="wide" href="#components">Components</a><a href="/apps/">Apps</a><a href="/moondata/">Moondata</a><a href="/docs/">Docs</a><a class="repo" aria-label="GitHub" href="https://github.com/moonframehq/moonframe"><span class="mark" aria-hidden="true"></span><span class="repo-name">GitHub</span></a></nav>
+    <nav><a href="#tour">Tour</a><a class="wide" href="#components">Components</a><a href="/apps/">Apps</a><a href="/moonmail/">Moonmail</a><a href="/moondata/">Moondata</a><a href="/docs/">Docs</a><a class="repo" aria-label="GitHub" href="https://github.com/moonframehq/moonframe"><span class="mark" aria-hidden="true"></span><span class="repo-name">GitHub</span></a></nav>
   </header>
   <div class="sub"><span>Native desktop apps, <b>written in Rust</b></span><span>macOS · Linux · Windows</span></div>
 
@@ -230,7 +230,7 @@ just rune-app       # list example apps</pre></div>
       <div><b>Or just one app</b><p>Pick a standalone Moonframe app to see its install command and what it needs.</p>
         <div class="gs-pick" id="app-pick" role="group" aria-label="App to install"></div>
         <p class="gs-what" id="app-what"></p>
-        <p class="gs-else">On Linux and Windows, each release's <a href="https://github.com/moonframehq/moonframe/releases?q=apps-v&amp;expanded=true">apps release</a> has a tarball or zip per app: unpack it anywhere and run the app inside.</p></div>
+        <p class="gs-else">Each release's <a href="https://github.com/moonframehq/moonframe/releases?q=apps-v&amp;expanded=true">apps release</a> includes macOS <code>.dmg</code> disk images, Windows <code>.exe</code> installers (and portable zips), and Linux <code>.tar.gz</code> archives—every app checks GitHub releases for updates automatically.</p></div>
       <button class="copy" title="Copy the command"><code id="app-cmd">brew install moonframehq/tap/moonframe-folio</code><span>Copy</span></button>
     </div>
 
@@ -382,8 +382,8 @@ end,</pre></div>
       <div class="exp-text"><img src="img/moonmux-icon.png" width="64" height="64" loading="lazy" alt=""><h3>Moonmux</h3><p>A workspace for terminals and coding agents. Every shell and agent keeps running when the window closes.</p><ul><li>Spaces, split panes and an agents sidebar</li><li>Files and Changes panels</li><li>Terminals kept in herdr-core or tmux</li></ul><a class="exp-link" href="https://github.com/moonframehq/moonmux">github.com/moonframehq/moonmux ↗</a></div>
     </div>
     <div class="exp-row flip" data-id="moonmail">
-      <button class="exp-shot" type="button" aria-label="View the Moonmail screenshot full size"><img src="img/moonmail.webp" width="3000" height="1880" loading="lazy" alt="The Moonmail window with demo mail: mailboxes on the left, a table of messages across the top, and the Correspondence list beside the reader below it"></button>
-      <div class="exp-text"><img src="img/moonmail-icon.png" width="64" height="64" loading="lazy" alt=""><h3>Moonmail</h3><p>A local-first mail client built around a separate Correspondence pane, with search, IMAP sync and SMTP sending.</p><ul><li>Correspondence beside the reader</li><li>Persistent, searchable local mail</li><li>Multi-provider sign-in, IMAP and SMTP</li></ul><a class="exp-link" href="https://github.com/moonframehq/moonmail">github.com/moonframehq/moonmail ↗</a></div>
+      <button class="exp-shot" type="button" aria-label="View the Moonmail screenshot full size"><img src="img/moonmail.webp" width="1100" height="619" loading="lazy" alt="Moonmail with Correspondence, message reader, and human-in-the-loop Send approval card"></button>
+      <div class="exp-text"><img src="img/moonmail-icon.png" width="64" height="64" loading="lazy" alt=""><h3>Moonmail</h3><p>A multi-platform, local-first mail and calendar client built on Moonframe for GPUI and Rune, with Correspondence, native JMAP &amp; IMAP, Message Safety, and built-in agents.</p><ul><li>MailMate, Mail.app and Moonmail layouts with Correspondence</li><li>JMAP, IMAP/SMTP, wildcard *@domain identities and Calendars</li><li>Message Safety header checks and built-in ACP &amp; MCP agents</li></ul><a class="exp-link" href="/moonmail/">Explore Moonmail →</a> &nbsp;·&nbsp; <a class="exp-link" href="https://github.com/moonframehq/moonframe/tree/main/apps/moonmail">GitHub ↗</a></div>
     </div>
   </section>
 

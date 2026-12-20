@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 use {
     super::*,
     moonmail_core::{MailQuery, MailRepository, MessageId},
@@ -37,15 +39,19 @@ impl Shared {
             account: accounts[0].account.clone(),
         })
     }
+
     fn path(&self, name: &str) -> PathBuf {
         self.source.path().join(name)
     }
+
     fn scan(&self) -> Result<bool> {
         scan_all(self.store.path())
     }
+
     fn archive(&self) -> Result<Archive> {
         Ok(Archive::open(self.store.path())?)
     }
+
     fn files(&self) -> Result<Vec<MaildirFile>> {
         Ok(self.archive()?.maildir_files(&self.account)?)
     }

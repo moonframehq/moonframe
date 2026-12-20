@@ -204,6 +204,7 @@ fn run() -> Result<ExitCode> {
         .title("Moonmail")
         .app_id("dev.moonmail.app")
         .version(env!("CARGO_PKG_VERSION"))
+        .updates("moonframehq/moonmail")
         .icon(icon.png())
         .keep(["feedback"])
         .assets(AppAssets)

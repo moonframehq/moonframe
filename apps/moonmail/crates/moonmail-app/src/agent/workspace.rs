@@ -21,21 +21,36 @@ pub fn prepare(root: &Path, demo: bool) -> Result<PathBuf> {
     let dir = root.join("agent");
     std::fs::create_dir_all(&dir)?;
     let exe = std::env::current_exe()?;
-    let command = dir.join("moonmail");
-    write_if_changed(
-        &command,
-        &format!(
-            "#!/bin/sh\n# Moonmail bound to this archive; regenerated at each launch.\n{}MOONMAIL_DATA_DIR={} exec {} \"$@\"\n",
-            if demo { "MOONMAIL_DEMO=1 " } else { "" },
-            quote(&root.display().to_string()),
-            quote(&exe.display().to_string()),
-        ),
-    )?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o700))?;
-    }
+    let command = if cfg!(windows) {
+        let cmd = dir.join("moonmail.cmd");
+        let demo_line = if demo { "set MOONMAIL_DEMO=1\r\n" } else { "" };
+        write_if_changed(
+            &cmd,
+            &format!(
+                "@echo off\r\nsetlocal\r\n{demo_line}set \"MOONMAIL_DATA_DIR={}\"\r\n\"{}\" %*\r\n",
+                root.display(),
+                exe.display(),
+            ),
+        )?;
+        cmd
+    } else {
+        let sh = dir.join("moonmail");
+        write_if_changed(
+            &sh,
+            &format!(
+                "#!/bin/sh\n# Moonmail bound to this archive; regenerated at each launch.\n{}MOONMAIL_DATA_DIR={} exec {} \"$@\"\n",
+                if demo { "MOONMAIL_DEMO=1 " } else { "" },
+                quote(&root.display().to_string()),
+                quote(&exe.display().to_string()),
+            ),
+        )?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&sh, std::fs::Permissions::from_mode(0o700))?;
+        }
+        sh
+    };
     let guide = instructions();
     for name in ["AGENTS.md", "CLAUDE.md"] {
         write_if_changed(&dir.join(name), &guide)?;

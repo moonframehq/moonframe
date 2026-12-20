@@ -55,8 +55,9 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       prefix: ${{ steps.plan.outputs.prefix }}
       binary: ${{ steps.plan.outputs.binary }}
-      macos_signed: ${{ inputs.app != 'moonmail' && vars.MACOS_SIGNING_IDENTITY != '' }}
-      windows_signed: ${{ inputs.app != 'moonmail' && vars.WINDOWS_SIGNING_SUBJECT != '' }}
+      title: ${{ steps.plan.outputs.title }}
+      macos_signed: ${{ vars.MACOS_SIGNING_IDENTITY != '' }}
+      windows_signed: ${{ vars.WINDOWS_SIGNING_SUBJECT != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,14 +77,16 @@ jobs:
           version=$(cd "apps/$APP" && ../../scripts/release/version.sh)
           binary=$APP
           prefix=${APP^}
+          title=${APP^}
           case "$APP" in
-            moonmux) prefix=moonmux ;;
-            msgvault) prefix=msgvault-moonframe; binary=$prefix ;;
+            moonmux) prefix=moonmux; title=Moonmux ;;
+            msgvault) prefix=msgvault-moonframe; binary=$prefix; title=msgvault ;;
           esac
           {
             echo "matrix=$rows"
             echo "prefix=$prefix"
             echo "binary=$binary"
+            echo "title=$title"
             echo "version=$version"
           } >> "$GITHUB_OUTPUT"
 
@@ -146,9 +149,17 @@ jobs:
       contents: read
       id-token: write # exchanged for an Azure token by azure/login (OIDC)
     env:
+      APP: ${{ inputs.app }}
       BINARY: ${{ needs.validate.outputs.binary }}
+      TITLE: ${{ needs.validate.outputs.title }}
+      VERSION: ${{ needs.validate.outputs.version }}
       NAME: ${{ needs.validate.outputs.prefix }}-${{ needs.validate.outputs.version }}-x86_64-pc-windows-msvc
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+          path: repo
       # No token or run-id: artifacts can only come from this workflow run.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -178,7 +189,7 @@ jobs:
           exclude-environment-credential: true
           exclude-azure-cli-credential: false
           cache-dependencies: false
-      - name: Verify every signature, then zip the folder again
+      - name: Verify inner signatures, rebuild zip and build installer
         shell: pwsh
         env:
           SUBJECT: ${{ vars.WINDOWS_SIGNING_SUBJECT }}
@@ -200,10 +211,47 @@ jobs:
           [IO.Compression.ZipFile]::CreateFromDirectory(
             (Resolve-Path "work/$env:NAME").Path, "$PWD/signed/$env:NAME.zip",
             [IO.Compression.CompressionLevel]::Optimal, $true)
+          & repo/scripts/release/make-windows-installer.ps1 `
+            -SourceDir "work/$env:NAME" `
+            -AppName $env:TITLE `
+            -AppVersion $env:VERSION `
+            -AppExe "$env:BINARY.exe" `
+            -AppId "dev.$env:APP.app" `
+            -OutputDir signed `
+            -OutputBaseFilename "$env:NAME-setup" `
+            -AppURL "https://github.com/moonframehq/$env:APP"
+      - uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\signed\${{ env.NAME }}-setup.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: ${{ inputs.app }} installer
+          exclude-environment-credential: true
+          exclude-azure-cli-credential: false
+          cache-dependencies: false
+      - name: Verify installer signature
+        shell: pwsh
+        env:
+          SUBJECT: ${{ vars.WINDOWS_SIGNING_SUBJECT }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = "signed/$env:NAME-setup.exe"
+          $s = Get-AuthenticodeSignature -LiteralPath $installer
+          if ($s.Status -ne 'Valid' -or -not $s.TimeStamperCertificate -or
+              $s.SignerCertificate.Subject -ne $env:SUBJECT) {
+            throw "bad signature on ${installer}: $($s.Status)"
+          }
+          "signed: $installer ($($s.SignerCertificate.Subject))"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signed-windows
-          path: signed/*.zip
+          path: |
+            signed/*.zip
+            signed/*-setup.exe
           if-no-files-found: error
           retention-days: 7
 
@@ -256,11 +304,6 @@ jobs:
         run: |
           set -euo pipefail
           mkdir dist
-          if [[ "$APP" == moonmail ]]; then
-            mv packages/Moonmail-macos-arm64.zip dist/
-            (cd dist && sha256sum -- * > SHA256SUMS)
-            exit 0
-          fi
           dmg="$PREFIX-$VERSION-universal-apple-darwin.dmg"
           if [[ "$MACOS_SIGNED" == true ]]; then
             mv "signed/$dmg" dist/
@@ -271,10 +314,11 @@ jobs:
             mv "packages/$PREFIX-$VERSION-$target.tar.gz" dist/
           done
           zip="$PREFIX-$VERSION-x86_64-pc-windows-msvc.zip"
+          setup="$PREFIX-$VERSION-x86_64-pc-windows-msvc-setup.exe"
           if [[ "$WINDOWS_SIGNED" == true ]]; then
-            mv "signed/$zip" dist/
+            mv "signed/$zip" "signed/$setup" dist/
           else
-            mv "packages/$zip" dist/
+            mv "packages/$zip" "packages/$setup" dist/
           fi
           (cd dist && sha256sum -- * > SHA256SUMS)
           cat dist/SHA256SUMS

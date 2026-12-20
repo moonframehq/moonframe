@@ -35,7 +35,6 @@ percent-encoding.workspace  = true
 reqwest.workspace           = true
 rpassword.workspace         = true
 rusqlite.workspace          = true
-rustix.workspace            = true
 serde.workspace             = true
 serde_json.workspace        = true
 sha2.workspace              = true
@@ -46,6 +45,9 @@ toml.workspace              = true
 tracing.workspace           = true
 url.workspace               = true
 uuid.workspace              = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-text.workspace = true

@@ -562,6 +562,11 @@ fn an_app_updated_from_github_names_its_repository_and_version() {
         .unwrap();
     assert_eq!(app.version.as_deref(), Some("1.2.0"));
     assert_eq!(app.updates.as_deref(), Some("me/ok"));
+    assert!(!app.shipped);
+    let shipped = read("[app]\nname = \"ok\"\n[release]\ncask = \"moonframe-ok\"\n")
+        .unwrap()
+        .unwrap();
+    assert!(shipped.shipped);
     assert!(read("[app]\nname = \"ok\"\nversion = \"2.0.0-beta.1\"\n").is_ok());
     for (bad, says) in [
         ("updates = \"me/ok\"", "needs the app's `version`"),

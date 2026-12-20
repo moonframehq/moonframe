@@ -16,8 +16,8 @@ struct ManifestFile {
     #[serde(default, rename = "bundle")]
     _bundle: Option<toml::Table>,
     /// That Moonframe's releases ship it, read by scripts/release/apps.py.
-    #[serde(default, rename = "release")]
-    _release: Option<toml::Table>,
+    #[serde(default)]
+    release: Option<toml::Table>,
 }
 
 /// An app package's `[app]`.
@@ -53,6 +53,10 @@ pub struct App {
     /// mods on `app/url`.
     #[serde(default)]
     pub schemes: Vec<String>,
+    /// Whether `moonframe.toml` has a `[release]` table (shipped in
+    /// Moonframe's `apps-v<version>` GitHub releases).
+    #[serde(skip)]
+    pub(crate) shipped: bool,
 }
 
 impl App {
@@ -64,9 +68,10 @@ impl App {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
         };
-        let app = toml::from_str::<ManifestFile>(&text)
-            .map_err(|error| format!("{}: {error}", path.display()))?
-            .app;
+        let file = toml::from_str::<ManifestFile>(&text)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let mut app = file.app;
+        app.shipped = file.release.is_some();
         if !valid_name(&app.name) {
             return Err(format!(
                 "{}: `{}` is not an app name: use a-z, 0-9, - and _",

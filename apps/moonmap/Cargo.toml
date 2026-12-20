@@ -15,7 +15,7 @@ anyhow              = "1"
 dispatch2           = "0.3"
 fs2                 = "0.4"
 image               = { default-features = false, features = ["jpeg"], version = "0.25" }
-moonframe           = { default-features = false, features = ["acp", "map", "map-vector", "studio"], path = "../../crates/moonframe" }
+moonframe           = { default-features = false, features = ["acp", "map", "map-vector", "studio", "updates"], path = "../../crates/moonframe" }
 moonmap-core        = { path = "crates/moonmap-core" }
 objc2               = "0.6"
 objc2-core-location = { default-features = false, features = ["CLLocation", "CLLocationManager", "std"], version = "0.3" }

@@ -44,7 +44,7 @@ mail-parser              = { features = ["full_encoding"], version = "1.0.1" }
 mail-send                = { default-features = false, features = ["aws_lc_rs", "tls12"], version = "0.7" }
 mailparse                = "0.18"
 markdown                 = "1"
-moonframe                = { default-features = false, features = ["acp", "browser", "chat", "dock", "markdown", "status-item", "studio"], path = "../../crates/moonframe" }
+moonframe                = { default-features = false, features = ["acp", "browser", "chat", "dock", "markdown", "status-item", "studio", "updates"], path = "../../crates/moonframe" }
 moonmail-calendar        = { path = "crates/moonmail-calendar" }
 moonmail-core            = { path = "crates/moonmail-core" }
 moonmail-crypto          = { path = "crates/moonmail-crypto" }

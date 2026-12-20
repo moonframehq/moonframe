@@ -60,7 +60,8 @@ an approval.
 | --- | --- |
 | `Moonframe-<v>-universal-apple-darwin.dmg` | macOS 13+, Apple Silicon and Intel: drag Moonframe onto the Applications shortcut |
 | `Moonframe-<v>-{x86_64,aarch64}-unknown-linux-gnu.tar.gz` | Linux: run `moonframe` from the unpacked folder |
-| `Moonframe-<v>-x86_64-pc-windows-msvc.zip` | Windows: run `moonframe.exe` from the unpacked folder |
+| `Moonframe-<v>-x86_64-pc-windows-msvc-setup.exe` | Windows: per-user Inno Setup installer (no admin required) |
+| `Moonframe-<v>-x86_64-pc-windows-msvc.zip` | Windows: portable archive; run `moonframe.exe` from the unpacked folder |
 | `Moonframe-<v>.cdx.json`, `Moonframe-<v>-provider-*.cdx.json` | the SBOMs of the executable and of each prebuilt WASM provider |
 | `SHA256SUMS` | the checksum of every file above |
 | `*.sigstore.json` | the Sigstore bundle of each file |
@@ -96,23 +97,25 @@ Moonframe's must hold only Moonframe. It holds, for each app:
 
 | File | For |
 | --- | --- |
-| `<Title>-<v>-universal-apple-darwin.zip` | macOS 13+, Apple Silicon and Intel |
+| `<Title>-<v>-universal-apple-darwin.dmg` | macOS 13+, Apple Silicon and Intel: drag the app onto Applications |
 | `<Title>-<v>-{x86_64,aarch64}-unknown-linux-gnu.tar.gz` | Linux: a prefix, with `bin/moonframe-<name>` |
-| `<Title>-<v>-x86_64-pc-windows-msvc.zip` | Windows: run `<Title>.exe` from the unpacked `<Title>` folder |
+| `<Title>-<v>-x86_64-pc-windows-msvc-setup.exe` | Windows: per-user Inno Setup installer |
+| `<Title>-<v>-x86_64-pc-windows-msvc.zip` | Windows: portable archive; run `<Title>.exe` from the unpacked `<Title>` folder |
 
 and `SHA256SUMS` and the Sigstore bundles, as above. The Windows folder is
 Moonframe's Windows executable, renamed, with the built-in app in `app/` and
-the app and its packages in `bundle/` beside it, where it looks for them. It
-is signed with Authenticode as Moonframe's own (`sign-apps-windows`), when
-that signing is set up. These jobs run after Moonframe is published, and
-`continue-on-error` keeps a broken app from failing the packages; on a pull
-request a broken app does fail.
+the app and its packages in `bundle/` beside it, where it looks for them. Both
+the executable and the setup installer are signed with Authenticode
+(`sign-apps-windows`), when that signing is set up. These jobs run after
+Moonframe is published, and `continue-on-error` keeps a broken app from
+failing the packages; on a pull request a broken app does fail.
 
 `brew install moonframehq/tap/moonframe-folio` installs an app. Its cask comes
 from `homebrew/Casks/app.rb`, by `scripts/release/render-app-casks.py`. The
 `moonframe-` prefix is because `lantern`, `ledger` and others are taken in
 Homebrew. It links no command, as every bundle's executable has one name, and
-apps have no Check for Updates yet, so `brew upgrade` updates them.
+is marked `auto_updates true` since each app updates itself from `apps-v*`
+GitHub releases.
 
 `just package-apps` builds this Mac's locally.
 

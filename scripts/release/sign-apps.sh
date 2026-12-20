@@ -80,20 +80,29 @@ apple() {
     done
     return 1
 }
+notarize() {
+    apple notarytool submit "$1" --key "$tmp/AuthKey.p8" --key-id "$APPLE_API_KEY_ID" \
+        --issuer "$APPLE_API_ISSUER_ID" --wait --output-format json > "$tmp/notary.json"
+    jq -e '.status == "Accepted"' "$tmp/notary.json" >/dev/null \
+        || { cat "$tmp/notary.json" >&2; echo "notarization was not accepted" >&2; exit 1; }
+}
 ditto -c -k "$tmp/bundle" "$tmp/apps.zip"
-apple notarytool submit "$tmp/apps.zip" --key "$tmp/AuthKey.p8" --key-id "$APPLE_API_KEY_ID" \
-    --issuer "$APPLE_API_ISSUER_ID" --wait --output-format json > "$tmp/notary.json"
-jq -e '.status == "Accepted"' "$tmp/notary.json" >/dev/null \
-    || { cat "$tmp/notary.json" >&2; echo "notarization was not accepted" >&2; exit 1; }
+notarize "$tmp/apps.zip"
 
 for app in "${apps[@]}"; do
     apple stapler staple "$app"
     spctl --assess --type execute --verbose=2 "$app"
     title=$(basename "$app" .app)
-    archive="$title-$version-universal-apple-darwin.zip"
-    archive=$out/${archive// /-}
-    [[ ! -e $archive ]] || { echo "refusing to overwrite $archive" >&2; exit 1; }
-    ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
-    chmod 644 "$archive"
-    echo "$archive"
+    dmg="$title-$version-universal-apple-darwin.dmg"
+    dmg=$out/${dmg// /-}
+    [[ ! -e $dmg ]] || { echo "refusing to overwrite $dmg" >&2; exit 1; }
+    staged=$tmp/${title// /-}.dmg
+    scripts/release/make-app-dmg.sh "$app" "$staged" >/dev/null
+    sign "$staged"
+    notarize "$staged"
+    apple stapler staple "$staged"
+    spctl --assess --type open --context context:primary-signature --verbose=2 "$staged"
+    chmod 644 "$staged"
+    mv "$staged" "$dmg"
+    echo "$dmg"
 done

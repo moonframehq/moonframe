@@ -473,26 +473,46 @@ impl Folders {
     }
 
     /// Where Check for Updates looks, if anywhere: in a profile, its app's
-    /// `updates` and `version`; else the app's own (the starter's is
-    /// Moonframe's repository). Only the bundle running the app being
+    /// `updates` and `version`, or Moonframe's `apps-v<version>` release for
+    /// shipped example apps (`[release]`); else the app's own (the starter's
+    /// is Moonframe's repository). Only an install running the app being
     /// updated is replaced: the starter's `.app` with a profile in it is
     /// not the profile's app.
     pub fn updates(&self) -> Option<crate::update::Source> {
-        let (repo, version) = match &self.profile {
+        let (repo, version, tag_prefix, asset_prefix) = match &self.profile {
             Some(_) => {
                 let manifest = self.manifest()?;
-                (manifest.updates?, manifest.version?)
+                if let Some(repo) = manifest.updates {
+                    (repo, manifest.version?, None, None)
+                } else if manifest.shipped {
+                    let title = manifest.title.unwrap_or(manifest.name);
+                    let version = manifest
+                        .version
+                        .unwrap_or_else(|| crate::identity().version.clone());
+                    (
+                        "moonframehq/moonframe".to_owned(),
+                        version,
+                        Some("apps-v".to_owned()),
+                        Some(format!("{}-", title.replace(' ', "-"))),
+                    )
+                } else {
+                    return None;
+                }
             },
             None => (
                 crate::identity().updates.clone()?,
                 crate::identity().version.clone(),
+                None,
+                None,
             ),
         };
         let replaceable = self.profile.is_none() || self.bundled.is_some();
         Some(crate::update::Source {
             repo,
             version,
-            bundle: crate::update::running_bundle().filter(|_| replaceable),
+            tag_prefix,
+            asset_prefix,
+            target: crate::update::running_target().filter(|_| replaceable),
         })
     }
 

@@ -6,6 +6,7 @@ use {
         io::Read,
     },
 };
+#[cfg(unix)]
 pub(super) fn read_delivery(entry: &Entry) -> Result<(Vec<u8>, i64)> {
     let file = File::from(rustix::fs::open(
         &entry.path,
@@ -27,6 +28,31 @@ pub(super) fn read_delivery(entry: &Entry) -> Result<(Vec<u8>, i64)> {
     Ok((raw, std::os::unix::fs::MetadataExt::mtime(&meta)))
 }
 
+#[cfg(not(unix))]
+pub(super) fn read_delivery(entry: &Entry) -> Result<(Vec<u8>, i64)> {
+    let meta = fs::symlink_metadata(&entry.path)?;
+    ensure!(
+        meta.is_file() && fingerprint(&meta) == entry.fingerprint && meta.len() <= 64 * 1024 * 1024,
+        "Maildir file changed or exceeds 64 MiB"
+    );
+    let file = File::open(&entry.path)?;
+    let mut raw = Vec::new();
+    (&file).take(64 * 1024 * 1024 + 1).read_to_end(&mut raw)?;
+    ensure!(
+        fingerprint(&file.metadata()?) == entry.fingerprint
+            && fingerprint(&fs::symlink_metadata(&entry.path)?) == entry.fingerprint,
+        "Maildir delivery changed during read"
+    );
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|d| i64::try_from(d.as_secs()).ok())
+        .unwrap_or(0);
+    Ok((raw, mtime))
+}
+
+#[cfg(unix)]
 pub(super) fn write_flags(entry: &Entry, (seen, star): (bool, bool)) -> Result<()> {
     let mut flags: Vec<_> = entry
         .flags
@@ -74,5 +100,38 @@ pub(super) fn write_flags(entry: &Entry, (seen, star): (bool, bool)) -> Result<(
     if parent.ends_with("new") {
         rustix::fs::fsync(&source)?;
     }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+pub(super) fn write_flags(entry: &Entry, (seen, star): (bool, bool)) -> Result<()> {
+    let mut flags: Vec<_> = entry
+        .flags
+        .chars()
+        .filter(|c| !matches!(c, 'S' | 'F'))
+        .collect();
+    if seen {
+        flags.push('S');
+    }
+    if star {
+        flags.push('F');
+    }
+    flags.sort_unstable();
+    let parent = entry.path.parent().context("Invalid Maildir path")?;
+    let mailbox = parent.parent().context("Invalid Maildir parent")?;
+    let cur = mailbox.join("cur");
+    let name = format!(
+        "{}:2,{}{}",
+        entry.stem,
+        flags.into_iter().collect::<String>(),
+        entry.extension
+    );
+    let dest = cur.join(name);
+    ensure!(
+        fingerprint(&fs::symlink_metadata(&entry.path)?) == entry.fingerprint,
+        "Maildir source changed before flag rename"
+    );
+    ensure!(!dest.exists(), "Maildir destination already exists");
+    fs::rename(&entry.path, &dest)?;
     Ok(())
 }

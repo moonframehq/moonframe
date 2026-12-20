@@ -5,16 +5,29 @@ use {
     std::{
         collections::{BTreeMap, HashSet},
         fs,
-        os::unix::fs::MetadataExt,
         path::{Path, PathBuf},
     },
 };
 
+#[cfg(unix)]
 pub(super) fn identity(m: &fs::Metadata) -> String {
+    use std::os::unix::fs::MetadataExt;
     format!("{}:{}", m.dev(), m.ino())
 }
 
+#[cfg(not(unix))]
+pub(super) fn identity(m: &fs::Metadata) -> String {
+    let created = m
+        .created()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    format!("nonunix:{created}")
+}
+
+#[cfg(unix)]
 pub(super) fn fingerprint(m: &fs::Metadata) -> String {
+    use std::os::unix::fs::MetadataExt;
     format!(
         "{}:{}:{}:{}",
         identity(m),
@@ -22,6 +35,16 @@ pub(super) fn fingerprint(m: &fs::Metadata) -> String {
         m.mtime(),
         m.mtime_nsec()
     )
+}
+
+#[cfg(not(unix))]
+pub(super) fn fingerprint(m: &fs::Metadata) -> String {
+    let modified = m
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or((0, 0), |d| (d.as_secs(), d.subsec_nanos()));
+    format!("{}:{}:{}:{}", identity(m), m.len(), modified.0, modified.1)
 }
 
 pub(super) struct Entry {

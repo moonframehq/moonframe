@@ -16,7 +16,7 @@ DESKTOP = (MAC, LINUX, "ubuntu-24.04-arm", "windows-2025")
 PRODUCTS = {
     # keep-sorted start
     "moonbase": DESKTOP,
-    "moonmail": (MAC, LINUX),
+    "moonmail": DESKTOP,
     "moonmap": DESKTOP,
     "moonmux": DESKTOP,
     "msgvault": DESKTOP,
@@ -62,8 +62,6 @@ def plan(files=None, *, nightly=False):
     def package(names, platforms=PACKAGE):
         for app in names:
             for runner in PRODUCTS[app]:
-                if app == "moonmail" and runner != MAC:
-                    continue
                 family = "macos" if runner == MAC else "windows" if runner.startswith("windows") else "linux"
                 if family in platforms:
                     packaging.add((app, runner))

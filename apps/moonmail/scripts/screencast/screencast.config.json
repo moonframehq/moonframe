@@ -1,0 +1,12 @@
+{
+  "app": "~/Apps/Moonmail.app",
+  "process": "moonmail",
+  "variants": {
+    "default": { "args": [], "crop": 1.0 }
+  },
+  "default_variant": "default",
+  "guest_width": 3200,
+  "point_scale": 2,
+  "launch_wait": 6,
+  "fill_key": ""
+}

@@ -76,6 +76,7 @@ fn run() -> Result<ExitCode> {
         .title("Moonmap")
         .app_id("dev.moonmap.app")
         .version(env!("CARGO_PKG_VERSION"))
+        .updates("moonframehq/moonmap")
         .keep(["feedback"])
         .embedded_app::<AppFiles>();
     if cfg!(debug_assertions) {

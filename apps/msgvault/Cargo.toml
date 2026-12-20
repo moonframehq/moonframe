@@ -24,7 +24,7 @@ ammonia       = "4"
 chrono        = { default-features = false, features = ["clock", "std"], version = "0.4" }
 flate2        = "1"
 mail-parser   = "1.0"
-moonframe     = { default-features = false, features = ["acp", "alacritty", "tokio"], path = "../../crates/moonframe" }
+moonframe     = { default-features = false, features = ["acp", "alacritty", "tokio", "updates"], path = "../../crates/moonframe" }
 msgvault-core = { path = "crates/msgvault-core" }
 regex         = "1"
 rusqlite      = { features = ["bundled"], version = "0.41" }

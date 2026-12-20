@@ -107,6 +107,7 @@ impl Preferences {
             Err(error) => Err(error.into()),
         }
     }
+
     pub fn validate(&self) -> Result<()> {
         self.security.validate()?;
         self.columns.validate()?;
@@ -135,6 +136,7 @@ impl Preferences {
         );
         self.reader.validate()
     }
+
     pub fn save(&self, root: &Path) -> Result<()> {
         self.validate()?;
         atomic_write(
@@ -142,6 +144,7 @@ impl Preferences {
             &serde_json::to_vec_pretty(self)?,
         )
     }
+
     pub fn apply_fonts(&self, target: &Path) -> Result<()> {
         self.validate()?;
         let original = match std::fs::read_to_string(target) {
@@ -189,8 +192,16 @@ fn atomic_write(target: &Path, bytes: &[u8]) -> Result<()> {
 pub fn path(demo: bool) -> PathBuf {
     let config = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
+        .or_else(|| {
+            cfg!(windows)
+                .then(|| std::env::var_os("APPDATA").map(PathBuf::from))
+                .flatten()
+        })
         .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
+            let home = std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .unwrap_or_default();
+            PathBuf::from(home).join(".config")
         });
     config
         .join(if demo { "moonmail-demo" } else { "moonmail" })

@@ -22,7 +22,7 @@ mod worker;
 use delivery::{read_delivery, write_flags};
 pub use worker::Worker;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub fn attach(root: &Path, path: &Path) -> Result<()> {
     let (canonical, device) = validate_attach(root, path)?;
     Archive::open(root)?.register_maildir(&canonical, &device)?;
@@ -56,7 +56,7 @@ fn validate_attach(root: &Path, path: &Path) -> Result<(String, String)> {
     Ok((canonical, device))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn reconcile(archive: &mut Archive, blobs: &FileBlobs, account: &MaildirAccount) -> Result<bool> {
     let scan = Inventory::read(Path::new(&account.root), &account.device)?;
     let mut folders = HashMap::new();
@@ -319,5 +319,5 @@ fn reconcile_with_writer(
     Ok(changed)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
