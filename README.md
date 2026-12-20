@@ -114,7 +114,7 @@ and how to try it.
   push), GitHub and GitLab, the project's files and markdown documents, the
   system's load, and coding agents.
 - **Coding agents in the app.** The `acp` provider runs Claude, Codex,
-  Gemini, OpenCode or Copilot over the
+  Gemini, OpenCode, Copilot, Antigravity, Kimi, Muse or Pi over the
   [Agent Client Protocol](https://agentclientprotocol.com) for any mod, and
   `agent-run` shows what each is doing: its plan, tool calls, permission
   questions and answer.

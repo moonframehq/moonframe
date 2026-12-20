@@ -4,7 +4,7 @@
 use {
     crate::{Limits, text, unframe},
     herdr_chat_protocol::{
-        ActivityKind, ConfigOption, EntryKind, OptionCategory, OptionKind, PermissionKind,
+        ActivityKind, ConfigOption, EntryKind, Modes, OptionCategory, OptionKind, PermissionKind,
         PlanPriority, PlanStatus, Question, Transcript, Usage,
     },
     serde::Serialize,
@@ -324,6 +324,33 @@ pub(crate) fn plan(transcript: &Transcript, limits: &Limits) -> Option<PlanView>
         items,
         current,
     })
+}
+
+/// The pickers of a chat that has not started, as [`crate::ChatView`] has
+/// those of one that has.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Controls {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<Picker>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<Picker>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<Picker>,
+    pub settings: Vec<Picker>,
+}
+
+/// Prepares the pickers of an agent that offers `modes` and `options`.
+pub fn controls(modes: Option<Modes>, options: Vec<ConfigOption>) -> Controls {
+    let mut offered = Transcript::new("");
+    offered.modes = modes;
+    offered.options = options;
+    let limits = &Limits::FULL;
+    Controls {
+        mode: mode(&offered, limits),
+        model: option(&offered, OptionCategory::Model, limits),
+        effort: option(&offered, OptionCategory::ThoughtLevel, limits),
+        settings: settings(&offered, limits),
+    }
 }
 
 /// The agent's modes, else a setting of the mode category.

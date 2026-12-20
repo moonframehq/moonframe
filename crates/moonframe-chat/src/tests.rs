@@ -5,9 +5,9 @@ use {
     moonframe_providers::Event,
 };
 
-type Seen = Arc<Mutex<Vec<Event>>>;
+pub(crate) type Seen = Arc<Mutex<Vec<Event>>>;
 
-fn host(settings: &str, dir: &Path) -> (Handle, Seen) {
+pub(crate) fn host(settings: &str, dir: &Path) -> (Handle, Seen) {
     let seen: Seen = Arc::new(Mutex::new(Vec::new()));
     let events: moonframe_providers::Events = {
         let seen = Arc::clone(&seen);
@@ -33,7 +33,7 @@ fn replies(seen: &Seen) -> Vec<Value> {
         .collect()
 }
 
-fn published(seen: &Seen) -> Value {
+pub(crate) fn published(seen: &Seen) -> Value {
     let seen = seen.lock().unwrap();
     seen.iter()
         .rev()
@@ -431,6 +431,7 @@ fn commands_wait_for_a_starting_chat_and_answer_their_sender() {
         session: None,
         phase,
         context: None,
+        settings: None,
         transcript: None,
         output_revisions: output::Revisions::default(),
         cursor: None,
@@ -496,6 +497,7 @@ fn the_start_context_goes_only_with_the_first_prompt_even_one_with_its_own() {
             session: None,
             phase: Phase::Starting,
             context: Some("You help with mail.".to_owned()),
+            settings: None,
             transcript: None,
             output_revisions: output::Revisions::default(),
             cursor: None,
@@ -767,6 +769,7 @@ fn only_a_live_chat_working_keeps_its_clock_ticking() {
             session: None,
             phase,
             context: None,
+            settings: None,
             transcript: Some(transcript),
             output_revisions: output::Revisions::default(),
             cursor: None,

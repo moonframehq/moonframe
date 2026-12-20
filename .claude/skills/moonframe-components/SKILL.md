@@ -72,7 +72,7 @@ for the API, limits, caller identity and build policies.
 | Element | Use it for | Keys |
 | --- | --- | --- |
 | `ui.text "..."` | any text; a bare string child is plain text | `text`, `tone`, `size` (a step, `small` `normal` `large` `title` `headline` `display` `hero`, or pixels from 6 to 96: `size = 15`, growing with the page zoom), `weight` (`light` `normal` `medium` `semibold` `bold`), `truncate` (one line), `lines` (at most N lines), `wrap = false` (keep lines whole, for code that scrolls sideways), `syntax` (color it as code in this language, a line at a time), `marks = { { start, end } }` (spans drawn marked, as a search hit: character positions, 1-based and inclusive as `string.sub` takes them; the `text-mark` part styles them), extras |
-| `ui.icon "name"` | a bundled icon at the text's size and color; `spin = true` turns it (loaders). Lucide glyphs (git: `git-branch` `git-commit-horizontal` `git-merge` `git-pull-request` `git-pull-request-draft` `git-pull-request-closed` `git-compare` `circle-dot`), agent logos `agent-claude` `agent-codex` `agent-gemini` `agent-cursor` `agent-copilot` `agent-opencode` `agent-amp` `agent-droid` `agent-kiro` `agent-qwen` `agent-grok`, brands `brand-github` `brand-gitlab` `brand-anthropic` `brand-openai` `brand-mistral` `brand-ollama` `brand-linkedin` `brand-x` `brand-slack` `brand-wikipedia` `brand-google-scholar`; the full list is `IconName` in types/moonframe.d.luau. An app adds its own as `app-NAME` (lowercase words joined by hyphens): `icons/app-NAME.svg` in the host's assets or in one of the app's folders beside its Luau (a single-colour 24x24 SVG drawn in `currentColor`), or `circle-dashed`, a placeholder, where the app lacks it, which `--check` names | `name`, `tone`, `size`, `spin`, extras |
+| `ui.icon "name"` | a bundled icon at the text's size and color; `spin = true` turns it (loaders). Lucide glyphs (git: `git-branch` `git-commit-horizontal` `git-merge` `git-pull-request` `git-pull-request-draft` `git-pull-request-closed` `git-compare` `circle-dot`), agent logos `agent-claude` `agent-codex` `agent-gemini` `agent-cursor` `agent-copilot` `agent-opencode` `agent-amp` `agent-droid` `agent-kiro` `agent-qwen` `agent-grok` `agent-antigravity` `agent-kimi` `agent-muse` `agent-pi`, brands `brand-github` `brand-gitlab` `brand-anthropic` `brand-openai` `brand-mistral` `brand-ollama` `brand-linkedin` `brand-x` `brand-slack` `brand-wikipedia` `brand-google-scholar`; the full list is `IconName` in types/moonframe.d.luau. An app adds its own as `app-NAME` (lowercase words joined by hyphens): `icons/app-NAME.svg` in the host's assets or in one of the app's folders beside its Luau (a single-colour 24x24 SVG drawn in `currentColor`), or `circle-dashed`, a placeholder, where the app lacks it, which `--check` names | `name`, `tone`, `size`, `spin`, extras |
 | `ui.image "avatar.png"` | a picture from a file inside the app's folders or `~/.cache/moonframe/images` (relative to the mod, `~/`, or absolute; no URLs: a provider downloads into that cache); `radius` rounds it into an avatar | `src`, `width`, `height`, `fit` (`contain` `cover` `fill` `scale-down` `none`), `zoom` (screen pixels per picture pixel, 1 is 100 %: a viewer that fills its parent unless sized) panned to `center = { x, y }` (fractions of the picture), `overlay = { elements }` drawn over the picture wherever it lands (their `area` is in fractions of the picture: a crop frame, spots), `measure` (sent with the picture's `width`, `height`, `box_width`, `box_height` and the `fit` zoom when they, `measure`, or `to` change), extras |
 | `ui.badge "..."` | a small pill: counts, tags, states | `text`, `tone`, extras |
 | `ui.terminal { id = "main" }` | a live shell that fills its space | `id`, `cwd`, `engine` (`alacritty`, `ghostty`), `exit` (sent once, with `exited = true` added, as the shell exits; without it Enter starts another) |
@@ -117,7 +117,7 @@ and `preview` to false. Preview cards are noninteractive and stay inside the com
 
 | Element | Use it for | Keys |
 | --- | --- | --- |
-| `ui.popover { ..., content = el }` | content floating beside its anchor (the children): dropdowns, context menus, sheets from a status bar; `side` is `top`, `bottom`, `left` or `right` (it opens on the other side when that one has no room in the window), and `align` (`start`, `end`) the anchor's edge it lines up with; `anchor_clicks = true` keeps the anchor clickable while open (a field with suggestions under it) instead of a click on it sending `dismiss` | `open`, `dismiss`, `to`, `side`, `align`, `gap`, `width`, `content`, `keys`, `once`, `anchor_clicks` |
+| `ui.popover { ..., content = el }` | content floating beside its anchor (the children): dropdowns, context menus, sheets from a status bar; `side` is `top`, `bottom`, `left` or `right` (it opens on the other side when that one has no room in the window), and `align` (`start`, `end`) the anchor's edge it lines up with (the other one when the content would run past the window); `anchor_clicks = true` keeps the anchor clickable while open (a field with suggestions under it) instead of a click on it sending `dismiss` | `open`, `dismiss`, `to`, `side`, `align`, `gap`, `width`, `content`, `keys`, `once`, `anchor_clicks` |
 | `ui.overlay { ..., content = el }` | content over the whole window: dialogs and palettes (`center`, `top`), sheets (`left`, `right`, `bottom`), toasts (`top-end`, `bottom-end`, ...) | `open`, `dismiss`, `to`, `place`, `backdrop`, `width`, `height`, `keys`, `once`, `content` |
 
 **Keys** (`overlay`, `popover`): `keys = { escape = msg, enter = msg, up = msg,
@@ -442,6 +442,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`avatar`](#avatar) | Data | Stand for a person, space, project or agent by its name: comment authors, chat members, workspace switchers, people lists. Use `comment-card` for an authored message (it draws one), `status-dot` for a state alone. |
 | [`avatar-stack`](#avatar-stack) | Data | Who is in a group, in a card or a row (38 investors, 3 reviewers), when their names matter less than how many. For one person use `avatar`; for a list of people use `list` or `table`. |
 | [`bar-chart`](#bar-chart) | Data | Counts over time or per category: tokens per day, runs per hour, alerts per device, stacked by kind. For a tiny live trend in a status bar use `sparkline`; for one fraction use `meter`; for one headline number use `stat-tile`. |
+| [`chat-controls`](#chat-controls) | Data | Under the composer of an agent conversation from `app.chat`, or where a mod starts one with a model the user picks; `agent-chat` draws it already. For one choice of your own use `dropdown`; for a page of settings use `settings-row`. |
 | [`chat-message`](#chat-message) | Data | Each turn of a conversation with an agent or a person, stacked in a scrolling column over a `composer`. For a comment on a pull request use `comment-card`; for a notification use `toast`. |
 | [`chat-question`](#chat-question) | Data | A permission in `app.chat`'s view that carries a `question`; `agent-chat` draws it already. For a yes/no permission use the permission's options as buttons; for a form of your own use `form-grid`. |
 | [`chat-waiting`](#chat-waiting) | Data | Between an agent conversation from `app.chat`'s view and its composer; `agent-chat` draws it already. For one run's question use `agent-run`; for a plain confirmation use `confirm`. |
@@ -1466,6 +1467,7 @@ A whole mod using it, with state: `app/components/demos/copy-field.luau`.
 | `icon` | icon before the text |
 | `keys` | more keys while open, e.g. { up = "prev", down = "next", enter = "choose" }; escape sends `dismiss` |
 | `label` | muted text before the value ("Shell") |
+| `max_height` | cap the menu's height in pixels and scroll it, for a long list |
 | `open` | true while the menu shows |
 | `options` | `menu` items: { id, label, icon?, shortcut?, detail?, danger?, disabled? }, "separator", { heading = ... } |
 | `placeholder` | button text when nothing is selected |
@@ -1883,7 +1885,7 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 | `to` | where its commands go (default "provider:chat"; "parent" sends them to the mod, as a demo does) |
 | `view` | stands in for the `app.chat` chat { id, status, error?, session?, view }, for a preview or demo |
 
-**Styles:** `.agent-chat` `.agent-chat-auto-accept` `.agent-chat-bottom` `.agent-chat-composer` `.agent-chat-context` `.agent-chat-empty-icon` `.agent-chat-ended` `.agent-chat-error` `.agent-chat-field` `.agent-chat-file` `.agent-chat-guest` `.agent-chat-handoff` `.agent-chat-handoff-line` `.agent-chat-notice` `.agent-chat-notice:error` `.agent-chat-notice:warning` `.agent-chat-notice-details` `.agent-chat-transcript` `.agent-chat-turn` `.agent-chat-turn:cancelled` `.agent-chat-turn:failed` `.agent-chat-user` `.agent-chat-working`
+**Styles:** `.agent-chat` `.agent-chat-bottom` `.agent-chat-composer` `.agent-chat-context` `.agent-chat-empty-icon` `.agent-chat-ended` `.agent-chat-error` `.agent-chat-field` `.agent-chat-file` `.agent-chat-guest` `.agent-chat-handoff` `.agent-chat-handoff-line` `.agent-chat-notice` `.agent-chat-notice:error` `.agent-chat-notice:warning` `.agent-chat-notice-details` `.agent-chat-transcript` `.agent-chat-turn` `.agent-chat-turn:cancelled` `.agent-chat-turn:failed` `.agent-chat-user` `.agent-chat-working`
 
 ```lua
 local agent_chat = use "agent-chat"
@@ -2074,6 +2076,27 @@ bar_chart {
 ```
 
 A whole mod using it, with state: `app/components/demos/bar-chart.luau`.
+
+#### `chat-controls`
+
+**Chat Controls.** What an agent's chat runs with: dropdowns for its mode, model, effort and other settings, and a button for whether it asks before acting. Works on a running chat and on one not started yet.
+
+**When:** Under the composer of an agent conversation from `app.chat`, or where a mod starts one with a model the user picks; `agent-chat` draws it already. For one choice of your own use `dropdown`; for a page of settings use `settings-row`.
+
+| Prop | Meaning |
+| --- | --- |
+| `agent` | before it starts, the agent they are for; sent back as `picks_for` |
+| `controls` | the chat's `view`, or `app.chat.controls[agent]` before it starts: { mode?, model?, effort?, settings, auto_accept? } |
+| `open` | the open dropdown: "mode", "model", "effort" or "setting-<id>" |
+| `picks` | before it starts, what was picked: { mode?, settings? = { [id] = value }, auto_accept? }, as `start` takes them |
+
+**Styles:** `.chat-controls-auto-accept`
+
+```lua
+local chat_controls = use "chat-controls"
+
+chat_controls { controls = { effort = { choices = { { id = "auto", name = "Auto" }, { id = "high", name = "High" } }, current = "auto", current_name = "Auto", id = "effort", kind = "select", name = "Effort", send = "setting" }, mode = { choices = { { id = "default", name = "Ask first" }, { id = "plan", name = "Plan" } }, current = "default", current_name = "Ask first", id = "mode", kind = "select", name = "Mode", send = "mode" }, model = { choices = { { id = "opus", name = "Opus 5.5" }, { id = "haiku", name = "Haiku 5.5" } }, current = "opus", current_name = "Opus 5.5", id = "model", kind = "select", name = "Model", send = "setting" }, settings = {  } } }
+```
 
 #### `chat-message`
 

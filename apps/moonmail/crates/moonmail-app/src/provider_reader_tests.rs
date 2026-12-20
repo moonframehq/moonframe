@@ -314,16 +314,20 @@ fn opening_headers_only_gmail_rest_message_hydrates_body_on_demand() -> Result<(
     account.save(dir.path())?;
 
     let mut archive = Archive::open(dir.path())?;
-    archive.gmail_rest_labels("alice@gmail.com", &[moonmail_store::GmailRestLabel {
-        remote: "INBOX".into(),
-        path: "INBOX".into(),
-        role: Some(MailboxRole::Inbox),
-        label_type: "system".into(),
-    }])?;
+    archive.gmail_rest_labels(
+        "alice@gmail.com",
+        &[moonmail_store::GmailRestLabel {
+            remote: "INBOX".into(),
+            path: "INBOX".into(),
+            role: Some(MailboxRole::Inbox),
+            label_type: "system".into(),
+        }],
+    )?;
     let inbox = archive.role_mailbox("alice@gmail.com", MailboxRole::Inbox)?;
     let handles = archive.gmail_rest_handles("alice@gmail.com", &["gm_1"])?;
-    let ids = archive.upsert_gmail_rest_metadata("alice@gmail.com", &[
-        moonmail_store::GmailRestMetadata {
+    let ids = archive.upsert_gmail_rest_metadata(
+        "alice@gmail.com",
+        &[moonmail_store::GmailRestMetadata {
             remote_id: "gm_1".into(),
             thread_id: "th_1".into(),
             uid: handles[0].uid,
@@ -346,8 +350,8 @@ fn opening_headers_only_gmail_rest_message_hydrates_body_on_demand() -> Result<(
             folders: vec![inbox],
             seen: true,
             flagged: false,
-        },
-    ])?;
+        }],
+    )?;
     let id = ids[0];
     assert!(archive.detail(id)?.blob.is_empty());
 

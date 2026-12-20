@@ -22,7 +22,7 @@ from pathlib import Path
 
 START = "keep-sorted start"
 END = "keep-sorted end"
-PATTERNS = ("*.rs", "*.toml", "*.py", "*.sh")
+PATTERNS = ("*.rs", "*.toml", "*.py", "*.sh", "*.swift")
 VISIBILITY = re.compile(r"^pub(\([^)]*\))?\s+")
 
 

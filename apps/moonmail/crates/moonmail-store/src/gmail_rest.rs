@@ -140,9 +140,10 @@ impl Archive {
                 )
                 .optional()?;
             let id = if let Some(id) = existing {
-                tx.execute("UPDATE mailboxes SET name=?2 WHERE id=?1", params![
-                    id, label.path
-                ])?;
+                tx.execute(
+                    "UPDATE mailboxes SET name=?2 WHERE id=?1",
+                    params![id, label.path],
+                )?;
                 tx.execute(
                     "UPDATE gmail_rest_labels SET label_type=?2 WHERE mailbox=?1",
                     params![id, label.label_type],

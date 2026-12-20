@@ -172,11 +172,7 @@ impl LiveAccount {
     ) -> Result<Self> {
         let (events, receiver) = mpsc::channel();
         let control = Arc::new(Control {
-            command: Arc::new(AtomicU8::new(if manual {
-                NONE
-            } else {
-                SYNC
-            })),
+            command: Arc::new(AtomicU8::new(if manual { NONE } else { SYNC })),
             minutes: AtomicU16::new(minutes),
             requested: AtomicBool::new(false),
             focused: Mutex::new(None),
@@ -353,11 +349,7 @@ impl Control {
                 // failure now rather than after the backoff. A permanent one,
                 // such as a refused password, waits for an explicit Sync so
                 // filing mail never repeats a failing sign-in.
-                let wake = if deadline.is_some() {
-                    FLUSH
-                } else {
-                    SYNC
-                };
+                let wake = if deadline.is_some() { FLUSH } else { SYNC };
                 while self.command() < wake {
                     if let Some(end) = deadline {
                         if Instant::now() >= end {

@@ -15,6 +15,9 @@
 //! - `{ start = "<agent>", cwd?, load?, context? }` starts a chat in `cwd`
 //!   (else the app's repository), continuing the agent's session `load` if
 //!   given; answered with `chat`. `context` goes before its first prompt.
+//!   `mode = "<id>"`, `settings = { [id] = value }` (the model, the effort)
+//!   and `auto_accept = true` pick what it starts with, from the agent's
+//!   `controls`; what is left out stays as the user last picked it.
 //! - `{ prompt = "<text>", chat, files?, context? }` sends a prompt, or
 //!   queues it behind the running turn; `files` are absolute paths sent
 //!   with it. `context`, a frame the app puts before the prompt (what the
@@ -41,7 +44,9 @@
 //! - Anything else looks for agents again and publishes.
 //!
 //! `app.chat` is `{ available, reason?, warning?, program, agents, default,
-//! cwd, chats }`; a chat is `{ id, owner, agent, cwd, created, status,
+//! cwd, chats, controls }`, where `controls[agent]` is `{ name, mode?, model?,
+//! effort?, settings }`, the pickers of a chat not started yet, in the shape
+//! of a chat's `view` (none before the agent first ran); a chat is `{ id, owner, agent, cwd, created, status,
 //! error?, session?, view? }` with `status` `"starting" "live"
 //! "reconnecting" "ended" "failed"` and `view` what a view draws (see
 //! moonframe-chat-view's `ChatView`): whole for the chat in focus, its last
@@ -54,6 +59,7 @@
 
 // keep-sorted start
 mod commands;
+mod offers;
 mod output;
 mod program;
 mod project;
@@ -115,6 +121,8 @@ pub(crate) struct Chat {
     pub(crate) phase: Phase,
     /// The context `start` gave, put before the first prompt.
     pub(crate) context: Option<String>,
+    /// The settings `start` picked, encoded, for a session not opened yet.
+    pub(crate) settings: Option<String>,
     pub(crate) transcript: Option<Transcript>,
     pub(crate) output_revisions: output::Revisions,
     pub(crate) cursor: Option<Cursor>,
@@ -143,6 +151,10 @@ pub(crate) struct State {
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) pending: HashMap<CommandId, Pending>,
     pub(crate) agents: Vec<String>,
+    /// What each agent offers a new chat, and that as `app.chat.controls`,
+    /// converted once as it changes rather than at every publish.
+    pub(crate) offers: Vec<offers::Offer>,
+    pub(crate) controls: Data,
     pub(crate) focus: Option<String>,
     /// Something changed since the last publish.
     pub(crate) dirty: bool,
@@ -487,6 +499,7 @@ impl Chats {
         let id = format!("{}-{}", now_ms(), self.serial);
         {
             let mut state = lock(&self.state);
+            let settings = offers::settings(message, &agent, &state.offers)?;
             state.chats.insert(0, Chat {
                 id: id.clone(),
                 owner: owner.to_owned(),
@@ -498,6 +511,7 @@ impl Chats {
                 session: load.clone(),
                 phase: Phase::Starting,
                 context,
+                settings,
                 transcript: None,
                 output_revisions: output::Revisions::default(),
                 cursor: None,
@@ -545,6 +559,13 @@ impl Chats {
             Some(dir.join(format!("{id}.log")))
         });
         let fixture = self.fixture.clone().filter(|_| scripted);
+        // A session that continues keeps its own.
+        let settings = match load {
+            Some(_) => None,
+            None => lock(&self.state)
+                .chat(&id)
+                .and_then(|chat| chat.settings.clone()),
+        };
         let spawned = thread::Builder::new()
             .name("chat-start".to_owned())
             .spawn(move || {
@@ -555,6 +576,7 @@ impl Chats {
                         agent: &agent,
                         cwd: &cwd,
                         load: load.as_deref(),
+                        settings: settings.as_deref(),
                         path: &path,
                         log: log.as_deref(),
                         // No run of the app's: the server stamps its own.
@@ -706,26 +728,6 @@ impl Chats {
             .and_then(|chat| chat.context.clone())
     }
 
-    fn look_for_agents(&self) {
-        let offers_mockup = self.fixture.is_some();
-        let Some(program) = self.program.clone() else {
-            return;
-        };
-        let shared = Arc::clone(&self.state);
-        let path = self.path.clone();
-        let _ = thread::Builder::new()
-            .name("chat-agents".to_owned())
-            .spawn(move || {
-                let mut agents = program::agents(&program, &path);
-                if offers_mockup {
-                    agents.push(recording::AGENT.into());
-                }
-                let mut state = lock(&shared);
-                state.agents = agents;
-                state.dirty = true;
-            });
-    }
-
     fn publish(&self, host: &Handle) {
         let mut state = lock(&self.state);
         if state.unsaved {
@@ -767,8 +769,16 @@ impl Chats {
                 missing.display()
             ));
         }
+        let controls = state.controls.clone();
         drop(state);
-        host.publish_json(&published);
+        match moonframe_providers::from_json(&published) {
+            Ok(Data::Map(mut fields)) => {
+                fields.insert("controls".to_owned(), controls);
+                host.publish(Data::Map(fields));
+            },
+            Ok(data) => host.publish(data),
+            Err(problem) => host.fail(problem.to_string()),
+        }
     }
 
     fn save(&self, state: &State) {
@@ -851,6 +861,7 @@ impl Chats {
                     Phase::Ended("the chat ended while the app was closed".to_owned())
                 },
                 context: None,
+                settings: None,
                 transcript: None,
                 output_revisions: output::Revisions::default(),
                 cursor: None,

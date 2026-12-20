@@ -8,7 +8,8 @@
 mod endpoint;
 
 use {
-    herdr_chat_protocol::EndpointId,
+    crate::offers::{self, Offer},
+    herdr_chat_protocol::{EndpointId, SETTINGS_ENV},
     std::{
         ffi::OsStr,
         fs::File,
@@ -89,26 +90,27 @@ pub(crate) fn find(setting: Option<&Path>, path: &OsStr, bundled: &[PathBuf]) ->
     }
 }
 
-/// The agents installed here, as the program's `agents` names them.
-pub(crate) fn agents(program: &Path, path: &OsStr) -> Vec<String> {
+/// The agents installed here and what they offer, as the program's `agents
+/// --json` lists them, or their names alone from one that refuses `--json`.
+pub(crate) fn agents(program: &Path, path: &OsStr) -> Vec<Offer> {
+    list_agents(program, path, &["agents", "--json"])
+        .or_else(|| list_agents(program, path, &["agents"]))
+        .unwrap_or_default()
+}
+
+fn list_agents(program: &Path, path: &OsStr, args: &[&str]) -> Option<Vec<Offer>> {
     let mut command = Command::new(program);
     command
-        .arg("agents")
+        .args(args)
         .env("PATH", path)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     let output = spawn_retrying_busy(&mut command, Instant::now() + HELP_TIMEOUT)
-        .and_then(Child::wait_with_output);
-    match output {
-        Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .map(str::trim)
-            .filter(|name| !name.is_empty() && name.len() <= 32)
-            .map(str::to_owned)
-            .collect(),
-        Ok(_) | Err(_) => Vec::new(),
-    }
+        .and_then(Child::wait_with_output)
+        .ok()
+        .filter(|output| output.status.success())?;
+    Some(offers::parse(&String::from_utf8_lossy(&output.stdout)))
 }
 
 /// Spawns `command`, retrying briefly on Linux `ETXTBSY` when a concurrent
@@ -240,6 +242,8 @@ pub(crate) struct Spawn<'a> {
     /// the user switch to another installed agent (`--choose`), which the
     /// program refuses for a continued one.
     pub load: Option<&'a str>,
+    /// The settings its new session opens with, encoded.
+    pub settings: Option<&'a str>,
     pub path: &'a OsStr,
     /// Where the program's errors go.
     pub log: Option<&'a Path>,
@@ -289,12 +293,17 @@ pub(crate) fn spawn(
         // Not a Herdr pane, even when the app runs in one.
         .env_remove("HERDR_PANE_ID")
         .env_remove("HERDR_SOCKET_PATH")
+        // Its own settings, not those of a chat the app was started from.
+        .env_remove(SETTINGS_ENV)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(match spawn.log.and_then(|log| File::create(log).ok()) {
             Some(file) => Stdio::from(file),
             None => Stdio::null(),
         });
+    if let Some(settings) = spawn.settings {
+        command.env(SETTINGS_ENV, settings);
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

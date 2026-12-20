@@ -679,12 +679,15 @@ fn route(
             let id = format!("draft_{}", st.next_draft_seq);
             let msg_id = format!("draft_msg_{}", st.next_draft_seq);
             st.next_draft_seq += 1;
-            st.drafts.insert(id.clone(), FakeDraft {
-                id: id.clone(),
-                message_id: msg_id.clone(),
-                thread_id: tid.clone(),
-                raw,
-            });
+            st.drafts.insert(
+                id.clone(),
+                FakeDraft {
+                    id: id.clone(),
+                    message_id: msg_id.clone(),
+                    thread_id: tid.clone(),
+                    raw,
+                },
+            );
             (
                 200,
                 None,

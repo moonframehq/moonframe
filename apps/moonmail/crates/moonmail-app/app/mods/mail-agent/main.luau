@@ -1,5 +1,5 @@
 -- The assistant panel: a conversation with an agent (Claude, Codex,
--- OpenCode, pi, Gemini...) over ACP, run by herdr-acp through the `chat`
+-- OpenCode, Pi, Gemini...) over ACP, run by sheprd-acp through the `chat`
 -- provider and drawn by Moonframe's `agent-chat` component, as Sheprd runs
 -- its chats. The agent works in the archive's agent folder
 -- (`app.mail.agent.dir`), whose configuration gives it Moonmail's MCP tools

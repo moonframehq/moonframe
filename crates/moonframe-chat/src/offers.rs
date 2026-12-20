@@ -1,0 +1,242 @@
+//! What a new chat may start with: the agents installed here, each with
+//! the modes, models and other settings it last offered, and the settings
+//! a `start` picked from them.
+//!
+//! The chat program remembers what each agent offered the last time it ran
+//! (`agents --json`), so nothing starts an agent to ask. An agent that never
+//! ran has no settings to pick yet; an older program names the agents alone.
+
+use {
+    crate::{Chats, lock, program, recording},
+    herdr_chat_protocol::{
+        Agent, ConfigOption, Modes, OptionCategory, OptionKind, OptionValue, Setting, Settings,
+    },
+    serde_json::{Map, Value, json},
+    std::{sync::Arc, thread},
+};
+
+/// The order settings are applied in: the model before the settings of the
+/// model, which depend on it.
+const ORDER: [OptionCategory; 5] = [
+    OptionCategory::Model,
+    OptionCategory::ModelConfig,
+    OptionCategory::ThoughtLevel,
+    OptionCategory::Mode,
+    OptionCategory::Other,
+];
+
+/// An agent installed here and what its last session offered.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Offer {
+    pub(crate) agent: String,
+    modes: Option<Modes>,
+    options: Vec<ConfigOption>,
+    /// What the user last picked in any chat with it, in Sheprd too: what a
+    /// chat given no settings starts with.
+    picked: Option<Settings>,
+}
+
+/// The agents in what the program's `agents --json` printed: one JSON
+/// object, or from a program that does not know `--json` a name a line.
+pub(crate) fn parse(output: &str) -> Vec<Offer> {
+    let names_one = |name: &str| !name.is_empty() && name.len() <= 32;
+    if let Ok(listed) = serde_json::from_str::<Value>(output) {
+        let agents = listed.get("agents").and_then(Value::as_array);
+        return agents
+            .into_iter()
+            .flatten()
+            .filter_map(offer)
+            .filter(|offer| names_one(&offer.agent))
+            .collect();
+    }
+    output
+        .lines()
+        .map(str::trim)
+        .filter(|name| names_one(name))
+        .map(|name| Offer {
+            agent: name.to_owned(),
+            ..Offer::default()
+        })
+        .collect()
+}
+
+/// One agent; a setting this version cannot read is left out alone.
+fn offer(listed: &Value) -> Option<Offer> {
+    Some(Offer {
+        agent: listed.get("agent")?.as_str()?.to_owned(),
+        modes: listed
+            .get("modes")
+            .and_then(|modes| serde_json::from_value(modes.clone()).ok()),
+        options: listed
+            .get("options")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|option| serde_json::from_value(option.clone()).ok())
+            .collect(),
+        picked: listed
+            .get("picked")
+            .and_then(|picked| serde_json::from_value(picked.clone()).ok()),
+    })
+}
+
+impl Offer {
+    fn picked(&self, option: &ConfigOption) -> Option<&OptionValue> {
+        self.picked
+            .as_ref()?
+            .options
+            .iter()
+            .find(|setting| setting.id == option.id && option.accepts(&setting.value))
+            .map(|setting| &setting.value)
+    }
+
+    /// The pickers of a chat with it that has not started, in the shape of a
+    /// running chat's, showing what it would start with.
+    fn controls(&self) -> Value {
+        let mut modes = self.modes.clone();
+        if let Some(modes) = &mut modes
+            && let Some(picked) = self.picked.as_ref().and_then(|picked| picked.mode.as_ref())
+            && modes.available.iter().any(|mode| &mode.id == picked)
+        {
+            modes.current.clone_from(picked);
+        }
+        let options = self
+            .options
+            .iter()
+            // What an agent means by any other is for its running session.
+            .filter(|option| option.category != OptionCategory::Other)
+            .cloned()
+            .map(|mut option| {
+                let picked = self.picked(&option).cloned();
+                match (&mut option.kind, picked) {
+                    (OptionKind::Select { current, .. }, Some(OptionValue::Choice { id })) => {
+                        *current = id;
+                    },
+                    (OptionKind::Toggle { current }, Some(OptionValue::Toggle { value })) => {
+                        *current = value;
+                    },
+                    _ => {},
+                }
+                option
+            })
+            .collect();
+        let controls = moonframe_chat_view::controls(modes, options);
+        let mut controls = serde_json::to_value(controls).unwrap_or_else(|_| json!({}));
+        let known = self.agent.parse::<Agent>().map(Agent::display_name);
+        controls["name"] = json!(known.unwrap_or(&self.agent));
+        controls
+    }
+}
+
+/// `app.chat.controls`: each agent's pickers, by its name.
+pub(crate) fn controls(offers: &[Offer]) -> Value {
+    let controls: Map<String, Value> = offers
+        .iter()
+        .map(|offer| (offer.agent.clone(), offer.controls()))
+        .collect();
+    Value::Object(controls)
+}
+
+/// The settings `start` asks `agent` to open with, encoded for the program:
+/// `mode`, `settings = { [id] = value }` and `auto_accept`. None when it
+/// names none, as the program then applies the user's last picks itself;
+/// given some, it applies those alone, so the last picks are put in too.
+pub(crate) fn settings(
+    start: &Value,
+    agent: &str,
+    offers: &[Offer],
+) -> Result<Option<String>, String> {
+    let mode = start.get("mode").and_then(Value::as_str);
+    let auto_accept = start.get("auto_accept").and_then(Value::as_bool) == Some(true);
+    let mut asked: Vec<Setting> = Vec::new();
+    for (id, value) in start
+        .get("settings")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
+        let value = match value {
+            Value::String(id) => OptionValue::Choice { id: id.clone() },
+            Value::Bool(value) => OptionValue::Toggle { value: *value },
+            _ => return Err(format!("setting `{id}` takes a choice's id or a boolean")),
+        };
+        asked.push(Setting {
+            id: id.clone(),
+            value,
+        });
+    }
+    if mode.is_none() && !auto_accept && asked.is_empty() {
+        return Ok(None);
+    }
+    let offer = offers.iter().find(|offer| offer.agent == agent);
+    let known = offer.map_or(&[][..], |offer| &offer.options);
+    for option in known {
+        if !asked.iter().any(|setting| setting.id == option.id)
+            && let Some(value) = offer.and_then(|offer| offer.picked(option))
+        {
+            asked.push(Setting {
+                id: option.id.clone(),
+                value: value.clone(),
+            });
+        }
+    }
+    // One the agent does not list goes last; the program skips what the
+    // session turns out not to take.
+    asked.sort_by_key(|setting| {
+        let option = known.iter().find(|option| option.id == setting.id);
+        option
+            .and_then(|option| ORDER.iter().position(|of| *of == option.category))
+            .unwrap_or(ORDER.len())
+    });
+    let picked = offer.and_then(|offer| offer.picked.as_ref());
+    Settings {
+        agent: agent.to_owned(),
+        auto_accept,
+        mode: mode
+            .map(str::to_owned)
+            .or_else(|| picked.and_then(|picked| picked.mode.clone())),
+        options: asked,
+    }
+    .encode()
+    .map(Some)
+    .map_err(|error| error.to_string())
+}
+
+impl Chats {
+    /// Asks the program, on a thread, which agents are installed and what
+    /// they offer.
+    pub(crate) fn look_for_agents(&self) {
+        let offers_mockup = self.fixture.is_some();
+        let Some(program) = self.program.clone() else {
+            return;
+        };
+        let shared = Arc::clone(&self.state);
+        let path = self.path.clone();
+        let _ = thread::Builder::new()
+            .name("chat-agents".to_owned())
+            .spawn(move || {
+                let offers = program::agents(&program, &path);
+                let mut agents: Vec<String> =
+                    offers.iter().map(|offer| offer.agent.clone()).collect();
+                if offers_mockup {
+                    agents.push(recording::AGENT.into());
+                }
+                let mut state = lock(&shared);
+                if state.agents == agents && state.offers == offers {
+                    return;
+                }
+                state.controls =
+                    moonframe_providers::from_json(&controls(&offers)).unwrap_or_default();
+                state.agents = agents;
+                state.offers = offers;
+                state.dirty = true;
+            });
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod bench;
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests;
