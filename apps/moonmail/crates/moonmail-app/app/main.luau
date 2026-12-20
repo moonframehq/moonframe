@@ -1,4 +1,5 @@
 local workspace = use "mail-workspace"
+local mail_menus = use "mail-menus"
 local ROW = 22
 local DEFAULT_COLUMNS = { { field = "sender", width = 220, visible = true }, { field = "subject", width = 0, visible = true }, { field = "date", width = 156, visible = true } }
 local COLUMN_LABELS = { sender = "From", subject = "Subject", date = "Date", recipients = "To", spamsieve_score = "SpamSieve Score" }
@@ -476,7 +477,7 @@ end
 -- Menu commands that start a draft (or a redirect) from the selected message.
 local COMPOSE_FROM_MESSAGE = { reply = true, reply_all = true, reply_list = true, forward = true, forward_text = true, forward_attachment = true, redirect = true }
 local GUIDE = "https://github.com/moonframehq/moonmail/blob/main/docs/guide.md"
-local HELP_LINKS = { ["help-guide"] = GUIDE, ["help-shortcuts"] = GUIDE .. "#keyboard-shortcuts", ["help-issue"] = "https://github.com/moonframehq/moonmail/issues" }
+local HELP_LINKS = { ["help-guide"] = GUIDE, ["help-shortcuts-guide"] = GUIDE .. "#keyboard-shortcuts", ["help-issue"] = "https://github.com/moonframehq/moonmail/issues" }
 
 -- Moonframe binds shell shortcuts separately from click actions. Give the
 -- Linux bar their labels from the same declarations, without binding again.
@@ -518,117 +519,7 @@ return mod {
 	window = { size = { width = 1500, height = 940 }, titlebar = "hidden", traffic_lights = { x = 20, y = 20 } },
 	about = { version = "0.1", description = "Local-first mail, with Correspondence." },
 	keys = { escape = "zen-back" },
-	-- MailMate's order: File, Edit, View, Mailbox, Message, Window, Help.
-	-- Moonframe adds the standard Edit items and its View items; macOS lists
-	-- the open windows in Window.
-	menus = app_menus {
-		{ title = "File", items = {
-			{ label = "New Message", msg = "compose", shortcut = "secondary-n" },
-			{ label = "Drafts", msg = "drafts" },
-			"-",
-			{ label = "Import Mail File…", msg = "import-file" },
-			{ label = "Import Mail Folder…", msg = "import-folder" },
-			{ label = "Connect Live Maildir…", msg = "connect-maildir" },
-			{ label = "Export Selected Originals…", msg = "export-selected" },
-			"-",
-			{ label = "Identities & Signatures…", msg = "identities" },
-			{ label = "Settings…", msg = "open", to = "settings", shortcut = "secondary-," },
-		} },
-		{ title = "Edit", items = {
-			{ label = "Find…", msg = "focus-search", shortcut = "secondary-f" },
-			"-",
-			-- Text fields keep ⌘A for their own text: only an unfocused list takes it.
-			{ label = "Select All Messages", msg = { action = "select_all" }, shortcut = "secondary-a" },
-		} },
-		{ title = "View", items = {
-			{ label = "Message List on Left", msg = { action = "list_position", value = "left" }, to = "provider:mail" },
-			{ label = "Message List on Top", msg = { action = "list_position", value = "top" }, to = "provider:mail" },
-			{ label = "Toggle Message List Layout", msg = { action = "list_position", value = "toggle" }, to = "provider:mail", shortcut = "secondary-shift-l" },
-			{ label = "Use Layout’s Default List Position", msg = { action = "list_position", value = "automatic" }, to = "provider:mail" },
-			"-",
-			{ label = "MailMate Layout", msg = { action = "layout", value = "mailmate" }, shortcut = "secondary-1" },
-			{ label = "Mail.app Layout", msg = { action = "layout", value = "mail" }, shortcut = "secondary-2" },
-			{ label = "Moonmail Layout", msg = { action = "layout", value = "moonmail" }, shortcut = "secondary-3" },
-			{ label = "Zen Layout", msg = { action = "layout", value = "zen" }, shortcut = "secondary-4" },
-			"-",
-			{ label = "Command Palette…", msg = "zen-palette", shortcut = "secondary-k" },
-			"-",
-			{ label = "First Message Page", msg = { action = "first" } },
-			{ label = "Previous Message Page", msg = { action = "previous" } },
-			{ label = "Next Message Page", msg = { action = "next" } },
-			"-",
-			{ label = "Toggle Scramble Mode", msg = { action = "toggle_scramble" }, to = "provider:mail" },
-			{ label = "Toggle Sidebar", msg = "toggle-sidebar", shortcut = "secondary-alt-s" },
-			{ label = "Toggle Assistant", msg = "toggle-agent", shortcut = "secondary-j" },
-			"-",
-			{ label = "Actual Size", msg = { action = "reader_zoom", value = "actual" }, to = "provider:mail", shortcut = "secondary-0" },
-			{ label = "Zoom In", msg = { action = "reader_zoom", value = "in" }, to = "provider:mail", shortcut = "secondary-=" },
-			{ label = "Zoom Out", msg = { action = "reader_zoom", value = "out" }, to = "provider:mail", shortcut = "secondary--" },
-			{ label = "Show Raw Message", msg = { action = "reader_source", value = "raw" }, to = "provider:mail", shortcut = "secondary-alt-u" },
-			{ label = "Show HTML Source", msg = { action = "reader_source", value = "html" }, to = "provider:mail" },
-			{ label = "Message Safety…", msg = "open", to = "message-safety", shortcut = "secondary-shift-i" },
-			"-",
-			{ label = "Back", msg = { action = "history_back" }, shortcut = "secondary-[" },
-			{ label = "Forward", msg = { action = "history_forward" }, shortcut = "secondary-]" },
-			{ label = "Customize Toolbar…", msg = "customize-toolbar" },
-		} },
-		{ title = "Mailbox", items = {
-			{ label = "Go to Mailbox…", msg = "mailbox-chooser", shortcut = "secondary-l" },
-			{ label = "Mark All as Read", msg = { action = "mark_mailbox_read" }, to = "provider:mail" },
-			"-",
-			{ label = "Sync", msg = { action = "sync" }, to = "provider:mail", shortcut = "secondary-r" },
-			{ label = "Stop Sync", msg = { action = "cancel_sync" }, to = "provider:mail" },
-			"-",
-			{ label = "Mailing Lists", msg = "lists" },
-			{ label = "Manage Folders…", msg = "folders" },
-			{ label = "Tags & Keywords…", msg = "tags" },
-			{ label = "Folder-Entry Rules…", msg = "rules" },
-			{ label = "AI Hooks…", msg = "hooks" },
-		} },
-		{ title = "Message", items = {
-			{ label = "Reply", msg = "reply" },
-			{ label = "Reply All", msg = "reply_all" },
-			{ label = "Reply to List", msg = "reply_list" },
-			{ label = "Forward", msg = "forward", shortcut = "secondary-shift-f" },
-			{ label = "Forward Text Only", msg = "forward_text" },
-			{ label = "Forward as Attachment", msg = "forward_attachment" },
-			{ label = "Redirect…", msg = "redirect" },
-			"-",
-			{ label = "Move to Mailbox…", msg = "move-chooser", shortcut = "secondary-shift-m" },
-			{ label = "Copy to Mailbox…", msg = "copy-chooser", shortcut = "secondary-alt-m" },
-			{ label = "Archive", msg = { action = "archive_messages" }, shortcut = "secondary-shift-a" },
-			{ label = "Move to Trash", msg = { action = "trash_messages" }, shortcut = "backspace" },
-			"-",
-			{ label = "Mark as Unread", msg = { action = "unread" }, shortcut = "secondary-shift-u" },
-			{ label = "Mark Entire Thread Read", msg = { action = "thread_read" } },
-			{ label = "Mark Entire Thread Unread", msg = { action = "thread_unread" } },
-			"-",
-			{ label = "Report Junk", msg = { action = "junk_messages" }, shortcut = "secondary-shift-j" },
-			{ label = "Mark as Not Junk (Move Out of Junk)", msg = { action = "not_junk_messages" }, shortcut = "secondary-alt-shift-j" },
-			{ label = "Evaluate with SpamSieve", msg = { action = "spamsieve_evaluate" } },
-			{ label = "Recompute SpamSieve Score", msg = { action = "spamsieve_rescore" } },
-			{ label = "Mute Thread", msg = { action = "mute_thread" }, shortcut = "secondary-ctrl-m" },
-			{ label = "Unmute Thread", msg = { action = "unmute_thread" } },
-			"-",
-			{ label = "Decrypt Message", msg = { action = "reader_decrypt" }, to = "provider:mail" },
-			"-",
-			{ label = "Next Message", msg = { action = "move", value = "down" }, shortcut = "secondary-down" },
-			{ label = "Previous Message", msg = { action = "move", value = "up" }, shortcut = "secondary-up" },
-			{ label = "Next Unread", msg = { action = "seek_unread", value = "down" }, shortcut = "secondary-alt-down" },
-			{ label = "Previous Unread", msg = { action = "seek_unread", value = "up" }, shortcut = "secondary-alt-up" },
-			{ label = "Next Thread", msg = { action = "seek_thread", value = "down" }, shortcut = "secondary-shift-down" },
-			{ label = "Previous Thread", msg = { action = "seek_thread", value = "up" }, shortcut = "secondary-shift-up" },
-		} },
-		{ title = "Window", items = {
-			{ label = "Minimize", command = "minimize", shortcut = "secondary-m" },
-			{ label = "Zoom", command = "maximize" },
-		} },
-		{ title = "Help", items = {
-			{ label = "Moonmail Guide", msg = "help-guide" },
-			{ label = "Keyboard Shortcuts", msg = "help-shortcuts" },
-			{ label = "Report an Issue…", msg = "help-issue" },
-		} },
-	},
+	menus = app_menus(mail_menus { build_menus = true }),
 	init = function(previous) return { query = "", email = "", pane = "mail", rich = true, thread = false, focus = false, sidebar_hidden = false, zen_reading = false, zen_folders = false, zen_palette = false, zen_palette_gen = 0, zen_correspondence = false, closed = if previous then previous.closed or {} else {}, related_sort = "date", related_ascending = false, related_date_width = if previous and type(previous.related_date_width) == "number" then previous.related_date_width else RELATED_DATE_DEFAULT, agent_open = if previous then previous.agent_open == true else false, optimistic = new_optimistic() } end,
 	update = function(state, msg)
 		local old_pane, old_event, old_agent = state.pane, state.calendar_event, state.agent_open
@@ -644,9 +535,16 @@ return mod {
 				if ({ archive_messages = true, trash_messages = true, select_all = true, star = true, unread = true, seek_unread = true, seek_thread = true, thread_read = true, thread_unread = true, junk_messages = true, not_junk_messages = true, spamsieve_evaluate = true, spamsieve_rescore = true, mute_thread = true, unmute_thread = true })[msg.action] then return state end
 			elseif COMPOSE_FROM_MESSAGE[msg] or msg == "move-chooser" or msg == "copy-chooser" or msg == "export-selected" then return state end
 		end
+		if state.pane == "calendars" and type(msg) == "table" and ({ move = true, archive_messages = true, trash_messages = true, select_all = true, star = true, unread = true, seek_unread = true, seek_thread = true, thread_read = true, thread_unread = true, junk_messages = true, not_junk_messages = true, mute_thread = true, unmute_thread = true })[msg.action] then
+			return state
+		end
 		if msg == "compose" or COMPOSE_FROM_MESSAGE[msg] then
 			state.zen_folders = false; state.zen_palette = false
 			return state, { { to = "provider:mail", msg = { action = msg } } }
+		elseif msg == "calendar-today" and state.pane == "calendars" then
+			return state, { { to = "provider:calendar", msg = { action = "calendar_jump", today = true } } }
+		elseif msg == "help-shortcuts" then state.shortcuts_open = not state.shortcuts_open
+		elseif msg == "shortcuts-close" then state.shortcuts_open = false
 		elseif HELP_LINKS[msg] then return state, { { to = "app:open", msg = HELP_LINKS[msg] } }
 		elseif msg == "settings" then state.zen_folders = false; state.zen_palette = false; return state, { { to = "settings", msg = "open" } }
 		elseif msg == "connect-first-account" then state.zen_folders = false; state.zen_palette = false; return state, { { to = "settings", msg = "connect-first-account" } }
@@ -659,7 +557,8 @@ return mod {
 			end
 		elseif msg == "toggle-agent" then state.agent_open = not state.agent_open; state.zen_palette = false
 		elseif msg == "zen-back" then
-			if state.zen_folders or state.zen_palette then state.zen_folders = false; state.zen_palette = false
+			if state.shortcuts_open then state.shortcuts_open = false
+			elseif state.zen_folders or state.zen_palette then state.zen_folders = false; state.zen_palette = false
 			else state.zen_reading = false end
 		elseif msg == "zen-folders" then state.zen_folders = not state.zen_folders; state.zen_palette = false
 		elseif msg == "zen-palette" then state.zen_palette = not state.zen_palette; state.zen_folders = false; state.zen_palette_gen = (state.zen_palette_gen or 0) + 1
@@ -944,9 +843,7 @@ return mod {
 				if msg.action == "history_back" or msg.action == "history_forward" then state.pane = "mail"; state.query = "" end
 				if msg.action == "inbox" or msg.action == "folder" or msg.action == "account" or msg.action == "filter" or msg.action == "select" or msg.action == "related" or msg.action == "search" then state.pane = "mail" end
 				local target = if msg.action == "calendar_open" or msg.action == "calendar_attach" or msg.action == "calendar_folder" or msg.action == "calendar_load" or msg.action == "calendar_connect" or msg.action == "calendar_invite" or msg.action == "calendar_accept" or msg.action == "calendar_jump" then "provider:calendar" else "provider:mail"
-				if target == "provider:mail" then
-					apply_optimistic_action(state, msg)
-				end
+				if target == "provider:mail" then apply_optimistic_action(state, msg) end
 				return state, { { to = target, msg = msg } }
 			elseif msg.msg == "query" then state.query = msg.value
 			elseif msg.msg == "email" then state.email = msg.value end
@@ -969,9 +866,6 @@ return mod {
 	view = function(state, app)
 		local mail = app.mail or {}
 		ROW = math.max(22, ((mail.preferences or {}).font_size or 12) + 10)
-		return workspace {
-			state = state, app = app, list = list, observed = observed,
-			linux_menu_bar = linux_menu_bar, optimistic = state.optimistic or new_optimistic(),
-		}
+		return workspace { state = state, app = app, list = list, observed = observed, linux_menu_bar = linux_menu_bar, optimistic = state.optimistic or new_optimistic() }
 	end,
 }

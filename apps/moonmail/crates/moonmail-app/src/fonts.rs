@@ -189,12 +189,7 @@ fn atomic_write(target: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 pub fn path(demo: bool) -> PathBuf {
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
-        });
-    config
+    moonmail_store::config_dir()
         .join(if demo { "moonmail-demo" } else { "moonmail" })
         .join("style.luau")
 }
@@ -212,7 +207,7 @@ pub fn family(name: &str) -> &str {
 }
 
 /// The families fontconfig lists, each by its first name; none without it.
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(windows)))]
 fn fontconfig() -> Vec<String> {
     std::process::Command::new("fc-list")
         .args(["--format", "%{family[0]}\\n"])
@@ -229,6 +224,29 @@ fn fontconfig() -> Vec<String> {
         .unwrap_or_default()
 }
 
+#[cfg(windows)]
+fn windows_fonts() -> Vec<String> {
+    const FALLBACKS: &[&str] = &[
+        "Arial",
+        "Cascadia Mono",
+        "Consolas",
+        "JetBrains Mono",
+        "Segoe UI",
+    ];
+    let mut db = fontdb::Database::new();
+    db.load_system_fonts();
+    let families: Vec<String> = db
+        .faces()
+        .flat_map(|face| face.families.iter().map(|(name, _)| name.trim().to_owned()))
+        .filter(|name| !name.is_empty() && !name.starts_with('.') && name.len() <= 100)
+        .collect();
+    if families.is_empty() {
+        FALLBACKS.iter().map(|&name| name.to_owned()).collect()
+    } else {
+        families
+    }
+}
+
 /// Query the system's fonts on the provider worker, once per settings session.
 pub fn installed() -> Vec<String> {
     #[cfg(target_os = "macos")]
@@ -237,7 +255,9 @@ pub fn installed() -> Vec<String> {
         .map(|name| name.to_string())
         .filter(|name| !name.starts_with('.') && name.len() <= 100)
         .collect();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    let mut families = windows_fonts();
+    #[cfg(all(not(target_os = "macos"), not(windows)))]
     let mut families = fontconfig();
     families.sort_by_key(|name| name.to_lowercase());
     families.dedup();

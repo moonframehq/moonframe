@@ -7,6 +7,11 @@ exclude = [
   "examples/portable/bench/providers",
 ]
 members = [
+  "apps/moonbase/crates/*",
+  "apps/moonmail/crates/*",
+  "apps/moonmap/crates/*",
+  "apps/moonmux",
+  "apps/msgvault/crates/*",
   "crates/meridian-layout",
   "crates/moonframe",
   "crates/moonframe-acp",
@@ -218,7 +223,7 @@ rusqlite = { features = ["bundled"], version = "0.41" }
 rust-embed = { features = ["include-exclude"], version = "8.7" }
 # TLS for wasm providers' websockets (moonframe-providers' `http`), with the
 # certificate roots ureq's requests use.
-rustls = { default-features = false, features = ["ring", "std", "tls12"], version = "0.23" }
+rustls = { default-features = false, features = ["std", "tls12"], version = "0.23" }
 # Tokens kept redacted in memory (moonframe-forge), as herdr-credentials reads them.
 rustix     = { default-features = false, features = ["fs", "std"], version = "1.1" }
 secrecy    = "0.10"
@@ -262,8 +267,66 @@ windows-sys = { default-features = false, features = ["Win32_Foundation", "Win32
 wry        = { default-features = false, package = "lb-wry", version = "=0.53.3" }
 yaml-rust2 = "0.13"
 
+# What only the apps in apps/ use, theirs to add to. An app asks for a
+# crate's extra features itself, so none reaches the framework's builds.
+# keep-sorted start
+ammonia                  = "4"
+anyhow                   = "1"
+cc                       = "1"
+chrono-tz                = "0.10"
+core-text                = "21"
+criterion                = "0.8"
+css-inline               = { default-features = false, version = "0.25" }
+flate2                   = "1"
+fontdb                   = "0.24"
+fs2                      = "0.4"
+html2text                = "0.16"
+imap                     = "=3.0.0-alpha.15"
+imap-codec               = { default-features = false, features = ["ext_condstore_qresync", "ext_id", "ext_namespace", "starttls"], version = "=2.0.0-alpha.10" }
+imap-proto               = "0.16.7"
+kuchikiki                = "=0.8.8-speedreader"
+linkify                  = "0.10"
+mail-builder             = "2"
+mail-parser              = "1.0.1"
+mail-send                = { default-features = false, features = ["aws_lc_rs", "tls12"], version = "0.7" }
+mailparse                = "0.18"
+moonbase                 = { path = "apps/moonbase/crates/moonbase" }
+moonmail-calendar        = { path = "apps/moonmail/crates/moonmail-calendar" }
+moonmail-core            = { path = "apps/moonmail/crates/moonmail-core" }
+moonmail-crypto          = { path = "apps/moonmail/crates/moonmail-crypto" }
+moonmail-mime            = { path = "apps/moonmail/crates/moonmail-mime" }
+moonmail-network         = { path = "apps/moonmail/crates/moonmail-network" }
+moonmail-render          = { path = "apps/moonmail/crates/moonmail-render" }
+moonmail-search          = { path = "apps/moonmail/crates/moonmail-search" }
+moonmail-store           = { path = "apps/moonmail/crates/moonmail-store" }
+moonmail-test-maild      = { path = "apps/moonmail/crates/moonmail-test-maild" }
+moonmap-core             = { path = "apps/moonmap/crates/moonmap-core" }
+msgvault-core            = { path = "apps/msgvault/crates/msgvault-core" }
+native-tls               = "0.2"
+oauth2                   = { default-features = false, version = "5" }
+objc2-core-location      = { default-features = false, features = ["CLLocation", "CLLocationManager", "std"], version = "0.3" }
+open                     = "5"
+percent-encoding         = "2"
+rcgen                    = { default-features = false, features = ["aws_lc_rs", "pem"], version = "0.14.10" }
+reqwest                  = { default-features = false, features = ["blocking", "json", "rustls-tls"], version = "0.12" }
+rpassword                = "7"
+rustls-platform-verifier = "0.7"
+security-framework       = "=3.7.0"
+security-framework-sys   = "=2.17.0"
+smtp-proto               = "0.2.5"
+time                     = { features = ["formatting", "parsing"], version = "0.3" }
+tokio-rustls             = { default-features = false, features = ["aws_lc_rs", "tls12"], version = "0.26" }
+urlencoding              = "2"
+x509-parser              = { default-features = false, version = "0.18" }
+zstd                     = "0.14"
+# keep-sorted end
+
 [profile.dev.package."*"]
 # GPUI and Luau are unusably slow unoptimised; keep our own crates debuggable.
+opt-level = 2
+
+# Moonmail lays out and paints HTML email with it.
+[profile.dev.package.moonmail-render]
 opt-level = 2
 
 [profile.release]

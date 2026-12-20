@@ -404,6 +404,49 @@ impl Archive {
             .collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Hook runs restricted to `allowed_accounts` in SQL before `LIMIT`.
+    pub fn ai_hook_runs_for_accounts(
+        &self,
+        hook_id: Option<i64>,
+        message_id: Option<MessageId>,
+        allowed_accounts: &[String],
+        limit: usize,
+    ) -> Result<Vec<AiHookRun>> {
+        if allowed_accounts.is_empty() {
+            return Ok(Vec::new());
+        }
+        let limit = limit.clamp(1, 200) as i64;
+        let mut clauses = Vec::new();
+        let mut values: Vec<rusqlite::types::Value> = Vec::new();
+        if let Some(h) = hook_id {
+            clauses.push("r.hook_id=?".to_owned());
+            values.push(rusqlite::types::Value::Integer(h));
+        }
+        if let Some(m) = message_id {
+            clauses.push("r.message_id=?".to_owned());
+            values.push(rusqlite::types::Value::Integer(m.0 as i64));
+        }
+        let placeholders = vec!["?"; allowed_accounts.len()].join(",");
+        clauses.push(format!("m.account IN ({placeholders})"));
+        for acc in allowed_accounts {
+            values.push(rusqlite::types::Value::Text(acc.clone()));
+        }
+        values.push(rusqlite::types::Value::Integer(limit));
+        let sql = format!(
+            "SELECT r.id,r.hook_id,r.hook_revision,r.hook_name,r.message_id,r.mailbox_id,r.manual,r.profile,r.mail_scope,r.started_at,r.finished_at,r.state,r.summary,r.actions_json,r.draft_id,r.error,r.session_id,r.runner
+             FROM ai_hook_runs r
+             JOIN messages m ON m.id=r.message_id
+             WHERE {}
+             ORDER BY r.id DESC
+             LIMIT ?",
+            clauses.join(" AND ")
+        );
+        let mut query = self.connection.prepare(&sql)?;
+        Ok(query
+            .query_map(rusqlite::params_from_iter(values), decode_run)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn message_hook_runs(&self, message_id: MessageId, limit: usize) -> Result<Vec<AiHookRun>> {
         self.ai_hook_runs(None, Some(message_id), limit)
     }

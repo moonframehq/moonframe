@@ -3,9 +3,11 @@
 -- in-place editorial reader, floating bottom ⌘K command dock, and on-demand Folders &
 -- Correspondence drawers.
 
+local keymap = use "keymap"
 local layout_button = use "layout-button"
 local layout_segmented = use "layout-segmented"
-local hint = use "shortcut-hint"
+local function ktip(mail, label, id) return keymap { tip = label, action = id, mail = mail } end
+local function khint(mail, id) return keymap { hint = id, mail = mail } end
 
 local ZEN_ROW_HEIGHT = 36
 
@@ -200,7 +202,7 @@ local function zen_reader_view(ctx)
 				ui.row {
 					class = "safety-pill safety-pill-" .. (safety.verdict or "neutral"),
 					shrink = false, align = "center", cursor = "pointer",
-					tooltip = (safety.title or "Message Safety") .. hint { " — Click to inspect (⇧⌘I)", mail = mail },
+					tooltip = (safety.title or "Message Safety") .. " — Click to inspect (" .. khint(mail, "reader.message_safety") .. ")",
 					msg = "open", to = "message-safety",
 					ui.icon { name = "shield", size = "small", style = { color = "safety-" .. (safety.verdict or "neutral") } },
 					ui.text { safety.badge or "Safety", size = "small", style = { color = "safety-" .. (safety.verdict or "neutral"), weight = "semibold" } },
@@ -210,10 +212,10 @@ local function zen_reader_view(ctx)
 			ui.spacer {},
 			if (mail.unsubscribe or {}).available then quiet_btn(nil, "Unsubscribe…", "Unsubscribe from this list", { unsubscribe_prompt = summary.id }, nil, state.unsubscribe_open == summary.id) else nil,
 			quiet_btn("reply", "Reply", "Reply", "reply"),
-			quiet_btn("archive", "Archive", hint { "Archive · ⇧⌘A", mail = mail }, { action = "archive_messages" }),
+			quiet_btn("archive", "Archive", ktip(mail, "Archive", "mail.archive"), { action = "archive_messages" }),
 			quiet_btn("trash-2", nil, "Move to Trash", { action = "trash_messages" }),
 			quiet_btn("flag", nil, "Toggle flag", { action = "star" }),
-			quiet_btn("mail-open", nil, hint { "Mark unread · ⇧⌘U", mail = mail }, { action = "unread" }),
+			quiet_btn("mail-open", nil, ktip(mail, "Mark unread", "mail.toggle_unread"), { action = "unread" }),
 			quiet_btn("columns-2", "Correspondence · " .. tostring(related_count), "Toggle Correspondence drawer", "zen-correspondence", nil, state.zen_correspondence == true),
 			if reader_msg.html then quiet_btn(nil, if state.rich then "Plain" else "HTML", "Toggle HTML / Plain text", "rich", nil, false, mail.reader_source ~= nil) else nil,
 		},
@@ -240,6 +242,8 @@ local function zen_reader_view(ctx)
 		ui.column { grow = true,
 			if mail.preferences and mail.preferences.reader_renderer == "native" or (mail.security or {}).in_memory then
 				ui.view { name = "mail-reader", id = "message-reader-native", props = { revision = mail.reader_revision, rich = state.rich and reader_msg.html } }
+			elseif (mail.html_url or "") == "" and (mail.plain_url or "") == "" then
+				ui.view { name = "mail-webkit-reader", id = "message-reader-webkit", props = { revision = mail.reader_revision, rich = state.rich and reader_msg.html } }
 			else
 				ui.browser { id = "message-reader", url = if state.rich and mail.html_url ~= "" then mail.html_url else mail.plain_url }
 		},
@@ -316,7 +320,7 @@ local function zen_folders_overlay(ctx)
 			ui.row { height = 36, shrink = false, align = "center", class = "sidebar-footer",
 				ui.row { width = 7, height = 7, shrink = false, style = { background = "live", radius = 999 } },
 				ui.column { grow = true, shrink = true, ui.text { sync_status, truncate = true, size = "small", tone = "muted" } },
-				quiet_btn("settings", nil, hint { "Settings · ⌘,", mail = mail }, "settings"),
+				quiet_btn("settings", nil, ktip(mail, "Settings", "app.settings"), "settings"),
 			},
 		},
 	}
@@ -359,21 +363,21 @@ return component {
 					},
 				},
 				ui.spacer {},
-				quiet_btn("bot", nil, hint { "Assistant · ⌘J", mail = mail }, "toggle-agent", nil, state.agent_open),
+				quiet_btn("bot", nil, ktip(mail, "Assistant", "view.toggle_agent"), "toggle-agent", nil, state.agent_open),
 			}
 		else
 			top_band = ui.row { height = 46, shrink = false, align = "center", drag = true, class = "zen-band",
 				ui.row { grow = true, shrink = true, align = "center", style = { gap = 8 },
 					if not linux then ui.row { width = 76, shrink = false } else nil,
-					quiet_btn("text-align-start", unread_label, hint { "Folders & Accounts · ⌥⌘S", mail = mail }, "zen-folders", nil, state.zen_folders == true),
+					quiet_btn("text-align-start", unread_label, ktip(mail, "Folders & Accounts", "view.toggle_sidebar"), "zen-folders", nil, state.zen_folders == true),
 					if state.pane ~= "mail" then ui.text { "· " .. ctx.title, style = { font_size = 12.5, color = "muted-foreground" } } else nil,
 					if mail.demo then ui.text { "Demo", size = "small", tone = "muted" } else nil,
 				},
 				build_splits(state, mail, ctx.nav_mail),
 				ui.row { grow = true, shrink = true, justify = "end", align = "center", style = { gap = 4 },
 					quiet_btn("columns-2", nil, "Toggle Correspondence drawer", "zen-correspondence", nil, state.zen_correspondence == true),
-					quiet_btn("bot", nil, hint { "Assistant · ⌘J", mail = mail }, "toggle-agent", nil, state.agent_open),
-					ui.row { height = 30, shrink = false, hug = true, align = "center", class = "zen-key-btn", cursor = "pointer", tooltip = hint { "New Message · ⌘N", mail = mail }, msg = "compose",
+					quiet_btn("bot", nil, ktip(mail, "Assistant", "view.toggle_agent"), "toggle-agent", nil, state.agent_open),
+					ui.row { height = 30, shrink = false, hug = true, align = "center", class = "zen-key-btn", cursor = "pointer", tooltip = ktip(mail, "New Message", "mail.compose"), msg = "compose",
 						ui.icon { name = "square-pen", style = { font_size = 13 } },
 						ui.text { "Compose", style = { font_size = 12.5, weight = "medium" } },
 					},
@@ -408,6 +412,7 @@ return component {
 		else
 			local has_pages = m.has_pages
 			tray_body = ui.column { grow = true, gap = "none", style = { padding = { 8, 0, 0, 0 } },
+				keys = { up = { action = "move", value = "up" }, down = { action = "move", value = "down" } }, to = "provider:mail",
 				(not outgoing and ctx.first_sync) or zen_rows(m.items, m.anchor, m.key, outgoing, m.list_scroll_to, not outgoing and m.date_asc, m.opt_mut),
 				if has_pages then
 					ui.row { height = 34, shrink = false, align = "center", class = "zen-list-footer",
@@ -430,18 +435,18 @@ return component {
 				justify = "center",
 				ui.row { shrink = false, align = "center", class = "zen-dock",
 					ui.row { width = 280, height = 32, shrink = false, align = "center", class = "zen-dock-ask", cursor = "pointer",
-						tooltip = hint { "Search mail or run a command · ⌘K", mail = mail },
+						tooltip = ktip(mail, "Search mail or run a command", "view.command_palette"),
 						msg = "zen-palette",
 						ui.icon { name = "search", style = { font_size = 13, color = "muted-foreground" } },
 						ui.column { grow = true, ui.text { if state.query ~= "" then state.query else "Search or run a command", truncate = true, style = { font_size = 12.5 } } },
-						kcap(hint { "⌘K", mail = mail }),
+						kcap(khint(mail, "view.command_palette")),
 					},
 					ui.column { width = 1, height = 18, shrink = false, class = "zen-dock-sep" },
-					quiet_btn("bot", "Assistant", hint { "Toggle Assistant · ⌘J", mail = mail }, "toggle-agent", nil, state.agent_open),
+					quiet_btn("bot", "Assistant", ktip(mail, "Toggle Assistant", "view.toggle_agent"), "toggle-agent", nil, state.agent_open),
 					if syncing then
 						quiet_btn("refresh-cw", "Syncing", "Click to stop sync", "stop-sync")
 					else
-						quiet_btn("refresh-cw", nil, hint { "Sync · ⌘R", mail = mail }, { action = "sync" }, "provider:mail", false, mail.demo == true),
+						quiet_btn("refresh-cw", nil, ktip(mail, "Sync", "mailbox.sync"), { action = "sync" }, "provider:mail", false, mail.demo == true),
 				},
 			}
 		else nil

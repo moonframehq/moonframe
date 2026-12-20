@@ -8,7 +8,7 @@ use {
     moonmail_store::{Draft, DraftAttachment, FileBlobs},
 };
 
-fn encode(draft: &Draft, message_id: &str, attachments: &FileBlobs) -> Result<Vec<u8>> {
+pub(crate) fn encode(draft: &Draft, message_id: &str, attachments: &FileBlobs) -> Result<Vec<u8>> {
     let mut builder = mail_builder::MessageBuilder::new()
         .message_id(message_id)
         .from(mail_builder::headers::address::Address::new_address(
@@ -57,7 +57,7 @@ fn encode(draft: &Draft, message_id: &str, attachments: &FileBlobs) -> Result<Ve
     Ok(builder.write_to_vec()?)
 }
 
-fn decode(
+pub(crate) fn decode(
     raw: &[u8],
     account: &Account,
     pattern: Option<&AddressPattern>,

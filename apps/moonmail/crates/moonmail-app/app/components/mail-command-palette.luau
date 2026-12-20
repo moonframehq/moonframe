@@ -1,6 +1,7 @@
 -- Shared ⌘K Command & Search Palette overlay rendered across all layouts.
 
-local hint = use "shortcut-hint"
+local keymap = use "keymap"
+local function khint(mail, id) return keymap { hint = id, mail = mail } end
 
 local function kcap(text)
 	return ui.row { height = 19, shrink = false, align = "center", justify = "center", class = "zen-kcap",
@@ -13,31 +14,32 @@ return component {
 	title = "Command palette",
 	build = function(ctx)
 		if not ctx or not ctx.state or ctx.state.zen_palette ~= true then return ui.column {} end
-		local state = ctx.state
+		local state, mail = ctx.state, ctx.mail
 		local layout = ctx.layout or "mail"
 		local q = string.lower(state.query or "")
 		local commands = {
-			{ label = "Compose New Message", keys = { "⌘N" }, msg = "compose" },
-			{ label = "Go to Mailbox…", keys = { "⌘L" }, msg = "mailbox-chooser" },
-			{ label = if layout == "zen" then "Toggle Folders Sheet" else "Toggle Sidebar", keys = { "⌥⌘S" }, msg = "toggle-sidebar" },
+			{ label = "Compose New Message", keys = { khint(mail, "mail.compose") }, msg = "compose" },
+			{ label = "Go to Mailbox…", keys = { khint(mail, "mailbox.go_to") }, msg = "mailbox-chooser" },
+			{ label = if layout == "zen" then "Toggle Folders Sheet" else "Toggle Sidebar", keys = { khint(mail, "view.toggle_sidebar") }, msg = "toggle-sidebar" },
 		}
 		if layout == "zen" then
 			table.insert(commands, { label = "Toggle Correspondence Drawer", keys = {}, msg = "zen-correspondence" })
 		end
 		for _, item in {
-			{ label = "Toggle Assistant", keys = { "⌘J" }, msg = "toggle-agent" },
+			{ label = "Toggle Assistant", keys = { khint(mail, "view.toggle_agent") }, msg = "toggle-agent" },
 			{ label = "Open Calendars", keys = {}, msg = "calendars" },
 			{ label = "Open Drafts", keys = {}, msg = "drafts" },
 			{ label = "Open People", keys = {}, msg = "people" },
-			{ label = "Open Settings…", keys = { "⌘," }, msg = "settings" },
+			{ label = "Keyboard Shortcuts", keys = { khint(mail, "help.shortcuts") }, msg = "help-shortcuts" },
+			{ label = "Open Settings…", keys = { khint(mail, "app.settings") }, msg = "settings" },
 		} do
 			table.insert(commands, item)
 		end
 		for _, target in {
-			{ id = "mailmate", label = "Switch Layout → MailMate", key = "⌘1" },
-			{ id = "mail", label = "Switch Layout → Mail.app", key = "⌘2" },
-			{ id = "moonmail", label = "Switch Layout → Moonmail", key = "⌘3" },
-			{ id = "zen", label = "Switch Layout → Zen", key = "⌘4" },
+			{ id = "mailmate", label = "Switch Layout → MailMate", key = khint(mail, "view.layout_mailmate") },
+			{ id = "mail", label = "Switch Layout → Mail.app", key = khint(mail, "view.layout_mail") },
+			{ id = "moonmail", label = "Switch Layout → Moonmail", key = khint(mail, "view.layout_moonmail") },
+			{ id = "zen", label = "Switch Layout → Zen", key = khint(mail, "view.layout_zen") },
 		} do
 			if target.id ~= layout then
 				table.insert(commands, { label = target.label, keys = { target.key }, msg = { action = "layout", value = target.id } })
@@ -47,7 +49,7 @@ return component {
 		for _, cmd in commands do
 			if q == "" or string.find(string.lower(cmd.label), q, 1, true) then
 				local caps = {}
-				for _, cap in cmd.keys do table.insert(caps, kcap(hint { cap, mail = ctx.mail })) end
+				for _, cap in cmd.keys do table.insert(caps, kcap(cap)) end
 				table.insert(rows, ui.row {
 					height = 36, shrink = false, align = "center", class = "zen-palette-row", cursor = "pointer",
 					msg = cmd.msg,

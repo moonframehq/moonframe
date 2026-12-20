@@ -5,6 +5,18 @@ use {
     std::{fs, hash::BuildHasher},
 };
 
+// keep-sorted start
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod replay;
+mod revisions;
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests;
+// keep-sorted end
+
+pub(super) use revisions::Revisions;
+
 impl Slot {
     /// Stable across draws. A new slot has a fresh key even for the same owner.
     pub(crate) fn action_lifetime(&self, owner: &str) -> u64 {
@@ -314,6 +326,9 @@ impl Slot {
                     ..
                 } = &refresh
                 {
+                    if let Some(drawn) = &mut self.drawn {
+                        drawn.revisions = Revisions::fresh(self.loads, versions);
+                    }
                     self.cause = Some(ViewCause::Rows);
                     self.draws += 1;
                     if *evaluated_lua && reads != self.reads {
@@ -353,6 +368,9 @@ impl Slot {
             return false;
         }
         let Some(cause) = self.invalidation(style, versions, window) else {
+            if let Some(drawn) = &mut self.drawn {
+                drawn.revisions.refresh_appearance(versions);
+            }
             return false;
         };
         if let Some(history) = &mut self.history
@@ -393,6 +411,7 @@ impl Slot {
                     self.stop_desktop_preview();
                     self.desktop_preview.load = self.loads;
                 }
+                let revisions = self.rendered_revisions(&view, &rules, &cause, style, versions);
                 self.draws += 1;
                 self.reads = reads.clone();
                 self.rules = self.scoped.clone();
@@ -401,6 +420,7 @@ impl Slot {
                 self.apply_problems(problems);
                 self.view_error = None;
                 self.drawn = Some(Drawn {
+                    revisions,
                     style_generation: style,
                     stamp: versions.stamp(&reads),
                     window,

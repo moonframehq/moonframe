@@ -280,6 +280,45 @@ impl Archive {
         self.outbox_view(before, limit, true)
     }
 
+    /// Outbox page restricted to `accounts` in SQL before `LIMIT`.
+    pub fn outbox_page_for_accounts(
+        &self,
+        accounts: &[String],
+        before: Option<i64>,
+        limit: usize,
+    ) -> Result<OutboxPage> {
+        if accounts.is_empty() {
+            return Ok(OutboxPage {
+                rows: Vec::new(),
+                next: None,
+            });
+        }
+        let limit = limit.clamp(1, 100);
+        let placeholders = vec!["?"; accounts.len()].join(",");
+        let mut values: Vec<rusqlite::types::Value> =
+            vec![rusqlite::types::Value::Integer(before.unwrap_or(i64::MAX))];
+        for acc in accounts {
+            values.push(rusqlite::types::Value::Text(acc.clone()));
+        }
+        values.push(rusqlite::types::Value::Integer((limit + 1) as i64));
+        let sql = format!(
+            "{SELECT} WHERE id < ? AND account IN ({placeholders}) ORDER BY id DESC LIMIT ?"
+        );
+        let mut statement = self.connection.prepare(&sql)?;
+        let mut rows = statement
+            .query_map(rusqlite::params_from_iter(values), row)?
+            .map(|row| decode(row?))
+            .collect::<Result<Vec<_>>>()?;
+        let more = rows.len() > limit;
+        rows.truncate(limit);
+        let next = if more {
+            rows.last().map(|item| item.id)
+        } else {
+            None
+        };
+        Ok(OutboxPage { rows, next })
+    }
+
     /// Without `history`, only entries that still need submission, Sent
     /// verification or review, like a mail client's Outbox that empties on
     /// success. Verified, cancelled and untracked entries remain in history.

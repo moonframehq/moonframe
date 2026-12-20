@@ -103,6 +103,8 @@ fn clicks_leave_counts_correspondence_and_large_originals_to_threads() -> Result
     // other, and the worker's count agrees.
     assert_eq!(mail.snapshot()?["scope_count"]["unread"], 0);
 
+    // Exercise the cold-miss path (not served from neighbor prefetch cache).
+    mail.reader_cache.invalidate_all();
     mail.select(large, true)?;
     assert_eq!(
         mail.counts_generation, generation,
@@ -203,9 +205,10 @@ fn async_reader_and_search_workers_coalesce_latest_requests() -> Result<()> {
         Ok(mail.archive()?.index_work(10)?.is_empty())
     })?;
 
-    // Rapid clicks coalesce on ReaderWorker (latest-selection-wins) and return immediately.
+    // Rapid cold clicks coalesce on ReaderWorker (latest-selection-wins) and return immediately.
     mail.select(m1, true)?;
     mail.select(m2, true)?;
+    mail.reader_cache.invalidate_all();
     mail.select(m3, true)?;
     assert_eq!(mail.selected.as_ref().map(|d| d.summary.id), Some(m3));
     assert!(
@@ -730,10 +733,20 @@ fn reader_source_zoom_and_inspection_warnings_survive_async_reader_completion() 
     let snap = mail.snapshot()?;
     assert_eq!(snap["reader_source"], "raw");
     assert_eq!(snap["reader_zoom"], 110);
-    let plain_path = url::Url::parse(&mail.plain_url)?
-        .to_file_path()
-        .map_err(|()| anyhow::anyhow!("WebKit plain_url invalid"))?;
-    let rendered = std::fs::read_to_string(plain_path)?;
+    let rendered = match mail.preferences.reader_renderer {
+        crate::reader_backend::Renderer::Webkit => {
+            let plain_path = url::Url::parse(&mail.plain_url)?
+                .to_file_path()
+                .map_err(|()| anyhow::anyhow!("WebKit plain_url invalid"))?;
+            std::fs::read_to_string(plain_path)?
+        },
+        crate::reader_backend::Renderer::Native => mail
+            .documents
+            .read(mail.reader_revision, false)
+            .context("missing native plain document")?
+            .html()
+            .to_owned(),
+    };
     assert!(
         rendered.contains("Message-ID: &lt;1@example.org&gt;")
             || rendered.contains("Message-ID: <1@example.org>"),
@@ -750,6 +763,41 @@ fn reader_source_zoom_and_inspection_warnings_survive_async_reader_completion() 
     assert!(
         notice.contains("Attachments and headers unavailable"),
         "poll_reader must preserve inspection warnings, got: {notice:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn snapshot_hot_path_caches_keymap_and_agent_settings() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut archive = Archive::open(dir.path())?;
+    moonmail_store::seed_demo(&mut archive, &FileBlobs::new(dir.path()))?;
+    drop(archive);
+
+    let mut mail = Mail::new(dir.path().to_owned(), true);
+    mail.initialize()?;
+    // Warm one-time caches (keymap OnceLock + agent settings cache).
+    let first = mail.snapshot()?;
+    assert!(first["keymap"]["actions"].is_array());
+    assert!(first["agent"]["keys"].is_array());
+
+    let iterations = 100u32;
+    let mut samples_us = Vec::with_capacity(iterations as usize);
+    for _ in 0..iterations {
+        let start = Instant::now();
+        let snap = mail.snapshot()?;
+        samples_us.push(start.elapsed().as_micros());
+        assert!(snap["agent"]["access_enabled"].is_boolean());
+    }
+    samples_us.sort_unstable();
+    let median_us = samples_us[samples_us.len() / 2];
+    let p95_us = samples_us[(samples_us.len() * 95) / 100];
+    eprintln!(
+        "snapshot_hot_path ({iterations} runs): median={}us ({:.2}ms) p95={}us ({:.2}ms)",
+        median_us,
+        median_us as f64 / 1000.0,
+        p95_us,
+        p95_us as f64 / 1000.0,
     );
     Ok(())
 }

@@ -61,6 +61,9 @@ fn linux_title_bar_shares_shell_menu_shortcuts_and_stays_out_of_macos() -> Resul
         (Platform::Linux, Titlebar::System, false),
         (Platform::Linux, Titlebar::Hidden, false),
         (Platform::Linux, Titlebar::Hidden, true),
+        (Platform::Windows, Titlebar::System, false),
+        (Platform::Windows, Titlebar::Hidden, false),
+        (Platform::Windows, Titlebar::Hidden, true),
     ] {
         workspace.set_window(WindowState {
             platform,
@@ -69,7 +72,7 @@ fn linux_title_bar_shares_shell_menu_shortcuts_and_stays_out_of_macos() -> Resul
             ..WindowState::default()
         });
         let tree = workspace.shell().view().context("No shell view")?;
-        let controls = platform == Platform::Linux && titlebar == Titlebar::Hidden;
+        let controls = platform != Platform::Macos && titlebar == Titlebar::Hidden;
         assert_eq!(has_icon(tree, "window-close"), controls);
         assert_eq!(has_icon(tree, "window-minimize"), controls);
         assert_eq!(has_icon(tree, "window-maximize"), controls && !maximized);

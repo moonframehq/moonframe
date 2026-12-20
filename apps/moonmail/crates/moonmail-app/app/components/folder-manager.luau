@@ -21,7 +21,7 @@ local function build(props)
 	table.sort(accounts)
 	local imap, account_config = false, nil
 	for _, config in mail.account_details or {} do
-		if config.email == account then imap = config.transport ~= "jmap"; account_config = config; break end
+		if config.email == account then imap = (config.transport or "imap") == "imap"; account_config = config; break end
 	end
 	local choices = {}
 	for _, value in accounts do table.insert(choices, btn { label = value, msg = { folder_account = value }, variant = if value == account then "primary" else "ghost" }) end

@@ -390,6 +390,48 @@ mod platform {
     }
 
     impl Native {
+        /// Builds and seals a standalone warm `WKWebView` document host on
+        /// macOS, invoking `on_ready` on the main thread once content rules
+        /// are installed. `on_finish` fires whenever a load finishes, and
+        /// `on_link` receives external links clicked inside the sealed page.
+        #[cfg(target_os = "macos")]
+        pub(crate) fn build_warm_sealed(
+            on_finish: impl Fn() + Send + Sync + 'static,
+            on_link: impl Fn(String) + Send + Sync + 'static,
+            on_ready: impl FnOnce(Result<Native, String>) + 'static,
+            window: &mut Window,
+            cx: &mut App,
+        ) {
+            let builder = WebViewBuilder::new()
+                .with_visible(false)
+                .with_focused(false)
+                .with_bounds(Rect::default())
+                .with_javascript_disabled()
+                .with_incognito(true)
+                .with_initialization_script_for_main_only(sealed::SCRIPT, true)
+                .with_ipc_handler(move |request| {
+                    if let Some(sealed::Reported::Link { url, .. }) = sealed::read(request.body()) {
+                        on_link(url);
+                    }
+                })
+                .with_navigation_handler(|url| url == sealed::BLANK)
+                .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+                .with_download_started_handler(|_, _| false)
+                .with_on_page_load_handler(move |event, _| {
+                    if matches!(event, PageLoadEvent::Finished) {
+                        on_finish();
+                    }
+                });
+            let built = match macos::build(builder, window, cx) {
+                Ok(native) => native,
+                Err(error) => {
+                    on_ready(Err(error));
+                    return;
+                },
+            };
+            macos::seal_native(built, on_ready);
+        }
+
         /// The GPUI `NativeView` hosting this page, on macOS.
         pub(crate) fn native_view(&self) -> Option<NativeView> {
             #[cfg(target_os = "macos")]
@@ -434,8 +476,12 @@ mod platform {
         /// Calls `function` of the host's document script with `argument`,
         /// data written as JSON, which no mod's text can make code of.
         pub(crate) fn call(&self, function: &'static str, argument: &serde_json::Value) {
+            let arg = argument
+                .to_string()
+                .replace('\u{2028}', "\\u2028")
+                .replace('\u{2029}', "\\u2029");
             let script = format!(
-                "window.__moonframeDocument && window.__moonframeDocument.{function}({argument})"
+                "window.__moonframeDocument && window.__moonframeDocument.{function}({arg})"
             );
             if let Err(error) = self.view.evaluate_script(&script) {
                 tracing::debug!(%error, "document call failed");
@@ -637,6 +683,42 @@ mod platform {
                 });
                 if sealed {
                     page.sealed();
+                }
+            });
+        }
+
+        /// Installs WebKit's sealed document content rules on a standalone
+        /// [`Native`] view before handing it to `on_ready`.
+        pub(super) fn seal_native(
+            native: Native,
+            on_ready: impl FnOnce(Result<Native, String>) + 'static,
+        ) {
+            let Some(main) = MainThreadMarker::new() else {
+                on_ready(Err("not on the main thread".to_owned()));
+                return;
+            };
+            let mut native = Some(native);
+            let mut on_ready = Some(on_ready);
+            crate::pdf::macos::with_rules(0, main, move |rules| {
+                let Some(callback) = on_ready.take() else {
+                    return;
+                };
+                let Some(built) = native.take() else {
+                    return;
+                };
+                match rules {
+                    Ok(rules) => {
+                        let view: Retained<objc2_web_kit::WKWebView> =
+                            Retained::into_super(built.view.webview());
+                        // SAFETY: the view's own content controller, on the main thread.
+                        unsafe {
+                            view.configuration()
+                                .userContentController()
+                                .addContentRuleList(&rules);
+                        }
+                        callback(Ok(built));
+                    },
+                    Err(error) => callback(Err(error)),
                 }
             });
         }

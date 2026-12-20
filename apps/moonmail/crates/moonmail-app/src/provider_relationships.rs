@@ -171,9 +171,55 @@ impl Mail {
         ))
     }
 
+    /// Absorb any prefetched Correspondence/Thread pages silently into the LRU cache.
+    pub(super) fn drain_related_prefetches(&mut self) {
+        let Some(worker) = &self.background else {
+            return;
+        };
+        let epoch = self.related_cache.epoch;
+        let prefetched: Vec<_> = worker.related_prefetches.try_iter().collect();
+        for (item_epoch, key, page) in prefetched {
+            if item_epoch == epoch {
+                self.related_cache.insert(key, page);
+            }
+        }
+    }
+
+    /// Ask `moonmail-related` to prefetch Correspondence/Thread pages for
+    /// adjacent rows in the background without waking or redrawing the UI.
+    pub(super) fn prefetch_related(&mut self, ids: &[MessageId]) {
+        self.drain_related_prefetches();
+        let Some(worker) = &self.background else {
+            return;
+        };
+        let items: Vec<_> = ids
+            .iter()
+            .take(4)
+            .filter_map(|&anchor| {
+                let query = RelatedQuery {
+                    anchor,
+                    relationship: self.relationship,
+                    sort: self.related_sort,
+                    ascending: self.related_ascending,
+                    before: None,
+                };
+                let key = related_key(&query);
+                self.related_cache.get(&key).is_none().then_some((
+                    key,
+                    query,
+                    self.related_page_size,
+                ))
+            })
+            .collect();
+        if !items.is_empty() {
+            worker.prefetch_related(self.related_cache.epoch, items);
+        }
+    }
+
     /// Ask the worker for the current related page. Warm LRU hits stay
     /// visible immediately while stale/uncached entries load off-thread.
     pub(super) fn request_related(&mut self) {
+        self.drain_related_prefetches();
         let Some(worker) = &self.background else {
             return;
         };
@@ -283,6 +329,7 @@ const RELATED_CACHE_CAP: usize = 128;
 /// Bounded LRU cache of Correspondence/Thread pages returned by `moonmail-related`.
 #[derive(Default)]
 pub(super) struct RelatedCache {
+    epoch: u64,
     entries: std::collections::VecDeque<(String, moonmail_core::RelatedPage)>,
     pending: String,
     pending_gen: Option<u64>,
@@ -309,6 +356,7 @@ impl RelatedCache {
     }
 
     pub(super) fn invalidate(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
         self.entries.clear();
         self.pending_gen = None;
     }

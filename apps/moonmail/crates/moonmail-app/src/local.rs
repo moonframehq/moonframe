@@ -74,6 +74,9 @@ pub fn index_batch_with_writer(
     let mut work = archive.index_work(100)?;
     let blobs = moonmail_store::FileBlobs::new(root);
     for entry in &mut work {
+        if entry.blob.is_empty() {
+            continue;
+        }
         let raw = blobs.get(&entry.blob)?;
         match moonmail_mime::attachment_filenames(&raw) {
             Ok(names) => entry.document.filenames = names.join("\n"),
@@ -108,6 +111,9 @@ pub fn index_batch(
     let mut work = archive.index_work(100)?;
     let blobs = moonmail_store::FileBlobs::new(root);
     for entry in &mut work {
+        if entry.blob.is_empty() {
+            continue;
+        }
         let raw = blobs.get(&entry.blob)?;
         match moonmail_mime::attachment_filenames(&raw) {
             Ok(names) => entry.document.filenames = names.join("\n"),

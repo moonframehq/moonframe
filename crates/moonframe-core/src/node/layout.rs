@@ -104,6 +104,8 @@ pub struct Stack {
     /// Keys it takes while focus is inside it (a click in it gives it
     /// focus) and no text field has it, ahead of the page's own.
     pub keys: Keys,
+    /// Optional target (`to = "provider:..."`) for `keys` messages.
+    pub keys_to: Option<String>,
     /// Presses, drags, the wheel, dropped files and the cursor; boxed, as
     /// most stacks have none.
     pub pointer: Option<Box<Pointer>>,

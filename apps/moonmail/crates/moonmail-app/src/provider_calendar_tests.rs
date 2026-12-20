@@ -188,8 +188,9 @@ fn remote_calendar_polls_during_mail_sync_and_restores_the_selected_source() -> 
     let root = tempfile::tempdir()?;
     let account = Account::fastmail("bob@example.test")?;
     account.save(root.path())?;
+    let python = if cfg!(windows) { "python" } else { "python3" };
     let mut server = Server(
-        Command::new("python3")
+        Command::new(python)
             .arg(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../fixtures/caldav/server.py"

@@ -50,6 +50,7 @@ pub fn bearer(account: &moonmail_network::Account) -> bool {
         moonmail_network::Transport::Jmap => {
             !account.generic_jmap() || account.jmap_auth == moonmail_network::JmapAuth::Bearer
         },
+        moonmail_network::Transport::GmailRest | moonmail_network::Transport::Graph => true,
     }
 }
 
@@ -71,9 +72,9 @@ pub fn prompt_password(email: &str) -> Result<moonmail_network::SecretString> {
     Ok(entered.into())
 }
 
-/// Off macOS the desktop's own dialog asks: zenity (GNOME and others) or
-/// kdialog (KDE). The password comes back over a pipe, never an argument.
-#[cfg(not(target_os = "macos"))]
+/// On Unix off macOS the desktop's own dialog asks: zenity (GNOME and others)
+/// or kdialog (KDE). The password comes back over a pipe, never an argument.
+#[cfg(all(not(target_os = "macos"), not(windows)))]
 pub fn prompt_password(email: &str) -> Result<moonmail_network::SecretString> {
     use moonmail_network::ExposeSecret;
     const TITLE: &str = "Connect to Moonmail";
@@ -106,16 +107,103 @@ pub fn prompt_password(email: &str) -> Result<moonmail_network::SecretString> {
     anyhow::bail!("Install zenity or kdialog, which Moonmail uses to ask for passwords")
 }
 
-/// The macOS session this process runs in, for logs: only `Aqua`, the login
-/// session, can reach the Keychain and show its prompts.
+#[cfg(windows)]
+pub fn prompt_password(email: &str) -> Result<moonmail_network::SecretString> {
+    anyhow::bail!("Enter the app password from a terminal with `moonmail password {email}`")
+}
+
+/// The desktop session this process runs in, for logs: on macOS only `Aqua`,
+/// the login session, can reach the Keychain and show its prompts.
 pub fn session() -> String {
-    std::process::Command::new("/bin/launchctl")
-        .arg("managername")
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-        .unwrap_or_else(|| "unknown".to_owned())
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("/bin/launchctl")
+            .arg("managername")
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+            .unwrap_or_else(|| "unknown".to_owned())
+    }
+    #[cfg(windows)]
+    {
+        std::env::var("SESSIONNAME")
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "windows".to_owned())
+    }
+    #[cfg(all(not(target_os = "macos"), not(windows)))]
+    {
+        if let Ok(kind) = std::env::var("XDG_SESSION_TYPE")
+            && !kind.trim().is_empty()
+        {
+            return kind.trim().to_owned();
+        }
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            "wayland".to_owned()
+        } else if std::env::var_os("DISPLAY").is_some() {
+            "x11".to_owned()
+        } else {
+            "headless".to_owned()
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
+fn parse_windows_nslookup_mx(output: &str) -> String {
+    let mut lines = Vec::new();
+    for line in output.lines() {
+        let lower = line.to_ascii_lowercase();
+        let Some(pref_pos) = lower.find("mx preference =") else {
+            continue;
+        };
+        let Some(host_pos) = lower.find("mail exchanger =") else {
+            continue;
+        };
+        if host_pos <= pref_pos + "mx preference =".len() {
+            continue;
+        }
+        let pref = line[pref_pos + "mx preference =".len()..host_pos]
+            .trim()
+            .trim_end_matches(',')
+            .trim();
+        let host = line[host_pos + "mail exchanger =".len()..].trim();
+        if pref.parse::<u16>().is_ok() && !host.is_empty() {
+            lines.push(format!("{pref} {host}"));
+        }
+    }
+    lines.join("\n")
+}
+
+fn lookup_mx_records(domain: &str) -> Option<String> {
+    #[cfg(windows)]
+    {
+        let output = std::process::Command::new("nslookup")
+            .args(["-type=MX", "-timeout=2", domain])
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let parsed = parse_windows_nslookup_mx(&String::from_utf8_lossy(&output.stdout));
+        (!parsed.is_empty()).then_some(parsed)
+    }
+    #[cfg(not(windows))]
+    {
+        for program in ["/usr/bin/dig", "dig"] {
+            let Ok(output) = std::process::Command::new(program)
+                .args(["+short", "+time=2", "+tries=1", "MX", domain])
+                .output()
+            else {
+                continue;
+            };
+            if output.status.success() {
+                return Some(String::from_utf8_lossy(&output.stdout).into_owned());
+            }
+        }
+        None
+    }
 }
 
 pub fn domain_provider(domain: &str) -> Option<&'static str> {
@@ -183,13 +271,7 @@ pub fn discover(email: &str, lookup_mx: bool) -> Result<Discovery> {
         (Some(provider), "email domain")
     } else if lookup_mx {
         // Fixed executable/options, validated DNS name, bounded resolver timeout.
-        let output = std::process::Command::new("/usr/bin/dig")
-            .args(["+short", "+time=2", "+tries=1", "MX", domain])
-            .output();
-        let provider = output
-            .ok()
-            .filter(|out| out.status.success())
-            .and_then(|out| mx_provider(&String::from_utf8_lossy(&out.stdout)));
+        let provider = lookup_mx_records(domain).as_deref().and_then(mx_provider);
         (provider, "mail server records")
     } else {
         (None, "offline demo")
@@ -214,6 +296,11 @@ mod tests {
             mx_provider("10 in1-smtp.messagingengine.com.\n20 in2-smtp.messagingengine.com."),
             Some("fastmail")
         );
+        let windows_mx = parse_windows_nslookup_mx(
+            "example.org\tMX preference = 10, mail exchanger = in1-smtp.messagingengine.com\r\n\
+             example.org\tMX preference = 20, mail exchanger = in2-smtp.messagingengine.com\r\n",
+        );
+        assert_eq!(mx_provider(&windows_mx), Some("fastmail"));
         assert_eq!(mx_provider("10 evil-messagingengine.com."), None);
         assert_eq!(mx_provider("10 aspmx.l.google.com."), Some("google"));
         assert_eq!(

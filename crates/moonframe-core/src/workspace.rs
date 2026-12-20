@@ -181,6 +181,9 @@ pub struct Workspace {
     /// The catalogue previews and demos were not loaded with the rest, being
     /// hidden: they load when shown.
     demos_stale: bool,
+    /// When true (live windows), skip rendering mods that are neither mounted
+    /// in a visible view, open in a mod window, nor assigned to a region.
+    visible_mods_only: bool,
 }
 
 /// A count for each key of `app`, raised when its value changes, and one
@@ -189,6 +192,7 @@ pub struct Workspace {
 struct Versions {
     /// Same snapshot as Workspace::app, for refining changed key stamps.
     current: Rc<AppData>,
+    appearance: u64,
     // Native worker revision last installed for a host key. Kept separate
     // from cache invalidation, which compares actual data.
     sources: BTreeMap<String, crate::perf::ProviderInput>,
@@ -210,6 +214,9 @@ impl Versions {
         let keys: Vec<String> = gone.chain(changed).cloned().collect();
         for key in keys {
             self.any += 1;
+            if key == "appearance" {
+                self.appearance = self.any;
+            }
             self.keys.insert(key, self.any);
         }
     }
@@ -246,6 +253,7 @@ impl Stamp {
 /// What a view was drawn from, besides its state and props.
 #[derive(Debug)]
 struct Drawn {
+    revisions: slot::Revisions,
     style_generation: u64,
     stamp: Stamp,
     window: Option<WindowState>,
@@ -471,6 +479,7 @@ impl Workspace {
             // its Components window opens.
             demos_shown,
             demos_stale: false,
+            visible_mods_only: false,
         }
     }
 

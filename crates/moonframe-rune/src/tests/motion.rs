@@ -1,4 +1,6 @@
 //! Follow one real click through the displayed fills of four Luau rows.
+mod identity;
+
 use crate::tests::{folder, open, rect_of};
 
 const SOURCE: &str = r##"

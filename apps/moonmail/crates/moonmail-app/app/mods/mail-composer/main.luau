@@ -1,5 +1,7 @@
 local scramble_view = use "scramble-view"
 local composer = use "mail-compose-view"
+local keymap = use "keymap"
+local send_key = keymap { key = "composer.send" }
 
 -- Draft text stays in memory. Moonframe persists the table returned by update.
 local bound_draft
@@ -18,6 +20,7 @@ end
 return mod {
 	title = "Message · Moonmail",
 	window = { size = { width = 760, height = 680 }, min_size = { width = 620, height = 520 }, titlebar = "hidden", traffic_lights = { x = 20, y = 23 } },
+	keys = if send_key then { [send_key] = "send" } else nil,
 	subscribe = { "provider/mail" },
 	init = function() return { cc = false, from_open = false, from_choices = {}, send_options = false } end,
 	update = function(state, msg)

@@ -50,9 +50,10 @@ local search_partitions = use "search-partitions"
 local mailbox_views = use "mailbox-views"
 local toolbar_editor = use "toolbar-editor"
 local security_notice = use "security-notice"
-local hint = use "shortcut-hint"
 local mail_operations = use "mail-operations"
 local dry_run = use "dry-run"
+local keymap = use "keymap"
+local shortcuts_sheet = use "shortcuts-sheet"
 
 -- The Dry Run screen appears while an account is read-only or its log has entries.
 local function dry_run_visible(mail)
@@ -588,7 +589,7 @@ return component {
 						ui.row {
 							class = "safety-pill safety-pill-" .. (mail.safety.verdict or "neutral"),
 							shrink = false, align = "center",
-							tooltip = (mail.safety.title or "Message Safety") .. hint { " — Click to inspect DMARC, DKIM, SPF & route gates (⇧⌘I)", mail = mail },
+							tooltip = (mail.safety.title or "Message Safety") .. " — Click to inspect DMARC, DKIM, SPF & route gates (" .. keymap { hint = "reader.message_safety", mail = mail } .. ")",
 							msg = "open", to = "message-safety",
 							ui.icon { name = "shield", size = "small", style = { color = "safety-" .. (mail.safety.verdict or "neutral") } },
 							ui.text { mail.safety.badge or "Safety", size = "small", style = { color = "safety-" .. (mail.safety.verdict or "neutral"), weight = "semibold" } },
@@ -626,6 +627,8 @@ return component {
 				if #(mail.thread_warnings or {}) > 0 then ui.text { table.concat(mail.thread_warnings, "\n"), size = "small", tone = "muted" } else nil,
 				ui.column { grow = true, if mail.preferences and mail.preferences.reader_renderer == "native" or (mail.security or {}).in_memory then
 					ui.view { name = "mail-reader", id = "message-reader-native", props = { revision = mail.reader_revision, rich = state.rich and reader_msg.html } }
+				elseif (mail.html_url or "") == "" and (mail.plain_url or "") == "" then
+					ui.view { name = "mail-webkit-reader", id = "message-reader-webkit", props = { revision = mail.reader_revision, rich = state.rich and reader_msg.html } }
 				else ui.browser { id = "message-reader", url = if state.rich and mail.html_url ~= "" then mail.html_url else mail.plain_url } },
 			} else ui.column { class = "form", ui.text { "No message selected", tone = "muted" } }
 		end
@@ -747,7 +750,7 @@ return component {
 		local sync_status = sync.status or mail.status or "Opening local archive…"
 		local sync_schedule = sync.sync_schedule or mail.sync_schedule or ""
 		local status_bar = if is_zen then nil else ui.row { class = "status", height = 22, shrink = false, align = "center", ui.text { sync_status }, ui.spacer {}, ui.text { sync_schedule, tone = "muted" } }
-		local linux = app.window and app.window.platform == "linux"
+		local linux = app.window and (app.window.platform == "linux" or app.window.platform == "windows")
 		local zen_reading_mail = is_zen and state.pane == "mail" and state.zen_reading == true
 		local reader_msg = if zen_reading_mail then (mail.reader_selected or selected) else nil
 		local ctx = {
@@ -768,7 +771,8 @@ return component {
 		local window = if is_zen then layout_zen(ctx) else layout_classic(ctx)
 		local with_palette = if state.zen_palette == true then ui.column { grow = true, gap = "none", window, mail_command_palette(ctx) } else window
 		local content = scramble_view { tree = with_palette, enabled = mail.scrambled }
-		if not linux then return content end
-		return ui.column { grow = true, gap = "none", props.linux_menu_bar(app.window), content }
+		local sheet = if state.shortcuts_open == true then shortcuts_sheet { open = true, mail = mail, layout = layout } else nil
+		if not linux and not sheet then return content end
+		return ui.column { grow = true, gap = "none", if linux then props.linux_menu_bar(app.window) else nil, content, sheet }
 	end,
 }

@@ -55,13 +55,13 @@ pub fn transmit_queued<S: Submission, B: BlobStore>(
 }
 
 pub fn send_queued(root: &Path, id: i64) -> Result<()> {
-    send_queued_with(root, id, &Auth::new(Keychain))
+    send_queued_inner(root, id, &Auth::new(Keychain), true)
 }
 
 /// Send one queued message routing all outbox transitions through `writer` (`write_high`).
 pub fn send_queued_with_writer(root: &Path, id: i64, writer: ArchiveWriterHandle) -> Result<()> {
     let mut store = SyncStore::managed(root, writer)?;
-    send_queued_store(root, id, &Auth::new(Keychain), &mut store)
+    send_queued_store(root, id, &Auth::new(Keychain), true, &mut store)
 }
 
 fn transmit_queued_store<S: Submission, B: BlobStore>(
@@ -105,6 +105,7 @@ fn send_queued_store<C>(
     root: &Path,
     id: i64,
     auth: &Auth<C>,
+    keychain_refresh: bool,
     store: &mut SyncStore<'_>,
 ) -> Result<()>
 where
@@ -136,6 +137,34 @@ where
         transmit_queued_store(store, &access, &account.email, id, &blobs, &mut client)?;
         return Ok(());
     }
+    if account.transport == crate::Transport::GmailRest {
+        let client = if keychain_refresh {
+            crate::gmail_rest::Client::connect_live_seeded(&account, &secret)?
+        } else {
+            crate::gmail_rest::Client::connect(&account, &secret)?
+        };
+        let raw = blobs.get(&item.blob)?;
+        let (in_reply_to, references) = crate::gmail_rest::reply_headers_from_raw(&raw);
+        let thread_id = store.reader().gmail_rest_thread_for_reply(
+            &account.email,
+            in_reply_to.as_deref(),
+            &references,
+        )?;
+        let mut submission = crate::gmail_rest::GmailSubmission::new(&client, thread_id);
+        store.write_high("prepare_sent_copy", move |archive| {
+            archive.prepare_sent_copy(id, false)
+        })?;
+        transmit_queued_store(store, &access, &account.email, id, &blobs, &mut submission)?;
+        return Ok(());
+    }
+    if account.transport == crate::Transport::Graph {
+        let mut client = crate::graph::Client::connect(&account, &secret)?;
+        store.write_high("prepare_sent_copy", move |archive| {
+            archive.prepare_sent_copy(id, false)
+        })?;
+        transmit_queued_store(store, &access, &account.email, id, &blobs, &mut client)?;
+        return Ok(());
+    }
     let mut smtp = SmtpSubmission {
         account: account.clone(),
         secret: secret.clone(),
@@ -151,8 +180,27 @@ where
             archive.prepare_sent_copy(id, append)
         })?;
     }
-    transmit_queued_store(store, &access, &account.email, id, &blobs, &mut smtp)?;
-    if verify || account.sent_copy == crate::SentCopy::Append {
+    let fell_back_to_graph = if account.provider == crate::Provider::Microsoft {
+        let mut fallback = crate::graph::FallbackSubmission::new(smtp, || {
+            let token = auth.microsoft_graph_token(&account.email, crate::Service::Submit)?;
+            let mut client = crate::graph::Client::new(token)?;
+            client.write = account.write_access().ok();
+            Ok(client)
+        });
+        transmit_queued_store(store, &access, &account.email, id, &blobs, &mut fallback)?;
+        if fallback.used_fallback() {
+            store.write_high("server_saved_sent_copy", move |archive| {
+                archive.server_saved_sent_copy(id)
+            })?;
+            true
+        } else {
+            false
+        }
+    } else {
+        transmit_queued_store(store, &access, &account.email, id, &blobs, &mut smtp)?;
+        false
+    };
+    if !fell_back_to_graph && (verify || account.sent_copy == crate::SentCopy::Append) {
         let result = crate::RustImap::connect(&account, &secret).and_then(|mut incoming| {
             crate::sent_copy::save_native_store(&mut incoming, &access, &account, store, &blobs, id)
         });
@@ -163,6 +211,14 @@ where
 
 /// Send one queued message with credentials from `auth`; see `send_queued`.
 pub fn send_queued_with<C>(root: &Path, id: i64, auth: &Auth<C>) -> Result<()>
+where
+    C: crate::CredentialStore,
+    Error: From<crate::AuthError<C::Error>>,
+{
+    send_queued_inner(root, id, auth, false)
+}
+
+fn send_queued_inner<C>(root: &Path, id: i64, auth: &Auth<C>, keychain_refresh: bool) -> Result<()>
 where
     C: crate::CredentialStore,
     Error: From<crate::AuthError<C::Error>>,
@@ -192,10 +248,65 @@ where
         )?;
         return Ok(());
     }
+    if account.transport == crate::Transport::GmailRest {
+        let client = if keychain_refresh {
+            crate::gmail_rest::Client::connect_live_seeded(&account, &secret)?
+        } else {
+            crate::gmail_rest::Client::connect(&account, &secret)?
+        };
+        let blobs = FileBlobs::new(root);
+        let raw = blobs.get(&item.blob)?;
+        let (in_reply_to, references) = crate::gmail_rest::reply_headers_from_raw(&raw);
+        let thread_id = archive.gmail_rest_thread_for_reply(
+            &account.email,
+            in_reply_to.as_deref(),
+            &references,
+        )?;
+        let mut submission = crate::gmail_rest::GmailSubmission::new(&client, thread_id);
+        archive.prepare_sent_copy(id, false)?;
+        transmit_queued(
+            &archive,
+            &access,
+            &account.email,
+            id,
+            &blobs,
+            &mut submission,
+        )?;
+        return Ok(());
+    }
+    if account.transport == crate::Transport::Graph {
+        let mut client = crate::graph::Client::connect(&account, &secret)?;
+        archive.prepare_sent_copy(id, false)?;
+        transmit_queued(
+            &archive,
+            &access,
+            &account.email,
+            id,
+            &FileBlobs::new(root),
+            &mut client,
+        )?;
+        return Ok(());
+    }
     let mut smtp = SmtpSubmission {
         account: account.clone(),
         secret: secret.clone(),
     };
+    if account.provider == crate::Provider::Microsoft {
+        return send_smtp_with_graph_fallback(
+            &archive,
+            &account,
+            id,
+            &FileBlobs::new(root),
+            &mut smtp,
+            || {
+                let token = auth.microsoft_graph_token(&account.email, crate::Service::Submit)?;
+                let mut client = crate::graph::Client::new(token)?;
+                client.write = account.write_access().ok();
+                Ok(client)
+            },
+            || crate::RustImap::connect(&account, &secret),
+        );
+    }
     send_smtp_with(
         &archive,
         &account,
@@ -255,6 +366,45 @@ pub fn send_smtp_with(
     transmit_queued(archive, &access, &account.email, id, blobs, submission)?;
     if verify || account.sent_copy == crate::SentCopy::Append {
         let result = connect().and_then(|mut incoming| {
+            crate::sent_copy::save_native(&mut incoming, &access, account, archive, blobs, id)
+        });
+        result.map_err(|error| Error::SentCopyPending(Box::new(error)))?;
+    }
+    Ok(())
+}
+
+/// Complete Microsoft SMTP delivery with safe automatic fallback to Microsoft
+/// Graph `/me/sendMail` on SMTP `535 5.7.139` (`SmtpAuthOff`, strictly before
+/// `DATA`). When fallback succeeds, Sent is saved by Exchange (`SentCopy::Server`)
+/// so no duplicate IMAP Sent append is issued.
+pub fn send_smtp_with_graph_fallback(
+    archive: &Archive,
+    account: &Account,
+    id: i64,
+    blobs: &FileBlobs,
+    submission: &mut impl Submission<Error = crate::SubmitError>,
+    make_graph: impl FnOnce() -> Result<crate::graph::Client>,
+    connect_imap: impl FnOnce() -> Result<crate::RustImap>,
+) -> Result<()> {
+    let access = sendable_or_record(archive, account)?;
+    let item = archive.outbox_item(id)?;
+    if account.transport != crate::Transport::Imap
+        || item.account != account.email
+        || item.state != "queued"
+    {
+        return Err(
+            DeliveryError::<crate::SubmitError, moonmail_store::BlobError>::Ineligible.into(),
+        );
+    }
+    archive.prepare_sent_copy(id, account.sent_copy == crate::SentCopy::Append)?;
+    let mut fallback = crate::graph::FallbackSubmission::new(submission, make_graph);
+    transmit_queued(archive, &access, &account.email, id, blobs, &mut fallback)?;
+    if fallback.used_fallback() {
+        archive.server_saved_sent_copy(id)?;
+        return Ok(());
+    }
+    if account.sent_copy == crate::SentCopy::Append {
+        let result = connect_imap().and_then(|mut incoming| {
             crate::sent_copy::save_native(&mut incoming, &access, account, archive, blobs, id)
         });
         result.map_err(|error| Error::SentCopyPending(Box::new(error)))?;

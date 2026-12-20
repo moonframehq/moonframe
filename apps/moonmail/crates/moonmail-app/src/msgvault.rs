@@ -31,7 +31,7 @@ pub fn locate() -> Option<PathBuf> {
     if std::env::var_os("MOONMAIL_MSGVAULT").is_some_and(|value| value == "0") {
         return None;
     }
-    let home_dir = PathBuf::from(std::env::var_os("HOME")?);
+    let home_dir = moonmail_store::home_dir()?;
     let expand = |path: &str| match path.strip_prefix("~/") {
         Some(rest) => home_dir.join(rest),
         None if path == "~" => home_dir.clone(),

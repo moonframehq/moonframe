@@ -2,10 +2,11 @@ local scramble_view = use "scramble-view"
 local fonts = use "settings-fonts"
 local accounts = use "settings-accounts"
 local columns = use "settings-columns"
+local settings_agents = use "settings-agents"
+local keymap = use "keymap"
 local dropdown = use "dropdown"
 local layout_button = use "layout-button"
 local layout_segmented = use "layout-segmented"
-local hint = use "shortcut-hint"
 local window_close = use "window-close"
 
 local function microsoft_smtp(email)
@@ -49,7 +50,7 @@ local function port_for_mode(kind, old_mode, new_mode, port)
 end
 
 local DEFAULTS = { interface_family = ".AppleSystemUIFont", list_family = "JetBrains Mono", font_size = "12", reader_family = "Helvetica", reader_size = "12", reader_renderer = "webkit", verified_rendering = true, lookup_keys = false, collect_certificates = false, load_remote_images = false, trusted_remote_images = false, threaded = false, mark_read = true, sync_minutes = "15", app_icon = "wax-seal", layout = "mail" }
-local PAGES = { { "appearance", "Appearance", "palette", "#8b5cf6" }, { "fonts", "Fonts", "case-sensitive", "#f28b35" }, { "reading", "Reading & Lists", "list-tree", "#3894ef" }, { "junk", "Junk Mail", "shield", "#3894ef" }, { "sync", "Synchronization", "refresh-cw", "#3894ef" }, { "account", "Internet Accounts", "at-sign", "#3478f6" }, { "storage", "Storage", "archive", "#8b929b" } }
+local PAGES = { { "appearance", "Appearance", "palette", "#8b5cf6" }, { "fonts", "Fonts", "case-sensitive", "#f28b35" }, { "reading", "Reading & Lists", "list-tree", "#3894ef" }, { "junk", "Junk Mail", "shield", "#3894ef" }, { "sync", "Synchronization", "refresh-cw", "#3894ef" }, { "account", "Internet Accounts", "at-sign", "#3478f6" }, { "agents", "Agents & MCP", "bot", "#6366f1" }, { "storage", "Storage", "archive", "#8b929b" } }
 local function values(p)
 	p = p or {}
 	return { interface_family = p.interface_family or DEFAULTS.interface_family, list_family = p.list_family or DEFAULTS.list_family,
@@ -167,7 +168,7 @@ local function list_layout_picker(position, layout, mail)
 		ui.row { align = "center", shrink = false,
 			ui.column { grow = true, gap = "none",
 				ui.text { "Message list layout" },
-				ui.text { hint { "Switch anytime from the toolbar or View menu (⇧⌘L).", mail = mail }, tone = "muted", size = "small" },
+				ui.text { "Switch anytime from the toolbar or View menu (" .. keymap { hint = "view.toggle_list_position", mail = mail } .. ").", tone = "muted", size = "small" },
 			},
 			if position == "automatic" then ui.text { "Following " .. preset_name .. " (" .. preset_pos .. ")", size = "small", tone = "muted" }
 			else layout_button { layout = layout, compact = true, label = "Use " .. preset_name .. " default (" .. preset_pos .. ")", msg = { list_position = "automatic" } },
@@ -328,6 +329,8 @@ return mod {
 			elseif msg.layout then state.values.layout = msg.layout; return save(state)
 			elseif msg.sync_minutes then state.values.sync_minutes = msg.sync_minutes; return save(state)
 			elseif msg.toggle then state.values[msg.toggle] = not state.values[msg.toggle]; return save(state)
+			elseif msg.agent_preset then state.new_agent_preset = msg.agent_preset
+			elseif msg.msg == "agent-name" then state.new_agent_name = msg.value
 			elseif msg.msg == "font-search" then state.font_search = msg.value
 			elseif msg.msg == "email" then
 				-- The field repeats its value when it is enabled again after a failed
@@ -365,17 +368,19 @@ return mod {
 		local content
 		if state.page == "fonts" then content = fonts { state = state, mail = mail, layout = ui_layout }
 		elseif state.page == "account" then content = accounts { state = state, mail = mail, sync = sync, calendar = app.calendar, layout = ui_layout }
+		elseif state.page == "agents" then content = settings_agents { state = state, mail = mail, layout = ui_layout }
 		elseif state.page == "appearance" then
 			local height = (mail.preferences or {}).folder_row_height or 20
 			local list_position = (mail.preferences or {}).list_position or "automatic"
 			local function font_row(field, title, size)
 				return link_row(title, family(v[field]) .. " · " .. size .. " pt", { font_target = field })
 			end
+			local layout_hints = keymap { hint = "view.layout_mailmate", mail = mail } .. "–" .. keymap { hint = "view.layout_zen", mail = mail }
 			content = page(
 				group(
 					row("Color scheme", nil, segmented(ui_layout, { { "system", "Auto" }, { "light", "Light" }, { "dark", "Dark" } }, mode, "app:appearance")),
 					hairline(),
-					row("Window layout", hint { "Shell style. Also in the View menu (⌘1–⌘4).", mail = mail }, segmented(ui_layout, { { "mailmate", "MailMate" }, { "mail", "Mail.app" }, { "moonmail", "Moonmail" }, { "zen", "Zen" } }, v.layout, nil, 64)),
+					row("Window layout", "Shell style. Also in the View menu (" .. layout_hints .. ").", segmented(ui_layout, { { "mailmate", "MailMate" }, { "mail", "Mail.app" }, { "moonmail", "Moonmail" }, { "zen", "Zen" } }, v.layout, nil, 64)),
 					hairline(),
 					list_layout_picker(list_position, v.layout, mail),
 					hairline(),
@@ -397,7 +402,7 @@ return mod {
 				group(
 					row("Message list layout", "Left shows cards beside the reader; Top shows a MailMate-style table above the reader.", segmented(ui_layout, { { "left", "Left" }, { "top", "Top" }, { "automatic", "Preset" } }, list_position, nil, 62, "list_position")),
 					hairline(),
-					if mail.web_view == false then nil else row("Message renderer", "Native uses GPUI. WebKit preserves more of the sender’s layout.", layout_segmented {
+					if mail.web_view == false then nil else row("Message renderer", "Native draws HTML directly in GPUI via litehtml. WebKit uses the system web view.", layout_segmented {
 						layout = ui_layout, compact = true, selected = v.reader_renderer, item_width = 68,
 						options = {
 							{ id = "native", label = "Native", msg = { field = "reader_renderer", value = "native" } },

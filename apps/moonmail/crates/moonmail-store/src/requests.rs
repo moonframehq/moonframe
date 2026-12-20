@@ -18,6 +18,8 @@ pub struct AgentRequest {
     /// Unix seconds.
     pub at: i64,
     pub source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
     /// `open_draft`, `show_message`, `show_search`, `sync`, `state` (what
     /// the window shows), `action` (a UI action, as a click sends it), or
     /// `send` (a draft to send once the user approves it).
@@ -34,20 +36,33 @@ fn decode(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentRequest> {
         id: row.get(0)?,
         at: row.get(1)?,
         source: row.get(2)?,
-        kind: row.get(3)?,
-        target: row.get(4)?,
-        summary: row.get(5)?,
-        state: row.get(6)?,
-        detail: row.get(7)?,
+        agent_id: row.get(3)?,
+        kind: row.get(4)?,
+        target: row.get(5)?,
+        summary: row.get(6)?,
+        state: row.get(7)?,
+        detail: row.get(8)?,
     })
 }
 
-const SELECT: &str = "SELECT id,at,source,kind,target,summary,state,detail FROM agent_requests";
+const SELECT: &str =
+    "SELECT id,at,source,agent_id,kind,target,summary,state,detail FROM agent_requests";
 
 impl Archive {
     pub fn add_request(
         &self,
         source: &str,
+        kind: &str,
+        target: &str,
+        summary: &str,
+    ) -> Result<i64> {
+        self.add_request_for(source, None, kind, target, summary)
+    }
+
+    pub fn add_request_for(
+        &self,
+        source: &str,
+        agent_id: Option<&str>,
         kind: &str,
         target: &str,
         summary: &str,
@@ -61,8 +76,8 @@ impl Archive {
             return Err(Error::Invalid("Invalid agent request"));
         }
         self.connection.execute(
-            "INSERT INTO agent_requests(at,source,kind,target,summary) VALUES (unixepoch(),?1,?2,?3,?4)",
-            params![source, kind, target, summary],
+            "INSERT INTO agent_requests(at,source,agent_id,kind,target,summary) VALUES (unixepoch(),?1,?2,?3,?4,?5)",
+            params![source, agent_id, kind, target, summary],
         )?;
         let id = self.connection.last_insert_rowid();
         self.connection.execute(

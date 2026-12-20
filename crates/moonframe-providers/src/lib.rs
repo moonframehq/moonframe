@@ -49,6 +49,7 @@ mod asynchronous;
 mod builtin;
 #[cfg_attr(not(feature = "wasm"), allow(dead_code))]
 mod capability;
+pub mod collection;
 mod consent;
 #[cfg(feature = "desktop")]
 pub mod desktop;

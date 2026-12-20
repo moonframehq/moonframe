@@ -29,11 +29,11 @@ format-check:
     taplo fmt --check
 
 lint:
-    cargo clippy --locked --workspace --all-targets -- -D warnings
+    cargo clippy --locked -p 'moonbase*' --all-targets -- -D warnings
     cargo clippy --locked -p moonbase --no-default-features --all-targets -- -D warnings
 
 test:
-    cargo test --locked --workspace
+    cargo test --locked -p 'moonbase*'
     cargo test --locked -p moonbase --no-default-features
 
 check-file-size:
@@ -57,7 +57,7 @@ bundle:
 [macos]
 package out="target/dist":
     cargo build --locked --release -p moonbase-app
-    scripts/release/package-macos.sh {{out}} target/release/moonbase
+    scripts/release/package-macos.sh {{out}} ../../target/release/moonbase
 
 # Static checks of the release scripts and workflows; publishes nothing.
 release-check:

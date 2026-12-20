@@ -62,10 +62,15 @@ jobs:
       APP: ${{ matrix.app }}
       TASK: ${{ matrix.task }}
       CARGO_PROFILE_DEV_DEBUG: '0'
+      AWS_LC_SYS_PREBUILT_NASM: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Stop Windows Defender scanning the build
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Set-MpPreference -DisableRealtimeMonitoring $true
       - if: runner.os == 'Linux'
         run: scripts/install-linux-deps.sh
       - if: runner.os == 'Linux' && matrix.app == 'moonmail'
@@ -100,5 +105,5 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.app }}-${{ matrix.runner }}
-          path: ${{ matrix.task == 'package' && format('apps/{0}/dist/*', matrix.app) || format('apps/{0}/target/release/{1}{2}', matrix.app, matrix.app == 'msgvault' && 'msgvault-moonframe' || matrix.app, runner.os == 'Windows' && '.exe' || '') }}
+          path: ${{ matrix.task == 'package' && format('apps/{0}/dist/*', matrix.app) || format('target/release/{0}{1}', matrix.app == 'msgvault' && 'msgvault-moonframe' || matrix.app, runner.os == 'Windows' && '.exe' || '') }}
           if-no-files-found: error

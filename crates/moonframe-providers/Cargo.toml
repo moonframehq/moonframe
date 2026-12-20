@@ -64,7 +64,7 @@ moonframe-core.workspace     = true
 moonframe-desktop            = { optional = true, workspace = true }
 moonframe-provider.workspace = true
 rusqlite                     = { optional = true, workspace = true }
-rustls                       = { optional = true, workspace = true }
+rustls                       = { features = ["ring"], optional = true, workspace = true }
 secrecy                      = { optional = true, workspace = true }
 serde.workspace              = true
 serde_json.workspace         = true

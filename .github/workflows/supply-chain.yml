@@ -65,28 +65,3 @@ jobs:
             echo "provider: $(dirname "$manifest")"
             cargo deny --manifest-path "$manifest" check advisories
           done
-
-  products:
-    if: inputs.scopes == '' || contains(inputs.scopes, 'moon') || contains(inputs.scopes, 'msgvault')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
-        with:
-          tool: cargo-deny@0.20.2
-          fallback: none
-      - env:
-          SCOPES: ${{ inputs.scopes }}
-        run: |
-          for manifest in apps/*/Cargo.toml; do
-            dir=$(dirname "$manifest")
-            if [[ -n "$SCOPES" ]] && ! jq -e --arg app "$(basename "$dir")" 'index($app)' <<<"$SCOPES" >/dev/null; then
-              continue
-            fi
-            (cd "$dir" && cargo deny check advisories bans)
-          done

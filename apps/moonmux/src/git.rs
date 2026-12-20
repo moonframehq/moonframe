@@ -392,17 +392,14 @@ pub(crate) mod tests {
             .iter()
             .map(|change| (change.path.as_str(), change.status, change.untracked))
             .collect();
-        assert_eq!(
-            marks,
-            [
-                ("src/a.rs", 'M', false),
-                ("new.txt", 'A', true),
-                ("gone.rs", 'D', false),
-                ("both.rs", 'U', false),
-                ("added.rs", 'A', false),
-                ("twice.rs", 'M', false),
-            ]
-        );
+        assert_eq!(marks, [
+            ("src/a.rs", 'M', false),
+            ("new.txt", 'A', true),
+            ("gone.rs", 'D', false),
+            ("both.rs", 'U', false),
+            ("added.rs", 'A', false),
+            ("twice.rs", 'M', false),
+        ]);
         let (first, more) = status(bytes, 2);
         assert_eq!(first.len(), 2);
         assert!(more);
@@ -549,29 +546,23 @@ pub(crate) mod tests {
         at(&inner, &["add", "-A"]);
         at(&inner, &["commit", "-q", "-m", "inner"]);
         let source = inner.to_string_lossy().into_owned();
-        at(
-            &outer,
-            &[
-                "-c",
-                "protocol.file.allow=always",
-                "submodule",
-                "add",
-                "-q",
-                &source,
-                "sub",
-            ],
-        );
+        at(&outer, &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            &source,
+            "sub",
+        ]);
         at(&outer, &["commit", "-q", "-m", "outer"]);
         let sub = outer.join("sub");
         // The filter lives in the submodule's own config only.
-        at(
-            &sub,
-            &[
-                "config",
-                "filter.sub.clean",
-                &format!("touch '{}'; cat", marker.display()),
-            ],
-        );
+        at(&sub, &[
+            "config",
+            "filter.sub.clean",
+            &format!("touch '{}'; cat", marker.display()),
+        ]);
         std::fs::write(sub.join("a.txt"), "two\n").unwrap();
         let _ = std::fs::remove_file(&marker);
         // The filter is live: plain git, from the outer repository, runs it.

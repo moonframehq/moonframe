@@ -44,15 +44,34 @@ pub struct Gpg {
     keys: std::collections::BTreeMap<String, String>,
 }
 
-/// Apps opened from Finder do not inherit a shell PATH, so look in the usual
-/// install locations too.
-const FALLBACKS: &[&str] = &[
-    "/opt/homebrew/bin/gpg",
-    "/usr/local/bin/gpg",
-    "/usr/local/MacGPG2/bin/gpg2",
-    "/opt/local/bin/gpg",
-    "/usr/bin/gpg",
-];
+/// Apps opened from a desktop launcher may not inherit a shell PATH, so look
+/// in the usual install locations too.
+#[cfg(not(windows))]
+fn fallbacks() -> Vec<PathBuf> {
+    [
+        "/opt/homebrew/bin/gpg",
+        "/usr/local/bin/gpg",
+        "/usr/local/MacGPG2/bin/gpg2",
+        "/opt/local/bin/gpg",
+        "/usr/bin/gpg",
+    ]
+    .into_iter()
+    .map(PathBuf::from)
+    .collect()
+}
+
+#[cfg(windows)]
+fn fallbacks() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    for var in ["ProgramFiles(x86)", "ProgramFiles"] {
+        if let Some(base) = std::env::var_os(var).filter(|value| !value.is_empty()) {
+            let root = PathBuf::from(base);
+            paths.push(root.join("GnuPG").join("bin").join("gpg.exe"));
+            paths.push(root.join("Git").join("usr").join("bin").join("gpg.exe"));
+        }
+    }
+    paths
+}
 
 impl Gpg {
     pub fn new(program: impl Into<PathBuf>) -> Self {
@@ -66,16 +85,17 @@ impl Gpg {
 
     /// The first `gpg` on PATH, then common install locations.
     pub fn discover() -> Result<Self, GpgError> {
+        let executable = if cfg!(windows) { "gpg.exe" } else { "gpg" };
         let on_path = std::env::var_os("PATH")
             .map(|path| {
                 std::env::split_paths(&path)
-                    .map(|dir| dir.join("gpg"))
+                    .map(|dir| dir.join(executable))
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
         on_path
             .into_iter()
-            .chain(FALLBACKS.iter().map(PathBuf::from))
+            .chain(fallbacks())
             .find(|candidate| candidate.is_file())
             .map(Self::new)
             .ok_or(GpgError::Missing)

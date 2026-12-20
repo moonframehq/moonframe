@@ -48,7 +48,11 @@ fn imports_mixed_unix_snapshot_read_only() -> Result<()> {
         for subdir in ["cur", "new", "tmp"] {
             fs::create_dir_all(dir.join(subdir))?;
         }
-        fs::write(dir.join("cur/1735689600.M42.host,U=17:2,FRS"), mail)?;
+        let sep = if cfg!(windows) { ";2," } else { ":2," };
+        fs::write(
+            dir.join(format!("cur/1735689600.M42.host,U=17{sep}FRS")),
+            mail,
+        )?;
         fs::write(dir.join(".uidvalidity"), b"1735689600\n18\n")?;
         fs::write(dir.join(".mbsyncstate"), b"FarUidValidity 1735689600\n")?;
         fs::write(dir.join("tmp/delivery.eml"), b"in flight")?;
