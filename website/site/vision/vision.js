@@ -136,30 +136,37 @@
 
   // 3. Pillar III — Meridian draggable pull-down screen
   const waveEl = document.getElementById("m-wave");
+  const mStudioTime = document.getElementById("m-studio-time");
   const waveHeights = [18, 32, 48, 26, 42, 52, 30, 14, 22, 40, 46, 35, 20, 38, 48, 28, 16, 34, 44, 24];
   let waveIndex = 7;
 
-  function renderWave() {
-    waveEl.innerHTML = "";
-    waveHeights.forEach(function (h, idx) {
-      const bar = document.createElement("button");
-      bar.type = "button";
-      bar.style.height = h + "px";
-      bar.setAttribute("aria-label", "Seek studio recording to " + Math.round((idx / (waveHeights.length - 1)) * 16) + " seconds");
-      if (idx <= waveIndex) bar.className = "past";
-      bar.addEventListener("click", function () {
-        waveIndex = idx;
-        renderWave();
-        const sec = Math.round((idx / (waveHeights.length - 1)) * 16);
-        document.getElementById("m-studio-time").textContent = "0:" + (sec < 10 ? "0" + sec : String(sec)) + " / 0:16";
-      });
-      waveEl.appendChild(bar);
+  const waveButtons = waveHeights.map(function (h, idx) {
+    const bar = document.createElement("button");
+    const sec = Math.round((idx / (waveHeights.length - 1)) * 16);
+    bar.type = "button";
+    bar.style.height = h + "px";
+    bar.tabIndex = -1;
+    bar.setAttribute("aria-label", "Seek studio recording to " + sec + " seconds");
+    bar.addEventListener("click", function () {
+      waveIndex = idx;
+      updateWave();
+      mStudioTime.textContent = "0:" + (sec < 10 ? "0" + sec : String(sec)) + " / 0:16";
+    });
+    waveEl.appendChild(bar);
+    return bar;
+  });
+
+  function updateWave() {
+    waveButtons.forEach(function (bar, idx) {
+      bar.classList.toggle("past", idx <= waveIndex);
+      bar.setAttribute("aria-pressed", String(idx === waveIndex));
     });
   }
-  renderWave();
+  updateWave();
 
   const mFront = document.getElementById("m-front");
   const mStage = document.getElementById("m-stage");
+  const mBack = mStage.querySelector(".m-back");
   const mGrip = document.getElementById("m-grip");
   const mPct = document.getElementById("m-pct");
   const mTopBtn = document.getElementById("m-top");
@@ -178,7 +185,20 @@
     mTopBtn.setAttribute("aria-pressed", String(mOffset < 12));
     mSplitBtn.setAttribute("aria-pressed", String(mOffset >= 35 && mOffset <= 60));
     mStudioBtn.setAttribute("aria-pressed", String(mOffset > 70));
+
+    const rearVisible = mOffset >= 35;
+    if (mBack) {
+      mBack.inert = !rearVisible;
+      mBack.setAttribute("aria-hidden", String(!rearVisible));
+      if (!rearVisible && mBack.contains(document.activeElement)) {
+        document.activeElement.blur();
+      }
+    }
+    waveButtons.forEach(function (bar) {
+      bar.tabIndex = rearVisible ? 0 : -1;
+    });
   }
+  setMeridian(0);
 
   mTopBtn.addEventListener("click", function () { setMeridian(0); });
   mSplitBtn.addEventListener("click", function () { setMeridian(47); });
