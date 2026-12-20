@@ -427,8 +427,10 @@ fn opening_next_email_keeps_previous_reader_and_correspondence_until_loaded() ->
     );
     let initial_rev = mail.reader_revision;
 
-    // Click second email, then immediately publish BEFORE polling workers:
+    // Click an uncached second email, then immediately publish BEFORE polling workers:
     // reader_selected and related_rows MUST keep first email intact (no blanking).
+    mail.reader_cache.invalidate_all();
+    mail.related_cache.invalidate();
     mail.select(second_id, true)?;
     let mid = mail.publish_data()?;
     assert_eq!(

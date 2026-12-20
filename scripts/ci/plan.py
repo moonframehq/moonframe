@@ -26,7 +26,7 @@ class Product(NamedTuple):
 PRODUCTS = {
     # keep-sorted start
     "moonbase": Product("moonbase-app", DESKTOP),
-    "moonmail": Product("moonmail-app", (MAC, LINUX)),
+    "moonmail": Product("moonmail-app", DESKTOP),
     "moonmap": Product("moonmap-app", DESKTOP),
     "moonmux": Product("moonmux", DESKTOP),
     "msgvault": Product("msgvault-moonframe", DESKTOP),

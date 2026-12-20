@@ -272,11 +272,13 @@ yaml-rust2 = "0.13"
 # keep-sorted start
 ammonia                  = "4"
 anyhow                   = "1"
+cc                       = "1"
 chrono-tz                = "0.10"
 core-text                = "21"
 criterion                = "0.8"
 css-inline               = { default-features = false, version = "0.25" }
 flate2                   = "1"
+fontdb                   = "0.24"
 fs2                      = "0.4"
 html2text                = "0.16"
 imap                     = "=3.0.0-alpha.15"
@@ -294,6 +296,7 @@ moonmail-core            = { path = "apps/moonmail/crates/moonmail-core" }
 moonmail-crypto          = { path = "apps/moonmail/crates/moonmail-crypto" }
 moonmail-mime            = { path = "apps/moonmail/crates/moonmail-mime" }
 moonmail-network         = { path = "apps/moonmail/crates/moonmail-network" }
+moonmail-render          = { path = "apps/moonmail/crates/moonmail-render" }
 moonmail-search          = { path = "apps/moonmail/crates/moonmail-search" }
 moonmail-store           = { path = "apps/moonmail/crates/moonmail-store" }
 moonmail-test-maild      = { path = "apps/moonmail/crates/moonmail-test-maild" }
@@ -320,6 +323,10 @@ zstd                     = "0.14"
 
 [profile.dev.package."*"]
 # GPUI and Luau are unusably slow unoptimised; keep our own crates debuggable.
+opt-level = 2
+
+# Moonmail lays out and paints HTML email with it.
+[profile.dev.package.moonmail-render]
 opt-level = 2
 
 [profile.release]

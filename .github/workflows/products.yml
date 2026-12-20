@@ -62,10 +62,15 @@ jobs:
       APP: ${{ matrix.app }}
       TASK: ${{ matrix.task }}
       CARGO_PROFILE_DEV_DEBUG: '0'
+      AWS_LC_SYS_PREBUILT_NASM: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Stop Windows Defender scanning the build
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Set-MpPreference -DisableRealtimeMonitoring $true
       - if: runner.os == 'Linux'
         run: scripts/install-linux-deps.sh
       - if: runner.os == 'Linux' && matrix.app == 'moonmail'

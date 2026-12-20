@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+<body>
+  <table width="100%" bgcolor="#ffffff" cellpadding="16" cellspacing="0">
+    <tr>
+      <td>
+        <p style="margin:0 0 12px 0">
+          <img src="cid:badge" width="48" height="48" alt="Loaded Badge">
+          <img src="https://tracker.invalid/pixel.gif" width="1" height="1" alt="">
+        </p>
+        <h3 style="margin:0 0 8px 0">Embedded CID &amp; Blocked Remote Images</h3>
+        <p>The 48x48 badge above comes from an in-memory CID part. The remote hero below stays blocked and displays its alt text:</p>
+        <p><img src="https://cdn.invalid/hero.png" width="400" height="200" alt="Quarterly architecture diagram (blocked remote image)"></p>
+        <p><img src="cid:missing-part" alt="Missing CID fallback label"></p>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

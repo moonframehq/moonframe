@@ -105,7 +105,7 @@ local function scrub(node)
 		return scrub(if node.open then node.content else node[1])
 	elseif kind == "mount" and node.mod == "mail-agent" then
 		return ui.column { grow = true, padding = "normal", ui.text { "Assistant", weight = "semibold" }, ui.text { "Conversation hidden", tone = "muted" } }
-	elseif (kind == "browser" and node.id == "message-reader") or (kind == "view" and node.name == "mail-reader") then
+	elseif (kind == "browser" and node.id == "message-reader") or (kind == "view" and (node.name == "mail-reader" or node.name == "mail-webkit-reader")) then
 		-- Both reader backends show a synthetic sample without loading the mail.
 		return ui.column { grow = true, padding = "large", gap = "normal",
 			ui.text { "Nela soren," },

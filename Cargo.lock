@@ -9018,6 +9018,7 @@ dependencies = [
  "core-text",
  "css-inline",
  "flate2",
+ "fontdb 0.24.0",
  "fs2",
  "image",
  "kuchikiki",
@@ -9028,10 +9029,12 @@ dependencies = [
  "moonmail-crypto",
  "moonmail-mime",
  "moonmail-network",
+ "moonmail-render",
  "moonmail-search",
  "moonmail-store",
  "open",
  "percent-encoding",
+ "regex",
  "reqwest 0.12.28",
  "rpassword",
  "rusqlite",
@@ -9044,20 +9047,31 @@ dependencies = [
  "tokio",
  "toml 1.2.0+spec-1.1.0",
  "tracing",
+ "tracing-subscriber",
  "url",
  "uuid",
+ "winapi-util",
 ]
 
 [[package]]
 name = "moonmail-bench"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "chrono",
  "criterion",
  "moonmail-core",
  "moonmail-mime",
+ "moonmail-network",
  "moonmail-search",
  "moonmail-store",
+ "moonmail-test-maild",
+ "native-tls",
+ "rustls",
+ "serde",
+ "serde_json",
  "tempfile",
+ "tokio-rustls",
 ]
 
 [[package]]
@@ -9153,6 +9167,18 @@ dependencies = [
  "url",
  "uuid",
  "x509-parser",
+]
+
+[[package]]
+name = "moonmail-render"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "cc",
+ "image",
+ "percent-encoding",
+ "thiserror 2.0.21",
+ "url",
 ]
 
 [[package]]

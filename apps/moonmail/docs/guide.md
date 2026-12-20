@@ -3,7 +3,7 @@
 The full reference: every feature, its limits, and how to develop Moonmail.
 
 Moonmail is a runnable, local-first Rust mail client on [Moonframe](https://moonframe.dev), built around a separate
-MailMate-style **Correspondence** pane. It runs on macOS and [Linux](#linux), and includes a synthetic
+MailMate-style **Correspondence** pane. It runs on macOS, [Linux](#linux), and [Windows](#windows), and includes a synthetic
 demo, persistent mail, search, multi-provider authentication, IMAP sync, and SMTP sending.
 
 ## Start here
@@ -48,6 +48,26 @@ Shortcuts written with **⌘** in this guide use **Ctrl**, and paths under
 - **Fonts** come from fontconfig's `fc-list`.
 - **macOS only**: S/MIME, SpamSieve, the Dock badge, menu bar counts and
   `just bundle`. OpenPGP works with GnuPG installed.
+
+### Windows
+
+Shortcuts written with **⌘** in this guide use **Ctrl**, archive paths default to
+`%LOCALAPPDATA%\moonmail` (falling back to `%APPDATA%\moonmail`), and style
+configuration lives under `%APPDATA%\moonmail\style.luau`.
+
+- **Build tools**: install Visual Studio C++ Build Tools, `cmake`, and either
+  `nasm` or set `AWS_LC_SYS_PREBUILT_NASM=1` before building `aws-lc-sys`.
+- **Passwords** are kept in Windows Credential Manager. Enter app passwords from
+  a terminal with `moonmail password you@example.com` (there is no graphical
+  password prompt on Windows yet).
+- **Attachments**: **Open** hands a copy of an image, PDF or plain text file to
+  its default viewer. Save any other type first.
+- **Fonts** are discovered from system fonts via `fontdb`.
+- **Live Maildir**: uses `;2,` instead of `:2,` for flag suffixes because NTFS
+  forbids `:` in filenames.
+- **macOS only**: S/MIME, SpamSieve, the Dock badge, menu bar counts and
+  `just bundle`. OpenPGP works with GnuPG or Git for Windows's `gpg.exe`
+  installed.
 
 ### Click latency and performance logs
 
@@ -265,12 +285,12 @@ menu to go to the first, previous, or next page of messages.
 
 **Settings → Reading & Lists → Message renderer** changes the open message immediately.
 The choice is stored as `"reader_renderer": "native"` or `"reader_renderer": "webkit"`
-in the archive’s `preferences.json`. Existing and new profiles default to WebKit.
-Native draws selectable text, headings, table rows and styled boxes directly in GPUI.
-It keeps the selected message in memory. Complex layouts can differ from WebKit,
-and oversized or deeply nested documents fall back to text. Both renderers block
-remote resources. Local CID images (parts of the message itself) are shown
-automatically; remote images still need **Load images**.
+in the archive’s `preferences.json`. Linux and Windows default to Native; macOS defaults
+to WebKit while Native can be selected in Settings. Native lays out HTML and CSS off the
+UI thread with vendored BSD-3-Clause `litehtml` and draws flat display primitives directly
+in GPUI, keeping the selected message in memory with clickable external links and text
+selection. Both renderers block remote resources by default. Local CID images (parts of
+the message itself) are shown automatically; remote images still need **Load images**.
 
 **Settings → Reading & Lists → Message columns** controls main-list column order,
 visibility, and widths. From, Date, and To can be hidden; Subject stays visible

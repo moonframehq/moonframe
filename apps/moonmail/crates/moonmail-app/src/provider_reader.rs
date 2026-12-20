@@ -131,21 +131,26 @@ impl Mail {
         let opened = self.security.view(detail);
         let detail = opened.as_ref().unwrap_or(detail);
 
-        let rich = detail.html.as_deref().map(|s| {
-            crate::page::sanitize_images(
-                s,
-                self.image_state.embedded.clone(),
-                self.image_state.remote.clone(),
-            )
-        });
-        let fragments = self.reader_fragments(detail, rich);
-        let font = &self.reader_font();
         // Opened (decrypted) content never reaches WebKit, which writes files.
         let renderer = if opened.is_some() {
             Renderer::Native
         } else {
             self.preferences.reader_renderer
         };
+        let rich = detail.html.as_deref().map(|s| match renderer {
+            Renderer::Native => crate::page::sanitize_images_for_native(
+                s,
+                self.image_state.embedded.clone(),
+                self.image_state.remote.clone(),
+            ),
+            Renderer::Webkit => crate::page::sanitize_images(
+                s,
+                self.image_state.embedded.clone(),
+                self.image_state.remote.clone(),
+            ),
+        });
+        let fragments = self.reader_fragments(detail, rich);
+        let font = &self.reader_font();
         match renderer {
             Renderer::Native => {
                 let plain = if fragments.plain_is_text {
@@ -163,29 +168,41 @@ impl Mail {
                         .transpose()?
                         .map(Into::into),
                 });
+                self.web_documents.replace(Default::default());
                 self.plain_url.clear();
                 self.html_url.clear();
             },
             Renderer::Webkit => {
-                let directory = self
-                    .reader_dir
-                    .as_ref()
-                    .context("Reader directory is missing")?
-                    .path();
-                let web = |alternative| WebKit {
-                    directory,
-                    alternative,
+                self.web_documents.replace(moonframe::WebDocumentPages {
                     revision,
-                };
-                let plain_url = web("plain").prepare(&fragments.plain, font)?;
-                let html_url = fragments
-                    .rich
-                    .as_deref()
-                    .map(|s| web("message").prepare(s, font))
-                    .transpose()?
-                    .unwrap_or_default();
-                self.plain_url = plain_url;
-                self.html_url = html_url;
+                    style: crate::page::stylesheet(font).into(),
+                    plain: Some(fragments.plain.clone().into()),
+                    rich: fragments.rich.clone().map(Into::into),
+                });
+                if self.use_warm_webkit() {
+                    self.plain_url.clear();
+                    self.html_url.clear();
+                } else {
+                    let directory = self
+                        .reader_dir
+                        .as_ref()
+                        .context("Reader directory is missing")?
+                        .path();
+                    let web = |alternative| WebKit {
+                        directory,
+                        alternative,
+                        revision,
+                    };
+                    let plain_url = web("plain").prepare(&fragments.plain, font)?;
+                    let html_url = fragments
+                        .rich
+                        .as_deref()
+                        .map(|s| web("message").prepare(s, font))
+                        .transpose()?
+                        .unwrap_or_default();
+                    self.plain_url = plain_url;
+                    self.html_url = html_url;
+                }
                 self.documents.replace(NativePages::default());
             },
         }
@@ -277,8 +294,10 @@ impl Mail {
         let (send, result) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
         let stop = cancelled.clone();
+        let wake = Arc::clone(&self.wake);
         std::thread::spawn(move || {
             let _ = send.send(download(urls, &stop));
+            wake();
         });
         self.image_state.job = Some(ImageJob {
             message: detail.summary.id,

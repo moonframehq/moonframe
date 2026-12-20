@@ -171,3 +171,30 @@ fn a_view_in_a_layer_fades_with_what_it_is_in(cx: &mut TestAppContext) {
         .read_entity(&app, |app, _| app.views.layers().opacities());
     assert_eq!(opacities, [Some(0.25)]);
 }
+
+const POINTER_LIST: &str = r##"
+return mod {
+	init = function() return { log = "" } end,
+	update = function(state, msg)
+		if type(msg) == "table" and msg.phase == "down" then
+			logged(state, "row-click")
+		elseif type(msg) == "string" then
+			logged(state, msg)
+		end
+	end,
+	view = function(state)
+		return shell(state, ui.column { class = "list-pane", keys = { down = "next", up = "prev" },
+			ui.row { class = "row-item", height = 40, pointer = { press = "row" }, ui.text { "Row 1" } },
+		})
+	end,
+}
+"##;
+
+#[gpui_kit::test]
+fn a_column_takes_its_keys_after_clicking_a_pointer_row(cx: &mut TestAppContext) {
+    let mut window = open(cx, POINTER_LIST);
+    window.click("row-item");
+    window.keys("down");
+    window.keys("up");
+    assert_eq!(window.log(), "|row-click|next|prev");
+}

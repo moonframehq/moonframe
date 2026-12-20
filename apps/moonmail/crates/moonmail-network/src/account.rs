@@ -97,6 +97,7 @@ pub enum Transport {
     #[default]
     Imap,
     Jmap,
+    Graph,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,6 +139,13 @@ enum SavedAccounts {
 impl Account {
     pub fn fastmail(email: &str) -> Result<Self> {
         Self::preset(Provider::Fastmail, email)
+    }
+
+    pub fn microsoft_graph(email: &str) -> Result<Self> {
+        let mut account = Self::preset(Provider::Microsoft, email)?;
+        account.transport = Transport::Graph;
+        account.sent_copy = SentCopy::Server;
+        Ok(account)
     }
 
     pub fn preset(provider: Provider, email: &str) -> Result<Self> {
@@ -183,7 +191,11 @@ impl Account {
         Ok(Self {
             email: email.to_owned(),
             provider,
-            transport: Transport::Imap,
+            transport: if provider == Provider::Microsoft {
+                Transport::Graph
+            } else {
+                Transport::Imap
+            },
             imap_host: imap.into(),
             imap_port: 993,
             imap_tls: TlsMode::Implicit,
@@ -192,7 +204,10 @@ impl Account {
             smtp_port,
             smtp_tls,
             smtp_username: String::new(),
-            sent_copy: if matches!(provider, Provider::Google | Provider::Fastmail) {
+            sent_copy: if matches!(
+                provider,
+                Provider::Google | Provider::Fastmail | Provider::Microsoft
+            ) {
                 SentCopy::Server
             } else {
                 SentCopy::Append
@@ -255,10 +270,30 @@ impl Account {
         if self.transport == Transport::Jmap {
             return self.validate_jmap();
         }
+        if self.transport == Transport::Graph {
+            return self.validate_graph();
+        }
         if !self.jmap_url.is_empty() || !self.jmap_username.is_empty() {
             return Err(Error::Invalid("JMAP settings require the JMAP transport"));
         }
         self.validate_servers()
+    }
+
+    fn validate_graph(&self) -> Result<()> {
+        if self.provider != Provider::Microsoft {
+            return Err(Error::Invalid(
+                "Microsoft Graph is available only for Microsoft accounts",
+            ));
+        }
+        if !self.jmap_url.is_empty()
+            || self.jmap_auth != JmapAuth::Bearer
+            || !self.jmap_username.is_empty()
+        {
+            return Err(Error::Invalid(
+                "JMAP settings are not used with Microsoft Graph",
+            ));
+        }
+        self.validate_common()
     }
 
     fn validate_jmap(&self) -> Result<()> {
