@@ -4,6 +4,7 @@ import csv
 import json
 from math import ceil
 from pathlib import Path
+import re
 from statistics import median
 import sys
 
@@ -21,7 +22,15 @@ def require(condition, reason):
 
 
 def read(path):
-    return [json.loads(line) for line in path.read_text().splitlines()]
+    rows = []
+    for number, line in enumerate(path.read_text().splitlines(), 1):
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError as error:
+            raise ValueError(f"{path}:{number}: {error}") from error
+        require(isinstance(row, dict), f"{path}:{number}: expected a record")
+        rows.append(row)
+    return rows
 
 
 def summary(label, metric, values):
@@ -31,14 +40,47 @@ def summary(label, metric, values):
             p95, p99, max(values)]
 
 
-def report(raw):
-    samples = {}
+def builds(raw):
     binaries = {}
     for line in (raw / "builds.sha256").read_text().splitlines():
         digest, name = line.split()
         if name in {"gpui", "rune"}:
+            require(name not in binaries and re.fullmatch("[0-9a-f]{64}", digest),
+                    "duplicate or invalid release hash")
             binaries[name] = digest
     require(binaries.keys() == {"gpui", "rune"}, "missing release hashes")
+    require(len(set(binaries.values())) == 2, "identical binaries")
+    return binaries
+
+
+def check_launch(row, processes):
+    app, worker = row["pid"], row["worker"]
+    require(all(type(v) is int and v > 0 for v in
+                (app, worker, row["visible"], row["waiting"], *row["gate"])),
+            "invalid process or timestamp")
+    require(type(row["block"]) is int, "invalid block")
+    require(app != worker and not processes.intersection((app, worker)), "reused PID")
+    processes.update((app, worker))
+
+
+def check_trace(trace):
+    # The observer takes the reference before posting, but the guest display
+    # timestamp can lead the callback. Reject references over 50 ms away.
+    frames = trace["frames"]
+    require(frames and type(trace["post"]) is int and all(
+        type(v) is int for frame in frames for v in frame), "missing or invalid frames")
+    require(len(frames[0]) == 7 and all(0 <= v <= 255 for v in frames[0][1:]),
+            "invalid reference")
+    require(abs(trace["post"] - frames[0][0]) <= 50_000, "stale reference")
+    requests = trace["requests"]
+    require(all(len(q) == 4 and all(type(v) is int for v in q[:3]) for q in requests),
+            "invalid request")
+    require(not requests or any(q[3] is False for q in requests), "only stale replies")
+
+
+def provider_samples(raw):
+    samples = {}
+    binaries = builds(raw)
     rpc = {}
     previous = 0
     processes = set()
@@ -49,22 +91,27 @@ def report(raw):
         require(len(rows) == len(order), "incomplete block")
         for row, arm in zip(rows, order):
             host, active, stalled = arm
-            require((row["host"], row["active"], row["stalled"]) == arm
+            require(row["host"] == host and row["active"] is active and row["stalled"] is stalled
                     and row["block"] == block, "wrong arm")
-            require(binaries[host] == row["sha256"]
-                    and row["pid"] not in processes, "build or PID changed")
-            processes.add(row["pid"])
-            require(previous < row["start"] < row["visible"]
+            check_launch(row, processes)
+            require(binaries[host] == row["sha256"], "build changed")
+            require(type(row["start"]) is int and previous < row["start"] < row["visible"]
                     and (row["x"], row["y"]) == (640, 116 if host == "gpui" else 84), "wrong launch")
             idle = row["idle"]
             before, after = idle["before"], idle["after"]
             times = idle["complete_us"]
+            require(times and all(type(t) is int for t in times)
+                    and all(a < b for a, b in zip(times, times[1:])), "invalid idle samples")
+            require(all(type(before[k]) is int and type(after[k]) is int
+                        and 0 <= before[k] <= after[k]
+                        for k in ("us", "interrupt", "package", "user_ns", "system_ns")),
+                    "invalid idle counters")
             require(row["visible"] < times[0] < before["us"]
                     and after["us"] - before["us"] >= 1_000_000, "invalid idle")
             released, ack = row["gate"]
             require(row["start"] < row["waiting"] < released < ack and row["waiting"] < before["us"]
                     and (stalled or ack < before["us"]), "unverified provider")
-            previous = after["us"]
+            previous = max(after["us"], times[-1])
             arm_data = samples.setdefault(arm, {})
             arm_data[block, -1] = dict(
                 launch=(row["visible"] - row["start"]) / 1000,
@@ -76,6 +123,7 @@ def report(raw):
             )
             require(len(row["traces"]) == 9, "missing clicks")
             for click, trace in enumerate(row["traces"]):
+                check_trace(trace)
                 require(previous < min(trace["post"], trace["frames"][0][0]), "overlapping clicks")
                 timing = crossing(trace, click % 2 == 0, picked=True)
                 previous = trace["frames"][-1][0]
@@ -95,7 +143,12 @@ def report(raw):
                     stats["before_first"] += requests[0][2] < trace["post"] + timing["first"]
                 arm_data[block, click] = {k: timing[k] / 1000 for k in ("first", "near")}
             require(not stalled or previous < released, "stall ended early")
-    require(len(set(binaries.values())) == 2, "identical binaries")
+            previous = max(previous, ack)
+    return samples, binaries, rpc
+
+
+def report(raw):
+    samples, binaries, rpc = provider_samples(raw)
     for host in ("gpui", "rune"):
         for active, stalled in ARMS:
             data = samples[host, active, stalled]
