@@ -209,12 +209,22 @@ local function action(state: State, msg: any): {any}?
 	return nil
 end
 
-local function cabinet(state: State): Child
+-- The list, draft and transport keep their full height throughout review.
+local function layout_info(layout: any): Child
+	if not layout or layout.summary or layout.title == "" then return ui.spacer() end
+	return ui.column {
+		grow = true, gap = "none", style = { padding = { 0, 12 } },
+		ui.text { `Cabinet   /   {layout.title}`, weight = "semibold", size = "small", style = { color = "#ffca58" } },
+		ui.text { layout.detail, size = "small", style = { color = "#b9e3db" } },
+	}
+end
+
+local function cabinet(state: State, layout: any): Child
 	local rows: {Child} = {}
 	for _, file in state.files do
 		local picked = file.key == state.selected
 		table.insert(rows, ui.row {
-			key = file.key, class = "recording", height = 40, shrink = false, align = "center", cursor = "pointer", msg = { select = file.key },
+			key = file.key, class = "recording", height = if layout then layout.height else 40, shrink = false, align = "center", cursor = "pointer", msg = { select = file.key },
 			style = { gap = 10, padding = { 0, 10 }, radius = 7, background = if picked then "accent/15" else nil },
 			ui.icon { if file.wav then "audio-lines" else "file", tone = if file.wav then "accent" else "muted" },
 			ui.text { file.name, truncate = true, weight = if picked then "semibold" else "normal" },
@@ -227,9 +237,10 @@ local function cabinet(state: State): Child
 		grow = true, style = { padding = 14, gap = 8, radius = 12, background = "background" },
 		ui.row { align = "center", gap = "small",
 			ui.icon { "folder-open", tone = "accent" }, ui.text { "Cabinet", weight = "semibold", size = 16 },
+			if layout and layout.summary then ui.badge { layout.title, tone = "accent" } else nil,
 			ui.spacer(), ui.text { `Recordings  /  {state.total}`, tone = "muted", size = "small" },
 		},
-		ui.column { grow = true, scroll = "y", scroll_to = if row then row.key else nil, gap = "none", table.unpack(rows) },
+		ui.column { key = "cabinet-list", grow = true, scroll = "y", scroll_to = if row then row.key else nil, gap = "none", table.unpack(rows) },
 		ui.text {
 			if state.unavailable then "Can’t read Recordings. Check the folder and its permissions."
 			elseif state.total > #rows then "Showing the first 128 entries"
@@ -282,7 +293,7 @@ local function shelf(state: State): Child
 		})
 	end
 	return ui.column {
-		height = 150, shrink = false, style = { padding = 14, radius = 12, background = "background", gap = 6 },
+		height = 126, shrink = false, style = { padding = { 10, 14 }, radius = 12, background = "background", gap = 6 },
 		ui.row { align = "center", gap = "small",
 			ui.icon { "layers", tone = "accent" }, ui.text { "Shared shelf", weight = "semibold", size = 16 },
 			ui.badge { tostring(#rows) }, ui.spacer(),
@@ -417,17 +428,25 @@ return mod<<State>> {
 			return state, action(state, msg)
 		end
 	end,
-	view = function(state: State)
+	view = function(state: State, app: any)
+		local layout = app.room_layout
 		return ui.column {
 			grow = true, style = { background = "#073947", padding = 16, gap = 12 },
-			ui.row { align = "center", gap = "small",
+			ui.row { align = "center", gap = "small", height = 40, shrink = false,
 				ui.icon { "audio-waveform", size = 24, style = { color = "#ffca58" } },
-				ui.text { "Listening Room", style = { color = "#fffefa" }, size = 21, weight = "semibold" }, ui.spacer(),
-				ui.text { if state.online then "Local session" else "Waiting for workbench host", style = { color = "#b9e3db" }, size = "small" },
+				ui.text { "Listening Room", style = { color = "#fffefa" }, size = 21, weight = "semibold" },
+				layout_info(layout),
+				if layout then ui.column {
+					width = if layout.mac then 300 else 390, height = 32, shrink = false,
+					ui.view { name = "room_layout", id = "room_layout", props = layout.serial },
+				} else nil,
+				if not layout or layout.summary or layout.title == "" then ui.text {
+					if state.online then "Local session" else "Waiting for workbench host", style = { color = "#b9e3db" }, size = "small",
+				} else nil,
 			},
 			if state.error then ui.text { failures[state.error] or state.error, style = { color = "#ffca58" } } else nil,
 			ui.row { grow = true, style = { gap = 12 },
-				ui.column { width = 430, style = { gap = 12 }, cabinet(state), player(state) },
+				ui.column { width = 430, style = { gap = 12 }, cabinet(state, layout), player(state) },
 				ui.column { grow = true, style = { padding = 16, radius = 12, gap = 12, background = "background" },
 					ui.row { align = "center", gap = "small", ui.icon { "notebook-pen", tone = "accent" },
 						ui.text { "Notes", size = 16, weight = "semibold" } },
