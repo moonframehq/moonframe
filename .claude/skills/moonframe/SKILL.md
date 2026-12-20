@@ -3713,6 +3713,15 @@ use the bundled `player-transport` component for inline and detached mod-window
 controls (`mount`, `control`, `visibility`, `unmount`), keeping unknown schema
 versions in a safe unavailable state.
 
+For a host-defined local control, use `moonframe_desktop::LocalComponent<C>`
+on a worker with a small scalar projection and a typed `LocalCommand` enum.
+Intersect the descriptor with a host-created mount policy, authenticate the
+sender outside the message and dispatch against the delivered revision.
+Drain only visible updates, revoke on close and remount after reload.
+See [Listening Room](../../../examples/desktop-workbench/README.md) and the
+local component section of `docs/desktop-commands.md`. No extra provider
+capabilities or WIT changes are needed.
+
 The paired [Player example](../../../examples/player/README.md) exercises
 the same command on GPUI and Rune. Keep the ordinary Open route available
 when there is no bound player. Never choose a helper executable in Luau.

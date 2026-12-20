@@ -1,13 +1,17 @@
 use {
-    super::{cabinet::Catalog, player::Player},
+    super::{cabinet::Catalog, controls::VIEW, player::Player},
     moonframe_core::{Data, SHELL},
     moonframe_desktop::{
         AppDescriptor, AppId, AppIdentity, AppPolicy, Choice, Client, CommandHandler, CommandSpec,
         DesktopClient, DesktopRuntime, Error, Grant, HostId, Invocation, Kind, OperationId,
-        ProviderId, RequestId, ShelfItem, ShelfItemId, State,
+        ProviderId, RequestId, ShelfItem, ShelfItemId, State, TransportCommand,
     },
-    moonframe_providers::{Handle, Native},
-    std::{collections::BTreeMap, path::PathBuf, sync::Arc},
+    moonframe_providers::{Handle, Native, Origin},
+    std::{
+        collections::BTreeMap,
+        path::PathBuf,
+        sync::{Arc, PoisonError},
+    },
 };
 
 pub(super) struct Host {
@@ -19,6 +23,7 @@ pub(super) struct Host {
 struct Active {
     client: Client,
     _grant: Grant,
+    origin: Origin,
     op: OperationId,
 }
 
@@ -138,6 +143,7 @@ impl Session {
         self.active = Some(Active {
             client,
             _grant: grant,
+            origin: ui.origin(),
             op,
         });
         Ok(())
@@ -170,10 +176,48 @@ impl Session {
         .map_err(|_| Error::Unavailable)
     }
 
+    fn detached(&self, ui: &Handle, from: &str, msg: &Data) -> Result<(), Error> {
+        let (command, delivery) = self
+            .player
+            .controls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .request(ui.origin(), from, msg)?;
+        if let Some(update) = delivery {
+            update.send(ui);
+        }
+        let Some(command) = command else {
+            return Ok(());
+        };
+        let ctrl = self.player.control().ok_or(Error::Unavailable)?;
+        match command {
+            TransportCommand::Pause => ctrl.pause(),
+            TransportCommand::Resume => ctrl.resume(),
+            TransportCommand::Seek { frame } => ctrl.seek(frame),
+            TransportCommand::Stop => return Err(Error::Denied),
+        }
+        .map_err(|_| Error::Unavailable)
+    }
+
     fn receive(&mut self, ui: &Handle, msg: &Data, silent: bool) -> Result<(), Error> {
         let word = |k| msg.get(k).and_then(Data::as_str).ok_or(Error::Invalid);
         let action = word("action")?;
         match action {
+            "mount" | "unmount" => {
+                let active = self.active.as_ref().ok_or(Error::Stale)?;
+                if active.origin != ui.origin() {
+                    return Err(Error::Denied);
+                }
+                let delivery = self
+                    .player
+                    .controls
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .shell(ui.origin(), msg)?;
+                if let Some(update) = delivery {
+                    update.send(ui);
+                }
+            },
             "sync" => {
                 self.snapshot(ui, silent)?;
                 self.catalog.send_listing(ui);
@@ -250,6 +294,12 @@ impl Native for Host {
     fn tick(&mut self, _: &Handle) {}
 
     fn receive(&mut self, ui: &Handle, from: &str, msg: Data) {
+        if from == VIEW {
+            if let Some(session) = &self.session {
+                let _ = session.detached(ui, from, &msg);
+            }
+            return;
+        }
         if from != SHELL {
             return;
         }

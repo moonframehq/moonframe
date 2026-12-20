@@ -43,10 +43,11 @@ pub use {
         InstanceId, Invocation, Offer, Scope,
     },
     component::{
-        ComponentExport, ComponentId, ComponentRegistry, ComponentSpec, ExportId, MountBinding,
-        MountId, MountedComponent, PLAYER_TRANSPORT_ID, PLAYER_TRANSPORT_VERSION, SizeConstraints,
-        StateSchema, TransportCommand, TransportCommandKind, TransportController,
-        TransportSnapshot, TransportState,
+        ComponentExport, ComponentId, ComponentRegistry, ComponentSpec, ExportId, LocalCommand,
+        LocalComponent, LocalUpdate, LocalValue, MountBinding, MountId, MountedComponent,
+        PLAYER_TRANSPORT_ID, PLAYER_TRANSPORT_VERSION, SizeConstraints, StateSchema,
+        TransportCommand, TransportCommandKind, TransportController, TransportSnapshot,
+        TransportState,
     },
     document::{
         ConflictChoice, Document, DocumentChange, DocumentHistory, DocumentSnapshot, DocumentState,

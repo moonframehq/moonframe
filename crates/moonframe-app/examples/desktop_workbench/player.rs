@@ -1,5 +1,6 @@
 //! The child only receives the admitted WAV snapshot and transport commands.
 use {
+    super::controls::Controls,
     moonframe_audio::{
         AudioBackend, CaptureStream, DeviceInfo, PlaybackStream, PreviewError, PreviewPlayer,
         SystemBackend,
@@ -147,6 +148,7 @@ pub(super) fn serve(silent: bool) -> ExitCode {
 pub(super) struct Player {
     ui: Handle,
     control: Arc<Mutex<Option<PeerControl>>>,
+    pub(super) controls: Arc<Mutex<Controls>>,
 }
 
 impl Player {
@@ -154,6 +156,7 @@ impl Player {
         Self {
             ui: ui.clone(),
             control: Arc::default(),
+            controls: Arc::default(),
         }
     }
 
@@ -193,6 +196,14 @@ impl Player {
                 }
             },
             |s| {
+                let delivery = self
+                    .controls
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .progress(&op, s);
+                if let Some(update) = delivery {
+                    update.send(&self.ui);
+                }
                 self.ui.send(
                     SHELL,
                     Data::map([
@@ -236,6 +247,10 @@ impl CommandHandler for Player {
                     .control
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner) = None;
+                *player
+                    .controls
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = Controls::default();
                 let (state, problem) = match result {
                     Ok(Outcome::Completed) => {
                         report.complete();
