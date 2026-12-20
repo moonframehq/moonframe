@@ -1,6 +1,20 @@
+// The download for this visitor's system goes first and stands out; the
+// others stay beside it. Without JavaScript all three look the same.
+{
+  const agent = navigator.userAgentData?.platform || navigator.platform || navigator.userAgent;
+  const system = /mac|iphone|ipad/i.test(agent) ? "mac" : /win/i.test(agent) ? "exe"
+    : /linux|x11|cros/i.test(agent) && !/android/i.test(navigator.userAgent) ? "linux" : "";
+  for (const row of system ? document.querySelectorAll(".get") : []) {
+    const mine = row.querySelector(`[data-os="${system}"]`);
+    if (!mine) continue;
+    mine.classList.add("primary");
+    row.prepend(mine);
+    row.dataset.detected = system;
+  }
+}
 // Each caption is a full-size link. Enhance the plate in place and share
 // its selection with the larger view, including when the dialog closes.
-{
+if (document.querySelector("dialog")) {
   const dialog = document.querySelector("dialog");
   const frame = document.querySelector(".frame");
   const links = [...document.querySelectorAll("figcaption a")];

@@ -41,11 +41,22 @@ nav:not(.mast-nav) a:last-child, .label, .card span, .heading i { color:var(--ru
 .cards { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:6% }
 .card, .others { border-top:1px solid; padding:clamp(24px,3vw,48px) 0 }
 .card img { width:100%; aspect-ratio:1.59; object-fit:contain; margin-bottom:20px; filter:drop-shadow(0 10px 14px #39250f20) }
-.card:hover { text-decoration:none; color:inherit }
 .card h2 { margin:9px 0; display:flex; justify-content:space-between }
 .card h2 span { font:.65em var(--sans) }
-.card:hover h2 { color:var(--rust) }
 .card p { font-size:clamp(18px,1.5vw,24px); line-height:1.4; max-width:48ch }
+.card > a { display:block }
+.card > a:hover { text-decoration:none; color:inherit }
+.card > a:hover h2 { color:var(--rust) }
+.get { display:flex; flex-wrap:wrap; gap:10px; font:500 15px var(--sans) }
+.card .get { margin-top:18px; gap:8px 22px; color:var(--rust); font:500 15px var(--sans) }
+.card .get span, .hero .get span { opacity:.75 }
+.card .get .primary { font-weight:700 }
+.hero .get { margin:32px 0 0 }
+.hero .get .button { padding:13px 18px; border:2px solid var(--rust) }
+.hero .get[data-detected] .button:not(.primary) { background:none; color:var(--rust) }
+.hero .get[data-detected] .button:not(.primary):hover { background:#a6371d14 }
+.hero .get .pending { background:none; color:var(--muted); border-color:var(--rule); cursor:default }
+.hero .get + .actions { margin-top:18px }
 .others { border-bottom:1px solid }
 .others p { margin:12px 0 20px }
 .others div { display:flex; gap:14px 25px; flex-wrap:wrap; color:var(--rust); font:500 16px var(--sans) }
@@ -97,6 +108,7 @@ dialog button:hover { color:var(--paper) }
   figcaption .label { display:none }
   .actions { gap:14px }
   .button { padding:12px 16px }
+  .hero .get .button { padding:11px 14px }
   .heading .seal { right:0; top:10% }
 }
 @media (max-width:800px) {

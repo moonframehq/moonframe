@@ -7,7 +7,9 @@ its moonframe.toml, so an app opts in on a line of its own.
 
 A released app must run on a clean machine. `--check` cannot see a provider
 whose runtime is missing, so this refuses a process provider that needs
-anything but a shell, in the app or in a package it requires.
+anything but a shell, in the app or in a package it requires, unless the
+app's [release] `optional` names it: a provider behind one tool, which says
+what it needs when it can't start, while the rest of the app works without it.
 """
 
 import json
@@ -35,9 +37,11 @@ def folders(app, data):
             yield (app / wanted).resolve()
 
 
-def runtimes(folder):
+def runtimes(folder, optional=()):
     """What the folder's process providers run on, other than a shell."""
     for provider in sorted(folder.glob("providers/*/provider.toml")):
+        if provider.parent.name in optional:
+            continue
         data = manifest(provider)
         command = data.get("command") or []
         if data.get("kind") == "process" and command and command[0] not in SHELLS:
@@ -61,7 +65,11 @@ def apps():
         description = release.get("description", "")
         if not description or len(description) > 80 or '"' in description or "\\" in description:
             raise SystemExit(f"{path}: [release] description must be one plain line of 80 at most")
-        problems = [p for folder in folders(app, data) for p in runtimes(folder)]
+        optional = set(release.get("optional", []))
+        unknown = sorted(o for o in optional if not (app / "providers" / o / "provider.toml").is_file())
+        if unknown:
+            raise SystemExit(f"{path}: [release] optional names no provider of the app: {', '.join(unknown)}")
+        problems = [p for folder in folders(app, data) for p in runtimes(folder, optional if folder == app else ())]
         if problems:
             raise SystemExit(f"{path}: a released app needs nothing installed: " + "; ".join(problems))
         title = data["app"].get("title", name)

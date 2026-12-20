@@ -1,11 +1,13 @@
 {
   "release": "1.10.0",
+  "missing": ["exe", "mac"],
   "collection": [
     {
       "id": "moonmap",
       "title": "Moonmap",
       "repository": "moonframehq/moonmap",
       "version": "1.0.1",
+      "missing": ["exe"],
       "category": "Desktop maps",
       "intro": "A desktop atlas for finding new places, tracing routes and wandering at street level.",
       "features": [
@@ -77,6 +79,26 @@
       ],
       "note": "Folio opens with sample documents. Start a new one from the library.",
       "data": "Edits save automatically to local Markdown files. A recovery journal protects changes still waiting to be written."
+    },
+    {
+      "id": "cabinet",
+      "category": "File browser",
+      "since": "1.11.0",
+      "intro": "Browse your files in icons, a list, columns or a gallery. Press Space to preview a file.",
+      "features": [
+        ["Pick a view", "Switch between icons, a sortable list, Miller columns and a gallery with a filmstrip. Each folder remembers how you left it."],
+        ["Look before you open", "Press Space for Quick Look on images, text, code and more. Open folders in tabs and keep each one’s history."],
+        ["See what takes space", "Open the Storage Map for any folder. Copy and move with progress, undo and Put Back from the Trash."]
+      ],
+      "screens": [
+        ["List", "/img/full/cabinet.png", "A Studio folder in list view, with the sidebar of favorites, locations and tags"],
+        ["Icons", "icons.png", "Folders in icon view, with the icon size slider"],
+        ["Columns", "columns.png", "Miller columns drilling into nested folders with a preview"],
+        ["Gallery", "gallery.png", "A large preview of the selected folder above a filmstrip"],
+        ["Storage Map", "storage.png", "A storage map beside an image folder in dark mode"]
+      ],
+      "note": "Search Folder, Recent Changes, Media Preview and Developer tools need Python 3. Browsing, previews and file operations need nothing else.",
+      "data": "Cabinet works on your files in place. Renames, moves on one drive and Trash can be undone until you quit."
     },
     {
       "id": "moonmail",
