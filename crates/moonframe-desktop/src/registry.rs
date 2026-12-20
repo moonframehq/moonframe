@@ -298,8 +298,12 @@ impl Registry {
         self.approve(client, registration, None, None)
     }
 
+    pub(crate) fn owns(&self, client: &Client) -> bool {
+        Arc::ptr_eq(&self.0, &client.0.shared)
+    }
+
     fn check_scope(&self, client: &Client, registration: &Registration) -> Result<(), Error> {
-        if !Arc::ptr_eq(&self.0, &client.0.shared) || !Arc::ptr_eq(&self.0, &registration.shared) {
+        if !self.owns(client) || !Arc::ptr_eq(&self.0, &registration.shared) {
             return Err(Error::Denied);
         }
         Ok(())
@@ -354,12 +358,13 @@ impl Registration {
             handler.enabled = enabled;
         }
     }
-}
 
-impl Drop for Registration {
-    fn drop(&mut self) {
+    // An overlapping describe may still hold an Arc after its app exits.
+    pub(crate) fn unregister(&self) {
         let mut store = lock(&self.shared.store);
-        let handler = store.handlers.remove(&self.target);
+        let Some(handler) = store.handlers.remove(&self.target) else {
+            return;
+        };
         for epoch in store.epochs.values_mut() {
             epoch.revoke(Some(&self.target));
             for record in epoch
@@ -374,6 +379,12 @@ impl Drop for Registration {
         }
         drop(store);
         drop(handler);
+    }
+}
+
+impl Drop for Registration {
+    fn drop(&mut self) {
+        self.unregister();
     }
 }
 

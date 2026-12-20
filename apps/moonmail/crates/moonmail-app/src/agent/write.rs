@@ -498,6 +498,94 @@ pub fn call(
                 undo: None,
             }
         },
+        "hook_save" => {
+            let mailbox = args.integer("mailbox")?;
+            let account = if let Some(mailbox_id) = mailbox {
+                let folder = archive
+                    .mailboxes()?
+                    .into_iter()
+                    .find(|folder| folder.id == mailbox_id)
+                    .context("No folder with that ID")?;
+                access.require(&folder.account, Capability::Rules)?;
+                folder.account
+            } else {
+                access.require_any(Capability::Rules)?;
+                String::new()
+            };
+            let source = args.text("query").unwrap_or_default();
+            let predicate = if source.trim().is_empty() {
+                None
+            } else {
+                Some(moonmail_search::parse_query(source)?)
+            };
+            let (profile, mail_scope) = crate::hooks::parse_profile_and_scope(
+                args.text("profile"),
+                args.text("mail_scope"),
+            )?;
+            let hook = moonmail_store::AiHook {
+                id: args.integer("id")?.unwrap_or(0),
+                revision: args.integer("revision")?.unwrap_or(0),
+                name: args.required("name")?.trim().into(),
+                enabled: args.boolean("enabled")?.unwrap_or(false),
+                armed_at: 0,
+                mailbox,
+                smart_mailbox: args.integer("smart_mailbox")?,
+                source: source.into(),
+                predicate,
+                runner: args.text("runner").unwrap_or("auto").trim().into(),
+                model: args.text("model").unwrap_or_default().trim().into(),
+                command: args.text("command").unwrap_or_default().trim().into(),
+                prompt: args.required("prompt")?.trim().into(),
+                profile,
+                mail_scope,
+                unread_only: args.boolean("unread_only")?.unwrap_or(true),
+                timeout_secs: u32::try_from(
+                    args.integer("timeout_secs")?.unwrap_or(90).clamp(5, 600),
+                )
+                .unwrap_or(90),
+                max_per_hour: u32::try_from(
+                    args.integer("max_per_hour")?.unwrap_or(30).clamp(1, 500),
+                )
+                .unwrap_or(30),
+            };
+            let id = archive.save_ai_hook(&hook)?;
+            WriteOutcome {
+                value: json!({ "id": id, "enabled": hook.enabled, "profile": hook.profile, "mail_scope": hook.mail_scope }),
+                summary: format!("Saved AI hook “{}”", hook.name),
+                account,
+                undo: None,
+            }
+        },
+        "hook_delete" => {
+            access.require_any(Capability::Rules)?;
+            let id = args.required_integer("id")?;
+            archive.delete_ai_hook(id, args.required_integer("revision")?)?;
+            WriteOutcome {
+                value: json!({ "deleted": id }),
+                summary: format!("Deleted AI hook {id}"),
+                account: String::new(),
+                undo: None,
+            }
+        },
+        "hook_test" => {
+            let hook_id = args.required_integer("hook")?;
+            let msg_id = args.message("message")?;
+            let account = archive.message_account(msg_id)?;
+            access.require(&account, Capability::Rules)?;
+            let queue_id = archive.enqueue_manual_hook(hook_id, msg_id)?;
+            WriteOutcome {
+                value: json!({ "queued": queue_id, "hook": hook_id, "message": msg_id }),
+                summary: format!(
+                    "Queued manual test for AI hook {hook_id} on message {}",
+                    msg_id.0
+                ),
+                account,
+                undo: None,
+            }
+        },
+        "hook_summary" => {
+            bail!("`hook_summary` is only available inside an active scoped AI hook run")
+        },
         _ => bail!("Unknown tool `{name}`"),
     })
 }

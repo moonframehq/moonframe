@@ -188,6 +188,9 @@ impl Mail {
             return Ok(false);
         }
         self.outside.version = version;
+        if let Some(worker) = &self.hooks.worker {
+            worker.wake();
+        }
         self.follow_open_draft()?;
         self.serve_requests()?;
         let entries = self.archive()?.activity_after(self.outside.seen, 200)?;

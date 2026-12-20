@@ -16,6 +16,7 @@ mod files;
 mod object;
 mod operation;
 mod registry;
+mod runtime;
 mod session;
 mod shelf;
 mod subscription;
@@ -65,6 +66,7 @@ pub use {
         OperationId, Reporter, RequestId, Sequence, Snapshot, State, Subscription, WatchCanceller,
     },
     registry::{Client, Grant, Registration, Registry},
+    runtime::DesktopRuntime,
     session::{
         Availability, Checkpoint, DocumentEntry, EntryId, FieldKind, Frame, MAIN_WINDOW_ID,
         MAX_SESSION_ENTRIES, Placement, ProviderEntry, RestoreHost, RestoredSession,

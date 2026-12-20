@@ -1,0 +1,24 @@
+[package]
+edition      = "2024"
+license      = "MIT"
+name         = "meridian-river"
+publish      = false
+rust-version = "1.100"
+version      = "0.1.0"
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+expect_used = "deny"
+unwrap_used = "deny"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+bitflags        = "2"
+meridian-layout = { path = "../../crates/meridian-layout" }
+wayland-backend = "0.3.17"
+wayland-client  = "0.31.15"
+wayland-scanner = "0.31.11"
+
+# The compositor client and generated bindings stay outside Moonframe.
+[workspace]

@@ -92,7 +92,7 @@ local function page(...)
 	return ui.column { class = "mm-settings-content", grow = true, scroll = true, ... }
 end
 local ICONS = { { "wax-seal", "Wax Seal" }, { "moon-at", "Moon @" }, { "orbit", "Orbit" } }
-local LAYOUT_LABELS = { mailmate = "MailMate", mail = "Mail.app", moonmail = "Moonmail" }
+local LAYOUT_LABELS = { mailmate = "MailMate", mail = "Mail.app", moonmail = "Moonmail", zen = "Zen" }
 local function list_position_preview(kind, active)
 	local bar_color = if active then "accent/45" else "foreground/16"
 	local row_color = if active then "accent/25" else "foreground/10"
@@ -152,9 +152,9 @@ local function list_position_preview(kind, active)
 	}
 end
 local function list_layout_picker(position, layout, mail)
-	local effective = if position == "left" or (position == "automatic" and layout == "mail") then "left" else "top"
+	local effective = if position == "left" or (position == "automatic" and (layout == "mail" or layout == "zen")) then "left" else "top"
 	local preset_name = LAYOUT_LABELS[layout] or "Mail.app"
-	local preset_pos = if layout == "mail" then "Left" else "Top"
+	local preset_pos = if layout == "mail" or layout == "zen" then "Left" else "Top"
 	local function card(kind, title, subtitle)
 		local active = effective == kind
 		return ui.column { class = "mm-layout-choice", align = "center", gap = "none", shrink = false, selected = active, msg = { list_position = kind },
@@ -372,12 +372,12 @@ return mod {
 			local function font_row(field, title, size)
 				return link_row(title, family(v[field]) .. " · " .. size .. " pt", { font_target = field })
 			end
-			local layout_hints = keymap { hint = "view.layout_mailmate", mail = mail } .. ", " .. keymap { hint = "view.layout_mail", mail = mail } .. ", " .. keymap { hint = "view.layout_moonmail", mail = mail }
+			local layout_hints = keymap { hint = "view.layout_mailmate", mail = mail } .. "–" .. keymap { hint = "view.layout_zen", mail = mail }
 			content = page(
 				group(
 					row("Color scheme", nil, segmented(ui_layout, { { "system", "Auto" }, { "light", "Light" }, { "dark", "Dark" } }, mode, "app:appearance")),
 					hairline(),
-					row("Window layout", "Toolbar and sidebar style. Also in the View menu (" .. layout_hints .. ").", segmented(ui_layout, { { "mailmate", "MailMate" }, { "mail", "Mail.app" }, { "moonmail", "Moonmail" } }, v.layout, nil, 76)),
+					row("Window layout", "Shell style. Also in the View menu (" .. layout_hints .. ").", segmented(ui_layout, { { "mailmate", "MailMate" }, { "mail", "Mail.app" }, { "moonmail", "Moonmail" }, { "zen", "Zen" } }, v.layout, nil, 64)),
 					hairline(),
 					list_layout_picker(list_position, v.layout, mail),
 					hairline(),

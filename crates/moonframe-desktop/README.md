@@ -67,6 +67,95 @@ assert_eq!(client.watch(id, 0)?.recv()?.state, State::Completed);
   serialized. They convey no authority. The crate does not install a host
   adapter, launch a helper or extend Luau or WIT on its own.
 
+## Opt-in desktop runtime
+
+Create one `DesktopRuntime` on a trusted worker per signed-in user session.
+Ordinary apps opt in by constructing it. Nothing scans the machine, polls for
+changes, launches programs or reads `MOONFRAME_DESKTOP_PLAYER`. The host
+authenticates each receiver and binds compiled handlers or a paired child.
+Only the host can supply identity, policy, installation roots and owner code.
+A package digest must be verified independently before using
+`AppIdentity::AuthenticatedPackage`. A manifest cannot establish identity.
+
+```rust,no_run
+use moonframe_desktop::*;
+use std::{collections::BTreeMap, path::Path, sync::Arc};
+
+fn session(
+    player_root: &Path,
+    paired_player: Arc<dyn CommandHandler>,
+    cabinet: Arc<dyn ShelfOwner>,
+    selection: ObjectRef,
+) -> Result<(), Error> {
+    let play = CommandSpec::play_wav();
+    let policy = AppPolicy::trusted_children()
+        .allow_command(play.id.clone())
+        .allow_representation("audio/wav")?;
+    let mut desktop = DesktopRuntime::new(policy);
+    let expected = AppDescriptor {
+        app: AppId::new("player")?,
+        title: "Player".into(),
+        commands: vec![play.clone()],
+    };
+    desktop.install_root(AppIdentity::TrustedChild, player_root, &expected)?;
+    let player = desktop.start(&expected.app, BTreeMap::from([(play.id.clone(), paired_player)]))?;
+    desktop.register_owner(selection.origin.clone(), selection.provider.clone(), cabinet)?;
+    let item = desktop.shelf().stage(selection, Description::wav("Clip"), None)?;
+    let Choice::Single(receiver) = desktop.choose(&item.id, &play.id)? else {
+        // A full host presents alternatives or reports an unavailable receiver.
+        return Ok(());
+    };
+
+    // After explicit user approval of this item and receiver.
+    let client = desktop.registry().client();
+    let grant = desktop.offer_checked(&client, &item, &receiver)?;
+    let op = client.invoke(Invocation {
+        request: RequestId::random(),
+        target: receiver.offer.target,
+        object: Some(item.object),
+    })?;
+    let mut changes = client.watch(op, 0)?;
+    while !changes.recv()?.state.is_terminal() {}
+    drop(grant);
+    desktop.stop(&player)?;
+    desktop.shutdown();
+    Ok(())
+}
+```
+
+For each configured absolute app directory, `install_root` reads only
+`desktop.json` (regular file, at most 64 KiB). Its JSON must deserialize to the
+independently pinned `AppDescriptor`. Generate it at packaging time with
+`serde_json::to_vec_pretty(&expected)`. Configure trusted parent directories
+and keep the app directory and file free of symlinks. Report or skip failed
+entries independently. For a bundled descriptor, call
+`install(AppIdentity::TrustedChild, expected.clone())` instead.
+`installed()` returns admitted declarations, including stopped receivers.
+Only started instances appear in `choose`. For `Choice::Ambiguous`, show the
+candidates and retain the selected row. A saved preference may yield
+`Choice::Preferred`. Neither grants access.
+
+Keep the session on a worker and send display metadata to the UI. Subscribe
+to `directory().on_change` and `shelf().on_change` for updates. Keep callbacks
+short and enqueue work. Run slow invocation and subscription waits on separate
+workers so exit handling remains responsive. Keep the client and grant alive
+through transfer. A shown row goes to `offer_checked`, while `offer` resolves
+the current row by ID. Recheck source permissions and content in the owner.
+Never expose the registry, directory, shelf or runtime to an untrusted mod.
+
+On reload, provide fresh handlers for the same pinned commands. The runtime
+checks disk manifests again at start and reload. A failed pin check during
+reload stops that instance. A valid reload rotates command targets and revokes
+old grants. Forward child exit or disconnect to `stop` with its instance ID,
+and source exit to `unregister_owner`. The host owns process cleanup. Shutdown
+or drop releases runtime-owned registrations even with cloned host adapters.
+Use a new session for a different user or trust policy.
+
+Run `cargo test --release -p moonframe-desktop --test runtime -- --ignored --nocapture`
+to compare direct calls with the runtime on eight receivers and a small
+in-memory transfer. This measures elapsed worker time without IPC,
+audio decoding or presentation.
+
 ## Application discovery, typed shelf and foreign exports
 
 - `AppDirectory` wraps a host `Registry` with an `AppPolicy` admitting

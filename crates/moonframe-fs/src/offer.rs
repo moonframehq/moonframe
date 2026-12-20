@@ -149,6 +149,17 @@ impl WavOffer {
         self.revision
     }
 
+    /// Reopen a native, host-retained Cabinet row on a worker. Both values
+    /// must come from the same authorized listing (path and wav_revision),
+    /// never from a client. No bytes are read until snapshot.
+    pub fn listed(path: PathBuf, version: &str) -> Result<Self, Error> {
+        let offer = Self::dropped(path)?;
+        if offer.version != version {
+            return Err(Error::Stale);
+        }
+        Ok(offer)
+    }
+
     /// Called only on a worker for a single path supplied by a native drop.
     /// Unlike a Cabinet row there is no earlier file identity to compare.
     /// Pin the first open and use the same bounded snapshot checks thereafter.

@@ -87,6 +87,8 @@ impl Mail {
             | "agent_undo" => self.handle_agent_settings(&action, &message)?,
             "rule_preview" | "rule_save" | "rule_delete" | "rule_apply" | "rule_first"
             | "rule_next" => self.handle_rule(&action, &message)?,
+            "hook_open" | "hook_preview" | "hook_save" | "hook_delete" | "hook_test"
+            | "hook_pause" | "hook_retry" => self.handle_hook(&action, &message)?,
             "gmail_label_set" | "keyword_set" | "keyword_label" | "keyword_account"
             | "keyword_next" | "keyword_first" | "keyword_retry" | "keyword_discard" => {
                 self.handle_keyword(&action, &message)?
@@ -643,10 +645,15 @@ impl Mail {
             },
             "layout" => {
                 let layout = crate::layout::Layout::parse(&text("value"))?;
+                let zen_changed = (self.preferences.layout == crate::layout::Layout::Zen)
+                    != (layout == crate::layout::Layout::Zen);
                 let mut settings = self.preferences.clone();
                 settings.layout = layout;
                 settings.save(&self.root)?;
                 self.preferences = settings;
+                if zen_changed {
+                    self.mark_list_dirty();
+                }
                 self.status = format!("{} layout", layout.label());
             },
             "settings_save" => {
@@ -742,11 +749,16 @@ impl Mail {
                 {
                     self.image_state.clear_remote();
                 }
+                let zen_changed = (self.preferences.layout == crate::layout::Layout::Zen)
+                    != (settings.layout == crate::layout::Layout::Zen);
                 self.query.threaded = settings.threaded;
                 self.query.before = None;
                 self.collapsed_branches.clear();
                 self.expanded.clear();
                 self.preferences = settings;
+                if zen_changed {
+                    self.mark_list_dirty();
+                }
                 self.configure_workers()?;
                 // Re-render without treating a preference change as reading mail.
                 if let Some(id) = self.selected.as_ref().map(|detail| detail.summary.id) {

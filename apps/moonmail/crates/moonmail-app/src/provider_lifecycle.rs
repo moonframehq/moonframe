@@ -38,7 +38,10 @@ impl Mail {
         self.writer = Some(writer);
         self.archive = Some(archive);
         #[cfg(not(test))]
-        self.start_background();
+        {
+            self.start_background();
+            self.start_hooks()?;
+        }
         self.watch_outside()?;
         self.start_maildir()?;
         if self.preferences.sync_paused {
@@ -72,6 +75,7 @@ impl Drop for Mail {
     ///    WAL checkpoint on `ArchiveWriter`, bounded to 50 ms total.
     fn drop(&mut self) {
         self.workers.stop_and_detach();
+        self.stop_hooks();
         self.maildir = None;
         self.msgvault = None;
         self.job = None;
@@ -100,6 +104,7 @@ impl Native for Mail {
             .and_then(|()| self.publish(host))
             .map_err(|error| format!("{error:#}"))
     }
+
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
         if message.as_str() == Some("agent_instructions") {
             host.send(
@@ -186,14 +191,23 @@ impl Native for Mail {
             && matches!(action_name.as_str(), "queue" | "queue_only");
         if let Err(error) = self.publish(host) {
             host.fail(format!("{error:#}"));
-        } else if self.error.is_empty()
-            && !defer_close
-            && let Some(event) = window
-            && let Err(error) = self.composer_event(host, event, window_id.as_deref())
-        {
-            host.fail(error.to_string());
+        } else {
+            if let Some(saved) = self.hooks.last_saved.take() {
+                host.send(
+                    from,
+                    Data::map([("hook_saved", outside::data_from_json(saved))]),
+                );
+            }
+            if self.error.is_empty()
+                && !defer_close
+                && let Some(event) = window
+                && let Err(error) = self.composer_event(host, event, window_id.as_deref())
+            {
+                host.fail(error.to_string());
+            }
         }
     }
+
     fn tick(&mut self, host: &Handle) {
         // Names the step when a tick stalls the UI thread.
         let mut laps = crate::perf::Laps::new("tick").quiet();
@@ -402,7 +416,11 @@ impl Native for Mail {
                 self.spamsieve.error = Some(format!("{e:#}"));
                 true
             });
-            laps.lap("spamsieve");
+            other_changed |= self.poll_hooks().unwrap_or_else(|e| {
+                self.hooks.error = Some(format!("{e:#}"));
+                true
+            });
+            laps.lap("spamsieve+hooks");
             match self.poll_workers() {
                 Ok(true) => {
                     sync_changed = true;

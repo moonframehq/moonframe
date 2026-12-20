@@ -1,0 +1,46 @@
+#!/bin/sh
+# Run from the checkout root. Only copy source files into the disposable lab.
+set -eu
+out=${1:?provide a new evidence directory}
+test -f "./crates/meridian-layout/src/lib.rs"
+test -f meridian/river/Cargo.lock
+mkdir -m 700 "$out"
+
+lab=$(docker run -d --init --name "meridian-m03-$$" \
+    alpine:edge@sha256:2dea97a48e36f00d50cb2bb9dda99384da355affd1e2041e85dcf20321d9cc83 \
+    sleep infinity)
+cleanup() {
+    if [ ! -f "$out/packages.txt" ]; then
+        docker cp "$lab:/lab/evidence/." "$out/" 2>/dev/null || true
+    fi
+    docker rm -f "$lab" >/dev/null
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+docker exec "$lab" sh -ec '
+    apk add --no-cache river=0.5.2-r0 weston weston-backend-headless weston-shell-kiosk \
+        foot font-dejavu grim wtype python3 py3-pillow cargo gcc musl-dev rustfmt rust-clippy
+    adduser -D lab
+    mkdir -p /lab/meridian/river /lab/crates /lab/evidence
+    apk info -v > /lab/evidence/packages.txt
+'
+docker cp rustfmt.toml "$lab:/lab/"
+docker cp "./Cargo.toml" "$lab:/lab/"
+docker cp "./crates/meridian-layout" "$lab:/lab/crates/"
+for file in Cargo.toml Cargo.lock src river-window-management-v1.xml smoke.py; do
+    docker cp "meridian/river/$file" "$lab:/lab/meridian/river/"
+done
+docker exec "$lab" chown -R lab /lab
+docker exec -u lab -w /lab/meridian/river \
+    -e CARGO_TARGET_DIR=/lab/target -e CARGO_BUILD_JOBS=4 \
+    -e CARGO_PROFILE_DEV_DEBUG=0 -e CARGO_PROFILE_TEST_DEBUG=0 "$lab" sh -ec '
+    echo "2e53b284c06b710e980eeed9d4ad77fbd1eb9ffdebb23ef5b8394933037d7739  river-window-management-v1.xml" | sha256sum -c -
+    cargo fmt --check
+    cargo clippy --locked --all-targets -- -D warnings
+    cargo test --locked
+    cargo build --locked
+    python3 smoke.py "$CARGO_TARGET_DIR/debug/meridian-river" /lab/evidence/session
+'
+docker cp "$lab:/lab/evidence/." "$out/"
+echo "Evidence saved in $out"

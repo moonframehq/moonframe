@@ -7,6 +7,7 @@ exclude = [
   "examples/portable/bench/providers",
 ]
 members = [
+  "crates/meridian-layout",
   "crates/moonframe",
   "crates/moonframe-acp",
   "crates/moonframe-activity",
@@ -137,6 +138,7 @@ keepawake     = { default-features = false, version = "0.6.1" }
 libghostty-vt = { git = "https://github.com/uzaaft/libghostty-rs", rev = "575ed6b8ceb79ffaf247ecf7e34333876b0d5be4" }
 # Riptide's Web API finds multipart boundaries in linear time.
 memchr              = "2"
+meridian-layout     = { path = "crates/meridian-layout" }
 metal               = "0.33"
 mlua                = { features = ["luau"], version = "0.12.2" }
 moonframe           = { path = "crates/moonframe" }
@@ -234,6 +236,10 @@ uuid          = { features = ["v4"], version = "1" }
 wasmtime      = "51"
 wasmtime-wasi = "51"
 webpki-roots  = "1"
+# File identity for Windows document revisions and directory scans.
+winapi-util = "0.1.11"
+# Buffered Windows directory enumeration with file IDs (moonframe-fs).
+windows-sys = { default-features = false, features = ["Win32_Foundation", "Win32_Storage_FileSystem"], version = "0.61.2" }
 # The native web views behind `ui.browser` (WebKit, WebView2): a fork of
 # wry that renders under GPUI.
 wry = { default-features = false, package = "lb-wry", version = "=0.53.3" }

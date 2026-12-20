@@ -67,7 +67,7 @@ fn list(db: &Connection, mailbox: Option<i64>) -> Result<Vec<KeywordRule>> {
         .collect()
 }
 
-fn stage_subjects(db: &Connection, ids: &[MessageId]) -> Result<()> {
+pub(crate) fn stage_subjects(db: &Connection, ids: &[MessageId]) -> Result<()> {
     db.execute_batch("CREATE VIRTUAL TABLE IF NOT EXISTS temp.rule_subject USING fts5(subject,tokenize='unicode61 remove_diacritics 1'); DELETE FROM rule_subject;")?;
     db.execute("INSERT INTO rule_subject(rowid,subject) SELECT id,subject FROM messages WHERE id IN (SELECT value FROM json_each(?1))",[serde_json::to_string(ids)?])?;
     Ok(())
@@ -114,6 +114,7 @@ pub(crate) fn on_entry(db: &Connection, mailbox: i64, id: MessageId) -> Result<(
     for rule in list(db, Some(mailbox))?.into_iter().filter(|r| r.enabled) {
         run(db, &rule, id, "entry")?;
     }
+    crate::hooks::on_entry(db, mailbox, id)?;
     Ok(())
 }
 

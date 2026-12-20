@@ -22,12 +22,20 @@ path              = "src/patterns.rs"
 required-features = ["patterns"]
 
 [[example]]
+name              = "desktop_workbench"
+required-features = ["desktop", "gpui"]
+
+[[example]]
 name              = "desktop_session"
 required-features = ["desktop"]
 
 [[example]]
 name              = "desktop_shelf"
 required-features = ["desktop"]
+
+[[example]]
+name              = "meridian"
+required-features = ["desktop", "gpui"]
 
 [features]
 # Keep the starter's full experience, while allowing an explicitly lean build.
@@ -203,5 +211,6 @@ moonframe-providers = { features = ["desktop"], optional = true, workspace = tru
 moonframe-rune      = { optional = true, workspace = true }
 
 [dev-dependencies]
-serde_json.workspace = true
-tempfile.workspace   = true
+meridian-layout.workspace = true
+serde_json.workspace      = true
+tempfile.workspace        = true

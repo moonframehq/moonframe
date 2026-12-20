@@ -5,6 +5,7 @@ local STYLES = {
 	mail = { class = "mail-search-pill", normal = 32, compact = 28 },
 	mailmate = { class = "mail-search-box", normal = 28, compact = 26 },
 	moonmail = { class = "mail-search-sq", normal = 30, compact = 28 },
+	zen = { class = "mail-search-zen", normal = 30, compact = 28 },
 }
 
 local function build(props)

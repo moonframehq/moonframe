@@ -555,6 +555,23 @@ impl AppDirectory {
         self.0.registry.offer_empty(client, &registration)
     }
 
+    /// Recheck the exact row without rebuilding all eligible receivers.
+    pub(crate) fn matches_candidate(&self, candidate: &AppCandidate) -> bool {
+        let state = lock(&self.0.state);
+        let Some(record) = state.apps.get(&candidate.instance) else {
+            return false;
+        };
+        let offer = &candidate.offer;
+        record.app == candidate.app
+            && record.title == candidate.app_title
+            && offer.enabled
+            && record.commands.get(&offer.spec.id).is_some_and(|command| {
+                command.enabled
+                    && command.spec == offer.spec
+                    && command.registration.target() == offer.target
+            })
+    }
+
     fn live_registration(&self, target: &CommandRef) -> Result<Arc<Registration>, Error> {
         let state = lock(&self.0.state);
         let registered = state
@@ -708,9 +725,14 @@ impl Drop for AppLease {
                 None
             }
         };
-        let changed = removed.is_some();
-        drop(removed);
-        if changed {
+        if let Some(record) = removed {
+            // An offer may retain a registration through a slow describe.
+            // Retire the target before returning even in that case.
+            for command in record.commands.into_values() {
+                if Arc::strong_count(&command.registration) > 1 {
+                    command.registration.unregister();
+                }
+            }
             ChangeListeners::notify(&self.shared.listeners);
         }
     }

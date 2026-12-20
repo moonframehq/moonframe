@@ -11,6 +11,7 @@ mod file_export;
 mod fonts;
 mod forward;
 mod history;
+mod hooks;
 #[cfg(test)]
 mod keymap_lint;
 mod layout;
@@ -126,9 +127,14 @@ fn run() -> Result<ExitCode> {
         },
         Some("agent") => return Ok(agent::cli::run(&root, &args[1..])),
         Some("mcp") => {
-            let key = agent::mcp::parse_key(&args[1..])?;
+            let auth = agent::mcp::parse_auth(&args[1..])?;
             let stdin = std::io::stdin();
-            agent::mcp::serve_with_key(&root, key, stdin.lock(), std::io::stdout().lock())?;
+            agent::mcp::serve_auth(&root, auth.as_ref(), stdin.lock(), std::io::stdout().lock())?;
+            return Ok(ExitCode::SUCCESS);
+        },
+        Some("watch") => {
+            let opts = hooks::watch::parse_args(&args[1..])?;
+            hooks::watch::run(&root, &opts, std::io::stdout().lock())?;
             return Ok(ExitCode::SUCCESS);
         },
         _ => {},
@@ -156,6 +162,7 @@ fn run() -> Result<ExitCode> {
     archive.recover_interrupted_sent_copies()?;
     archive.recover_interrupted_moves()?;
     archive.recover_interrupted_folders()?;
+    archive.recover_interrupted_hook_runs()?;
     drop(archive);
     let first = args.first().map(String::as_str);
     if !check

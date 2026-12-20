@@ -718,7 +718,7 @@ jobs:
           cargo test --locked -p moonframe-desktop
           cargo test --locked -p moonframe-providers --features desktop --test desktop --test desktop_transport --test desktop_review
           cargo test --locked -p moonframe-app --bin moonframe --no-default-features --features gpui,desktop desktop::tests
-          cargo test --locked -p moonframe-app --example desktop_session --no-default-features --features gpui,desktop
+          cargo test --locked -p moonframe-app --example desktop_session --example desktop_workbench --no-default-features --features gpui,desktop
 
 
   # Each change to Cargo.lock (or the toolchain) keys a new Rust cache, and

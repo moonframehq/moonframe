@@ -15,8 +15,7 @@ use {
 pub enum AgentAuth {
     /// External MCP client or CLI caller presenting a `mmk_*` API key.
     Key(SecretString),
-    /// Internal trusted caller (in-process Rust tests).
-    #[cfg(test)]
+    /// Internal trusted caller (pre-authorized scoped hook run or in-process tests).
     TrustedLocal,
 }
 
@@ -33,7 +32,6 @@ impl AccessContext {
 
     pub fn resolve(root: &Path, auth: &AgentAuth) -> Result<Self> {
         match auth {
-            #[cfg(test)]
             AgentAuth::TrustedLocal => Ok(Self { agent: None }),
             AgentAuth::Key(secret) => {
                 let archive = Archive::open(root)?;

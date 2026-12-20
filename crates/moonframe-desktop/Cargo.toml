@@ -20,6 +20,9 @@ uuid.workspace       = true
 libc.workspace = true
 rustix         = { features = ["process"], workspace = true }
 
+[target.'cfg(windows)'.dependencies]
+winapi-util.workspace = true
+
 [dev-dependencies]
 moonframe-audio.workspace = true
 moonframe-core.workspace  = true

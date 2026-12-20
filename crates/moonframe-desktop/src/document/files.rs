@@ -8,7 +8,7 @@ use {
     serde::{Deserialize, Serialize},
     std::{
         collections::BTreeMap,
-        fs::{self, File, Metadata},
+        fs::{self, File},
         io::Write,
         path::{Path, PathBuf},
         sync::Mutex,
@@ -83,7 +83,7 @@ impl DocumentStore for FileDocuments {
             file.sync_all().map_err(files::code)?;
             // Read from our own handle before publishing it. Any later write
             // to the file then has another revision.
-            let stamp = revision(&file.metadata().map_err(files::code)?)?;
+            let stamp = file_revision(&file)?;
             ours = Some(stamp.clone());
             match expected {
                 Some(expected) => {
@@ -122,9 +122,9 @@ fn read(path: &Path) -> Result<Option<Stored>, Error> {
     let Some(mut file) = files::open(path)? else {
         return Ok(None);
     };
-    let before = revision(&file.metadata().map_err(files::code)?)?;
+    let before = file_revision(&file)?;
     let content = files::read(&mut file, MAX_DOCUMENT_BYTES)?;
-    if before != revision(&file.metadata().map_err(files::code)?)? {
+    if before != file_revision(&file)? {
         return Err(Error::Busy);
     }
     Ok(Some(Stored {
@@ -144,6 +144,29 @@ fn holds(path: &Path, content: &[u8]) -> bool {
     files::open(path).ok().flatten().is_some_and(same)
 }
 
+// A replacement can share every timestamp and the length of its predecessor
+// on Windows. Use the open handle for both save and read, even before rename.
+#[cfg(windows)]
+fn file_revision(file: &File) -> Result<Revision, Error> {
+    let info = winapi_util::file::information(file).map_err(files::code)?;
+    let volume = info.volume_serial_number();
+    let index = info.file_index();
+    let size = info.file_size();
+    let modified = info.last_write_time().ok_or(Error::Unsupported)?;
+    Revision::new(format!("{volume:x}-{index:x}-{size:x}-{modified:x}"))
+}
+
+#[cfg(windows)]
+fn stamp_of(path: &Path) -> Option<Revision> {
+    file_revision(&files::open(path).ok()??).ok()
+}
+
+#[cfg(not(windows))]
+fn file_revision(file: &File) -> Result<Revision, Error> {
+    revision(&file.metadata().map_err(files::code)?)
+}
+
+#[cfg(not(windows))]
 fn stamp_of(path: &Path) -> Option<Revision> {
     path.symlink_metadata()
         .ok()
@@ -154,7 +177,8 @@ fn stamp_of(path: &Path) -> Option<Revision> {
 /// that nothing changed, which takes the bytes. Not a content digest: a
 /// checkpoint carries revisions, and a digest would confirm a guess at
 /// private text.
-fn revision(meta: &Metadata) -> Result<Revision, Error> {
+#[cfg(not(windows))]
+fn revision(meta: &fs::Metadata) -> Result<Revision, Error> {
     let modified = meta
         .modified()
         .map_err(|_| Error::Unsupported)?
@@ -440,6 +464,33 @@ impl DraftStore for FileDrafts {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn equal_size_and_timestamps_do_not_alias_distinct_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        let times = fs::FileTimes::new().set_modified(time);
+        #[cfg(windows)]
+        let times = {
+            use std::os::windows::fs::FileTimesExt;
+            times.set_created(time)
+        };
+        let stamp = |name: &str| {
+            let path = dir.path().join(name);
+            fs::write(&path, b"abc").unwrap();
+            File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_times(times)
+                .unwrap();
+            let stored = read(&path).unwrap().unwrap();
+            assert_eq!(stamp_of(&path).as_ref(), Some(&stored.revision));
+            stored.revision
+        };
+        assert_ne!(stamp("one"), stamp("two"));
+    }
 
     #[test]
     fn draft_names_keep_ids_apart_and_private() {

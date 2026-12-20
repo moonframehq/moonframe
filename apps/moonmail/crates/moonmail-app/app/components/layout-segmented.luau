@@ -5,6 +5,7 @@ local METRICS = {
 	mail = { normal = { track = 32, item = 24 }, compact = { track = 28, item = 20 } },
 	mailmate = { normal = { track = 28, item = 22 }, compact = { track = 26, item = 20 } },
 	moonmail = { normal = { track = 30, item = 24 }, compact = { track = 28, item = 22 } },
+	zen = { normal = { track = 32, item = 26 }, compact = { track = 28, item = 22 } },
 }
 
 local function build(props)

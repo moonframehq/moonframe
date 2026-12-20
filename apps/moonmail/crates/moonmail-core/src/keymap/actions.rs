@@ -121,6 +121,13 @@ pub const ACTIONS: &[KeyAction] = &[
         &["secondary-f", "/"],
     ),
     action(
+        "view.command_palette",
+        "Command Palette…",
+        "Navigation",
+        &[Scope::Global],
+        &["secondary-k"],
+    ),
+    action(
         "calendar.today",
         "Jump to Today",
         "Navigation",
@@ -222,6 +229,13 @@ pub const ACTIONS: &[KeyAction] = &[
         "View & Layout",
         &[Scope::Global],
         &["secondary-3"],
+    ),
+    action(
+        "view.layout_zen",
+        "Zen Layout",
+        "View & Layout",
+        &[Scope::Global],
+        &["secondary-4"],
     ),
     action(
         "view.toggle_sidebar",

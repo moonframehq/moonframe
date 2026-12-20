@@ -7777,6 +7777,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "meridian-layout"
+version = "1.10.0"
+
+[[package]]
 name = "metal"
 version = "0.33.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8004,6 +8008,7 @@ dependencies = [
 name = "moonframe-app"
 version = "1.10.0"
 dependencies = [
+ "meridian-layout",
  "moonframe",
  "moonframe-audio",
  "moonframe-core",
@@ -8091,6 +8096,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "uuid",
+ "winapi-util",
 ]
 
 [[package]]
@@ -8209,6 +8215,8 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "tempfile",
+ "winapi-util",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
