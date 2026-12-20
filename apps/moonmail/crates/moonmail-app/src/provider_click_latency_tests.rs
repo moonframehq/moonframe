@@ -766,9 +766,9 @@ fn canceled_worker_load_cannot_overwrite_cached_reader_files_in_file_mode() -> R
     drop(archive);
 
     let mut mail = Mail::new(dir.path().to_owned(), true);
-    mail.preferences.reader_renderer = crate::reader_backend::Renderer::Webkit;
     mail.web_documents_attached = false;
     mail.initialize()?;
+    mail.preferences.reader_renderer = crate::reader_backend::Renderer::Webkit;
     mail.query.threaded = false;
     mail.refresh()?;
     mail.start_background();
