@@ -78,6 +78,8 @@ impl Mail {
             "agent_request" => self.handle_agent_request(&message)?,
             "rule_preview" | "rule_save" | "rule_delete" | "rule_apply" | "rule_first"
             | "rule_next" => self.handle_rule(&action, &message)?,
+            "hook_open" | "hook_preview" | "hook_save" | "hook_delete" | "hook_test"
+            | "hook_pause" | "hook_retry" => self.handle_hook(&action, &message)?,
             "gmail_label_set" | "keyword_set" | "keyword_label" | "keyword_account"
             | "keyword_next" | "keyword_first" | "keyword_retry" | "keyword_discard" => {
                 self.handle_keyword(&action, &message)?

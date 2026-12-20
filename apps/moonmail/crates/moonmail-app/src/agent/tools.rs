@@ -509,6 +509,161 @@ pub const TOOLS: &[Tool] = &[
             ),
         ],
     },
+    Tool {
+        name: "events",
+        about: "List durable mail arrival events after a cursor ID, oldest first.",
+        effect: Effect::Read,
+        params: &[
+            p("after", Kind::Integer, false, "Only events after this ID"),
+            p("mailbox", Kind::Integer, false, "Only this folder ID"),
+            p("account", Kind::Text, false, "Only this account"),
+            p(
+                "include_initial",
+                Kind::Boolean,
+                false,
+                "Include older messages ingested during initial sync (default false)",
+            ),
+            LIMIT,
+        ],
+    },
+    Tool {
+        name: "hooks",
+        about: "List event-triggered AI hooks and available runners.",
+        effect: Effect::Read,
+        params: &[],
+    },
+    Tool {
+        name: "hook_runs",
+        about: "List recent AI hook runs, newest first.",
+        effect: Effect::Read,
+        params: &[
+            p("hook", Kind::Integer, false, "Only runs for this hook ID"),
+            p(
+                "message",
+                Kind::Integer,
+                false,
+                "Only runs for this message ID",
+            ),
+            LIMIT,
+        ],
+    },
+    Tool {
+        name: "hook_save",
+        about: "Create or update an event-triggered AI hook. New hooks apply only to future arrivals; use hook_test for an existing message.",
+        effect: Effect::Write,
+        params: &[
+            p("name", Kind::Text, true, "Unique hook name"),
+            p("prompt", Kind::Text, true, "Instructions for the AI agent"),
+            p(
+                "mailbox",
+                Kind::Integer,
+                false,
+                "Folder ID to watch; omit for all Inboxes",
+            ),
+            p(
+                "smart_mailbox",
+                Kind::Integer,
+                false,
+                "Saved search ID to scope this hook",
+            ),
+            p(
+                "query",
+                Kind::Text,
+                false,
+                "Metadata/subject condition; empty matches all",
+            ),
+            p(
+                "runner",
+                Kind::Text,
+                false,
+                "auto, opencode, claude, codex, herdr, tmux, or command (default auto)",
+            ),
+            p(
+                "model",
+                Kind::Text,
+                false,
+                "Optional model override for the runner",
+            ),
+            p(
+                "command",
+                Kind::Text,
+                false,
+                "Executable command when runner is `command`",
+            ),
+            p(
+                "profile",
+                Kind::Text,
+                false,
+                "Capability ceiling: read_only (default), triage, or draft",
+            ),
+            p(
+                "mail_scope",
+                Kind::Text,
+                false,
+                "Readable scope: message (default), thread, correspondence, or archive",
+            ),
+            p(
+                "unread_only",
+                Kind::Boolean,
+                false,
+                "Only trigger on unread arrivals (default true)",
+            ),
+            p(
+                "timeout_secs",
+                Kind::Integer,
+                false,
+                "Per-run timeout in seconds (5–600, default 90)",
+            ),
+            p(
+                "max_per_hour",
+                Kind::Integer,
+                false,
+                "Maximum automatic runs per hour (1–500, default 30)",
+            ),
+            p(
+                "enabled",
+                Kind::Boolean,
+                false,
+                "Whether automatic runs are enabled (default false)",
+            ),
+            p("id", Kind::Integer, false, "Hook ID to update"),
+            p(
+                "revision",
+                Kind::Integer,
+                false,
+                "Current revision when updating",
+            ),
+        ],
+    },
+    Tool {
+        name: "hook_delete",
+        about: "Delete an event-triggered AI hook.",
+        effect: Effect::Write,
+        params: &[
+            p("id", Kind::Integer, true, "Hook ID"),
+            p("revision", Kind::Integer, true, "Current revision"),
+        ],
+    },
+    Tool {
+        name: "hook_test",
+        about: "Queue a manual run of an AI hook on a specific message (works even if the hook is disabled).",
+        effect: Effect::Write,
+        params: &[
+            p("hook", Kind::Integer, true, "Hook ID"),
+            p("message", Kind::Integer, true, "Local message ID"),
+        ],
+    },
+    Tool {
+        name: "hook_summary",
+        about: "Record a concise summary for the currently executing AI hook run (shown on the message in Moonmail).",
+        effect: Effect::Write,
+        params: &[p(
+            "summary",
+            Kind::Text,
+            true,
+            "Concise 1–2 sentence summary",
+        )],
+    },
 ];
 
 pub fn find(name: &str) -> Option<&'static Tool> {
@@ -563,6 +718,72 @@ pub fn call(root: &Path, source: &str, name: &str, args: &Map<String, Value>) ->
         summary: &summary,
     })?;
     result.map(|(value, _)| value)
+}
+
+/// Run a tool under a verified autonomous hook grant, enforcing profile/scope
+/// limits server-side and recording actions on the active hook run.
+pub fn call_scoped(
+    root: &Path,
+    grant: &moonmail_store::HookTokenGrant,
+    name: &str,
+    args: &Map<String, Value>,
+) -> Result<Value> {
+    let prepared = super::scope::authorize_and_prepare(root, grant, name, args)?;
+    let source = format!("hook:{}", grant.hook_id);
+    if name == "hook_summary" {
+        let summary = prepared
+            .get("summary")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| anyhow::anyhow!("`hook_summary` needs `--summary`"))?;
+        let mut archive = moonmail_store::Archive::open(root)?;
+        archive.record_hook_summary(grant.run_id, summary)?;
+        archive.record_activity(&moonmail_store::Call {
+            source: &source,
+            tool: name,
+            writes: true,
+            ok: true,
+            summary: &format!("Hook summary: {summary}"),
+        })?;
+        return Ok(json!({ "recorded": true }));
+    }
+    // Under non-archive mail scopes, apply `mark_thread` strictly to the
+    // verified member IDs in one atomic transaction (never uncapped `set_thread_seen`).
+    if name == "mark_thread" && grant.mail_scope != moonmail_store::HookMailScope::Archive {
+        let read = prepared
+            .get("read")
+            .and_then(Value::as_bool)
+            .ok_or_else(|| anyhow::anyhow!("`mark_thread` needs `--read`"))?;
+        let ids = super::scope::verified_thread_ids(root, grant)?;
+        let mut archive = moonmail_store::Archive::open(root)?;
+        let updated = archive.set_seen_for_ids(&ids, read)?;
+        let what = if read { "read" } else { "unread" };
+        let summary = format!("Marked {updated} verified thread message(s) {what}");
+        archive.record_activity(&moonmail_store::Call {
+            source: &source,
+            tool: name,
+            writes: true,
+            ok: true,
+            summary: &summary,
+        })?;
+        archive.append_hook_action(grant.run_id, &summary)?;
+        return Ok(json!({ "updated": updated }));
+    }
+    let value = call(root, &source, name, &prepared)?;
+    let value = super::scope::filter_scoped_result(root, grant, name, value)?;
+    let mut archive = moonmail_store::Archive::open(root)?;
+    if name == "create_draft"
+        && let Some(draft_id) = value.get("id").and_then(Value::as_str)
+    {
+        archive.record_hook_draft(grant.run_id, draft_id)?;
+    }
+    let detail: String = format!("{name} {}", Value::Object(prepared))
+        .chars()
+        .take(200)
+        .collect();
+    archive.append_hook_action(grant.run_id, &detail)?;
+    Ok(value)
 }
 
 fn run(

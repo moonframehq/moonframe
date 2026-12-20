@@ -97,28 +97,30 @@ impl Archive {
             "INSERT INTO flag_targets SELECT t.message_id FROM thread_nodes n JOIN thread_members t ON t.node_id=n.id
              WHERE n.component=?1 AND EXISTS(SELECT 1 FROM occurrences o WHERE o.message_id=t.message_id)", [component],
         )?;
-        let moving: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM move_operations WHERE message_id IN (SELECT id FROM flag_targets) AND state IN ('queued','running','unknown'))", [], |row|row.get(0),
-        )?;
-        if moving {
-            return Err(Error::Invalid(
-                "Finish or cancel pending thread moves before changing flags",
-            ));
+        apply_flag_targets_seen(&transaction, seen)?;
+        transaction.commit()?;
+        Ok(count)
+    }
+
+    /// Apply `seen` atomically to an arbitrary set of live message IDs in one
+    /// transaction. Any pending/uncertain move on any target rejects the whole
+    /// write without partial commits.
+    pub fn set_seen_for_ids(&mut self, ids: &[MessageId], seen: bool) -> Result<usize> {
+        if ids.is_empty() {
+            return Ok(0);
         }
-        transaction.execute(
-            "INSERT INTO flag_operations(mailbox_id,epoch,uid,kind,value)
-             SELECT mailbox_id,epoch,uid,'seen',?1 FROM occurrences WHERE message_id IN (SELECT id FROM flag_targets) AND uid IS NOT NULL
-             ON CONFLICT(mailbox_id,epoch,uid,kind) DO UPDATE SET value=excluded.value", [seen],
-        )?;
-        transaction.execute(
-            "UPDATE maildir_files SET want_seen=?1 WHERE message IN (SELECT id FROM flag_targets)",
-            [seen],
-        )?;
-        transaction.execute(
-            "UPDATE occurrences SET seen=?1 WHERE message_id IN (SELECT id FROM flag_targets)",
-            [seen],
-        )?;
-        transaction.execute("DELETE FROM flag_targets", [])?;
+        let ids: std::collections::BTreeSet<_> = ids.iter().copied().collect();
+        let transaction = self.connection.transaction()?;
+        transaction.execute_batch("CREATE TEMP TABLE IF NOT EXISTS flag_targets(id INTEGER PRIMARY KEY); DELETE FROM flag_targets;")?;
+        let mut count = 0usize;
+        for id in ids {
+            count += transaction.execute(
+                "INSERT INTO flag_targets(id)
+                 SELECT ?1 WHERE EXISTS(SELECT 1 FROM occurrences o WHERE o.message_id=?1)",
+                [id.0 as i64],
+            )?;
+        }
+        apply_flag_targets_seen(&transaction, seen)?;
         transaction.commit()?;
         Ok(count)
     }
@@ -192,5 +194,34 @@ fn set_message_flag(
         &format!("UPDATE occurrences SET {column}=?2 WHERE message_id=?1"),
         params![id.0 as i64, value],
     )?;
+    Ok(())
+}
+
+fn apply_flag_targets_seen(transaction: &rusqlite::Transaction<'_>, seen: bool) -> Result<()> {
+    let moving: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM move_operations WHERE message_id IN (SELECT id FROM flag_targets) AND state IN ('queued','running','unknown'))",
+        [],
+        |row| row.get(0),
+    )?;
+    if moving {
+        return Err(Error::Invalid(
+            "Finish or cancel pending thread moves before changing flags",
+        ));
+    }
+    transaction.execute(
+        "INSERT INTO flag_operations(mailbox_id,epoch,uid,kind,value)
+         SELECT mailbox_id,epoch,uid,'seen',?1 FROM occurrences WHERE message_id IN (SELECT id FROM flag_targets) AND uid IS NOT NULL
+         ON CONFLICT(mailbox_id,epoch,uid,kind) DO UPDATE SET value=excluded.value",
+        [seen],
+    )?;
+    transaction.execute(
+        "UPDATE maildir_files SET want_seen=?1 WHERE message IN (SELECT id FROM flag_targets)",
+        [seen],
+    )?;
+    transaction.execute(
+        "UPDATE occurrences SET seen=?1 WHERE message_id IN (SELECT id FROM flag_targets)",
+        [seen],
+    )?;
+    transaction.execute("DELETE FROM flag_targets", [])?;
     Ok(())
 }

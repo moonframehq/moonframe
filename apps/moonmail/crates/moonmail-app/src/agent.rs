@@ -13,6 +13,7 @@ pub mod cli;
 pub mod mcp;
 mod read;
 mod requests;
+pub mod scope;
 pub(crate) mod tools;
 pub mod workspace;
 mod write;

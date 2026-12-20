@@ -51,6 +51,8 @@ mod export_tests;
 mod folders;
 #[path = "provider_history.rs"]
 mod history;
+#[path = "provider_hooks.rs"]
+mod hooks;
 #[path = "provider_identities.rs"]
 mod identities;
 #[path = "provider_junk.rs"]
@@ -238,6 +240,7 @@ pub struct Mail {
     calendar_slot: CalendarSlot,
     cached_snapshot: Option<serde_json::Value>,
     spamsieve: spamsieve::Filter,
+    hooks: hooks::HooksState,
     last_slow_tick: Option<std::time::Instant>,
     last_calendar_mail_publish: Option<std::time::Instant>,
     deferred_mail_refresh: bool,
@@ -367,6 +370,7 @@ impl Mail {
             calendar_slot,
             cached_snapshot: None,
             spamsieve: Default::default(),
+            hooks: Default::default(),
             last_slow_tick: None,
             last_calendar_mail_publish: None,
             deferred_mail_refresh: false,
@@ -428,6 +432,7 @@ impl Mail {
             related_cache: Default::default(),
         }
     }
+
     pub fn with_composers(mut self, windows: crate::composer_windows::Windows) -> Self {
         self.composers = Some(windows);
         self

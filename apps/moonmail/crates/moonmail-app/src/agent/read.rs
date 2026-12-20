@@ -103,6 +103,28 @@ pub fn call(root: &Path, name: &str, args: &Args<'_>) -> Result<Value> {
         "activity" => json!({
             "activity": archive.activity_after(args.integer("after")?.unwrap_or(0), args.limit(50, 500)?)?
         }),
+        "events" => json!({
+            "events": archive.mail_events_after(
+                args.integer("after")?.unwrap_or(0),
+                args.integer("mailbox")?,
+                args.text("account"),
+                args.boolean("include_initial")?.unwrap_or(false),
+                args.limit(50, 500)?,
+            )?,
+            "latest": archive.latest_mail_event_id()?,
+        }),
+        "hooks" => json!({
+            "hooks": archive.ai_hooks()?,
+            "paused": archive.ai_hooks_paused()?,
+            "runners": crate::hooks::available_runners(),
+        }),
+        "hook_runs" => json!({
+            "runs": archive.ai_hook_runs(
+                args.integer("hook")?,
+                args.integer("message")?.filter(|id| *id > 0).map(|id| MessageId(id as u64)),
+                args.limit(50, 200)?,
+            )?,
+        }),
         _ => bail!("Unknown tool `{name}`"),
     })
 }

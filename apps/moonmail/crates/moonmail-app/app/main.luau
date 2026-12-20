@@ -604,6 +604,7 @@ return mod {
 			{ label = "Manage Folders…", msg = "folders" },
 			{ label = "Tags & Keywords…", msg = "tags" },
 			{ label = "Folder-Entry Rules…", msg = "rules" },
+			{ label = "AI Hooks…", msg = "hooks" },
 		} },
 		{ title = "Message", items = {
 			{ label = "Reply", msg = "reply" },
@@ -709,6 +710,9 @@ return mod {
 		elseif msg == "tags" then state.pane = "tags"
 		elseif msg == "customize-toolbar" then state.pane = "toolbar"
 		elseif msg == "rules" then state.pane = "rules"
+		elseif msg == "hooks" then
+			state.pane = "hooks"
+			return state, { { to = "provider:mail", msg = { action = "hook_open" } } }
 		elseif msg == "stop-sync" then
 			state.sync_hovered = false
 			return state, { { to = "provider:mail", msg = { action = "cancel_sync" } } }
@@ -843,6 +847,13 @@ return mod {
 			elseif msg.rule_destination and state.rule_edit then state.rule_edit.destination = if msg.rule_destination > 0 then msg.rule_destination else nil
 			elseif msg.rule_field and state.rule_edit then state.rule_edit[msg.rule_field] = msg.value
 			elseif msg.rule_toggle and state.rule_edit then state.rule_edit[msg.rule_toggle] = not state.rule_edit[msg.rule_toggle]
+			elseif msg.hook_edit then state.hook_edit = table.clone(msg.hook_edit)
+			elseif msg.hook_saved then state.hook_edit = table.clone(msg.hook_saved)
+			elseif msg.hook_field and state.hook_edit then state.hook_edit[msg.hook_field] = msg.value
+			elseif msg.hook_choice and state.hook_edit then state.hook_edit[msg.hook_choice] = msg.value
+			elseif msg.hook_toggle and state.hook_edit then state.hook_edit[msg.hook_toggle] = not state.hook_edit[msg.hook_toggle]
+			elseif msg.hook_scope_folder and state.hook_edit then state.hook_edit.mailbox = if msg.hook_scope_folder > 0 then msg.hook_scope_folder else nil; state.hook_edit.smart_mailbox = nil
+			elseif msg.hook_scope_smart and state.hook_edit then state.hook_edit.smart_mailbox = msg.hook_scope_smart; state.hook_edit.mailbox = nil
 			elseif msg.msg == "tag-keyword" then state.tag_keyword = msg.value
 			elseif msg.msg == "tag-label" then state.tag_label = msg.value
 			elseif msg.tag_edit then state.tag_keyword = msg.tag_edit.keyword; state.tag_label = msg.tag_edit.label

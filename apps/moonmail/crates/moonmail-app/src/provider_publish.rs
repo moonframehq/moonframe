@@ -220,7 +220,8 @@ impl Mail {
         self.history_snapshot(&mut snapshot);
         laps.lap("junk+toolbar+history");
         self.rule_snapshot(&mut snapshot)?;
-        laps.lap("rules");
+        self.hook_snapshot(&mut snapshot)?;
+        laps.lap("rules+hooks");
         self.partition_snapshot(&mut snapshot)?;
         laps.lap("partitions");
         snapshot["columns_key"] = json!(serde_json::to_string(&self.preferences.columns)?);

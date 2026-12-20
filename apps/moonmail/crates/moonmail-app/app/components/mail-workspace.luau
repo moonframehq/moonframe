@@ -42,6 +42,8 @@ local activity_bar = use "activity-bar"
 local mailbox_chooser = use "mailbox-chooser"
 local folder_manager = use "folder-manager"
 local tags = use "keyword-manager"
+local ai_hook_banner = use "ai-hook-banner"
+local ai_hooks = use "ai-hooks"
 local entry_rules = use "entry-rules"
 local search_partitions = use "search-partitions"
 local mailbox_views = use "mailbox-views"
@@ -445,6 +447,8 @@ return component {
 			reader = toolbar_editor { state = state, mail = mail, layout = layout }
 		elseif state.pane == "rules" then
 			reader = entry_rules { state = state, mail = mail, layout = layout }
+		elseif state.pane == "hooks" then
+			reader = ai_hooks { state = state, mail = mail, layout = layout }
 		elseif state.pane == "partitions" then
 			reader = search_partitions { mail = mail, layout = layout }
 		elseif state.pane == "lists" then
@@ -629,6 +633,7 @@ return component {
 					table.unpack(reader_fields(mail, reader_msg)),
 				},
 				reader_strip(mail, layout),
+				if mail.selected_hook_runs and #mail.selected_hook_runs > 0 then ai_hook_banner { runs = mail.selected_hook_runs, layout = layout } else nil,
 				ui.row { class = "reader-notice", height = 32, shrink = false, align = "center",
 					if mail.safety and mail.safety.message == reader_msg.summary.id then
 						ui.row {
