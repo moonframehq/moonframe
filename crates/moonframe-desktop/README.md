@@ -326,6 +326,50 @@ provider and `ViewSchema`.
 
 Try it with `cargo run -p moonframe-desktop --example session_restore`.
 
+### Restoring several applications
+
+Run `cargo run -p moonframe-desktop --example app_sessions`. One process
+saves Notes and Player, including a private draft and a paused position.
+A new process restores them with the external display gone. Both start with
+access denied. The demo simulates two Allow clicks and checks the recovered
+draft and zero command dispatches. It uses local files and runtime registrations
+with a headless window adapter.
+
+On the trusted worker, create `AppSessions::default()`. For each app:
+
+1. Choose one running instance explicitly. Call
+   `bind(&runtime, app, identity, instance, file, adapter)` with the expected
+   `AppId` and `AppIdentity` from trusted configuration, the `InstanceId` from
+   `DesktopRuntime::start`, and its own `SessionFile` and `RestoreHost`.
+   Keep a stable private path per user and verified app. Never alias paths or
+   assign a previous owner's file to a replacement. The host owns that mapping.
+   Each file is an ordinary checkpoint with its own policy, revision and ID
+   namespace. There is no group manifest or transaction.
+2. Call `restore(&runtime, &displays)` once for the group. Check each result
+   independently. A new file starts at revision zero. A failed load can be
+   retried without redisplaying successful peers. The runtime must still have
+   the bound instance and generation. On exit or reload, discard pending UI
+   actions, `unbind(&app)` and pair a fresh adapter before restoring it again.
+3. Inspect `session(&runtime, &app)` for view and document availability.
+   Keep the exact `DocumentEntry` shown with an Allow button. Only on that
+   action call `authorize(&runtime, &app, &shown)`. The adapter must independently
+   verify current access and object identity. A reference or saved selection
+   never grants access. Show changed revisions for review and leave playback
+   paused until a separate explicit Play.
+4. At shutdown, before stopping each app, call
+   `save(&runtime, &app, expected_revision, checkpoint)`. A successful save
+   ends that restore. A conflict leaves it intact. Reconcile concurrent changes
+   using the file's current checkpoint before retrying.
+
+Supply `SessionDisplay` bounds and work areas in desktop logical pixels,
+primary first. `Placement::fit` prefers the same display, then the greatest
+overlap, then the first usable display. It fits the frame inside the work
+area and leaves the stored placement alone. Window frames follow the native
+window file convention, screen-relative on macOS and desktop-relative
+elsewhere. Without displays, views restore at their default positions.
+Queue placement on the UI thread without raising or focusing windows. Defer
+fullscreen if the platform would activate the window.
+
 ### Restoring a collection selection
 
 A host can put a `CollectionAnchor` in `ViewEntry.position`. Enable

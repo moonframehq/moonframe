@@ -1,5 +1,6 @@
 //! The child only receives the admitted WAV snapshot and transport commands.
 use {
+    super::controls::Controls,
     moonframe_audio::{
         AudioBackend, CaptureStream, DeviceInfo, PlaybackStream, PreviewError, PreviewPlayer,
         SystemBackend,
@@ -147,6 +148,7 @@ pub(super) fn serve(silent: bool) -> ExitCode {
 pub(super) struct Player {
     ui: Handle,
     control: Arc<Mutex<Option<PeerControl>>>,
+    pub(super) controls: Arc<Mutex<Controls>>,
 }
 
 impl Player {
@@ -154,6 +156,7 @@ impl Player {
         Self {
             ui: ui.clone(),
             control: Arc::default(),
+            controls: Arc::default(),
         }
     }
 
@@ -162,6 +165,21 @@ impl Player {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    pub fn send_seek(&self, op: &str, frame: u64) -> Result<(), Error> {
+        if self.control().is_some_and(|ctrl| ctrl.seek(frame).is_ok()) {
+            return Ok(());
+        }
+        let delivery = self
+            .controls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .seek_write_failed(op);
+        if let Some(update) = delivery {
+            update.send(&self.ui);
+        }
+        Err(Error::Unavailable)
     }
 
     fn play(&self, input: AdmittedInput, report: &Reporter) -> Result<Outcome, Error> {
@@ -182,7 +200,7 @@ impl Player {
             .env("WORKBENCH_CHILD", "1");
         let peer = Peer::spawn(&mut command).map_err(|_| Error::Unavailable)?;
         let op = report.id().to_string();
-        peer.play_controlled(
+        peer.play_controlled_with_seek_acks(
             &op,
             &bytes,
             report.cancel_flag(),
@@ -192,7 +210,15 @@ impl Player {
                     ctrl.cancel()
                 }
             },
-            |s| {
+            |s, seek_ack| {
+                let (delivery, epoch) = {
+                    let mut controls = self.controls.lock().unwrap_or_else(PoisonError::into_inner);
+                    let delivery = controls.progress(&op, s, seek_ack);
+                    (delivery, controls.seek_epoch())
+                };
+                if let Some(update) = delivery {
+                    update.send(&self.ui);
+                }
                 self.ui.send(
                     SHELL,
                     Data::map([
@@ -207,6 +233,7 @@ impl Player {
                             .into(),
                         ),
                         ("position", (s.position as i64).into()),
+                        ("seek_epoch", epoch.into()),
                         ("duration", (s.total as i64).into()),
                         ("rate", i64::from(s.sample_rate).into()),
                     ]),
@@ -236,6 +263,10 @@ impl CommandHandler for Player {
                     .control
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner) = None;
+                *player
+                    .controls
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = Controls::default();
                 let (state, problem) = match result {
                     Ok(Outcome::Completed) => {
                         report.complete();

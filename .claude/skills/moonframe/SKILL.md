@@ -3543,6 +3543,13 @@ paths, labels, text, grants or operations in a checkpoint, and never start
 playback or ask for access while restoring: show a placeholder with a button
 that sends `authorize`. See `examples/desktop-session`.
 
+For several Rust apps use `AppSessions` on the host worker. Bind each trusted
+app identity and live `DesktopRuntime` instance to its own private `SessionFile`
+and `RestoreHost`. Restore with primary-first `SessionDisplay` work areas,
+place without activation, and authorize only the exact document shown on a
+fresh user action. Save before stopping. Unbind on reload or exit. See
+`crates/moonframe-desktop/examples/app_sessions.rs`.
+
 To list another app's collection, grant a `CollectionScope` to one
 `CollectionClient` and show it with `CollectionProvider` (docs/desktop-commands.md,
 "Collections from another app"). Rows are nil until loaded: send `show` for the
@@ -3717,6 +3724,22 @@ action through a checked control. When `app.desktop.features.transport` is true,
 use the bundled `player-transport` component for inline and detached mod-window
 controls (`mount`, `control`, `visibility`, `unmount`), keeping unknown schema
 versions in a safe unavailable state.
+
+For a host-defined local control, use `moonframe_desktop::LocalComponent<C>`
+on a worker with a small scalar projection and a typed `LocalCommand` enum.
+Intersect the descriptor with a host-created mount policy, authenticate the
+sender outside the message and dispatch against the delivered revision.
+Drain only visible updates, revoke on close and remount after reload.
+See [Listening Room](../../../examples/desktop-workbench/README.md) and the
+local component section of `docs/desktop-commands.md`. No extra provider
+capabilities or WIT changes are needed.
+
+For a reversible local setting, see Listening Room's
+[review controller](../../../crates/moonframe-app/examples/desktop_workbench/review.rs).
+Keep the review decision in the host. Give Luau a projection for the preview.
+Check the proposal against the live shell and the owner's revision, then
+verify the resulting view. Retain the inverse in the setting owner's
+`UndoHistory`. Never restore an entire workspace to undo one layout edit.
 
 The paired [Player example](../../../examples/player/README.md) exercises
 the same command on GPUI and Rune. Keep the ordinary Open route available

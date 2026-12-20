@@ -236,6 +236,44 @@ changes. It keeps at most four pages of 256 rows. Send `{ select = false }` to
 clear and `{ reopen = true }` after `unavailable`. Read `selected` from each
 snapshot instead of keeping a row number.
 
+## Local components in Rust hosts
+
+For a trusted, in-process presentation, keep one
+`moonframe_desktop::LocalComponent<C>` on the owner worker for each live export.
+Use a closed Rust command enum `C: LocalCommand` with a small, ordered, copyable
+`Kind` enum. Decode and bound arguments at the host boundary. The host decides
+which compiled presentation to load and authenticates its sender. No code,
+file handles, grants or executable names need to cross this boundary.
+
+1. Build a `ComponentSpec<Kind>` with distinct command kinds (at most 16),
+   size hints and a `StateSchema` with 1–32 distinct field names. Both versions
+   must be 1. Pass `new` a vector in field order. Each `LocalValue` is a
+   boolean, unsigned integer or nonblank display label of up to 128 UTF-8
+   bytes without controls. The initial projection fixes each field's type
+   for this export. A type mismatch rejects the entire publication without
+   changing the revision or any field. Project only public data.
+2. Call `mount` with a host-created `MountBinding::controlled(viewer, kinds)`.
+   Use an empty list for read-only. Effective commands are the intersection
+   with the descriptor. Each export supports 64 simultaneous mounts.
+3. Drain `take_update(&id)?` on mount, after `publish`, after dispatch and
+   when revealing a view with `set_visible`. Deliver only `Some(update)` to
+   that viewer. Copy the borrowed fields and values before returning to the
+   worker loop. Keep the sequence lossless across Luau as a decimal string.
+   Hidden mounts receive nothing. On reveal, drain once for the latest
+   missed revision. If nothing changed, reuse the retained view state.
+   Repeated show requests do not cause extra deliveries. No timer runs.
+4. Call `dispatch(&id, sender, version, seq, command, apply)` with the
+   authenticated sender and last rendered revision. The callback runs only
+   for a visible, authorized, current mount. Admission consumes the revision
+   even if the callback fails. Drain fresh revisions for all visible siblings.
+   Do backend I/O outside shared locks. Revoke with `revoke(&id)` on close
+   or reload. Drop the export on owner loss. Never restore a mount ID.
+
+See [the magnifier tests](../crates/moonframe-desktop/tests/local_component.rs)
+for an independent typed command and [Listening Room](../examples/desktop-workbench/README.md)
+for a native window controlling one child. The existing `ComponentRegistry`,
+transport subscriptions, Luau desktop requests and Wasm interfaces are unchanged.
+
 ## Detachable playback controls
 
 A root `main.luau` may also declare up to 16 unique connected component

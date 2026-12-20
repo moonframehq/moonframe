@@ -6,7 +6,7 @@ type State = {
 	epoch: string?, ready: boolean, problem: string?, note: Document, text: string,
 	request: number, note_request: number, loaded: boolean, retry: boolean,
 	files: {any}, unavailable: boolean?, total: number, selected: string?, shelf: {any}, pinned: string?, receiver: string?,
-	title: string?, sound: any, silent: boolean, error: string?, online: boolean,
+	ticket: number, detached: boolean, title: string?, sound: any, silent: boolean, error: string?, online: boolean,
 }
 
 -- The desktop-session editor protocol keeps late answers behind local edits.
@@ -198,19 +198,33 @@ local function action(state: State, msg: any): {any}?
 			if msg.phase == "move" or not t.duration then return nil end
 			local frame = if msg.step then t.position + msg.step * t.rate else msg.value
 			if type(frame) ~= "number" then return nil end
-			return send({ action = command, op = t.op, frame = math.clamp(math.floor(frame + 0.5), 0, t.duration) })
+			local target = math.clamp(math.floor(frame + 0.5), 0, t.duration)
+			if msg.step then
+				return send({ action = "step", op = t.op, frame = target, seek_epoch = msg.seek_epoch or t.seek_epoch })
+			end
+			return send({ action = command, op = t.op, frame = target })
 		end
 		return send({ action = command, op = t.op })
 	end
 	return nil
 end
 
-local function cabinet(state: State): Child
+-- The list, draft and transport keep their full height throughout review.
+local function layout_info(layout: any): Child
+	if not layout or layout.summary or layout.title == "" then return ui.spacer() end
+	return ui.column {
+		grow = true, gap = "none", style = { padding = { 0, 12 } },
+		ui.text { `Cabinet   /   {layout.title}`, weight = "semibold", size = "small", style = { color = "#ffca58" } },
+		ui.text { layout.detail, size = "small", style = { color = "#b9e3db" } },
+	}
+end
+
+local function cabinet(state: State, layout: any): Child
 	local rows: {Child} = {}
 	for _, file in state.files do
 		local picked = file.key == state.selected
 		table.insert(rows, ui.row {
-			key = file.key, class = "recording", height = 40, shrink = false, align = "center", cursor = "pointer", msg = { select = file.key },
+			key = file.key, class = "recording", height = if layout then layout.height else 40, shrink = false, align = "center", cursor = "pointer", msg = { select = file.key },
 			style = { gap = 10, padding = { 0, 10 }, radius = 7, background = if picked then "accent/15" else nil },
 			ui.icon { if file.wav then "audio-lines" else "file", tone = if file.wav then "accent" else "muted" },
 			ui.text { file.name, truncate = true, weight = if picked then "semibold" else "normal" },
@@ -223,9 +237,10 @@ local function cabinet(state: State): Child
 		grow = true, style = { padding = 14, gap = 8, radius = 12, background = "background" },
 		ui.row { align = "center", gap = "small",
 			ui.icon { "folder-open", tone = "accent" }, ui.text { "Cabinet", weight = "semibold", size = 16 },
+			if layout and layout.summary then ui.badge { layout.title, tone = "accent" } else nil,
 			ui.spacer(), ui.text { `Recordings  /  {state.total}`, tone = "muted", size = "small" },
 		},
-		ui.column { grow = true, scroll = "y", scroll_to = if row then row.key else nil, gap = "none", table.unpack(rows) },
+		ui.column { key = "cabinet-list", grow = true, scroll = "y", scroll_to = if row then row.key else nil, gap = "none", table.unpack(rows) },
 		ui.text {
 			if state.unavailable then "Can’t read Recordings. Check the folder and its permissions."
 			elseif state.total > #rows then "Showing the first 128 entries"
@@ -256,7 +271,7 @@ local function player(state: State): Child
 			sample_rate = t.rate, code = t.problem, commands = { pause = true, resume = true, seek = true, stop = true },
 			pause_msg = { control = "pause", op = t.op }, resume_msg = { control = "resume", op = t.op },
 			seek_msg = { control = "seek", op = t.op }, stop_msg = { control = "stop", op = t.op },
-			seek_back_msg = { control = "seek", step = -5, op = t.op }, seek_forward_msg = { control = "seek", step = 5, op = t.op },
+			seek_back_msg = { control = "seek", step = -5, op = t.op, seek_epoch = t.seek_epoch }, seek_forward_msg = { control = "seek", step = 5, op = t.op, seek_epoch = t.seek_epoch },
 		} else ui.column { grow = true, align = "center", justify = "center", gap = "small",
 			ui.icon { "audio-waveform", size = 32, tone = "muted" },
 			ui.text { "Play a WAV from Cabinet or the shelf.", tone = "muted" },
@@ -278,7 +293,7 @@ local function shelf(state: State): Child
 		})
 	end
 	return ui.column {
-		height = 150, shrink = false, style = { padding = 14, radius = 12, background = "background", gap = 6 },
+		height = 126, shrink = false, style = { padding = { 10, 14 }, radius = 12, background = "background", gap = 6 },
 		ui.row { align = "center", gap = "small",
 			ui.icon { "layers", tone = "accent" }, ui.text { "Shared shelf", weight = "semibold", size = 16 },
 			ui.badge { tostring(#rows) }, ui.spacer(),
@@ -290,6 +305,14 @@ local function shelf(state: State): Child
 end
 
 local function monitor(state: State): Child
+	if state.detached then
+		return ui.row { align = "center", gap = "small",
+			ui.icon { "external-link", tone = "accent" },
+			ui.text { "Controls in a separate window", size = "small", tone = "muted" },
+			ui.spacer(), ui.button { "Reattach", small = true, variant = "outline",
+				msg = { action = "desktop.detach" }, tooltip = "Return controls to Notes  ·  Shift + D with Command or Control" },
+		}
+	end
 	local t = state.sound
 	if t.state ~= "playing" and t.state ~= "paused" then
 		return ui.text { "Playback controls appear here while you listen.", size = "small", tone = "muted" }
@@ -302,9 +325,11 @@ local function monitor(state: State): Child
 			ui.text { string.format("%d:%02d", math.floor(seconds / 60), seconds % 60), size = "small" },
 		},
 		ui.row { gap = "small",
-			ui.button { "−5s", variant = "outline", small = true, msg = { control = "seek", step = -5, op = t.op } },
+			ui.button { "−5s", variant = "outline", small = true, msg = { control = "seek", step = -5, op = t.op, seek_epoch = t.seek_epoch } },
 			ui.button { if t.state == "playing" then "Pause" else "Resume", small = true, msg = { control = "toggle", op = t.op } },
-			ui.button { "+5s", variant = "outline", small = true, msg = { control = "seek", step = 5, op = t.op } },
+			ui.button { "+5s", variant = "outline", small = true, msg = { control = "seek", step = 5, op = t.op, seek_epoch = t.seek_epoch } },
+			ui.spacer(), ui.button { "Detach", icon = "external-link", small = true, variant = "ghost",
+				msg = { action = "desktop.detach" }, tooltip = "Open controls in a separate window  ·  Shift + D with Command or Control" },
 		},
 	}
 end
@@ -314,6 +339,7 @@ return mod<<State>> {
 	window = { size = { width = 1040, height = 760 } },
 	subscribe = { "provider/desktop_session", "provider/workbench" },
 	keys = {
+		["secondary-shift-d"] = { action = "desktop.detach" },
 		["secondary-up"] = { move = -1 }, ["secondary-down"] = { move = 1 },
 		["secondary-enter"] = { action = "play" }, ["secondary-d"] = { action = "stage" },
 		["secondary-s"] = { note = "save" }, ["secondary-shift-p"] = { control = "toggle" },
@@ -322,15 +348,40 @@ return mod<<State>> {
 		["secondary-shift-i"] = { action = "cite" }, ["secondary-shift-backspace"] = { action = "remove" },
 		["secondary-."] = { control = "stop" },
 	},
-	init = function(): State
-		return {
+	init = function(previous: State?, _, restored: boolean): State
+		local state: State = {
 			ready = false, note = { edit = 1, gone = false }, text = "", request = 0, note_request = 0,
-			loaded = false, retry = false, files = {}, total = 0, shelf = {}, sound = {}, silent = false, online = false,
+			loaded = false, retry = false, files = {}, total = 0, shelf = {}, ticket = 0, detached = false, sound = {}, silent = false, online = false,
 		}
+		-- A hot reload keeps the running player and its window close callback.
+		if previous and not restored then
+			state.ticket, state.detached = previous.ticket, previous.detached
+			state.sound, state.title, state.silent = previous.sound, previous.title, previous.silent
+		end
+		return state
 	end,
 	update = function(state: State, msg: any): ...any
 		if type(msg) ~= "table" then return end
-		if msg.topic == "provider/workbench" then
+		if msg.action == "desktop.detach" then
+			if state.detached then
+				return state, { { to = "app:window", msg = { close = "controls" } } }
+			end
+			local t = state.sound
+			if t.state ~= "playing" and t.state ~= "paused" then return end
+			state.ticket += 1
+			state.detached = true
+			return state, {
+				{ to = "app:window", msg = { open = "controls", send = { start = state.ticket, op = t.op, title = state.title },
+					closed = { closed = state.ticket, op = t.op } } },
+				{ to = "provider:workbench", msg = { action = "mount", version = 1, op = t.op, ticket = state.ticket } },
+			}
+		elseif msg.closed and msg.closed == state.ticket and state.detached then
+			state.detached = false
+			return state, {
+				{ to = "controls", msg = { ended = msg.closed, op = msg.op } },
+				{ to = "provider:workbench", msg = { action = "unmount", op = msg.op, ticket = msg.closed } },
+			}
+		elseif msg.topic == "provider/workbench" then
 			return state, send({ action = "sync" })
 		elseif msg.topic == "provider/desktop_session" then
 			local host = msg.value
@@ -367,6 +418,9 @@ return mod<<State>> {
 			if msg.state ~= "opening" and state.sound.op ~= msg.op then return end
 			state.sound = msg
 			if msg.problem then state.error = msg.problem end
+			if state.detached and not active(msg) then
+				return state, { { to = "app:window", msg = { close = "controls" } } }
+			end
 		elseif msg.problem then
 			state.error = msg.problem
 		else
@@ -374,17 +428,25 @@ return mod<<State>> {
 			return state, action(state, msg)
 		end
 	end,
-	view = function(state: State)
+	view = function(state: State, app: any)
+		local layout = app.room_layout
 		return ui.column {
 			grow = true, style = { background = "#073947", padding = 16, gap = 12 },
-			ui.row { align = "center", gap = "small",
+			ui.row { align = "center", gap = "small", height = 40, shrink = false,
 				ui.icon { "audio-waveform", size = 24, style = { color = "#ffca58" } },
-				ui.text { "Listening Room", style = { color = "#fffefa" }, size = 21, weight = "semibold" }, ui.spacer(),
-				ui.text { if state.online then "Local session" else "Waiting for workbench host", style = { color = "#b9e3db" }, size = "small" },
+				ui.text { "Listening Room", style = { color = "#fffefa" }, size = 21, weight = "semibold" },
+				layout_info(layout),
+				if layout then ui.column {
+					width = if layout.mac then 300 else 390, height = 32, shrink = false,
+					ui.view { name = "room_layout", id = "room_layout", props = tostring(layout.serial) },
+				} else nil,
+				if not layout or layout.summary or layout.title == "" then ui.text {
+					if state.online then "Local session" else "Waiting for workbench host", style = { color = "#b9e3db" }, size = "small",
+				} else nil,
 			},
 			if state.error then ui.text { failures[state.error] or state.error, style = { color = "#ffca58" } } else nil,
 			ui.row { grow = true, style = { gap = 12 },
-				ui.column { width = 430, style = { gap = 12 }, cabinet(state), player(state) },
+				ui.column { width = 430, style = { gap = 12 }, cabinet(state, layout), player(state) },
 				ui.column { grow = true, style = { padding = 16, radius = 12, gap = 12, background = "background" },
 					ui.row { align = "center", gap = "small", ui.icon { "notebook-pen", tone = "accent" },
 						ui.text { "Notes", size = 16, weight = "semibold" } },

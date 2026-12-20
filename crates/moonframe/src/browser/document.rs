@@ -27,15 +27,17 @@ impl Browsers {
         let key = format!("{owner}/#document/{}", element.id);
         if let Some(page) = self.pages.get(&key) {
             page.update_document(element, html, dark);
+            page.asked.set(self.room.frame());
             return Ok(page.clone());
         }
-        self.room(owner)?;
+        self.make_room(owner)?;
         let mut document = sealed::State::default();
         document.update(element, html, dark);
         let generation = self.next_generation();
         let page = Rc::new(Page {
             owner: owner.to_owned(),
             generation,
+            asked: Cell::new(self.room.frame()),
             outbox: self.outbox(key.clone(), generation),
             native: RefCell::new(None),
             local: Arc::new(AtomicBool::new(false)),
@@ -53,6 +55,7 @@ impl Browsers {
             window: Cell::new(None),
             handoff: app_keys::Handoff::default(),
         });
+        self.room.record_create(owner);
         self.pages.insert(key, page.clone());
         Ok(page)
     }

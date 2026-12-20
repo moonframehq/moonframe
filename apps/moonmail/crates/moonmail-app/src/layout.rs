@@ -23,7 +23,7 @@ impl ListPosition {
     pub fn effective(self, layout: Layout) -> Self {
         match self {
             Self::Automatic => match layout {
-                Layout::Mail => Self::Left,
+                Layout::Mail | Layout::Zen => Self::Left,
                 Layout::MailMate | Layout::Moonmail => Self::Top,
             },
             explicit => explicit,
@@ -68,6 +68,8 @@ pub enum Layout {
     MailMate,
     /// Settings-matched modern chrome with tinted sidebar icon badges and Correspondence split.
     Moonmail,
+    /// Single-tray Crypt-style layout: minimal band, Split tabs, floating dock, on-demand drawers.
+    Zen,
     /// Apple Mail–style capsule toolbar, activity bar + sidebar, and 3-column reading view.
     #[default]
     #[serde(other)]
@@ -80,6 +82,7 @@ impl Layout {
             "mailmate" => Ok(Self::MailMate),
             "mail" => Ok(Self::Mail),
             "moonmail" => Ok(Self::Moonmail),
+            "zen" => Ok(Self::Zen),
             other => anyhow::bail!("Unknown layout: {other}"),
         }
     }
@@ -89,6 +92,7 @@ impl Layout {
             Self::MailMate => "MailMate",
             Self::Mail => "Mail.app",
             Self::Moonmail => "Moonmail",
+            Self::Zen => "Zen",
         }
     }
 }
@@ -99,7 +103,12 @@ mod tests {
 
     #[test]
     fn names_round_trip_and_unknown_names_fall_back() -> anyhow::Result<()> {
-        for layout in [Layout::MailMate, Layout::Mail, Layout::Moonmail] {
+        for layout in [
+            Layout::MailMate,
+            Layout::Mail,
+            Layout::Moonmail,
+            Layout::Zen,
+        ] {
             let name = serde_json::to_value(layout)?;
             assert_eq!(Layout::parse(name.as_str().unwrap_or_default())?, layout);
             assert!(!layout.label().is_empty());

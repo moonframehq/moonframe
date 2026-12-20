@@ -19,6 +19,7 @@ mod alacritty;
 mod ghostty;
 mod integration;
 mod keys;
+mod links;
 #[cfg(feature = "alacritty")]
 mod palette;
 mod pane;
@@ -126,6 +127,9 @@ pub struct Cell {
     /// Padding at the end of a row when a wide character wraps to the next.
     /// It is not part of the text.
     pub wrap_spacer: bool,
+    /// The hyperlink (OSC 8) the cell belongs to: an index into
+    /// [`Screen::links`] plus one, 0 for none.
+    pub link: u16,
 }
 
 impl Default for Cell {
@@ -140,6 +144,7 @@ impl Default for Cell {
             strike: false,
             spacer: false,
             wrap_spacer: false,
+            link: 0,
         }
     }
 }
@@ -164,11 +169,20 @@ pub struct Screen {
     pub exited: bool,
     /// Output ended without a confirmed shell exit; Enter attaches again.
     pub disconnected: bool,
+    /// The addresses of the hyperlinks (OSC 8) cells name by [`Cell::link`].
+    pub links: Vec<String>,
 }
 
 impl Screen {
     pub fn is_wrapped(&self, row: u16) -> bool {
         self.wrapped.get(usize::from(row)).copied().unwrap_or(false)
+    }
+
+    /// The web address (`http` or `https`) to open for a click at `column`,
+    /// `row`: the cell's OSC 8 hyperlink, else an address written in the text
+    /// there, across rows that wrap.
+    pub fn link_at(&self, column: u16, row: u16) -> Option<String> {
+        links::link_at(self, column, row)
     }
 
     pub fn row(&self, row: u16) -> &[Cell] {

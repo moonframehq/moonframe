@@ -43,10 +43,11 @@ pub use {
         InstanceId, Invocation, Offer, Scope,
     },
     component::{
-        ComponentExport, ComponentId, ComponentRegistry, ComponentSpec, ExportId, MountBinding,
-        MountId, MountedComponent, PLAYER_TRANSPORT_ID, PLAYER_TRANSPORT_VERSION, SizeConstraints,
-        StateSchema, TransportCommand, TransportCommandKind, TransportController,
-        TransportSnapshot, TransportState,
+        ComponentExport, ComponentId, ComponentRegistry, ComponentSpec, ExportId, LocalCommand,
+        LocalComponent, LocalUpdate, LocalValue, MountBinding, MountId, MountedComponent,
+        PLAYER_TRANSPORT_ID, PLAYER_TRANSPORT_VERSION, SizeConstraints, StateSchema,
+        TransportCommand, TransportCommandKind, TransportController, TransportSnapshot,
+        TransportState,
     },
     document::{
         ConflictChoice, Document, DocumentChange, DocumentHistory, DocumentSnapshot, DocumentState,
@@ -68,10 +69,10 @@ pub use {
     registry::{Client, Grant, Registration, Registry},
     runtime::DesktopRuntime,
     session::{
-        Availability, Checkpoint, DocumentEntry, EntryId, FieldKind, Frame, MAIN_WINDOW_ID,
-        MAX_SESSION_ENTRIES, Placement, ProviderEntry, RestoreHost, RestoredSession,
-        SESSION_VERSION, SessionFile, SessionPolicy, ViewEntry, ViewSchema, ViewValue, WindowState,
-        migrate,
+        AppSessions, Availability, Checkpoint, DocumentEntry, EntryId, FieldKind, Frame,
+        MAIN_WINDOW_ID, MAX_SESSION_ENTRIES, Placement, ProviderEntry, RestoreHost,
+        RestoredSession, SESSION_VERSION, SessionDisplay, SessionFile, SessionPolicy, ViewEntry,
+        ViewSchema, ViewValue, WindowState, migrate,
     },
     shelf::{
         MAX_PAGE_SIZE, MAX_SHELF_ITEMS, OwnerLease, Resolution, ResolvedObject, Shelf, ShelfCursor,

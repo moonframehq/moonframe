@@ -195,6 +195,7 @@ impl Mail {
     }
 
     pub(super) fn build_list_rows(&self) -> Result<Vec<crate::list_source::MailListRow>> {
+        let include_snippet = self.preferences.layout == crate::layout::Layout::Zen;
         let mut rows = Vec::with_capacity(self.page.rows.len());
         for summary in &self.page.rows {
             let expanded = self.query.threaded && self.expanded.contains_key(&summary.id);
@@ -203,6 +204,11 @@ impl Mail {
                     id: summary.id.0,
                     sender: summary.sender.clone().into(),
                     subject: summary.subject.clone().into(),
+                    snippet: if include_snippet && !summary.snippet.is_empty() {
+                        Some(summary.snippet.clone().into())
+                    } else {
+                        None
+                    },
                     recipients: summary.recipients.clone().into(),
                     date: summary.date,
                     unread: summary.unread,
@@ -295,6 +301,7 @@ impl Mail {
                 id: summary.id.0,
                 sender: summary.sender.clone().into(),
                 subject: summary.subject.clone().into(),
+                snippet: None,
                 recipients: summary.recipients.clone().into(),
                 date: summary.date,
                 unread: summary.unread,

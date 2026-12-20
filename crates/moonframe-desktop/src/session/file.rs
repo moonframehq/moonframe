@@ -14,7 +14,7 @@ use {
 /// same one, the second save returns `Conflict` and changes nothing: load,
 /// take over the other window's entries and save again.
 pub struct SessionFile {
-    path: PathBuf,
+    pub(super) path: PathBuf,
     policy: SessionPolicy,
 }
 

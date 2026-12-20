@@ -135,8 +135,6 @@ enum SavedAccounts {
     Legacy(Box<Account>),
 }
 
-const MAX_ACCOUNTS: usize = 32;
-
 impl Account {
     pub fn fastmail(email: &str) -> Result<Self> {
         Self::preset(Provider::Fastmail, email)
@@ -405,11 +403,6 @@ impl Account {
     }
 
     fn validate_accounts(accounts: &[Self]) -> Result<()> {
-        if accounts.len() > MAX_ACCOUNTS {
-            return Err(Error::Invalid(
-                "At most 32 connected accounts are supported",
-            ));
-        }
         let mut addresses = HashSet::new();
         for account in accounts {
             account.validate()?;

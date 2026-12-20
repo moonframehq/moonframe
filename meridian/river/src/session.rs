@@ -8,6 +8,8 @@ use wayland_client::{
     protocol::wl_registry,
 };
 
+mod pull;
+
 mod protocol {
     use wayland_client::{self, protocol::*};
     pub mod __interfaces {
@@ -31,7 +33,14 @@ pub(super) fn run() -> Result<(), Box<dyn std::error::Error>> {
     // The supervisor supplies an already connected, nested socket on stdin.
     // Never resolve WAYLAND_DISPLAY, WAYLAND_SOCKET or a default display.
     let socket = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
-    socket.peer_addr()?;
+    let peer = socket.peer_addr()?;
+    let mut args = std::env::args_os().skip(1);
+    let mode = args.next();
+    let screens = mode.as_deref() == Some("--screens".as_ref());
+    let studio = mode.as_deref() == Some("--studio-smoke".as_ref());
+    if args.next().is_some() || (mode.is_some() && !screens && !studio) {
+        return Err("expected --screens or --studio-smoke".into());
+    }
     let conn = Connection::from_socket(socket)?;
     let (globals, mut queue) = registry_queue_init::<Session>(&conn)?;
     let wm: Manager = globals.bind(&queue.handle(), 2..=6, ())?;
@@ -40,11 +49,32 @@ pub(super) fn run() -> Result<(), Box<dyn std::error::Error>> {
         Manager::interface().name,
         wm.version()
     );
-    let mut session = Session::default();
-    while !session.finished {
-        queue.blocking_dispatch(&mut session)?;
+    let studio = if studio {
+        let display = peer
+            .as_pathname()
+            .filter(|p| p.is_absolute())
+            .ok_or("missing nested socket")?;
+        Some(crate::studio::Worker::new(display)?)
+    } else {
+        None
+    };
+    let mut session = Session {
+        screens,
+        studio,
+        ..Session::default()
+    };
+    let result = (|| -> Result<(), Box<dyn std::error::Error>> {
+        while !session.finished {
+            queue.blocking_dispatch(&mut session)?;
+        }
+        conn.flush()?;
+        Ok(())
+    })();
+    // The compositor is finished before we wait for any child cleanup.
+    if let Some(worker) = session.studio.take() {
+        worker.finish()?;
     }
-    conn.flush()?;
+    result?;
     if session.unavailable {
         return Err("River already has a window manager".into());
     }
@@ -53,6 +83,9 @@ pub(super) fn run() -> Result<(), Box<dyn std::error::Error>> {
 
 #[derive(Default)]
 struct Session {
+    screens: bool,
+    studio: Option<crate::studio::Worker>,
+    pull: pull::Pull,
     outputs: Vec<(Output, Rect)>,
     seats: Vec<Seat>,
     windows: Vec<Client>,
@@ -68,6 +101,8 @@ struct Session {
 
 struct Client {
     id: WindowId,
+    screen: ScreenId,
+    shown: bool,
     window: Window,
     node: Node,
     needs_capabilities: bool,
@@ -83,6 +118,7 @@ impl Client {
     }
 }
 
+const STUDIO: ScreenId = ScreenId(2);
 const DESK: ScreenId = ScreenId(1);
 
 fn tile(width: i32, height: i32, index: usize, count: usize) -> Rect {
@@ -94,53 +130,88 @@ fn tile(width: i32, height: i32, index: usize, count: usize) -> Rect {
 
 impl Session {
     fn manage(&mut self) {
-        // River also schedules sequences for e.g. title changes. Acknowledge
-        // those without restacking windows or issuing more focus requests.
-        if !std::mem::take(&mut self.needs_layout) {
-            return;
-        }
-        self.needs_render = true;
-        // River defaults to advertising all controls. Set policy in the first
-        // manage sequence, even if there is no output to configure yet.
-        for client in &mut self.windows {
-            if std::mem::take(&mut client.needs_capabilities) {
-                client
-                    .window
-                    .set_capabilities(window::Capabilities::empty());
+        let rebuild = std::mem::take(&mut self.needs_layout);
+        if rebuild {
+            for client in &mut self.windows {
+                if std::mem::take(&mut client.needs_capabilities) {
+                    client
+                        .window
+                        .set_capabilities(window::Capabilities::empty());
+                }
             }
         }
         let Some(&(_, bounds)) = self.outputs.first() else {
+            if let Some(layout) = &mut self.layout {
+                self.pull.cancel(layout);
+            }
+            self.pull.enable(false);
+            self.needs_render = true;
             for seat in &self.seats {
                 seat.clear_focus();
             }
             return;
         };
-        let layout = self.layout.get_or_insert_with(|| {
-            let mut layout = Layout::new(bounds);
-            layout.add_screen(DESK);
-            layout
-        });
-        layout.resize_output(bounds);
-        let count = self.windows.len();
-        for (i, client) in self.windows.iter_mut().enumerate() {
-            let rect = tile(bounds.width, bounds.height, i, count);
-            if layout.window_rect(client.id).is_none() {
-                layout.add_window(DESK, client.id, rect);
-            } else {
-                layout.set_window_rect(client.id, rect);
+        let layout = self.layout.get_or_insert_with(|| Layout::new(bounds));
+        if rebuild {
+            if layout.resize_output(bounds) {
+                self.pull.cancel(layout);
             }
-            let size = (rect.width, rect.height);
-            if client.proposed != Some(size) {
-                client.window.propose_dimensions(size.0, size.1);
-                client.proposed = Some(size);
-                println!("propose id={} size={}x{}", client.id.0, size.0, size.1);
+            let mut populated = 0;
+            for screen in [DESK, STUDIO] {
+                let count = self.windows.iter().filter(|w| w.screen == screen).count();
+                if count == 0 {
+                    if layout.remove_screen(screen) {
+                        self.pull.cancel(layout);
+                    }
+                    continue;
+                }
+                populated += 1;
+                layout.add_screen(screen);
+                for (i, client) in self
+                    .windows
+                    .iter_mut()
+                    .filter(|w| w.screen == screen)
+                    .enumerate()
+                {
+                    let rect = tile(bounds.width, bounds.height, i, count);
+                    if layout.window_rect(client.id).is_none() {
+                        layout.add_window(client.screen, client.id, rect);
+                    } else {
+                        layout.set_window_rect(client.id, rect);
+                    }
+                    let size = (rect.width, rect.height);
+                    if client.proposed != Some(size) {
+                        client.window.propose_dimensions(size.0, size.1);
+                        client.proposed = Some(size);
+                        println!("propose id={} size={}x{}", client.id.0, size.0, size.1);
+                    }
+                }
             }
+            self.pull.enable(populated == 2);
+        }
+        let moved = self.pull.manage(layout);
+        if !rebuild && !moved {
+            return;
+        }
+        self.needs_render = true;
+        if let Some(id) = layout.focused()
+            && !layout
+                .visible_screens()
+                .any(|s| layout.visible_windows(s.id).any(|v| v.id == id))
+        {
+            layout.clear_focus();
+        }
+        if !rebuild && layout.focused().is_some() {
+            return;
         }
         if let Some(id) = self.requested.take() {
             layout.focus(id);
         }
         if layout.focused().is_none() {
-            let top = layout.visible_windows(DESK).next_back().map(|w| w.id);
+            let top = layout
+                .visible_screens()
+                .rev()
+                .find_map(|s| layout.visible_windows(s.id).next_back().map(|w| w.id));
             if let Some(id) = top {
                 layout.focus(id);
             }
@@ -162,18 +233,32 @@ impl Session {
             return;
         }
         if self.outputs.is_empty() {
-            for client in &self.windows {
+            for client in &mut self.windows {
                 client.window.hide();
+                client.shown = false;
             }
             return;
         }
         let Some(layout) = &self.layout else {
             return;
         };
-        for view in layout.visible_windows(DESK) {
-            let Some(client) = self.windows.iter_mut().find(|w| w.id == view.id) else {
+        // An empty River clip disables clipping. Hide fully covered clients.
+        for client in &mut self.windows {
+            if client.shown && !layout.visible_screens().any(|s| s.id == client.screen) {
+                client.window.hide();
+                client.shown = false;
+            }
+        }
+        for view in layout
+            .visible_screens()
+            .flat_map(|s| layout.visible_windows(s.id))
+        {
+            // Creation IDs increase monotonically. Focus changes M01 stacking
+            // order only, so a pointer frame needs no per-view linear scan.
+            let Ok(index) = self.windows.binary_search_by_key(&view.id, |w| w.id) else {
                 continue;
             };
+            let client = &mut self.windows[index];
             let Some((width, height)) = client.actual else {
                 continue;
             };
@@ -184,7 +269,10 @@ impl Session {
                 .window
                 .set_clip_box(c.x - r.x, c.y - r.y, c.width, c.height);
             client.node.place_top();
-            client.window.show();
+            if !client.shown {
+                client.window.show();
+                client.shown = true;
+            }
             let action = if client.mapped {
                 "update"
             } else {
@@ -229,6 +317,9 @@ impl Dispatch<Manager, ()> for Session {
         match event {
             Output { id } => s.outputs.push((id, Rect::new(0, 0, 0, 0))),
             Seat { id } => {
+                if s.screens {
+                    s.pull.bind(&id, qh);
+                }
                 s.seats.push(id);
                 s.needs_layout = true;
             },
@@ -236,9 +327,28 @@ impl Dispatch<Manager, ()> for Session {
                 s.needs_layout = true;
                 s.next_id += 1;
                 let key = WindowId(s.next_id);
-                s.requested = Some(key);
+                // Studio mode preserves focus on every new map, regardless of
+                // app_id. A seat interaction still selects any visible window.
+                if s.studio.is_none() || s.windows.is_empty() {
+                    s.requested = Some(key);
+                }
+                if let Some(worker) = &mut s.studio {
+                    worker.launch_once();
+                }
                 s.windows.push(Client {
                     id: key,
+                    screen: if s.screens {
+                        let desk = s.windows.iter().filter(|w| w.screen == DESK).count();
+                        if desk > s.windows.len() - desk {
+                            STUDIO
+                        } else {
+                            DESK
+                        }
+                    } else {
+                        DESK
+                    },
+                    // River considers new windows shown until explicitly hidden.
+                    shown: true,
                     node: id.get_node(qh, ()),
                     window: id,
                     needs_capabilities: true,
@@ -272,6 +382,7 @@ impl Dispatch<Manager, ()> for Session {
                     o.destroy();
                 }
                 for seat in s.seats.drain(..) {
+                    s.pull.remove(&seat);
                     seat.destroy();
                 }
                 wm.destroy();
@@ -336,10 +447,11 @@ impl Dispatch<Seat, ()> for Session {
                 s.requested = s.windows.iter().find(|w| w.window == window).map(|w| w.id);
             },
             seat::Event::Removed => {
+                s.pull.remove(seat);
                 s.seats.retain(|other| other != seat);
                 seat.destroy();
             },
-            _ => {},
+            other => s.pull.input(seat, other),
         }
     }
 }
@@ -360,6 +472,9 @@ impl Dispatch<Window, ()> for Session {
             window::Event::Dimensions { width, height } => {
                 s.needs_render = true;
                 s.windows[i].actual = Some((width, height));
+            },
+            window::Event::FullscreenRequested { .. } => {
+                println!("decline fullscreen id={}", s.windows[i].id.0);
             },
             window::Event::Closed => {
                 s.needs_layout = true;

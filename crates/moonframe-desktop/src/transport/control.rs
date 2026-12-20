@@ -105,12 +105,53 @@ impl Peer {
     /// `on_start` receives a [`PeerControl`] once the child confirms Running.
     /// `on_status` receives every status change (initial, progress, pause, seek).
     pub fn play_controlled(
+        self,
+        operation: &str,
+        wav: &[u8],
+        cancelled: &AtomicBool,
+        on_start: impl FnOnce(PeerControl),
+        mut on_status: impl FnMut(TransportStatus),
+    ) -> io::Result<Outcome> {
+        self.play_interactive(
+            operation,
+            wav,
+            cancelled,
+            on_start,
+            Control::Start {},
+            |s, _| on_status(s),
+        )
+    }
+
+    /// Like [`Self::play_controlled`], with a matching [`serve_controlled`] child.
+    /// The callback's second argument is true only for a successful seek result,
+    /// once per seek in socket order, even when the playhead did not move.
+    /// A failed seek terminates playback without acknowledging that command.
+    pub fn play_controlled_with_seek_acks(
+        self,
+        operation: &str,
+        wav: &[u8],
+        cancelled: &AtomicBool,
+        on_start: impl FnOnce(PeerControl),
+        on_status: impl FnMut(TransportStatus, bool),
+    ) -> io::Result<Outcome> {
+        self.play_interactive(
+            operation,
+            wav,
+            cancelled,
+            on_start,
+            Control::StartWithSeekAcks {},
+            on_status,
+        )
+    }
+
+    fn play_interactive(
         mut self,
         operation: &str,
         wav: &[u8],
         cancelled: &AtomicBool,
         on_start: impl FnOnce(PeerControl),
-        on_status: impl FnMut(TransportStatus),
+        start: Control,
+        on_status: impl FnMut(TransportStatus, bool),
     ) -> io::Result<Outcome> {
         if !valid_id(operation) || !(1..=MAX_BYTES).contains(&wav.len()) {
             return Err(io::ErrorKind::InvalidInput.into());
@@ -124,7 +165,7 @@ impl Peer {
         })?;
         self.channel.expect(Control::Accepted {})?;
         Ok(self
-            .transfer_controlled(operation, wav, cancelled, on_start, on_status)
+            .transfer_controlled(operation, wav, cancelled, on_start, start, on_status)
             .unwrap_or(Outcome::Unknown))
     }
 
@@ -134,7 +175,8 @@ impl Peer {
         wav: &[u8],
         cancelled: &AtomicBool,
         on_start: impl FnOnce(PeerControl),
-        mut on_status: impl FnMut(TransportStatus),
+        start: Control,
+        mut on_status: impl FnMut(TransportStatus, bool),
     ) -> io::Result<Outcome> {
         let mut sent = 0;
         for group in wav.chunks(CHUNK * WINDOW) {
@@ -159,7 +201,7 @@ impl Peer {
         }
         let cancel_flag = Arc::new(AtomicBool::new(false));
         let control = PeerControl::new(self.channel.try_clone()?, cancel_flag.clone());
-        self.channel.send(Control::Start {})?;
+        self.channel.send(start)?;
 
         let result =
             self.monitor_controlled(cancelled, &cancel_flag, &control, on_start, &mut on_status);
@@ -173,7 +215,7 @@ impl Peer {
         cancel_flag: &AtomicBool,
         control: &PeerControl,
         on_start: impl FnOnce(PeerControl),
-        on_status: &mut impl FnMut(TransportStatus),
+        on_status: &mut impl FnMut(TransportStatus, bool),
     ) -> io::Result<Outcome> {
         let mut start = Some(on_start);
         let mut stopping = false;
@@ -206,14 +248,18 @@ impl Peer {
                     position,
                     total,
                     sample_rate,
+                    seek_ack,
                 })) if start.is_none() => {
                     paused = !playing;
-                    on_status(TransportStatus {
-                        playing,
-                        position: position.min(total),
-                        total,
-                        sample_rate,
-                    });
+                    on_status(
+                        TransportStatus {
+                            playing,
+                            position: position.min(total),
+                            total,
+                            sample_rate,
+                        },
+                        seek_ack,
+                    );
                 },
                 Some(Frame::Control(Control::Alive {})) if start.is_none() => {},
                 Some(Frame::Control(Control::Completed {})) if start.is_none() => {
@@ -288,17 +334,18 @@ fn serve_controlled_socket<P: ControlledPlayback>(
         }
     }
     channel.send(Control::Ready {})?;
-    match channel.recv()? {
-        Frame::Control(Control::Start {}) => {},
+    let seek_acks = match channel.recv()? {
+        Frame::Control(Control::Start {}) => false,
+        Frame::Control(Control::StartWithSeekAcks {}) => true,
         Frame::Control(Control::Cancel {}) => return channel.send(Control::Cancelled {}),
         _ => return Err(invalid()),
-    }
+    };
     let result = start(&wav);
     drop(wav);
     let response = match result {
         Ok(mut player) => {
             channel.send(Control::Running {})?;
-            monitor_child(&mut channel, &mut player)?
+            monitor_child(&mut channel, &mut player, seek_acks)?
         },
         Err(code) => failed(&code),
     };
@@ -311,21 +358,23 @@ fn failed(code: &str) -> Control {
     }
 }
 
-fn status_frame(status: TransportStatus) -> Control {
+fn status_frame(status: TransportStatus, seek_ack: bool) -> Control {
     Control::Status {
         playing: status.playing,
         position: status.position.min(status.total),
         total: status.total,
         sample_rate: status.sample_rate,
+        seek_ack,
     }
 }
 
 fn monitor_child(
     channel: &mut Channel,
     player: &mut impl ControlledPlayback,
+    seek_acks: bool,
 ) -> io::Result<Control> {
     let mut last_status = player.status();
-    channel.send(status_frame(last_status))?;
+    channel.send(status_frame(last_status, false))?;
     let mut last_sent = Instant::now();
     let mut last_alive = Instant::now();
 
@@ -337,7 +386,7 @@ fn monitor_child(
             Ok(true) => {
                 let done = player.status();
                 if done != last_status {
-                    channel.send(status_frame(done))?;
+                    channel.send(status_frame(done, false))?;
                 }
                 return Ok(Control::Completed {});
             },
@@ -359,7 +408,7 @@ fn monitor_child(
                 Frame::Control(Control::Pause {}) => match player.pause() {
                     Ok(status) => {
                         last_status = status;
-                        channel.send(status_frame(status))?;
+                        channel.send(status_frame(status, false))?;
                         last_sent = Instant::now();
                         last_alive = last_sent;
                     },
@@ -368,7 +417,7 @@ fn monitor_child(
                 Frame::Control(Control::Resume {}) => match player.resume() {
                     Ok(status) => {
                         last_status = status;
-                        channel.send(status_frame(status))?;
+                        channel.send(status_frame(status, false))?;
                         last_sent = Instant::now();
                         last_alive = last_sent;
                     },
@@ -377,7 +426,7 @@ fn monitor_child(
                 Frame::Control(Control::Seek { frame }) => match player.seek(frame) {
                     Ok(status) => {
                         last_status = status;
-                        channel.send(status_frame(status))?;
+                        channel.send(status_frame(status, seek_acks))?;
                         last_sent = Instant::now();
                         last_alive = last_sent;
                     },
@@ -392,7 +441,7 @@ fn monitor_child(
         let current = player.status();
         if current != last_status && last_sent.elapsed() >= STATUS_INTERVAL {
             last_status = current;
-            channel.send(status_frame(current))?;
+            channel.send(status_frame(current, false))?;
             last_sent = Instant::now();
             last_alive = last_sent;
         } else if last_alive.elapsed() >= Duration::from_secs(1) {

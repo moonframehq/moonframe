@@ -57,6 +57,79 @@ pub(crate) fn pasted(item: &ClipboardItem) -> Option<Pasted> {
     })
 }
 
+/// What ⌘V (Ctrl-V elsewhere) types into a terminal.
+#[cfg(feature = "terminal")]
+#[derive(Debug, PartialEq)]
+pub(crate) enum TerminalPaste {
+    // keep-sorted start
+    /// Ctrl-V (0x16): a picture with no text beside it. Agents in the
+    /// terminal (Claude Code, Codex) read the picture from the clipboard
+    /// themselves on Ctrl-V; the terminal cannot type a picture.
+    ControlV,
+    /// Text, bracketed if the program asked for it.
+    Text(String),
+    // keep-sorted end
+}
+
+/// What a paste of `item` into a terminal types: copied files as their
+/// paths, quoted for a shell and spaced (Finder's text beside them is only
+/// their names), a picture with no text beside it as Ctrl-V, else the text.
+/// `None` for nothing.
+#[cfg(feature = "terminal")]
+pub(crate) fn terminal_paste(item: &ClipboardItem) -> Option<TerminalPaste> {
+    let entries = item.entries();
+    if let Some(paths) = entries.iter().find_map(|entry| match entry {
+        ClipboardEntry::ExternalPaths(paths) if !paths.paths().is_empty() => Some(paths.paths()),
+        _ => None,
+    }) {
+        let mut joined = String::new();
+        for (index, path) in paths.iter().enumerate() {
+            if index > 0 {
+                joined.push(' ');
+            }
+            push_shell_quoted(&mut joined, &path.to_string_lossy());
+        }
+        return Some(TerminalPaste::Text(joined));
+    }
+    if entries
+        .iter()
+        .any(|entry| matches!(entry, ClipboardEntry::String(_)))
+    {
+        return item.text().map(TerminalPaste::Text);
+    }
+    entries
+        .iter()
+        .any(|entry| matches!(entry, ClipboardEntry::Image(_)))
+        .then_some(TerminalPaste::ControlV)
+}
+
+/// Appends `text` as one shell word: as it is when it has nothing a shell
+/// reads, else in single quotes. Closes the quotes around both `'` (`'\''`)
+/// and `\` (`'\\'`), so POSIX shells and fish read the result alike (fish
+/// treats `\\` and `\'` as escapes inside single quotes).
+#[cfg(feature = "terminal")]
+fn push_shell_quoted(out: &mut String, text: &str) {
+    let plain = !text.is_empty()
+        && text.chars().all(|c| {
+            c.is_alphanumeric()
+                || matches!(c, '/' | '.' | '_' | '-' | '+' | ',' | ':' | '@' | '%' | '=')
+        });
+    if plain {
+        out.push_str(text);
+        return;
+    }
+    out.reserve(text.len() + 2);
+    out.push('\'');
+    for c in text.chars() {
+        match c {
+            '\'' => out.push_str(r"'\''"),
+            '\\' => out.push_str(r"'\\'"),
+            c => out.push(c),
+        }
+    }
+    out.push('\'');
+}
+
 fn extension(format: ImageFormat) -> &'static str {
     match format {
         ImageFormat::Png => "png",
@@ -206,6 +279,14 @@ impl MoonframeApp {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "terminal")]
+    use {
+        super::{MAX_BYTES, TerminalPaste, terminal_paste},
+        std::{
+            hint::black_box,
+            time::{Duration, Instant},
+        },
+    };
     use {
         super::{Pasted, pasted, payload},
         gpui_kit::{ClipboardEntry, ClipboardItem, ExternalPaths, Image, ImageFormat},
@@ -228,6 +309,219 @@ mod tests {
             Some(Pasted::Files(vec![PathBuf::from("/tmp/a.pdf")]))
         );
         assert_eq!(pasted(&ClipboardItem::new_string("hello".into())), None);
+    }
+
+    #[cfg(feature = "terminal")]
+    #[test]
+    fn a_terminal_gets_text_paths_or_control_v() {
+        assert_eq!(
+            terminal_paste(&ClipboardItem::new_string("ls -la".into())),
+            Some(TerminalPaste::Text("ls -la".into()))
+        );
+        let files = ClipboardItem {
+            entries: vec![
+                ClipboardEntry::ExternalPaths(ExternalPaths(
+                    vec![
+                        PathBuf::from("/tmp/shot.png"),
+                        PathBuf::from("/tmp/My Shot's.png"),
+                    ]
+                    .into(),
+                )),
+                ClipboardEntry::String("shot.png".to_owned().into()),
+            ],
+        };
+        assert_eq!(
+            terminal_paste(&files),
+            Some(TerminalPaste::Text(
+                "/tmp/shot.png '/tmp/My Shot'\\''s.png'".into()
+            ))
+        );
+        let picture = ClipboardItem {
+            entries: vec![ClipboardEntry::Image(Image::from_bytes(
+                ImageFormat::Png,
+                vec![0x89, 0x50, 0x4e, 0x47],
+            ))],
+        };
+        assert_eq!(terminal_paste(&picture), Some(TerminalPaste::ControlV));
+        // A picture copied with text beside it (for example a browser URL)
+        // still pastes the text, matching `pasted`.
+        let picture_with_text = ClipboardItem {
+            entries: vec![
+                ClipboardEntry::String("https://example.com/pic.png".to_owned().into()),
+                ClipboardEntry::Image(Image::from_bytes(ImageFormat::Png, vec![
+                    0x89, 0x50, 0x4e, 0x47,
+                ])),
+            ],
+        };
+        assert_eq!(
+            terminal_paste(&picture_with_text),
+            Some(TerminalPaste::Text("https://example.com/pic.png".into()))
+        );
+        assert_eq!(terminal_paste(&ClipboardItem { entries: vec![] }), None);
+    }
+
+    #[cfg(feature = "terminal")]
+    #[test]
+    fn terminal_paths_quote_backslashes_for_posix_and_fish() {
+        let files = ClipboardItem {
+            entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(
+                vec![
+                    PathBuf::from(r"/tmp/a\b.png"),
+                    PathBuf::from(r"/tmp/a\\b.png"),
+                    PathBuf::from(r"/tmp/a\'b.png"),
+                    PathBuf::from(r"/tmp/a\"),
+                ]
+                .into(),
+            ))],
+        };
+        assert_eq!(
+            terminal_paste(&files),
+            Some(TerminalPaste::Text(
+                [
+                    r"'/tmp/a'\\'b.png'",
+                    r"'/tmp/a'\\''\\'b.png'",
+                    r"'/tmp/a'\\''\''b.png'",
+                    r"'/tmp/a'\\''",
+                ]
+                .join(" ")
+            ))
+        );
+    }
+
+    #[cfg(feature = "terminal")]
+    #[test]
+    fn a_terminal_pastes_oversized_pictures_as_control_v() {
+        let huge = ClipboardItem {
+            entries: vec![ClipboardEntry::Image(Image::from_bytes(
+                ImageFormat::Png,
+                vec![0u8; MAX_BYTES + 1],
+            ))],
+        };
+        assert_eq!(pasted(&huge), None);
+        assert_eq!(terminal_paste(&huge), Some(TerminalPaste::ControlV));
+    }
+
+    /// Benchmarks the terminal ⌘V paste hot path (`terminal_paste` vs the
+    /// prior `ClipboardItem::text()` path, plus copied paths and large
+    /// picture-only clipboards):
+    ///
+    ///   cargo test --release --locked -p moonframe --lib paste::tests::bench_terminal_paste -- --ignored --nocapture
+    #[cfg(feature = "terminal")]
+    #[test]
+    #[ignore = "performance benchmark; run with --release -- --ignored --nocapture"]
+    fn bench_terminal_paste() {
+        fn bench<R>(label: &str, warmup: usize, iterations: usize, mut f: impl FnMut() -> R) {
+            for _ in 0..warmup {
+                black_box(f());
+            }
+            let mut samples = Vec::with_capacity(iterations);
+            for _ in 0..iterations {
+                let t0 = Instant::now();
+                black_box(f());
+                samples.push(t0.elapsed());
+            }
+            samples.sort_unstable();
+            let at = |pct: f64| -> Duration {
+                let idx = (((samples.len() as f64) * pct).ceil() as usize).saturating_sub(1);
+                samples[idx.min(samples.len() - 1)]
+            };
+            let fmt = |d: Duration| -> String {
+                let nanos = d.as_secs_f64() * 1e9;
+                if nanos >= 1_000_000.0 {
+                    format!("{:.2} ms", nanos / 1e6)
+                } else if nanos >= 1_000.0 {
+                    format!("{:.2} us", nanos / 1e3)
+                } else {
+                    format!("{nanos:.0} ns")
+                }
+            };
+            println!(
+                "{label:<44} p50={:<9} p95={:<9} p99={:<9} max={}",
+                fmt(at(0.50)),
+                fmt(at(0.95)),
+                fmt(at(0.99)),
+                fmt(samples[samples.len() - 1]),
+            );
+        }
+
+        let short_text = ClipboardItem::new_string("git status --short && cargo test".into());
+        let long_text = ClipboardItem::new_string("echo hello world\n".repeat(256));
+        let single_file = ClipboardItem {
+            entries: vec![
+                ClipboardEntry::ExternalPaths(ExternalPaths(
+                    vec![PathBuf::from("/Users/penso/Desktop/screenshot-2026.png")].into(),
+                )),
+                ClipboardEntry::String("screenshot-2026.png".to_owned().into()),
+            ],
+        };
+        let five_quoted_files = ClipboardItem {
+            entries: vec![
+                ClipboardEntry::ExternalPaths(ExternalPaths(
+                    vec![
+                        PathBuf::from("/Users/penso/My Shots/one's.png"),
+                        PathBuf::from(r"/Users/penso/My Shots/a\\b.png"),
+                        PathBuf::from("/Users/penso/My Shots/plain.png"),
+                        PathBuf::from(r"/Users/penso/My Shots/c\'d.png"),
+                        PathBuf::from("/Users/penso/My Shots/five (copy).png"),
+                    ]
+                    .into(),
+                )),
+                ClipboardEntry::String("one's.png".to_owned().into()),
+            ],
+        };
+        let image_16m = ClipboardItem {
+            entries: vec![ClipboardEntry::Image(Image::from_bytes(
+                ImageFormat::Png,
+                vec![0x89u8; 16 * 1024 * 1024],
+            ))],
+        };
+        let image_65m = ClipboardItem {
+            entries: vec![ClipboardEntry::Image(Image::from_bytes(
+                ImageFormat::Png,
+                vec![0x89u8; MAX_BYTES + 1],
+            ))],
+        };
+
+        let n = 10_000;
+        bench("baseline item.text() (32 B text)", 200, n, || {
+            black_box(&short_text).text()
+        });
+        bench("after    terminal_paste (32 B text)", 200, n, || {
+            terminal_paste(black_box(&short_text))
+        });
+        bench("baseline item.text() (4 KiB text)", 200, n, || {
+            black_box(&long_text).text()
+        });
+        bench("after    terminal_paste (4 KiB text)", 200, n, || {
+            terminal_paste(black_box(&long_text))
+        });
+        bench("after    terminal_paste (1 plain file)", 200, n, || {
+            terminal_paste(black_box(&single_file))
+        });
+        bench("after    terminal_paste (5 quoted files)", 200, n, || {
+            terminal_paste(black_box(&five_quoted_files))
+        });
+        bench("prior    pasted (16 MiB image, clones)", 10, 200, || {
+            pasted(black_box(&image_16m))
+        });
+        bench("after    terminal_paste (16 MiB image)", 200, n, || {
+            terminal_paste(black_box(&image_16m))
+        });
+        bench("after    terminal_paste (65 MiB image)", 200, n, || {
+            terminal_paste(black_box(&image_65m))
+        });
+
+        bench("baseline text + bracketed paste (4 KiB)", 200, n, || {
+            black_box(&long_text)
+                .text()
+                .map(|text| moonframe_terminal::paste(&text, true))
+        });
+        bench("after    terminal_paste + bracket (4 KiB)", 200, n, || {
+            terminal_paste(black_box(&long_text)).map(|p| match p {
+                TerminalPaste::ControlV => vec![0x16],
+                TerminalPaste::Text(text) => moonframe_terminal::paste(&text, true),
+            })
+        });
     }
 
     #[test]

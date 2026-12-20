@@ -42,7 +42,7 @@ def cleanup(processes):
             process.wait()
 
 
-def run(binary, logs, root, processes):
+def run(binary, logs, root, processes, scenario):
     # Allowlist from scratch. No inherited display, session bus, config or socket.
     base = dict(PATH=os.environ["PATH"], HOME=str(root), XDG_RUNTIME_DIR=str(root),
                 XDG_CONFIG_HOME=str(root), LANG="C.UTF-8")
@@ -80,9 +80,16 @@ def run(binary, logs, root, processes):
     ambient = subprocess.run([binary], env=nested, stdin=subprocess.DEVNULL,
                              capture_output=True, timeout=3)
     require(ambient.returncode != 0 and not ambient.stdout, "accepted ambient display")
+    options = ["--screens"] if scenario in ("foot", "gtk") else []
+    if scenario == "isolation":
+        options = ["--studio-smoke"]
+        unbound = subprocess.run([binary, *options], env=nested, stdin=subprocess.DEVNULL,
+                                 capture_output=True, timeout=3)
+        require(unbound.returncode != 0 and not unbound.stdout, "Studio accepted ambient display")
     with socket.socket(socket.AF_UNIX) as sock:
         sock.connect(str(root / display))
-        start("wm", [binary], base, sock)
+        env = dict(base, WAYLAND_DEBUG="client") if scenario else base
+        start("wm", [binary, *options], env, sock)
     wait_for("first render", lambda: "output size=1280x720" in read("wm")
              and "render_finish windows=0" in read("wm"), processes)
     require("bound river_window_manager_v1 version=6" in read("wm"), "expected interface v6")
@@ -95,8 +102,8 @@ def run(binary, logs, root, processes):
         require(probe.returncode != 0 and b"already has a window manager" in probe.stderr,
                 "expected river_window_manager_v1.unavailable")
 
-    def terminal(name, color):
-        start(name, ["foot", "-S", "-d", "info", "-a", name, "-f", "monospace:size=18",
+    def terminal(name, color, app_id=None):
+        start(name, ["foot", "-S", "-d", "info", "-a", app_id or name, "-f", "monospace:size=18",
                      "-o", "pad=16x16", "-o", f"colors-dark.background={color}",
                      "sh", "-c", f"echo Meridian {name}; while read -r line; do "
                      f'echo "$line" >> {name}.input; test "$line" = quit && break; done'],
@@ -127,6 +134,19 @@ def run(binary, logs, root, processes):
         wait_for(f"{name} receives {line}",
                  lambda: path.exists() and line in path.read_text().splitlines(), {})
         print(f"input {line} -> {name}")
+
+    if scenario:
+        if scenario == "isolation":
+            from isolation import exercise
+            exercise(nested, logs, root, start, finish, read, terminal, send, capture, processes)
+        else:
+            from motion import exercise
+            exercise(scenario, nested, logs, start, finish, read, terminal, send, processes)
+        require("finished" in read("wm").splitlines(), "missing stop handshake")
+        require("initializing river version 0.5.2" in read("river"), "expected River 0.5.2")
+        require("Creating wayland backend" in read("river"), "River did not nest")
+        require("error" not in read("river").lower(), "River reported an error")
+        return
 
     blue, green = (32, 64, 128), (32, 112, 80)
     empty = capture("empty")
@@ -177,6 +197,8 @@ def run(binary, logs, root, processes):
 
 def main():
     binary = Path(sys.argv[1]).resolve(strict=True)
+    scenario = sys.argv[3] if len(sys.argv) > 3 else None
+    require(scenario in (None, "foot", "gtk", "bench", "isolation"), "unknown scenario")
     logs = Path(sys.argv[2]).resolve()
     logs.mkdir(mode=0o700, parents=True, exist_ok=False)
 
@@ -187,7 +209,7 @@ def main():
     processes = {}
     with tempfile.TemporaryDirectory(prefix="meridian-m03-", dir="/tmp") as directory:
         try:
-            run(binary, logs, Path(directory), processes)
+            run(binary, logs, Path(directory), processes, scenario)
         finally:
             cleanup(processes)
     require(not Path(directory).exists(), "runtime directory survived cleanup")

@@ -17,7 +17,9 @@ use {
 
 // keep-sorted start
 mod cabinet;
+mod controls;
 mod player;
+mod review;
 #[path = "../desktop_session/storage.rs"]
 mod storage;
 #[cfg(test)]
@@ -33,7 +35,7 @@ fn profile(data: &Path) -> Result<PathBuf> {
         &source.join("desktop-workbench"),
         data,
         "desktop-workbench",
-        &["desktop_session", "workbench"],
+        &["desktop_session", review::NAME, "workbench"],
     )?;
     fs::create_dir_all(root.join("components"))?;
     fs::copy(
@@ -130,13 +132,14 @@ pub(super) fn run() -> Result<ExitCode> {
     let notes = notes(&data)?;
     let root = profile(&data)?;
     println!("Cabinet watches {}", dir.display());
-    Ok(Moonframe::new("desktop-workbench")
+    let source = root.join("main.luau");
+    let app = Moonframe::new("desktop-workbench")
         .title("Listening Room")
         .app_id("dev.moonframe.desktop-workbench")
         .app_dir(root)
         .native("desktop_session", move || notes.provider(SHELL))
         .native("workbench", move || {
             workbench::Host::new(dir.clone(), silent)
-        })
-        .run())
+        });
+    Ok(review::install(app, source)?.run())
 }

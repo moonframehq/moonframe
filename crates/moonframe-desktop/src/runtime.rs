@@ -188,6 +188,23 @@ impl DesktopRuntime {
         Ok(instance)
     }
 
+    // Only a running instance of the pinned installation can receive a
+    // session. Directory registrations alone do not establish ownership.
+    pub(crate) fn session_generation(
+        &self,
+        app: &AppId,
+        identity: &AppIdentity,
+        instance: &InstanceId,
+    ) -> Result<u64, Error> {
+        self.active()?;
+        let lease = self.running.get(instance).ok_or(Error::Unavailable)?;
+        let installed = self.installed.get(app).ok_or(Error::Denied)?;
+        if lease.app() != app || &installed.identity != identity {
+            return Err(Error::Denied);
+        }
+        Ok(lease.generation())
+    }
+
     /// Rotate targets atomically. Loss of a pinned manifest disconnects the
     /// receiver. An incomplete handler set leaves a verified receiver intact.
     pub fn reload(
