@@ -1,6 +1,7 @@
 """Real virtual input, real wl_data_device transfer, checked host effects."""
 import json
 import os
+import signal
 import socket
 import subprocess
 import time
@@ -215,6 +216,58 @@ def exercise(binary, nested, logs, root, start, finish, read, terminal, send, pr
     view("artwork", "restored", note, "Permission required")
     view("studio", "cancel")
     capture("restored")
+
+    # Inspect the actual GTK entry alongside the Luau input value. Reload
+    # follows a conflict, then both clean refreshes have the same status.
+    def field(expected):
+        states = views("artwork")
+        return states and states[-1][2:] == [expected, expected]
+
+    def append(value):
+        click(586, seam+294)
+        subprocess.run(["wtype", "-k", "End"], env=nested, timeout=3, check=True)
+        text(value)
+
+    copy = root / "copy.txt"
+    append("x")
+    wait_for("edit restored note", lambda: field(note + "x"), processes)
+    copy.write_text("reload text")
+    click(390, seam+383)
+    view("artwork", "conflict", "reload")
+    click(540, seam+383)
+    wait_for("reload field", lambda: field("reload text"), processes)
+    for contents in ("first", "second"):
+        copy.write_text(contents)
+        click(390, seam+383)
+        view("artwork", "current", contents)
+        wait_for("refresh field", lambda: field(contents), processes)
+
+    # Queue a check and a newer edit behind the stopped worker. GTK must
+    # preserve the keystroke even in the intermediate file response.
+    worker = processes[host]
+    copy.write_text("third")
+    worker.send_signal(signal.SIGSTOP)
+    try:
+        status = Path(f"/proc/{worker.pid}/status")
+        wait_for("worker stopped", lambda: "State:\tT" in status.read_text(), processes)
+        click(390, seam+383)
+        offset = len(read(host))
+        append("z")
+        wait_for("queued edit", lambda: "artwork edit sent" in read(host)[offset:], processes)
+    finally:
+        worker.send_signal(signal.SIGCONT)
+    wait_for("newer local text", lambda: field("secondz"), processes)
+    require(any(state[2:] == ["third", "secondz"] for state in views("artwork")),
+            "file reply clobbered a pending edit")
+
+    copy.write_text("another conflict")
+    click(390, seam+383)
+    view("artwork", "conflict", "copy")
+    click(390, seam+383)
+    view("artwork", "saved", "secondz")
+    require(copy.read_text() == "another conflict" and
+            (root / "copy-2.txt").read_text() == "secondz", "second Keep both lost data")
+    (logs / "copy-2.txt").write_text((root / "copy-2.txt").read_text())
     stop()
     require("start audio/wav" not in read(host) and "finished" in read(wm), "silent restore failed")
     print("PASS sleeve cancel, single WAV, linked transport, undo, conflict, restart", flush=True)

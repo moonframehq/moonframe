@@ -332,8 +332,26 @@ the independent terminal input.
 5. Restart the WM, worker and clients on the same nested River. Reopen the
    bound note and check its revision and Cabinet selection against the typed
    `SessionFile` checkpoint. Require a fresh drop for playback.
+6. After the restore capture, reload a conflicting edit and check two further
+   external updates. Compare the GTK entry with the Luau field even when
+   both checks say Current. Stop the worker briefly, queue a refresh and a
+   keystroke, then resume it. Check the newer text survives the delayed
+   response. Repeat Keep both on the copy and verify `copy-2.txt`.
 
-**Linux run.** The nested River smoke passed after correcting the pointer
+**Recovery.** The adapter tracks document updates separately from the number
+of local edits acknowledged by the worker. Keep both assigns a new bound
+destination on each attempt and never replaces an occupied file. Save failed
+leaves the draft and conflict choices available. Copy only means the file
+was saved but its session checkpoint could not be updated. Each successful
+checkpoint records the new copy and advances the expected session revision.
+
+Studio has one restart whether the worker first sees a failed draw or the
+end of its input pipe. Each launch has a distinct ID so delayed messages
+and exits from the retired child cannot affect its replacement.
+`cargo test --locked --bin sleeve` exercises both the broken pipe race and
+repeated saves, including restoration from a numbered copy.
+
+**Linux run.** The original five steps passed after correcting the pointer
 helper path in the lab. The run verified cancellation followed by one WAV
 start, linked controls, layout undo, both copies of the note, Studio
 replacement and silent restore. Compare `cancelled.png` with `linked.png`,

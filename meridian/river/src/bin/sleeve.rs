@@ -6,8 +6,13 @@ mod checkpoint;
 mod note;
 #[path = "sleeve/player.rs"]
 mod player;
+#[path = "sleeve/studio.rs"]
+mod studio;
 #[path = "sleeve/surface.rs"]
 mod surface;
+#[cfg(test)]
+#[path = "sleeve/tests.rs"]
+mod tests;
 #[path = "sleeve/view.rs"]
 mod view;
 // keep-sorted end
@@ -42,6 +47,9 @@ struct Session {
     art: App,
     studio: App,
     note: note::Note,
+    checkpoint_revision: u64,
+    document_version: u64,
+    edits: u64,
     player: player::Player,
     token: Option<String>,
     hidden: bool,
@@ -49,12 +57,22 @@ struct Session {
 
 impl Session {
     fn new(root: &Path, dir: &Path, restored: bool) -> Result<Self> {
+        let player = player::Player::new()?;
+        let (saved, checkpoint_revision) = if restored {
+            let (object, revision) = checkpoint::load(dir, player.recording())?;
+            (Some(object), revision)
+        } else {
+            (None, 0)
+        };
         let mut session = Self {
             dir: dir.to_owned(),
             art: App::open(root, "artwork")?,
             studio: App::open(root, "studio")?,
-            note: note::Note::open(dir, restored)?,
-            player: player::Player::new()?,
+            note: note::Note::open(dir, saved)?,
+            checkpoint_revision,
+            document_version: 0,
+            edits: 0,
+            player,
             token: None,
             hidden: false,
         };
@@ -62,7 +80,6 @@ impl Session {
             .studio
             .update(Data::map([("title", Data::from(session.player.title()))]));
         if restored {
-            checkpoint::verify(dir, session.note.reference()?, session.player.recording())?;
             session.art.update(Data::map([
                 ("file", Data::from("restored")),
                 ("note", Data::String(session.note.text()?)),
@@ -71,6 +88,44 @@ impl Session {
             session.input(true, "choose", "")?;
         }
         Ok(session)
+    }
+
+    fn artwork_view(&self) -> Result<Value> {
+        let mut view = self.art.view()?;
+        // The adapter's edit stream is ordered. Distinguish external text
+        // changes from acknowledgements of characters already in the entry.
+        view["edits"] = self.edits.into();
+        view["document_version"] = self.document_version.into();
+        Ok(view)
+    }
+
+    fn file_action(&mut self, key: &str) -> Result<&'static str> {
+        match key {
+            "check" => self.note.check(),
+            "reload" => {
+                self.note.reload()?;
+                Ok("saved")
+            },
+            "copy" => {
+                self.note.keep_both()?;
+                if self.player.snapshot(true).is_some() || self.checkpoint_revision > 0 {
+                    match checkpoint::save(
+                        &self.dir,
+                        self.checkpoint_revision,
+                        self.note.reference()?,
+                        self.player.recording(),
+                    ) {
+                        Ok(revision) => self.checkpoint_revision = revision,
+                        Err(error) => {
+                            eprintln!("checkpoint failed: {error}");
+                            return Ok("copy only");
+                        },
+                    }
+                }
+                Ok("saved")
+            },
+            _ => Err("unknown file action".into()),
+        }
     }
 
     fn input(&mut self, studio: bool, key: &str, value: &str) -> Result<()> {
@@ -103,22 +158,22 @@ impl Session {
                     let view = self.art.view()?;
                     self.note
                         .edit(view["note"].as_str().ok_or("missing note")?)?;
+                    self.edits += 1;
                     return Ok(());
                 },
                 "check" | "copy" | "reload" => {
-                    let file = if key == "check" {
-                        self.note.check()?
-                    } else {
-                        self.note.resolve(key == "copy")?;
-                        if key == "copy" && self.player.snapshot(true).is_some() {
-                            checkpoint::save(
-                                &self.dir,
-                                self.note.reference()?,
-                                self.player.recording(),
-                            )?;
-                        }
-                        "saved"
+                    let file = match self.file_action(key) {
+                        Ok(file) => file,
+                        Err(error) => {
+                            eprintln!("{key} failed: {error}");
+                            if key == "copy" {
+                                "save failed"
+                            } else {
+                                "check again"
+                            }
+                        },
                     };
+                    self.document_version += 1;
                     self.art.update(Data::map([
                         ("file", Data::from(file)),
                         ("note", Data::String(self.note.text()?)),
@@ -207,36 +262,26 @@ fn main() -> Result<()> {
         let _ = supervisor.send(Event::Supervisor("quit".into()));
     });
     let mut artwork = Surface::spawn(root, "artwork", tx.clone())?;
-    artwork.draw(session.art.view()?)?;
-    let mut studio: Option<Surface> = None;
-    let mut replaced = false;
+    artwork.draw(session.artwork_view()?)?;
+    let spawn_studio = || Surface::spawn(root, "studio", tx.clone());
+    let mut studio = studio::Studio::default();
     for event in rx {
+        let mut exit = None;
         match event {
             Event::Supervisor(key) => match key.as_str() {
-                "studio" if studio.is_none() => {
-                    studio = Some(Surface::spawn(root, "studio", tx.clone())?)
-                },
-                "kill" => studio.as_mut().ok_or("no Studio")?.kill()?,
+                "studio" => studio.start(spawn_studio)?,
+                "kill" => studio.kill()?,
                 "quit" => break,
                 _ => return Err("unknown supervisor command".into()),
             },
-            Event::Exit(_) if replaced => return Err("replacement lost".into()),
-            Event::Exit(pid) => {
-                replaced = true;
-                let dead = studio
-                    .take()
-                    .filter(|s| s.id() == pid)
-                    .ok_or("artwork lost")?;
-                drop(dead);
-                session.replacement(root)?;
-                studio = Some(Surface::spawn(root, "studio", tx.clone())?);
-            },
-            Event::Input(pid, line) => {
-                let data: Value = serde_json::from_str(&line)?;
-                let source = studio.as_ref().is_some_and(|s| s.id() == pid);
-                if !source && pid != artwork.id() {
+            Event::Exit(id) if id == artwork.id() => return Err("artwork lost".into()),
+            Event::Exit(id) => exit = Some(id),
+            Event::Input(id, line) => {
+                let source = studio.owns(id);
+                if !source && id != artwork.id() {
                     continue;
                 }
+                let data: Value = serde_json::from_str(&line)?;
                 session.input(
                     source,
                     data["key"].as_str().ok_or("missing key")?,
@@ -244,69 +289,8 @@ fn main() -> Result<()> {
                 )?;
             },
         }
-        artwork.draw(session.art.view()?)?;
-        if let Some(surface) = &mut studio {
-            let mut view = session.studio.view()?;
-            view["ticket"] = serde_json::json!(session.token);
-            surface.draw(view)?;
-        }
+        studio.present(&mut session, root, exit, spawn_studio)?;
+        artwork.draw(session.artwork_view()?)?;
     }
-    Ok(())
-}
-
-#[test]
-fn sleeve_workflow() -> Result<()> {
-    use std::fs;
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let dir = root
-        .join("target")
-        .join(moonframe_desktop::RequestId::random().as_str());
-    fs::create_dir_all(&dir)?;
-    let original = dir.join("original.txt");
-    fs::write(&original, "")?;
-    let mut s = Session::new(root, &dir, false)?;
-    s.input(false, "edit", "sea")?;
-    s.input(true, "choose", "")?;
-    let old = s.token.clone().ok_or("no ticket")?;
-    s.input(true, "cancel", "")?;
-    s.input(false, "drop", &old)?;
-    assert!(s.player.snapshot(true).is_none());
-    let current = s.token.clone().ok_or("no fresh ticket")?;
-    s.input(false, "drop", &current)?;
-    assert_eq!(s.art.view()?["text"][1], "Tidal Light");
-    s.input(false, "pause", "")?;
-    s.input(true, "seek", "")?;
-    s.input(false, "preview", "")?;
-    s.input(false, "approve", "")?;
-    s.input(false, "seek", "")?;
-    s.input(false, "edit", "sea glass")?;
-    s.input(false, "undo", "")?;
-    let after = s.art.view()?;
-    assert_eq!(after["text"][2], "original");
-    assert_eq!(after["text"][3], "00:06  /  00:24");
-    assert_eq!(after["note"], "sea glass");
-    s.input(false, "hide", "")?;
-    let hidden = s.art.view()?;
-    s.input(true, "resume", "")?;
-    s.input(true, "seek", "")?;
-    assert_eq!(s.art.view()?, hidden);
-    s.input(false, "show", "")?;
-    assert_eq!(s.art.view()?["text"][3], "00:12  /  00:24");
-    fs::write(&original, "outside")?;
-    s.input(false, "check", "")?;
-    assert_eq!(s.art.view()?["text"][4], "conflict");
-    s.input(false, "copy", "")?;
-    assert_eq!(fs::read_to_string(&original)?, "outside");
-    assert_eq!(fs::read_to_string(dir.join("copy.txt"))?, "sea glass");
-    s.replacement(root)?;
-    s.input(false, "drop", &current)?;
-    assert!(s.player.snapshot(false).is_none());
-    drop(s);
-    let fresh = Session::new(root, &dir, true)?;
-    assert_eq!(fresh.art.view()?["note"], "sea glass");
-    assert_ne!(fresh.token, Some(current));
-    assert!(fresh.player.snapshot(true).is_none());
-    drop(fresh);
-    fs::remove_dir_all(dir)?;
     Ok(())
 }

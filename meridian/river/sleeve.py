@@ -135,7 +135,8 @@ area = place(Gtk.EventBox(), 28, 62, 420 if studio else 282, 102 if studio else 
 image = Gtk.Image()
 updating = False
 layout = None
-file_state = None
+document_version = None
+local_edits = 0
 if studio:
     area.add(image)
     image.show()
@@ -171,7 +172,15 @@ else:
     entry = place(Gtk.Entry(), 336, 270, 274, 44)
     entry.set_max_length(180)
     entry.set_placeholder_text("Sleeve note")
-    entry.connect("changed", lambda e: None if updating else send("edit", e.get_text()))
+
+    def edit(field):
+        global local_edits
+        if not updating:
+            local_edits += 1
+            send("edit", field.get_text())
+            trace(f"edit sent {local_edits}")
+
+    entry.connect("changed", edit)
 
 # Positions keyed by the action of each current Luau button.
 slots = {}
@@ -189,7 +198,7 @@ buttons = {}
 
 
 def draw(view):
-    global ticket, updating, layout, file_state
+    global ticket, updating, layout, document_version
     text = view["text"]
     heading.set_text(text[0])
     position.set_text(text[3])
@@ -209,13 +218,16 @@ def draw(view):
         title.set_text(text[1])
         cover.set_text("SIDE A" if text[1] == "Drop recording" else text[1].upper())
         status.set_text("NOTE   /   " + text[4].upper())
-        # A local edit may already be ahead of the echoed view. Only a
-        # document transition can replace the field from outside GTK.
-        if file_state != text[4] and entry.get_text() != view["note"]:
-            updating = True
-            entry.set_text(view["note"])
-            updating = False
-        file_state = text[4]
+        # A check can replace text without changing its status. Ignore
+        # replies overtaken by local keystrokes, including reload replies.
+        if document_version != view["document_version"]:
+            document_version = view["document_version"]
+            if view["edits"] == local_edits and entry.get_text() != view["note"]:
+                updating = True
+                try:
+                    entry.set_text(view["note"])
+                finally:
+                    updating = False
     for key in buttons.keys() - view["buttons"].keys():
         buttons.pop(key).destroy()
     for key, caption in view["buttons"].items():
@@ -230,7 +242,8 @@ def draw(view):
         window.show_all()
         if not studio:
             entry.grab_focus()
-    trace("view " + json.dumps([text, sorted(buttons), view["note"]]))
+    trace("view " + json.dumps([text, sorted(buttons), view["note"],
+                               None if studio else entry.get_text()]))
 
 
 pending = b""

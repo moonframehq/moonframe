@@ -43,7 +43,7 @@ return mod {
         else
             button("Preview layout", "preview")
         end
-        if s.file == "conflict" then
+        if s.file == "conflict" or s.file == "save failed" then
             button("Keep both", "copy")
             button("Reload", "reload")
         else

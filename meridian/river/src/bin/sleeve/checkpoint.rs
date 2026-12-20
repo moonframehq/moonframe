@@ -31,16 +31,25 @@ fn capture(note: ObjectRef, recording: ObjectId) -> Result<Checkpoint> {
     Ok(state)
 }
 
-pub fn save(dir: &Path, note: ObjectRef, recording: ObjectId) -> Result<()> {
-    file(dir)?.save(0, capture(note, recording)?)?;
-    Ok(())
+pub fn save(dir: &Path, revision: u64, note: ObjectRef, recording: ObjectId) -> Result<u64> {
+    Ok(file(dir)?.save(revision, capture(note, recording)?)?)
 }
 
-pub fn verify(dir: &Path, note: ObjectRef, recording: ObjectId) -> Result<()> {
+pub fn load(dir: &Path, recording: ObjectId) -> Result<(ObjectRef, u64)> {
     let saved = file(dir)?.load()?.ok_or("missing checkpoint")?;
-    let expected = capture(note, recording)?;
-    if saved.documents != expected.documents || saved.views != expected.views {
-        return Err("note or selection changed since checkpoint".into());
+    let note = saved
+        .documents
+        .first()
+        .ok_or("missing note")?
+        .object
+        .clone();
+    let expected = capture(note.clone(), recording)?;
+    if saved.documents != expected.documents
+        || saved.views != expected.views
+        || saved.providers != expected.providers
+        || !saved.placements.is_empty()
+    {
+        return Err("invalid sleeve checkpoint".into());
     }
-    Ok(())
+    Ok((note, saved.revision()))
 }
