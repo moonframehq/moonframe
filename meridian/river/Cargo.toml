@@ -17,7 +17,7 @@ unwrap_used = "deny"
 bitflags          = "2"
 meridian-layout   = { path = "../../crates/meridian-layout" }
 moonframe-desktop = { path = "../../crates/moonframe-desktop" }
-rustix            = { version = "1.1", features = ["event", "process"] }
+rustix            = { features = ["event", "process"], version = "1.1" }
 wayland-backend   = "0.3.17"
 wayland-client    = "0.31.15"
 wayland-scanner   = "0.31.11"
@@ -25,7 +25,7 @@ wayland-scanner   = "0.31.11"
 # Exercise the private process transport and runtime lifecycle on Unix hosts.
 [target.'cfg(all(unix, not(target_os = "linux")))'.dev-dependencies]
 moonframe-desktop = { path = "../../crates/moonframe-desktop" }
-rustix            = { version = "1.1", features = ["event", "process"] }
+rustix            = { features = ["event", "process"], version = "1.1" }
 
 # The compositor client and generated bindings stay outside Moonframe.
 [workspace]
