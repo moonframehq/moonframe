@@ -318,23 +318,34 @@ fn chunking_roundtrips_large_secrets_and_cleans_up_stale_chunks() -> Result {
     );
 
     // An interrupted replacement write leaves the previous saved login intact.
+    // Even if rollback removal also fails, the write-ahead pending entry tracks
+    // the uncommitted chunks so a later save or disconnect cleans them up.
     let replacement_text = "y".repeat(chunking::MAX_CHUNK_BYTES * 2 + 99);
     let replacement = SecretString::from(replacement_text.clone());
     *store.fail_write_on.borrow_mut() = Some(format!("{base}#g2#1"));
+    *store.fail_remove_on.borrow_mut() = Some(format!("{base}#g2#0"));
     assert!(chunking::save(&store, base, &replacement).is_err());
     *store.fail_write_on.borrow_mut() = None;
+    *store.fail_remove_on.borrow_mut() = None;
     assert_eq!(
         chunking::load(&store, base)?
             .ok_or("previous login damaged")?
             .expose_secret(),
         large_text
     );
-    assert_eq!(store.entries.borrow().len(), 4);
+    assert!(
+        store
+            .entries
+            .borrow()
+            .contains_key(&format!("{base}#pending"))
+    );
+    assert!(store.entries.borrow().contains_key(&format!("{base}#g2#0")));
 
-    // A failed stale-chunk cleanup during shrink propagates the error and keeps
-    // cleanup metadata in the manifest until a later operation removes it.
+    // A failed stale-chunk cleanup during save does NOT fail the committed save
+    // (avoiding stranded OAuth refresh flags), while keeping retired metadata in
+    // the manifest so the next save or delete finishes removing stale chunks.
     *store.fail_remove_on.borrow_mut() = Some(format!("{base}#g1#1"));
-    assert!(chunking::save(&store, base, &small).is_err());
+    chunking::save(&store, base, &small)?;
     *store.fail_remove_on.borrow_mut() = None;
     assert_eq!(
         chunking::load(&store, base)?
@@ -342,10 +353,29 @@ fn chunking_roundtrips_large_secrets_and_cleans_up_stale_chunks() -> Result {
             .expose_secret(),
         "app-password"
     );
+    assert!(!store.entries.borrow().contains_key(&format!("{base}#g2#0")));
     assert!(store.entries.borrow().contains_key(&format!("{base}#g1#1")));
     chunking::save(&store, base, &small)?;
     assert!(!store.entries.borrow().contains_key(&format!("{base}#g1#1")));
     assert_eq!(store.entries.borrow().len(), 2);
+
+    // An interrupted save followed directly by `delete` removes both the active
+    // login and the uncommitted pending chunks, leaving zero entries behind.
+    chunking::save(&store, base, &replacement)?;
+    let next_gen_prefix = format!("{base}#g6#");
+    *store.fail_write_on.borrow_mut() = Some(format!("{next_gen_prefix}1"));
+    *store.fail_remove_on.borrow_mut() = Some(format!("{next_gen_prefix}0"));
+    assert!(chunking::save(&store, base, &large).is_err());
+    *store.fail_write_on.borrow_mut() = None;
+    *store.fail_remove_on.borrow_mut() = None;
+    assert!(
+        store
+            .entries
+            .borrow()
+            .contains_key(&format!("{next_gen_prefix}0"))
+    );
+    chunking::delete(&store, base)?;
+    assert!(store.entries.borrow().is_empty());
 
     // A partial delete failure keeps the manifest so a retry finishes removing
     // all secret fragments, while `load` already treats the record as deleted.

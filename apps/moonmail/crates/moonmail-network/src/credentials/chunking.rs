@@ -2,11 +2,14 @@
 //! per-entry blob limit (Windows Credential Manager limits each generic
 //! credential blob to 2,560 bytes, which large OAuth token records can exceed).
 //!
-//! Writes use monotonically increasing generation numbers so a replacement
-//! never overwrites chunks belonging to the currently active secret. Retired
-//! generations stay recorded in the manifest until every stale chunk is
-//! confirmed deleted, and `delete` clears the active pointer and removes all
-//! chunks before deleting the manifest itself.
+//! Writes record each new generation in a write-ahead pending entry
+//! (`{base}#pending`) before writing any chunk bytes, use monotonically
+//! increasing generation IDs (`{base}#g{gen}#{idx}`) so replacements never
+//! overwrite the active secret, and keep retired generations tracked in the
+//! manifest until removed. Post-commit stale-chunk cleanup is best-effort so a
+//! cleanup error never fails an already-committed `save`, while `delete`
+//! clears the active pointer and propagates every chunk-removal error before
+//! removing the tracking entries.
 use {
     super::KeychainError,
     secrecy::{ExposeSecret, SecretString},
@@ -16,6 +19,7 @@ pub(super) const MAX_CHUNK_BYTES: usize = 2400;
 const MANIFEST_ANY_PREFIX: &[u8] = b"moonmail-chunks:";
 const MANIFEST_V1_PREFIX: &[u8] = b"moonmail-chunks:v1:";
 const MANIFEST_V2_PREFIX: &[u8] = b"moonmail-chunks:v2:";
+const PENDING_PREFIX: &[u8] = b"moonmail-pending:v1:";
 const MAX_CHUNKS: usize = 64;
 
 pub(super) trait RawStore {
@@ -56,15 +60,29 @@ impl Manifest {
         }
         if !self.retired.is_empty() {
             out.push_str(";retired=");
-            for (idx, set) in self.retired.iter().enumerate() {
-                if idx > 0 {
-                    out.push(',');
-                }
-                out.push_str(&format!("{}:{}", set.generation, set.count));
-            }
+            encode_set_list(&mut out, &self.retired);
         }
         out.into_bytes()
     }
+}
+
+fn encode_set_list(out: &mut String, sets: &[ChunkSet]) {
+    for (idx, set) in sets.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!("{}:{}", set.generation, set.count));
+    }
+}
+
+fn encode_pending(sets: &[ChunkSet]) -> Vec<u8> {
+    let mut out = String::from("moonmail-pending:v1:");
+    encode_set_list(&mut out, sets);
+    out.into_bytes()
+}
+
+fn pending_target(base: &str) -> String {
+    format!("{base}#pending")
 }
 
 fn chunk_target(base: &str, generation: u64, index: usize) -> String {
@@ -87,6 +105,27 @@ fn parse_chunk_set(token: &str, allow_zero_gen: bool) -> Option<ChunkSet> {
         .then_some(ChunkSet { generation, count })
 }
 
+fn parse_set_list(text: &str, allow_zero_gen: bool) -> Option<Vec<ChunkSet>> {
+    if text.is_empty() {
+        return None;
+    }
+    let mut sets = Vec::new();
+    for item in text.split(',') {
+        push_unique_set(&mut sets, parse_chunk_set(item, allow_zero_gen)?);
+    }
+    Some(sets)
+}
+
+fn parse_pending(bytes: &[u8]) -> Result<Vec<ChunkSet>, KeychainError> {
+    let rest = bytes
+        .strip_prefix(PENDING_PREFIX)
+        .ok_or(KeychainError::CorruptChunk)?;
+    std::str::from_utf8(rest)
+        .ok()
+        .and_then(|text| parse_set_list(text, true))
+        .ok_or(KeychainError::CorruptChunk)
+}
+
 fn parse_manifest(bytes: &[u8]) -> Option<Result<Manifest, KeychainError>> {
     if let Some(rest) = bytes.strip_prefix(MANIFEST_V2_PREFIX) {
         let parsed = std::str::from_utf8(rest).ok().and_then(|text| {
@@ -99,15 +138,10 @@ fn parse_manifest(bytes: &[u8]) -> Option<Result<Manifest, KeychainError>> {
             } else {
                 Some(parse_chunk_set(active_part, false)?)
             };
-            let mut retired = Vec::new();
-            if let Some(tail) = retired_part {
-                if tail.is_empty() {
-                    return None;
-                }
-                for item in tail.split(',') {
-                    retired.push(parse_chunk_set(item, true)?);
-                }
-            }
+            let retired = match retired_part {
+                Some(tail) => parse_set_list(tail, true)?,
+                None => Vec::new(),
+            };
             Some(Manifest { active, retired })
         });
         return Some(parsed.ok_or(KeychainError::CorruptChunk));
@@ -135,17 +169,54 @@ fn push_unique_set(target: &mut Vec<ChunkSet>, set: ChunkSet) {
     }
 }
 
-fn remove_chunk_sets(
+fn read_pending(store: &impl RawStore, base: &str) -> Result<Vec<ChunkSet>, KeychainError> {
+    let Some(bytes) = store.read(&pending_target(base))? else {
+        return Ok(Vec::new());
+    };
+    parse_pending(&bytes)
+}
+
+fn remove_chunk_set(store: &impl RawStore, base: &str, set: ChunkSet) -> Result<(), KeychainError> {
+    for index in 0..set.count {
+        store.remove(&chunk_target(base, set.generation, index))?;
+    }
+    Ok(())
+}
+
+fn remove_chunk_sets_strict(
     store: &impl RawStore,
     base: &str,
     sets: &[ChunkSet],
 ) -> Result<(), KeychainError> {
-    for set in sets {
-        for index in 0..set.count {
-            store.remove(&chunk_target(base, set.generation, index))?;
-        }
+    for &set in sets {
+        remove_chunk_set(store, base, set)?;
     }
     Ok(())
+}
+
+/// Remove retired chunk sets on a best-effort basis, returning any sets that
+/// could not be fully deleted so they remain tracked in the manifest.
+fn remove_chunk_sets_best_effort(
+    store: &impl RawStore,
+    base: &str,
+    sets: &[ChunkSet],
+) -> Vec<ChunkSet> {
+    let mut remaining = Vec::new();
+    for &set in sets {
+        let mut set_failed = false;
+        for index in 0..set.count {
+            if store
+                .remove(&chunk_target(base, set.generation, index))
+                .is_err()
+            {
+                set_failed = true;
+            }
+        }
+        if set_failed {
+            remaining.push(set);
+        }
+    }
+    remaining
 }
 
 pub(super) fn load(
@@ -188,12 +259,21 @@ pub(super) fn save(
         },
         None => None,
     };
+    let pending = read_pending(store, base)?;
     let bytes = secret.expose_secret().as_bytes();
     if previous.is_none()
         && bytes.len() <= MAX_CHUNK_BYTES
         && !bytes.starts_with(MANIFEST_ANY_PREFIX)
     {
         store.write(base, bytes)?;
+        if !pending.is_empty() {
+            let remaining = remove_chunk_sets_best_effort(store, base, &pending);
+            if remaining.is_empty() {
+                let _ = store.remove(&pending_target(base));
+            } else {
+                let _ = store.write(&pending_target(base), &encode_pending(&remaining));
+            }
+        }
         return Ok(());
     }
 
@@ -206,13 +286,44 @@ pub(super) fn save(
         return Err(KeychainError::CorruptChunk);
     }
 
-    let generation = previous.as_ref().map_or(1, |manifest| {
-        manifest.max_generation().saturating_add(1).max(1)
-    });
+    let max_prev_gen = previous.as_ref().map_or(0, Manifest::max_generation);
+    let max_pending_gen = pending.iter().map(|set| set.generation).max().unwrap_or(0);
+    let generation = max_prev_gen.max(max_pending_gen).saturating_add(1).max(1);
+    let active = ChunkSet {
+        generation,
+        count: chunks.len(),
+    };
+
+    // Record the new generation in `{base}#pending` BEFORE writing any chunk
+    // bytes so a crash or failed rollback never leaves untracked secret pieces.
+    let mut staged_pending = Vec::new();
+    for &set in &pending {
+        if previous.as_ref().and_then(|m| m.active) != Some(set) {
+            push_unique_set(&mut staged_pending, set);
+        }
+    }
+    push_unique_set(&mut staged_pending, active);
+    let pending_key = pending_target(base);
+    store.write(&pending_key, &encode_pending(&staged_pending))?;
+
     for (index, chunk) in chunks.iter().enumerate() {
         if let Err(error) = store.write(&chunk_target(base, generation, index), chunk) {
+            let mut rollback_ok = true;
             for written in 0..index {
-                let _ = store.remove(&chunk_target(base, generation, written));
+                if store
+                    .remove(&chunk_target(base, generation, written))
+                    .is_err()
+                {
+                    rollback_ok = false;
+                }
+            }
+            if rollback_ok {
+                staged_pending.retain(|set| *set != active);
+                if staged_pending.is_empty() {
+                    let _ = store.remove(&pending_key);
+                } else {
+                    let _ = store.write(&pending_key, &encode_pending(&staged_pending));
+                }
             }
             return Err(error);
         }
@@ -223,47 +334,84 @@ pub(super) fn save(
         for set in prev.retired {
             push_unique_set(&mut retired, set);
         }
-        if let Some(active) = prev.active {
-            push_unique_set(&mut retired, active);
+        if let Some(prev_active) = prev.active {
+            push_unique_set(&mut retired, prev_active);
+        }
+    }
+    for &set in &staged_pending {
+        if set != active {
+            push_unique_set(&mut retired, set);
         }
     }
 
-    let active = ChunkSet {
-        generation,
-        count: chunks.len(),
-    };
-    let staged_manifest = Manifest {
+    let committed_manifest = Manifest {
         active: Some(active),
         retired: retired.clone(),
     };
-    if let Err(error) = store.write(base, &staged_manifest.encode()) {
+    if let Err(error) = store.write(base, &committed_manifest.encode()) {
+        let mut rollback_ok = true;
         for written in 0..chunks.len() {
-            let _ = store.remove(&chunk_target(base, generation, written));
+            if store
+                .remove(&chunk_target(base, generation, written))
+                .is_err()
+            {
+                rollback_ok = false;
+            }
+        }
+        if rollback_ok {
+            staged_pending.retain(|set| *set != active);
+            if staged_pending.is_empty() {
+                let _ = store.remove(&pending_key);
+            } else {
+                let _ = store.write(&pending_key, &encode_pending(&staged_pending));
+            }
         }
         return Err(error);
     }
 
+    // The new secret is now durably committed in `base`. Perform post-commit
+    // cleanup on a best-effort basis so a stale-chunk removal error never
+    // aborts an OAuth refresh or strands the account; any uncleaned sets remain
+    // recorded in `base`'s retired list for the next `save` or `delete`.
+    let _ = store.remove(&pending_key);
     if !retired.is_empty() {
-        remove_chunk_sets(store, base, &retired)?;
-        let clean_manifest = Manifest {
-            active: Some(active),
-            retired: Vec::new(),
-        };
-        store.write(base, &clean_manifest.encode())?;
+        let still_retired = remove_chunk_sets_best_effort(store, base, &retired);
+        if still_retired.len() < retired.len() {
+            let updated_manifest = Manifest {
+                active: Some(active),
+                retired: still_retired,
+            };
+            let _ = store.write(base, &updated_manifest.encode());
+        }
     }
     Ok(())
 }
 
 pub(super) fn delete(store: &impl RawStore, base: &str) -> Result<(), KeychainError> {
-    let Some(primary) = store.read(base)? else {
+    let primary = store.read(base)?;
+    let pending_key = pending_target(base);
+    let pending = match store.read(&pending_key)? {
+        Some(bytes) => match parse_pending(&bytes) {
+            Ok(sets) => Some(sets),
+            Err(_) => Some(Vec::new()),
+        },
+        None => None,
+    };
+
+    let Some(primary) = primary else {
+        if let Some(sets) = pending {
+            remove_chunk_sets_strict(store, base, &sets)?;
+            store.remove(&pending_key)?;
+        }
         return Ok(());
     };
+
     let manifest = match parse_manifest(&primary) {
-        None => {
-            store.remove(base)?;
-            return Ok(());
-        },
-        Some(Err(_)) => {
+        None | Some(Err(_)) => {
+            if let Some(sets) = pending {
+                remove_chunk_sets_strict(store, base, &sets)?;
+                store.remove(&pending_key)?;
+            }
             store.remove(base)?;
             return Ok(());
         },
@@ -277,10 +425,16 @@ pub(super) fn delete(store: &impl RawStore, base: &str) -> Result<(), KeychainEr
     if let Some(active) = manifest.active {
         push_unique_set(&mut to_remove, active);
     }
+    if let Some(sets) = &pending {
+        for &set in sets {
+            push_unique_set(&mut to_remove, set);
+        }
+    }
 
-    // Clear the active pointer first while keeping every chunk generation
-    // recorded in the manifest so a partial failure cannot leave orphans behind.
-    if manifest.active.is_some() {
+    // Clear the active pointer first while keeping every known chunk generation
+    // (active, retired, and pending) recorded in `base` so any partial failure
+    // can be retried cleanly without leaving secret fragments behind.
+    if manifest.active.is_some() || pending.is_some() {
         let deleting = Manifest {
             active: None,
             retired: to_remove.clone(),
@@ -288,7 +442,10 @@ pub(super) fn delete(store: &impl RawStore, base: &str) -> Result<(), KeychainEr
         store.write(base, &deleting.encode())?;
     }
 
-    remove_chunk_sets(store, base, &to_remove)?;
+    remove_chunk_sets_strict(store, base, &to_remove)?;
+    if pending.is_some() {
+        store.remove(&pending_key)?;
+    }
     store.remove(base)?;
     Ok(())
 }
