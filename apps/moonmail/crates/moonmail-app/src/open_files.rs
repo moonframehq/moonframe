@@ -1,11 +1,14 @@
 //! Every connected account keeps a socket and its own SQLite files open.
 //! macOS starts apps with a limit of 256 open files, which a few dozen accounts use up.
+#[cfg(unix)]
 use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 
 /// macOS refuses a higher soft limit (`OPEN_MAX`), even when the hard one is unlimited.
+#[cfg(unix)]
 const WANTED: u64 = 10_240;
 
 /// Raise the soft limit as far as the hard one allows; never lower it.
+#[cfg(unix)]
 pub fn raise_limit() {
     let limit = getrlimit(Resource::Nofile);
     let wanted = limit.maximum.map_or(WANTED, |hard| hard.min(WANTED));
@@ -23,7 +26,11 @@ pub fn raise_limit() {
     }
 }
 
-#[cfg(test)]
+/// Windows does not use POSIX `RLIMIT_NOFILE`.
+#[cfg(not(unix))]
+pub fn raise_limit() {}
+
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

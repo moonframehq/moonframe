@@ -94,11 +94,14 @@ fn signed_message_is_delivered_and_saved_unchanged() -> Result {
         eprintln!("gpg is not installed; skipping signed delivery");
         return Ok(());
     };
+    #[cfg(unix)]
     let home = GpgHome(
         tempfile::Builder::new()
             .prefix("mm-gpg")
             .tempdir_in("/tmp")?,
     );
+    #[cfg(not(unix))]
+    let home = GpgHome(tempfile::Builder::new().prefix("mm-gpg").tempdir()?);
     let made = Command::new(gpg.program())
         .arg("--homedir")
         .arg(home.0.path())

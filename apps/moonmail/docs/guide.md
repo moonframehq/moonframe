@@ -3,7 +3,7 @@
 The full reference: every feature, its limits, and how to develop Moonmail.
 
 Moonmail is a runnable, local-first Rust mail client on [Moonframe](https://moonframe.dev), built around a separate
-MailMate-style **Correspondence** pane. It runs on macOS and [Linux](#linux), and includes a synthetic
+MailMate-style **Correspondence** pane. It runs on macOS, [Linux](#linux), and [Windows](#windows), and includes a synthetic
 demo, persistent mail, search, multi-provider authentication, IMAP sync, and SMTP sending.
 
 ## Start here
@@ -48,6 +48,26 @@ Shortcuts written with **⌘** in this guide use **Ctrl**, and paths under
 - **Fonts** come from fontconfig's `fc-list`.
 - **macOS only**: S/MIME, SpamSieve, the Dock badge, menu bar counts and
   `just bundle`. OpenPGP works with GnuPG installed.
+
+### Windows
+
+Shortcuts written with **⌘** in this guide use **Ctrl**, archive paths default to
+`%LOCALAPPDATA%\moonmail` (falling back to `%APPDATA%\moonmail`), and style
+configuration lives under `%APPDATA%\moonmail\style.luau`.
+
+- **Build tools**: install Visual Studio C++ Build Tools, `cmake`, and either
+  `nasm` or set `AWS_LC_SYS_PREBUILT_NASM=1` before building `aws-lc-sys`.
+- **Passwords** are kept in Windows Credential Manager. Enter app passwords from
+  a terminal with `moonmail password you@example.com` (there is no graphical
+  password prompt on Windows yet).
+- **Attachments**: **Open** hands a copy of an image, PDF or plain text file to
+  its default viewer. Save any other type first.
+- **Fonts** are discovered from system fonts via `fontdb`.
+- **Live Maildir**: uses `;2,` instead of `:2,` for flag suffixes because NTFS
+  forbids `:` in filenames.
+- **macOS only**: S/MIME, SpamSieve, the Dock badge, menu bar counts and
+  `just bundle`. OpenPGP works with GnuPG or Git for Windows's `gpg.exe`
+  installed.
 
 ### Click latency and performance logs
 
