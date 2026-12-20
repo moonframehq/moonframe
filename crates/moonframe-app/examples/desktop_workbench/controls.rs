@@ -15,12 +15,14 @@ pub(super) const VIEW: &str = "controls";
 pub(super) struct Controls {
     latest: Option<(String, TransportStatus)>,
     mounted: Option<Mounted>,
+    last_ticket: i64,
 }
 
 struct Mounted {
     component: LocalComponent<TransportCommand>,
     id: MountId,
     ticket: i64,
+    generation: i64,
     origin: Origin,
     revision: u64,
     visible: bool,
@@ -53,6 +55,11 @@ fn projection(op: &str, status: TransportStatus, revision: u64) -> Vec<LocalValu
     ]
 }
 
+fn policy(visible: bool) -> Result<MountBinding, Error> {
+    use TransportCommandKind::{Pause, Resume, Seek};
+    Ok(MountBinding::controlled(VIEW, [Pause, Resume, Seek])?.with_visible(visible))
+}
+
 impl Mounted {
     fn drain(&mut self) -> Option<Delivery> {
         let update = self.component.take_update(&self.id).ok()??;
@@ -72,6 +79,7 @@ impl Mounted {
             ("mount", self.id.as_str().into()),
             ("version", i64::from(update.version).into()),
             ("ticket", self.ticket.into()),
+            ("generation", self.generation.into()),
             ("revision", update.seq.to_string().into()),
         ]);
         Some(Delivery(self.origin, Data::map(data)))
@@ -133,16 +141,20 @@ impl Controls {
         if number(msg, "version")? != 1 {
             return Err(Error::Unsupported);
         }
+        if ticket <= self.last_ticket {
+            return Err(Error::Stale);
+        }
         let mut component = LocalComponent::new(
             ComponentSpec::player_transport(),
             projection(op, *status, 1),
         )?;
-        use TransportCommandKind::{Pause, Resume, Seek};
-        let id = component.mount(MountBinding::controlled(VIEW, [Pause, Resume, Seek])?)?;
+        let id = component.mount(policy(true)?)?;
+        self.last_ticket = ticket;
         let view = self.mounted.insert(Mounted {
             component,
             id,
             ticket,
+            generation: 0,
             origin,
             revision: 1,
             visible: true,
@@ -161,13 +173,46 @@ impl Controls {
             return Err(Error::Denied);
         }
         let (op, status) = self.latest.as_ref().ok_or(Error::Stale)?;
-        if word(msg, "mount")? != view.id.as_str() || word(msg, "op")? != op {
+        if word(msg, "op")? != op {
             return Err(Error::Stale);
         }
         if number(msg, "version")? != 1 {
             return Err(Error::Unsupported);
         }
         let action = word(msg, "action")?;
+        if action == "reconnect" {
+            let generation = number(msg, "generation")?;
+            if number(msg, "ticket")? != view.ticket || generation != view.generation + 1 {
+                return Err(Error::Stale);
+            }
+            // Rotate only an existing, shell-approved grant. Dropping the old
+            // id fences commands queued by the previous VM, even while paused.
+            view.component.revoke(&view.id);
+            view.id = view.component.mount(policy(view.visible)?)?;
+            view.generation = generation;
+            if view.visible {
+                return Ok((None, view.drain()));
+            }
+            // Hidden controls need only the new id to request Show. No
+            // playhead projection until the viewer becomes visible again.
+            return Ok((
+                None,
+                Some(Delivery(
+                    origin,
+                    Data::map([
+                        ("mount", view.id.as_str().into()),
+                        ("op", op.as_str().into()),
+                        ("version", 1_i64.into()),
+                        ("ticket", view.ticket.into()),
+                        ("generation", generation.into()),
+                        ("revision", "0".into()),
+                    ]),
+                )),
+            ));
+        }
+        if word(msg, "mount")? != view.id.as_str() {
+            return Err(Error::Stale);
+        }
         if action == "visibility" {
             let Some(Data::Bool(visible)) = msg.get("visible") else {
                 return Err(Error::Invalid);

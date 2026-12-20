@@ -534,8 +534,8 @@ fn capture_controls(desk: &Desk, data: &Path) {
         // Capture the real view at this exact live state. Only the test entry
         // accepts restored state. The app never restores mount authority.
         let source = fs::read_to_string(root.join(source)).unwrap().replace(
-            "init = function(): State",
-            "init = function(previous: State?): State\n if previous then return previous end",
+            "local state: State = {",
+            "if previous then return previous end\n local state: State = {",
         );
         fs::write(
             entry.join("main.luau"),
@@ -616,4 +616,110 @@ fn progress_view_bench() {
             times.iter().filter(|t| t.as_micros() > 8333).count()
         );
     }
+}
+
+#[test]
+fn reload_rotates_only_a_live_detached_mount() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().canonicalize().unwrap();
+    let mut desk = Desk::new(&data);
+    desk.select("Pacific.wav");
+    desk.send(Data::map([("action", "play".into())]));
+    desk.sound("playing");
+    desk.send(Data::map([("control", "pause".into())]));
+    desk.sound("paused");
+    let closed = desk.detach();
+    let saved = desk.controls();
+    let old = saved.get("sound").unwrap();
+    let op = word(old, "op");
+    let position = old.get("position").unwrap().as_i64().unwrap();
+
+    // Reload both VMs while paused. No progress event can rescue the handshake.
+    desk.ws.reload();
+    assert!(desk.controls().get("sound").is_none());
+    assert_eq!(desk.state().get("detached"), Some(&true.into()));
+    assert_eq!(word(desk.state().get("sound").unwrap(), "op"), op);
+    assert!(desk.ws.take_requests().is_empty());
+    desk.ws.send("workbench", "controls", old.clone());
+    assert!(desk.controls().get("sound").is_none());
+    desk.flush();
+    desk.pump(|d| d.controls().get("sound").is_some());
+    let fresh = desk.controls().get("sound").unwrap().clone();
+    assert_ne!(word(&fresh, "mount"), word(old, "mount"));
+    assert_eq!(word(&fresh, "op"), op);
+    assert_eq!(word(&fresh, "state"), "paused");
+    let reconnect = |generation: i64| {
+        Data::map([
+            ("action", "reconnect".into()),
+            ("op", op.into()),
+            ("ticket", old.get("ticket").unwrap().clone()),
+            ("version", 1_i64.into()),
+            ("generation", generation.into()),
+        ])
+    };
+    desk.provider.receive(&desk.ui, "controls", reconnect(1));
+    desk.provider.receive(&desk.ui, "stranger", reconnect(2));
+    desk.ws.send("workbench", "controls", old.clone());
+    assert_eq!(desk.controls().get("sound"), Some(&fresh));
+    desk.provider.receive(
+        &desk.ui,
+        "controls",
+        Data::map([
+            ("action", "resume".into()),
+            ("op", op.into()),
+            ("version", 1_i64.into()),
+            ("mount", word(old, "mount").into()),
+            ("revision", word(old, "revision").into()),
+        ]),
+    );
+    desk.key("controls", "right", false);
+    desk.until(|s| s.get("sound").unwrap().get("position") == Some(&(position + 120000).into()));
+    assert_eq!(word(desk.state().get("sound").unwrap(), "state"), "paused");
+
+    desk.key("controls", "h", true);
+    desk.ws.reload();
+    desk.flush();
+    desk.pump(|d| d.controls().get("sound").is_some());
+    let hidden = desk.controls();
+    assert_eq!(hidden.get("hidden"), Some(&true.into()));
+    assert!(hidden.get("sound").unwrap().get("position").is_none());
+    assert_ne!(
+        word(hidden.get("sound").unwrap(), "mount"),
+        word(&fresh, "mount")
+    );
+    desk.send(Data::map([
+        ("control", "seek".into()),
+        ("value", 240000_i64.into()),
+    ]));
+    desk.until(|s| s.get("sound").unwrap().get("position") == Some(&240000_i64.into()));
+    assert_eq!(desk.controls(), hidden);
+    desk.key("controls", "h", true);
+    desk.pump(|d| d.controls().get("sound").unwrap().get("position") == Some(&240000_i64.into()));
+    desk.key(SHELL, "d", true);
+    desk.closed(closed);
+    desk.provider.receive(&desk.ui, "controls", reconnect(3));
+    // Replaying the original shell grant must not reopen a closed view.
+    desk.provider.receive(
+        &desk.ui,
+        SHELL,
+        Data::map([
+            ("action", "mount".into()),
+            ("op", op.into()),
+            ("version", 1_i64.into()),
+            ("ticket", old.get("ticket").unwrap().clone()),
+        ]),
+    );
+    assert!(
+        !desk
+            .events
+            .try_iter()
+            .any(|e| matches!(e,Event::Sent{to,..} if to=="controls"))
+    );
+    desk.send(Data::map([("control", "stop".into())]));
+    desk.sound("cancelled");
+
+    // A first load from saved state is distinct from hot reload.
+    desk.ws.restart("controls", Some(saved));
+    assert!(desk.controls().get("sound").is_none());
+    assert!(desk.ws.take_outbox().is_empty());
 }

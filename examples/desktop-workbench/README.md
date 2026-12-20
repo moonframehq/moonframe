@@ -29,6 +29,13 @@ ID, version and rendered revision. The mod never gets a path, shelf grant,
 device handle or child process control. Explicit Hide suppresses progress
 delivery. OS occlusion is separate. No placement or grant is saved.
 
+Reloading the UI keeps the controls window attached to the same playback
+operation. The host verifies the open window ticket and next reload generation,
+revokes the old mount and issues a new ID under the same command policy.
+Paused views get a snapshot immediately. Hidden views get only the information
+needed to request **Show**. Old messages cannot operate the replacement mount.
+Restoring saved state never initiates this handshake.
+
 ## Keyboard
 
 Use Command on macOS or Control on Linux as the modifier.

@@ -333,11 +333,17 @@ return mod<<State>> {
 		["secondary-shift-i"] = { action = "cite" }, ["secondary-shift-backspace"] = { action = "remove" },
 		["secondary-."] = { control = "stop" },
 	},
-	init = function(): State
-		return {
+	init = function(previous: State?, _, restored: boolean): State
+		local state: State = {
 			ready = false, note = { edit = 1, gone = false }, text = "", request = 0, note_request = 0,
 			loaded = false, retry = false, files = {}, total = 0, shelf = {}, ticket = 0, detached = false, sound = {}, silent = false, online = false,
 		}
+		-- A hot reload keeps the running player and its window close callback.
+		if previous and not restored then
+			state.ticket, state.detached = previous.ticket, previous.detached
+			state.sound, state.title, state.silent = previous.sound, previous.title, previous.silent
+		end
+		return state
 	end,
 	update = function(state: State, msg: any): ...any
 		if type(msg) ~= "table" then return end
@@ -356,7 +362,10 @@ return mod<<State>> {
 			}
 		elseif msg.closed and msg.closed == state.ticket and state.detached then
 			state.detached = false
-			return state, send({ action = "unmount", op = msg.op, ticket = msg.closed })
+			return state, {
+				{ to = "controls", msg = { ended = msg.closed, op = msg.op } },
+				{ to = "provider:workbench", msg = { action = "unmount", op = msg.op, ticket = msg.closed } },
+			}
 		elseif msg.topic == "provider/workbench" then
 			return state, send({ action = "sync" })
 		elseif msg.topic == "provider/desktop_session" then
