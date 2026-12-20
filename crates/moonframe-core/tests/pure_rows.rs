@@ -158,23 +158,52 @@ fn rereads_inputs_and_never_freezes_or_replays_caller_values() {
 
 #[test]
 fn inline_lines_and_mod_call_sites_stay_fresh() {
-    let _fixture = open(
+    let (_dir, mut ws) = open(
         COMPONENT,
         r#"
         local code = use "code-view"
-        return mod { view = function()
-            local inline = code {lines = {"short"}, grow = true}
-            assert(inline[2].type == "column" and not table.isfrozen(inline[2][1]))
-            local draw = code {lines = table.create(501, "long"), grow = true}[2].row
+        local lines = table.create(501, "long")
+        local function check(draw)
             draw(1)
             local a = draw(1)
             local b = draw(1)
+            assert(not table.isfrozen(a) and not table.isfrozen(b), "direct rows must be mutable")
             assert(a.__line and b.__line and a.__line ~= b.__line)
-            assert(not table.isfrozen(a) and not table.isfrozen(b))
-            return inline
+            assert(a[2].__line == a.__line and b[2].__line == b.__line)
+            a[2].text = "edited"
+            a.msg.jump = 99
+            assert(b[2].text == "long" and b.msg.jump == 1)
+        end
+        local saved
+        return mod { view = function(_, app)
+            local tick = app.tick or 0
+            local view = code {lines = lines, grow = true, event = "jump"}
+            if tick == 0 then
+                local inline = code {lines = {"short"}, grow = true}
+                assert(inline[2].type == "column" and not table.isfrozen(inline[2][1]))
+                check(code {id = "cold", lines = lines, grow = true, event = "jump"}[2].row)
+            elseif tick == 3 then
+                check(saved)
+                check(view[2].row)
+            end
+            saved = view[2].row
+            return view
         end }
     "#,
     );
+    // Host draws record, seal, then hit before the mod calls either callback.
+    ws.set_host("tick", 1_i64.into());
+    healthy(&ws);
+    let original = stack(&ws, 0).clone();
+    let address = stack(&ws, 0).children.as_ptr();
+    for tick in [2_i64, 3] {
+        let views = ws.views_run();
+        ws.set_host("tick", tick.into());
+        healthy(&ws);
+        assert!(ws.views_run() > views);
+        assert_eq!(stack(&ws, 0).children.as_ptr(), address);
+        assert_eq!(stack(&ws, 0), &original);
+    }
 }
 
 const VIEW: &str = r#"

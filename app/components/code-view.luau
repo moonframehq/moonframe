@@ -47,6 +47,7 @@ local function pure_rows<T...>(build: (T...) -> Element)
 	local current: Window = {}
 	local previous: Window = {}
 	local calls = 0
+	local caller_probe: StackProps = {}
 
 	local function seal(tree: unknown)
 		if type(tree) == "table" then
@@ -119,6 +120,13 @@ local function pure_rows<T...>(build: (T...) -> Element)
 		end
 		rows[index] = entry
 		if entry.tree then
+			-- The same callback can be called by the host and by a mod.
+			-- ui.row refreshes __line on this private scratch table each
+			-- time. A mod needs a writable tree with its own source lines.
+			local caller = ui.row(caller_probe) :: Element & { __line: number? }
+			if caller.__line ~= nil then
+				return build(...)
+			end
 			return entry.tree
 		end
 		local tree = build(...)

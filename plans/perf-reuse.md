@@ -20,10 +20,20 @@ lists, with up to 16 arguments and 4 KiB of input strings including list
 ID per entry. Switching to inline or empty drops that ID. These limits
 bound entries and input bytes, not VM overhead or process memory.
 
-The first encounter stores a private snapshot. A repeat builds a fresh
-tree and recursively freezes it before exposure. Rows carrying a mod
-source line stay fresh on admission. A third identical read can return
-the same tree, allowing the normal checked reader to transfer its node.
+The first encounter stores a private snapshot. A repeated host read
+builds a fresh tree and recursively freezes it before exposure. A third
+identical host read can return the same tree, allowing the checked reader
+to transfer its node.
+
+A mod can invoke that same callback after the host has warmed the cache.
+On a hit, `ui.row` refreshes `__line` on a private scratch table using
+the prelude's normal caller lookup. A mod call with a source line
+builds a writable tree with current diagnostics, leaving the host tree
+intact. On admission the freshly built row already has this information.
+The regression exercises both a saved and a new callback after three
+host draws, edits nested text and messages, then verifies that the host
+retains its original content and child allocation.
+
 Large windows and competing lists can evict one another. Purity and
 bounded output are builder contracts, not inferred from arbitrary Luau.
 
@@ -46,18 +56,18 @@ CODE_VIEW_BASELINE="$baseline" cargo test --locked -p moonframe-core --test pure
 use isolated workspaces. The replay alternates order in one process,
 checks that each publication ran a view and compares all 64 visible
 nodes after each pair. Times cover Workspace::set_host on an M1 Ultra
-in the unoptimized test profile with concurrent builds. Ten warmups,
+in the unoptimized test profile after the caller check was added. Ten warmups,
 100 timed pairs per case, nearest-rank p50 / p95 in ms.
 
 | Visible updates | Original | Reuse |
 | --- | ---: | ---: |
-| None changed | 2.683 / 3.825 | 0.303 / 0.373 |
-| Every fourth line changed | 2.669 / 10.007 | 0.986 / 2.052 |
-| All changed | 2.662 / 3.105 | 2.918 / 3.306 |
+| None changed | 2.590 / 2.767 | 0.305 / 0.375 |
+| Every fourth line changed | 2.456 / 2.564 | 0.904 / 0.950 |
+| All changed | 2.395 / 2.773 | 2.589 / 3.033 |
 
-Full churn still costs about 10% more at the median. It pays for the
-lookup and snapshot without getting a hit. The partial baseline tail
-was noisy. These are warm CPU timings only. No release, RSS, layout,
-GPU or display measurements. The tests separately check allocation
+Full churn still costs about 8% more at the median. It pays for the
+lookup and snapshot without getting a hit. These are warm CPU timings
+only. No release, RSS, layout, GPU or display measurements. The tests
+separately check allocation
 identity, expired windows, mutable inputs, clicks after scrolling and
 dispatch between owners sharing a list ID.
