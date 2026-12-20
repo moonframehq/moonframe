@@ -38,7 +38,7 @@ const SOURCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/app");
 /// `just run`): then `app/` is read from disk and edits show live. A copy
 /// installed or packaged elsewhere runs the app compiled into it.
 fn from_checkout() -> bool {
-    let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
+    let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../target");
     match (
         std::env::current_exe().and_then(|exe| exe.canonicalize()),
         target.canonicalize(),

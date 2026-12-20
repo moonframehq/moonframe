@@ -14,5 +14,5 @@ cargo cyclonedx -q --manifest-path crates/msgvault-moonframe/Cargo.toml --format
     --all-features --target all --spec-version 1.5 --override-filename "$name"
 mv "crates/msgvault-moonframe/$name.json" "$out/msgvault-moonframe-$version.cdx.json"
 # The lockfile must not have moved: the SBOM describes what was built.
-git diff --exit-code -- Cargo.lock
+git diff --exit-code -- ../../Cargo.lock
 ls "$out"

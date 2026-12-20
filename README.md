@@ -256,7 +256,7 @@ recipes.
 
 ```text
 app/                    the built-in app: shell, mods, components, providers, style
-apps/                   independently built desktop products
+apps/                   desktop products, each with its own version and releases
 runtimes/               MoonSwift and MoonKotlin
 crates/moonframe-core/  reads Luau into checked element trees, styles, components
 crates/moonframe/       the library: the window, drawn with GPUI, inspector, menus

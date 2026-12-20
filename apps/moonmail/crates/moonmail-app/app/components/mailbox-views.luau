@@ -84,7 +84,7 @@ local function style_view(props)
 	return ui.column { class = "form", grow = true, scroll = true,
 		ui.text { "Color & symbol", class = "title" },
 		ui.text { folder.account .. " · " .. (if folder.name == "INBOX" then "Inbox" else folder.name), weight = "semibold" },
-		ui.text { "How the sidebar draws this folder on this Mac. The server and other apps are not changed.", tone = "muted" },
+		ui.text { "How the sidebar draws this folder on this computer. The server and other apps are not changed.", tone = "muted" },
 		ui.text { "Color", weight = "semibold" }, ui.row { wrap = true, table.unpack(colors) },
 		ui.text { "Symbol", weight = "semibold" }, ui.row { wrap = true, align = "center", table.unpack(symbols) },
 		ui.row { layout_button { layout = layout, compact = true, label = "Back to mail", msg = "mail" } },

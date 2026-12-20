@@ -71,6 +71,7 @@ impl Build for Stack {
             drag: false,
             key: None,
             keys: crate::keys::Keys::default(),
+            keys_to: None,
             pointer: None,
             children: Vec::new(),
             slots: fields.slots().to_vec(),
@@ -112,6 +113,9 @@ impl Build for Stack {
             stack.drag = fields.get("drag")?.unwrap_or(false);
             stack.key = fields.get::<PlainId>("key")?.map(|key| key.0);
             stack.keys = crate::keys::Keys::from_fields(fields, false)?;
+            if !stack.keys.is_empty() {
+                stack.keys_to = fields.get("to")?;
+            }
             if let Some(declaration) = &stack.extras.declaration {
                 validate_row_action(&stack, fields, declaration)?;
             }

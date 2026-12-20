@@ -30,6 +30,27 @@ pub(super) fn sanitize_images(
     embedded: std::sync::Arc<std::collections::HashMap<String, String>>,
     remote: std::sync::Arc<std::collections::HashMap<String, String>>,
 ) -> String {
+    sanitize_images_inner(source, embedded, remote, false)
+}
+
+/// Sanitize HTML for the in-memory native litehtml reader. Applies the same
+/// strict sanitizer as [`sanitize_images`] while preserving validated external
+/// `http://`/`https://` `href` attributes on `<a>` so the GPUI view can render
+/// hover previews and open clicked links in the system browser.
+pub(super) fn sanitize_images_for_native(
+    source: &str,
+    embedded: std::sync::Arc<std::collections::HashMap<String, String>>,
+    remote: std::sync::Arc<std::collections::HashMap<String, String>>,
+) -> String {
+    sanitize_images_inner(source, embedded, remote, true)
+}
+
+fn sanitize_images_inner(
+    source: &str,
+    embedded: std::sync::Arc<std::collections::HashMap<String, String>>,
+    remote: std::sync::Arc<std::collections::HashMap<String, String>>,
+    keep_safe_links: bool,
+) -> String {
     // Inline only local style blocks. Large messages still get their inline
     // formatting without paying selector-matching cost on the selection path.
     let inlined = (source.len() <= 256 * 1024
@@ -57,26 +78,56 @@ pub(super) fn sanitize_images(
             .ok()?;
         Some(std::borrow::Cow::Owned(data.clone()))
     };
-    ammonia::Builder::default()
+    let mut builder = ammonia::Builder::default();
+    builder
         .rm_tags(&["form", "input", "video", "audio", "source"])
-        .rm_tag_attributes("a", &["href", "hreflang"])
         .link_rel(None)
+        .add_tags(&["center"])
         .add_tag_attributes(
             "table",
-            &["bgcolor", "width", "cellspacing", "cellpadding", "border"],
+            &[
+                "align",
+                "bgcolor",
+                "width",
+                "cellspacing",
+                "cellpadding",
+                "border",
+            ],
         )
-        .add_tag_attributes("td", &["bgcolor", "width", "valign"])
-        .add_tag_attributes("th", &["bgcolor", "width", "valign"])
-        .add_tag_attributes("tr", &["bgcolor"])
-        .add_generic_attributes(&["style"])
+        .add_tag_attributes("td", &["align", "bgcolor", "width", "valign"])
+        .add_tag_attributes("th", &["align", "bgcolor", "width", "valign"])
+        .add_tag_attributes("tr", &["align", "bgcolor", "valign"])
+        .add_tag_attributes("div", &["align"])
+        .add_tag_attributes("p", &["align"])
+        .add_generic_attributes(&["style", "dir"])
         .url_schemes(std::collections::HashSet::from(["cid", "http", "https"]))
-        .url_relative(ammonia::UrlRelative::Deny)
+        .url_relative(ammonia::UrlRelative::Deny);
+    if !keep_safe_links {
+        builder.rm_tag_attributes("a", &["href", "hreflang"]);
+    } else {
+        builder.rm_tag_attributes("a", &["hreflang"]);
+    }
+    builder
         .attribute_filter(move |element, attribute, value| {
             if attribute == "style" {
                 return style::declarations(value).map(std::borrow::Cow::Owned);
             }
             if attribute == "bgcolor" {
                 return style::color(value).map(std::borrow::Cow::Owned);
+            }
+            if attribute == "dir" {
+                return matches!(
+                    value.trim().to_ascii_lowercase().as_str(),
+                    "ltr" | "rtl" | "auto"
+                )
+                .then(|| value.trim().to_ascii_lowercase().into());
+            }
+            if attribute == "align" {
+                return matches!(
+                    value.trim().to_ascii_lowercase().as_str(),
+                    "left" | "right" | "center" | "justify"
+                )
+                .then(|| value.trim().to_ascii_lowercase().into());
             }
             if matches!(
                 attribute,
@@ -112,6 +163,9 @@ pub(super) fn sanitize_images(
                     .ok()?;
                 return embedded.get(cid.as_ref()).and_then(&inline_png);
             }
+            if keep_safe_links && element == "a" && attribute == "href" {
+                return crate::reader_resources::external_url(value).map(std::borrow::Cow::Owned);
+            }
             if matches!(
                 attribute,
                 "href" | "src" | "cite" | "ping" | "action" | "poster" | "data" | "formaction"
@@ -124,7 +178,7 @@ pub(super) fn sanitize_images(
         .to_string()
 }
 
-pub fn document(clean: &str, font: &crate::fonts::ReaderFont) -> String {
+pub fn stylesheet(font: &crate::fonts::ReaderFont) -> String {
     // CSS string escaping also keeps closing tags out of the style element.
     let family: String = font
         .family
@@ -138,8 +192,13 @@ pub fn document(clean: &str, font: &crate::fonts::ReaderFont) -> String {
     };
     let size = font.size.clamp(8, 32);
     let stylesheet = include_str!("reader.css");
+    format!(":root{{font-size:{size}px;font-family:{family},sans-serif}}{stylesheet}")
+}
+
+pub fn document(clean: &str, font: &crate::fonts::ReaderFont) -> String {
+    let css = stylesheet(font);
     format!(
-        r#"<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>:root{{font-size:{size}px;font-family:{family},sans-serif}}{stylesheet}</style></head><body>{clean}</body></html>"#
+        r#"<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>{css}</style></head><body>{clean}</body></html>"#
     )
 }
 

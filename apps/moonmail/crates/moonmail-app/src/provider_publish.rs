@@ -71,6 +71,9 @@ impl Mail {
             "font_families":self.font_families,"font_preview_url":self.font_preview_url,
             "discovery":self.discovery,"discovering":self.discovery_job.is_some(),"discovery_error":self.discovery_error,
         });
+        snapshot["font_preview_revision"] = json!(self.font_preview_revision);
+        snapshot["platform"] = json!(std::env::consts::OS);
+        snapshot["web_view"] = json!(crate::reader_backend::WEB_VIEW);
         if !self.calendar_slot.has_provider() {
             self.calendar_slot.with(|cal| {
                 snapshot["calendar"] = json!(cal.view);
@@ -196,8 +199,13 @@ impl Mail {
                 && (folder.epoch > 0
                     || accounts.iter().any(|a| {
                         a.email == folder.account
-                            && a.transport == moonmail_network::Transport::Jmap
-                    }) && archive.is_jmap_folder(folder.id)?)
+                            && matches!(
+                                a.transport,
+                                moonmail_network::Transport::Jmap
+                                    | moonmail_network::Transport::Graph
+                            )
+                    }) && (archive.is_jmap_folder(folder.id)?
+                        || archive.is_graph_folder(folder.id)?))
             {
                 let (upper, selected_uid) = archive.deletion_bounds(
                     folder.id,

@@ -34,16 +34,6 @@ updates:
       - dependency-name: gpui-kit
       - dependency-name: lb-wry
 
-  # Product workspaces resolve their own dependency versions.
-  - package-ecosystem: cargo
-    directories: ["/apps/*"]
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
-    commit-message:
-      prefix: chore
-
   # The Wasm providers build outside the workspace, each with its own lockfile.
   - package-ecosystem: cargo
     directories:

@@ -22,7 +22,31 @@ impl Mail {
         self.scroll_to_row = row;
         if row.is_some() {
             self.scroll_seq = self.scroll_seq.wrapping_add(1);
-            self.list_dirty = true;
+        }
+    }
+
+    /// Flip a single row's `unread` flag in memory in O(1) without rebuilding
+    /// the entire virtual list source.
+    pub(crate) fn patch_row_unread(&mut self, id: MessageId, unread: bool) {
+        let Some(row) = self.page.rows.iter_mut().find(|row| row.id == id) else {
+            return;
+        };
+        if row.unread == unread {
+            return;
+        }
+        row.unread = unread;
+        if !self.list_dirty
+            && !self.query.threaded
+            && moonframe::ListSource::len(self.list_source.as_ref()) == self.page.rows.len()
+        {
+            self.list_version = self.list_version.wrapping_add(1);
+            self.list_source = Arc::new(self.list_source.with_unread(
+                id.0,
+                unread,
+                self.list_version,
+            ));
+        } else {
+            self.mark_list_dirty();
         }
     }
 

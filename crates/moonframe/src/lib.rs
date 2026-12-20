@@ -158,6 +158,7 @@ pub use moonframe_speech::{Cancel as SpeechCancel, SpeechEngine};
 pub use render_entry::{ElementBounds, RenderedEntry, render_entry};
 pub use {
     app::open_main_window,
+    browser::{WebDocumentPages, WebDocumentSlot, WebDocumentView},
     gpui_kit,
     host_menus::refresh_menus,
     hosted::{HostView, Messenger, ViewInit},
@@ -180,7 +181,7 @@ pub use {
 
 // Packages, the app's folders, updates and bundles: GPUI-free, in
 // crates/moonframe-packages, used here under their old module names.
-pub(crate) use moonframe_packages::{APP_ID, IDENTITY, Identity, identity};
+pub(crate) use moonframe_packages::{IDENTITY, Identity, identity};
 use {
     moonframe_packages::{bundle, packages, paths, update},
     std::sync::{

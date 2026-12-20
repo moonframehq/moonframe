@@ -103,6 +103,8 @@ fn clicks_leave_counts_correspondence_and_large_originals_to_threads() -> Result
     // other, and the worker's count agrees.
     assert_eq!(mail.snapshot()?["scope_count"]["unread"], 0);
 
+    // Exercise the cold-miss path (not served from neighbor prefetch cache).
+    mail.reader_cache.invalidate_all();
     mail.select(large, true)?;
     assert_eq!(
         mail.counts_generation, generation,
@@ -203,9 +205,10 @@ fn async_reader_and_search_workers_coalesce_latest_requests() -> Result<()> {
         Ok(mail.archive()?.index_work(10)?.is_empty())
     })?;
 
-    // Rapid clicks coalesce on ReaderWorker (latest-selection-wins) and return immediately.
+    // Rapid cold clicks coalesce on ReaderWorker (latest-selection-wins) and return immediately.
     mail.select(m1, true)?;
     mail.select(m2, true)?;
+    mail.reader_cache.invalidate_all();
     mail.select(m3, true)?;
     assert_eq!(mail.selected.as_ref().map(|d| d.summary.id), Some(m3));
     assert!(
@@ -716,6 +719,8 @@ fn reader_source_zoom_and_inspection_warnings_survive_async_reader_completion() 
 
     let mut mail = Mail::new(dir.path().to_owned(), true);
     mail.initialize()?;
+    // The page file is what this test reads back, on every platform.
+    mail.preferences.reader_renderer = crate::reader_backend::Renderer::Webkit;
     mail.start_background();
 
     // Part 1: Open Raw source and zoom in while m1's ReaderWorker load is in flight.
@@ -728,10 +733,20 @@ fn reader_source_zoom_and_inspection_warnings_survive_async_reader_completion() 
     let snap = mail.snapshot()?;
     assert_eq!(snap["reader_source"], "raw");
     assert_eq!(snap["reader_zoom"], 110);
-    let plain_path = url::Url::parse(&mail.plain_url)?
-        .to_file_path()
-        .map_err(|()| anyhow::anyhow!("WebKit plain_url invalid"))?;
-    let rendered = std::fs::read_to_string(plain_path)?;
+    let rendered = match mail.preferences.reader_renderer {
+        crate::reader_backend::Renderer::Webkit => {
+            let plain_path = url::Url::parse(&mail.plain_url)?
+                .to_file_path()
+                .map_err(|()| anyhow::anyhow!("WebKit plain_url invalid"))?;
+            std::fs::read_to_string(plain_path)?
+        },
+        crate::reader_backend::Renderer::Native => mail
+            .documents
+            .read(mail.reader_revision, false)
+            .context("missing native plain document")?
+            .html()
+            .to_owned(),
+    };
     assert!(
         rendered.contains("Message-ID: &lt;1@example.org&gt;")
             || rendered.contains("Message-ID: <1@example.org>"),

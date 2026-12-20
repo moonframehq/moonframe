@@ -65,6 +65,7 @@ local function build(props)
 		class = "mm-btn " .. shape .. " " .. surface,
 		state = if disabled then "disabled" elseif props.on then "on" else nil,
 		tooltip = props.tooltip,
+		copy = if disabled then nil else props.copy,
 		msg = if disabled then nil else props.msg,
 		to = if disabled then nil else props.to,
 		table.unpack(children),

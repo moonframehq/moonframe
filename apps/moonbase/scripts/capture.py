@@ -344,7 +344,7 @@ def main() -> None:
     args = parser.parse_args()
 
     repo = Path(__file__).resolve().parent.parent
-    binary = repo / "target/debug/moonbase"
+    binary = repo.parent.parent / "target/debug/moonbase"
     output = args.output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
 

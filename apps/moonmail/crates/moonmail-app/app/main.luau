@@ -612,8 +612,8 @@ return mod {
 			"-",
 			{ label = "Decrypt Message", msg = { action = "reader_decrypt" }, to = "provider:mail" },
 			"-",
-			{ label = "Next Message", msg = { action = "move", value = "down" }, shortcut = "secondary-down" },
-			{ label = "Previous Message", msg = { action = "move", value = "up" }, shortcut = "secondary-up" },
+			{ label = "Next Message", msg = { action = "move", value = "down" }, to = "provider:mail", shortcut = "secondary-down" },
+			{ label = "Previous Message", msg = { action = "move", value = "up" }, to = "provider:mail", shortcut = "secondary-up" },
 			{ label = "Next Unread", msg = { action = "seek_unread", value = "down" }, shortcut = "secondary-alt-down" },
 			{ label = "Previous Unread", msg = { action = "seek_unread", value = "up" }, shortcut = "secondary-alt-up" },
 			{ label = "Next Thread", msg = { action = "seek_thread", value = "down" }, shortcut = "secondary-shift-down" },
@@ -944,9 +944,7 @@ return mod {
 				if msg.action == "history_back" or msg.action == "history_forward" then state.pane = "mail"; state.query = "" end
 				if msg.action == "inbox" or msg.action == "folder" or msg.action == "account" or msg.action == "filter" or msg.action == "select" or msg.action == "related" or msg.action == "search" then state.pane = "mail" end
 				local target = if msg.action == "calendar_open" or msg.action == "calendar_attach" or msg.action == "calendar_folder" or msg.action == "calendar_load" or msg.action == "calendar_connect" or msg.action == "calendar_invite" or msg.action == "calendar_accept" or msg.action == "calendar_jump" then "provider:calendar" else "provider:mail"
-				if target == "provider:mail" then
-					apply_optimistic_action(state, msg)
-				end
+				if target == "provider:mail" then apply_optimistic_action(state, msg) end
 				return state, { { to = target, msg = msg } }
 			elseif msg.msg == "query" then state.query = msg.value
 			elseif msg.msg == "email" then state.email = msg.value end
@@ -969,9 +967,6 @@ return mod {
 	view = function(state, app)
 		local mail = app.mail or {}
 		ROW = math.max(22, ((mail.preferences or {}).font_size or 12) + 10)
-		return workspace {
-			state = state, app = app, list = list, observed = observed,
-			linux_menu_bar = linux_menu_bar, optimistic = state.optimistic or new_optimistic(),
-		}
+		return workspace { state = state, app = app, list = list, observed = observed, linux_menu_bar = linux_menu_bar, optimistic = state.optimistic or new_optimistic() }
 	end,
 }

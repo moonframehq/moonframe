@@ -79,7 +79,7 @@ def main():
     if protected_draft:
         args.view = "compose"
     repo = Path(__file__).resolve().parent.parent
-    binary = Path(os.environ.get("MOONMAIL_CAPTURE_BINARY", repo / "target/debug/moonmail"))
+    binary = Path(os.environ.get("MOONMAIL_CAPTURE_BINARY", repo.parent.parent / "target/debug/moonmail"))
     output = args.output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     # The app's history writer can still be finishing as the folder goes.

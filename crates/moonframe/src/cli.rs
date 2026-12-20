@@ -165,7 +165,9 @@ pub(crate) fn framed(chrome: Chrome) -> WindowOptions {
     let hidden = chrome.titlebar == Titlebar::Hidden;
     WindowOptions {
         titlebar: Some(TitlebarOptions {
-            title: None,
+            // macOS names windows in the menu bar; taskbars and window
+            // switchers elsewhere read it from each window.
+            title: (!cfg!(target_os = "macos")).then(|| crate::title().into()),
             appears_transparent: hidden,
             traffic_light_position: chrome
                 .traffic_lights
@@ -550,6 +552,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             cx.theme().is_dark(),
             persist,
         );
+        workspace.set_visible_mods_only(launch.visible_mods_only);
         workspace.set_host("renderer", moonframe_core::Data::from("gpui"));
         if let Some(report) = &launch.providers.on_entry_status {
             workspace.on_entry_status(report.clone());

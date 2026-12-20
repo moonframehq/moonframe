@@ -11,12 +11,28 @@ use {
     },
 };
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Whether Moonframe embeds a web view here. On Linux a `ui.browser` shows only
+/// its address, so messages there always use the native reader.
+pub const WEB_VIEW: bool = cfg!(any(target_os = "macos", windows));
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Renderer {
     Native,
-    #[default]
     Webkit,
+}
+
+impl Default for Renderer {
+    fn default() -> Self {
+        Self::Webkit.available()
+    }
+}
+
+impl Renderer {
+    /// The renderer this platform can show for a saved or requested choice.
+    pub fn available(self) -> Self {
+        if WEB_VIEW { self } else { Self::Native }
+    }
 }
 
 /// Prepare one alternative for display. Implementations consume the same safe
@@ -62,11 +78,30 @@ impl ReaderBackend for WebKit<'_> {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct NativePages {
     pub revision: u64,
     pub plain: Option<Arc<NativeDocument>>,
     pub rich: Option<Arc<NativeDocument>>,
+}
+
+impl NativePages {
+    /// Approximate memory retained by the owned native documents and images.
+    pub fn estimated_bytes(&self) -> usize {
+        let mut total = size_of::<Self>();
+        if let Some(plain) = &self.plain {
+            total = total.saturating_add(plain.estimated_bytes());
+        }
+        if let Some(rich) = &self.rich
+            && self
+                .plain
+                .as_ref()
+                .is_none_or(|plain| !Arc::ptr_eq(plain, rich))
+        {
+            total = total.saturating_add(rich.estimated_bytes());
+        }
+        total
+    }
 }
 
 #[derive(Clone, Default)]

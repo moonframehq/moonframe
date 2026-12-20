@@ -96,21 +96,13 @@ impl Mail {
                         .iter()
                         .find(|item| item.id == text("part"))
                         .context("Attachment disappeared")?;
-                    let directory = tempfile::tempdir()?;
-                    let path = directory
-                        .path()
-                        .join(moonmail_mime::attachment_name(&item.name));
-                    crate::file_export::save_new(&path, &bytes)?;
-                    let mut preview = std::process::Command::new("/usr/bin/qlmanage")
-                        .arg("-p")
-                        .arg(path)
-                        .spawn()
-                        .context("Could not open Quick Look")?;
-                    std::thread::spawn(move || {
-                        let _ = preview.wait();
-                        drop(directory);
-                    });
-                    return Ok(());
+                    let reader = self.reader_dir.as_ref().map(|dir| dir.path());
+                    return preview(
+                        reader,
+                        &moonmail_mime::attachment_name(&item.name),
+                        &item.media_type,
+                        &bytes,
+                    );
                 }
                 let path = PathBuf::from(text("path"));
                 anyhow::ensure!(
@@ -195,5 +187,111 @@ impl Mail {
             _ => {},
         }
         Ok(())
+    }
+}
+
+/// Shows a copy of an attachment in Quick Look.
+#[cfg(target_os = "macos")]
+fn preview(
+    _reader: Option<&std::path::Path>,
+    name: &str,
+    _media_type: &str,
+    bytes: &[u8],
+) -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join(name);
+    crate::file_export::save_new(&path, bytes)?;
+    let mut preview = std::process::Command::new("/usr/bin/qlmanage")
+        .arg("-p")
+        .arg(path)
+        .spawn()
+        .context("Could not open Quick Look")?;
+    std::thread::spawn(move || {
+        let _ = preview.wait();
+        drop(directory);
+    });
+    Ok(())
+}
+
+/// Opens a copy of an attachment in its usual app. Nothing says when that
+/// app is done with the file, so it stays in the reader's folder, which goes
+/// when Moonmail quits.
+#[cfg(not(target_os = "macos"))]
+fn preview(
+    reader: Option<&std::path::Path>,
+    name: &str,
+    media_type: &str,
+    bytes: &[u8],
+) -> Result<()> {
+    anyhow::ensure!(
+        opens_safely(name, media_type, bytes),
+        "Only images, PDFs and plain text open directly. Save this file first"
+    );
+    let reader = reader.context("Preview directory is missing")?;
+    let path = tempfile::tempdir_in(reader)?.keep().join(name);
+    crate::file_export::save_new(&path, bytes)?;
+    open::that_detached(path).context("Could not open the attachment")
+}
+
+/// Kinds that only display. Unlike Quick Look, a usual app runs what it is
+/// given: a web page's scripts, a document's macros, a program.
+#[cfg(any(test, not(target_os = "macos")))]
+fn opens_safely(name: &str, media_type: &str, bytes: &[u8]) -> bool {
+    let ext_ok = std::path::Path::new(name)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            ["gif", "jpeg", "jpg", "pdf", "png", "txt", "webp"]
+                .contains(&extension.to_ascii_lowercase().as_str())
+        });
+    let mime = media_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let mime_ok = mime.is_empty()
+        || mime == "application/octet-stream"
+        || mime == "application/pdf"
+        || mime == "text/plain"
+        || (mime.starts_with("image/") && mime != "image/svg+xml");
+    let executable_magic = bytes.starts_with(b"MZ")
+        || bytes.starts_with(b"\x7fELF")
+        || bytes.starts_with(b"#!")
+        || bytes.starts_with(b"L\x00\x00\x00\x01\x14\x02\x00")
+        || bytes.starts_with(b"\xfe\xed\xfa\xce")
+        || bytes.starts_with(b"\xfe\xed\xfa\xcf")
+        || bytes.starts_with(b"\xce\xfa\xed\xfe")
+        || bytes.starts_with(b"\xcf\xfa\xed\xfe");
+    ext_ok && mime_ok && !executable_magic
+}
+
+#[cfg(test)]
+mod preview_tests {
+    #[test]
+    fn only_files_that_display_open_without_saving() {
+        for (name, mime, bytes) in [
+            ("photo.JPG", "image/jpeg", b"\xff\xd8\xff".as_slice()),
+            ("invoice.pdf", "application/pdf", b"%PDF-1.7"),
+            ("invoice.pdf", "application/octet-stream", b"%PDF-1.7"),
+            ("notes.txt", "text/plain; charset=utf-8", b"hello"),
+        ] {
+            assert!(super::opens_safely(name, mime, bytes), "{name}");
+        }
+        for (name, mime, bytes) in [
+            ("page.html", "text/html", b"<html>".as_slice()),
+            ("run.desktop", "text/plain", b"[Desktop Entry]"),
+            ("invoice.pdf.sh", "text/x-shellscript", b"#!/bin/sh"),
+            ("invoice.exe", "application/octet-stream", b"MZ\x90\x00"),
+            ("prices.csv", "text/csv", b"=1+1"),
+            ("vector.svg", "image/svg+xml", b"<svg/>"),
+            ("macro.docm", "application/octet-stream", b"PK"),
+            ("pdf", "application/pdf", b"%PDF-1.7"),
+            ("notes.txt", "text/html", b"<html>"),
+            ("notes.txt", "text/plain", b"MZ\x90\x00"),
+            ("notes.txt", "text/plain", b"#!/bin/sh"),
+        ] {
+            assert!(!super::opens_safely(name, mime, bytes), "{name}");
+        }
     }
 }

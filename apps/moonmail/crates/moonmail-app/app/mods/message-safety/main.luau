@@ -68,7 +68,7 @@ local function section_label(left, right)
 	}
 end
 
-local function check_group(title, checks, expanded_id)
+local function check_group(title, checks, expanded_id, message_id)
 	if #checks == 0 then return nil end
 	local rows = {}
 	for index, check in checks do
@@ -76,7 +76,7 @@ local function check_group(title, checks, expanded_id)
 		local open = expanded_id == check.id
 		table.insert(rows, ui.row {
 			class = "ms-check-row", shrink = false, align = "start",
-			msg = { toggle_check = check.id },
+			msg = { toggle_check = check.id, message = message_id },
 			status_mark(check.status),
 			ui.column { grow = true, gap = "none",
 				ui.row { align = "center", gap = "small",
@@ -258,9 +258,8 @@ end
 return mod {
 	title = "Message Safety",
 	window = { size = { width = 640, height = 680 }, min_size = { width = 520, height = 480 }, titlebar = "hidden", traffic_lights = { x = 16, y = 16 } },
-	subscribe = { "provider/mail" },
 	init = function()
-		return { tab = "overview", expanded = "dmarc", last_message = nil }
+		return { tab = "overview", expanded = "dmarc", expanded_message = nil }
 	end,
 	update = function(state, msg)
 		if msg == "open" then
@@ -270,17 +269,12 @@ return mod {
 		elseif msg == "copy-report" then
 			return state, { { to = "provider:mail", msg = { action = "copy_safety_report" } } }
 		elseif type(msg) == "table" then
-			if msg.topic == "provider/mail" then
-				local mail = msg.value or {}
-				local id = mail.safety and mail.safety.message
-				if id ~= state.last_message then
-					state.last_message = id
-					state.expanded = "dmarc"
-				end
-			elseif msg.tab then
+			if msg.tab then
 				state.tab = msg.tab
 			elseif msg.toggle_check then
-				state.expanded = if state.expanded == msg.toggle_check then nil else msg.toggle_check
+				local current = if state.expanded_message == nil or state.expanded_message == msg.message then state.expanded else "dmarc"
+				state.expanded = if current == msg.toggle_check then nil else msg.toggle_check
+				state.expanded_message = msg.message
 			end
 		end
 		return state
@@ -329,11 +323,12 @@ return mod {
 			{ id = "headers", label = "Raw Headers", count = raw_count, msg = { tab = "headers" } },
 		}
 
+		local expanded = if state.expanded_message == nil or state.expanded_message == safety.message then state.expanded else "dmarc"
 		local body
 		if tab == "overview" then
 			body = ui.column { gap = "normal", shrink = false,
-				check_group("SENDER AUTHENTICATION & POLICY GATES", auth_checks, state.expanded),
-				check_group("IDENTITY, ENCRYPTION & CONTENT SAFETY", content_checks, state.expanded),
+				check_group("SENDER AUTHENTICATION & POLICY GATES", auth_checks, expanded, safety.message),
+				check_group("IDENTITY, ENCRYPTION & CONTENT SAFETY", content_checks, expanded, safety.message),
 			}
 		elseif tab == "route" then
 			body = route_view(safety)
@@ -396,12 +391,9 @@ return mod {
 
 			-- Footer
 			ui.row { class = "ms-footer", shrink = false, align = "center", gap = "small",
-				layout_button { layout = layout, compact = true, label = if safety.copied then "Copied ✓" else "Copy safety report", variant = "default", msg = "copy-report" },
+				layout_button { layout = layout, compact = true, label = if safety.copied then "Copied ✓" else "Copy safety report", variant = "default", copy = safety.report, msg = "copy-report" },
 				if tab ~= "headers" then
 					layout_button { layout = layout, compact = true, label = "Inspect raw headers", variant = "ghost", msg = { tab = "headers" } }
-				else nil,
-				if safety.copy_error and safety.copy_error ~= "" then
-					ui.text { safety.copy_error, size = "small", tone = "danger", truncate = true }
 				else nil,
 				ui.spacer {},
 				layout_button { layout = layout, compact = true, label = "Done", variant = "primary", msg = "close" },

@@ -25,6 +25,7 @@ fn reader_actions_bind_links_to_selection_and_rebuild_html_without_remote_fetche
     mail.index = Some(crate::local::open_index(dir.path(), &archive)?);
     mail.attach_test_archive(archive)?;
     mail.reader_dir = Some(tempfile::tempdir_in(dir.path())?);
+    mail.preferences.reader_renderer = crate::reader_backend::Renderer::Webkit;
     mail.select(id, true)?;
     assert_eq!(mail.reader_link_target(id, 0)?, "https://example.org/docs");
     assert!(mail.reader_link_target(MessageId(id.0 + 1), 0).is_err());
@@ -33,17 +34,31 @@ fn reader_actions_bind_links_to_selection_and_rebuild_html_without_remote_fetche
         mail.handle(data(json!({"action":"reader_remote_images","message":id})))
             .is_err()
     ); // offline demo
-    let before = mail.html_url.clone();
+    let before_revision = mail.reader_revision;
+    let before_url = mail.html_url.clone();
     mail.handle(data(json!({"action":"reader_images","message":id})))?;
-    assert_ne!(mail.html_url, before);
+    assert_ne!(mail.reader_revision, before_revision);
     assert!(mail.reader_images.starts_with("0 embedded images"));
-    let mut url = url::Url::parse(&mail.html_url)?;
-    url.set_query(None);
-    let html = std::fs::read_to_string(
-        url.to_file_path()
-            .map_err(|_| anyhow::anyhow!("invalid URL"))?,
-    )?;
-    assert!(!html.contains("tracker.example") && !html.contains("href="));
+    let html = match mail.preferences.reader_renderer {
+        crate::reader_backend::Renderer::Webkit => {
+            assert_ne!(mail.html_url, before_url);
+            let mut url = url::Url::parse(&mail.html_url)?;
+            url.set_query(None);
+            let html = std::fs::read_to_string(
+                url.to_file_path()
+                    .map_err(|_| anyhow::anyhow!("invalid URL"))?,
+            )?;
+            assert!(!html.contains("href="));
+            html
+        },
+        crate::reader_backend::Renderer::Native => mail
+            .documents
+            .read(mail.reader_revision, true)
+            .context("missing native reader document")?
+            .html()
+            .to_owned(),
+    };
+    assert!(!html.contains("tracker.example"));
     mail.select(id, true)?;
     assert!(mail.reader_images.is_empty());
     Ok(())
@@ -73,7 +88,7 @@ fn settings_switch_the_selected_reader_and_survive_restart() -> Result<()> {
         }
         data(request)
     };
-    assert_eq!(mail.preferences.reader_renderer, Renderer::Webkit);
+    assert_eq!(mail.preferences.reader_renderer, Renderer::default());
     mail.handle(save(Some("native")))?;
     assert!(mail.plain_url.is_empty() && mail.html_url.is_empty());
     let revision = mail.reader_revision;
@@ -102,6 +117,17 @@ fn settings_switch_the_selected_reader_and_survive_restart() -> Result<()> {
         0
     );
     restarted.handle(save(Some("webkit")))?;
+    if !crate::reader_backend::WEB_VIEW {
+        // Nothing here can show a page, so the choice never leaves the reader blank.
+        assert!(restarted.plain_url.is_empty());
+        assert!(
+            restarted
+                .documents
+                .read(restarted.reader_revision, true)
+                .is_some()
+        );
+        return Ok(());
+    }
     assert!(restarted.plain_url.starts_with("file:"));
     assert!(
         restarted

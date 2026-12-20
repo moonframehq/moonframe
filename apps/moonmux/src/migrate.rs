@@ -118,10 +118,12 @@ mod herdr {
     /// Labels the former app's live terminals as this app's, so each pane
     /// finds its running shell again.
     fn relabel(hc: &Path) -> Result<(), String> {
-        let listed = hc_json(
-            hc,
-            &["ls", "--json", "--label", &format!("{APP_LABEL}={FORMER}")],
-        )?;
+        let listed = hc_json(hc, &[
+            "ls",
+            "--json",
+            "--label",
+            &format!("{APP_LABEL}={FORMER}"),
+        ])?;
         let label = format!("{APP_LABEL}={}", crate::NAME);
         let mut problems = Vec::new();
         for address in addresses(&listed) {
@@ -302,9 +304,8 @@ mod tests {
             { "name": "no address" },
             { "address": "t1s" },
         ] });
-        assert_eq!(
-            herdr::addresses(&listed).collect::<Vec<_>>(),
-            ["t1q", "t1s"]
-        );
+        assert_eq!(herdr::addresses(&listed).collect::<Vec<_>>(), [
+            "t1q", "t1s"
+        ]);
     }
 }
