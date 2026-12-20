@@ -64,6 +64,7 @@ pub fn dispatch(root: &Path, args: &[String]) -> Result<bool> {
                 (moonmail_network::Transport::Imap, _) => "Mail server password: ",
                 (moonmail_network::Transport::Jmap, true) => "JMAP API token: ",
                 (moonmail_network::Transport::Jmap, false) => "JMAP password: ",
+                (moonmail_network::Transport::Graph, _) => "Microsoft Graph access token: ",
             };
             let secret = moonmail_network::LoginSecret {
                 bearer,

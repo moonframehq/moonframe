@@ -11,11 +11,12 @@ use {
     layout::{Layout, Mode, TimedSpan},
     moonframe::{Handle, Native},
     moonmail_calendar::{
-        CalDav, Calendar, CalendarApi, Event, Folder, FolderFingerprint, Google, Invitation, Window,
+        CalDav, Calendar, CalendarApi, Event, Folder, FolderFingerprint, Google, Graph, Invitation,
+        Window,
     },
     moonmail_network::{
-        Account, Auth, CredentialStore, ExposeSecret, Keychain, Provider, SecretString,
-        WriteAccess, calendar_key,
+        Account, Auth, CredentialStore, ExposeSecret, Keychain, Provider, SecretString, Service,
+        Transport, WriteAccess, calendar_key,
     },
     serde::{Deserialize, Serialize},
     std::{
@@ -682,6 +683,21 @@ fn fetch_remote(
                 google.verify_account(&account.email)?;
             }
             load_remote(&google, &account.email, id, anchor, mode, op, known)
+        },
+        Provider::Microsoft => {
+            let auth = Auth::new(Keychain);
+            if matches!(op, Operation::Connect(_))
+                && auth
+                    .microsoft_graph_token(&account.email, Service::Calendar)
+                    .is_err()
+            {
+                auth.authorize_microsoft(&account.email, Transport::Graph)?;
+            }
+            let token = auth
+                .microsoft_graph_token(&account.email, Service::Calendar)
+                .context("Sign in to Microsoft in Settings → Internet Accounts")?;
+            let graph = Graph::new(&account.email, token)?;
+            load_remote(&graph, &account.email, id, anchor, mode, op, known)
         },
         Provider::Fastmail | Provider::Icloud | Provider::Other => {
             // Bind the password to the exact endpoint in the same Keychain

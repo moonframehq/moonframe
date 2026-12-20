@@ -15,12 +15,14 @@ const ISSUER: &str = "https://api.fastmail.com";
 
 #[path = "oauth_external.rs"]
 mod external;
-pub use external::{calendar_key, has_packaged_google_client};
+pub use external::{MICROSOFT_GRAPH_SCOPES, calendar_key, has_packaged_google_client};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AuthError<E: std::error::Error + 'static> {
     #[error("credential store failed")]
     Credentials(#[source] E),
+    #[error(transparent)]
+    Blocked(#[from] crate::BlockedError),
     #[error("authentication network request failed")]
     Http(#[from] reqwest::Error),
     #[error("authentication file or browser operation failed")]
@@ -57,6 +59,8 @@ fn serialize_secret<S: serde::Serializer>(
 struct Record {
     #[serde(default)]
     provider: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    resource: String,
     #[serde(default = "empty_secret", serialize_with = "serialize_secret")]
     client_secret: SecretString,
     #[serde(serialize_with = "serialize_secret")]
@@ -68,6 +72,10 @@ struct Record {
     refresh_token: SecretString,
     expires_at: i64,
     refreshing: bool,
+    #[serde(default = "empty_secret", serialize_with = "serialize_secret")]
+    graph_access_token: SecretString,
+    #[serde(default)]
+    graph_expires_at: i64,
 }
 
 #[derive(Deserialize)]
@@ -192,12 +200,15 @@ impl<C: CredentialStore> Auth<C> {
             &Record {
                 password,
                 provider: provider.into(),
+                resource: String::new(),
                 client_secret: empty_secret(),
                 client_id: String::new(),
                 access_token: empty_secret(),
                 refresh_token: empty_secret(),
                 expires_at: 0,
                 refreshing: false,
+                graph_access_token: empty_secret(),
+                graph_expires_at: 0,
             },
         )
     }
@@ -215,6 +226,11 @@ impl<C: CredentialStore> Auth<C> {
             crate::Transport::Imap => "urn:ietf:params:oauth:scope:mail offline_access",
             crate::Transport::Jmap => {
                 "urn:ietf:params:jmap:core urn:ietf:params:jmap:mail urn:ietf:params:jmap:submission offline_access"
+            },
+            crate::Transport::Graph => {
+                return Err(AuthError::Protocol(
+                    "Fastmail does not support Microsoft Graph",
+                ));
             },
         };
         tracing::debug!(?transport, "starting Fastmail OAuth discovery");
@@ -331,7 +347,10 @@ impl<C: CredentialStore> Auth<C> {
                 expires_at,
                 refreshing: false,
                 provider: String::new(),
+                resource: String::new(),
                 client_secret: empty_secret(),
+                graph_access_token: empty_secret(),
+                graph_expires_at: 0,
             },
         )
     }
@@ -410,21 +429,29 @@ impl<C: CredentialStore> Auth<C> {
                 "microsoft" => Provider::Microsoft,
                 _ => Provider::Fastmail,
             };
-            let preset = crate::Account::preset(provider, email)
-                .map_err(|_| AuthError::Protocol("Invalid OAuth account address"))?;
-            if account.provider != provider
-                || account.imap_host != preset.imap_host
-                || account.smtp_host != preset.smtp_host
-                || account.imap_port != preset.imap_port
-                || account.smtp_port != preset.smtp_port
-                || account.imap_tls != preset.imap_tls
-                || account.smtp_tls != preset.smtp_tls
-                || account.imap_login() != email
-                || account.smtp_login() != email
-            {
-                return Err(AuthError::Protocol(
-                    "OAuth credentials require their original provider's server settings; reconnect this account",
-                ));
+            if account.transport == crate::Transport::Graph {
+                if account.provider != Provider::Microsoft || provider != Provider::Microsoft {
+                    return Err(AuthError::Protocol(
+                        "Microsoft Graph requires a Microsoft OAuth sign-in; reconnect this account",
+                    ));
+                }
+            } else {
+                let preset = crate::Account::preset(provider, email)
+                    .map_err(|_| AuthError::Protocol("Invalid OAuth account address"))?;
+                if account.provider != provider
+                    || account.imap_host != preset.imap_host
+                    || account.smtp_host != preset.smtp_host
+                    || account.imap_port != preset.imap_port
+                    || account.smtp_port != preset.smtp_port
+                    || account.imap_tls != preset.imap_tls
+                    || account.smtp_tls != preset.smtp_tls
+                    || account.imap_login() != email
+                    || account.smtp_login() != email
+                {
+                    return Err(AuthError::Protocol(
+                        "OAuth credentials require their original provider's server settings; reconnect this account",
+                    ));
+                }
             }
         }
         if record.refreshing {
@@ -432,7 +459,25 @@ impl<C: CredentialStore> Auth<C> {
                 "A previous token refresh was interrupted. Reconnect to avoid reusing a rotated refresh token",
             ));
         }
-        if record.expires_at > time::OffsetDateTime::now_utc().unix_timestamp() + 90 {
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        if account.is_some_and(|a| a.transport == crate::Transport::Graph) {
+            if record.resource == "graph" && record.expires_at > now + 90 {
+                return Ok(LoginSecret {
+                    bearer: true,
+                    value: record.access_token.clone(),
+                });
+            }
+            if !record.graph_access_token.expose_secret().is_empty()
+                && record.graph_expires_at > now + 90
+            {
+                return Ok(LoginSecret {
+                    bearer: true,
+                    value: record.graph_access_token.clone(),
+                });
+            }
+            return self.refresh_microsoft_graph(email, &mut record, crate::Service::Mail);
+        }
+        if record.expires_at > now + 90 {
             return Ok(LoginSecret {
                 bearer: true,
                 value: record.access_token.clone(),
@@ -773,7 +818,10 @@ mod tests {
             expires_at: 0,
             refreshing: false,
             provider: String::new(),
+            resource: String::new(),
             client_secret: "synthetic-client".into(),
+            graph_access_token: empty_secret(),
+            graph_expires_at: 0,
         };
         let tokens: Tokens = serde_json::from_str(
             r#"{"access_token":"synthetic-access","refresh_token":"synthetic-refresh","expires_in":1,"token_type":"Bearer"}"#,
@@ -805,7 +853,10 @@ mod tests {
             expires_at: 0,
             refreshing: true,
             provider: String::new(),
+            resource: String::new(),
             client_secret: empty_secret(),
+            graph_access_token: empty_secret(),
+            graph_expires_at: 0,
         };
         let auth = Auth::new(Stored(serde_json::to_string(&record)?));
         assert!(matches!(
