@@ -20,12 +20,12 @@ local titles = { "Sleeve", "Artwork", "Press notes", "Field recorder", "Clips", 
 local icons = { "layers", "images", "pencil-line", "audio-lines", "folder", "notebook" }
 -- Key bindings are static. Stamp keyboard actions with the instance in
 -- the last rendered snapshot. Pointer callbacks retain their original stamp.
-local currentStudio = ""
-local ticket = 0
+local current: Desk? = nil
 local initial: State? = nil
 local keys: { [string]: any } = {
 	["secondary-j"] = { action = "cycle" }, ["secondary-k"] = { action = "peek" },
 	["secondary-l"] = { action = "launcher" }, ["secondary-b"] = { action = "shelf" },
+	["secondary-7"] = { proofKey = "next" }, ["secondary-8"] = { proofKey = "zoom" },
 	["secondary-shift-c"] = { action = "next-clip", shortcut = true },
 	["secondary-shift-d"] = { action = "pickup", shortcut = true },
 	["secondary-shift-i"] = { action = "drop-pin", shortcut = true },
@@ -34,6 +34,29 @@ local keys: { [string]: any } = {
 	["secondary-shift-r"] = { action = "restart", shortcut = true }, escape = { action = "cancel" },
 }
 for i = 1, #titles do keys["secondary-" .. i] = { action = "launch", id = i } end
+
+-- Use letters with explicit modifiers. Leave arrows, Space, Return and
+-- editing shortcuts to the editor, including during composition.
+type Shortcut = { key: string, label: string, kind: string, delta: number? }
+local shortcuts: { Shortcut } = {
+	{ key = "N", label = "Play / pause in Studio", kind = "studio" },
+	{ key = "T", label = "Seek back 1 s in Studio", kind = "studio", delta = -1000 },
+	{ key = "G", label = "Seek forward 1 s in Studio", kind = "studio", delta = 1000 },
+	{ key = "J", label = "Play / pause in Artwork", kind = "mounted" },
+	{ key = "B", label = "Seek back 1 s in Artwork", kind = "mounted", delta = -1000 },
+	{ key = "F", label = "Seek forward 1 s in Artwork", kind = "mounted", delta = 1000 },
+	{ key = "A", label = "Stop in Artwork", kind = "stop" },
+	{ key = "H", label = "Hide / show recorder", kind = "collapse" },
+	{ key = "M", label = "Pin or reconnect recorder", kind = "pin" },
+	{ key = "O", label = "Remove recorder", kind = "close" },
+}
+for _, row in shortcuts do
+	keys["secondary-shift-" .. string.lower(row.key)] = { recorder = row.kind, delta = row.delta }
+end
+
+-- A field needs Escape only while there is something for Meridian to cancel.
+local editing = table.clone(keys)
+editing.escape = nil
 
 local function label(value: string, size: number?, weight: Weight?, color: string?, mono: boolean?): Element
 	return ui.text { value, truncate = true, style = {
@@ -88,6 +111,7 @@ local function sleeve(s: State, w: number, h: number): Element
 			},
 		},
 		foot(label(if s.zoom then "178%" else "Fit", 11, "bold"), fill(),
+			label("⌘ / Ctrl    7 next print    8 zoom", 11, "medium", muted), fill(),
 			label("960 × 960 px     /     RGB", 11, "medium", muted, true))
 	}
 end
@@ -99,8 +123,32 @@ local function action(text: string, message: Data, active: boolean?): Element
 		style = style, label(text, 12, "bold") }
 end
 
-local function transport(tool: Tool, studio: string, op: string): Data
-	return { action = "transport", studio = studio, op = op, mount = tool.mount, seq = tool.seq, version = tool.version, duration = tool.sound.duration }
+local function transport(tool: Tool, studio: string, op: string, ms: number?): Data
+	return { action = "transport", studio = studio, op = op, mount = tool.mount, seq = tool.seq, version = tool.version, duration = tool.sound.duration, ms = ms }
+end
+
+-- Resolve the same stamped command as the visible control. In particular,
+-- never fall back to Studio when the mounted view is hidden or revoked.
+local function recorderKey(d: Desk, kind: string, delta: number?): Data
+	-- Artwork owns its slot even when Studio could not restart.
+	if d.carry or (d.studio == "" and kind ~= "close") then return nil end
+	local function seek(sound: Sound): number
+		return math.clamp(sound.ms + (delta or 0), 0, sound.duration)
+	end
+	if kind == "studio" then
+		if d.art and not d.split then return nil end
+		return { action = "sound", studio = d.studio, id = 4, shortcut = true,
+			op = if delta then "seek" else "toggle", ms = if delta then seek(d.sound) else nil }
+	elseif kind == "mounted" or kind == "stop" then
+		local tool = d.tool
+		if not tool then return nil end
+		local op = if delta then "seek" elseif kind == "stop" then "stop" elseif tool.sound.playing then "pause" else "resume"
+		return transport(tool, d.studio, op, if delta then seek(tool.sound) else nil)
+	elseif (kind == "pin" and not d.connected and (d.pinned or d.split or not d.art))
+		or (kind == "collapse" and d.connected) or (kind == "close" and d.pinned) then
+		return { action = kind, studio = d.studio }
+	end
+	return nil
 end
 
 local function mounted(d: Desk, w: number): Element
@@ -115,15 +163,15 @@ local function mounted(d: Desk, w: number): Element
 	local width = w - 22
 	local ms = sound.ms
 	return ui.column { height = d.toolHeight, shrink = false, style = { gap = 5, background = "#003f49" },
-		strip(button(if sound.playing then "pause" else "play", "Play / pause",
+		strip(button(if sound.playing then "pause" else "play", if sound.playing then "Pause in Artwork" else "Play in Artwork",
 				transport(tool, d.studio, if sound.playing then "pause" else "resume"), sound.playing),
-			button("square", "Stop", transport(tool, d.studio, "stop")),
+			button("square", "Stop in Artwork", transport(tool, d.studio, "stop")),
 			label(if sound.failed then "Output unavailable" else sound.name .. ".wav", 13, "bold"),
 			fill(), label(string.format("0:%02d.%d", math.floor(ms / 1000), math.floor(ms / 100) % 10), 13, "bold", ink, true),
 			button("minus", "Collapse recorder", { action = "collapse", studio = d.studio }),
 			button("x", "Remove recorder", { action = "close", studio = d.studio })),
 		ui.row { align = "center", justify = "center",
-			ui.row { width = width, height = 17, cursor = "crosshair", tooltip = "Seek in recording",
+			ui.row { width = width, height = 17, cursor = "crosshair", tooltip = "Seek in Artwork", accessibility_label = "Seek in Artwork recording",
 				pointer = transport(tool, d.studio, "seek"), style = { background = "#34717a", radius = 3, clip = true },
 				ui.row { width = math.max(2, math.floor(width * ms / sound.duration)), height = 17, style = { background = gold } } },
 		},
@@ -156,14 +204,16 @@ local function gallery(s: State, w: number, h: number, d: Desk): Element
 	}
 end
 
-local function notes(s: State, id: number, h: number, focused: boolean, studio: string): Element
+local function notes(s: State, id: number, h: number, focused: boolean, d: Desk): Element
+	local studio = d.studio
+	local cancellable = d.split or d.carry ~= nil or d.menu ~= "" or d.notice ~= ""
 	local art = id == 3
 	local value = if art then s.press else s.log
 	return ui.column { grow = true, style = { gap = 0 },
 		ui.column { grow = true, style = { padding = 11, gap = 8, background = "#fff8dd", clip = true },
 			label(if art then "LOW TIDE    /    SLEEVE  01" else "NORTH JETTY    /    TAKE  03", 11, "bold", "#796039", true),
 			ui.input { id = if art then "press" else "log", value = value, focus = focused, change = { edit = id, studio = if art then nil else studio },
-				select = { focus = id, studio = if art then nil else studio }, keys = keys, multiline = true, rows = math.clamp(math.floor((h - 86) / 22), 1, 20),
+				select = { focus = id, studio = if art then nil else studio }, keys = if cancellable then keys else editing, multiline = true, rows = math.clamp(math.floor((h - 86) / 22), 1, 20),
 				style = { background = "#fff8dd", color = ink, size = 14, border = false } },
 		},
 		foot(icon("pencil", 12), label("Local draft", 11, "medium", muted), fill(), label(#value .. " B", 11, "medium", muted, true))
@@ -176,6 +226,7 @@ local function files(d: Desk): Element
 	for i, name in tracks do
 		local active = i == sound.track
 		table.insert(items, ui.row { grow = true, align = "center", cursor = "pointer",
+			accessibility_label = (if active then "Selected clip " else "Select clip ") .. name,
 			pointer = { op = "track", track = i, id = 5, studio = studio },
 			style = { gap = 10, padding = { x = 13 }, background = if active then "#ffe096" else paper,
 				border = "bottom", border_color = "#c7c2b9" },
@@ -186,13 +237,14 @@ local function files(d: Desk): Element
 	return ui.column { grow = true, style = { gap = 0 },
 		if d.split then ui.row { key = "carry", height = 39, shrink = false, align = "center", cursor = "move",
 			to = "provider:meridian", pointer = { action = "drag-clip", studio = studio, ticket = d.ticket, clip = sound.track },
+			accessibility_label = "Pick up " .. sound.name .. " for Artwork",
 			tooltip = "Drag the selected clip into Artwork   ·   ⌘ / Ctrl ⇧ D",
 			style = { padding = { x = 12 }, gap = 8, background = gold },
 			icon("grip-vertical"), label("Drag " .. sound.name .. ".wav", 13, "bold"), fill(),
 			label("⌘ / Ctrl ⇧ D", 11, "bold"),
 		} else strip(icon("folder-open"), label("Field studies", 13, "semibold"), fill(), label("Split to carry", 12, "medium", muted)),
 		ui.column { grow = true, style = { gap = 0 }, table.unpack(items) },
-		foot(label("Synthesized  ·  48 kHz mono", 11, "medium", muted))
+		foot(label("48 kHz mono", 11, "medium", muted), fill(), label("Next   ·   ⌘ / Ctrl ⇧ C", 11, "medium", muted))
 	}
 end
 
@@ -217,8 +269,8 @@ local function recorder(sound: Sound, w: number, h: number, d: Desk): Element
 	return ui.column { grow = true, style = { gap = 0 },
 		strip(
 			button("skip-back", "Rewind", { op = "seek", ms = 0, id = 4, studio = d.studio }),
-			button(if sound.playing then "pause" else "play", "Play / pause", { op = "toggle", id = 4, studio = d.studio }, sound.playing),
-			button("square", "Stop", { op = "stop", id = 4, studio = d.studio }),
+			button(if sound.playing then "pause" else "play", if sound.playing then "Pause in Studio" else "Play in Studio", { op = "toggle", id = 4, studio = d.studio }, sound.playing),
+			button("square", "Stop in Studio", { op = "stop", id = 4, studio = d.studio }),
 			label(sound.name .. ".wav", 14, "bold"), fill(),
 			action("To shelf", { action = "stage", studio = d.studio }, true),
 			if d.connected then label("Pinned in Artwork", 12, "bold", muted) else action("Pin in Artwork", { action = "pin", studio = d.studio }),
@@ -226,7 +278,7 @@ local function recorder(sound: Sound, w: number, h: number, d: Desk): Element
 		),
 		ui.column { grow = true, justify = "center", style = { padding = { x = 13 }, gap = 4 },
 			ui.row { justify = "between", table.unpack(marks) },
-			ui.column { width = width, height = height, pointer = { seek = true, id = 4, studio = d.studio, duration = sound.duration }, cursor = "crosshair",
+			ui.column { width = width, height = height, accessibility_label = "Seek in Studio recording", pointer = { seek = true, id = 4, studio = d.studio, duration = sound.duration }, cursor = "crosshair",
 				style = { background = "#eae4d6", clip = true },
 				ui.line { points = waves[sound.track], min = -1, max = 1, baseline = 0, height = height, width = width,
 					stroke = 1.5, style = { color = "#005564", border_color = rule } },
@@ -249,7 +301,7 @@ local function content(s: State, id: number, w: number, h: number, d: Desk, focu
 	end
 	if id == 4 then return recorder(sound, w, h, d) end
 	if id == 5 then return files(d) end
-	return notes(s, id, h, focused, d.studio)
+	return notes(s, id, h, focused, d)
 end
 
 local function frame(s: State, desk: Desk, screen: Screen, win: Panel): Element
@@ -285,7 +337,7 @@ local function bar(d: Desk, art: boolean, front: boolean, y: number): Element
 		style = { padding = { x = 15 }, gap = 12, gradient = { from = "#fffdf5", to = "#c9c4bb" },
 			border = "bottom", border_color = ink },
 		ui.row { pointer = { action = "launcher" }, cursor = "pointer", align = "center", style = { gap = 5 },
-			icon("layout-grid", 16), label("Launch", 13, "bold"), icon("chevron-down", 12) },
+			icon("layout-grid", 16), label("Launch", 13, "bold"), label("⌘ / Ctrl L", 11, "medium", muted), icon("chevron-down", 12) },
 		label(if art then "Low Tide" else "Field recordings", 15, "bold"),
 		ui.row { pointer = { action = "arrange" }, cursor = "pointer", label("Arrange") },
 		fill(),
@@ -298,7 +350,7 @@ local function bar(d: Desk, art: boolean, front: boolean, y: number): Element
 				style = { radius = 4, background = if #d.items > 0 then gold else "#b9b5ae" },
 				label(tostring(#d.items), 12, "bold") } },
 		ui.row { pointer = { action = "peek" }, cursor = "pointer", align = "center", style = { gap = 5 },
-			icon("rows-2", 14), label(if d.split then "Close split" else "Split") },
+			icon("rows-2", 14), label(if d.split then "Close split" else "Split"), label("⌘ / Ctrl K", 11, "medium", muted) },
 		ui.row { pointer = { action = "cycle" }, cursor = "pointer", align = "center", style = { gap = 5 },
 			icon("arrow-down-up", 14), label("Cycle"), label("⌘ / Ctrl J", 11, "medium", muted) },
 	}
@@ -314,6 +366,39 @@ local function screenView(s: State, d: Desk, screen: Screen, front: boolean): El
 		float = { top = screen.top, left = 0 }, width = d.width, height = screen.height,
 		to = "provider:meridian", pointer = { action = "pointer", originX = 0, originY = screen.top },
 		style = { clip = true, background = if screen.art then "#063443" else "#943e24" }, table.unpack(layers) }
+end
+
+-- Absorb mouse-down above the backdrop or underlying window. Only the
+-- named click (including an accessibility activation) runs the command.
+local shield = { shield = true }
+
+local function menuTop(d: Desk, height: number): number
+	return math.min(d.offset + d.bar + 4, math.max(0, d.height - height))
+end
+
+-- Leave a bar of clearance for the window edge and shadow, even when
+-- the open split would place the last command against the bottom.
+local function launcherTop(d: Desk): number
+	local launch = 39 + 2 * 28 + #titles * 40 + 44
+	local recorder = 39 + #shortcuts * 30 + 26
+	return menuTop(d, math.max(launch, recorder) + 2 + d.bar)
+end
+
+local function recorderMenu(d: Desk): Element
+	local rows: { Child } = {
+		strip(icon("keyboard"), label("Recorder", 15, "bold"), fill(), label("⌘ / Ctrl + Shift", 12, "bold")),
+	}
+	for _, row in shortcuts do
+		local msg = recorderKey(d, row.kind, row.delta)
+		table.insert(rows, ui.row { height = 30, align = "center", to = if msg then "provider:meridian" else nil, msg = msg,
+			accessibility_label = row.label, style = { padding = { x = 14 }, border = "bottom", border_color = rule },
+			label(row.label, 13, "medium", if msg then ink else muted), fill(), label(row.key, 13, "bold") })
+	end
+	local hint = if d.split then "Esc to close  ·  C next clip  ·  D pick up" else "Esc to close  ·  ⌘ / Ctrl K to split"
+	table.insert(rows, foot(label(hint, 12, "medium", muted)))
+	return ui.column { float = { top = launcherTop(d), left = 330 }, width = 290, pointer = shield,
+		style = { gap = 0, background = paper, radius = 6, border = true, border_color = ink, clip = true,
+			shadow = "0 8px 20px #00000070" }, table.unpack(rows) }
 end
 
 local function popover(d: Desk): Element
@@ -353,7 +438,7 @@ local function popover(d: Desk): Element
 		end
 		table.insert(rows, foot(label("Load replaces the current clip and waits for Play.", 11, "medium", muted)))
 	end
-	return ui.column { float = { top = math.min(d.offset + d.bar + 4, math.max(0, d.height - (if launch then 390 else 350))),
+	return ui.column { float = { top = if launch then launcherTop(d) else menuTop(d, 350),
 			left = if launch then 10 else math.max(0, d.width - 390) }, width = if launch then 310 else 380,
 		style = { gap = 0, background = paper, radius = 6, border = true, border_color = ink, clip = true,
 			shadow = "0 8px 20px #00000070" }, table.unpack(rows) }
@@ -363,7 +448,9 @@ local function destination(c: Carry, play: boolean, d: Desk): Element
 	local active = if play then c.overPlay else c.overPin
 	local hint = if c.keyboard then (if play then "⌘ / Ctrl ⇧ P" else "⌘ / Ctrl ⇧ I") else "Drop here"
 	return ui.column { float = { left = if play then c.playX else c.x, top = c.y },
-		pointer = if c.keyboard then { action = if play then "drop-play" else "drop-pin", studio = d.studio, ticket = d.ticket } else nil,
+		pointer = if c.keyboard then shield else nil,
+		accessibility_label = if play then "Play " .. c.name .. " in Artwork" else "Pin " .. c.name .. " paused in Artwork",
+		msg = if c.keyboard then { action = if play then "drop-play" else "drop-pin", studio = d.studio, ticket = d.ticket } else nil,
 		cursor = if c.keyboard then "pointer" else nil,
 		width = c.width, height = c.height, align = "center", justify = "center",
 		style = { gap = 4, background = if active then gold else "#fff8dd",
@@ -388,17 +475,28 @@ return mod<<State>> {
 			log = "Wind from the west. Breakwater for side A.\nLeave two seconds of room tone." }
 	end,
 	update = function(s: State, m: any): ...any
-		if type(m) ~= "table" or (m.button and m.button ~= "left") then return end
+		if type(m) ~= "table" or m.shield or (m.button and m.button ~= "left") then return end
 		if m.phase and m.phase ~= "down" then return end
-		if m.studio and m.studio ~= currentStudio then return end
+		local d = current
+		if not d or (m.studio and m.studio ~= d.studio) then return end
 		if s.print == 0 and initial then
 			s = table.clone(initial)
 			initial = nil
 		end
+		if m.proofKey then
+			if not d.art or d.carry then return s end
+			if m.proofKey == "next" then s.print = s.print % #names + 1 else s.zoom = not s.zoom end
+			return send(s, { action = "proof", proof = s.print, zoom = s.zoom })
+		end
+		if m.recorder then
+			local msg = recorderKey(d, m.recorder, m.delta)
+			if msg then return send(s, msg) end
+			return s
+		end
 		if m.action then
 			return send(s, { action = m.action, width = m.width, height = m.height, id = m.id,
-				studio = if m.shortcut then currentStudio else m.studio,
-				ticket = m.ticket or ticket, item = m.item, op = m.op, mount = m.mount, version = m.version, seq = m.seq,
+				studio = if m.shortcut then d.studio else m.studio,
+				ticket = m.ticket or d.ticket, item = m.item, op = m.op, mount = m.mount, version = m.version, seq = m.seq,
 				ms = if m.op == "seek" then math.clamp(m.x, 0, 1) * m.duration else nil })
 		end
 		if m.op or m.seek then
@@ -416,8 +514,7 @@ return mod<<State>> {
 	view = function(s: State, app)
 		local d: Desk? = app.meridian
 		if not d or not d.screens then return ui.text { "Waiting for the Meridian host…" } end
-		currentStudio = d.studio
-		ticket = d.ticket
+		current = d
 		if s.print == 0 then
 			s = { print = d.seed.print, zoom = d.seed.zoom, press = d.seed.press or s.press, log = d.seed.log or s.log }
 			initial = s
@@ -437,6 +534,7 @@ return mod<<State>> {
 		if d.menu ~= "" then
 			table.insert(layers, ui.column { float = "fill", pointer = { action = "dismiss" } })
 			table.insert(layers, popover(d))
+			if d.menu == "launcher" then table.insert(layers, recorderMenu(d)) end
 		end
 		if d.notice ~= "" then
 			table.insert(layers, ui.row { float = { top = d.bar + 5, left = 340 },

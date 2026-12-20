@@ -537,7 +537,7 @@ impl Desk {
             Some("cancel") => self.cancel(),
             Some("peek") if self.layout.dragging() => self.cancel(),
             Some("peek") => self.peek(),
-            Some("focus") => {
+            Some("focus" | "proof") => {
                 let id = number(m, "id");
                 if let Some(value) = m.get("draft").and_then(Data::as_str) {
                     if id == 6 && studio.is_none() {
@@ -545,12 +545,12 @@ impl Desk {
                     }
                     self.save_note(id, value);
                 }
-                if matches!(id, 1 | 2) && m.get("proof").is_some() {
+                if (action == Some("proof") || matches!(id, 1 | 2)) && m.get("proof").is_some() {
                     self.project.print = number(m, "proof").clamp(1, 6);
                     self.project.zoom = m.get("zoom").and_then(Data::as_bool).unwrap_or(false);
                     self.save_screen(ART);
                 }
-                return self.layout.focus(WindowId(id as u64));
+                return action == Some("proof") || self.layout.focus(WindowId(id as u64));
             },
             Some("sound") => {
                 if !self
@@ -560,8 +560,9 @@ impl Desk {
                 {
                     return false;
                 }
-                if m.get("op").and_then(Data::as_str) != Some("track")
-                    || self.layout.focused() != Some(WindowId(3))
+                if m.get("shortcut").and_then(Data::as_bool) != Some(true)
+                    && (m.get("op").and_then(Data::as_str) != Some("track")
+                        || self.layout.focused() != Some(WindowId(3)))
                 {
                     self.layout.focus(WindowId(number(m, "id") as u64));
                 }
