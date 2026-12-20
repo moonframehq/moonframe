@@ -187,6 +187,7 @@ pub struct Workspace {
 /// raised when any does.
 #[derive(Default)]
 struct Versions {
+    appearance: u64,
     // Native worker revision last installed for a host key. Kept separate
     // from cache invalidation, which compares actual data.
     sources: BTreeMap<String, crate::perf::ProviderInput>,
@@ -207,6 +208,9 @@ impl Versions {
         let keys: Vec<String> = gone.chain(changed).cloned().collect();
         for key in keys {
             self.any += 1;
+            if key == "appearance" {
+                self.appearance = self.any;
+            }
             self.keys.insert(key, self.any);
         }
     }
@@ -243,6 +247,7 @@ impl Stamp {
 /// What a view was drawn from, besides its state and props.
 #[derive(Debug)]
 struct Drawn {
+    revisions: slot::Revisions,
     style_generation: u64,
     stamp: Stamp,
     window: Option<WindowState>,
