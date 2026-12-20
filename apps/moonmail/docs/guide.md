@@ -1350,6 +1350,12 @@ moonmail agent setup                              # prints the server command
 For OpenCode, add the server to `opencode.json`:
 `"mcp": { "moonmail": { "type": "local", "command": ["moonmail", "mcp"] } }`.
 
+**Event-triggered AI hooks and `moonmail watch`.** New folder arrivals are recorded in a durable `mail_events` cursor log and can trigger automated AI hooks configured under **Mailbox → AI Hooks…** (or via `hooks`, `hook_save`, `hook_delete`, `hook_test`, `hook_runs`, and `events` tools):
+
+- **External stream:** `moonmail watch [--after ID] [--mailbox INBOX] [--account EMAIL] [--query '...']` emits one JSON line per new arrival to stdout while the app or `moonmail sync` runs.
+- **Pluggable runners (`HookRunner`):** `auto` selects the first installed CLI (`opencode`, `claude`, `codex`, optional `herdr-acp`, optional `tmux`), or choose a specific runner or a custom `command` executable (which receives event JSON on stdin). Optional `hook-runner-herdr` and `hook-runner-tmux` Cargo features are enabled by default and carry no crate dependencies.
+- **Hard-capped autonomy:** Every hook run receives a short-lived `MOONMAIL_HOOK_TOKEN` verified server-side by `moonmail mcp --hook-run` (and revoked immediately when the run finishes or times out). `profile` (`read_only`, `triage`, or `draft`) and `mail_scope` (`message`, `thread`, `correspondence`, or `archive`) restrict both `tools/list` and `tools/call`. Autonomous hooks can never send mail (`send_draft`), open composer windows (`open: false`), delete folders, or run UI actions (`app_action`), and never replay historical mail older than when the hook was armed.
+
 **Log and live updates.** Every tool call is logged in the archive's
 `activity` table with its source (`cli` or `mcp`), tool, whether it writes,
 and its outcome; see the panel's log or `moonmail agent activity`. The app

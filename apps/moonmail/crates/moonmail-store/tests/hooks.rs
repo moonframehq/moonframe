@@ -1,0 +1,190 @@
+use {
+    moonmail_core::MailboxRole,
+    moonmail_mime::StalwartParser,
+    moonmail_store::{AiHook, Archive, FileBlobs, HookMailScope, HookProfile, IncomingMessage},
+    std::time::{SystemTime, UNIX_EPOCH},
+};
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn now_unix() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(1_700_000_000)
+}
+
+fn ingest(
+    archive: &mut Archive,
+    blobs: &FileBlobs,
+    mailbox: i64,
+    uid: u32,
+    subject: &str,
+    seen: bool,
+    received_at: i64,
+) -> Result<moonmail_core::MessageId, Box<dyn std::error::Error>> {
+    let raw = format!(
+        "From: Alice <alice@example.org>\r\nTo: me@example.org\r\nSubject: {subject}\r\nDate: Fri, 19 Dec 2026 10:00:00 +0000\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nBody for {subject}"
+    );
+    Ok(archive.ingest(
+        &StalwartParser::default(),
+        blobs,
+        IncomingMessage {
+            account: "me@example.org",
+            mailbox,
+            origin: &format!("uid-{uid}"),
+            epoch: 1,
+            uid: Some(uid),
+            seen,
+            starred: false,
+            received_at,
+            raw: raw.as_bytes(),
+        },
+    )?)
+}
+
+fn sample_hook(
+    name: &str,
+    mailbox: Option<i64>,
+    enabled: bool,
+    armed_at: i64,
+) -> Result<AiHook, Box<dyn std::error::Error>> {
+    Ok(AiHook {
+        id: 0,
+        revision: 0,
+        name: name.into(),
+        enabled,
+        armed_at,
+        mailbox,
+        smart_mailbox: None,
+        source: "subject:invoice".into(),
+        predicate: Some(moonmail_search::parse_query("subject:invoice")?),
+        runner: "auto".into(),
+        model: String::new(),
+        command: String::new(),
+        prompt: "Summarize the invoice and tag it.".into(),
+        profile: HookProfile::Triage,
+        mail_scope: HookMailScope::Message,
+        unread_only: true,
+        timeout_secs: 60,
+        max_per_hour: 20,
+    })
+}
+
+#[test]
+fn mail_events_and_armed_hooks_filter_history_seen_and_predicates() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut archive = Archive::open(dir.path())?;
+    let blobs = FileBlobs::new(dir.path());
+    let inbox = archive.mailbox("me@example.org", "INBOX")?;
+    archive.mailbox_server_role(inbox, Some(MailboxRole::Inbox))?;
+    let other = archive.mailbox("me@example.org", "Archive")?;
+
+    let now = now_unix();
+    let hook_id = archive.save_ai_hook(&sample_hook("Invoice triage", None, true, now)?)?;
+
+    // Historical message predating armed_at is recorded in mail_events as initial_sync,
+    // and never queued for automatic AI execution.
+    let _old = ingest(
+        &mut archive,
+        &blobs,
+        inbox,
+        1,
+        "Q1 invoice",
+        false,
+        now - 100_000,
+    )?;
+    assert!(archive.next_ai_hook_job()?.is_none());
+
+    // Already-read arrival is skipped when unread_only is true.
+    let _seen = ingest(&mut archive, &blobs, inbox, 2, "Q2 invoice", true, now)?;
+    assert!(archive.next_ai_hook_job()?.is_none());
+
+    // Wrong folder (not Inbox) is skipped.
+    let _archived = ingest(&mut archive, &blobs, other, 3, "Q3 invoice", false, now)?;
+    assert!(archive.next_ai_hook_job()?.is_none());
+
+    // Non-matching subject predicate is skipped.
+    let _hello = ingest(&mut archive, &blobs, inbox, 4, "Lunch plans", false, now)?;
+    assert!(archive.next_ai_hook_job()?.is_none());
+
+    // Fresh unread matching inbox arrival is queued.
+    let fresh = ingest(&mut archive, &blobs, inbox, 5, "Q4 invoice", false, now)?;
+    let job = archive.next_ai_hook_job()?.ok_or("expected queued job")?;
+    assert_eq!(job.hook.id, hook_id);
+    assert_eq!(job.message_id, fresh);
+    assert!(!job.manual);
+
+    // mail_events cursor skips initial_sync unless requested.
+    let fresh_events = archive.mail_events_after(0, Some(inbox), None, false, 50)?;
+    assert_eq!(fresh_events.len(), 3);
+    assert_eq!(
+        fresh_events.last().ok_or("missing last event")?.message_id,
+        fresh
+    );
+
+    let all_events = archive.mail_events_after(0, Some(inbox), None, true, 50)?;
+    assert_eq!(all_events.len(), 4);
+    assert!(all_events[0].initial_sync);
+    Ok(())
+}
+
+#[test]
+fn hook_run_tokens_verify_while_running_and_revoke_on_finish_or_recovery() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut archive = Archive::open(dir.path())?;
+    let blobs = FileBlobs::new(dir.path());
+    let inbox = archive.mailbox("me@example.org", "INBOX")?;
+    let now = now_unix();
+    let msg = ingest(
+        &mut archive,
+        &blobs,
+        inbox,
+        10,
+        "Invoice #42",
+        true,
+        now - 10_000,
+    )?;
+
+    // Disabled hook still allows explicit manual test runs even on old read messages.
+    let hook_id = archive.save_ai_hook(&sample_hook("Manual test", Some(inbox), false, 0)?)?;
+    archive.enqueue_manual_hook(hook_id, msg)?;
+    let job = archive.next_ai_hook_job()?.ok_or("expected manual job")?;
+    assert!(job.manual);
+
+    let secret = "super-secret-random-token-value";
+    let run_id = archive.start_ai_hook_run(&job, "opencode", secret)?;
+    assert!(archive.next_ai_hook_job()?.is_none());
+
+    let grant = archive
+        .verify_hook_token(run_id, secret)?
+        .ok_or("expected valid token grant")?;
+    assert_eq!(grant.hook_id, hook_id);
+    assert_eq!(grant.message_id, msg);
+    assert_eq!(grant.profile, HookProfile::Triage);
+    assert!(archive.verify_hook_token(run_id, "wrong-secret")?.is_none());
+
+    archive.record_hook_summary(run_id, "Tagged invoice and verified sender.")?;
+    archive.append_hook_action(run_id, "set_keyword invoice")?;
+    archive.finish_ai_hook_run(run_id, "done", None, "", Some("sess-1"))?;
+
+    // Token is immediately revoked once finished.
+    assert!(archive.verify_hook_token(run_id, secret)?.is_none());
+
+    let runs = archive.message_hook_runs(msg, 10)?;
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].state, "done");
+    assert_eq!(runs[0].summary, "Tagged invoice and verified sender.");
+    assert_eq!(runs[0].actions, vec!["set_keyword invoice"]);
+    assert_eq!(runs[0].session_id.as_deref(), Some("sess-1"));
+
+    // Interrupted runs recover cleanly and revoke tokens.
+    archive.enqueue_manual_hook(hook_id, msg)?;
+    let job2 = archive.next_ai_hook_job()?.ok_or("expected second job")?;
+    let run2 = archive.start_ai_hook_run(&job2, "claude", "secret-2")?;
+    assert_eq!(archive.recover_interrupted_hook_runs()?, 1);
+    assert!(archive.verify_hook_token(run2, "secret-2")?.is_none());
+    let runs = archive.message_hook_runs(msg, 10)?;
+    assert_eq!(runs[0].state, "failed");
+    Ok(())
+}

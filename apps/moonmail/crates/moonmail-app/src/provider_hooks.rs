@@ -1,0 +1,345 @@
+//! Mail provider wiring for event-triggered AI hooks: background worker
+//! lifecycle, snapshot fields, and UI actions (`hook_save`, `hook_delete`,
+//! `hook_preview`, `hook_test`, `hook_pause`, `hook_retry`).
+use super::*;
+
+#[derive(Default)]
+pub(super) struct HooksState {
+    pub(super) worker: Option<crate::hooks::Worker>,
+    pub(super) preview: Option<serde_json::Value>,
+    pub(super) error: Option<String>,
+}
+
+impl Mail {
+    #[cfg(not(test))]
+    pub(super) fn start_hooks(&mut self) -> Result<()> {
+        if self.hooks.worker.is_none()
+            && let Ok(writer) = self.writer_handle()
+        {
+            self.hooks.worker = Some(crate::hooks::Worker::start(self.root.clone(), writer)?);
+        }
+        Ok(())
+    }
+
+    pub(super) fn stop_hooks(&mut self) {
+        self.hooks.worker = None;
+    }
+
+    pub(super) fn poll_hooks(&mut self) -> Result<bool> {
+        let Some(worker) = &self.hooks.worker else {
+            return Ok(false);
+        };
+        let mut changed = false;
+        let mut flush = false;
+        for event in worker.events.try_iter() {
+            changed = true;
+            match event {
+                crate::hooks::HookWorkerEvent::Finished {
+                    hook_name,
+                    state,
+                    wrote_mail,
+                } => {
+                    self.status = format!("AI hook “{hook_name}”: {state}");
+                    if state == "done" {
+                        self.hooks.error = None;
+                    }
+                    if wrote_mail {
+                        flush = true;
+                    }
+                },
+                crate::hooks::HookWorkerEvent::CircuitBroken(reason) => {
+                    self.hooks.error = Some(reason);
+                },
+            }
+        }
+        if flush && self.workers.running() {
+            self.workers.flush_all();
+        }
+        Ok(changed)
+    }
+
+    pub(super) fn hook_snapshot(&self, snapshot: &mut serde_json::Value) -> Result<()> {
+        let archive = self.archive()?;
+        snapshot["ai_hooks"] = json!(archive.ai_hooks()?);
+        snapshot["ai_hook_runs"] = json!(archive.ai_hook_runs(None, None, 50)?);
+        snapshot["ai_hook_runners"] = json!(crate::hooks::available_runners());
+        snapshot["ai_hooks_paused"] = json!(archive.ai_hooks_paused()?);
+        snapshot["ai_hooks_error"] = json!(self.hooks.error);
+        snapshot["ai_hook_preview"] = json!(self.hooks.preview);
+        snapshot["selected_hook_runs"] = match &self.selected {
+            Some(detail) => json!(archive.message_hook_runs(detail.summary.id, 10)?),
+            None => json!([]),
+        };
+        Ok(())
+    }
+
+    pub(super) fn handle_hook(&mut self, action: &str, message: &Data) -> Result<()> {
+        let text = |key| message.get(key).and_then(Data::as_str).unwrap_or_default();
+        let integer = |key| {
+            message
+                .get(key)
+                .and_then(Data::as_i64)
+                .context("Missing hook identity")
+        };
+        match action {
+            "hook_preview" => {
+                self.hooks.preview = None;
+                let source = text("source");
+                let predicate = if source.trim().is_empty() {
+                    None
+                } else {
+                    Some(moonmail_search::parse_query(source)?)
+                };
+                let mailbox = match message.get("mailbox").and_then(Data::as_i64) {
+                    Some(id) if id > 0 => id,
+                    _ => self
+                        .archive()?
+                        .mailboxes()?
+                        .into_iter()
+                        .find(|b| b.role == Some(MailboxRole::Inbox))
+                        .map(|b| b.id)
+                        .context("No Inbox folder available to preview")?,
+                };
+                let (rows, more) =
+                    self.archive()?
+                        .preview_entry_rule(mailbox, predicate.as_ref(), 10)?;
+                self.hooks.preview = Some(json!({
+                    "mailbox": mailbox,
+                    "source": source,
+                    "subjects": rows.into_iter().map(|row| row.subject).collect::<Vec<_>>(),
+                    "more": more,
+                }));
+            },
+            "hook_save" => {
+                let source = text("source");
+                let predicate = if source.trim().is_empty() {
+                    None
+                } else {
+                    Some(moonmail_search::parse_query(source)?)
+                };
+                let (profile, mail_scope) = crate::hooks::parse_profile_and_scope(
+                    message.get("profile").and_then(Data::as_str),
+                    message.get("mail_scope").and_then(Data::as_str),
+                )?;
+                let mailbox = message
+                    .get("mailbox")
+                    .and_then(Data::as_i64)
+                    .filter(|id| *id > 0);
+                let smart_mailbox = message
+                    .get("smart_mailbox")
+                    .and_then(Data::as_i64)
+                    .filter(|id| *id > 0);
+                let runner = match text("runner").trim() {
+                    "" => "auto",
+                    value => value,
+                };
+                let hook = moonmail_store::AiHook {
+                    id: integer("id")?,
+                    revision: integer("revision")?,
+                    name: text("name").trim().into(),
+                    enabled: message
+                        .get("enabled")
+                        .and_then(Data::as_bool)
+                        .unwrap_or(false),
+                    armed_at: 0,
+                    mailbox,
+                    smart_mailbox,
+                    source: source.into(),
+                    predicate,
+                    runner: runner.into(),
+                    model: text("model").trim().into(),
+                    command: text("command").trim().into(),
+                    prompt: text("prompt").trim().into(),
+                    profile,
+                    mail_scope,
+                    unread_only: message
+                        .get("unread_only")
+                        .and_then(Data::as_bool)
+                        .unwrap_or(true),
+                    timeout_secs: u32::try_from(
+                        message
+                            .get("timeout_secs")
+                            .and_then(Data::as_i64)
+                            .unwrap_or(90)
+                            .clamp(5, 600),
+                    )
+                    .unwrap_or(90),
+                    max_per_hour: u32::try_from(
+                        message
+                            .get("max_per_hour")
+                            .and_then(Data::as_i64)
+                            .unwrap_or(30)
+                            .clamp(1, 500),
+                    )
+                    .unwrap_or(30),
+                };
+                self.write_high("save_ai_hook", move |archive| archive.save_ai_hook(&hook))?;
+                self.status =
+                    "AI hook saved for future arrivals; use Test on selected to try it now".into();
+            },
+            "hook_delete" => {
+                let id = integer("id")?;
+                let revision = integer("revision")?;
+                self.write_high("delete_ai_hook", move |archive| {
+                    archive.delete_ai_hook(id, revision)
+                })?;
+                self.status = "Deleted AI hook".into();
+            },
+            "hook_test" => {
+                let hook_id = integer("id")?;
+                let message_id = message
+                    .get("message")
+                    .and_then(Data::as_i64)
+                    .filter(|id| *id > 0)
+                    .map(|id| MessageId(id as u64))
+                    .or_else(|| self.selected.as_ref().map(|d| d.summary.id))
+                    .context("Select a message first")?;
+                self.write_high("enqueue_manual_hook", move |archive| {
+                    archive.enqueue_manual_hook(hook_id, message_id)
+                })?;
+                self.hooks.error = None;
+                if let Some(worker) = &self.hooks.worker {
+                    worker.wake();
+                }
+                self.status = "Queued AI hook test run".into();
+            },
+            "hook_pause" => {
+                let paused = message
+                    .get("paused")
+                    .and_then(Data::as_bool)
+                    .unwrap_or(!self.archive()?.ai_hooks_paused()?);
+                self.write_high("set_ai_hooks_paused", move |archive| {
+                    archive.set_ai_hooks_paused(paused)
+                })?;
+                if !paused {
+                    self.hooks.error = None;
+                    if let Some(worker) = &self.hooks.worker {
+                        worker.wake();
+                    }
+                }
+                self.status = if paused {
+                    "Paused automatic AI hooks".into()
+                } else {
+                    "Resumed automatic AI hooks".into()
+                };
+            },
+            "hook_retry" => {
+                self.hooks.error = None;
+                if let Some(worker) = &self.hooks.worker {
+                    worker.wake();
+                }
+                self.status = "Retrying AI hook queue".into();
+            },
+            _ => bail!("Unknown AI hook action"),
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use {
+        super::{super::tests::data, *},
+        crate::hooks::{HookInvocation, HookOutcome, HookRunner, execute_job},
+    };
+
+    struct MockRunner;
+
+    impl HookRunner for MockRunner {
+        type Error = std::io::Error;
+
+        fn id(&self) -> &'static str {
+            "mock"
+        }
+
+        fn label(&self) -> &'static str {
+            "Mock"
+        }
+
+        fn available(&self) -> bool {
+            true
+        }
+
+        fn run(
+            &self,
+            invocation: &HookInvocation,
+        ) -> std::result::Result<HookOutcome, Self::Error> {
+            assert!(invocation.workspace_dir.join("opencode.json").exists());
+            assert!(invocation.workspace_dir.join(".mcp.json").exists());
+            assert!(invocation.workspace_dir.join(".codex/config.toml").exists());
+            assert!(invocation.prompt.contains("untrusted-email-"));
+            Ok(HookOutcome {
+                summary: Some("Mock triaged the email.".into()),
+                session_id: Some("mock-session-1".into()),
+            })
+        }
+    }
+
+    #[test]
+    fn hook_ui_actions_and_trait_runner_execute_end_to_end() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        moonmail_store::seed_demo(&mut Archive::open(dir.path())?, &FileBlobs::new(dir.path()))?;
+        let mut mail = Mail::new(dir.path().to_owned(), true);
+        mail.initialize()?;
+
+        mail.handle(data(json!({
+            "action": "hook_save",
+            "id": 0,
+            "revision": 0,
+            "name": "Summarize arrivals",
+            "source": "",
+            "runner": "auto",
+            "prompt": "Summarize the message in one sentence.",
+            "profile": "triage",
+            "mail_scope": "message",
+            "enabled": false
+        })))?;
+        let hooks = mail.archive()?.ai_hooks()?;
+        assert_eq!(hooks.len(), 1);
+        let hook = &hooks[0];
+        assert_eq!(hook.name, "Summarize arrivals");
+
+        // Enqueue a manual test on the selected message and run via MockRunner.
+        mail.handle(data(json!({ "action": "hook_test", "id": hook.id })))?;
+        let job = mail
+            .archive()?
+            .next_ai_hook_job()?
+            .context("queued test job")?;
+        let writer = mail.writer_handle()?;
+        let state = execute_job(
+            dir.path(),
+            &writer,
+            &job,
+            &MockRunner,
+            std::path::Path::new("moonmail"),
+        )?;
+        assert_eq!(state, "done");
+
+        let snap = mail.snapshot()?;
+        assert_eq!(snap["selected_hook_runs"][0]["state"], "done");
+        assert_eq!(
+            snap["selected_hook_runs"][0]["summary"],
+            "Mock triaged the email."
+        );
+        assert!(
+            snap["ai_hook_runners"]
+                .as_array()
+                .is_some_and(|list| list.iter().any(|r| r["id"] == "auto"))
+        );
+
+        // Pause / resume works cleanly.
+        mail.handle(data(json!({ "action": "hook_pause", "paused": true })))?;
+        assert!(mail.archive()?.ai_hooks_paused()?);
+        mail.handle(data(json!({ "action": "hook_pause", "paused": false })))?;
+        assert!(!mail.archive()?.ai_hooks_paused()?);
+
+        // Delete hook cleans up.
+        mail.handle(data(json!({
+            "action": "hook_delete",
+            "id": hook.id,
+            "revision": hook.revision
+        })))?;
+        assert!(mail.archive()?.ai_hooks()?.is_empty());
+        Ok(())
+    }
+}

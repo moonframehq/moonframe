@@ -54,6 +54,10 @@ core-text.workspace = true
 workspace = true
 
 [features]
+default = ["hook-runner-herdr", "hook-runner-tmux"]
 capture = ["moonframe/capture"]
+# Optional AI hook runners; no crate dependency on herdr or tmux—uses installed binaries if present.
+hook-runner-herdr = []
+hook-runner-tmux = []
 # Prototype safely: no server or calendar changes, and a separate archive.
 read-only = ["moonmail-calendar/read-only", "moonmail-network/read-only"]
