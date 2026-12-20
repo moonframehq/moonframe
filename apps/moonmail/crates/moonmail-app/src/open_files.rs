@@ -27,13 +27,38 @@ pub fn raise_limit() {
 mod tests {
     use super::*;
 
+    const CHILD: &str = "MOONMAIL_TEST_OPEN_FILES";
+
+    /// The limit belongs to the whole process, so a child process lowers its
+    /// own and raises it again; other tests keep theirs.
     #[test]
-    fn raises_the_soft_limit_within_the_hard_one() {
-        let before = getrlimit(Resource::Nofile);
+    fn raises_a_low_soft_limit_and_keeps_the_hard_one() -> anyhow::Result<()> {
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe()?)
+                .args([
+                    "--exact",
+                    "open_files::tests::raises_a_low_soft_limit_and_keeps_the_hard_one",
+                ])
+                .env(CHILD, "1")
+                .status()?;
+            anyhow::ensure!(status.success(), "the child process failed");
+            return Ok(());
+        }
+        let maximum = getrlimit(Resource::Nofile).maximum;
+        let wanted = maximum.map_or(WANTED, |hard| hard.min(WANTED));
+        let low = 128;
+        anyhow::ensure!(low < wanted, "the hard limit leaves nothing to raise");
+        setrlimit(
+            Resource::Nofile,
+            Rlimit {
+                current: Some(low),
+                maximum,
+            },
+        )?;
         raise_limit();
         let after = getrlimit(Resource::Nofile);
-        let wanted = before.maximum.map_or(WANTED, |hard| hard.min(WANTED));
-        assert!(after.current.is_none_or(|soft| soft >= wanted));
-        assert_eq!(after.maximum, before.maximum);
+        assert_eq!(after.current, Some(wanted));
+        assert_eq!(after.maximum, maximum);
+        Ok(())
     }
 }

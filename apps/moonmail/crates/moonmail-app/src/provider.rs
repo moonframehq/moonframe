@@ -471,6 +471,9 @@ impl Mail {
 #[path = "provider_account_setup_tests.rs"]
 mod account_setup_tests;
 #[cfg(test)]
+#[path = "provider_accounts_bench.rs"]
+mod accounts_bench;
+#[cfg(test)]
 #[path = "provider_perf_tests.rs"]
 mod perf_tests;
 #[cfg(test)]
