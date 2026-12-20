@@ -134,6 +134,7 @@ impl Mail {
                 let accounts = crate::agent::access::known_accounts(&self.root, self.archive()?)?;
                 let id_for_write = id.clone();
                 let record = self.write_high("agent_preset_apply", move |archive| {
+                    archive.clear_agent_account(&id_for_write, "*")?;
                     archive.apply_agent_preset(&id_for_write, preset, &accounts)
                 })?;
                 self.status = format!("Updated {} preset to {}", record.name, preset.as_str());
@@ -224,24 +225,45 @@ impl Mail {
                     .list_agents()?
                     .into_iter()
                     .map(|record| {
+                        let has_wildcard = record
+                            .permissions
+                            .get("*")
+                            .is_some_and(|caps| caps.bits() != 0);
                         let mut perms = serde_json::Map::new();
                         for account in &accounts {
-                            let stored = record
-                                .permissions
-                                .get(account)
-                                .copied()
-                                .unwrap_or(moonmail_store::CapabilitySet::EMPTY);
+                            let stored = record.stored_capabilities_for(account);
+                            let effective = record.capabilities_for(account);
+                            let inherited =
+                                has_wildcard && !record.permissions.contains_key(account);
                             let mut flags = serde_json::Map::new();
                             for &cap in Capability::ALL {
                                 flags.insert(
                                     cap.as_str().to_owned(),
                                     json!({
                                         "stored": stored.raw_has(cap),
-                                        "effective": stored.has(cap),
+                                        "effective": effective.has(cap),
+                                        "inherited": inherited,
                                     }),
                                 );
                             }
                             perms.insert(account.clone(), serde_json::Value::Object(flags));
+                        }
+                        if let Some(&wildcard) = record.permissions.get("*")
+                            && wildcard.bits() != 0
+                        {
+                            let effective = wildcard.effective();
+                            let mut flags = serde_json::Map::new();
+                            for &cap in Capability::ALL {
+                                flags.insert(
+                                    cap.as_str().to_owned(),
+                                    json!({
+                                        "stored": wildcard.raw_has(cap),
+                                        "effective": effective.has(cap),
+                                        "inherited": false,
+                                    }),
+                                );
+                            }
+                            perms.insert("*".to_owned(), serde_json::Value::Object(flags));
                         }
                         json!({
                             "id": record.id,
@@ -249,6 +271,7 @@ impl Mail {
                             "fingerprint": record.key_fingerprint,
                             "preset": record.preset,
                             "active": record.is_active(),
+                            "has_wildcard": has_wildcard,
                             "created_at": record.created_at,
                             "rotated_at": record.rotated_at,
                             "last_used_at": record.last_used_at,
@@ -589,6 +612,113 @@ mod tests {
         )?;
         assert_eq!(pending["state"], "pending");
         assert_eq!(Archive::open(dir.path())?.outbox_count()?, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn wildcard_grants_display_effective_access_and_allow_revoking_inherited_cells() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut archive = Archive::open(dir.path())?;
+        archive.mailbox("a@example.com", "INBOX")?;
+        archive.mailbox("b@example.com", "INBOX")?;
+        let (agent, _) = archive.create_agent("WildcardUI", AgentPreset::ReadOnly, &[])?;
+        archive.set_agent_account_capability(&agent.id, "*", Capability::Read, true)?;
+        archive.set_agent_account_capability(&agent.id, "*", Capability::Flags, true)?;
+        drop(archive);
+
+        let mut mail = Mail::new(dir.path().to_owned(), false)
+            .with_font_config(dir.path().join("ui/style.luau"));
+        mail.initialize()?;
+        let snap = mail.snapshot()?;
+        let entry = snap["agent"]["keys"]
+            .as_array()
+            .context("keys")?
+            .iter()
+            .find(|k| k["id"] == agent.id)
+            .context("wildcard agent in snapshot")?;
+        assert_eq!(entry["has_wildcard"], true);
+        assert_eq!(
+            entry["permissions"]["a@example.com"]["read"]["effective"],
+            true
+        );
+        assert_eq!(
+            entry["permissions"]["a@example.com"]["read"]["inherited"],
+            true
+        );
+        assert_eq!(
+            entry["permissions"]["a@example.com"]["flags"]["effective"],
+            true
+        );
+        assert_eq!(
+            entry["permissions"]["b@example.com"]["flags"]["effective"],
+            true
+        );
+        assert_eq!(entry["permissions"]["*"]["flags"]["effective"], true);
+
+        // Revoking one inherited capability on a@example.com keeps Read on A and
+        // leaves B untouched.
+        mail.handle(data(json!({
+            "action": "agent_perm_toggle",
+            "id": agent.id,
+            "account": "a@example.com",
+            "capability": "flags",
+            "enabled": false,
+        })))?;
+        let snap2 = mail.snapshot()?;
+        let entry2 = snap2["agent"]["keys"]
+            .as_array()
+            .context("keys")?
+            .iter()
+            .find(|k| k["id"] == agent.id)
+            .context("agent after revoke")?;
+        assert_eq!(
+            entry2["permissions"]["a@example.com"]["read"]["effective"],
+            true
+        );
+        assert_eq!(
+            entry2["permissions"]["a@example.com"]["read"]["inherited"],
+            false
+        );
+        assert_eq!(
+            entry2["permissions"]["a@example.com"]["flags"]["effective"],
+            false
+        );
+        assert_eq!(
+            entry2["permissions"]["b@example.com"]["flags"]["effective"],
+            true
+        );
+        assert_eq!(
+            entry2["permissions"]["b@example.com"]["flags"]["inherited"],
+            true
+        );
+
+        // Revoking Read on `*` revokes inherited access on B too.
+        mail.handle(data(json!({
+            "action": "agent_perm_toggle",
+            "id": agent.id,
+            "account": "*",
+            "capability": "read",
+            "enabled": false,
+        })))?;
+        let snap3 = mail.snapshot()?;
+        let entry3 = snap3["agent"]["keys"]
+            .as_array()
+            .context("keys")?
+            .iter()
+            .find(|k| k["id"] == agent.id)
+            .context("agent after wildcard revoke")?;
+        assert_eq!(
+            entry3["permissions"]["b@example.com"]["read"]["effective"],
+            false
+        );
+        assert_eq!(
+            entry3["permissions"]["b@example.com"]["flags"]["effective"],
+            false
+        );
+        assert_eq!(
+            entry3["permissions"]["a@example.com"]["read"]["effective"],
+            true
+        );
         Ok(())
     }
 }

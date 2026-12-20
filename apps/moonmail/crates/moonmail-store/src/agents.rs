@@ -268,15 +268,20 @@ impl AgentRecord {
         self.revoked_at.is_none()
     }
 
-    /// Effective capabilities for `account`; defaults to empty (deny) for
-    /// unconfigured accounts unless a `"*"` wildcard was explicitly granted.
-    pub fn capabilities_for(&self, account: &str) -> CapabilitySet {
+    /// Stored (raw) capability mask applying to `account`, falling back to the
+    /// `"*"` wildcard grant when no explicit per-account row exists.
+    pub fn stored_capabilities_for(&self, account: &str) -> CapabilitySet {
         self.permissions
             .get(account)
             .or_else(|| self.permissions.get("*"))
             .copied()
             .unwrap_or(CapabilitySet::EMPTY)
-            .effective()
+    }
+
+    /// Effective capabilities for `account`; defaults to empty (deny) for
+    /// unconfigured accounts unless a `"*"` wildcard was explicitly granted.
+    pub fn capabilities_for(&self, account: &str) -> CapabilitySet {
+        self.stored_capabilities_for(account).effective()
     }
 
     pub fn allows(&self, account: &str, cap: Capability) -> bool {
@@ -666,13 +671,24 @@ impl Archive {
         if account.is_empty() {
             return Err(Error::Invalid("Account name is empty"));
         }
-        let current = existing
-            .permissions
-            .get(account)
-            .copied()
-            .unwrap_or(CapabilitySet::EMPTY);
+        // Materialize from any inherited `"*"` grant when editing a specific account
+        // that does not yet have an explicit row, so revoking one capability keeps
+        // the rest instead of wiping them to empty.
+        let current = existing.stored_capabilities_for(account);
         let updated = current.with(cap, enabled);
         self.set_agent_account_capabilities(&existing.id, account, updated)
+    }
+
+    /// Remove an explicit permission row for `(agent, account)` (e.g. clearing `"*"`).
+    pub fn clear_agent_account(&self, id_or_name: &str, account: &str) -> Result<()> {
+        let existing = self
+            .agent_by_id_or_name(id_or_name)?
+            .ok_or(Error::Invalid("No agent with that ID or name"))?;
+        self.connection.execute(
+            "DELETE FROM agent_permissions WHERE agent_id=?1 AND account=?2",
+            params![existing.id, account.trim()],
+        )?;
+        Ok(())
     }
 
     /// Replace the full capability bitmask for one `(agent, account)` cell.

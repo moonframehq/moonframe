@@ -46,7 +46,7 @@ pub fn run(root: &Path, args: &[String]) -> ExitCode {
         "keys" => run_keys(root, &rest[1..]),
         "permissions" => run_permissions(root, &rest[1..]),
         "access" => run_access(root, &rest[1..]),
-        "undo" => run_user_undo(root, &rest[1..]),
+        "undo" => run_undo_command(root, key, &rest[1..]),
         "tools" => run_tools(root, key.as_ref()),
         _ => run_tool(root, key, name, &rest[1..]),
     };
@@ -233,7 +233,10 @@ fn run_permissions(root: &Path, args: &[String]) -> Result<Value> {
     if let Some(preset) = preset {
         let accounts = match &account {
             Some(acc) => vec![acc.clone()],
-            None => known_accounts(root, &archive)?,
+            None => {
+                archive.clear_agent_account(target, "*")?;
+                known_accounts(root, &archive)?
+            },
         };
         let updated = archive.apply_agent_preset(target, preset, &accounts)?;
         return Ok(json!({ "agent": agent_summary_json(&updated) }));
@@ -280,6 +283,27 @@ fn run_access(root: &Path, args: &[String]) -> Result<Value> {
         },
         Some(other) => bail!("Unknown access setting `{other}`; use on, off, or status"),
     }
+}
+
+/// Dispatch `moonmail agent undo`:
+/// - Tool flag form (`--action_id act_...` or `--action_id=act_...`) and any
+///   key-authenticated call (`--key`, `MOONMAIL_AGENT_KEY`, `MOONMAIL_AGENT_KEY_FILE`)
+///   always route through the scoped `undo` tool so agent ownership and
+///   per-account capability checks are enforced.
+/// - Positional keyless `moonmail agent undo ACT_ID` runs as the local user.
+fn run_undo_command(root: &Path, key: Option<SecretString>, args: &[String]) -> Result<Value> {
+    let uses_flags = args.first().is_some_and(|arg| arg.starts_with("--"));
+    if uses_flags {
+        return run_tool(root, key, "undo", args);
+    }
+    if key.is_some() {
+        let tool_args = match args {
+            [action_id] => vec!["--action_id".to_owned(), action_id.clone()],
+            _ => args.to_vec(),
+        };
+        return run_tool(root, key, "undo", &tool_args);
+    }
+    run_user_undo(root, args)
 }
 
 fn run_user_undo(root: &Path, args: &[String]) -> Result<Value> {
@@ -550,16 +574,46 @@ mod tests {
         run_permissions(dir.path(), &strings(&["Codex", "--grant", "flags"]))?;
         let flag_res = run_tool(
             dir.path(),
-            Some(secret),
+            Some(secret.clone()),
             "set_flag",
             &strings(&["--ids", "1", "--flag", "seen", "--value", "true"]),
         )?;
         let action_id = flag_res["action_id"].as_str().context("action_id")?;
         assert!(action_id.starts_with("act_"));
 
-        // User CLI undo reverses it.
-        let undone = run_user_undo(dir.path(), &strings(&[action_id]))?;
-        assert_eq!(undone["undone"], action_id);
+        // Another agent cannot undo Codex's action via either flag or positional form.
+        let other = run_keys(dir.path(), &strings(&["create", "OtherAgent"]))?;
+        let other_secret = SecretString::from(other["api_key"].as_str().context("key")?.to_owned());
+        assert!(
+            run_undo_command(
+                dir.path(),
+                Some(other_secret.clone()),
+                &strings(&["--action_id", action_id]),
+            )
+            .is_err()
+        );
+        assert!(run_undo_command(dir.path(), Some(other_secret), &strings(&[action_id])).is_err());
+        // Keyless `--action_id` requires an agent key.
+        assert!(run_undo_command(dir.path(), None, &strings(&["--action_id", action_id])).is_err());
+
+        // Documented shell fallback `moonmail agent undo --action_id act_...` works with key.
+        let undone_by_agent = run_undo_command(
+            dir.path(),
+            Some(secret.clone()),
+            &strings(&["--action_id", action_id]),
+        )?;
+        assert_eq!(undone_by_agent["undone"], action_id);
+
+        // Positional user CLI undo still works without a key.
+        let flag_res2 = run_tool(
+            dir.path(),
+            Some(secret),
+            "set_flag",
+            &strings(&["--ids", "1", "--flag", "seen", "--value", "true"]),
+        )?;
+        let action_id2 = flag_res2["action_id"].as_str().context("action_id2")?;
+        let undone = run_undo_command(dir.path(), None, &strings(&[action_id2]))?;
+        assert_eq!(undone["undone"], action_id2);
         Ok(())
     }
 }

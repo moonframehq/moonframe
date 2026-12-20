@@ -28,17 +28,24 @@ local function switch(on, msg, to)
 end
 
 local function perm_matrix(agent, accounts, capabilities, layout)
-	if #accounts == 0 then
+	local columns = {}
+	for _, account in accounts do
+		table.insert(columns, { key = account, label = account })
+	end
+	if agent.has_wildcard == true then
+		table.insert(columns, { key = "*", label = "All accounts (*)" })
+	end
+	if #columns == 0 then
 		return ui.text { "Connect an account (or open demo mail) to configure per-account agent permissions.", size = "small", tone = "muted", style = { padding = { 8, 14 } } }
 	end
 	local header_cells = {
 		ui.column { width = 160, shrink = false, ui.text { "Capability", size = "small", weight = "semibold", tone = "muted" } },
 	}
-	for _, account in accounts do
+	for _, col in columns do
 		table.insert(header_cells, ui.column {
 			grow = true,
 			align = "center",
-			ui.text { account, size = "small", weight = "semibold", truncate = true },
+			ui.text { col.label, size = "small", weight = "semibold", truncate = true },
 		})
 	end
 	local rows = {
@@ -59,11 +66,13 @@ local function perm_matrix(agent, accounts, capabilities, layout)
 				if cap.base then ui.text { "requires " .. cap.base, size = "small", tone = "muted" } else nil,
 			},
 		}
-		for _, account in accounts do
+		for _, col in columns do
+			local account = col.key
 			local acct_perms = (agent.permissions and agent.permissions[account]) or {}
 			local entry = acct_perms[cap.id] or {}
 			local stored = entry.stored == true
 			local effective = entry.effective == true
+			local inherited = entry.inherited == true
 			local base_off = cap.base ~= nil and not ((acct_perms[cap.base] or {}).effective == true)
 			table.insert(cells, ui.row {
 				grow = true,
@@ -72,7 +81,7 @@ local function perm_matrix(agent, accounts, capabilities, layout)
 				layout_button {
 					layout = layout,
 					compact = true,
-					label = if effective then "Allow" elseif stored and base_off then "Off (base)" else "Deny",
+					label = if effective then (if inherited then "Allow (*)" else "Allow") elseif stored and base_off then "Off (base)" else "Deny",
 					variant = if effective then "accent" else "ghost",
 					disabled = not agent.active,
 					msg = {
