@@ -72,6 +72,10 @@ pub struct Account {
     /// system does not. See `certificate_trust`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub certificate_pins: Vec<crate::CertificatePin>,
+    /// Optional windowed sync horizon in days for Gmail REST accounts
+    /// (`None` uses the default 14-day window; `Some(0)` syncs all mail).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_window_days: Option<u32>,
 }
 
 /// How a generic JMAP account authenticates its HTTP requests.
@@ -97,6 +101,8 @@ pub enum Transport {
     #[default]
     Imap,
     Jmap,
+    #[serde(rename = "gmail_rest", alias = "gmailrest")]
+    GmailRest,
     Graph,
 }
 
@@ -139,6 +145,12 @@ enum SavedAccounts {
 impl Account {
     pub fn fastmail(email: &str) -> Result<Self> {
         Self::preset(Provider::Fastmail, email)
+    }
+
+    pub fn gmail_rest(email: &str) -> Result<Self> {
+        let mut account = Self::preset(Provider::Google, email)?;
+        account.transport = Transport::GmailRest;
+        Ok(account)
     }
 
     pub fn microsoft_graph(email: &str) -> Result<Self> {
@@ -222,6 +234,7 @@ impl Account {
             read_only: false,
             mailbox_schedules: BTreeMap::new(),
             certificate_pins: Vec::new(),
+            sync_window_days: None,
         })
     }
 
@@ -270,6 +283,9 @@ impl Account {
         if self.transport == Transport::Jmap {
             return self.validate_jmap();
         }
+        if self.transport == Transport::GmailRest {
+            return self.validate_gmail_rest();
+        }
         if self.transport == Transport::Graph {
             return self.validate_graph();
         }
@@ -277,6 +293,26 @@ impl Account {
             return Err(Error::Invalid("JMAP settings require the JMAP transport"));
         }
         self.validate_servers()
+    }
+
+    fn validate_gmail_rest(&self) -> Result<()> {
+        if self.provider != Provider::Google {
+            return Err(Error::Invalid(
+                "Gmail REST is available only for Google accounts",
+            ));
+        }
+        if !self.jmap_url.is_empty()
+            || self.jmap_auth != JmapAuth::Bearer
+            || !self.jmap_username.is_empty()
+        {
+            return Err(Error::Invalid("JMAP settings require the JMAP transport"));
+        }
+        if self.sent_copy != SentCopy::Server {
+            return Err(Error::Invalid(
+                "Gmail REST saves Sent copies on the server automatically",
+            ));
+        }
+        self.validate_common()
     }
 
     fn validate_graph(&self) -> Result<()> {

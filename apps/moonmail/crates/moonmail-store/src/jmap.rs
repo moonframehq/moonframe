@@ -51,6 +51,7 @@ impl Archive {
         }
         Ok((folders, email))
     }
+
     pub fn invalidate_jmap(&self, account: &str) -> Result<()> {
         self.connection.execute(
             "UPDATE jmap_accounts SET mail_state=NULL,folder_state=NULL WHERE account=?1",
@@ -58,6 +59,7 @@ impl Archive {
         )?;
         Ok(())
     }
+
     pub fn jmap_states(&self, account: &str) -> Result<(Option<String>, Option<String>)> {
         Ok(self.connection.query_row(
             "SELECT folder_state,mail_state FROM jmap_accounts WHERE account=?1",
@@ -65,6 +67,7 @@ impl Archive {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?)
     }
+
     /// Replace a complete mailbox namespace while preserving stable folder IDs across renames.
     pub fn jmap_folders(
         &mut self,
@@ -84,17 +87,15 @@ impl Archive {
                 )
                 .optional()?;
             let id = if let Some(id) = existing {
-                tx.execute(
-                    "UPDATE mailboxes SET name=?2 WHERE id=?1",
-                    params![id, f.path],
-                )?;
+                tx.execute("UPDATE mailboxes SET name=?2 WHERE id=?1", params![
+                    id, f.path
+                ])?;
                 id
             } else {
                 let id=tx.query_row("INSERT INTO mailboxes(account,name) VALUES(?1,?2) ON CONFLICT(account,name) DO UPDATE SET active=1 RETURNING id",params![account,f.path],|r|r.get::<_,i64>(0))?;
-                tx.execute(
-                    "INSERT INTO jmap_folders VALUES(?1,?2,?3)",
-                    params![id, account, f.remote],
-                )?;
+                tx.execute("INSERT INTO jmap_folders VALUES(?1,?2,?3)", params![
+                    id, account, f.remote
+                ])?;
                 id
             };
             tx.execute("UPDATE mailboxes SET active=1,selectable=1,epoch=0,delimiter='/',server_role=?2 WHERE id=?1",params![id,f.role.map(MailboxRole::as_str)])?;
@@ -107,12 +108,14 @@ impl Archive {
         tx.commit()?;
         Ok(())
     }
+
     pub fn jmap_folder_map(&self, account: &str) -> Result<Vec<(String, i64, String)>> {
         let mut q=self.connection.prepare("SELECT f.remote,b.id,b.name FROM jmap_folders f JOIN mailboxes b ON b.id=f.mailbox WHERE f.account=?1 AND b.active=1")?;
         q.query_map([account], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<rusqlite::Result<_>>()
             .map_err(Into::into)
     }
+
     pub fn observe_jmap(
         &mut self,
         id: MessageId,
@@ -131,6 +134,7 @@ impl Archive {
             keywords: keywords.to_vec(),
         }])
     }
+
     /// Apply a bounded Email/get page under one durable transaction.
     pub fn observe_jmap_batch(&mut self, observations: &[JmapObservation]) -> Result<()> {
         if observations.is_empty() {
@@ -168,15 +172,18 @@ impl Archive {
         tx.commit()?;
         Ok(())
     }
+
     pub fn begin_jmap_inventory(&self) -> Result<()> {
         self.connection.execute_batch("CREATE TEMP TABLE IF NOT EXISTS jmap_inventory(id TEXT PRIMARY KEY); DELETE FROM jmap_inventory;")?;
         Ok(())
     }
+
     pub fn stage_jmap_id(&self, id: &str) -> Result<()> {
         self.connection
             .execute("INSERT OR IGNORE INTO jmap_inventory VALUES(?1)", [id])?;
         Ok(())
     }
+
     pub fn stage_jmap_ids(&self, ids: &[&str]) -> Result<()> {
         self.connection.execute(
             "INSERT OR IGNORE INTO jmap_inventory SELECT value FROM json_each(?1)",
@@ -184,6 +191,7 @@ impl Archive {
         )?;
         Ok(())
     }
+
     pub fn checkpoint_jmap(
         &mut self,
         account: &str,
@@ -238,6 +246,7 @@ impl Archive {
             OR EXISTS(SELECT 1 FROM expunge_operations WHERE account=?1 AND state IN ('queued','unknown'))
             OR EXISTS(SELECT 1 FROM graph_draft_cleanups WHERE account=?1 AND state IN ('queued','unknown'))
             OR EXISTS(SELECT 1 FROM draft_uploads WHERE account=?1)
+            OR EXISTS(SELECT 1 FROM gmail_rest_draft_deletions WHERE account=?1)
             OR EXISTS(SELECT 1 FROM folder_operations WHERE account=?1 AND state IN ('queued','running','unknown'))")?.query_row([account],|r|r.get(0))?)
     }
 }

@@ -30,6 +30,15 @@ impl Archive {
         message: Option<MessageId>,
     ) -> Result<(u32, Option<u32>)> {
         if epoch == 0 {
+            if self.is_gmail_rest_folder(mailbox)? {
+                return Ok(self.connection.query_row(
+                    "SELECT coalesce((SELECT revision FROM gmail_rest_deletion_revisions WHERE mailbox=?1),0),
+                     (SELECT uid FROM occurrences WHERE mailbox_id=?1 AND epoch=0 AND message_id=?2)
+                     FROM gmail_rest_labels WHERE mailbox=?1",
+                    params![mailbox, message.map(|m| m.0 as i64)],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?);
+            }
             if self.is_graph_folder(mailbox)? {
                 return Ok(self.connection.query_row(
                     "SELECT coalesce((SELECT revision FROM graph_deletion_revisions WHERE mailbox=?1),0),
@@ -83,12 +92,26 @@ impl Archive {
             return Err(Error::Invalid("Folder changed; reopen confirmation"));
         }
         if epoch == 0 {
-            let is_graph: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM graph_folders WHERE account=?1 AND mailbox=?2)",
+            let is_gmail_rest: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM gmail_rest_labels WHERE account=?1 AND mailbox=?2)",
                 params![account, mailbox],
                 |r| r.get(0),
             )?;
-            let (folder, revision): (String, u32) = if is_graph {
+            let is_graph: bool = !is_gmail_rest
+                && tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM graph_folders WHERE account=?1 AND mailbox=?2)",
+                    params![account, mailbox],
+                    |r| r.get(0),
+                )?;
+            let (folder, revision): (String, u32) = if is_gmail_rest {
+                tx.query_row(
+                    "SELECT l.remote, coalesce(r.revision, 0) FROM gmail_rest_labels l
+                     LEFT JOIN gmail_rest_deletion_revisions r ON r.mailbox=l.mailbox
+                     WHERE l.account=?1 AND l.mailbox=?2",
+                    params![account, mailbox],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?
+            } else if is_graph {
                 tx.query_row(
                     "SELECT f.remote,coalesce(r.revision,0) FROM graph_folders f
                      LEFT JOIN graph_deletion_revisions r ON r.mailbox=f.mailbox WHERE f.account=?1 AND f.mailbox=?2",
@@ -116,7 +139,14 @@ impl Archive {
                 },
                 _ => return Err(Error::Invalid("Folder changed; reopen confirmation")),
             };
-            let insert_sql = if is_graph {
+            let insert_sql = if is_gmail_rest {
+                "INSERT INTO expunge_operations(account,mailbox,epoch,uid,remote_folder,confirmed_role)
+                 SELECT ?1,?2,0,o.uid,?3,?4 FROM occurrences o JOIN gmail_rest_messages e ON e.account=?1 AND e.uid=o.uid
+                 WHERE o.mailbox_id=?5 AND o.epoch=0 AND (?6 IS NULL OR o.message_id=?6)
+                 ON CONFLICT(account,remote_folder,uid) WHERE epoch=0 DO UPDATE SET state='queued',
+                 mailbox=excluded.mailbox,confirmed_role=excluded.confirmed_role
+                 WHERE state IN ('done','dismissed','stale')"
+            } else if is_graph {
                 "INSERT INTO expunge_operations(account,mailbox,epoch,uid,remote_folder,confirmed_role)
                  SELECT ?1,?2,0,o.uid,?3,?4 FROM occurrences o JOIN graph_emails e ON e.account=?1 AND e.uid=o.uid
                  WHERE o.mailbox_id=?5 AND o.epoch=0 AND (?6 IS NULL OR o.message_id=?6)
@@ -131,10 +161,14 @@ impl Archive {
                  mailbox=excluded.mailbox,confirmed_role=excluded.confirmed_role
                  WHERE state IN ('done','dismissed','stale')"
             };
-            let count = tx.execute(
-                insert_sql,
-                params![account, name, folder, role.as_str(), mailbox, message],
-            )?;
+            let count = tx.execute(insert_sql, params![
+                account,
+                name,
+                folder,
+                role.as_str(),
+                mailbox,
+                message
+            ])?;
             tx.commit()?;
             return Ok(count);
         }
@@ -160,6 +194,7 @@ impl Archive {
         tx.commit()?;
         Ok(count)
     }
+
     pub fn remote_operations(&self, account: Option<&str>) -> Result<Vec<RemoteOperation>> {
         let sql = if account.is_some() {
             "SELECT id,account,mailbox,epoch,uid,state,'Delete',NULL,NULL
@@ -187,15 +222,18 @@ impl Archive {
         })?
         .collect::<rusqlite::Result<_>>()?)
     }
+
     pub fn unresolved_remote_count(&self) -> Result<u64> {
         Ok(self.connection.query_row("SELECT (SELECT COUNT(*) FROM expunge_operations WHERE state NOT IN ('done','dismissed'))+(SELECT COUNT(*) FROM draft_uploads)",[],|r|r.get::<_,i64>(0))? as u64)
     }
+
     pub fn claim_expunge(&self, id: i64) -> Result<bool> {
         Ok(self.connection.execute(
             "UPDATE expunge_operations SET state='unknown' WHERE id=?1 AND state='queued'",
             [id],
         )? == 1)
     }
+
     pub fn finish_expunge(&mut self, id: i64, state: &str) -> Result<()> {
         if !matches!(
             state,

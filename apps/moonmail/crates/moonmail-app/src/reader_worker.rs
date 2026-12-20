@@ -364,10 +364,14 @@ fn load_message(
     }
 
     let outgoing = archive.in_outgoing_mailbox(request.id);
-    let raw: Result<Arc<[u8]>, String> = blobs
-        .get(&detail.blob)
-        .map(Arc::from)
-        .map_err(|error| format!("{error:#}"));
+    let raw: Result<Arc<[u8]>, String> = if detail.blob.is_empty() {
+        Err("Message body is not downloaded yet".into())
+    } else {
+        blobs
+            .get(&detail.blob)
+            .map(Arc::from)
+            .map_err(|error| format!("{error:#}"))
+    };
     if stale() {
         return None;
     }

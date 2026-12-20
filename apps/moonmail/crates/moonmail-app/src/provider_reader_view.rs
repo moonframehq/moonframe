@@ -68,6 +68,11 @@ impl ReaderView {
         self.notice = notice.into();
     }
 
+    #[cfg(test)]
+    pub(super) fn notice(&self) -> &str {
+        &self.notice
+    }
+
     pub(super) fn message(&self) -> &ReaderMessage {
         &self.message
     }
@@ -344,6 +349,7 @@ impl Mail {
         self.view.reply = None;
         Ok(())
     }
+
     fn reader_message_id(message: &Data) -> Result<MessageId> {
         Ok(MessageId(
             message

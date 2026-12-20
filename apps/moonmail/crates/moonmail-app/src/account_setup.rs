@@ -50,7 +50,7 @@ pub fn bearer(account: &moonmail_network::Account) -> bool {
         moonmail_network::Transport::Jmap => {
             !account.generic_jmap() || account.jmap_auth == moonmail_network::JmapAuth::Bearer
         },
-        moonmail_network::Transport::Graph => true,
+        moonmail_network::Transport::GmailRest | moonmail_network::Transport::Graph => true,
     }
 }
 

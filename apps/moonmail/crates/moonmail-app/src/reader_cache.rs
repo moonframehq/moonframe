@@ -201,7 +201,6 @@ impl ReaderCache {
         true
     }
 
-    #[cfg(test)]
     pub(crate) fn invalidate_message(&self, id: MessageId) {
         let mut guard = self
             .inner
