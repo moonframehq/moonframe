@@ -221,25 +221,66 @@ impl Archive {
 
     /// Page metadata only; body and Bcc are loaded only when opening a draft.
     pub fn drafts(&self, before: Option<&DraftCursor>, limit: usize) -> Result<DraftPage> {
+        self.drafts_filtered(None, before, limit)
+    }
+
+    /// Page drafts restricted to `accounts` in SQL before `LIMIT`.
+    pub fn drafts_for_accounts(
+        &self,
+        accounts: &[String],
+        before: Option<&DraftCursor>,
+        limit: usize,
+    ) -> Result<DraftPage> {
+        if accounts.is_empty() {
+            return Ok(DraftPage {
+                rows: Vec::new(),
+                next: None,
+            });
+        }
+        self.drafts_filtered(Some(accounts), before, limit)
+    }
+
+    fn drafts_filtered(
+        &self,
+        accounts: Option<&[String]>,
+        before: Option<&DraftCursor>,
+        limit: usize,
+    ) -> Result<DraftPage> {
         let limit = limit.clamp(1, 100);
-        let mut statement=self.connection.prepare("SELECT id,recipients,subject,account,updated FROM drafts WHERE ?1 IS NULL OR (updated,id)<(?1,?2) ORDER BY updated DESC,id DESC LIMIT ?3")?;
+        let mut values: Vec<rusqlite::types::Value> = Vec::new();
+        let mut clauses: Vec<String> = Vec::new();
+        if let Some(cursor) = before {
+            clauses.push("(updated,id)<(?,?)".to_owned());
+            values.push(rusqlite::types::Value::Integer(cursor.updated));
+            values.push(rusqlite::types::Value::Text(cursor.id.clone()));
+        }
+        if let Some(accounts) = accounts {
+            let placeholders = vec!["?"; accounts.len()].join(",");
+            clauses.push(format!("account IN ({placeholders})"));
+            for acc in accounts {
+                values.push(rusqlite::types::Value::Text(acc.clone()));
+            }
+        }
+        values.push(rusqlite::types::Value::Integer((limit + 1) as i64));
+        let where_sql = if clauses.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {} ", clauses.join(" AND "))
+        };
+        let sql = format!(
+            "SELECT id,recipients,subject,account,updated FROM drafts {where_sql}ORDER BY updated DESC,id DESC LIMIT ?"
+        );
+        let mut statement = self.connection.prepare(&sql)?;
         let mut rows = statement
-            .query_map(
-                params![
-                    before.map(|c| c.updated),
-                    before.map(|c| c.id.as_str()),
-                    (limit + 1) as i64
-                ],
-                |row| {
-                    Ok(DraftSummary {
-                        id: row.get(0)?,
-                        recipients: row.get(1)?,
-                        subject: row.get(2)?,
-                        account: row.get(3)?,
-                        updated: row.get(4)?,
-                    })
-                },
-            )?
+            .query_map(rusqlite::params_from_iter(values), |row| {
+                Ok(DraftSummary {
+                    id: row.get(0)?,
+                    recipients: row.get(1)?,
+                    subject: row.get(2)?,
+                    account: row.get(3)?,
+                    updated: row.get(4)?,
+                })
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let more = rows.len() > limit;
         rows.truncate(limit);

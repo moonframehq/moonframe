@@ -1,7 +1,9 @@
 local from_menu = use "mail-from-menu"
+local keymap = use "keymap"
 local layout_button = use "layout-button"
 local window_close = use "window-close"
 
+local send_key = keymap { key = "composer.send" }
 local RECIPIENT_FIELDS = { recipients = true, cc = true, bcc = true }
 
 -- The provider's suggestions for this field, unless they were dismissed.
@@ -13,7 +15,7 @@ local function suggestions_for(mail, state, draft, name)
 	return found, key
 end
 
-local function field(label, name, draft, trailing, mail, state)
+local function field(label, name, draft, trailing, mail, state, send_disabled)
 	local id = "compose-" .. name .. "-" .. draft.id
 	local recipient = RECIPIENT_FIELDS[name] == true
 	local found, key = nil, nil
@@ -40,6 +42,10 @@ local function field(label, name, draft, trailing, mail, state)
 			tab = { suggest = "choose", edit = edit(found.items[highlighted]) },
 			escape = { suggest = "dismiss", key = key },
 		}
+	end
+	if send_key and not send_disabled then
+		keys = keys or {}
+		keys[send_key] = if recipient then "send" else { action = "queue", id = draft.id }
 	end
 	-- Recipient fields talk to the composer, which forwards their edits, so
 	-- their suggestion keys reach it too.
@@ -140,16 +146,16 @@ local function build(props)
 				ui.column { width = 48, shrink = false, ui.text { "From", tone = "muted", size = "small" } },
 				from_menu { mail = mail, state = state, draft = draft },
 			},
-			field("To", "recipients", draft, layout_button { layout = layout, compact = true, label = "Cc / Bcc", variant = "ghost", msg = "toggle-cc" }, mail, state),
-			if state.cc or draft.cc ~= "" or draft.bcc ~= "" then field("Cc", "cc", draft, nil, mail, state) else nil,
-			if state.cc or draft.cc ~= "" or draft.bcc ~= "" then field("Bcc", "bcc", draft, nil, mail, state) else nil,
-			if redirect then nil else field("Subject", "subject", draft, nil, mail, state),
+			field("To", "recipients", draft, layout_button { layout = layout, compact = true, label = "Cc / Bcc", variant = "ghost", msg = "toggle-cc" }, mail, state, send_disabled),
+			if state.cc or draft.cc ~= "" or draft.bcc ~= "" then field("Cc", "cc", draft, nil, mail, state, send_disabled) else nil,
+			if state.cc or draft.cc ~= "" or draft.bcc ~= "" then field("Bcc", "bcc", draft, nil, mail, state, send_disabled) else nil,
+			if redirect then nil else field("Subject", "subject", draft, nil, mail, state, send_disabled),
 		},
 		if redirect then ui.column { class = "compose-writing compose-redirect", grow = true, gap = "small",
 			ui.text { "“" .. redirect.subject .. "” from " .. redirect.from, weight = "semibold" },
 			ui.text { "Redirect resends this message unchanged, with Resent-From, Resent-To and Resent-Date headers. Its sender, subject, body and attachments stay as they are; replies go to its original sender.", tone = "muted" },
 		} else ui.column { class = "compose-writing", grow = true,
-			ui.input { id = "compose-body-" .. draft.id, class = "compose-body", value = draft.body, placeholder = if draft.markdown then "Write your message in Markdown…" else "Write your message…", multiline = true, rows = 6, grow = true, change = { action = "draft", id = draft.id, field = "body" }, to = "provider:mail" },
+			ui.input { id = "compose-body-" .. draft.id, class = "compose-body", value = draft.body, placeholder = if draft.markdown then "Write your message in Markdown…" else "Write your message…", multiline = true, rows = 6, grow = true, change = { action = "draft", id = draft.id, field = "body" }, to = "provider:mail", keys = if send_key and not send_disabled then { [send_key] = { action = "queue", id = draft.id } } else nil },
 			-- The decrypted original is quoted only inside the encrypted reply, so
 			-- show exactly what will be sent; it is never saved with the draft.
 			if draft.quote_blob then ui.column { class = "compose-quote", height = 120, shrink = false, scroll = true, gap = "small",

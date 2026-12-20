@@ -1,4 +1,4 @@
-local hint = use "shortcut-hint"
+local keymap = use "keymap"
 
 local function list_layout_switch(layout, effective_position, mail)
 	local track_class = if layout == "mailmate" then "mail-layout-switch-mailmate" elseif layout == "moonmail" then "mail-layout-switch-moonmail" else "mail-layout-switch-mail"
@@ -18,8 +18,8 @@ local function list_layout_switch(layout, effective_position, mail)
 	end
 	return ui.row {
 		height = track_h, shrink = false, align = "center", class = track_class,
-		segment("left", "columns-2", hint { "Message list on left (beside reader) · ⇧⌘L", mail = mail }),
-		segment("top", "rows-2", hint { "Message list on top (MailMate-style) · ⇧⌘L", mail = mail }),
+		segment("left", "columns-2", keymap { tip = "Message list on left (beside reader)", action = "view.toggle_list_position", mail = mail }),
+		segment("top", "rows-2", keymap { tip = "Message list on top (MailMate-style)", action = "view.toggle_list_position", mail = mail }),
 	}
 end
 

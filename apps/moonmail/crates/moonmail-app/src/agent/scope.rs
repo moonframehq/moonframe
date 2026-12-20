@@ -56,18 +56,8 @@ impl HookToken {
         })
     }
 
-    /// Resolve `--hook-run <token>` from CLI args or `MOONMAIL_HOOK_TOKEN` from env.
-    pub fn from_args_or_env(args: &[String]) -> Result<Option<Self>> {
-        let mut iter = args.iter();
-        while let Some(arg) = iter.next() {
-            if let Some(value) = arg.strip_prefix("--hook-run=") {
-                return Ok(Some(Self::parse(value)?));
-            }
-            if arg == "--hook-run" {
-                let value = iter.next().context("`--hook-run` needs a token")?;
-                return Ok(Some(Self::parse(value)?));
-            }
-        }
+    /// Resolve `MOONMAIL_HOOK_TOKEN` from the process environment.
+    pub fn from_env() -> Result<Option<Self>> {
         if let Ok(value) = std::env::var(ENV_VAR)
             && !value.trim().is_empty()
         {

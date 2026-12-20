@@ -13,6 +13,8 @@ mod fonts;
 mod forward;
 mod history;
 mod hooks;
+#[cfg(test)]
+mod keymap_lint;
 mod layout;
 #[cfg(any(not(target_os = "macos"), test))]
 mod linux_menu;
@@ -167,14 +169,9 @@ fn run() -> Result<ExitCode> {
             return Ok(ExitCode::SUCCESS);
         },
         Some("mcp") => {
-            let token = agent::scope::HookToken::from_args_or_env(&args[1..])?;
+            let auth = agent::mcp::parse_auth(&args[1..])?;
             let stdin = std::io::stdin();
-            agent::mcp::serve_scoped(
-                &root,
-                token.as_ref(),
-                stdin.lock(),
-                std::io::stdout().lock(),
-            )?;
+            agent::mcp::serve_auth(&root, auth.as_ref(), stdin.lock(), std::io::stdout().lock())?;
             return Ok(ExitCode::SUCCESS);
         },
         Some("watch") => {

@@ -77,6 +77,15 @@ impl Mail {
             "partition_open" | "partition_field" | "partition_first" | "partition_next"
             | "partition_choose" => self.handle_partition(&action, &message)?,
             "agent_request" => self.handle_agent_request(&message)?,
+            "agent_access_toggle"
+            | "agent_key_create"
+            | "agent_key_rotate"
+            | "agent_key_revoke"
+            | "agent_key_delete"
+            | "agent_key_dismiss"
+            | "agent_perm_toggle"
+            | "agent_preset_apply"
+            | "agent_undo" => self.handle_agent_settings(&action, &message)?,
             "rule_preview" | "rule_save" | "rule_delete" | "rule_apply" | "rule_first"
             | "rule_next" => self.handle_rule(&action, &message)?,
             "hook_open" | "hook_preview" | "hook_save" | "hook_delete" | "hook_test"

@@ -241,18 +241,25 @@ local function approval_view(ask, layout)
 	return ui.column { class = "agent-approval", table.unpack(lines) }
 end
 
-local function activity_view(activity)
+local function activity_view(activity, layout)
 	local rows = {}
 	for index = #activity, 1, -1 do
 		local entry = activity[index]
 		local icon = if not entry.ok then "circle-x" elseif entry.writes then "pencil" else "eye"
 		local tone = if not entry.ok then "danger" elseif entry.writes then "accent" else "muted"
+		local meta = `{entry.tool} · {entry.source}`
+		if entry.action_id then meta = `{entry.action_id} · {meta}` end
 		table.insert(rows, ui.row { gap = "small", align = "start", class = "agent-log-row",
 			ui.icon { name = icon, size = "small", tone = tone },
 			ui.column { gap = "none", grow = true,
 				ui.text { entry.summary or "", size = "small", wrap = true, lines = 3 },
-				ui.text { `{entry.tool} · {entry.source}`, class = "agent-hint" },
+				ui.text { meta, class = "agent-hint" },
 			},
+			if entry.action_id and entry.undone then
+				ui.text { "Undone", size = "small", tone = "muted" }
+			elseif entry.action_id and entry.reversible then
+				layout_button { layout = layout, compact = true, label = "Undo", variant = "ghost", msg = { action = "agent_undo", action_id = entry.action_id }, to = "provider:mail" }
+			else nil,
 		})
 	end
 	if #rows == 0 then
@@ -347,7 +354,7 @@ return mod {
 		elseif state.page == "log" then
 			body = ui.column { grow = true, scroll = true, gap = "small", padding = "large",
 				ui.text { "Every Moonmail tool an agent called, newest first.", class = "agent-hint" },
-				activity_view((mail.agent and mail.agent.activity) or {}),
+				activity_view((mail.agent and mail.agent.activity) or {}, layout),
 			}
 		elseif not (mail.agent and mail.agent.dir) then
 			body = ui.column { grow = true, padding = "large",

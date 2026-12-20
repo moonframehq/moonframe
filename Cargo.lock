@@ -9039,6 +9039,7 @@ dependencies = [
  "rpassword",
  "rusqlite",
  "rustix 1.1.6",
+ "secrecy",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -9196,6 +9197,7 @@ dependencies = [
 name = "moonmail-store"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "flate2",
  "html2text",
  "mail-parser",
@@ -9203,6 +9205,7 @@ dependencies = [
  "moonmail-mime",
  "moonmail-search",
  "rusqlite",
+ "secrecy",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -9210,6 +9213,7 @@ dependencies = [
  "thiserror 2.0.21",
  "time",
  "tracing",
+ "uuid",
 ]
 
 [[package]]

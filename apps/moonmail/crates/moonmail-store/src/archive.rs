@@ -402,6 +402,28 @@ impl Archive {
             transaction.execute_batch(include_str!("jmap_expunge.sql"))?;
         }
         // Additive tables without a schema version of their own.
+        transaction.execute_batch(include_str!("agents.sql"))?;
+        for (table, column, spec) in [
+            ("agent_requests", "agent_id", "TEXT"),
+            ("activity", "agent_id", "TEXT"),
+            (
+                "agent_settings",
+                "assistant_dismissed",
+                "INTEGER NOT NULL DEFAULT 0",
+            ),
+        ] {
+            let exists: bool = transaction.query_row(
+                &format!(
+                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('{table}') WHERE name='{column}')"
+                ),
+                [],
+                |row| row.get(0),
+            )?;
+            if !exists {
+                transaction
+                    .execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {spec};"))?;
+            }
+        }
         transaction.execute_batch(include_str!("gmail_rest.sql"))?;
         transaction.execute_batch(include_str!("graph.sql"))?;
         transaction.execute_batch(include_str!("hooks.sql"))?;

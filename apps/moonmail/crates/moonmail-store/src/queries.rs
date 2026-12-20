@@ -172,6 +172,16 @@ impl Archive {
         } else if query.mailbox.is_none() {
             clauses.push(hide_mirrored(occurrences));
         }
+        if let Some(allowed) = &query.allowed_accounts {
+            if allowed.is_empty() {
+                return Ok(None);
+            }
+            let placeholders = vec!["?"; allowed.len()].join(",");
+            clauses.push(format!("m.account IN ({placeholders})"));
+            for acc in allowed {
+                arguments.push(acc.clone().into());
+            }
+        }
         match query.filter {
             ViewFilter::Unread => clauses.push(unread_flag.clone()),
             ViewFilter::Starred => clauses.push(starred_flag.clone()),

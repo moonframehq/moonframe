@@ -5,13 +5,91 @@
 //! writing one. Rewritten at each launch so it follows the running binary.
 
 use {
-    super::tools::TOOLS,
+    super::{access::known_accounts, tools::TOOLS},
     anyhow::Result,
+    moonmail_store::{AgentPreset, Archive},
+    secrecy::{ExposeSecret, SecretString},
     serde_json::json,
-    std::path::{Path, PathBuf},
+    std::{
+        io::Write,
+        path::{Path, PathBuf},
+    },
 };
 
 const GUIDE: &str = include_str!("guide.md");
+
+/// Built-in agent identity provisioned for Moonmail's embedded Assistant pane.
+/// Defaults to `read_only` so the assistant works out of the box without
+/// risking unintended writes; users can grant more capabilities or revoke it in
+/// Settings → Agents & MCP.
+pub const BUILTIN_ASSISTANT_NAME: &str = "Moonmail Assistant";
+
+/// Location of the built-in Assistant's `0o600` key file (outside `root/agent/`).
+pub fn assistant_key_path(root: &Path) -> PathBuf {
+    root.join("assistant-agent.key")
+}
+
+/// Write `secret` to `assistant-agent.key` with owner-only (`0o600`) permissions.
+pub fn write_assistant_key_file(root: &Path, secret: &SecretString) -> Result<()> {
+    let path = assistant_key_path(root);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    file.write_all(secret.expose_secret().as_bytes())?;
+    file.write_all(b"\n")?;
+    Ok(())
+}
+
+/// Delete `assistant-agent.key` if present (called on revoke/remove).
+pub fn remove_assistant_key_file(root: &Path) {
+    let _ = std::fs::remove_file(assistant_key_path(root));
+}
+
+/// Provision or verify the built-in Assistant agent key without ever
+/// resurrecting a user-revoked agent.
+fn ensure_assistant_key(root: &Path) -> Result<Option<PathBuf>> {
+    let mut archive = Archive::open(root)?;
+    let path = assistant_key_path(root);
+    match archive.agent_by_id_or_name(BUILTIN_ASSISTANT_NAME)? {
+        Some(existing) if !existing.is_active() => {
+            remove_assistant_key_file(root);
+            Ok(None)
+        },
+        Some(existing) => {
+            if let Ok(secret) = super::access::read_key_from_file(&path)
+                && archive
+                    .authenticate_agent(&secret)?
+                    .is_some_and(|authed| authed.id == existing.id)
+            {
+                return Ok(Some(path));
+            }
+            let (_, secret) = archive.rotate_agent_key(&existing.id)?;
+            write_assistant_key_file(root, &secret)?;
+            Ok(Some(path))
+        },
+        None => {
+            if archive.assistant_dismissed()? {
+                remove_assistant_key_file(root);
+                return Ok(None);
+            }
+            let accounts = known_accounts(root, &archive)?;
+            let (_, secret) =
+                archive.create_agent(BUILTIN_ASSISTANT_NAME, AgentPreset::ReadOnly, &accounts)?;
+            write_assistant_key_file(root, &secret)?;
+            Ok(Some(path))
+        },
+    }
+}
 
 pub(crate) fn instructions() -> String {
     GUIDE.replace("{TOOLS}", &tool_list())
@@ -20,8 +98,9 @@ pub(crate) fn instructions() -> String {
 pub fn prepare(root: &Path, demo: bool) -> Result<PathBuf> {
     let dir = root.join("agent");
     std::fs::create_dir_all(&dir)?;
+    let key_file = ensure_assistant_key(root)?;
     let exe = std::env::current_exe()?;
-    let command = write_wrapper(&dir, root, &exe, demo)?;
+    let command = write_wrapper(&dir, root, &exe, demo, key_file.as_deref())?;
     let guide = instructions();
     for name in ["AGENTS.md", "CLAUDE.md"] {
         write_if_changed(&dir.join(name), &guide)?;
@@ -107,12 +186,24 @@ fn write_if_changed(path: &Path, contents: &str) -> Result<()> {
 }
 
 #[cfg(not(windows))]
-fn write_wrapper(dir: &Path, root: &Path, exe: &Path, demo: bool) -> Result<PathBuf> {
+fn write_wrapper(
+    dir: &Path,
+    root: &Path,
+    exe: &Path,
+    demo: bool,
+    key_file: Option<&Path>,
+) -> Result<PathBuf> {
     let command = dir.join("moonmail");
+    let key_block = key_file.map_or_else(String::new, |path| {
+        format!(
+            "if [ -z \"${{MOONMAIL_AGENT_KEY:-}}\" ] && [ -z \"${{MOONMAIL_AGENT_KEY_FILE:-}}\" ] && [ -z \"${{MOONMAIL_HOOK_TOKEN:-}}\" ]; then\n  export MOONMAIL_AGENT_KEY_FILE={}\nfi\n",
+            quote(&path.display().to_string()),
+        )
+    });
     write_if_changed(
         &command,
         &format!(
-            "#!/bin/sh\n# Moonmail bound to this archive; regenerated at each launch.\n{}MOONMAIL_DATA_DIR={} exec {} \"$@\"\n",
+            "#!/bin/sh\n# Moonmail bound to this archive; regenerated at each launch.\n{key_block}{}MOONMAIL_DATA_DIR={} exec {} \"$@\"\n",
             if demo { "MOONMAIL_DEMO=1 " } else { "" },
             quote(&root.display().to_string()),
             quote(&exe.display().to_string()),
@@ -127,17 +218,29 @@ fn write_wrapper(dir: &Path, root: &Path, exe: &Path, demo: bool) -> Result<Path
 }
 
 #[cfg(windows)]
-fn write_wrapper(dir: &Path, root: &Path, exe: &Path, demo: bool) -> Result<PathBuf> {
+fn write_wrapper(
+    dir: &Path,
+    root: &Path,
+    exe: &Path,
+    demo: bool,
+    key_file: Option<&Path>,
+) -> Result<PathBuf> {
     let command = dir.join("moonmail.cmd");
     let demo_line = if demo {
         "set \"MOONMAIL_DEMO=1\"\r\n"
     } else {
         ""
     };
+    let key_line = key_file.map_or_else(String::new, |path| {
+        format!(
+            "if \"%MOONMAIL_AGENT_KEY%\"==\"\" if \"%MOONMAIL_AGENT_KEY_FILE%\"==\"\" if \"%MOONMAIL_HOOK_TOKEN%\"==\"\" set \"MOONMAIL_AGENT_KEY_FILE={}\"\r\n",
+            quote_cmd(&path.display().to_string()),
+        )
+    });
     write_if_changed(
         &command,
         &format!(
-            "@echo off\r\nrem Moonmail bound to this archive; regenerated at each launch.\r\n{demo_line}set \"MOONMAIL_DATA_DIR={}\"\r\n\"{}\" %*\r\n",
+            "@echo off\r\nrem Moonmail bound to this archive; regenerated at each launch.\r\n{key_line}{demo_line}set \"MOONMAIL_DATA_DIR={}\"\r\n\"{}\" %*\r\n",
             quote_cmd(&root.display().to_string()),
             quote_cmd(&exe.display().to_string()),
         ),

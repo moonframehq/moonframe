@@ -251,3 +251,55 @@ pub(crate) fn set_one(db: &Connection, id: MessageId, keyword: &str, value: bool
     }
     Ok(())
 }
+
+/// Restore or update a validated canonical keyword on ONE specific folder
+/// occurrence `(mailbox_id, id)` inside a caller-owned transaction (used by
+/// per-occurrence undo so differing per-folder tags are never spread across copies).
+pub(crate) fn set_one_occurrence(
+    db: &Connection,
+    mailbox_id: i64,
+    id: MessageId,
+    keyword: &str,
+    value: bool,
+) -> Result<()> {
+    let moving: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM move_operations WHERE message_id=?1 AND state IN ('queued','running','unknown'))",
+        [id.0 as i64],
+        |r| r.get(0),
+    )?;
+    if moving {
+        return Err(Error::Invalid(
+            "Finish or cancel pending transfers before editing keywords",
+        ));
+    }
+    if value {
+        let full: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM occurrence_keywords WHERE mailbox_id=?1 AND message_id=?2 GROUP BY mailbox_id HAVING COUNT(*)>=128 AND SUM(keyword=?3)=0)",
+            params![mailbox_id, id.0 as i64, keyword],
+            |r| r.get(0),
+        )?;
+        if full {
+            return Err(Error::Invalid("At most 128 keywords per occurrence"));
+        }
+    }
+    db.execute(
+        "DELETE FROM keyword_operations WHERE gmail=0 AND mailbox_id=?1 AND keyword=?3 AND EXISTS(SELECT 1 FROM occurrences o WHERE o.mailbox_id=?1 AND o.message_id=?2 AND o.epoch=keyword_operations.epoch AND o.uid=keyword_operations.uid)",
+        params![mailbox_id, id.0 as i64, keyword],
+    )?;
+    db.execute(
+        "INSERT INTO keyword_operations(mailbox_id,epoch,uid,keyword,value) SELECT mailbox_id,epoch,uid,?3,?4 FROM occurrences WHERE mailbox_id=?1 AND message_id=?2 AND uid IS NOT NULL",
+        params![mailbox_id, id.0 as i64, keyword, value],
+    )?;
+    if value {
+        db.execute(
+            "INSERT OR IGNORE INTO occurrence_keywords SELECT mailbox_id,message_id,?3 FROM occurrences WHERE mailbox_id=?1 AND message_id=?2",
+            params![mailbox_id, id.0 as i64, keyword],
+        )?;
+    } else {
+        db.execute(
+            "DELETE FROM occurrence_keywords WHERE mailbox_id=?1 AND message_id=?2 AND keyword=?3",
+            params![mailbox_id, id.0 as i64, keyword],
+        )?;
+    }
+    Ok(())
+}

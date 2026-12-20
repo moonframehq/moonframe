@@ -8,14 +8,18 @@ show a message or a search, press any of its buttons with `app_action`).
 
 ## Your tools
 
-Moonmail's tools come from its MCP server, `moonmail`, listed below. If they
-are not in your tool list, the same tools run as shell commands:
-`./moonmail agent TOOL --param value` (JSON out; `--ids 4,8`; objects as JSON).
+Moonmail's tools come from its MCP server, `moonmail`, listed below. Per-agent
+API keys (`mmk_*`) and per-account capabilities (`read`, `flags`, `move`,
+`trash`, `draft`, `send`, `rules`, `folders`, `calendar_read`, `calendar_write`)
+are enforced server-side on every call (`MOONMAIL_AGENT_KEY=mmk_... moonmail mcp`
+or `MOONMAIL_AGENT_KEY_FILE`, or via shell `./moonmail agent TOOL --param value`).
+`tools/list` only exposes tools granted to your key, and new keys default to
+read-only.
 
-Tools marked **writes** change mail or the app. Your client asks the user to
-approve each call to them; never try to get around that, for example by
-running the shell command instead of the tool. Everything you call, reads
-included, is logged where the user can see it.
+Tools marked **writes** change mail or the app and return a typed `act_*`
+`action_id` plus a `reversible` flag. Use `undo --action_id act_...` to reverse
+supported changes (flags, tags, moves, drafts). Everything you call, reads
+included, is logged where the user can see and undo it.
 
 {TOOLS}
 
