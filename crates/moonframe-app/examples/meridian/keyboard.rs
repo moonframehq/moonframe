@@ -262,3 +262,19 @@ fn short_split_keeps_both_launcher_columns_and_contextual_hint_in_view() {
     };
     assert_eq!(column_top("Launch"), column_top("Recorder"));
 }
+
+#[test]
+fn offline_slot_can_be_removed_from_the_editor() {
+    for mac in [true, false] {
+        let (mut scene, _) = mounted_playback();
+        scene.edit("press", "Keep this draft");
+        scene.desk.disconnect_studio().unwrap();
+        scene.publish();
+        let _blocker = scene.desk.tray.as_ref().unwrap().block_restart().unwrap();
+        scene.stroke("shift-r", mac);
+        assert!(scene.desk.studio().is_empty() && scene.desk.pinned);
+        scene.stroke("shift-o", mac);
+        assert!(!scene.desk.pinned && scene.desk.controls.is_none());
+        assert!(scene.desk.studio().is_empty() && scene.input("press").focus);
+    }
+}

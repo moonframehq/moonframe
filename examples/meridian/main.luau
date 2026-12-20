@@ -130,7 +130,8 @@ end
 -- Resolve the same stamped command as the visible control. In particular,
 -- never fall back to Studio when the mounted view is hidden or revoked.
 local function recorderKey(d: Desk, kind: string, delta: number?): Data
-	if d.carry or d.studio == "" then return nil end
+	-- Artwork owns its slot even when Studio could not restart.
+	if d.carry or (d.studio == "" and kind ~= "close") then return nil end
 	local function seek(sound: Sound): number
 		return math.clamp(sound.ms + (delta or 0), 0, sound.duration)
 	end
