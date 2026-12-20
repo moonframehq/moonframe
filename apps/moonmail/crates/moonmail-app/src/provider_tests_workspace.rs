@@ -446,7 +446,8 @@ fn connect_live_maildir_from_picker_and_resume_on_launch() -> Result<()> {
     mail.handle(data(json!({"action":"select","id":id})))?;
     mail.handle(data(json!({"action":"star"})))?;
     wait(&mail)?;
-    assert!(tree.path().join("cur/synthetic:2,FS").exists());
+    let sep = crate::live_maildir::FLAG_SEPARATOR;
+    assert!(tree.path().join(format!("cur/synthetic{sep}FS")).exists());
     assert!(mail.archive()?.detail(id)?.summary.starred);
     Ok(())
 }

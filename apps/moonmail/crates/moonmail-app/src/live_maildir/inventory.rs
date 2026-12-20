@@ -1,27 +1,111 @@
 //! Read only published files. Every traversed directory participates in the
 //! completeness check, including container directories where folders can move.
 use {
+    super::FLAG_SEPARATOR,
     anyhow::{Context, Result, ensure},
     std::{
         collections::{BTreeMap, HashSet},
-        fs,
-        os::unix::fs::MetadataExt,
-        path::{Path, PathBuf},
+        fs::{self, File},
+        path::{Component, Path, PathBuf},
     },
 };
 
-pub(super) fn identity(m: &fs::Metadata) -> String {
+#[cfg(unix)]
+fn unix_identity(m: &fs::Metadata) -> String {
+    use std::os::unix::fs::MetadataExt;
     format!("{}:{}", m.dev(), m.ino())
 }
 
-pub(super) fn fingerprint(m: &fs::Metadata) -> String {
+#[cfg(unix)]
+fn unix_fingerprint(m: &fs::Metadata) -> String {
+    use std::os::unix::fs::MetadataExt;
     format!(
         "{}:{}:{}:{}",
-        identity(m),
+        unix_identity(m),
         m.len(),
         m.mtime(),
         m.mtime_nsec()
     )
+}
+
+#[cfg(windows)]
+fn open_windows_node(path: &Path) -> std::io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    File::options()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn fallback_stamp(m: &fs::Metadata) -> String {
+    let modified = m
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    format!("{}:{modified}", m.len())
+}
+
+#[cfg(unix)]
+pub(super) fn identity_of(path: &Path) -> Result<String> {
+    Ok(unix_identity(&fs::symlink_metadata(path)?))
+}
+
+#[cfg(windows)]
+pub(super) fn identity_of(path: &Path) -> Result<String> {
+    let file = open_windows_node(path)?;
+    let info = winapi_util::file::information(&file)?;
+    Ok(format!(
+        "{}:{}",
+        info.volume_serial_number(),
+        info.file_index()
+    ))
+}
+
+#[cfg(not(any(unix, windows)))]
+pub(super) fn identity_of(path: &Path) -> Result<String> {
+    Ok(fallback_stamp(&fs::symlink_metadata(path)?))
+}
+
+#[cfg(unix)]
+pub(super) fn fingerprint_of(path: &Path) -> Result<String> {
+    Ok(unix_fingerprint(&fs::symlink_metadata(path)?))
+}
+
+#[cfg(windows)]
+pub(super) fn fingerprint_of(path: &Path) -> Result<String> {
+    let file = open_windows_node(path)?;
+    fingerprint_file(&file)
+}
+
+#[cfg(not(any(unix, windows)))]
+pub(super) fn fingerprint_of(path: &Path) -> Result<String> {
+    Ok(fallback_stamp(&fs::symlink_metadata(path)?))
+}
+
+#[cfg(unix)]
+pub(super) fn fingerprint_file(file: &File) -> Result<String> {
+    Ok(unix_fingerprint(&file.metadata()?))
+}
+
+#[cfg(windows)]
+pub(super) fn fingerprint_file(file: &File) -> Result<String> {
+    let info = winapi_util::file::information(file)?;
+    Ok(format!(
+        "{}:{}:{}:{}",
+        info.volume_serial_number(),
+        info.file_index(),
+        info.file_size(),
+        info.last_write_time().unwrap_or(0)
+    ))
+}
+
+#[cfg(not(any(unix, windows)))]
+pub(super) fn fingerprint_file(file: &File) -> Result<String> {
+    Ok(fallback_stamp(&file.metadata()?))
 }
 
 pub(super) struct Entry {
@@ -48,13 +132,13 @@ impl Inventory {
         };
         let meta = fs::symlink_metadata(root)?;
         ensure!(
-            meta.is_dir() && identity(&meta) == device,
+            meta.is_dir() && identity_of(root)? == device,
             "Maildir root changed"
         );
         scan.visit(root, root)?;
         scan.validate()?;
         ensure!(
-            identity(&fs::symlink_metadata(root)?) == device,
+            identity_of(root)? == device,
             "Maildir root changed during scan"
         );
         Ok(scan)
@@ -63,7 +147,7 @@ impl Inventory {
     pub fn validate(&self) -> Result<()> {
         for (path, stamp) in &self.directories {
             ensure!(
-                fingerprint(&fs::symlink_metadata(path)?) == *stamp,
+                fingerprint_of(path)? == *stamp,
                 "Maildir changed during scan"
             );
         }
@@ -73,7 +157,8 @@ impl Inventory {
     fn directory(&mut self, path: &Path) -> Result<fs::ReadDir> {
         let meta = fs::symlink_metadata(path)?;
         ensure!(meta.is_dir(), "Expected Maildir directory");
-        self.directories.push((path.to_owned(), fingerprint(&meta)));
+        self.directories
+            .push((path.to_owned(), fingerprint_of(path)?));
         Ok(fs::read_dir(path)?)
     }
 
@@ -97,26 +182,31 @@ impl Inventory {
                 "Incomplete Maildir at {}",
                 path.display()
             );
-            let relative = path
+            let rel_parts: Vec<&str> = path
                 .strip_prefix(root)?
-                .to_str()
-                .context("Maildir folder name must be UTF-8")?;
-            let folder = if relative.is_empty() {
+                .components()
+                .map(|component| match component {
+                    Component::Normal(part) => {
+                        part.to_str().context("Maildir folder name must be UTF-8")
+                    },
+                    _ => anyhow::bail!("Invalid Maildir relative path"),
+                })
+                .collect::<Result<_>>()?;
+            let relative = rel_parts.join("/");
+            let folder = if rel_parts.is_empty() {
                 "INBOX".to_owned()
             } else {
-                relative
-                    .split('/')
+                rel_parts
+                    .iter()
                     .map(|part| {
                         part.strip_prefix('.')
-                            .map_or_else(|| part.to_owned(), |s| s.replace('.', "/"))
+                            .map_or_else(|| (*part).to_owned(), |s| s.replace('.', "/"))
                     })
                     .collect::<Vec<_>>()
                     .join("/")
             };
             ensure!(
-                self.folders
-                    .insert(folder.clone(), relative.to_owned())
-                    .is_none(),
+                self.folders.insert(folder.clone(), relative).is_none(),
                 "Ambiguous Maildir folder name"
             );
             let mut stems = HashSet::new();
@@ -132,22 +222,26 @@ impl Inventory {
                         .file_name()
                         .into_string()
                         .map_err(|_| anyhow::anyhow!("Maildir filename must be UTF-8"))?;
-                    let (stem, info) = name.split_once(":2,").unwrap_or((&name, ""));
+                    let (stem, info) = name.split_once(FLAG_SEPARATOR).unwrap_or((&name, ""));
                     ensure!(
-                        !stem.is_empty() && !stem.contains(':') && stems.insert(stem.to_owned()),
+                        !stem.is_empty()
+                            && !stem.contains(':')
+                            && (!cfg!(windows) || !stem.contains(';'))
+                            && stems.insert(stem.to_owned()),
                         "Ambiguous or unsupported Maildir filename"
                     );
                     let (flags, extension) =
                         info.find(',').map_or((info, ""), |n| info.split_at(n));
-                    let meta = fs::symlink_metadata(item.path())?;
+                    let item_path = item.path();
+                    let meta = fs::symlink_metadata(&item_path)?;
                     ensure!(meta.is_file(), "Maildir entry changed");
                     self.entries.push(Entry {
-                        path: item.path(),
+                        fingerprint: fingerprint_of(&item_path)?,
+                        path: item_path,
                         folder: folder.clone(),
                         stem: stem.into(),
                         flags: flags.into(),
                         extension: extension.into(),
-                        fingerprint: fingerprint(&meta),
                     });
                 }
             }

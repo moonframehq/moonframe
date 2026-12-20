@@ -15,7 +15,7 @@ mod hooks;
 #[cfg(test)]
 mod keymap_lint;
 mod layout;
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(not(target_os = "macos"), test))]
 mod linux_menu;
 mod list_source;
 mod live_maildir;
@@ -231,7 +231,7 @@ fn run() -> Result<ExitCode> {
     let sync_for_mail = sync.clone();
     let calendar = provider::CalendarSlot::new(root.clone(), demo);
     let mail_calendar = calendar.clone();
-    #[cfg(any(target_os = "linux", test))]
+    #[cfg(any(not(target_os = "macos"), test))]
     let app = app.view("application-menu", |init, window, cx| {
         linux_menu::Bar::new(init.props(), window, cx)
     });

@@ -5866,11 +5866,12 @@ version = "0.1.0"
 dependencies = [
  "ammonia",
  "anyhow",
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "core-text",
  "css-inline",
  "flate2",
+ "fontdb 0.24.0",
  "fs2",
  "image",
  "kuchikiki",
@@ -5900,6 +5901,7 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+ "winapi-util",
 ]
 
 [[package]]
@@ -5942,7 +5944,7 @@ dependencies = [
 name = "moonmail-crypto"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "mail-builder",
  "mailparse",
  "moonmail-core",
@@ -5970,7 +5972,7 @@ dependencies = [
 name = "moonmail-network"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "fs2",
  "imap",
@@ -6024,7 +6026,7 @@ dependencies = [
 name = "moonmail-store"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "flate2",
  "html2text",
  "mail-parser",
@@ -6047,7 +6049,7 @@ dependencies = [
 name = "moonmail-test-maild"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "imap-codec",
  "rcgen",
  "rustls",

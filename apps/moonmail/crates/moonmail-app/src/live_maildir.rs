@@ -1,7 +1,7 @@
 //! Polling coalesces deliveries and rename bursts on one connection-owning worker.
 use {
     anyhow::{Context, Result, ensure},
-    inventory::{Entry, Inventory, fingerprint, identity},
+    inventory::{Entry, Inventory, fingerprint_file, fingerprint_of, identity_of},
     moonmail_mime::StalwartParser,
     moonmail_store::{
         Archive, ArchiveWriterHandle, FileBlobs, IncomingMessage, MaildirAccount, MaildirFile,
@@ -9,7 +9,6 @@ use {
     },
     std::{
         collections::{HashMap, HashSet},
-        fs,
         path::Path,
     },
 };
@@ -21,6 +20,10 @@ mod worker;
 // keep-sorted end
 use delivery::{read_delivery, write_flags};
 pub use worker::Worker;
+
+/// Standard Maildir uses `:2,` on Unix; Windows forbids `:` in filenames, so
+/// Windows Maildir conventions use `;2,`.
+pub(crate) const FLAG_SEPARATOR: &str = if cfg!(windows) { ";2," } else { ":2," };
 
 #[cfg(test)]
 pub fn attach(root: &Path, path: &Path) -> Result<()> {
@@ -44,7 +47,7 @@ fn validate_attach(root: &Path, path: &Path) -> Result<(String, String)> {
         !path.starts_with(&archive) && !archive.starts_with(&path),
         "Choose a Maildir outside the archive"
     );
-    let device = identity(&fs::metadata(&path)?);
+    let device = identity_of(&path)?;
     ensure!(
         !Inventory::read(&path, &device)?.folders.is_empty(),
         "No complete Maildir found"
@@ -162,7 +165,7 @@ fn reconcile(archive: &mut Archive, blobs: &FileBlobs, account: &MaildirAccount)
             write_flags(entry, desired)?;
         } else {
             ensure!(
-                fingerprint(&fs::symlink_metadata(&entry.path)?) == entry.fingerprint,
+                fingerprint_of(&entry.path)? == entry.fingerprint,
                 "Maildir entry changed before observation"
             );
         }
@@ -303,7 +306,7 @@ fn reconcile_with_writer(
             write_flags(entry, desired)?;
         } else {
             ensure!(
-                fingerprint(&fs::symlink_metadata(&entry.path)?) == entry.fingerprint,
+                fingerprint_of(&entry.path)? == entry.fingerprint,
                 "Maildir entry changed before observation"
             );
         }
