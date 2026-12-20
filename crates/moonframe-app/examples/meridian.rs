@@ -2,6 +2,8 @@
 // keep-sorted start
 #[path = "meridian/mount.rs"]
 mod mount;
+#[path = "meridian/session.rs"]
+mod session;
 #[path = "meridian/shelf.rs"]
 mod shelf;
 #[path = "meridian/sound.rs"]
@@ -9,6 +11,8 @@ mod sound;
 #[cfg(test)]
 #[path = "meridian/tests.rs"]
 mod tests;
+#[path = "meridian/transfer.rs"]
+mod transfer;
 // keep-sorted end
 
 use {
@@ -46,6 +50,10 @@ const TAB: i32 = 30;
 
 struct Desk {
     layout: Layout,
+    project: session::Project,
+    carry: Option<transfer::Carry>,
+    ticket: u32,
+    note_home: Option<Point>,
     moving: Option<(WindowId, Point)>,
     pulling: bool,
     sound: sound::Deck,
@@ -77,6 +85,10 @@ impl Desk {
         layout.add_screen(SOUND);
         let mut desk = Self {
             layout,
+            project: session::Project::default(),
+            carry: None,
+            ticket: 1,
+            note_home: None,
             moving: None,
             pulling: false,
             sound: sound::Deck::default(),
@@ -133,6 +145,7 @@ impl Desk {
 
     fn arrange(&mut self) {
         self.moving = None;
+        self.note_home = None;
         for (screen, id, rect) in self.frames() {
             if self.layout.window_rect(id).is_some() {
                 self.layout.set_window_rect(id, rect);
@@ -159,6 +172,9 @@ impl Desk {
         if !self.layout.resize_output(Rect::new(0, 0, w, h)) {
             return false;
         }
+        self.return_note();
+        let keyboard = self.carry.is_some_and(transfer::Carry::keyboard);
+        self.retire();
         self.pulling = false;
         self.moving = None;
         for ((_, id, mut rect), (_, _, base)) in self.frames().into_iter().zip(old) {
@@ -171,11 +187,21 @@ impl Desk {
         }
         if split {
             self.peek();
+            if keyboard {
+                self.pickup_key();
+            }
         }
         true
     }
 
+    fn return_note(&mut self) {
+        if let Some(home) = self.note_home.take() {
+            self.layout.move_window(WindowId(3), home);
+        }
+    }
+
     fn cancel(&mut self) {
+        self.return_note();
         self.pulling = false;
         self.moving = None;
         self.layout.cancel_drag();
@@ -197,11 +223,27 @@ impl Desk {
         self.cancel();
         self.layout.begin_drag(0);
         self.layout.drag_to(self.layout.output().height * 47 / 100);
+        // Keep the actual editor mounted while the divider would clip it.
+        // Its temporary position is never a saved layout change.
+        let id = WindowId(3);
+        let out = self.layout.output();
+        let height = out.height - self.layout.offset_y();
+        if self.layout.front() == Some(ART)
+            && self.layout.focused() == Some(id)
+            && let Some(r) = self.layout.window_rect(id)
+            && r.y + r.height > height
+        {
+            self.note_home = Some(Point::new(r.x, r.y));
+            self.layout
+                .move_window(id, Point::new(26, (height - r.height - 12).max(BAR)));
+        }
     }
 
     fn restore(&mut self, storage: Option<PathBuf>) {
         self.pinned = storage.as_deref().is_some_and(mount::restore);
         self.storage = storage;
+        self.open_owner(ART, true);
+        self.open_owner(SOUND, true);
     }
 
     fn studio(&self) -> &str {
@@ -217,6 +259,7 @@ impl Desk {
         if let Some(view) = self.controls.take() {
             view.close();
         }
+        self.forget_studio();
         self.sound = sound::Deck::default();
         self.collapsed = false;
         self.menu = "";
@@ -231,7 +274,10 @@ impl Desk {
         if self.tray.is_none() {
             self.tray = Some(shelf::Tray::new()?);
         }
-        self.tray.as_mut().ok_or(Error::Unavailable)?.start()
+        self.tray.as_mut().ok_or(Error::Unavailable)?.start()?;
+        self.open_owner(SOUND, false);
+        self.save_screen(SOUND);
+        Ok(())
     }
 
     fn pin(&mut self, pinned: bool) -> Result<(), Error> {
@@ -376,8 +422,15 @@ impl Desk {
     }
 
     fn event(&mut self, m: &Data) -> bool {
-        if !self.handle(m) {
+        let before = self.notice;
+        let carrying = self.carry.is_some();
+        let moving = self.moving;
+        let pulling = self.pulling;
+        if !self.handle(m) && before == self.notice && carrying == self.carry.is_some() {
             return false;
+        }
+        if self.storage.is_some() {
+            self.checkpoint_event(m, moving, pulling, carrying);
         }
         self.sync(false);
         true
@@ -391,7 +444,35 @@ impl Desk {
         if studio.is_some_and(|id| id != self.studio()) {
             return false;
         }
+        if let Some(op @ ("pickup" | "drag-clip" | "drop-play" | "drop-pin")) = action {
+            return self.transfer(op, m);
+        }
+        if self.carry.is_some() {
+            match action {
+                Some("cancel") => {
+                    self.retire();
+                    return true;
+                },
+                Some(
+                    "restart" | "cycle" | "peek" | "launch" | "arrange" | "next-clip" | "sound"
+                    | "launcher" | "shelf" | "pointer",
+                ) => self.retire(),
+                Some("resize" | "focus") => {},
+                _ => return false,
+            }
+        }
         match action {
+            Some("next-clip")
+                if studio.is_some_and(|s| !s.is_empty())
+                    && self.menu.is_empty()
+                    && self
+                        .layout
+                        .visible_windows(SOUND)
+                        .any(|w| w.id == WindowId(5)) =>
+            {
+                self.sound
+                    .select((self.sound.track() + 1) % sound::NAMES.len());
+            },
             Some("restart") if studio.is_some() => {
                 self.notice = match self.restart() {
                     Ok(()) => "Studio restarted · Playback stopped",
@@ -404,7 +485,11 @@ impl Desk {
                 return false;
             },
             Some("close") if studio.is_none() => return false,
-            Some("resize") => return self.resize(number(m, "width"), number(m, "height")),
+            Some("resize") => {
+                // Luau has taken its initial state by the first measurement.
+                self.release_seed();
+                return self.resize(number(m, "width"), number(m, "height"));
+            },
             Some("launcher" | "shelf") => {
                 let next = if action == Some("launcher") {
                     "launcher"
@@ -452,7 +537,21 @@ impl Desk {
             Some("cancel") => self.cancel(),
             Some("peek") if self.layout.dragging() => self.cancel(),
             Some("peek") => self.peek(),
-            Some("focus") => return self.layout.focus(WindowId(number(m, "id") as u64)),
+            Some("focus") => {
+                let id = number(m, "id");
+                if let Some(value) = m.get("draft").and_then(Data::as_str) {
+                    if id == 6 && studio.is_none() {
+                        return false;
+                    }
+                    self.save_note(id, value);
+                }
+                if matches!(id, 1 | 2) && m.get("proof").is_some() {
+                    self.project.print = number(m, "proof").clamp(1, 6);
+                    self.project.zoom = m.get("zoom").and_then(Data::as_bool).unwrap_or(false);
+                    self.save_screen(ART);
+                }
+                return self.layout.focus(WindowId(id as u64));
+            },
             Some("sound") => {
                 if !self
                     .layout
@@ -461,7 +560,11 @@ impl Desk {
                 {
                     return false;
                 }
-                self.layout.focus(WindowId(number(m, "id") as u64));
+                if m.get("op").and_then(Data::as_str) != Some("track")
+                    || self.layout.focused() != Some(WindowId(3))
+                {
+                    self.layout.focus(WindowId(number(m, "id") as u64));
+                }
                 self.sound.command(m);
             },
             Some("pointer") => return self.pointer(m),
@@ -494,6 +597,7 @@ impl Desk {
                 };
                 if hit.screen_local.y < BAR && Some(hit.screen) == self.layout.front() {
                     // Re-grab a latched split without jumping at the new anchor.
+                    self.return_note();
                     let offset = self.layout.offset_y();
                     self.layout.cancel_drag();
                     self.layout.begin_drag(-offset);
@@ -540,7 +644,10 @@ impl Desk {
                 {
                     p.y = p.y.min((s.clip.height - TAB).max(origin.y));
                 }
-                self.layout.move_window(id, p)
+                if id == WindowId(3) && p != origin {
+                    self.note_home = None;
+                }
+                self.layout.move_window(id, p) || up
             },
             _ => false,
         }
@@ -549,6 +656,12 @@ impl Desk {
     // Capture the same messages as a user, in an isolated in-memory session.
     fn capture(&mut self) {
         match std::env::var("MERIDIAN_START").as_deref() {
+            Ok("carry") => {
+                self.layout.focus(WindowId(3));
+                self.sound.select(1);
+                self.peek();
+                self.pickup_key();
+            },
             Ok("launcher") => self.menu = "launcher",
             Ok(mode @ ("shelf" | "mounted" | "restart")) => {
                 let studio = Data::from(self.studio());
@@ -625,6 +738,12 @@ impl Desk {
             ("split", l.dragging().into()),
             ("pulling", self.pulling.into()),
             ("studio", self.studio().into()),
+            ("seed", self.seed()),
+            ("ticket", Data::Integer(self.ticket as i64)),
+            (
+                "carry",
+                self.carry.map_or(Data::Nil, transfer::Carry::snapshot),
+            ),
             ("sound", self.sound.snapshot()),
             (
                 "tracks",

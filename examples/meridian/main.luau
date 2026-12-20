@@ -6,7 +6,9 @@ type Tool = { mount: string, version: number, seq: string, sound: Sound }
 type Item = { item: string, label: string }
 type Panel = { id: number, focused: boolean, x: number, y: number, width: number, height: number }
 type Screen = { art: boolean, top: number, height: number, windows: { Panel } }
-type Desk = { studio: string, width: number, height: number, art: boolean, offset: number, bar: number, tab: number,
+type Carry = { name: string, x: number, playX: number, y: number, width: number, height: number,
+	keyboard: boolean, overPin: boolean, overPlay: boolean }
+type Desk = { seed: { print: number, zoom: boolean, press: string?, log: string? }, ticket: number, carry: Carry?, studio: string, width: number, height: number, art: boolean, offset: number, bar: number, tab: number,
 	split: boolean, pulling: boolean, screens: { Screen }, sound: Sound,
 	pinned: boolean, connected: boolean, tracks: { string }, tool: Tool?, toolHeight: number,
 	menu: string, notice: string, items: { Item } }
@@ -19,9 +21,15 @@ local icons = { "layers", "images", "pencil-line", "audio-lines", "folder", "not
 -- Key bindings are static. Stamp keyboard actions with the instance in
 -- the last rendered snapshot. Pointer callbacks retain their original stamp.
 local currentStudio = ""
+local ticket = 0
+local initial: State? = nil
 local keys: { [string]: any } = {
 	["secondary-j"] = { action = "cycle" }, ["secondary-k"] = { action = "peek" },
 	["secondary-l"] = { action = "launcher" }, ["secondary-b"] = { action = "shelf" },
+	["secondary-shift-c"] = { action = "next-clip", shortcut = true },
+	["secondary-shift-d"] = { action = "pickup", shortcut = true },
+	["secondary-shift-i"] = { action = "drop-pin", shortcut = true },
+	["secondary-shift-p"] = { action = "drop-play", shortcut = true },
 	["secondary-shift-s"] = { action = "stage", shortcut = true },
 	["secondary-shift-r"] = { action = "restart", shortcut = true }, escape = { action = "cancel" },
 }
@@ -158,11 +166,12 @@ local function notes(s: State, id: number, h: number, focused: boolean, studio: 
 				select = { focus = id, studio = if art then nil else studio }, keys = keys, multiline = true, rows = math.clamp(math.floor((h - 86) / 22), 1, 20),
 				style = { background = "#fff8dd", color = ink, size = 14, border = false } },
 		},
-		foot(icon("pencil", 12), label("Session only", 11, "medium", muted), fill(), label(#value .. " B", 11, "medium", muted, true))
+		foot(icon("pencil", 12), label("Local draft", 11, "medium", muted), fill(), label(#value .. " B", 11, "medium", muted, true))
 	}
 end
 
-local function files(sound: Sound, tracks: { string }, studio: string): Element
+local function files(d: Desk): Element
+	local sound, tracks, studio = d.sound, d.tracks, d.studio
 	local items: { Child } = {}
 	for i, name in tracks do
 		local active = i == sound.track
@@ -175,7 +184,13 @@ local function files(sound: Sound, tracks: { string }, studio: string): Element
 		})
 	end
 	return ui.column { grow = true, style = { gap = 0 },
-		strip(icon("folder-open"), label("Field studies", 13, "semibold"), fill(), label("03", 12, "medium", muted, true)),
+		if d.split then ui.row { key = "carry", height = 39, shrink = false, align = "center", cursor = "move",
+			to = "provider:meridian", pointer = { action = "drag-clip", studio = studio, ticket = d.ticket, clip = sound.track },
+			tooltip = "Drag the selected clip into Artwork   ·   ⌘ / Ctrl ⇧ D",
+			style = { padding = { x = 12 }, gap = 8, background = gold },
+			icon("grip-vertical"), label("Drag " .. sound.name .. ".wav", 13, "bold"), fill(),
+			label("⌘ / Ctrl ⇧ D", 11, "bold"),
+		} else strip(icon("folder-open"), label("Field studies", 13, "semibold"), fill(), label("Split to carry", 12, "medium", muted)),
 		ui.column { grow = true, style = { gap = 0 }, table.unpack(items) },
 		foot(label("Synthesized  ·  48 kHz mono", 11, "medium", muted))
 	}
@@ -233,7 +248,7 @@ local function content(s: State, id: number, w: number, h: number, d: Desk, focu
 			label("Studio offline", 15, "bold"), action("Restart Studio", { action = "restart", studio = d.studio }, true) }
 	end
 	if id == 4 then return recorder(sound, w, h, d) end
-	if id == 5 then return files(sound, d.tracks, d.studio) end
+	if id == 5 then return files(d) end
 	return notes(s, id, h, focused, d.studio)
 end
 
@@ -344,6 +359,21 @@ local function popover(d: Desk): Element
 			shadow = "0 8px 20px #00000070" }, table.unpack(rows) }
 end
 
+local function destination(c: Carry, play: boolean, d: Desk): Element
+	local active = if play then c.overPlay else c.overPin
+	local hint = if c.keyboard then (if play then "⌘ / Ctrl ⇧ P" else "⌘ / Ctrl ⇧ I") else "Drop here"
+	return ui.column { float = { left = if play then c.playX else c.x, top = c.y },
+		pointer = if c.keyboard then { action = if play then "drop-play" else "drop-pin", studio = d.studio, ticket = d.ticket } else nil,
+		cursor = if c.keyboard then "pointer" else nil,
+		width = c.width, height = c.height, align = "center", justify = "center",
+		style = { gap = 4, background = if active then gold else "#fff8dd",
+			border = true, border_color = ink, radius = 6, shadow = "0 4px 14px #00000060" },
+		ui.row { align = "center", style = { gap = 6 },
+			icon(if play then "play" else "pin"), label(if play then "Play" else "Pin paused", 15, "bold") },
+		label(c.name .. "   ·   " .. hint, 12, "semibold", muted),
+	}
+end
+
 local function send(s: State, m: Data): (State, { any })
 	return s, { { to = "provider:meridian", msg = m } }
 end
@@ -353,7 +383,7 @@ return mod<<State>> {
 	window = { size = { width = 1180, height = 780 }, remember = false },
 	keys = keys,
 	init = function()
-		return { print = 1, zoom = false,
+		return { print = 0, zoom = false,
 			press = "Keep the sun in vermilion.\nTry warm stock for the first run.",
 			log = "Wind from the west. Breakwater for side A.\nLeave two seconds of room tone." }
 	end,
@@ -361,10 +391,14 @@ return mod<<State>> {
 		if type(m) ~= "table" or (m.button and m.button ~= "left") then return end
 		if m.phase and m.phase ~= "down" then return end
 		if m.studio and m.studio ~= currentStudio then return end
+		if s.print == 0 and initial then
+			s = table.clone(initial)
+			initial = nil
+		end
 		if m.action then
 			return send(s, { action = m.action, width = m.width, height = m.height, id = m.id,
 				studio = if m.shortcut then currentStudio else m.studio,
-				item = m.item, op = m.op, mount = m.mount, version = m.version, seq = m.seq,
+				ticket = m.ticket or ticket, item = m.item, op = m.op, mount = m.mount, version = m.version, seq = m.seq,
 				ms = if m.op == "seek" then math.clamp(m.x, 0, 1) * m.duration else nil })
 		end
 		if m.op or m.seek then
@@ -376,17 +410,30 @@ return mod<<State>> {
 		elseif m.print then s.print = m.print
 		elseif m.step then s.print = (s.print - 1 + m.step) % 6 + 1
 		elseif m.zoom ~= nil then s.zoom = m.zoom end
-		return send(s, { action = "focus", studio = m.studio, id = m.focus or m.id or m.edit })
+		return send(s, { action = "focus", studio = m.studio, id = m.focus or m.id or m.edit,
+			draft = if m.edit then m.value else nil, proof = s.print, zoom = s.zoom })
 	end,
 	view = function(s: State, app)
 		local d: Desk? = app.meridian
 		if not d or not d.screens then return ui.text { "Waiting for the Meridian host…" } end
 		currentStudio = d.studio
+		ticket = d.ticket
+		if s.print == 0 then
+			s = { print = d.seed.print, zoom = d.seed.zoom, press = d.seed.press or s.press, log = d.seed.log or s.log }
+			initial = s
+		end
 		local layers: { Child } = { ui.column { float = "fill", scroll = true, scrollbar = false, measure = { action = "resize" } } }
 		for _, screen in d.screens do table.insert(layers, screenView(s, d, screen, screen.art == d.art)) end
 		-- Keep the capture target keyed and one pixel inside GPUI’s clip
 		-- even when M01 omits the fully displaced front screen.
 		table.insert(layers, bar(d, d.art, true, math.min(d.offset, d.height - 1)))
+		if d.carry then
+			table.insert(layers, destination(d.carry, false, d))
+			table.insert(layers, destination(d.carry, true, d))
+			table.insert(layers, ui.row { float = { left = d.carry.x, top = d.carry.y + d.carry.height + 6 },
+				width = d.carry.playX - d.carry.x + d.carry.width, height = 24, justify = "center", align = "center",
+				style = { background = ink, radius = 4 }, label("ARTWORK    /    Pin recorder    ·    Esc cancels", 11, "bold", paper) })
+		end
 		if d.menu ~= "" then
 			table.insert(layers, ui.column { float = "fill", pointer = { action = "dismiss" } })
 			table.insert(layers, popover(d))
