@@ -16,6 +16,8 @@ pub struct GraphFolderState {
     pub mailbox: i64,
     pub path: String,
     pub delta_link: Option<String>,
+    pub next_link: Option<String>,
+    pub resyncing: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -25,11 +27,13 @@ pub struct GraphEmailHandle {
 }
 
 pub struct GraphObservation {
+    pub remote: String,
     pub message: MessageId,
     pub uid: u32,
     pub seen: bool,
     pub flagged: bool,
     pub keywords: Vec<String>,
+    pub is_draft: Option<bool>,
 }
 
 pub struct GraphFlag {
@@ -51,10 +55,27 @@ pub struct GraphDeletion {
     pub user_role: bool,
 }
 
+#[derive(Clone, Debug)]
+pub struct GraphDraftCleanup {
+    pub id: i64,
+    pub remote: String,
+    pub draft_id: String,
+}
+
 impl Archive {
     pub fn invalidate_graph(&self, account: &str) -> Result<()> {
         self.connection.execute(
             "UPDATE graph_folders SET delta_link=NULL WHERE account=?1",
+            [account],
+        )?;
+        self.connection.execute(
+            "DELETE FROM graph_folder_cursors WHERE mailbox IN
+             (SELECT mailbox FROM graph_folders WHERE account=?1)",
+            [account],
+        )?;
+        self.connection.execute(
+            "DELETE FROM graph_resync_seen WHERE mailbox IN
+             (SELECT mailbox FROM graph_folders WHERE account=?1)",
             [account],
         )?;
         Ok(())
@@ -63,6 +84,16 @@ impl Archive {
     pub fn clear_graph_delta(&self, account: &str, remote_folder: &str) -> Result<()> {
         self.connection.execute(
             "UPDATE graph_folders SET delta_link=NULL WHERE account=?1 AND remote=?2",
+            params![account, remote_folder],
+        )?;
+        self.connection.execute(
+            "DELETE FROM graph_folder_cursors WHERE mailbox IN
+             (SELECT mailbox FROM graph_folders WHERE account=?1 AND remote=?2)",
+            params![account, remote_folder],
+        )?;
+        self.connection.execute(
+            "DELETE FROM graph_resync_seen WHERE mailbox IN
+             (SELECT mailbox FROM graph_folders WHERE account=?1 AND remote=?2)",
             params![account, remote_folder],
         )?;
         Ok(())
@@ -131,8 +162,10 @@ impl Archive {
 
     pub fn graph_folder_map(&self, account: &str) -> Result<Vec<GraphFolderState>> {
         let mut q = self.connection.prepare(
-            "SELECT f.remote,b.id,b.name,f.delta_link
-             FROM graph_folders f JOIN mailboxes b ON b.id=f.mailbox
+            "SELECT f.remote,b.id,b.name,f.delta_link,c.next_link,COALESCE(c.resyncing,0)
+             FROM graph_folders f
+             JOIN mailboxes b ON b.id=f.mailbox
+             LEFT JOIN graph_folder_cursors c ON c.mailbox=f.mailbox
              WHERE f.account=?1 AND b.active=1
              ORDER BY b.id",
         )?;
@@ -142,10 +175,92 @@ impl Archive {
                 mailbox: r.get(1)?,
                 path: r.get(2)?,
                 delta_link: r.get(3)?,
+                next_link: r.get(4)?,
+                resyncing: r.get::<_, i64>(5)? != 0,
             })
         })?
         .collect::<rusqlite::Result<_>>()
         .map_err(Into::into)
+    }
+
+    pub fn begin_graph_resync(&mut self, mailbox: i64) -> Result<()> {
+        let tx = self.connection.transaction()?;
+        tx.execute("DELETE FROM graph_resync_seen WHERE mailbox=?1", [mailbox])?;
+        tx.execute(
+            "DELETE FROM graph_folder_cursors WHERE mailbox=?1",
+            [mailbox],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn save_graph_page_cursor(
+        &mut self,
+        mailbox: i64,
+        next_link: &str,
+        resyncing: bool,
+        seen_remotes: &[String],
+    ) -> Result<()> {
+        let tx = self.connection.transaction()?;
+        if resyncing {
+            for chunk in seen_remotes.chunks(500) {
+                tx.execute(
+                    "INSERT OR IGNORE INTO graph_resync_seen(mailbox,remote)
+                     SELECT ?1, value FROM json_each(?2)",
+                    params![mailbox, serde_json::to_string(chunk)?],
+                )?;
+            }
+        }
+        tx.execute(
+            "INSERT INTO graph_folder_cursors(mailbox,next_link,resyncing) VALUES(?1,?2,?3)
+             ON CONFLICT(mailbox) DO UPDATE SET next_link=excluded.next_link,resyncing=excluded.resyncing",
+            params![mailbox, next_link, i64::from(resyncing)],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn finish_graph_folder_delta(
+        &mut self,
+        account: &str,
+        mailbox: i64,
+        remote_folder: &str,
+        delta_link: &str,
+        prune_resync: bool,
+        final_seen: &[String],
+    ) -> Result<()> {
+        let tx = self.connection.transaction()?;
+        if prune_resync {
+            for chunk in final_seen.chunks(500) {
+                tx.execute(
+                    "INSERT OR IGNORE INTO graph_resync_seen(mailbox,remote)
+                     SELECT ?1, value FROM json_each(?2)",
+                    params![mailbox, serde_json::to_string(chunk)?],
+                )?;
+            }
+            tx.execute(
+                "DELETE FROM occurrences WHERE mailbox_id=?1
+                 AND message_id IN (
+                     SELECT id FROM messages
+                     WHERE account=?2 AND origin LIKE 'graph:%'
+                       AND substr(origin,7) NOT IN (
+                           SELECT remote FROM graph_resync_seen WHERE mailbox=?1
+                       )
+                 )",
+                params![mailbox, account],
+            )?;
+            tx.execute("DELETE FROM graph_resync_seen WHERE mailbox=?1", [mailbox])?;
+        }
+        tx.execute(
+            "DELETE FROM graph_folder_cursors WHERE mailbox=?1",
+            [mailbox],
+        )?;
+        tx.execute(
+            "UPDATE graph_folders SET delta_link=?3 WHERE account=?1 AND remote=?2",
+            params![account, remote_folder, delta_link],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// Resolve a batch of Graph ImmutableIds in input order, allocating stable
@@ -230,6 +345,9 @@ impl Archive {
 
     /// Record a completed Graph draft create/update without inserting an
     /// `epoch=0` IMAP expunge row (Graph updates drafts in place by ImmutableId).
+    /// If the draft was discarded or reassigned while the upload was in flight,
+    /// or replaced an older Graph remote copy, queue remote cleanup in
+    /// `graph_draft_cleanups`.
     pub fn accept_graph_draft_upload(
         &mut self,
         account: &str,
@@ -250,18 +368,176 @@ impl Archive {
             return Ok(false);
         };
         tx.execute(
+            "INSERT OR IGNORE INTO graph_draft_cleanups(account,remote,draft_id)
+             SELECT d.account,e.remote,d.id
+             FROM drafts d
+             JOIN graph_emails e ON e.account=d.account AND e.uid=d.remote_uid
+             WHERE d.id=?1 AND d.account=?2
+               AND d.remote_epoch=0 AND d.remote_uid IS NOT NULL AND d.remote_uid<>?3",
+            params![id, account, uid],
+        )?;
+        let updated = tx.execute(
             "UPDATE drafts
              SET dirty=(updated<>?5),remote_mailbox=?3,remote_epoch=0,remote_uid=?4,
-                 remote_synced_at=unixepoch(),pending_remote_delete=0
+                 remote_synced_at=unixepoch(),
+                 pending_remote_delete=EXISTS(SELECT 1 FROM graph_draft_cleanups
+                     WHERE draft_id=?1 AND state NOT IN ('done'))
              WHERE id=?1 AND account=?2",
             params![id, account, mailbox, uid, revision],
         )?;
+        if updated == 0 {
+            tx.execute(
+                "INSERT OR IGNORE INTO graph_draft_cleanups(account,remote,draft_id)
+                 SELECT ?1,e.remote,?3
+                 FROM graph_emails e
+                 WHERE e.account=?1 AND e.uid=?2",
+                params![account, uid, id],
+            )?;
+        }
         tx.execute(
             "DELETE FROM draft_uploads WHERE message_id=?1",
             [message_id],
         )?;
         tx.commit()?;
         Ok(true)
+    }
+
+    pub fn graph_draft_cleanups(
+        &self,
+        account: &str,
+        limit: u16,
+    ) -> Result<Vec<GraphDraftCleanup>> {
+        let mut q = self.connection.prepare_cached(
+            "SELECT id,remote,draft_id FROM graph_draft_cleanups
+             WHERE account=?1 AND state='queued'
+             ORDER BY id LIMIT ?2",
+        )?;
+        q.query_map(params![account, limit], |r| {
+            Ok(GraphDraftCleanup {
+                id: r.get(0)?,
+                remote: r.get(1)?,
+                draft_id: r.get(2)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(Into::into)
+    }
+
+    pub fn claim_graph_draft_cleanup(&self, id: i64) -> Result<bool> {
+        Ok(self.connection.execute(
+            "UPDATE graph_draft_cleanups SET state='unknown' WHERE id=?1 AND state='queued'",
+            [id],
+        )? == 1)
+    }
+
+    pub fn finish_graph_draft_cleanup(&mut self, id: i64, state: &str) -> Result<()> {
+        let tx = self.connection.transaction()?;
+        tx.execute(
+            "UPDATE graph_draft_cleanups SET state=?2 WHERE id=?1",
+            params![id, state],
+        )?;
+        tx.execute(
+            "UPDATE drafts SET pending_remote_delete=EXISTS(SELECT 1 FROM graph_draft_cleanups
+                 WHERE draft_id=drafts.id AND state<>'done')
+             WHERE id=(SELECT draft_id FROM graph_draft_cleanups WHERE id=?1)",
+            [id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Find the next synced Graph draft in `mailbox` that has not yet been
+    /// imported into the editable `drafts` table (and is not pending cleanup).
+    pub fn unimported_graph_draft(
+        &self,
+        account: &str,
+        folder: &str,
+        mailbox: i64,
+        after: u32,
+    ) -> Result<Option<crate::RemoteDraftSource>> {
+        self.connection
+            .query_row(
+                "SELECT o.uid,m.blob,b.text,(
+                    SELECT u.message_id FROM draft_uploads u WHERE u.account=?1 AND u.mailbox=?2
+                      AND u.message_id=m.rfc_id AND 1=(SELECT COUNT(*) FROM occurrences p
+                        JOIN messages n ON n.id=p.message_id WHERE p.mailbox_id=?3
+                        AND p.epoch=0 AND n.rfc_id=u.message_id))
+                 FROM occurrences o
+                 JOIN messages m ON m.id=o.message_id
+                 JOIN bodies b ON b.message_id=m.id
+                 LEFT JOIN graph_emails e ON e.account=?1 AND e.uid=o.uid
+                 LEFT JOIN graph_draft_flags f ON f.account=?1 AND f.remote=e.remote
+                 WHERE o.mailbox_id=?3 AND o.epoch=0 AND o.uid>?4
+                   AND COALESCE(f.is_draft, 1)<>0
+                   AND NOT EXISTS(SELECT 1 FROM drafts WHERE account=?1 AND remote_mailbox=?2 AND remote_epoch=0 AND remote_uid=o.uid)
+                   AND NOT EXISTS(SELECT 1 FROM expunge_operations WHERE account=?1 AND mailbox=?2 AND epoch=0 AND uid=o.uid AND state<>'dismissed')
+                   AND NOT EXISTS(SELECT 1 FROM graph_draft_cleanups c WHERE c.account=?1 AND c.remote=e.remote AND c.state<>'done')
+                 ORDER BY o.uid LIMIT 1",
+                params![account, folder, mailbox, after],
+                |r| {
+                    Ok(crate::RemoteDraftSource {
+                        uid: r.get(0)?,
+                        blob: r.get(1)?,
+                        body: r.get(2)?,
+                        upload: r.get(3)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
+    /// Retire clean local drafts whose remote copy no longer exists in the
+    /// synced Graph Drafts folder. Clears `remote_uid` before deleting so the
+    /// cleanup trigger does not re-queue server deletion.
+    pub fn retire_missing_graph_drafts(
+        &mut self,
+        account: &str,
+        folder: &str,
+        mailbox: i64,
+    ) -> Result<()> {
+        let tx = self.connection.transaction()?;
+        tx.execute(
+            "UPDATE drafts
+             SET remote_uid=NULL
+             WHERE account=?1 AND remote_mailbox=?2 AND remote_epoch=0
+               AND remote_uid IS NOT NULL
+               AND NOT EXISTS(
+                   SELECT 1 FROM occurrences o
+                   WHERE o.mailbox_id=?3 AND o.epoch=0 AND o.uid=drafts.remote_uid
+               )",
+            params![account, folder, mailbox],
+        )?;
+        tx.execute(
+            "DELETE FROM drafts
+             WHERE account=?1 AND remote_mailbox=?2 AND remote_epoch=0
+               AND remote_uid IS NULL AND dirty=0",
+            params![account, folder],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Release stale uncertain `draft_uploads` claims for `(account, folder)`
+    /// after a completed Drafts delta sync showed the message was never created
+    /// on the server.
+    pub fn reconcile_missing_graph_draft_uploads(
+        &self,
+        account: &str,
+        folder: &str,
+        mailbox: i64,
+    ) -> Result<()> {
+        self.connection.execute(
+            "DELETE FROM draft_uploads
+             WHERE account=?1 AND mailbox=?2 AND state<>'unsupported'
+               AND NOT EXISTS(
+                   SELECT 1 FROM occurrences o
+                   JOIN messages m ON m.id=o.message_id
+                   WHERE o.mailbox_id=?3 AND o.epoch=0 AND m.rfc_id=draft_uploads.message_id
+               )",
+            params![account, folder, mailbox],
+        )?;
+        Ok(())
     }
 
     pub fn graph_message(&self, account: &str, id: &str) -> Result<Option<MessageId>> {
@@ -304,15 +580,24 @@ impl Archive {
         }
         let tx = self.connection.transaction()?;
         for GraphObservation {
+            remote,
             message,
             uid,
             seen,
             flagged,
             keywords,
+            is_draft,
         } in observations
         {
             let keywords = crate::keywords::normalize(keywords)?;
             let id = message.0 as i64;
+            if let Some(is_draft) = is_draft {
+                tx.prepare_cached(
+                    "INSERT INTO graph_draft_flags(account,remote,is_draft) VALUES(?1,?2,?3)
+                     ON CONFLICT(account,remote) DO UPDATE SET is_draft=excluded.is_draft",
+                )?
+                .execute(params![account, remote, i64::from(*is_draft)])?;
+            }
             tx.prepare_cached(
                 "DELETE FROM occurrences WHERE message_id=?1 AND mailbox_id<>?2
                  AND mailbox_id IN (SELECT mailbox FROM graph_folders WHERE account=?3)",

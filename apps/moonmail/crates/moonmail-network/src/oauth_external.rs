@@ -14,6 +14,11 @@ const CALENDAR_SCOPE: &str = "https://www.googleapis.com/auth/calendar.calendarl
 /// Delegated Microsoft Graph scopes covering mail sync, mail submission, and calendars.
 pub const MICROSOFT_GRAPH_SCOPES: &str = "https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/Calendars.ReadWrite offline_access";
 
+/// Delegated Microsoft Graph scopes for a dedicated Calendar grant (used when
+/// an IMAP Microsoft account connects Calendar without replacing its mail token).
+pub const MICROSOFT_CALENDAR_SCOPES: &str =
+    "https://graph.microsoft.com/Calendars.ReadWrite offline_access";
+
 const MICROSOFT_IMAP_SCOPES: &str = "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access";
 
 pub fn calendar_key(provider: Provider, email: &str) -> String {
@@ -286,13 +291,56 @@ impl<C: CredentialStore> Auth<C> {
         )
     }
 
+    /// Authorize Microsoft Calendar under a dedicated calendar credential key
+    /// so connecting Calendar on an IMAP Microsoft account never replaces its
+    /// mail token.
+    pub fn authorize_microsoft_calendar(&self, email: &str) -> Result<(), AuthError<C::Error>> {
+        self.authorize_desktop(
+            Provider::Microsoft,
+            email,
+            &calendar_key(Provider::Microsoft, email),
+            true,
+            Some(MICROSOFT_CALENDAR_SCOPES),
+        )
+    }
+
     /// Acquire a Microsoft Graph Bearer token for `service` (`Mail`, `Submit`, or
-    /// `Calendar`) using the account's existing Microsoft OAuth grant.
+    /// `Calendar`). For `Service::Calendar`, a dedicated calendar credential is
+    /// preferred when present so IMAP accounts keep their mail grant isolated.
     pub fn microsoft_graph_token(
         &self,
         email: &str,
         service: crate::Service,
     ) -> Result<SecretString, AuthError<C::Error>> {
+        if service == crate::Service::Calendar {
+            let key = calendar_key(Provider::Microsoft, email);
+            let _lock = self.store.lock(&key).map_err(AuthError::Credentials)?;
+            if let Some(json) = self.store.load(&key).map_err(AuthError::Credentials)? {
+                let mut record: Record = serde_json::from_str(json.expose_secret())?;
+                if record.provider != "microsoft-calendar" {
+                    return Err(AuthError::Protocol(
+                        "Reconnect Microsoft Calendar in Settings → Internet Accounts",
+                    ));
+                }
+                if record.refreshing {
+                    return Err(AuthError::Protocol(
+                        "A previous token refresh was interrupted. Reconnect to avoid reusing a rotated refresh token",
+                    ));
+                }
+                let now = time::OffsetDateTime::now_utc().unix_timestamp();
+                if record.resource == "graph" && record.expires_at > now + 90 {
+                    return Ok(record.access_token.clone());
+                }
+                if !record.graph_access_token.expose_secret().is_empty()
+                    && record.graph_expires_at > now + 90
+                {
+                    return Ok(record.graph_access_token.clone());
+                }
+                return Ok(self
+                    .refresh_microsoft_graph(&key, &mut record, service)?
+                    .value);
+            }
+        }
         let _lock = self.store.lock(email).map_err(AuthError::Credentials)?;
         let json = self
             .store
@@ -300,6 +348,9 @@ impl<C: CredentialStore> Auth<C> {
             .map_err(AuthError::Credentials)?
             .ok_or(AuthError::Protocol("Connect your Microsoft account first"))?;
         let mut record: Record = serde_json::from_str(json.expose_secret())?;
+        if record.provider == "microsoft-graph" && !record.password.expose_secret().is_empty() {
+            return Ok(record.password.clone());
+        }
         if record.provider != "microsoft" {
             return Err(AuthError::Protocol(
                 "Reconnect this Microsoft account with browser sign-in",
@@ -337,12 +388,17 @@ impl<C: CredentialStore> Auth<C> {
             .lock(record_key)
             .map_err(AuthError::Credentials)?;
         let config = endpoints(provider)?;
-        let requested_scope = if calendar {
-            CALENDAR_SCOPE
-        } else {
-            scope_override.unwrap_or(config.scope)
+        let requested_scope = match (provider, calendar, scope_override) {
+            (_, _, Some(scope)) => scope,
+            (Provider::Google, true, None) => CALENDAR_SCOPE,
+            (Provider::Microsoft, true, None) => MICROSOFT_CALENDAR_SCOPES,
+            _ => config.scope,
         };
-        let is_graph = provider == Provider::Microsoft && requested_scope == MICROSOFT_GRAPH_SCOPES;
+        let is_graph = provider == Provider::Microsoft
+            && matches!(
+                requested_scope,
+                MICROSOFT_GRAPH_SCOPES | MICROSOFT_CALENDAR_SCOPES
+            );
         tracing::debug!(provider = config.key, is_graph, "starting OAuth sign-in");
         let key = format!("oauth-client:{}", config.key);
         let desktop: DesktopClient = {
@@ -404,10 +460,10 @@ impl<C: CredentialStore> Auth<C> {
             response,
         )?;
         let mut record = Record {
-            provider: if calendar {
-                "google-calendar"
-            } else {
-                config.key
+            provider: match (provider, calendar) {
+                (Provider::Google, true) => "google-calendar",
+                (Provider::Microsoft, true) => "microsoft-calendar",
+                _ => config.key,
             }
             .into(),
             resource: if is_graph {
@@ -516,11 +572,16 @@ impl<C: CredentialStore> Auth<C> {
         let client = self.client()?;
         record.refreshing = true;
         self.save(email, record)?;
+        let scope = if record.provider == "microsoft-calendar" {
+            MICROSOFT_CALENDAR_SCOPES
+        } else {
+            MICROSOFT_GRAPH_SCOPES
+        };
         let mut form = vec![
             ("client_id", record.client_id.as_str()),
             ("grant_type", "refresh_token"),
             ("refresh_token", record.refresh_token.expose_secret()),
-            ("scope", MICROSOFT_GRAPH_SCOPES),
+            ("scope", scope),
         ];
         if !record.client_secret.expose_secret().is_empty() {
             form.push(("client_secret", record.client_secret.expose_secret()));

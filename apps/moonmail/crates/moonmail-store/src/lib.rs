@@ -77,7 +77,8 @@ pub use {
     folder_operations::{FolderEdit, FolderMember, FolderOperation, FolderOperationSummary},
     gmail::valid_gmail_label,
     graph::{
-        GraphDeletion, GraphEmailHandle, GraphFlag, GraphFolder, GraphFolderState, GraphObservation,
+        GraphDeletion, GraphDraftCleanup, GraphEmailHandle, GraphFlag, GraphFolder,
+        GraphFolderState, GraphObservation,
     },
     hooks::{AiHook, AiHookJob, AiHookRun, HookMailScope, HookProfile, HookTokenGrant, MailEvent},
     identities::Identity,

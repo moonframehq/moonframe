@@ -1,5 +1,7 @@
 //! Offline fake-server conformance suite for native Microsoft Graph mail,
 //! submission, SMTP-AUTH-off fallback, AdminConsent blocks, and read-only safety.
+#[path = "graph/conformance_extras.rs"]
+mod conformance_extras;
 #[path = "graph/fake_server.rs"]
 mod fake_server;
 
@@ -32,6 +34,13 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 fn sample_mime(id: &str, subject: &str, body: &str) -> Vec<u8> {
     format!(
         "From: Sender <sender@example.test>\r\nTo: {ACCOUNT}\r\nSubject: {subject}\r\nMessage-ID: <{id}@example.test>\r\nDate: Fri, 04 Dec 2026 10:00:00 +0000\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{body}\r\n"
+    )
+    .into_bytes()
+}
+
+fn outgoing_mime(id: &str, to: &str, subject: &str, body: &str) -> Vec<u8> {
+    format!(
+        "From: {ACCOUNT}\r\nTo: {to}\r\nSubject: {subject}\r\nMessage-ID: <{id}@contoso.test>\r\nDate: Fri, 04 Dec 2026 10:00:00 +0000\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{body}\r\n"
     )
     .into_bytes()
 }
@@ -111,6 +120,7 @@ fn delta_sync_pagination_raw_value_mime_and_removals() -> TestResult {
         is_draft: false,
         subject: "First Graph Mail".into(),
         body: String::new(),
+        attachments: Vec::new(),
     });
     server.add_message(FakeMessage {
         id: "imm-2".into(),
@@ -123,6 +133,7 @@ fn delta_sync_pagination_raw_value_mime_and_removals() -> TestResult {
         is_draft: false,
         subject: "Second Graph Mail".into(),
         body: String::new(),
+        attachments: Vec::new(),
     });
 
     let dir = tempfile::tempdir()?;
@@ -159,6 +170,7 @@ fn delta_sync_pagination_raw_value_mime_and_removals() -> TestResult {
         is_draft: false,
         subject: "Third Graph Mail".into(),
         body: String::new(),
+        attachments: Vec::new(),
     });
     client.sync(ACCOUNT, &mut archive, &blobs, |_| {}, || false)?;
 
@@ -196,6 +208,7 @@ fn immutable_id_move_keeps_identity_and_skips_mime_redownload() -> TestResult {
         is_draft: false,
         subject: "Move Me".into(),
         body: String::new(),
+        attachments: Vec::new(),
     });
 
     let dir = tempfile::tempdir()?;
@@ -259,6 +272,7 @@ fn cursor_expiry_410_and_sync_state_not_found_trigger_full_resync() -> TestResul
         is_draft: false,
         subject: "Stay".into(),
         body: String::new(),
+        attachments: Vec::new(),
     });
     server.add_message(FakeMessage {
         id: "imm-b".into(),
@@ -271,6 +285,7 @@ fn cursor_expiry_410_and_sync_state_not_found_trigger_full_resync() -> TestResul
         is_draft: false,
         subject: "Vanish".into(),
         body: String::new(),
+        attachments: Vec::new(),
     });
 
     let dir = tempfile::tempdir()?;
@@ -309,6 +324,7 @@ fn cursor_expiry_410_and_sync_state_not_found_trigger_full_resync() -> TestResul
         is_draft: false,
         subject: "Recovered".into(),
         body: String::new(),
+        attachments: Vec::new(),
     });
     server.expire_next_delta_with_sync_state_not_found();
     client.sync(ACCOUNT, &mut archive, &blobs, |_| {}, || false)?;
@@ -341,6 +357,7 @@ fn retry_after_429_503_and_concurrency_cap_are_enforced() -> TestResult {
             is_draft: false,
             subject: format!("Bulk {i}"),
             body: String::new(),
+            attachments: Vec::new(),
         });
     }
 
@@ -389,6 +406,7 @@ fn graph_writes_flags_categories_moves_copies_folders_drafts_deletes_and_send() 
         is_draft: false,
         subject: "Editable".into(),
         body: String::new(),
+        attachments: Vec::new(),
     });
     server.add_message(FakeMessage {
         id: "imm-trash".into(),
@@ -401,6 +419,7 @@ fn graph_writes_flags_categories_moves_copies_folders_drafts_deletes_and_send() 
         is_draft: false,
         subject: "Delete Me".into(),
         body: String::new(),
+        attachments: Vec::new(),
     });
 
     let dir = tempfile::tempdir()?;
@@ -497,7 +516,12 @@ fn graph_writes_flags_categories_moves_copies_folders_drafts_deletes_and_send() 
         "Updated Draft"
     );
 
-    let outgoing = sample_mime("out-1", "Sent via Graph", "Hello Graph sendMail");
+    let outgoing = outgoing_mime(
+        "out-1",
+        "bob@example.test",
+        "Sent via Graph",
+        "Hello Graph sendMail",
+    );
     client.submit(&access, ACCOUNT, &["bob@example.test".into()], &outgoing)?;
     assert_eq!(server.sent_mimes(), vec![outgoing]);
     Ok(())
@@ -533,7 +557,12 @@ fn smtp_535_5_7_139_falls_back_to_graph_without_double_send() -> TestResult {
     }
 
     // 1. SMTP 535 5.7.139 (SmtpAuthOff, before DATA) -> Graph fallback succeeds, no IMAP append.
-    let raw1 = sample_mime("fb-1", "Fallback OK", "Sent via Graph fallback");
+    let raw1 = outgoing_mime(
+        "fb-1",
+        "bob@example.test",
+        "Fallback OK",
+        "Sent via Graph fallback",
+    );
     let blob1 = blobs.put(&raw1)?;
     let draft1 = Draft {
         id: "fb-draft-1".into(),
@@ -759,6 +788,7 @@ fn read_only_write_tripwire_sends_zero_mutating_requests_and_records_dry_runs() 
         is_draft: false,
         subject: "Read Only Mail".into(),
         body: String::new(),
+        attachments: Vec::new(),
     });
 
     let dir = tempfile::tempdir()?;

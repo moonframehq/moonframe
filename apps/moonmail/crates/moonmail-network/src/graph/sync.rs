@@ -9,11 +9,9 @@ use {
     },
     serde::Deserialize,
     serde_json::Value,
-    std::collections::HashSet,
 };
 
 const DELTA_SELECT: &str = "id,parentFolderId,isRead,flag,categories,receivedDateTime,isDraft";
-const MAX_DELTA_PAGES: usize = 512;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +32,8 @@ struct DeltaMessage {
     categories: Option<Vec<String>>,
     #[serde(default)]
     received_date_time: Option<String>,
+    #[serde(default)]
+    is_draft: Option<bool>,
     #[serde(rename = "@removed", default)]
     removed: Option<Value>,
 }
@@ -97,8 +97,8 @@ impl Client {
                 if store.reader().mail_edits_pending(account)? {
                     self.flush_edits(access, account, store, &stop)?;
                     self.flush_deletions(access, account, store, &stop)?;
-                    self.flush_drafts(access, account, store, blobs, &stop)?;
                 }
+                self.flush_drafts(access, account, store, blobs, &stop)?;
             },
         }
         let folders = store.reader().graph_folder_map(account)?;
@@ -114,6 +114,7 @@ impl Client {
             progress(format!("Syncing {}", folder.path));
             sync.sync_folder(folder)?;
         }
+        self.import_remote_drafts(account, sync.store, blobs, &stop)?;
         let account_owned = account.to_owned();
         sync.store.write_low("reconcile_sent", move |archive| {
             archive.reconcile_sent(&account_owned)
@@ -138,25 +139,44 @@ struct FolderSync<'a, 'b, F> {
 
 impl<F: Fn() -> bool> FolderSync<'_, '_, F> {
     fn sync_folder(&mut self, folder: &GraphFolderState) -> Result<()> {
-        if let Some(delta_link) = &folder.delta_link {
-            match self.run_delta(folder, Some(delta_link.as_str())) {
+        if let Some(next_link) = &folder.next_link {
+            match self.run_delta(folder, Some(next_link.as_str()), folder.resyncing) {
                 Ok(()) => return Ok(()),
                 Err(Error::Graph(GraphError::CursorExpired)) => {
-                    let account = self.account.to_owned();
-                    let remote = folder.remote.clone();
-                    self.store.write_low("clear_graph_delta", move |archive| {
-                        archive.clear_graph_delta(&account, &remote)
-                    })?;
-                    return self.run_delta(folder, None);
+                    return self.restart_full_delta(folder);
                 },
                 Err(error) => return Err(error),
             }
         }
-        self.run_delta(folder, None)
+        if let Some(delta_link) = &folder.delta_link {
+            match self.run_delta(folder, Some(delta_link.as_str()), false) {
+                Ok(()) => return Ok(()),
+                Err(Error::Graph(GraphError::CursorExpired)) => {
+                    return self.restart_full_delta(folder);
+                },
+                Err(error) => return Err(error),
+            }
+        }
+        self.restart_full_delta(folder)
     }
 
-    fn run_delta(&mut self, folder: &GraphFolderState, existing_link: Option<&str>) -> Result<()> {
-        let full = existing_link.is_none();
+    fn restart_full_delta(&mut self, folder: &GraphFolderState) -> Result<()> {
+        let account = self.account.to_owned();
+        let remote = folder.remote.clone();
+        let mailbox = folder.mailbox;
+        self.store.write_low("clear_graph_delta", move |archive| {
+            archive.clear_graph_delta(&account, &remote)?;
+            archive.begin_graph_resync(mailbox)
+        })?;
+        self.run_delta(folder, None, true)
+    }
+
+    fn run_delta(
+        &mut self,
+        folder: &GraphFolderState,
+        existing_link: Option<&str>,
+        resyncing: bool,
+    ) -> Result<()> {
         let mut next_url = match existing_link {
             Some(link) => Some(self.client.resolve_link(link)?),
             None => {
@@ -173,18 +193,13 @@ impl<F: Fn() -> bool> FolderSync<'_, '_, F> {
                 Some(url)
             },
         };
-        let mut seen_ids = Vec::new();
-        let mut seen_set = HashSet::new();
-        let mut delta_link = None;
         let mut pages = 0usize;
         while let Some(url) = next_url.take() {
             check_cancel(self.stop)?;
             pages += 1;
-            if pages > MAX_DELTA_PAGES {
-                return Err(GraphError::Protocol("delta listing exceeds page limit").into());
-            }
             let page: DeltaPage = self.client.get_json(url, Service::Mail)?;
             let mut live = Vec::new();
+            let mut live_ids = Vec::new();
             let mut removed = Vec::new();
             for item in page.value {
                 if item.id.is_empty() {
@@ -193,40 +208,51 @@ impl<F: Fn() -> bool> FolderSync<'_, '_, F> {
                 if item.removed.is_some() {
                     removed.push(item.id);
                 } else {
-                    if full && seen_set.insert(item.id.clone()) {
-                        seen_ids.push(item.id.clone());
+                    if resyncing {
+                        live_ids.push(item.id.clone());
                     }
                     live.push(item);
                 }
             }
             self.apply_page(folder, &live, &removed)?;
             if let Some(link) = page.next_link {
-                next_url = Some(self.client.resolve_link(&link)?);
+                // Validate same-origin before persisting the resumable cursor.
+                let resolved = self.client.resolve_link(&link)?;
+                let mailbox = folder.mailbox;
+                let link_owned = link.clone();
+                self.store
+                    .write_low("save_graph_page_cursor", move |archive| {
+                        archive.save_graph_page_cursor(mailbox, &link_owned, resyncing, &live_ids)
+                    })?;
+                if pages >= self.client.max_delta_pages {
+                    // Yield so other folders sync in this pass; the next pass
+                    // resumes seamlessly from the saved @odata.nextLink.
+                    return Ok(());
+                }
+                next_url = Some(resolved);
             } else {
-                delta_link = page.delta_link;
+                let link = page.delta_link.as_deref().ok_or(GraphError::Protocol(
+                    "delta response missing @odata.deltaLink",
+                ))?;
+                let _ = self.client.resolve_link(link)?;
+                let account = self.account.to_owned();
+                let mailbox = folder.mailbox;
+                let remote_folder = folder.remote.clone();
+                let link_owned = link.to_owned();
+                self.store
+                    .write_low("finish_graph_folder_delta", move |archive| {
+                        archive.finish_graph_folder_delta(
+                            &account,
+                            mailbox,
+                            &remote_folder,
+                            &link_owned,
+                            resyncing,
+                            &live_ids,
+                        )
+                    })?;
+                return Ok(());
             }
         }
-        let link = delta_link.as_deref().ok_or(GraphError::Protocol(
-            "delta response missing @odata.deltaLink",
-        ))?;
-        // Validate the deltaLink origin before persisting it.
-        let _ = self.client.resolve_link(link)?;
-        let account = self.account.to_owned();
-        let mailbox = folder.mailbox;
-        let remote_folder = folder.remote.clone();
-        let link_owned = link.to_owned();
-        self.store
-            .write_low("commit_graph_folder_delta", move |archive| {
-                archive.observe_graph_folder_delta(
-                    &account,
-                    mailbox,
-                    &remote_folder,
-                    &[],
-                    &[],
-                    Some(&link_owned),
-                    full.then_some(seen_ids.as_slice()),
-                )
-            })?;
         Ok(())
     }
 
@@ -273,11 +299,13 @@ impl<F: Fn() -> bool> FolderSync<'_, '_, F> {
                     .collect();
                 if let Some(message) = handle.message {
                     observations.push(GraphObservation {
+                        remote: msg.id.clone(),
                         message,
                         uid: handle.uid,
                         seen,
                         flagged,
                         keywords,
+                        is_draft: msg.is_draft,
                     });
                 } else if let Some(raw) = downloaded {
                     let received_at = msg
@@ -313,11 +341,13 @@ impl<F: Fn() -> bool> FolderSync<'_, '_, F> {
                         )
                     })?;
                     observations.push(GraphObservation {
+                        remote: msg.id.clone(),
                         message: id,
                         uid,
                         seen,
                         flagged,
                         keywords,
+                        is_draft: msg.is_draft,
                     });
                 }
             }

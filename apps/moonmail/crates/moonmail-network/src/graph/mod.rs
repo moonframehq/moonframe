@@ -5,6 +5,7 @@
 //! `post_raw`, `patch_json`, `delete`) requires a [`WriteAccess`] token and
 //! refuses to run on read-only clients.
 // keep-sorted start
+mod drafts;
 mod folders;
 mod submission;
 mod sync;
@@ -12,8 +13,8 @@ mod writes;
 // keep-sorted end
 
 pub use {
+    drafts::{GraphAttachment, GraphDraft},
     submission::{FallbackError, FallbackOutcome, FallbackSubmission, GraphSubmissionError},
-    writes::GraphDraft,
 };
 
 use {
@@ -137,6 +138,7 @@ pub struct Client {
     limiter: Arc<ConcurrencyLimiter>,
     max_retries: u8,
     max_retry_sleep: Duration,
+    pub(crate) max_delta_pages: usize,
     /// Permission to change the server. Without it, sync records dry runs
     /// instead of mutating the server.
     pub(crate) write: Option<WriteAccess>,
@@ -172,6 +174,7 @@ impl Client {
             limiter: Arc::new(ConcurrencyLimiter::new(MAX_CONCURRENT_REQUESTS)),
             max_retries: DEFAULT_MAX_RETRIES,
             max_retry_sleep: DEFAULT_MAX_RETRY_SLEEP,
+            max_delta_pages: 512,
             write: None,
         })
     }
@@ -200,6 +203,13 @@ impl Client {
     pub fn with_retry_policy(mut self, max_retries: u8, max_retry_sleep: Duration) -> Self {
         self.max_retries = max_retries;
         self.max_retry_sleep = max_retry_sleep;
+        self
+    }
+
+    /// Configure how many delta pages each folder processes per sync pass
+    /// before persisting `@odata.nextLink` and yielding to other folders.
+    pub fn with_max_delta_pages(mut self, pages: usize) -> Self {
+        self.max_delta_pages = pages.max(1);
         self
     }
 

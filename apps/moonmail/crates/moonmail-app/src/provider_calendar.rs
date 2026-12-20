@@ -16,7 +16,7 @@ use {
     },
     moonmail_network::{
         Account, Auth, CredentialStore, ExposeSecret, Keychain, Provider, SecretString, Service,
-        Transport, WriteAccess, calendar_key,
+        WriteAccess, calendar_key,
     },
     serde::{Deserialize, Serialize},
     std::{
@@ -691,7 +691,7 @@ fn fetch_remote(
                     .microsoft_graph_token(&account.email, Service::Calendar)
                     .is_err()
             {
-                auth.authorize_microsoft(&account.email, Transport::Graph)?;
+                auth.authorize_microsoft_calendar(&account.email)?;
             }
             let token = auth
                 .microsoft_graph_token(&account.email, Service::Calendar)

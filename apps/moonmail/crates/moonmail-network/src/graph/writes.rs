@@ -4,42 +4,10 @@ use {
         folders::{escape_segment, unescape_segment},
     },
     crate::{Service, WriteAccess, store::SyncStore},
-    moonmail_core::FolderChange,
-    moonmail_store::{Draft, FileBlobs},
+    moonmail_core::{FolderChange, MailboxRole},
     serde::Deserialize,
-    serde_json::{Value, json},
+    serde_json::json,
 };
-
-/// Draft payload for creating or updating a draft message via Microsoft Graph.
-#[derive(Clone, Debug, Default)]
-pub struct GraphDraft {
-    pub subject: String,
-    pub body: String,
-    pub is_html: bool,
-    pub to: Vec<String>,
-    pub cc: Vec<String>,
-    pub bcc: Vec<String>,
-}
-
-impl GraphDraft {
-    fn to_json(&self) -> Value {
-        let recipients = |list: &[String]| -> Vec<Value> {
-            list.iter()
-                .map(|addr| json!({ "emailAddress": { "address": addr } }))
-                .collect()
-        };
-        json!({
-            "subject": self.subject,
-            "body": {
-                "contentType": if self.is_html { "HTML" } else { "Text" },
-                "content": self.body,
-            },
-            "toRecipients": recipients(&self.to),
-            "ccRecipients": recipients(&self.cc),
-            "bccRecipients": recipients(&self.bcc),
-        })
-    }
-}
 
 #[derive(Deserialize)]
 struct IdResponse {
@@ -124,18 +92,6 @@ impl Client {
     pub fn delete_message(&self, access: &WriteAccess, id: &str) -> Result<()> {
         let url = self.endpoint(&["me", "messages", id])?;
         self.delete(access, url, Service::Mail)
-    }
-
-    pub fn create_draft(&self, access: &WriteAccess, draft: &GraphDraft) -> Result<String> {
-        let url = self.endpoint(&["me", "messages"])?;
-        let reply: IdResponse = self.post_json(access, url, &draft.to_json(), Service::Mail)?;
-        Ok(reply.id)
-    }
-
-    pub fn update_draft(&self, access: &WriteAccess, id: &str, draft: &GraphDraft) -> Result<()> {
-        let url = self.endpoint(&["me", "messages", id])?;
-        self.patch_json(access, url, &draft.to_json(), Service::Mail)?;
-        Ok(())
     }
 
     pub fn create_folder(
@@ -448,8 +404,49 @@ impl Client {
                 return Err(crate::Error::Cancelled);
             }
             let page = store.reader().graph_deletions(account, 64)?;
-            if page.is_empty() {
+            let Some(first) = page.first() else {
                 return Ok(());
+            };
+            let role = MailboxRole::parse(&first.role)
+                .ok_or(GraphError::Protocol("unknown deletion folder role"))?;
+            let mapped = match store.reader().role_mailbox(account, role) {
+                Ok(id) => Some(id),
+                Err(moonmail_store::Error::Invalid(_)) => None,
+                Err(error) => return Err(error.into()),
+            };
+            let server_folder_ok = if first.user_role {
+                self.folder_exists(&first.folder)?
+            } else {
+                self.well_known_folder_id(role)?
+                    .is_some_and(|id| id == first.folder)
+            };
+            let folder_valid = mapped.is_some() && mapped == first.mailbox && server_folder_ok;
+            // Re-check every target message's current parentFolderId before
+            // claiming and deleting so messages restored out of Trash/Junk
+            // on another client are marked stale and never deleted.
+            let mut statuses = Vec::with_capacity(page.len());
+            for op in &page {
+                if stop() {
+                    return Err(crate::Error::Cancelled);
+                }
+                let status = if !folder_valid {
+                    DeleteCheck::Stale
+                } else {
+                    match self.get_message_meta(&op.email) {
+                        Ok(meta)
+                            if meta.parent_folder_id.as_deref() == Some(op.folder.as_str()) =>
+                        {
+                            DeleteCheck::InTargetFolder
+                        },
+                        Ok(_) => DeleteCheck::Stale,
+                        Err(GraphError::NotFound) => DeleteCheck::AlreadyGone,
+                        Err(error) => return Err(error.into()),
+                    }
+                };
+                statuses.push(status);
+            }
+            if stop() {
+                return Err(crate::Error::Cancelled);
             }
             let claims = {
                 let page_owned = page.clone();
@@ -457,7 +454,7 @@ impl Client {
                     archive.claim_graph_deletions(&page_owned)
                 })?
             };
-            for (op, won) in page.into_iter().zip(claims) {
+            for ((op, status), won) in page.into_iter().zip(statuses).zip(claims) {
                 if !won {
                     continue;
                 }
@@ -465,113 +462,40 @@ impl Client {
                     return Err(crate::Error::Cancelled);
                 }
                 let op_id = op.id;
-                match self.delete_message(access, &op.email) {
-                    Ok(()) | Err(GraphError::NotFound) => {
+                match status {
+                    DeleteCheck::Stale => {
+                        store.write_low("finish_expunge", move |archive| {
+                            archive.finish_expunge(op_id, "stale")
+                        })?;
+                    },
+                    DeleteCheck::AlreadyGone => {
                         store.write_low("finish_expunge", move |archive| {
                             archive.finish_expunge(op_id, "done")
                         })?;
                     },
-                    Err(GraphError::Rejected(_)) => {
-                        store.write_low("finish_expunge", move |archive| {
-                            archive.finish_expunge(op_id, "unsupported")
-                        })?;
+                    DeleteCheck::InTargetFolder => match self.delete_message(access, &op.email) {
+                        Ok(()) | Err(GraphError::NotFound) => {
+                            store.write_low("finish_expunge", move |archive| {
+                                archive.finish_expunge(op_id, "done")
+                            })?;
+                        },
+                        Err(GraphError::Rejected(_)) => {
+                            store.write_low("finish_expunge", move |archive| {
+                                archive.finish_expunge(op_id, "unsupported")
+                            })?;
+                        },
+                        Err(error) => return Err(error.into()),
                     },
-                    Err(error) => return Err(error.into()),
                 }
             }
         }
     }
-
-    pub(crate) fn flush_drafts(
-        &self,
-        access: &WriteAccess,
-        account: &str,
-        store: &mut SyncStore<'_>,
-        _blobs: &FileBlobs,
-        stop: &impl Fn() -> bool,
-    ) -> crate::Result<()> {
-        let drafts_folder = match store
-            .reader()
-            .role_mailbox(account, moonmail_core::MailboxRole::Drafts)
-        {
-            Ok(id) => store
-                .reader()
-                .graph_folder_map(account)?
-                .into_iter()
-                .find(|f| f.mailbox == id)
-                .map(|f| f.path),
-            Err(moonmail_store::Error::Invalid(_)) => None,
-            Err(error) => return Err(error.into()),
-        };
-        let Some(folder_path) = drafts_folder else {
-            return Ok(());
-        };
-        let mut after = 0;
-        for _ in 0..50 {
-            if stop() {
-                return Err(crate::Error::Cancelled);
-            }
-            let account_owned = account.to_owned();
-            let dirty = store.write_low("dirty_draft", move |archive| {
-                archive.dirty_draft(&account_owned, after)
-            })?;
-            let Some((draft, revision)) = dirty else {
-                break;
-            };
-            after = revision;
-            let payload = draft_to_graph(&draft);
-            let message_id = crate::message_id::message_id(draft.sender());
-            let claimed = {
-                let draft = draft.clone();
-                let folder = folder_path.clone();
-                let message_id = message_id.clone();
-                store.write_low("claim_draft_upload", move |archive| {
-                    archive.claim_draft_upload(&draft, revision, &folder, &message_id)
-                })?
-            };
-            if !claimed {
-                continue;
-            }
-            let existing_remote = store.reader().graph_draft_remote(account, &draft.id)?;
-            let remote_id = match existing_remote {
-                Some(remote) => match self.update_draft(access, &remote, &payload) {
-                    Ok(()) => remote,
-                    Err(GraphError::NotFound) => self.create_draft(access, &payload)?,
-                    Err(error) => return Err(error.into()),
-                },
-                None => self.create_draft(access, &payload)?,
-            };
-            let uid = {
-                let account_owned = account.to_owned();
-                let remote_owned = remote_id.clone();
-                store.write_low("graph_uid", move |archive| {
-                    archive.graph_uid(&account_owned, &remote_owned)
-                })?
-            };
-            let account_owned = account.to_owned();
-            let folder = folder_path.clone();
-            store.write_low("accept_graph_draft_upload", move |archive| {
-                archive.accept_graph_draft_upload(&account_owned, &folder, uid, &message_id)
-            })?;
-        }
-        Ok(())
-    }
 }
 
-fn draft_to_graph(draft: &Draft) -> GraphDraft {
-    let split = |field: &str| -> Vec<String> {
-        crate::parse_recipients(field)
-            .map(|list| list.into_iter().map(|a| a.address).collect())
-            .unwrap_or_default()
-    };
-    GraphDraft {
-        subject: draft.subject.clone(),
-        body: draft.body.clone(),
-        is_html: false,
-        to: split(&draft.recipients),
-        cc: split(&draft.cc),
-        bcc: split(&draft.bcc),
-    }
+enum DeleteCheck {
+    InTargetFolder,
+    AlreadyGone,
+    Stale,
 }
 
 fn operation_result(result: &Result<()>) -> (&'static str, &'static str) {

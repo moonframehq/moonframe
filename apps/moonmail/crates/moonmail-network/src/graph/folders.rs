@@ -67,6 +67,29 @@ impl Client {
         Ok(())
     }
 
+    pub(super) fn well_known_folder_id(&self, role: MailboxRole) -> Result<Option<String>> {
+        let Some(&(name, _)) = WELL_KNOWN_ROLES.iter().find(|&&(_, r)| r == role) else {
+            return Ok(None);
+        };
+        let mut url = self.endpoint(&["me", "mailFolders", name])?;
+        url.query_pairs_mut().append_pair("$select", "id");
+        match self.get_json::<WellKnownId>(url, Service::Mail) {
+            Ok(found) if !found.id.is_empty() => Ok(Some(found.id)),
+            Ok(_) | Err(GraphError::NotFound) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(super) fn folder_exists(&self, folder_id: &str) -> Result<bool> {
+        let mut url = self.endpoint(&["me", "mailFolders", folder_id])?;
+        url.query_pairs_mut().append_pair("$select", "id");
+        match self.get_json::<WellKnownId>(url, Service::Mail) {
+            Ok(found) => Ok(found.id == folder_id),
+            Err(GraphError::NotFound) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
     fn well_known_roles(&self) -> Result<HashMap<String, MailboxRole>> {
         let mut roles = HashMap::new();
         for &(name, role) in WELL_KNOWN_ROLES {

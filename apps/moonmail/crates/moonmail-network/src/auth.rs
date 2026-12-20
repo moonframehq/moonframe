@@ -172,8 +172,13 @@ impl<C: CredentialStore> Auth<C> {
         self.save_static(email, secret, "jmap")
     }
 
-    /// Save the secret a JMAP or password login verified, in the record kind
-    /// that `credentials_for` binds to this account's transport.
+    /// A static Microsoft Graph bearer token saved via CLI `moonmail connect`.
+    pub fn graph_token(&self, email: &str, token: SecretString) -> Result<(), AuthError<C::Error>> {
+        self.save_static(email, token, "microsoft-graph")
+    }
+
+    /// Save the secret a JMAP, Graph, or password login verified, in the record
+    /// kind that `credentials_for` binds to this account's transport.
     pub fn save_login(
         &self,
         account: &crate::Account,
@@ -183,6 +188,8 @@ impl<C: CredentialStore> Auth<C> {
             self.jmap_secret(&account.email, secret)
         } else if account.transport == crate::Transport::Jmap {
             self.api_token(&account.email, secret)
+        } else if account.transport == crate::Transport::Graph {
+            self.graph_token(&account.email, secret)
         } else {
             self.password(&account.email, secret)
         }
@@ -385,14 +392,26 @@ impl<C: CredentialStore> Auth<C> {
             .map_err(AuthError::Credentials)?
             .ok_or(AuthError::Protocol("Connect your account first"))?;
         let mut record: Record = serde_json::from_str(json.expose_secret())?;
-        if calendar != (record.provider == "google-calendar") {
+        if calendar
+            != matches!(
+                record.provider.as_str(),
+                "google-calendar" | "microsoft-calendar"
+            )
+        {
             return Err(AuthError::Protocol(
                 "Reconnect the selected account for this service",
             ));
         }
         if !matches!(
             record.provider.as_str(),
-            "" | "fastmail" | "fastmail-jmap" | "jmap" | "google" | "google-calendar" | "microsoft"
+            "" | "fastmail"
+                | "fastmail-jmap"
+                | "jmap"
+                | "google"
+                | "google-calendar"
+                | "microsoft"
+                | "microsoft-graph"
+                | "microsoft-calendar"
         ) {
             return Err(AuthError::Protocol(
                 "Unrecognized credential provider; reconnect the account",
@@ -404,10 +423,11 @@ impl<C: CredentialStore> Auth<C> {
             let expected = match account {
                 Some(a) if a.generic_jmap() => "jmap",
                 Some(a) if a.transport == crate::Transport::Jmap => "fastmail-jmap",
+                Some(a) if a.transport == crate::Transport::Graph => "microsoft-graph",
                 _ => "",
             };
             let kind = match record.provider.as_str() {
-                kind @ ("jmap" | "fastmail-jmap") => kind,
+                kind @ ("jmap" | "fastmail-jmap" | "microsoft-graph") => kind,
                 _ => "",
             };
             if kind != expected {
@@ -418,7 +438,7 @@ impl<C: CredentialStore> Auth<C> {
             return Ok(LoginSecret {
                 bearer: match account {
                     Some(a) if a.generic_jmap() => a.jmap_auth == crate::JmapAuth::Bearer,
-                    _ => kind == "fastmail-jmap",
+                    _ => matches!(kind, "fastmail-jmap" | "microsoft-graph"),
                 },
                 value: record.password.clone(),
             });
@@ -476,6 +496,11 @@ impl<C: CredentialStore> Auth<C> {
                 });
             }
             return self.refresh_microsoft_graph(email, &mut record, crate::Service::Mail);
+        }
+        if record.provider == "microsoft" && record.resource == "graph" {
+            return Err(AuthError::Protocol(
+                "Reconnect this Microsoft account for IMAP/SMTP access",
+            ));
         }
         if record.expires_at > now + 90 {
             return Ok(LoginSecret {
