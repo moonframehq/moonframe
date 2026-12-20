@@ -19,7 +19,11 @@
 //! shells that end with it, as two windows keeping the same state would
 //! overwrite each other's.
 
+// keep-sorted start
+mod budget;
 mod files;
+mod scheduler;
+// keep-sorted end
 
 use {
     super::*,
@@ -176,7 +180,7 @@ impl Hub {
         cx: &mut App,
     ) -> Entity<Self> {
         let hub = cx.new(|cx| {
-            let (sender, mut events) = futures::channel::mpsc::unbounded();
+            let (sender, events) = futures::channel::mpsc::unbounded();
             // Only those the first views read or the mods hear, and those
             // that always start: the rest wait until something wants them.
             let providers = Providers::start_configured(
@@ -189,16 +193,7 @@ impl Hub {
                 workspace.wanted_providers(),
                 launch.providers.clone(),
             );
-            cx.spawn(async move |hub, cx| {
-                while let Some(event) = events.next().await {
-                    let Ok(deliveries) = hub.update(cx, |hub: &mut Self, _| hub.route(event))
-                    else {
-                        break;
-                    };
-                    cx.update(|cx| deliver(deliveries, cx));
-                }
-            })
-            .detach();
+            scheduler::listen(events, cx);
             // Processes are told to leave as the app quits, and waited for.
             cx.on_app_quit(|hub, cx| {
                 hub.zoom.flush();

@@ -40,6 +40,7 @@ mod natives;
 mod opens;
 #[path = "../../moonframe/src/persist.rs"]
 mod persist;
+mod poll;
 #[path = "../../moonframe/src/profiles.rs"]
 #[allow(dead_code, reason = "shared with `moonframe`, which uses more of it")]
 mod profiles;
@@ -212,6 +213,7 @@ pub struct Ui {
     desktop: Option<moonframe_providers::desktop::DesktopSession>,
     providers: Option<Providers>,
     events: Option<Receiver<Event>>,
+    pending_event: Option<Event>,
     links: BTreeMap<String, Data>,
     /// How each provider's run stands: `app.providers`.
     run_states: BTreeMap<String, Data>,
@@ -507,76 +509,6 @@ impl Ui {
         }
     }
 
-    /// Shares what providers reported, as `start_providers` does for GPUI.
-    /// True when anything arrived.
-    fn take_events(&mut self) -> bool {
-        let events: Vec<Event> = self
-            .events
-            .as_ref()
-            .map(|events| events.try_iter().collect())
-            .unwrap_or_default();
-        let mut changed = false;
-        let mut captured = false;
-        for event in events {
-            match event {
-                Event::Published { provider, data } => {
-                    self.workspace_mut().set_host(&provider, data);
-                },
-                // The newest there is by now, not what was first sent.
-                Event::Newest { provider, newest } => {
-                    tracing::trace!(target: "moonframe::interaction",
-                        at_us=%moonframe_core::perf::unix_micros(), renderer="rune",
-                        stage="mailbox_drain", provider=%provider.escape_debug());
-                    let Some((data, input)) = newest.take_with_input() else {
-                        continue;
-                    };
-                    if !captured && matches!(data, Data::VirtualList(_)) {
-                        let workspace = self.workspace();
-                        for list in self.lists.borrow_mut().values_mut() {
-                            list.anchor = list.top_anchor(&workspace);
-                        }
-                        captured = true;
-                    }
-                    self.workspace_mut().set_host_input(&provider, data, input);
-                },
-                Event::Link { provider, link } => {
-                    self.links.insert(provider, link.data());
-                    self.workspace_mut()
-                        .set_host("links", Data::Map(self.links.clone()));
-                },
-                Event::Failed { provider, problem } => {
-                    tracing::warn!("provider {provider}: {problem}");
-                    let problem = Error::new(format!("provider failed: {problem}"));
-                    self.workspace_mut().clear_host(&provider, Some(problem));
-                },
-                // Shared only as it changes: a static provider's re-read is no news.
-                Event::State { provider, state } => {
-                    let data = state.data();
-                    // One sent before its folder went comes after the reload
-                    // that forgot it: it stays forgotten.
-                    let found = self.providers.as_ref().is_some_and(|providers| {
-                        providers.discovered().any(|name| name == provider)
-                    });
-                    if found && self.run_states.get(&provider) != Some(&data) {
-                        self.run_states.insert(provider, data);
-                        self.workspace_mut()
-                            .set_host("providers", Data::Map(self.run_states.clone()));
-                    }
-                },
-                // Rune has one main window: a reply goes there, whichever
-                // window's message it answers.
-                Event::Sent {
-                    provider, to, msg, ..
-                } => {
-                    self.workspace_mut()
-                        .send(&format!("{PROVIDER}{provider}"), &to, msg);
-                },
-            }
-            changed = true;
-        }
-        changed
-    }
-
     /// Starts what views now want, and passes on what mods sent providers.
     fn flush_outbox(&mut self) {
         let wanted = self.workspace().wanted_providers();
@@ -740,6 +672,7 @@ impl Ui {
             desktop: None,
             providers: None,
             events: None,
+            pending_event: None,
             links: BTreeMap::new(),
             run_states: BTreeMap::new(),
             images: None,
@@ -945,6 +878,9 @@ fn polled(ui: &mut Ui, tx: &mut Tx) -> bool {
             ui.about_replaced = menus::drop_system_about();
         }
         changed |= ui.take_events();
+        if ui.pending_event.is_some() {
+            tx.wake_after(Duration::ZERO);
+        }
     }
     changed |= ui.terminal_changed();
     // What a shell said before it ended reaches its tab before the tab
