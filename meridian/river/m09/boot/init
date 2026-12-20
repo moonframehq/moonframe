@@ -1,0 +1,94 @@
+#!/bin/busybox sh
+# Guest /init only. A fresh initramfs needs procfs to read the boot flag.
+[ "$$" = 1 ] || exit 1
+export PATH=/sbin:/usr/sbin:/bin:/usr/bin
+if [ ! -r /proc/cmdline ]; then
+    mkdir -p /proc && mount -t proc proc /proc || exit 1
+fi
+IFS= read -r cmdline < /proc/cmdline || exit 1
+case " $cmdline " in
+    *" meridian.lab=1 "*) ;;
+    *) echo "M09 FAIL missing meridian.lab=1" >&2; exit 1 ;;
+esac
+
+finish() {
+    trap '' HUP INT TERM
+    # The entire guest belongs to this session, including daemonized workers.
+    # Linux kill(-1) excludes PID 1. Never wait indefinitely for a worker.
+    kill -TERM -1 2>/dev/null || :
+    sleep 1
+    kill -KILL -1 2>/dev/null || :
+    sync
+    if [ "$#" = 0 ]; then
+        echo "M09 POWEROFF"
+    else
+        echo "M09 FAIL $*"
+    fi
+    /bin/busybox poweroff -f
+    echo "M09 FAIL poweroff returned"
+    while :; do sleep 3600; done
+}
+trap 'finish interrupted' HUP INT TERM
+
+mkdir -p /sys /dev /run /tmp || finish "mount directories"
+mount -t devtmpfs devtmpfs /dev || finish devtmpfs
+exec </dev/null >/dev/console 2>&1
+echo "M09 BOOT init"
+mount -t sysfs sysfs /sys || finish sysfs
+mkdir -p /dev/pts /dev/shm || finish "device directories"
+mount -t devpts -o mode=0620,gid=5 devpts /dev/pts || finish devpts
+mount -t tmpfs -o mode=1777 tmpfs /dev/shm || finish "shared memory"
+mount -t tmpfs -o mode=0755 tmpfs /run || finish /run
+mount -t tmpfs -o mode=1777 tmpfs /tmp || finish /tmp
+runtime=/run/user/1000
+mkdir -p "$runtime" /home/meridian || finish "session directories"
+chmod 0700 "$runtime" || finish "runtime mode"
+chown 1000:1000 "$runtime" /home/meridian || finish "session ownership"
+echo "M09 BOOT mounts"
+
+# Transports and drivers can also be built in. Check the devices below.
+for module in virtio_pci virtio_mmio virtio_gpu virtio_input evdev; do
+    modprobe -q "$module" || echo "M09 BOOT modprobe $module unavailable"
+done
+udevd --daemon || finish udevd
+udevadm trigger --action=add --type=subsystems || finish "udev subsystems"
+udevadm trigger --action=add --type=devices || finish "udev devices"
+udevadm settle --timeout=10 || finish "udev settle"
+echo "M09 BOOT udev settled"
+SEATD_VTBOUND=0 seatd -g meridian &
+seat=$!
+
+devices() {
+    for card in /dev/dri/card*; do
+        [ -c "$card" ] && break
+    done
+    [ -c "$card" ] || { missing="DRM card"; return 1; }
+    for event in /dev/input/event*; do
+        [ -c "$event" ] || continue
+        if udevadm info --query=property --name="$event" | grep -qx 'ID_INPUT_KEYBOARD=1'; then
+            return 0
+        fi
+    done
+    missing="keyboard"
+    return 1
+}
+
+remaining=100
+while :; do
+    kill -0 "$seat" 2>/dev/null || finish "seatd exited"
+    missing="seatd socket"
+    [ -S /run/seatd.sock ] && devices && break
+    [ "$remaining" -gt 0 ] || finish "timeout waiting for $missing"
+    remaining=$((remaining - 1))
+    sleep 0.1
+done
+echo "M09 BOOT seatd $card $event"
+
+cd /opt/meridian || finish "session directory"
+echo "M09 BOOT session"
+su-exec meridian:meridian env -i PATH="$PATH" HOME=/home/meridian \
+    USER=meridian LOGNAME=meridian LANG=C.UTF-8 XDG_RUNTIME_DIR="$runtime" \
+    LIBSEAT_BACKEND=seatd python3 -Bu /opt/meridian/session.py &
+session=$!
+wait "$session" || finish "session exited $?"
+finish
