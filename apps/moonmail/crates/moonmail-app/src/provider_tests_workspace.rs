@@ -1,5 +1,4 @@
-use crate::provider::tests::*;
-use moonframe::ListSource;
+use {crate::provider::tests::*, moonframe::ListSource};
 
 #[test]
 fn folder_spacing_updates_live_and_survives_other_settings_saves() -> Result<()> {
