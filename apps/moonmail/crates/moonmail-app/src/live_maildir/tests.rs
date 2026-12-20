@@ -1,9 +1,13 @@
 use {
     super::*,
     moonmail_core::{MailQuery, MailRepository, MessageId},
-    std::{os::unix::fs::PermissionsExt, path::PathBuf},
+    std::path::PathBuf,
     tempfile::{TempDir, tempdir},
 };
+
+fn maildir_name(stem: &str, suffix: &str) -> String {
+    format!("{stem}{FLAG_SEPARATOR}{suffix}")
+}
 
 const RAW: &[u8] = b"From: sender@example.test\r\nSubject: Synthetic delivery\r\n\r\nShared body";
 
@@ -68,15 +72,18 @@ fn external_delivery_move_flags_and_expunge_survive_reopen() -> Result<()> {
     let id = MessageId(first.id as u64);
     shared.archive()?.set_flag(id, "flagged", true)?;
     // Mutt changes flags and moves the message while Moonmail is closed.
-    fs::rename(
-        shared.path("new/a,U=23"),
-        shared.path(".Lists.Rust/cur/renamed,U=9:2,RSx,ext"),
-    )?;
-    let moved = shared.path(".Lists.Rust/cur/renamed,U=9:2,FRSx,ext");
-    fs::set_permissions(
-        shared.path(".Lists.Rust/cur/renamed,U=9:2,RSx,ext"),
-        fs::Permissions::from_mode(0o000),
-    )?;
+    let renamed = shared
+        .path(".Lists.Rust/cur")
+        .join(maildir_name("renamed,U=9", "RSx,ext"));
+    fs::rename(shared.path("new/a,U=23"), &renamed)?;
+    let moved = shared
+        .path(".Lists.Rust/cur")
+        .join(maildir_name("renamed,U=9", "FRSx,ext"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&renamed, fs::Permissions::from_mode(0o000))?;
+    }
     assert!(shared.scan()?);
     assert!(moved.is_file());
     assert!(!shared.scan()?);
@@ -89,11 +96,18 @@ fn external_delivery_move_flags_and_expunge_survive_reopen() -> Result<()> {
     assert!(updated.seen && updated.starred && updated.want_star.is_none());
     shared.archive()?.set_thread_seen(id, false)?;
     shared.scan()?;
-    let unread = shared.path(".Lists.Rust/cur/renamed,U=9:2,FRx,ext");
+    let unread = shared
+        .path(".Lists.Rust/cur")
+        .join(maildir_name("renamed,U=9", "FRx,ext"));
     assert!(unread.exists());
-    fs::set_permissions(&unread, fs::Permissions::from_mode(0o600))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&unread, fs::Permissions::from_mode(0o600))?;
+    }
     // A copy/unlink move with unchanged unique name verifies the new inode.
-    fs::copy(&unread, shared.path("cur/renamed,U=9:2,R"))?;
+    let returned_path = shared.path("cur").join(maildir_name("renamed,U=9", "R"));
+    fs::copy(&unread, &returned_path)?;
     fs::remove_file(unread)?;
     shared.scan()?;
     let files = shared.files()?;
@@ -103,7 +117,7 @@ fn external_delivery_move_flags_and_expunge_survive_reopen() -> Result<()> {
         .context("copied move")?;
     assert_eq!(returned.mailbox, first.mailbox);
     assert!(!returned.seen && !returned.starred);
-    fs::remove_file(shared.path("cur/renamed,U=9:2,R"))?;
+    fs::remove_file(returned_path)?;
     shared.scan()?;
     assert_eq!(shared.files()?.len(), 1);
     assert_eq!(
@@ -138,19 +152,28 @@ fn incomplete_inventory_and_rename_conflicts_preserve_files_and_intent() -> Resu
     let device = identity(&fs::metadata(shared.source.path())?);
     let snapshot = Inventory::read(shared.source.path(), &device)?;
     let entry = &snapshot.entries[0];
-    fs::write(shared.path("cur/a:2,S"), b"another delivery")?;
+    #[cfg(windows)]
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let conflict = shared.path("cur").join(maildir_name("a", "S"));
+    fs::write(&conflict, b"another delivery")?;
     assert!(write_flags(entry, (true, false)).is_err());
-    assert_eq!(fs::read(shared.path("cur/a:2,S"))?, b"another delivery");
+    assert_eq!(fs::read(&conflict)?, b"another delivery");
     assert!(snapshot.validate().is_err());
     assert!(shared.scan().is_err());
     assert_eq!(shared.files()?.len(), 2);
     assert!(shared.path("new/a").exists());
-    fs::remove_file(shared.path("cur/a:2,S"))?;
-    fs::rename(shared.path("new/a"), shared.path("cur/a:2,Z"))?;
+    fs::remove_file(&conflict)?;
+    fs::rename(
+        shared.path("new/a"),
+        shared.path("cur").join(maildir_name("a", "Z")),
+    )?;
     assert!(write_flags(entry, (true, false)).is_err());
     shared.scan()?;
     assert_eq!(shared.files()?.len(), 1);
-    assert_eq!(fs::read(shared.path("cur/a:2,SZ"))?, RAW);
+    assert_eq!(
+        fs::read(shared.path("cur").join(maildir_name("a", "SZ")))?,
+        RAW
+    );
     Ok(())
 }
 
@@ -230,6 +253,7 @@ fn container_restart_and_missing_mailbox_structure() -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn unavailable_or_replaced_root_keeps_the_queued_edit_bound_to_the_original() -> Result<()> {
     let shared = Shared::new()?;

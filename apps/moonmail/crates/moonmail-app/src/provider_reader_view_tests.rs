@@ -49,6 +49,7 @@ fn reader_shows_full_headers_files_cid_images_invites_and_attached_messages() ->
     mail.index = Some(crate::local::open_index(dir.path(), &archive)?);
     mail.attach_test_archive(archive)?;
     mail.reader_dir = Some(tempfile::tempdir_in(dir.path())?);
+    mail.preferences.reader_renderer = crate::reader_backend::Renderer::Webkit;
     while mail.index_pending()? {}
     mail.search = "invoice".into();
     mail.refresh()?;

@@ -383,7 +383,7 @@ impl Mail {
         let safety = self.current_safety().context("Safety report unavailable")?;
         let from = format!("{} <{}>", selected.summary.sender, selected.summary.address);
         let report = safety.plain_report(&from, &selected.summary.subject);
-        match copy_to_clipboard(&report) {
+        match crate::platform::copy_to_clipboard(&report) {
             Ok(()) => {
                 self.view.set_safety_copy_result(Ok(()));
                 self.status = "Safety report copied".into();
@@ -395,26 +395,6 @@ impl Mail {
             },
         }
     }
-}
-
-#[cfg(target_os = "macos")]
-fn copy_to_clipboard(text: &str) -> Result<()> {
-    use std::io::Write;
-    let mut child = std::process::Command::new("pbcopy")
-        .stdin(std::process::Stdio::piped())
-        .spawn()
-        .context("Could not start pbcopy")?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(text.as_bytes())?;
-    }
-    let status = child.wait()?;
-    anyhow::ensure!(status.success(), "pbcopy failed");
-    Ok(())
-}
-
-#[cfg(not(target_os = "macos"))]
-fn copy_to_clipboard(_text: &str) -> Result<()> {
-    anyhow::bail!("Clipboard copy is only supported on macOS")
 }
 
 #[cfg(test)]

@@ -40,8 +40,15 @@ url.workspace                      = true
 uuid.workspace                     = true
 x509-parser.workspace              = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+futures-lite.workspace = true
+oo7.workspace          = true
+
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring.workspace = true
 
 [dev-dependencies]
 moonmail-crypto.workspace     = true

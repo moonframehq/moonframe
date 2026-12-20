@@ -178,14 +178,166 @@ fn lock_contends_across_processes_and_keeps_a_stable_inode_after_release() -> Re
 #[cfg(target_os = "macos")]
 #[test]
 fn a_background_session_is_named_rather_than_reported_raw() {
-    let denied = security_framework::base::Error::from_code(INTERACTION_NOT_ALLOWED);
-    let error = failed("save", ACCOUNT, denied);
+    let denied = security_framework::base::Error::from_code(macos::INTERACTION_NOT_ALLOWED);
+    let error = macos::failed("save", ACCOUNT, denied);
     assert!(matches!(error, KeychainError::NoLoginSession));
     assert!(error.to_string().contains("background session"));
 
     let other = security_framework::base::Error::from_code(-25299);
     assert!(matches!(
-        failed("save", ACCOUNT, other),
+        macos::failed("save", ACCOUNT, other),
         KeychainError::Mac(_)
     ));
+}
+
+#[test]
+fn lock_directory_follows_platform_conventions() {
+    let env = |pairs: &[(&str, &str)]| {
+        let pairs: Vec<(String, OsString)> = pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), OsString::from(v)))
+            .collect();
+        move |key: &str| pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+    };
+
+    assert_eq!(
+        resolve_lock_dir("macos", env(&[("HOME", "/Users/alice")])),
+        Some(PathBuf::from(
+            "/Users/alice/Library/Application Support/moonmail/credential-locks"
+        ))
+    );
+    assert_eq!(
+        resolve_lock_dir(
+            "linux",
+            env(&[("HOME", "/home/alice"), ("XDG_DATA_HOME", "/srv/data")])
+        ),
+        Some(PathBuf::from("/srv/data/moonmail/credential-locks"))
+    );
+    assert_eq!(
+        resolve_lock_dir(
+            "linux",
+            env(&[("HOME", "/home/alice"), ("XDG_DATA_HOME", "")])
+        ),
+        Some(PathBuf::from(
+            "/home/alice/.local/share/moonmail/credential-locks"
+        ))
+    );
+    assert_eq!(
+        resolve_lock_dir(
+            "windows",
+            env(&[
+                ("LOCALAPPDATA", r"C:\Users\alice\AppData\Local"),
+                ("APPDATA", r"C:\Users\alice\AppData\Roaming"),
+            ])
+        ),
+        Some(
+            PathBuf::from(r"C:\Users\alice\AppData\Local")
+                .join("moonmail")
+                .join("credential-locks")
+        )
+    );
+    assert_eq!(
+        resolve_lock_dir(
+            "windows",
+            env(&[("USERPROFILE", r"C:\Users\alice"), ("LOCALAPPDATA", "")])
+        ),
+        Some(
+            PathBuf::from(r"C:\Users\alice")
+                .join("AppData")
+                .join("Local")
+                .join("moonmail")
+                .join("credential-locks")
+        )
+    );
+    assert_eq!(resolve_lock_dir("linux", env(&[])), None);
+}
+
+#[test]
+fn chunking_roundtrips_large_secrets_and_cleans_up_stale_chunks() -> Result {
+    use std::{cell::RefCell, collections::BTreeMap};
+
+    #[derive(Default)]
+    struct MemRaw(RefCell<BTreeMap<String, Vec<u8>>>);
+
+    impl chunking::RawStore for MemRaw {
+        fn read(&self, target: &str) -> std::result::Result<Option<Vec<u8>>, KeychainError> {
+            Ok(self.0.borrow().get(target).cloned())
+        }
+        fn write(&self, target: &str, bytes: &[u8]) -> std::result::Result<(), KeychainError> {
+            assert!(
+                bytes.len() <= chunking::MAX_CHUNK_BYTES,
+                "single blob exceeded safe limit: {}",
+                bytes.len()
+            );
+            self.0
+                .borrow_mut()
+                .insert(target.to_owned(), bytes.to_vec());
+            Ok(())
+        }
+        fn remove(&self, target: &str) -> std::result::Result<(), KeychainError> {
+            self.0.borrow_mut().remove(target);
+            Ok(())
+        }
+    }
+
+    let store = MemRaw::default();
+    let base = "dev.moonmail.account:test";
+    assert!(chunking::load(&store, base)?.is_none());
+
+    // Small secret fits in one entry.
+    let small = SecretString::from("app-password");
+    chunking::save(&store, base, &small)?;
+    assert_eq!(store.0.borrow().len(), 1);
+    assert_eq!(
+        chunking::load(&store, base)?
+            .ok_or("missing small")?
+            .expose_secret(),
+        "app-password"
+    );
+
+    // Large OAuth record splits cleanly into multiple bounded entries.
+    let large_text = "x".repeat(chunking::MAX_CHUNK_BYTES * 2 + 137);
+    let large = SecretString::from(large_text.clone());
+    chunking::save(&store, base, &large)?;
+    assert_eq!(store.0.borrow().len(), 4);
+    assert_eq!(
+        chunking::load(&store, base)?
+            .ok_or("missing large")?
+            .expose_secret(),
+        large_text
+    );
+
+    // Replacing a large record with a small one removes stale chunks.
+    chunking::save(&store, base, &small)?;
+    assert_eq!(store.0.borrow().len(), 1);
+    assert_eq!(
+        chunking::load(&store, base)?
+            .ok_or("missing shrunk")?
+            .expose_secret(),
+        "app-password"
+    );
+
+    // Deleting a chunked record removes the manifest and every chunk.
+    chunking::save(&store, base, &large)?;
+    chunking::delete(&store, base)?;
+    assert!(store.0.borrow().is_empty());
+
+    // A secret that happens to start with the manifest prefix still round-trips.
+    let literal = SecretString::from("moonmail-chunks:v1:not-a-manifest");
+    chunking::save(&store, base, &literal)?;
+    assert_eq!(
+        chunking::load(&store, base)?
+            .ok_or("missing literal")?
+            .expose_secret(),
+        "moonmail-chunks:v1:not-a-manifest"
+    );
+
+    // A missing chunk fails cleanly instead of returning truncated data.
+    chunking::save(&store, base, &large)?;
+    store.0.borrow_mut().remove(&format!("{base}#1"));
+    assert!(matches!(
+        chunking::load(&store, base),
+        Err(KeychainError::CorruptChunk)
+    ));
+    Ok(())
 }

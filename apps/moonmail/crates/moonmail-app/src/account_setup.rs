@@ -55,37 +55,13 @@ pub fn bearer(account: &moonmail_network::Account) -> bool {
 
 /// Use a native secure-entry dialog, rather than routing a password through the
 /// Luau workspace, view snapshots, input events, or persisted app state.
-#[cfg(target_os = "macos")]
 pub fn prompt_password(email: &str) -> Result<moonmail_network::SecretString> {
-    let output = std::process::Command::new("/usr/bin/osascript")
-        .args(["-e", "on run argv\nset answer to display dialog (\"Enter the account credential for \" & item 1 of argv) with title \"Connect to Moonmail\" default answer \"\" with hidden answer buttons {\"Cancel\", \"Connect\"} default button \"Connect\" cancel button \"Cancel\"\nreturn text returned of answer\nend run", email])
-        .output()?;
-    anyhow::ensure!(output.status.success(), "Account connection cancelled");
-    use moonmail_network::ExposeSecret;
-    let password = moonmail_network::SecretString::from(
-        String::from_utf8(output.stdout)
-            .map_err(|_| anyhow::anyhow!("Invalid credential encoding"))?,
-    );
-    let entered = password.expose_secret().trim_end_matches('\n');
-    anyhow::ensure!(!entered.is_empty(), "Enter an app password");
-    Ok(entered.into())
+    crate::platform::prompt_password(email)
 }
 
-#[cfg(not(target_os = "macos"))]
-pub fn prompt_password(_email: &str) -> Result<moonmail_network::SecretString> {
-    anyhow::bail!("Native password entry currently requires macOS")
-}
-
-/// The macOS session this process runs in, for logs: only `Aqua`, the login
-/// session, can reach the Keychain and show its prompts.
+/// The desktop session this process runs in, for diagnostics.
 pub fn session() -> String {
-    std::process::Command::new("/bin/launchctl")
-        .arg("managername")
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-        .unwrap_or_else(|| "unknown".to_owned())
+    crate::platform::session_name()
 }
 
 pub fn domain_provider(domain: &str) -> Option<&'static str> {
@@ -153,13 +129,9 @@ pub fn discover(email: &str, lookup_mx: bool) -> Result<Discovery> {
         (Some(provider), "email domain")
     } else if lookup_mx {
         // Fixed executable/options, validated DNS name, bounded resolver timeout.
-        let output = std::process::Command::new("/usr/bin/dig")
-            .args(["+short", "+time=2", "+tries=1", "MX", domain])
-            .output();
-        let provider = output
-            .ok()
-            .filter(|out| out.status.success())
-            .and_then(|out| mx_provider(&String::from_utf8_lossy(&out.stdout)));
+        let provider = crate::platform::lookup_mx(domain)
+            .as_deref()
+            .and_then(mx_provider);
         (provider, "mail server records")
     } else {
         (None, "offline demo")

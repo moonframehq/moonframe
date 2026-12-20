@@ -716,6 +716,7 @@ fn reader_source_zoom_and_inspection_warnings_survive_async_reader_completion() 
 
     let mut mail = Mail::new(dir.path().to_owned(), true);
     mail.initialize()?;
+    mail.preferences.reader_renderer = crate::reader_backend::Renderer::Webkit;
     mail.start_background();
 
     // Part 1: Open Raw source and zoom in while m1's ReaderWorker load is in flight.

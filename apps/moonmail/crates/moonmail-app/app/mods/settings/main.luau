@@ -190,7 +190,7 @@ end
 -- their own Apply, so browsing them doesn't restyle the app under the user.
 local function save(state, also, reset)
 	local request = table.clone(state.values); request.action = "settings_save"
-	if reset then request.folder_row_height = 20; request.list_position = "automatic" end
+	if reset then request.folder_row_height = 20; request.list_position = "automatic"; request.reader_renderer = "default" end
 	state.dirty = true; state.saved = true
 	local effects = { { to = "provider:mail", msg = request } }
 	if also then table.insert(effects, also) end

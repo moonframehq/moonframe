@@ -11,12 +11,17 @@ use {
     },
 };
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Renderer {
     Native,
-    #[default]
     Webkit,
+}
+
+impl Default for Renderer {
+    fn default() -> Self {
+        crate::platform::default_reader_renderer()
+    }
 }
 
 /// Prepare one alternative for display. Implementations consume the same safe

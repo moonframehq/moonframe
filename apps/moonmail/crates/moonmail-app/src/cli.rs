@@ -89,7 +89,7 @@ pub fn dispatch(root: &Path, args: &[String]) -> Result<bool> {
                 .take(65537)
                 .read_to_end(&mut bytes)?;
             Auth::new(Keychain).import_oauth_client(provider, &bytes)?;
-            println!("OAuth desktop client saved in macOS Keychain.");
+            println!("OAuth desktop client saved in the system credential store.");
         },
         "disconnect" => {
             let account = if let Some(email) = args.get(1) {

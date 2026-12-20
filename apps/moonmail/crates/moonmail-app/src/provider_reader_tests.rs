@@ -25,6 +25,7 @@ fn reader_actions_bind_links_to_selection_and_rebuild_html_without_remote_fetche
     mail.index = Some(crate::local::open_index(dir.path(), &archive)?);
     mail.attach_test_archive(archive)?;
     mail.reader_dir = Some(tempfile::tempdir_in(dir.path())?);
+    mail.preferences.reader_renderer = crate::reader_backend::Renderer::Webkit;
     mail.select(id, true)?;
     assert_eq!(mail.reader_link_target(id, 0)?, "https://example.org/docs");
     assert!(mail.reader_link_target(MessageId(id.0 + 1), 0).is_err());
@@ -73,7 +74,11 @@ fn settings_switch_the_selected_reader_and_survive_restart() -> Result<()> {
         }
         data(request)
     };
+    assert_eq!(mail.preferences.reader_renderer, Renderer::default());
+    #[cfg(target_os = "macos")]
     assert_eq!(mail.preferences.reader_renderer, Renderer::Webkit);
+    #[cfg(not(target_os = "macos"))]
+    assert_eq!(mail.preferences.reader_renderer, Renderer::Native);
     mail.handle(save(Some("native")))?;
     assert!(mail.plain_url.is_empty() && mail.html_url.is_empty());
     let revision = mail.reader_revision;

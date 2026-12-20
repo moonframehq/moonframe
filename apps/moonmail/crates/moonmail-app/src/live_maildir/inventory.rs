@@ -5,16 +5,35 @@ use {
     std::{
         collections::{BTreeMap, HashSet},
         fs,
-        os::unix::fs::MetadataExt,
-        path::{Path, PathBuf},
+        path::{Component, Path, PathBuf},
     },
 };
 
+#[cfg(unix)]
 pub(super) fn identity(m: &fs::Metadata) -> String {
+    use std::os::unix::fs::MetadataExt;
     format!("{}:{}", m.dev(), m.ino())
 }
 
+#[cfg(windows)]
+pub(super) fn identity(m: &fs::Metadata) -> String {
+    use std::os::windows::fs::MetadataExt;
+    format!("{}:{}", m.creation_time(), m.file_attributes())
+}
+
+#[cfg(not(any(unix, windows)))]
+pub(super) fn identity(m: &fs::Metadata) -> String {
+    let modified = m
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    format!("{}:{modified}", m.len())
+}
+
+#[cfg(unix)]
 pub(super) fn fingerprint(m: &fs::Metadata) -> String {
+    use std::os::unix::fs::MetadataExt;
     format!(
         "{}:{}:{}:{}",
         identity(m),
@@ -22,6 +41,17 @@ pub(super) fn fingerprint(m: &fs::Metadata) -> String {
         m.mtime(),
         m.mtime_nsec()
     )
+}
+
+#[cfg(windows)]
+pub(super) fn fingerprint(m: &fs::Metadata) -> String {
+    use std::os::windows::fs::MetadataExt;
+    format!("{}:{}:{}", identity(m), m.file_size(), m.last_write_time())
+}
+
+#[cfg(not(any(unix, windows)))]
+pub(super) fn fingerprint(m: &fs::Metadata) -> String {
+    identity(m)
 }
 
 pub(super) struct Entry {
@@ -97,26 +127,31 @@ impl Inventory {
                 "Incomplete Maildir at {}",
                 path.display()
             );
-            let relative = path
+            let rel_parts: Vec<&str> = path
                 .strip_prefix(root)?
-                .to_str()
-                .context("Maildir folder name must be UTF-8")?;
-            let folder = if relative.is_empty() {
+                .components()
+                .map(|component| match component {
+                    Component::Normal(part) => {
+                        part.to_str().context("Maildir folder name must be UTF-8")
+                    },
+                    _ => anyhow::bail!("Invalid Maildir relative path"),
+                })
+                .collect::<Result<_>>()?;
+            let relative = rel_parts.join("/");
+            let folder = if rel_parts.is_empty() {
                 "INBOX".to_owned()
             } else {
-                relative
-                    .split('/')
+                rel_parts
+                    .iter()
                     .map(|part| {
                         part.strip_prefix('.')
-                            .map_or_else(|| part.to_owned(), |s| s.replace('.', "/"))
+                            .map_or_else(|| (*part).to_owned(), |s| s.replace('.', "/"))
                     })
                     .collect::<Vec<_>>()
                     .join("/")
             };
             ensure!(
-                self.folders
-                    .insert(folder.clone(), relative.to_owned())
-                    .is_none(),
+                self.folders.insert(folder.clone(), relative).is_none(),
                 "Ambiguous Maildir folder name"
             );
             let mut stems = HashSet::new();
@@ -132,9 +167,15 @@ impl Inventory {
                         .file_name()
                         .into_string()
                         .map_err(|_| anyhow::anyhow!("Maildir filename must be UTF-8"))?;
-                    let (stem, info) = name.split_once(":2,").unwrap_or((&name, ""));
+                    let (stem, info) = name
+                        .split_once(":2,")
+                        .or_else(|| name.split_once(";2,"))
+                        .unwrap_or((&name, ""));
                     ensure!(
-                        !stem.is_empty() && !stem.contains(':') && stems.insert(stem.to_owned()),
+                        !stem.is_empty()
+                            && !stem.contains(':')
+                            && !stem.contains(';')
+                            && stems.insert(stem.to_owned()),
                         "Ambiguous or unsupported Maildir filename"
                     );
                     let (flags, extension) =

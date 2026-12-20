@@ -101,15 +101,12 @@ impl Mail {
                         .path()
                         .join(moonmail_mime::attachment_name(&item.name));
                     crate::file_export::save_new(&path, &bytes)?;
-                    let mut preview = std::process::Command::new("/usr/bin/qlmanage")
-                        .arg("-p")
-                        .arg(path)
-                        .spawn()
-                        .context("Could not open Quick Look")?;
-                    std::thread::spawn(move || {
-                        let _ = preview.wait();
-                        drop(directory);
-                    });
+                    if let Some(retained) = crate::platform::preview_attachment(directory, path)? {
+                        if self.preview_dirs.len() >= 16 {
+                            self.preview_dirs.pop_front();
+                        }
+                        self.preview_dirs.push_back(retained);
+                    }
                     return Ok(());
                 }
                 let path = PathBuf::from(text("path"));

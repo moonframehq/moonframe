@@ -518,24 +518,10 @@ local function app_menus(menus)
 	return menus
 end
 
+local window_menu_bar = use "window-menu-bar"
+
 local function linux_menu_bar(window)
-	local function control(icon, label, command)
-		return ui.row { class = "menu-window-control", width = 28, height = 28,
-			align = "center", justify = "center", tooltip = label, command = command,
-			ui.icon { name = icon },
-		}
-	end
-	return ui.row { class = "application-bar", height = 34, shrink = false, align = "center", drag = true,
-		ui.row { grow = true, height = 32,
-			ui.view { name = "application-menu", id = "application-menu", props = shortcuts },
-		},
-		if window.titlebar == "hidden" then ui.row { style = { gap = 4 }, shrink = false,
-			control("window-minimize", "Minimize", "minimize"),
-			if window.maximized then control("window-restore", "Restore", "maximize")
-			else control("window-maximize", "Maximize", "maximize"),
-			control("window-close", "Close", "close-window"),
-		} else nil,
-	}
+	return window_menu_bar { window = window, shortcuts = shortcuts }
 end
 
 local list = { columns = columns, cell = cell, heading = heading, table_header = table_header, rows = rows, mail_app_rows = mail_app_rows, left_list_header = left_list_header }

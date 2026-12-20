@@ -187,30 +187,14 @@ fn atomic_write(target: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 pub fn path(demo: bool) -> PathBuf {
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
-        });
-    config
+    crate::platform::config_dir()
         .join(if demo { "moonmail-demo" } else { "moonmail" })
         .join("style.luau")
 }
 
-/// Query Core Text on the provider worker, once per settings session.
+/// Query installed system fonts on the provider worker, once per settings session.
 pub fn installed() -> Vec<String> {
-    #[cfg(target_os = "macos")]
-    let mut families: Vec<String> = core_text::font_collection::get_family_names()
-        .iter()
-        .map(|name| name.to_string())
-        .filter(|name| !name.starts_with('.') && name.len() <= 100)
-        .collect();
-    #[cfg(not(target_os = "macos"))]
-    let mut families: Vec<String> = vec!["Helvetica".into(), "Menlo".into()];
-    families.sort_by_key(|name| name.to_lowercase());
-    families.dedup();
-    families.insert(0, ".AppleSystemUIFont".into());
-    families
+    crate::platform::installed_fonts()
 }
 
 pub fn preview(font: &ReaderFont) -> Result<String> {

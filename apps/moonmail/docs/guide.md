@@ -3,13 +3,14 @@
 The full reference: every feature, its limits, and how to develop Moonmail.
 
 Moonmail is a runnable, local-first Rust mail client on [Moonframe](https://moonframe.dev), built around a separate
-MailMate-style **Correspondence** pane. The initial macOS base includes a synthetic
-demo, persistent mail, search, multi-provider authentication, IMAP sync, and SMTP sending.
+MailMate-style **Correspondence** pane. It builds and runs on macOS, Linux, and Windows with a synthetic
+demo, persistent mail, search, multi-provider authentication, IMAP/JMAP sync, and SMTP sending.
 
 ## Start here
 
-Install Rust through rustup, Xcode Command Line Tools, and [Just](https://just.systems).
-The repository pins Rust **1.99.0**. The first build compiles Moonframe/GPUI and can
+Install Rust through rustup, [Just](https://just.systems), and your platform's build toolchain
+(Xcode Command Line Tools on macOS; `scripts/install-linux-deps.sh` plus `cmake`, `libssl-dev`, and `gnupg` on Linux; Visual Studio C++ Build Tools, `cmake`, and either `nasm` or `AWS_LC_SYS_PREBUILT_NASM=1` on Windows).
+The repository pins Rust in `rust-toolchain.toml`. The first build compiles Moonframe/GPUI and can
 take several minutes.
 
 ```sh
@@ -225,8 +226,9 @@ still unverified.
 
 **⌘,** or the toolbar gear opens a separate **Settings** window, modeled after
 Moonmux, with macOS-style grouped settings: Appearance, Fonts, Reading & Lists,
-Internet Accounts, and Storage. The **Fonts** browser lists installed macOS
-families through Core Text, supports search, and previews the selected family and
+Internet Accounts, and Storage. The **Fonts** browser lists installed system
+families (Core Text on macOS, fontconfig and system font directories on Linux,
+and Windows system/user font directories on Windows), supports search, and previews the selected family and
 size without saving it. Choose Interface, Message Lists, or Reader, then **Apply**.
 The defaults match the
 reference MailMate setup: **JetBrains Mono 12** for lists, **System 12** for the
@@ -241,7 +243,8 @@ menu to go to the first, previous, or next page of messages.
 
 **Settings → Reading & Lists → Message renderer** changes the open message immediately.
 The choice is stored as `"reader_renderer": "native"` or `"reader_renderer": "webkit"`
-in the archive’s `preferences.json`. Existing and new profiles default to WebKit.
+in the archive’s `preferences.json`. Profiles default to WebKit on macOS and
+Native on Linux and Windows (where WKWebView is unavailable).
 Native draws selectable text, headings, table rows and styled boxes directly in GPUI.
 It keeps the selected message in memory. Complex layouts can differ from WebKit,
 and oversized or deeply nested documents fall back to text. Both renderers block
@@ -256,7 +259,8 @@ disclosure moves to Subject when From is hidden. Changes apply immediately and
 survive restart; Correspondence keeps its compact Subject/Date layout.
 
 Preferences live in `preferences.json` beside the archive. Font overrides occupy
-a managed block in `~/.config/moonmail/style.luau` (`moonmail-demo` for the demo,
+a managed block in `style.luau` inside the user config directory (`~/.config/moonmail/style.luau`
+on macOS and Linux, or `%APPDATA%\moonmail\style.luau` on Windows; `moonmail-demo` for the demo,
 or the `--user` directory); other user styling is preserved. `XDG_CONFIG_HOME`
 overrides the config base directory.
 ⌘N composes, ⌘F focuses search, ⌘R syncs, and ⌘↑/↓ navigates messages across
@@ -476,7 +480,7 @@ recognize. A `mailto:` method opens a draft addressed to the list; it is never
 sent automatically. An HTTP(S) page opens in your browser.
 
 Use **Attachments…** above the reader to inspect every file, including inline
-images and attached messages. **Quick Look** previews a temporary copy on macOS. Search for a filename directly or use `filename:line-items-Q4.csv` to restrict the search to attachment names. **Save As…** opens the native save panel and writes
+images and attached messages. **Quick Look** previews a temporary copy on macOS; Linux and Windows show **Preview** and open the temporary copy with the system default viewer. Search for a filename directly or use `filename:line-items-Q4.csv` to restrict the search to attachment names. **Save As…** opens the native save panel and writes
 the transfer-decoded bytes unchanged. Suggested filenames are reduced to safe
 basenames. Choose a new destination: existing files are never overwritten.
 
@@ -981,7 +985,9 @@ just run
 
 For a Fastmail app password, use `just password you@fastmail.com`; the password is
 entered at a hidden terminal prompt. Use an app password, not your login password.
-OAuth credentials and app passwords are stored in macOS Keychain. OAuth supports
+OAuth credentials and app passwords are stored in the system credential store:
+macOS Keychain, Linux Secret Service (D-Bus or desktop portal via `oo7`), or
+Windows Credential Manager. OAuth supports
 loopback callbacks, state/issuer validation, rotating refresh tokens, and revocation
 through **Disconnect** beside an account or `just run disconnect EMAIL` (omit
 EMAIL for the first connected account). An interrupted refresh
@@ -999,10 +1005,10 @@ when the address was connected by an earlier build. To avoid it across rebuilds,
 sign with a stable identity: `just bundle "" "Apple Development: …"` (any
 code-signing identity from `security find-identity -p codesigning`), or delete the
 old item in Keychain Access before connecting.
-Authentication operations share a per-Keychain-account lock across archives and
+Authentication operations share a per-account lock across archives and
 processes. Contending operations fail before reading or changing credentials;
-retry after the other operation completes. Lock files live in
-`~/Library/Application Support/moonmail/credential-locks/`, independently of
+retry after the other operation completes. Lock files live in the platform data
+directory under `moonmail/credential-locks/` (macOS: `~/Library/Application Support/moonmail/credential-locks/`, Linux: `$XDG_DATA_HOME/moonmail/credential-locks/` or `~/.local/share/moonmail/credential-locks/`, Windows: `%LOCALAPPDATA%\moonmail\credential-locks\`), independently of
 `MOONMAIL_DATA_DIR`, and remain in place after release.
 
 Each connected account has a worker that owns its authenticated IMAP session.
@@ -1435,8 +1441,12 @@ Maildir files are expected to be immutable after publication and clients must us
 
 ## Local data and import
 
-Default archive: `~/Library/Application Support/moonmail/`.
-Demo archive: `~/Library/Application Support/moonmail-demo/`.
+Default archive locations:
+
+- macOS: `~/Library/Application Support/moonmail/` (demo: `moonmail-demo/`)
+- Linux: `$XDG_DATA_HOME/moonmail/` or `~/.local/share/moonmail/` (demo: `moonmail-demo/`)
+- Windows: `%LOCALAPPDATA%\moonmail\` (falling back to `%APPDATA%\moonmail\`; demo: `moonmail-demo\`)
+
 Set `MOONMAIL_DATA_DIR` to override the archive path. One process owns each archive;
 close the GUI before using CLI commands against the same archive.
 
@@ -1517,7 +1527,8 @@ live views; original bytes remain in the archive.
   Redirect keeps the original From, so strict DMARC domains can be refused.
 - A menu shortcut changed while a `just run` build reloads its modules works at
   once, but the menu shows its old key until the app restarts.
-- macOS Keychain persistence only. Google browser sign-in uses a packaged or imported client. Microsoft uses an imported desktop client. No POP3/EWS support.
+- Credentials are stored in macOS Keychain, Linux Secret Service, or Windows Credential Manager. Google browser sign-in uses a packaged or imported client. Microsoft uses an imported desktop client. No POP3/EWS support.
+- Platform caveats: S/MIME (macOS Security framework), SpamSieve (AppleScript), Quick Look previews, and the WebKit reader backend require macOS. Linux and Windows default to the native GPUI reader, open attachment previews with the system default viewer, and keep OpenPGP (`gpg --batch`) working cross-platform. Graphical app-password prompts use `osascript` on macOS, `zenity`/`kdialog` on Linux (falling back to `moonmail password`), and `moonmail password` in a terminal on Windows. Live Maildir uses `;2,` instead of `:2,` for flag suffixes on Windows because NTFS forbids `:` in filenames.
 - Sync fixes the UID upper bound at SELECT. Full inventories use UID SEARCH and
   fetch metadata for up to 700 existing UIDs per command. With CONDSTORE, matching
   UIDVALIDITY, UIDNEXT and HIGHESTMODSEQ skip the inventory. Changed mailboxes use

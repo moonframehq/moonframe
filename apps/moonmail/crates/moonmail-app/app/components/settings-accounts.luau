@@ -126,7 +126,7 @@ return component {
 				if #accounts > 0 then ui.column { gap = "none", table.unpack(accounts) } else ui.column { class = "mm-account-empty", align = "center", badge("at-sign", "#3478f6"), ui.text { "Add your first account", weight = "semibold", size = "large" }, ui.text { "Keep your mail close. Your messages are stored locally.", tone = "muted" } },
 			},
 			ui.row { justify = "end", align = "center", btn { label = "Find msgvault Accounts", variant = "ghost", msg = { action = "msgvault_restore" }, to = "provider:mail", disabled = busy or mail.demo }, btn { label = "Add Account…", compact = false, msg = "add-account", to = "settings", disabled = busy or mail.demo } },
-			ui.text { "Choose a sending account in the composer’s From menu. Passwords and OAuth tokens stay in macOS Keychain.", class = "mm-caption" },
+			ui.text { "Choose a sending account in the composer’s From menu. Passwords and OAuth tokens stay in your system credential store.", class = "mm-caption" },
 			if calendar.writing then ui.text { "Updating calendar…", tone = "muted", size = "small" } elseif calendar.error and calendar.error ~= "" then ui.text { calendar.error, class = "error" } else nil,
 			if status and status ~= "" then ui.text { status, tone = "muted", size = "small" } else nil,
 			dialog { open = state.add_account, dismiss = "cancel-account", to = "settings", width = 620, height = if state.server_settings then 740 elseif state.provider_list then 640 elseif selected then 580 else 280, title = if state.editing_account then "Reconnect account" else "Add Account", hint = false, close = false,

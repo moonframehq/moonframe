@@ -22,6 +22,10 @@ mod worker;
 use delivery::{read_delivery, write_flags};
 pub use worker::Worker;
 
+/// Standard Maildir uses `:2,` on Unix; Windows forbids `:` in filenames, so
+/// Windows Maildir conventions use `;2,`.
+pub(crate) const FLAG_SEPARATOR: &str = if cfg!(windows) { ";2," } else { ":2," };
+
 #[cfg(test)]
 pub fn attach(root: &Path, path: &Path) -> Result<()> {
     let (canonical, device) = validate_attach(root, path)?;

@@ -1,5 +1,4 @@
-use crate::provider::tests::*;
-use moonframe::ListSource;
+use {crate::provider::tests::*, moonframe::ListSource};
 
 #[test]
 fn folder_spacing_updates_live_and_survives_other_settings_saves() -> Result<()> {
@@ -447,7 +446,8 @@ fn connect_live_maildir_from_picker_and_resume_on_launch() -> Result<()> {
     mail.handle(data(json!({"action":"select","id":id})))?;
     mail.handle(data(json!({"action":"star"})))?;
     wait(&mail)?;
-    assert!(tree.path().join("cur/synthetic:2,FS").exists());
+    let sep = crate::live_maildir::FLAG_SEPARATOR;
+    assert!(tree.path().join(format!("cur/synthetic{sep}FS")).exists());
     assert!(mail.archive()?.detail(id)?.summary.starred);
     Ok(())
 }

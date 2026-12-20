@@ -90,7 +90,10 @@ impl Mail {
             | "mailbox_style"
             | "unread_badges" => self.handle_mailbox(&action, &message)?,
             "spamsieve_evaluate" | "spamsieve_rescore" => {
-                anyhow::ensure!(cfg!(target_os = "macos"), "SpamSieve requires macOS");
+                anyhow::ensure!(
+                    crate::platform::SUPPORTS_SPAMSIEVE,
+                    "SpamSieve requires macOS"
+                );
                 let ids = self.move_selection();
                 let source = self.query.mailbox;
                 let score_only = action == "spamsieve_rescore";
@@ -684,6 +687,7 @@ impl Mail {
                     },
                     reader_renderer: match text("reader_renderer").as_str() {
                         "" => self.preferences.reader_renderer,
+                        "default" => crate::reader_backend::Renderer::default(),
                         name => serde_json::from_value(json!(name))
                             .context("Unknown reader renderer")?,
                     },
