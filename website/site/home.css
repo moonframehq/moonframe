@@ -278,8 +278,19 @@ footer b { display:block; color:var(--ink); margin-bottom:8px; font-size:13px; l
 footer a { display:block; padding:2px 0 } footer a:hover { color:var(--acc) }
 footer .name { font:italic 600 24px var(--serif); color:var(--ink); display:flex; gap:10px; align-items:center; margin-bottom:8px }
 footer .name img { width:24px; border-radius:6px }
+/* Five pillars v2 teaser */
+.pillars-head { display:flex; justify-content:space-between; align-items:flex-end; gap:24px; flex-wrap:wrap }
+.pillars-head .btn { flex-shrink:0; font:600 14px var(--sans) }
+.pillars-grid { display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:14px; margin-top:32px }
+.p-card { display:flex; flex-direction:column; gap:6px; padding:18px 18px 20px; border:1px solid #2a1a1026; background:#fbf6ea; border-radius:6px; transition:border-color .15s, transform .15s }
+.p-card:hover { border-color:var(--ink); transform:translateY(-2px) }
+.p-card span { font:600 12px var(--mono); color:var(--acc); letter-spacing:.08em }
+.p-card b { font:500 20px/1.18 var(--serif); color:var(--ink) }
+.p-card p { font:13.5px/1.5 var(--sans); color:var(--dim); margin-top:2px }
+
 /* Narrower screens: stack the columns, and keep the window demo readable. */
 @media (max-width:1000px) {
+  .pillars-grid { grid-template-columns:repeat(2, minmax(0, 1fr)) }
   .mast { grid-template-columns:1fr; justify-items:center; gap:10px }
   .mast > span:first-child { display:none } .mast nav { justify-content:center; flex-wrap:wrap; gap:16px }
   .stage { grid-template-columns:1fr; height:auto }
@@ -304,6 +315,7 @@ footer .name img { width:24px; border-radius:6px }
   .film .play { bottom:10px; gap:8px; padding:6px 14px 6px 6px; font-size:13px } .film .play i { width:24px; height:24px } .film .play span { display:none }
   .film .hold { top:8px; right:8px; padding:4px 10px; font-size:11px }
   .chapters { grid-template-columns:repeat(2, minmax(0, 1fr)) } .chapters button { font-size:15px; gap:8px }
+  .pillars-grid { grid-template-columns:1fr }
   .three { grid-template-columns:1fr } .three > div { padding:22px 0; border-right:0; border-bottom:1px solid var(--rule) }
   .chat { position:static; width:auto; margin-top:16px }
   .comp-head, .plates-head { flex-direction:column; align-items:flex-start; gap:12px } .big-num { font-size:84px }

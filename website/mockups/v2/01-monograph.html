@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moonframe v2 · 01 Monograph</title>
+<style>
+  :root {
+    --paper:#f6eedc; --paper2:#ece0c6; --card:#fbf6ea; --ink:#1f140d;
+    --ink2:#473326; --dim:#756050; --rule:#1f140d20; --rule-strong:#1f140d;
+    --acc:#ad3713; --acc-soft:#ad371316; --ok:#237a4b; --warn:#b66f0c;
+    --serif:"Iowan Old Style","Palatino Linotype",Georgia,serif;
+    --sans:Inter,system-ui,-apple-system,sans-serif;
+    --mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  }
+  * { box-sizing:border-box; margin:0 }
+  html { scroll-behavior:smooth }
+  body { background:var(--paper); color:var(--ink); font:18px/1.65 var(--serif); -webkit-font-smoothing:antialiased }
+  a { color:inherit; text-decoration:none }
+  code { font:.83em var(--mono); background:#1f140d0c; padding:1px 5px; border-radius:3px }
+  .wrap { max-width:1200px; margin:0 auto; padding:0 32px }
+
+  /* Masthead */
+  .mast { display:grid; grid-template-columns:1fr auto 1fr; align-items:baseline; border-bottom:2px solid var(--rule-strong); padding:20px 0 14px; font:500 12px var(--sans); letter-spacing:.11em; text-transform:uppercase }
+  .mast .brand { font:italic 600 26px/1 var(--serif); letter-spacing:0; text-transform:none; display:flex; align-items:center; gap:10px }
+  .mast .brand .dot { width:22px; height:22px; border-radius:6px; background:linear-gradient(135deg,#f3a83b,#c84217); display:inline-block }
+  .mast nav { display:flex; gap:20px; justify-content:flex-end; align-items:center }
+  .mast nav a:hover, .mast nav a.active { color:var(--acc) }
+  .subbar { display:flex; justify-content:space-between; font:12.5px var(--sans); color:var(--dim); padding:8px 0; border-bottom:1px solid var(--rule) }
+
+  /* Hero */
+  .hero { padding:68px 0 56px; border-bottom:1px solid var(--rule); display:grid; grid-template-columns:1.35fr 1fr; gap:56px; align-items:end }
+  .kicker { font:600 11.5px var(--sans); letter-spacing:.14em; text-transform:uppercase; color:var(--acc); margin-bottom:14px }
+  h1 { font-size:clamp(48px,6.4vw,82px); line-height:.98; letter-spacing:-.03em; font-weight:500 }
+  h1 i { color:var(--acc); font-style:italic }
+  .deck { font-size:21px; line-height:1.5; color:var(--ink2); margin-top:24px; max-width:640px }
+  .hero-side { border-left:1px solid var(--rule); padding-left:36px }
+  .hero-side p { font-size:16px; color:var(--ink2); margin-bottom:18px }
+  .lineage { display:flex; flex-wrap:wrap; gap:8px; margin-top:16px }
+  .lineage span { font:500 12px var(--sans); padding:4px 10px; border:1px solid var(--rule); border-radius:999px; background:var(--card); color:var(--ink2) }
+
+  /* Main layout with sticky chapter rail */
+  .layout { display:grid; grid-template-columns:210px 1fr; gap:52px; padding:52px 0 80px; align-items:start }
+  .rail { position:sticky; top:28px; font:13px/1.4 var(--sans) }
+  .rail h4 { font-size:11px; letter-spacing:.13em; text-transform:uppercase; color:var(--dim); margin-bottom:12px }
+  .rail ol { list-style:none; padding:0; display:flex; flex-direction:column; gap:6px }
+  .rail a { display:flex; gap:10px; padding:7px 10px; border-radius:6px; color:var(--dim); border-left:2px solid transparent }
+  .rail a b { font:600 12px var(--mono); color:var(--acc); min-width:22px }
+  .rail a:hover, .rail a.on { background:var(--paper2); color:var(--ink); border-left-color:var(--acc) }
+  .rail .note { margin-top:24px; padding-top:16px; border-top:1px solid var(--rule); font-size:12px; color:var(--dim); line-height:1.55 }
+
+  /* Pillars */
+  .pillar { padding:48px 0; border-bottom:1px solid var(--rule) }
+  .pillar:first-child { padding-top:0 }
+  .p-head { display:flex; justify-content:space-between; align-items:baseline; gap:16px; margin-bottom:14px }
+  .p-num { font:600 12px var(--mono); letter-spacing:.1em; color:var(--acc); text-transform:uppercase }
+  .status { font:600 11px var(--sans); letter-spacing:.08em; text-transform:uppercase; padding:3px 9px; border-radius:999px; border:1px solid var(--rule); background:var(--card); color:var(--ink2) }
+  .status.live { border-color:#237a4b55; color:var(--ok); background:#237a4b12 }
+  .status.proto { border-color:#b66f0c55; color:var(--warn); background:#b66f0c14 }
+  h2 { font-size:clamp(30px,3.6vw,44px); line-height:1.08; letter-spacing:-.02em; font-weight:500; margin-bottom:14px }
+  h2 i { color:var(--acc) }
+  .lead { font-size:19px; color:var(--ink2); max-width:680px; margin-bottom:26px }
+  .two-col { display:grid; grid-template-columns:1fr 1fr; gap:24px; margin-top:22px; font-size:16px; color:var(--ink2) }
+  .two-col h3 { font:600 12.5px var(--sans); letter-spacing:.09em; text-transform:uppercase; color:var(--ink); margin-bottom:6px }
+
+  /* Interactive Plate frame */
+  .plate { background:var(--card); border:1px solid var(--rule-strong); box-shadow:0 26px 56px -38px #1f140d66; overflow:hidden }
+  .plate-bar { display:flex; justify-content:space-between; align-items:center; padding:9px 14px; border-bottom:1px solid var(--rule); background:var(--paper2); font:600 12px var(--sans); color:var(--ink2) }
+  .plate-bar code { background:#1f140d10; font-size:11.5px }
+  .plate-cap { font:13px/1.5 var(--sans); color:var(--dim); margin-top:10px }
+  .plate-cap b { color:var(--ink) }
+
+  /* Demo 1: Undo edit, keep work */
+  .v2-sim { display:grid; grid-template-columns:1.1fr 1fr; min-height:270px; font:13px var(--sans) }
+  .sim-app { background:#fff; border-right:1px solid var(--rule); padding:14px; display:flex; flex-direction:column; gap:6px }
+  .sim-pane-head { display:flex; justify-content:space-between; font:600 11px var(--mono); color:var(--dim); padding-bottom:6px; border-bottom:1px solid #eee }
+  .sim-row { display:flex; align-items:center; gap:8px; padding:6px 8px; border-radius:6px; cursor:pointer; color:#2b2520 }
+  .sim-row:hover { background:#f5f2ec }
+  .sim-row.picked { outline:2px solid var(--acc); background:#ad37130e }
+  .sim-row.sub { padding-left:26px; color:#5a5047 }
+  .sim-row .sz { margin-left:auto; font:11.5px var(--mono); color:#7d7166 }
+  .sim-row .sz.hidden { opacity:0 }
+  .sim-side { padding:14px 16px; background:#221710; color:#efe4ce; display:flex; flex-direction:column; justify-content:space-between; gap:12px }
+  .sim-json { font:11.5px/1.55 var(--mono); background:#ffffff0b; border-left:2px solid #e79d3c; padding:9px 11px; color:#f3e7ce; white-space:pre-wrap }
+  .sim-steps { display:flex; flex-wrap:wrap; gap:6px }
+  .sim-btn { font:600 12px var(--sans); padding:7px 11px; border-radius:5px; border:1px solid #ffffff2a; background:transparent; color:#efe4ce; cursor:pointer }
+  .sim-btn:hover { background:#ffffff14 }
+  .sim-btn.on { background:#d9541f; border-color:#d9541f; color:#fff }
+  .sim-status { font:12px var(--mono); color:#8be0a9 }
+
+  /* Demo 2: Listening Room */
+  .lr { display:grid; grid-template-columns:1fr 1fr 1fr; font:13px var(--sans); background:#fff }
+  .lr-col { padding:14px; border-right:1px solid var(--rule); display:flex; flex-direction:column; gap:8px }
+  .lr-col:last-child { border-right:0; background:#faf6ee }
+  .lr-title { font:600 11px var(--mono); letter-spacing:.08em; text-transform:uppercase; color:var(--dim); display:flex; justify-content:space-between }
+  .lr-file { padding:7px 9px; border-radius:6px; border:1px solid transparent; cursor:pointer; display:flex; justify-content:space-between; align-items:center }
+  .lr-file.sel { background:#ad371314; border-color:#ad371344; color:var(--ink); font-weight:600 }
+  .replicant { border:1px solid #1f140d28; border-radius:8px; padding:10px; background:#fdfbf6; display:flex; flex-direction:column; gap:8px }
+  .replicant .meta { display:flex; justify-content:space-between; font:600 12px var(--sans) }
+  .replicant .pill { font:10.5px var(--mono); padding:2px 6px; border-radius:4px; background:#237a4b1c; color:var(--ok) }
+  .bar-track { height:6px; background:#e6dcc8; border-radius:99px; overflow:hidden; cursor:pointer }
+  .bar-fill { height:100%; background:var(--acc); width:36%; transition:width .15s }
+  .mini-btns { display:flex; gap:6px }
+  .mini-btns button { font:600 11.5px var(--sans); padding:5px 9px; border-radius:4px; border:1px solid var(--rule); background:#fff; cursor:pointer }
+  .mini-btns button:hover { border-color:var(--ink) }
+  .note-box { font:13px/1.55 var(--serif); border:1px solid var(--rule); border-radius:6px; padding:8px 10px; background:#fff; min-height:74px; color:var(--ink) }
+
+  /* Demo 3: Meridian Pull-down screen */
+  .meridian { position:relative; height:290px; overflow:hidden; background:#191e26; user-select:none; font:13px var(--sans) }
+  .m-back { position:absolute; inset:0; padding:18px 20px; color:#e6ecf5; display:grid; grid-template-columns:1fr 1.2fr; gap:18px; background:radial-gradient(circle at 80% 20%,#29384e,#151a22 70%) }
+  .m-back h4 { font:600 12px var(--mono); letter-spacing:.08em; text-transform:uppercase; color:#8eb4e6; margin-bottom:8px }
+  .wave { display:flex; align-items:center; gap:3px; height:52px; margin:10px 0 }
+  .wave i { flex:1; background:#5d88c4; border-radius:2px; display:block }
+  .m-front { position:absolute; inset:0; background:#f7f1e3; color:var(--ink); border-top:2px solid var(--ink); box-shadow:0 -16px 36px #00000055; transition:transform .22s cubic-bezier(.22,.8,.26,1); display:flex; flex-direction:column }
+  .m-front.dragging { transition:none }
+  .m-grip { display:flex; align-items:center; gap:10px; padding:8px 14px; background:#e8dec6; border-bottom:1px solid var(--rule); cursor:ns-resize }
+  .m-grip .stripes { width:34px; height:10px; background:repeating-linear-gradient(0deg,#1f140d55 0 2px,transparent 2px 4px) }
+  .m-grip b { font:600 12.5px var(--sans) }
+  .m-grip .hint { margin-left:auto; font:11.5px var(--mono); color:var(--dim) }
+  .m-body { padding:16px 18px; display:grid; grid-template-columns:1.1fr 1fr; gap:16px; flex:1 }
+  .m-win { background:#fff; border:1px solid var(--rule); border-radius:8px; padding:12px }
+  .m-win .tab { display:inline-block; font:600 11px var(--sans); padding:2px 8px; border-radius:4px; background:#f3cf55; color:#2b1f05; margin-bottom:8px }
+  .m-controls { display:flex; gap:8px; padding:10px 14px; border-top:1px solid var(--rule); background:var(--paper2); font:12px var(--sans); align-items:center }
+  .m-controls button { font:600 12px var(--sans); padding:5px 11px; border-radius:4px; border:1px solid var(--rule-strong); background:var(--card); cursor:pointer }
+  .m-controls button.on { background:var(--ink); color:var(--paper) }
+  .m-controls span { margin-left:auto; font:12px var(--mono); color:var(--dim) }
+
+  /* Pillar IV & V grids */
+  .cards-2 { display:grid; grid-template-columns:1fr 1fr; gap:18px }
+  .card { background:var(--card); border:1px solid var(--rule); padding:20px }
+  .card h3 { font:600 13px var(--sans); letter-spacing:.08em; text-transform:uppercase; color:var(--acc); margin-bottom:8px }
+  .card p { font-size:16px; color:var(--ink2) }
+  .hosts { display:grid; grid-template-columns:repeat(4,1fr); border:1px solid var(--rule-strong); background:var(--card) }
+  .hosts div { padding:16px; border-right:1px solid var(--rule) }
+  .hosts div:last-child { border-right:0 }
+  .hosts .tag { font:600 11px var(--mono); color:var(--acc); text-transform:uppercase }
+  .hosts h3 { font:600 16px var(--sans); margin:4px 0 6px }
+  .hosts p { font:13.5px/1.5 var(--sans); color:var(--dim) }
+
+  /* Seven questions */
+  .qtable { width:100%; border-collapse:collapse; font:14px/1.5 var(--sans); margin-top:20px; background:var(--card); border:1px solid var(--rule-strong) }
+  .qtable th, .qtable td { text-align:left; padding:11px 14px; border-bottom:1px solid var(--rule); vertical-align:top }
+  .qtable th { font-size:11px; letter-spacing:.1em; text-transform:uppercase; color:var(--dim); background:var(--paper2) }
+  .qtable td:first-child { font:italic 600 16px var(--serif); color:var(--ink); width:26% }
+
+  footer { border-top:2px solid var(--rule-strong); padding:26px 0 56px; display:flex; justify-content:space-between; font:13px var(--sans); color:var(--dim) }
+  @media (max-width:960px) {
+    .hero, .layout, .v2-sim, .lr, .hosts, .two-col, .cards-2 { grid-template-columns:1fr }
+    .hero-side { border-left:0; padding-left:0; border-top:1px solid var(--rule); padding-top:24px }
+    .rail { position:static }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="mast">
+    <span>Vision · Moonframe v2</span>
+    <a class="brand" href="#"><span class="dot"></span>Moonframe</a>
+    <nav><a class="active" href="#p1">Vision</a><a href="#">Apps</a><a href="#">Moondata</a><a href="#">Docs</a><a href="#">GitHub</a></nav>
+  </header>
+  <div class="subbar"><span>Five pillars for personal, inspectable, composable native software</span><span>Rust · Luau · GPUI · Rune · Swift · Kotlin</span></div>
+
+  <section class="hero">
+    <div>
+      <p class="kicker">What Moonframe wants to be</p>
+      <h1>Make computers feel <i>personal again.</i></h1>
+      <p class="deck">Live reload was only the first step. Moonframe v2 is an architecture for native software that people and agents can understand, compose across apps and screens, and reshape without ever losing their work.</p>
+    </div>
+    <aside class="hero-side">
+      <p><b>Every application is also a construction kit.</b> Borrow a player control into your notes. Pull down a screen to reach your studio underneath. Ask a button why it disappeared — then undo the layout change while keeping every folder you opened.</p>
+      <div class="lineage">
+        <span>Smalltalk · live inspection</span>
+        <span>BeOS · replicants</span>
+        <span>Amiga · live screens</span>
+        <span>NeXT · app services</span>
+        <span>Elm · explicit state</span>
+      </div>
+    </aside>
+  </section>
+
+  <div class="layout">
+    <aside class="rail">
+      <h4>The five pillars</h4>
+      <ol>
+        <li><a class="on" href="#p1"><b>I</b>Inspectable &amp; Malleable</a></li>
+        <li><a href="#p2"><b>II</b>Composable Apps</a></li>
+        <li><a href="#p3"><b>III</b>Meridian Screens</a></li>
+        <li><a href="#p4"><b>IV</b>Local Data &amp; Tailor</a></li>
+        <li><a href="#p5"><b>V</b>One UI, Every Host</a></li>
+        <li><a href="#questions"><b>Q</b>Seven Questions</a></li>
+      </ol>
+      <p class="note">Mockup 01 · <b>Monograph</b>.<br>Honest status tags mark what already runs on <code>main</code> versus active v2 &amp; Meridian prototypes.</p>
+    </aside>
+
+    <main>
+      <section class="pillar" id="p1">
+        <div class="p-head"><span class="p-num">Pillar I · Semantic Runtime</span><span class="status live">Landing in v2 · main</span></div>
+        <h2>Undo the edit, <i>not the work.</i></h2>
+        <p class="lead">Live reload shortens the trip from source to screen. v2 builds the reliable way back: causal inspection, separated Operate vs. Develop permissions, off-thread reviewed previews, and byte-exact selective undo.</p>
+
+        <div class="plate">
+          <div class="plate-bar"><span>Interactive · The Explorer v2 Journey (239 pt pane)</span><code>--agent · explain v2 · ReviewController</code></div>
+          <div class="v2-sim">
+            <div class="sim-app">
+              <div class="sim-pane-head"><span>EXPLORER · 239 pt</span><span id="m1-rule">min: 240 pt</span></div>
+              <div class="sim-row picked" id="m1-main"><span>📄 main.rs</span><span class="sz hidden" id="m1-sz1">12 KB</span></div>
+              <div class="sim-row" id="m1-docs"><span>📁 docs/</span><span class="sz hidden" id="m1-sz2">—</span></div>
+              <div class="sim-row sub" id="m1-notes" style="display:none"><span>📄 notes.txt</span><span class="sz hidden" id="m1-sz3">4 KB</span></div>
+              <div class="sim-row" id="m1-tests"><span>📁 tests/</span><span class="sz hidden" id="m1-sz4">—</span></div>
+              <div class="sim-row sub" id="m1-spec" style="display:none"><span>📄 vision.rs</span><span class="sz hidden" id="m1-sz5">8 KB</span></div>
+            </div>
+            <div class="sim-side">
+              <div class="sim-json" id="m1-out">{ "feature": "file_size", "width": 239, "comparison": "&lt;", "minimum": 240, "shown": false }</div>
+              <div class="sim-status" id="m1-st">1. Picked main.rs — ask why size is hidden</div>
+              <div class="sim-steps">
+                <button class="sim-btn on" data-step="0">1. Ask Why</button>
+                <button class="sim-btn" data-step="1">2. Preview 220 pt</button>
+                <button class="sim-btn" data-step="2">3. Open Folders</button>
+                <button class="sim-btn" data-step="3">4. Undo Edit</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="plate-cap"><b>Fig. 1</b> Try steps 1→4. After step 4, the 240 pt rule returns byte-for-byte while <code>docs/</code> and <code>tests/</code> stay open.</p>
+
+        <div class="two-col">
+          <div><h3>Operate ≠ Develop</h3><p>One <code>ui.declare_action</code> drives clicks, menus, shortcuts, accessibility, and agents. Selecting a file never grants authority to inspect private state or edit source.</p></div>
+          <div><h3>Causal truth, honest unknowns</h3><p><code>explain</code> v2 reports actual allocated bounds, clip/occlusion flags, winning stylesheet rules, and update causes on GPUI &amp; Rune — leaving unmeasured facts honestly <code>unknown</code>.</p></div>
+        </div>
+      </section>
+
+      <section class="pillar" id="p2">
+        <div class="p-head"><span class="p-num">Pillar II · Composable Desktop</span><span class="status live">Desktop 01–12 on main · 13–14 in PR</span></div>
+        <h2>Apps as a <i>construction kit.</i></h2>
+        <p class="lead">Applications shouldn't trap your files or controls behind walls. Moonframe Desktop lets independent apps exchange scoped objects, stage items on a shared shelf, and embed live controls across windows without leaking paths.</p>
+
+        <div class="plate">
+          <div class="plate-bar"><span>Interactive · The Listening Room (Cabinet + Notes + Player)</span><code>moonframe-desktop · scoped objects</code></div>
+          <div class="lr">
+            <div class="lr-col">
+              <div class="lr-title"><span>Cabinet</span><span>2 files</span></div>
+              <div class="lr-file sel" data-f="Pacific.wav"><span>Pacific.wav</span><code>48k</code></div>
+              <div class="lr-file" data-f="Breakwater.wav"><span>Breakwater.wav</span><code>48k</code></div>
+              <div class="mini-btns" style="margin-top:auto">
+                <button id="lr-play-sel">Play selected</button>
+              </div>
+            </div>
+            <div class="lr-col">
+              <div class="lr-title"><span>Notes</span><span>embedded control</span></div>
+              <div class="note-box" contenteditable="true">Low tide intro enters at 0:05 — keep the room tone warm.</div>
+              <div class="replicant">
+                <div class="meta"><span id="lr-track-a">Pacific.wav</span><span class="pill" id="lr-state-a">Playing</span></div>
+                <div class="bar-track" data-seek><div class="bar-fill" id="lr-bar-a"></div></div>
+                <div class="mini-btns"><button data-toggle>Pause</button><button data-seek-to="72">Seek 0:11</button></div>
+              </div>
+            </div>
+            <div class="lr-col">
+              <div class="lr-title"><span>Detached Player</span><span>isolated peer</span></div>
+              <div class="replicant">
+                <div class="meta"><span id="lr-track-b">Pacific.wav</span><span class="pill" id="lr-state-b">Playing</span></div>
+                <div class="bar-track" data-seek><div class="bar-fill" id="lr-bar-b"></div></div>
+                <div class="mini-btns"><button data-toggle>Pause</button><button data-seek-to="22">Seek 0:03</button></div>
+              </div>
+              <p style="font-size:12px;color:var(--dim);margin-top:auto">Select <b>Breakwater.wav</b> in Cabinet: <b>Pacific.wav</b> keeps playing. Both controls steer one supervised Unix process.</p>
+            </div>
+          </div>
+        </div>
+        <p class="plate-cap"><b>Fig. 2</b> Try selecting Breakwater.wav, pausing in Notes, or seeking in Player. Closing a control leaves playback intact; hidden views do zero redraw work.</p>
+      </section>
+
+      <section class="pillar" id="p3">
+        <div class="p-head"><span class="p-num">Pillar III · Meridian</span><span class="status proto">M01–M03 active PRs</span></div>
+        <h2>Screens with a <i>physical relationship.</i></h2>
+        <p class="lead">Pull down your artwork workbench to reveal the live sound studio underneath, hold both open in a split, or run real Linux Wayland clients beside Moonframe apps in a nested River session.</p>
+
+        <div class="plate">
+          <div class="plate-bar"><span>Interactive · Drag the top bar down, or toggle Split</span><code>meridian-layout · M01 / M02 / M03</code></div>
+          <div class="meridian" id="m-stage">
+            <div class="m-back">
+              <div>
+                <h4>Field Recordings · Sound Studio (Rear Screen)</h4>
+                <p style="font-size:13px;color:#b8c7dc">Live while exposed. Click to seek the envelope or trigger playback without losing Artwork focus.</p>
+                <div class="wave" id="m-wave"></div>
+              </div>
+              <div style="background:#10151c;border:1px solid #ffffff1c;border-radius:8px;padding:12px">
+                <div style="font:600 11px var(--mono);color:#8eb4e6;margin-bottom:6px">SESSION LOG · SYNTHESIS</div>
+                <div style="font:12px/1.6 var(--mono);color:#cdd8e6">clip: Gulls (16.0s)<br>output: system audio<br>status: ready · rear screen live</div>
+              </div>
+            </div>
+            <div class="m-front" id="m-front">
+              <div class="m-grip" id="m-grip">
+                <span class="stripes"></span>
+                <b>Low Tide · Artwork Workbench</b>
+                <span class="hint">↕ drag down to reveal Sound Studio</span>
+              </div>
+              <div class="m-body">
+                <div class="m-win">
+                  <span class="tab">Artwork · Focused</span>
+                  <div style="height:105px;border-radius:6px;background:linear-gradient(155deg,#2d5b76,#e09f5a 65%,#b33d1a);margin-bottom:8px"></div>
+                  <div style="font:12px var(--mono);color:var(--dim)">Sleeve Proof · Lagoon</div>
+                </div>
+                <div class="m-win">
+                  <span class="tab" style="background:#ece0c6;color:var(--ink2)">Press Notes</span>
+                  <p style="font:14px/1.55 var(--serif);color:var(--ink2)">Pull the striped edge past halfway to switch screens, release early to snap back, or Split to work in both at once.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="m-controls">
+            <button id="m-top" class="on">Front (0%)</button>
+            <button id="m-split">Split (47%)</button>
+            <button id="m-studio">Reveal Studio (84%)</button>
+            <span id="m-pct">offset: 0%</span>
+          </div>
+        </div>
+        <p class="plate-cap"><b>Fig. 3</b> One pure-Rust layout model (<code>meridian-layout</code>) drives both single-window prototypes and a real River/Wayland window manager.</p>
+      </section>
+
+      <section class="pillar" id="p4">
+        <div class="p-head"><span class="p-num">Pillar IV · Moondata &amp; Tailor</span><span class="status live">Moondata &amp; Tailor on main</span></div>
+        <h2>Local data, and software <i>that learns your habits.</i></h2>
+        <p class="lead">Every app and local file can become a permissioned data source. And every app you use can privately notice friction and offer small, reversible improvements.</p>
+        <div class="cards-2">
+          <div class="card">
+            <h3>Moondata &amp; Studio</h3>
+            <p>Join CSV files, read-only SQLite, web APIs, and other Moonframe apps locally with SQLite caching and row lineage. Ask an agent for a morning briefing once — afterward it runs as a pure native Luau mod with zero LLM calls.</p>
+          </div>
+          <div class="card">
+            <h3>Tailor</h3>
+            <p>A local-only semantic activity log (field names, never content) feeds deterministic idle miners and Markdown memories. With explicit consent, Tailor proposes small one-click fixes you can Keep, Undo, or reject permanently.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="pillar" id="p5">
+        <div class="p-head"><span class="p-num">Pillar V · Multi-Host Native</span><span class="status live">GPUI · Rune · MoonKit · MoonKotlin</span></div>
+        <h2>One editable layer, <i>every native host at 120 Hz.</i></h2>
+        <p class="lead">Rust checks every view tree, runs sandboxed Wasmtime/WASI and native providers off the UI thread, and keeps an 8.33 ms frame budget with zero idle polling.</p>
+        <div class="hosts">
+          <div><span class="tag">Desktop · Default</span><h3>GPUI 0.3</h3><p>GPU-accelerated desktop windows, NativeView webviews, TimedTransformation animations, full macOS/Linux/Windows integration.</p></div>
+          <div><span class="tag">Desktop · Native</span><h3>Rune</h3><p>Independent native renderer running the exact same Luau, causal inspection, review, and desktop contracts without linking GPUI.</p></div>
+          <div><span class="tag">Apple · SwiftPM</span><h3>MoonKit</h3><p>Publishes MoonKit/MoonUI/MoonLive directly from this repo, compiling pure Luau views into typed native Swift layouts.</p></div>
+          <div><span class="tag">Android · Compose</span><h3>MoonKotlin</h3><p>Shares the vendored Luau VM to run interactive components and produce native Kotlin / Compose view trees.</p></div>
+        </div>
+      </section>
+
+      <section class="pillar" id="questions" style="border-bottom:0">
+        <div class="p-head"><span class="p-num">Acceptance Criteria</span><span class="status live">docs/philosophy.md</span></div>
+        <h2>Seven questions for a <i>running application.</i></h2>
+        <table class="qtable">
+          <thead><tr><th>Question</th><th>What v2 demonstrates today</th><th>Where we are taking it</th></tr></thead>
+          <tbody>
+            <tr><td>What am I looking at?</td><td>Owner, label, selection, bounds, clip &amp; occlusion on GPUI &amp; Rune.</td><td>Tie every inspection directly to the exact presented frame.</td></tr>
+            <tr><td>Why does it look this way?</td><td>Evaluated width decisions, winning stylesheet rules, and update causes.</td><td>Full multi-turn state-diff provenance across arbitrary updates.</td></tr>
+            <tr><td>What can I do?</td><td><code>ui.declare_action</code> shared by clicks, menus, shortcuts, AX, and agents.</td><td>Universal action coverage across every app and cross-app shelf.</td></tr>
+            <tr><td>How can I change it?</td><td>Off-thread multi-consumer preview, human review, conflict guard &amp; selective undo.</td><td>Everyday in-app review UI with safe project publishing boundaries.</td></tr>
+          </tbody>
+        </table>
+      </section>
+    </main>
+  </div>
+
+  <footer>
+    <span>Moonframe v2 · Open source (MIT)</span>
+    <span>Mockup 01 · Monograph</span>
+  </footer>
+</div>
+
+<script>
+// Pillar I interactive simulation
+const m1Steps = [
+  { min:"240 pt", showSz:false, open:false, json:`{\n  "feature": "file_size",\n  "width": 239, "comparison": "<", "minimum": 240,\n  "shown": false, "line": 378\n}`, st:"1. Causal explain v2: 239 pt fell below the 240 pt minimum." },
+  { min:"220 pt (approved)", showSz:true, open:false, json:`{\n  "review": "approved",\n  "change": "minimum 240 -> 220 pt",\n  "conflicts": 0, "state_preserved": true\n}`, st:"2. Preview checked off-thread & approved. Sizes appear at 239 pt." },
+  { min:"220 pt (working)", showSz:true, open:true, json:`{\n  "work_done": ["open docs/", "open tests/"],\n  "focus": "filter_input",\n  "layout_history": "separate from work"\n}`, st:"3. You keep working: opened docs/ and tests/ in the live window." },
+  { min:"240 pt (undone)", showSz:false, open:true, json:`{\n  "undo": "byte-exact source restored",\n  "open_folders": ["docs/", "tests/"],\n  "selection": "preserved"\n}`, st:"4. Undo restored 240 pt — and BOTH folders you opened stayed open." }
+];
+const m1Btns = document.querySelectorAll(".sim-btn");
+function setM1(i) {
+  const s = m1Steps[i];
+  document.getElementById("m1-rule").textContent = "min: " + s.min;
+  document.getElementById("m1-out").textContent = s.json;
+  document.getElementById("m1-st").textContent = s.st;
+  document.querySelectorAll(".sim-row .sz").forEach(el => el.classList.toggle("hidden", !s.showSz));
+  document.getElementById("m1-notes").style.display = s.open ? "flex" : "none";
+  document.getElementById("m1-spec").style.display = s.open ? "flex" : "none";
+  m1Btns.forEach((b, idx) => b.classList.toggle("on", idx === i));
+}
+m1Btns.forEach(b => b.onclick = () => setM1(+b.dataset.step));
+
+// Pillar II Listening Room sync
+let lrPlaying = true, lrPos = 36, lrSel = "Pacific.wav";
+function syncLR() {
+  document.querySelectorAll("[data-toggle]").forEach(b => b.textContent = lrPlaying ? "Pause" : "Play");
+  ["a","b"].forEach(k => {
+    document.getElementById("lr-state-" + k).textContent = lrPlaying ? "Playing" : "Paused";
+    document.getElementById("lr-bar-" + k).style.width = lrPos + "%";
+  });
+}
+document.querySelectorAll(".lr-file").forEach(f => f.onclick = () => {
+  lrSel = f.dataset.f;
+  document.querySelectorAll(".lr-file").forEach(x => x.classList.toggle("sel", x === f));
+});
+document.getElementById("lr-play-sel").onclick = () => {
+  ["a","b"].forEach(k => document.getElementById("lr-track-" + k).textContent = lrSel);
+  lrPlaying = true; lrPos = 12; syncLR();
+};
+document.querySelectorAll("[data-toggle]").forEach(b => b.onclick = () => { lrPlaying = !lrPlaying; syncLR(); });
+document.querySelectorAll("[data-seek-to]").forEach(b => b.onclick = () => { lrPos = +b.dataset.seekTo; syncLR(); });
+document.querySelectorAll("[data-seek]").forEach(t => t.onclick = e => {
+  const r = t.getBoundingClientRect();
+  lrPos = Math.max(5, Math.min(96, Math.round(((e.clientX - r.left) / r.width) * 100)));
+  syncLR();
+});
+
+// Pillar III Meridian interactive pull-down
+const wave = document.getElementById("m-wave");
+[18,32,48,26,42,50,30,14,22,40,46,35,20,38,48,28,16,34,44,24].forEach(h => {
+  const bar = document.createElement("i"); bar.style.height = h + "px"; wave.appendChild(bar);
+});
+const mFront = document.getElementById("m-front"), mStage = document.getElementById("m-stage"), mGrip = document.getElementById("m-grip"), mPct = document.getElementById("m-pct");
+let mOffset = 0, dragging = false, startY = 0, startOff = 0;
+function setMeridian(pct) {
+  mOffset = Math.max(0, Math.min(86, pct));
+  mFront.style.transform = `translateY(${mOffset}%)`;
+  mPct.textContent = `offset: ${Math.round(mOffset)}%`;
+  document.getElementById("m-top").classList.toggle("on", mOffset < 10);
+  document.getElementById("m-split").classList.toggle("on", mOffset >= 35 && mOffset <= 60);
+  document.getElementById("m-studio").classList.toggle("on", mOffset > 70);
+}
+document.getElementById("m-top").onclick = () => setMeridian(0);
+document.getElementById("m-split").onclick = () => setMeridian(47);
+document.getElementById("m-studio").onclick = () => setMeridian(84);
+mGrip.onpointerdown = e => { dragging = true; startY = e.clientY; startOff = mOffset; mFront.classList.add("dragging"); mGrip.setPointerCapture(e.pointerId); };
+mGrip.onpointermove = e => { if (!dragging) return; const dy = ((e.clientY - startY) / mStage.clientHeight) * 100; setMeridian(startOff + dy); };
+mGrip.onpointerup = () => { if (!dragging) return; dragging = false; mFront.classList.remove("dragging"); };
+</script>
+</body>
+</html>
