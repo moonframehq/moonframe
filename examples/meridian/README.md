@@ -65,6 +65,60 @@ Existing shelf entries stay untouched. Studio caches each immutable
 synthesized WAV on first resolution until replacement. Every import still
 requires a fresh one-use grant and a bounded decode.
 
+## Desktop 19 · Keyboard-only sleeve
+
+For a repeatable run, use a fresh private project folder and the default
+1180 × 780 window. Keep the same folder for the reopen check.
+
+```sh
+export MERIDIAN_DATA_DIR="$(mktemp -d)"
+export CARGO_BUILD_JOBS=3 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+cargo run --offline --locked -p moonframe-app --example meridian --no-default-features --features gpui,desktop -- --no-user
+```
+
+Use **Cmd** on macOS or **Ctrl** elsewhere. In the numbered steps **⇧F**
+means **Cmd+Shift+F** or **Ctrl+Shift+F**. Escape is always unmodified.
+Wait for each change to appear, especially the first WAV import.
+
+1. Press **Cmd+3**. Type a line in Press notes, press Return and commit
+   some text with your IME. Press **Cmd+7** twice for Lagoon, then **Cmd+8**
+   to toggle inspection. Type again at the same insertion point.
+2. Press **Cmd+K** to split. **Cmd+L** shows the windows and Recorder
+   shortcuts. Escape dismisses Launch. **⇧C** selects Gulls. **⇧D** picks it
+   up. Escape cancels the pickup, keeping both screens and the editor open.
+3. Press **⇧D**, **⇧I**. Artwork pins Gulls paused at zero. Press **⇧D**,
+   **⇧P** to load and play it once. Another **⇧P** does nothing.
+4. Press **⇧N** to pause in Studio. **⇧F** advances Artwork by one second,
+   **⇧G** advances Studio by one more. Both times should agree. **⇧B**
+   steps back in Artwork. **⇧H** hides the strip. **⇧J** now does nothing.
+   **⇧T** steps back in Studio. **⇧H** shows the updated time in Artwork.
+5. Add to the note. **⇧J** resumes in Artwork. **⇧R** restarts Studio.
+   Playback stops and the slot asks to Connect. **⇧J** cannot grant access.
+   **⇧M** explicitly reconnects Breakwater at zero, still silent. Type more.
+6. Press **⇧J**, then **⇧A** to stop and rewind. Close Split with **Cmd+K**.
+   Quit and repeat the launch command with the same environment. Verify the
+   proof and draft survived, the slot is disconnected and playback is silent.
+   Use **Cmd+3**, **⇧M** and **⇧J** to play again. **⇧O** removes the slot
+   without stopping Studio. **Cmd+4**, **⇧N** pauses it. **⇧M** from Studio
+   can also pin the current deck directly.
+
+The shell and both note editors share the shortcut definitions. Plain typing,
+arrows, Return, clipboard commands and undo stay with the editor. An idle
+field leaves Escape free. During Split, pickup, a menu or a notice it is also
+a Meridian cancellation key. Test native candidate dismissal, selection and
+caret position in the VM. The existing Cmd+K Split binding takes precedence
+over Moonframe’s Cmd+K Cmd+T theme chord in this example.
+
+The direct transfer needs no shelf menu. Shelf item loading/removal and
+free placement still use the pointer. The keyboard drop targets and enabled
+Recorder menu rows expose named click actions. Pointer-only surfaces such as
+the waveform have descriptive names in the tree but no native slider role.
+The in-process tests match the rendered input chords, use `Input::message`
+with the current draft or the shell key resolver, and dispatch through Luau
+and the native desk. They check requested focus, committed Unicode text,
+stale command rejection and fake audio starts. OS key delivery, live marked
+text, VoiceOver output and physical playback require a real window.
+
 ## Carry a recording on the shelf
 
 Use Cmd on macOS and Ctrl elsewhere for these shortcuts.
@@ -202,6 +256,24 @@ moves. The release benchmark measures one first Play drop and 100 repeated
 drops of the same selection, including WAV import and fake output startup.
 These in-memory CPU measurements exclude scheduling, GPUI paint, GPU
 presentation, storage and device latency.
+
+### Desktop 19 CPU results
+
+Same Mac, offline debug test profile with debug symbols disabled, M07
+`f99b57826` → keyboard changes. Times are milliseconds. The baseline had
+large timing outliers, so differences in the tails are inconclusive.
+
+| Case | p50 | p95 | p99 | Over 8.33 ms |
+| --- | --- | --- | --- | --- |
+| Pull-down | 3.596 → 3.663 | 10.030 → 3.894 | 34.080 → 4.069 | 17 → 0 |
+| Visible progress | 2.171 → 2.026 | 2.884 → 2.244 | 18.938 → 2.373 | 8 → 0 |
+| Covered progress | 0.0023 → 0.0022 | 0.0024 → 0.0023 | 0.0025 → 0.0023 | 0 → 0 |
+| Change drop target | 3.881 → 4.117 | 21.058 → 4.480 | 45.663 → 4.591 | 32 → 0 |
+| Studio restart | 7.319 → 7.050 | 8.196 → 7.625 | 35.069 → 7.779 | 12 → 0 |
+| Play release | 29.673 → 29.233 | 37.417 → 29.985 | 43.223 → 30.432 | 100 → 100 |
+
+Covered ticks published zero updates in both runs. First Play took
+87.34 → 80.35 ms. WAV import runs on the provider worker.
 
 ### M07 CPU results
 

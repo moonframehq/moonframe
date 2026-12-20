@@ -123,13 +123,7 @@ fn keyboard_pickup_from_an_input_and_explicit_play() {
     scene.key("k");
     scene.key("shift-c");
     assert_eq!(scene.desk.sound.track(), 1);
-    let (_, pickup) = scene
-        .input("press")
-        .keys
-        .into_iter()
-        .find(|(key, _)| key.secondary && key.shift && key.key == "d")
-        .unwrap();
-    scene.send(None, pickup);
+    scene.key("shift-d");
     scene.key("escape");
     scene.key("shift-p");
     assert!(!scene.desk.pinned);
@@ -243,6 +237,11 @@ fn independent_live_checkpoints_restore_without_replaying_or_reconnecting() {
         Some(&Data::List(vec![]))
     );
     fresh.key("3");
+    fresh.key("shift-j");
+    assert!(fresh.desk.controls.is_none());
+    fresh.key("shift-m");
+    assert!(fresh.desk.mounted_visible() && !fresh.desk.needs_tick());
+    assert!(fresh.input("press").focus);
     assert_eq!(
         fresh.input("press").value.as_deref(),
         Some("紙 · Warm stock")
@@ -307,12 +306,12 @@ fn stale_selection_and_duplicate_pointer_or_key_drop_do_nothing() {
     scene.press(&old, Down, 0., 0.);
     assert!(scene.desk.carry.is_none());
     scene.key("shift-d");
-    let old_play = scene.pointer(|_, m| m.get("action") == Some(&"drop-play".into()));
+    let old_play = scene.destination("Play Undertow in Artwork");
     scene.key("escape");
     scene.key("shift-d");
-    scene.press(&old_play, Down, 0., 0.);
+    scene.send(None, old_play);
     assert_eq!(starts(), 0);
-    scene.click("action", "drop-play".into());
+    scene.send(None, scene.destination("Play Undertow in Artwork"));
     assert_eq!(starts(), 1);
 }
 

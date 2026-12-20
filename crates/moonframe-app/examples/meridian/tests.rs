@@ -9,6 +9,8 @@ use {
 };
 
 // keep-sorted start
+#[path = "keyboard.rs"]
+mod keyboard;
 #[path = "project_tests.rs"]
 mod project_tests;
 #[path = "restart.rs"]
@@ -107,28 +109,6 @@ impl Scene {
             None,
             Input::message_at(input.change.as_ref().unwrap(), text, text.len()),
         );
-    }
-
-    fn key(&mut self, key: &str) {
-        let shift = key.starts_with("shift-");
-        let key = key.strip_prefix("shift-").unwrap_or(key);
-        let pressed = Pressed {
-            key,
-            text: None,
-            cmd: key != "escape",
-            ctrl: false,
-            alt: false,
-            shift,
-        };
-        let msg = self
-            .app
-            .shell()
-            .keys()
-            .unwrap()
-            .message(None, &pressed, true, false)
-            .unwrap()
-            .clone();
-        self.send(None, msg);
     }
 }
 
