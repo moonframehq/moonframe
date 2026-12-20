@@ -231,14 +231,12 @@ fn run_permissions(root: &Path, args: &[String]) -> Result<Value> {
     }
     let mut archive = Archive::open(root)?;
     if let Some(preset) = preset {
+        let clear_wildcard = account.is_none();
         let accounts = match &account {
             Some(acc) => vec![acc.clone()],
-            None => {
-                archive.clear_agent_account(target, "*")?;
-                known_accounts(root, &archive)?
-            },
+            None => known_accounts(root, &archive)?,
         };
-        let updated = archive.apply_agent_preset(target, preset, &accounts)?;
+        let updated = archive.apply_agent_preset(target, preset, &accounts, clear_wildcard)?;
         return Ok(json!({ "agent": agent_summary_json(&updated) }));
     }
     if !grants.is_empty() || !revokes.is_empty() {

@@ -134,8 +134,7 @@ impl Mail {
                 let accounts = crate::agent::access::known_accounts(&self.root, self.archive()?)?;
                 let id_for_write = id.clone();
                 let record = self.write_high("agent_preset_apply", move |archive| {
-                    archive.clear_agent_account(&id_for_write, "*")?;
-                    archive.apply_agent_preset(&id_for_write, preset, &accounts)
+                    archive.apply_agent_preset(&id_for_write, preset, &accounts, true)
                 })?;
                 self.status = format!("Updated {} preset to {}", record.name, preset.as_str());
             },

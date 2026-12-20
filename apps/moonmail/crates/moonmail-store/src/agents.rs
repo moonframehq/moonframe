@@ -679,18 +679,6 @@ impl Archive {
         self.set_agent_account_capabilities(&existing.id, account, updated)
     }
 
-    /// Remove an explicit permission row for `(agent, account)` (e.g. clearing `"*"`).
-    pub fn clear_agent_account(&self, id_or_name: &str, account: &str) -> Result<()> {
-        let existing = self
-            .agent_by_id_or_name(id_or_name)?
-            .ok_or(Error::Invalid("No agent with that ID or name"))?;
-        self.connection.execute(
-            "DELETE FROM agent_permissions WHERE agent_id=?1 AND account=?2",
-            params![existing.id, account.trim()],
-        )?;
-        Ok(())
-    }
-
     /// Replace the full capability bitmask for one `(agent, account)` cell.
     pub fn set_agent_account_capabilities(
         &mut self,
@@ -721,11 +709,15 @@ impl Archive {
     }
 
     /// Apply a named preset to every account in `accounts` (never sets `"*"`).
+    /// When `clear_wildcard` is true, any `"*"` row is removed inside the same
+    /// transaction after validating `preset` so a failed preset never strips
+    /// existing grants.
     pub fn apply_agent_preset(
         &mut self,
         id_or_name: &str,
         preset: AgentPreset,
         accounts: &[String],
+        clear_wildcard: bool,
     ) -> Result<AgentRecord> {
         let existing = self
             .agent_by_id_or_name(id_or_name)?
@@ -734,6 +726,12 @@ impl Archive {
             "Choose read_only, read_and_organize, or full",
         ))?;
         let tx = self.connection.transaction()?;
+        if clear_wildcard {
+            tx.execute(
+                "DELETE FROM agent_permissions WHERE agent_id=?1 AND account='*'",
+                [&existing.id],
+            )?;
+        }
         for account in accounts {
             let account = account.trim();
             if account.is_empty() || account == "*" {
