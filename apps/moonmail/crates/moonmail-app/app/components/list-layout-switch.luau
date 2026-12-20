@@ -1,4 +1,6 @@
-local function list_layout_switch(layout, effective_position)
+local hint = use "shortcut-hint"
+
+local function list_layout_switch(layout, effective_position, mail)
 	local track_class = if layout == "mailmate" then "mail-layout-switch-mailmate" elseif layout == "moonmail" then "mail-layout-switch-moonmail" else "mail-layout-switch-mail"
 	local btn_class = if layout == "mailmate" then "mail-layout-btn-mailmate" elseif layout == "moonmail" then "mail-layout-btn-moonmail" else "mail-layout-btn-mail"
 	local track_h = if layout == "mailmate" then 28 elseif layout == "moonmail" then 30 else 32
@@ -16,8 +18,8 @@ local function list_layout_switch(layout, effective_position)
 	end
 	return ui.row {
 		height = track_h, shrink = false, align = "center", class = track_class,
-		segment("left", "columns-2", "Message list on left (beside reader) · ⇧⌘L"),
-		segment("top", "rows-2", "Message list on top (MailMate-style) · ⇧⌘L"),
+		segment("left", "columns-2", hint { "Message list on left (beside reader) · ⇧⌘L", mail = mail }),
+		segment("top", "rows-2", hint { "Message list on top (MailMate-style) · ⇧⌘L", mail = mail }),
 	}
 end
 
@@ -25,6 +27,6 @@ return component {
 	example = {},
 	title = "Message list position",
 	build = function(props)
-		return list_layout_switch(props.layout or "mail", props.position or "left")
+		return list_layout_switch(props.layout or "mail", props.position or "left", props.mail)
 	end,
 }

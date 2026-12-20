@@ -1,5 +1,7 @@
 -- Shared ⌘K Command & Search Palette overlay rendered across all layouts.
 
+local hint = use "shortcut-hint"
+
 local function kcap(text)
 	return ui.row { height = 19, shrink = false, align = "center", justify = "center", class = "zen-kcap",
 		ui.text { text, style = { font_size = 10.5, weight = "medium", color = "muted-foreground" } },
@@ -45,7 +47,7 @@ return component {
 		for _, cmd in commands do
 			if q == "" or string.find(string.lower(cmd.label), q, 1, true) then
 				local caps = {}
-				for _, cap in cmd.keys do table.insert(caps, kcap(cap)) end
+				for _, cap in cmd.keys do table.insert(caps, kcap(hint { cap, mail = ctx.mail })) end
 				table.insert(rows, ui.row {
 					height = 36, shrink = false, align = "center", class = "zen-palette-row", cursor = "pointer",
 					msg = cmd.msg,

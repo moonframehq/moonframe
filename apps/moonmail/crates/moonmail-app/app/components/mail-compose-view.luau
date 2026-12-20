@@ -1,5 +1,6 @@
 local from_menu = use "mail-from-menu"
 local layout_button = use "layout-button"
+local window_close = use "window-close"
 
 local RECIPIENT_FIELDS = { recipients = true, cc = true, bcc = true }
 
@@ -115,7 +116,7 @@ local function build(props)
 	end
 	return ui.column { class = "compose-window", grow = true, gap = "none",
 		ui.row { class = "compose-toolbar", height = 62, shrink = false, align = "center", drag = true,
-			ui.row { width = 78, shrink = false },
+			ui.row { width = if (mail.platform or "macos") == "macos" then 78 else 8, shrink = false },
 			ui.column { grow = true, gap = "none", ui.text { heading, weight = "semibold" }, ui.text { "Saved locally as you type", size = "small", tone = "muted" } },
 			if redirect then nil else tool(layout, "paperclip", "Attach files", { attach_draft = draft.id }),
 			ui.row { class = "compose-send-group compose-send-group-" .. layout, height = 34, shrink = false, align = "center", gap = "none",
@@ -130,6 +131,7 @@ local function build(props)
 					tooltip = "Send options", msg = "toggle-send", ui.icon { name = "chevron-down", size = "small" },
 				},
 			},
+			window_close { window = props.window },
 		},
 		if mail.error and mail.error ~= "" then ui.text { mail.error, class = "error" } else nil,
 		if state.send_options then ui.row { class = "compose-options", justify = "end", shrink = false, layout_button { layout = layout, compact = true, label = "Queue only", msg = { action = "queue_only", id = draft.id } } } else nil,

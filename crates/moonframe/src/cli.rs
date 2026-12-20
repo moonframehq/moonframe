@@ -165,7 +165,9 @@ pub(crate) fn framed(chrome: Chrome) -> WindowOptions {
     let hidden = chrome.titlebar == Titlebar::Hidden;
     WindowOptions {
         titlebar: Some(TitlebarOptions {
-            title: None,
+            // macOS names windows in the menu bar; taskbars and window
+            // switchers elsewhere read it from each window.
+            title: (!cfg!(target_os = "macos")).then(|| crate::title().into()),
             appears_transparent: hidden,
             traffic_light_position: chrome
                 .traffic_lights

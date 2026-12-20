@@ -10,18 +10,16 @@ pub fn root() -> Result<PathBuf> {
     if let Some(root) = std::env::var_os("MOONMAIL_DATA_DIR") {
         return Ok(root.into());
     }
-    let home =
-        PathBuf::from(std::env::var_os("HOME").context("HOME is unset; set MOONMAIL_DATA_DIR")?);
-    let support = home.join("Library/Application Support");
+    let dir = |name| moonmail_store::data_dir(name).context("Set MOONMAIL_DATA_DIR");
     if std::env::var_os("MOONMAIL_DEMO").is_some() {
-        return Ok(support.join("moonmail-demo"));
+        return dir("moonmail-demo");
     }
     if moonmail_network::READ_ONLY_BUILD {
-        let root = support.join("moonmail-read-only");
-        seed_read_only(&support.join("moonmail"), &root)?;
+        let root = dir("moonmail-read-only")?;
+        seed_read_only(&dir("moonmail")?, &root)?;
         return Ok(root);
     }
-    Ok(support.join("moonmail"))
+    dir("moonmail")
 }
 
 /// A read-only build keeps its own archive, so nothing queued while
