@@ -2,7 +2,8 @@
 
 A single GPUI window contains two independent, live workspaces. The example
 host registers the native `meridian` provider. Launch it from the repository
-root with M01 (`meridian-layout`) and Desktop 15 (`LocalComponent`) present.
+root with M01 (`meridian-layout`), Desktop 13 (`DesktopRuntime`) and Desktop
+15 (`LocalComponent`) present.
 
 ```sh
 cargo run --locked -p moonframe-app --example meridian --no-default-features --features gpui,desktop -- --no-user
@@ -53,6 +54,25 @@ Use Cmd on macOS and Ctrl elsewhere for these shortcuts.
    view of the newly started recorder. The shelf starts empty. To carry a
    particular recording again, stage and load it again.
 
+## Restart Studio in place
+
+1. Load and pin Gulls as above. Press Play in Artwork, move a window, select
+   a proof and edit Press notes. Leave the insertion point in the note.
+2. Choose **Launch → Restart Studio** or press **Cmd+Shift+R** on macOS
+   (**Ctrl+Shift+R** elsewhere). The recorder stops. Its shelf entries
+   disappear and the pinned slot shows **Connect**. Keep typing. Both
+   drafts, the selected proof, zoom, window positions, split and focus stay
+   in this session.
+3. **Connect** creates a new view of Breakwater at zero. Nothing plays
+   until you press Play. To use Gulls again, stage a fresh reference and
+   choose **Load & pin**. To remove the disconnected slot, click ×.
+4. If Studio cannot start, Artwork stays editable. Use **Restart Studio**
+   again from Launch, the offline recorder or its pinned slot to retry.
+
+[Launcher](../../docs/screenshots/meridian/launcher.png) ·
+[Connected](../../docs/screenshots/meridian/mounted.png) ·
+[After restart](../../docs/screenshots/meridian/restart.png)
+
 ## Scope and implementation
 
 M01 supplies the rects, clipping, stacking, focus and half-height release.
@@ -73,16 +93,28 @@ clips each transport to its screen and subtracts every higher window.
 Multiple windows can hide the strip together. Even a one-pixel gap makes
 it visible again.
 
-Studio registers a `ShelfOwner` on a session-local Moonframe `Shelf`. The
-shell sees item IDs and labels. Loading calls `ExportRegistry::export_from_shelf`
-on the native worker, revalidates the staged identity and decodes one bounded
-float WAV. No path, reader, permit or audio buffer travels through Luau.
-This example uses synthetic audio and a single trusted shell. It does not
-record a microphone, launch external processes or manage Wayland clients.
+One native worker owns a session-local `DesktopRuntime`. Artwork and Studio
+are separate bundled, trusted in-process registrations. Studio registers
+the recordings as a `ShelfOwner` on the runtime shelf. Staging shares only
+a reference. **Load & pin** selects the live Artwork receiver and calls
+`offer_checked` for its `artwork.load-recording` command. Artwork redeems
+one bounded WAV, checks the decoded format and returns the samples for
+the shared recorder. No path, reader, grant or audio buffer travels through
+Luau. The example uses synthetic audio and a single trusted shell. It
+does not record a microphone, launch external processes or manage Wayland
+clients.
 
-The Artwork strip uses Desktop 15's `LocalComponent<TransportCommand>`.
-The worker binds the shell to the v1 projection and accepts Pause, Resume,
-Seek and Stop only for a visible, current mount. During uninterrupted
+Connecting explicitly grants `studio.connect-recorder` to a short-lived
+client. Studio creates a `LocalComponent<TransportCommand>` bound to
+Artwork's instance. Restart revokes the mount, drops the playing deck,
+stops Studio's runtime instance and unregisters its shelf owner. The
+replacement gets fresh object IDs and a fresh command target. The shell
+and worker reject delayed Studio callbacks by instance ID. If shelf
+registration fails, the worker stops the partial replacement. Artwork's
+registration and the session layout remain live.
+
+The worker accepts Pause, Resume, Seek and Stop only for a visible,
+current mount. During uninterrupted
 playback each progress tick advances the delivered component sequence
 while the buttons retain their one-use sequence. A click must match that
 exact button sequence. The worker dispatches it against the latest delivery
@@ -110,11 +142,15 @@ cargo test --locked -p moonframe-app --example meridian --no-default-features --
 
 Tests read the real shell tree, dispatch its pointer, input and key bindings,
 and deliver provider messages in process. Audio tests supply a fake output.
+Restart tests keep a pre-restart export and unused grants, replay captured
+callbacks, count stream stops and force a shelf registration conflict.
+The restart benchmark measures 300 warm keyboard replacements with a
+connected strip in split view, excluding the explicit reconnect between runs.
 The drag benchmark measures 300 warm pointer updates through core dispatch,
 layout, publication and Luau tree construction. The mounted progress benchmark
 advances a fake playhead for 300 warm ticks per case. It counts publications
 and includes shell tree construction when the worker requests a redraw.
-Both exclude scheduling, GPUI paint, GPU presentation and device latency.
+All three exclude scheduling, GPUI paint, GPU presentation and device latency.
 
 A paired debug run on the same Mac before and after the progress and
 occlusion fixes measured the following. Times are milliseconds.
@@ -140,14 +176,13 @@ support and keep both the absolute output path and the variant size argument.
 ```sh
 cargo build --locked -p moonframe-app --example meridian --no-default-features --features gpui,desktop,moonframe/capture
 dir="$(mktemp -d)"
-for mode in art split studio launcher shelf mounted; do
+for mode in art split studio launcher shelf mounted restart; do
   MERIDIAN_START="$mode" MOONFRAME_CAPTURE="$dir/$mode.png" \
     "${CARGO_TARGET_DIR:-target}/debug/examples/meridian" --no-user --background --variant-size 1180x780
 done
 echo "$dir"
 ```
 
-
-The extra capture modes open Launch, stage Gulls in a split, or load it
-into the Artwork strip with Press notes active. They run only with
-`MOONFRAME_CAPTURE` set and never issue Play.
+The extra capture modes open Launch, stage Gulls in a split, load it
+into the Artwork strip or restart Studio after loading it with Press notes
+focused. They run only with `MOONFRAME_CAPTURE` set and never issue Play.

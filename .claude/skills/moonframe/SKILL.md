@@ -3729,6 +3729,13 @@ See [Listening Room](../../../examples/desktop-workbench/README.md) and the
 local component section of `docs/desktop-commands.md`. No extra provider
 capabilities or WIT changes are needed.
 
+For a reversible local setting, see Listening Room's
+[review controller](../../../crates/moonframe-app/examples/desktop_workbench/review.rs).
+Keep the review decision in the host. Give Luau a projection for the preview.
+Check the proposal against the live shell and the owner's revision, then
+verify the resulting view. Retain the inverse in the setting owner's
+`UndoHistory`. Never restore an entire workspace to undo one layout edit.
+
 The paired [Player example](../../../examples/player/README.md) exercises
 the same command on GPUI and Rune. Keep the ordinary Open route available
 when there is no bound player. Never choose a helper executable in Luau.
