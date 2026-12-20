@@ -121,7 +121,7 @@ pub(super) fn write_flags(entry: &Entry, (seen, star): (bool, bool)) -> Result<(
     let mailbox = parent.parent().context("Invalid Maildir parent")?;
     let cur = mailbox.join("cur");
     let name = format!(
-        "{}:2,{}{}",
+        "{};2,{}{}",
         entry.stem,
         flags.into_iter().collect::<String>(),
         entry.extension

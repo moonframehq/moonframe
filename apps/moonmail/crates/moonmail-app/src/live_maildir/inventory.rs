@@ -128,7 +128,7 @@ impl Inventory {
                 "INBOX".to_owned()
             } else {
                 relative
-                    .split('/')
+                    .split(['/', '\\'])
                     .map(|part| {
                         part.strip_prefix('.')
                             .map_or_else(|| part.to_owned(), |s| s.replace('.', "/"))
@@ -155,9 +155,15 @@ impl Inventory {
                         .file_name()
                         .into_string()
                         .map_err(|_| anyhow::anyhow!("Maildir filename must be UTF-8"))?;
-                    let (stem, info) = name.split_once(":2,").unwrap_or((&name, ""));
+                    let (stem, info) = name
+                        .split_once(":2,")
+                        .or_else(|| name.split_once(";2,"))
+                        .unwrap_or((&name, ""));
                     ensure!(
-                        !stem.is_empty() && !stem.contains(':') && stems.insert(stem.to_owned()),
+                        !stem.is_empty()
+                            && !stem.contains(':')
+                            && !(cfg!(windows) && stem.contains(';'))
+                            && stems.insert(stem.to_owned()),
                         "Ambiguous or unsupported Maildir filename"
                     );
                     let (flags, extension) =
