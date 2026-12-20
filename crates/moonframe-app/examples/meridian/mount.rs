@@ -6,7 +6,8 @@ use {
     },
     moonframe_desktop::{
         ComponentId, ComponentSpec, Error, InstanceId, LocalComponent, MountBinding, MountId,
-        SizeConstraints, StateSchema, TransportCommand, TransportCommandKind, private_folder,
+        Sequence, SizeConstraints, StateSchema, TransportCommand, TransportCommandKind,
+        private_folder,
     },
     std::{env, io::Write, path::PathBuf},
 };
@@ -17,6 +18,10 @@ pub(super) struct Controls {
     export: LocalComponent<TransportCommand>,
     id: MountId,
     projection: Data,
+    // One command per displayed transport state. The playhead may advance
+    // through several component deliveries before that command arrives.
+    button_seq: Sequence,
+    delivered: Sequence,
 }
 
 impl Controls {
@@ -57,6 +62,8 @@ impl Controls {
             export,
             id,
             projection: Data::Nil,
+            button_seq: 0,
+            delivered: 0,
         })
     }
 
@@ -64,13 +71,22 @@ impl Controls {
         self.export.revoke(&self.id);
     }
 
-    pub(super) fn update(&mut self, deck: &Deck, visible: bool) -> Result<bool, Error> {
+    pub(super) fn update(
+        &mut self,
+        deck: &Deck,
+        visible: bool,
+        progress_only: bool,
+    ) -> Result<bool, Error> {
         self.export.set_visible(&self.id, visible)?;
         self.export
             .publish(deck.projection().map(|(_, v)| v).collect())?;
         let Some(update) = self.export.take_update(&self.id)? else {
             return Ok(false);
         };
+        self.delivered = update.seq;
+        if !progress_only || self.button_seq == 0 {
+            self.button_seq = update.seq;
+        }
         let fields = update
             .fields
             .iter()
@@ -79,7 +95,7 @@ impl Controls {
         self.projection = Data::map([
             ("mount", self.id.as_str().into()),
             ("version", i64::from(update.version).into()),
-            ("seq", update.seq.to_string().into()),
+            ("seq", self.button_seq.to_string().into()),
             ("sound", Data::map(fields)),
         ]);
         Ok(true)
@@ -94,7 +110,10 @@ impl Controls {
         if field("mount")? != self.id.as_str() {
             return Err(Error::Stale);
         }
-        let seq = field("seq")?.parse().map_err(|_| Error::Invalid)?;
+        let seq: Sequence = field("seq")?.parse().map_err(|_| Error::Invalid)?;
+        if seq != self.button_seq || seq == 0 {
+            return Err(Error::Stale);
+        }
         if m.get("version").and_then(Data::as_f64) != Some(1.) {
             return Err(Error::Unsupported);
         }
@@ -116,7 +135,7 @@ impl Controls {
         };
         // Only SHELL reaches Desk::event. The message cannot name another viewer.
         self.export
-            .dispatch(&self.id, SHELL, 1, seq, command, |command| {
+            .dispatch(&self.id, SHELL, 1, self.delivered, command, |command| {
                 deck.transport(command);
                 Ok(())
             })

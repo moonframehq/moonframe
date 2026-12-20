@@ -68,7 +68,10 @@ The prints and wallpapers are original procedural artwork. The clip names
 represent three 16-second synthesized studies in memory. The plot is an
 envelope guide. Play opens the real system output on the provider thread.
 Only active playback requests ticks. When neither transport is exposed,
-playback continues without publishing progress to the shell.
+playback continues without publishing progress to the shell. The worker
+clips each transport to its screen and subtracts every higher window.
+Multiple windows can hide the strip together. Even a one-pixel gap makes
+it visible again.
 
 Studio registers a `ShelfOwner` on a session-local Moonframe `Shelf`. The
 shell sees item IDs and labels. Loading calls `ExportRegistry::export_from_shelf`
@@ -79,9 +82,13 @@ record a microphone, launch external processes or manage Wayland clients.
 
 The Artwork strip uses Desktop 15's `LocalComponent<TransportCommand>`.
 The worker binds the shell to the v1 projection and accepts Pause, Resume,
-Seek and Stop only for a visible, current mount and sequence. A collapsed
-view skips intermediate updates. Closing revokes the binding. No new host
-API or WIT interface is required.
+Seek and Stop only for a visible, current mount. During uninterrupted
+playback each progress tick advances the delivered component sequence
+while the buttons retain their one-use sequence. A click must match that
+exact button sequence. The worker dispatches it against the latest delivery
+and the component consumes that revision before applying the command.
+Transport changes, completion and failure refresh the buttons. A collapsed
+view skips intermediate updates. Closing revokes the binding.
 
 Only an inert slot marker is written under `dev.moonframe.meridian` in
 the user's application data directory. Set `MERIDIAN_DATA_DIR` to an
@@ -95,14 +102,27 @@ skips preference reads and writes.
 ```sh
 just types examples/meridian
 cargo test --locked -p moonframe-app --example meridian --no-default-features --features gpui,desktop
-cargo test --locked -p moonframe-app --example meridian --no-default-features --features gpui,desktop -- --ignored --nocapture
+cargo test --locked -p moonframe-app --example meridian --no-default-features --features gpui,desktop -- --ignored --nocapture --test-threads=1
 ```
 
 Tests read the real shell tree, dispatch its pointer, input and key bindings,
 and deliver provider messages in process. Audio tests supply a fake output.
-The timing case measures 300 warm pointer updates through core dispatch,
-layout, publication and Luau tree construction. It excludes thread scheduling,
-GPUI paint, GPU presentation and device latency.
+The drag benchmark measures 300 warm pointer updates through core dispatch,
+layout, publication and Luau tree construction. The mounted progress benchmark
+advances a fake playhead for 300 warm ticks per case. It counts publications
+and includes shell tree construction when the worker requests a redraw.
+Both exclude scheduling, GPUI paint, GPU presentation and device latency.
+
+A paired debug run on the same Mac before and after the progress and
+occlusion fixes measured the following. Times are milliseconds.
+
+| Case | Publications before → after | p50 before → after | p95 before → after | p99 before → after |
+| --- | --- | --- | --- | --- |
+| Mounted strip visible | 300 → 300 | 1.888 → 2.169 | 2.108 → 2.409 | 2.238 → 2.512 |
+| Covered by Sleeve and Press notes | 300 → 0 | 1.865 → 0.0024 | 1.975 → 0.0025 | 2.078 → 0.0026 |
+| Pull-down drag | uncounted | 3.537 → 3.587 | 3.918 → 3.946 | 4.056 → 4.149 |
+
+No measured step exceeded 8.33 ms in either run.
 
 To capture the native scene without showing a window, build with capture
 support and keep both the absolute output path and the variant size argument.

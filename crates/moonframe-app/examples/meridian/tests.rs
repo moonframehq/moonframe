@@ -356,3 +356,129 @@ fn mount_is_live_in_both_views_and_inert_after_restart() {
     assert_eq!(fresh.desk.sound.snapshot().get("ms"), Some(&int(0)));
     assert!(!fresh.desk.needs_tick());
 }
+
+fn mounted_playback() -> (Scene, impl Fn(usize)) {
+    let mut scene = Scene::open();
+    let advance = sound::tests::fake_output(&mut scene.desk.sound);
+    scene.key("k");
+    scene.click("action", "pin".into());
+    scene.key("k");
+    scene.click("op", "resume".into());
+    assert!(scene.desk.sound.playing());
+    (scene, advance)
+}
+
+#[test]
+fn progress_between_drawing_and_pressing_preserves_exactly_one_command() {
+    for op in ["pause", "stop", "seek"] {
+        let (mut scene, advance) = mounted_playback();
+        let click = scene.pointer(|_, m| m.get("op") == Some(&op.into()));
+        let other = scene.pointer(|_, m| m.get("op") == Some(&"seek".into()));
+        for ms in [100, 200, 300] {
+            advance(ms);
+            assert!(scene.desk.poll());
+        }
+        // The provider has delivered newer projections, but GPUI still has the old buttons.
+        scene.press(&click, PointerPhase::Down, 0., 0.);
+        let state = scene.desk.sound.snapshot();
+        let expected = match op {
+            "pause" => 300,
+            "stop" => 0,
+            _ => 8000,
+        };
+        assert_eq!(state.get("ms"), Some(&int(expected)), "{op}");
+        assert_eq!(scene.desk.sound.playing(), op == "seek", "{op}");
+        scene.press(&other, PointerPhase::Down, -25., 0.);
+        scene.press(&click, PointerPhase::Down, -25., 0.);
+        assert_eq!(scene.desk.sound.snapshot(), state, "{op} replay");
+    }
+}
+
+#[test]
+fn completion_studio_seek_and_replacement_mount_invalidate_old_buttons() {
+    let (mut scene, advance) = mounted_playback();
+    let seek = scene.pointer(|_, m| m.get("op") == Some(&"seek".into()));
+    scene.key("k");
+    scene.click("seek", true.into());
+    scene.press(&seek, PointerPhase::Down, -25., 0.);
+    assert_eq!(scene.desk.sound.snapshot().get("ms"), Some(&int(8000)));
+    scene.key("k");
+    let stop = scene.pointer(|_, m| m.get("op") == Some(&"stop".into()));
+    advance(sound::DURATION_MS);
+    assert!(scene.desk.poll());
+    scene.press(&stop, PointerPhase::Down, 0., 0.);
+    assert_eq!(scene.desk.sound.snapshot().get("ms"), Some(&int(16000)));
+    scene.publish();
+    let old = scene.pointer(|_, m| m.get("op") == Some(&"seek".into()));
+    scene.click("action", "close".into());
+    scene.key("k");
+    scene.click("action", "pin".into());
+    scene.press(&old, PointerPhase::Down, 0., 0.);
+    assert_eq!(scene.desk.sound.snapshot().get("ms"), Some(&int(16000)));
+}
+
+fn cover_strip(desk: &mut Desk) {
+    for (id, x) in [(2, 400), (1, 0), (3, 617)] {
+        desk.layout.move_window(WindowId(id), Point::new(x, 60));
+        desk.layout.raise(WindowId(id));
+    }
+    desk.event(&Data::map([("action", "focus".into()), ("id", int(1))]));
+}
+
+#[test]
+fn two_windows_hide_progress_until_a_single_pixel_column_is_exposed() {
+    let (mut scene, advance) = mounted_playback();
+    let desk = &mut scene.desk;
+    cover_strip(desk);
+    advance(100);
+    assert!(!desk.poll());
+    assert!(!desk.mounted_visible());
+    assert_eq!(desk.snapshot().get("tool"), Some(&Data::Nil));
+    let edge = desk.layout.window_rect(WindowId(1)).unwrap().width;
+    desk.layout.move_window(WindowId(3), Point::new(edge, 60));
+    assert!(!desk.mounted_visible());
+    desk.layout
+        .move_window(WindowId(3), Point::new(edge + 1, 60));
+    assert!(desk.mounted_visible());
+    advance(200);
+    assert!(desk.poll());
+    let published = desk.snapshot();
+    assert_eq!(
+        published.get("tool").unwrap().get("sound"),
+        published.get("sound")
+    );
+}
+
+#[test]
+#[ignore = "timing, run alone with --ignored --nocapture"]
+fn mounted_progress_latency() {
+    let (mut scene, advance) = mounted_playback();
+    for covered in [false, true] {
+        if covered {
+            cover_strip(&mut scene.desk);
+        }
+        let mut times = Vec::new();
+        let mut publications = 0;
+        for i in 1..=330 {
+            advance(i * 10 + usize::from(covered) * 3300);
+            let start = Instant::now();
+            let changed = scene.desk.poll();
+            if changed {
+                scene.publish();
+            }
+            if i > 30 {
+                times.push(start.elapsed());
+                publications += usize::from(changed);
+            }
+        }
+        times.sort();
+        println!(
+            "300 ticks covered={covered} publications={publications} p50 {:?} p95 {:?} p99 {:?} max {:?}, {} over 8.33 ms",
+            times[150],
+            times[285],
+            times[297],
+            times[299],
+            times.iter().filter(|t| t.as_micros() > 8330).count()
+        );
+    }
+}

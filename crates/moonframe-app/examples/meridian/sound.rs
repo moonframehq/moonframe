@@ -161,7 +161,7 @@ pub(super) fn scalar(value: &LocalValue) -> Data {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use {
         super::{super::int, *},
         moonframe_audio::{CaptureStream, DeviceInfo},
@@ -173,6 +173,12 @@ mod tests {
 
     #[derive(Default)]
     struct Output(Arc<AtomicUsize>);
+
+    pub(in super::super) fn fake_output(deck: &mut Deck) -> impl Fn(usize) + use<> {
+        let output = Output::default();
+        deck.backend = Some(Box::new(Output(output.0.clone())));
+        move |ms| output.0.store(ms * FRAMES_PER_MS, Ordering::Relaxed)
+    }
 
     impl AudioBackend for Output {
         fn list_inputs(&self) -> Vec<DeviceInfo> {

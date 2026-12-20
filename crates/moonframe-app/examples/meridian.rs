@@ -277,7 +277,40 @@ impl Desk {
         let Some(area) = w.clip.intersection(body) else {
             return false;
         };
-        !windows.any(|higher| higher.clip.intersection(area) == Some(area))
+        let mut covers = windows.filter_map(|higher| higher.clip.intersection(area));
+        let Some(first) = covers.next() else {
+            return true;
+        };
+        if first == area {
+            return false;
+        }
+        // All pieces lie inside the clipped output. Subtract each cover from
+        // the remaining pieces, keeping four disjoint margins at most per cut.
+        let mut pieces = vec![area];
+        for cover in std::iter::once(first).chain(covers) {
+            for i in (0..pieces.len()).rev() {
+                let Some(cut) = pieces[i].intersection(cover) else {
+                    continue;
+                };
+                let rect = pieces.swap_remove(i);
+                let bottom = cut.y + cut.height;
+                let right = cut.x + cut.width;
+                pieces.extend(
+                    [
+                        Rect::new(rect.x, rect.y, rect.width, cut.y - rect.y),
+                        Rect::new(rect.x, bottom, rect.width, rect.y + rect.height - bottom),
+                        Rect::new(rect.x, cut.y, cut.x - rect.x, cut.height),
+                        Rect::new(right, cut.y, rect.x + rect.width - right, cut.height),
+                    ]
+                    .into_iter()
+                    .filter(|piece| !piece.is_empty()),
+                );
+            }
+            if pieces.is_empty() {
+                return false;
+            }
+        }
+        true
     }
 
     fn mounted_visible(&self) -> bool {
@@ -285,16 +318,21 @@ impl Desk {
     }
 
     fn poll(&mut self) -> bool {
-        self.sound.poll()
-            && (self.sync() || self.exposed(SOUND, WindowId(4), self.layout.output().height))
+        if !self.sound.poll() {
+            return false;
+        }
+        // Only an uninterrupted tick can retain the current buttons. End of
+        // stream, failure and every explicit transport change get fresh ones.
+        self.sync(self.sound.playing())
+            || self.exposed(SOUND, WindowId(4), self.layout.output().height)
     }
 
-    fn sync(&mut self) -> bool {
+    fn sync(&mut self, progress_only: bool) -> bool {
         let visible = self.mounted_visible();
         let Some(view) = &mut self.controls else {
             return false;
         };
-        match view.update(&self.sound, visible) {
+        match view.update(&self.sound, visible, progress_only) {
             Ok(changed) => changed,
             Err(_) => {
                 self.controls = None;
@@ -308,7 +346,7 @@ impl Desk {
         if !self.handle(m) {
             return false;
         }
-        self.sync();
+        self.sync(false);
         true
     }
 
