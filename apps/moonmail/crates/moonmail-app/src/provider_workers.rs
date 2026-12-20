@@ -113,6 +113,9 @@ impl Mail {
         ) {
             self.related_cache.invalidate();
             self.related_dirty = true;
+            if label != "select_mark_read" {
+                self.reader_cache.invalidate_all();
+            }
         }
         let after_gen = handle.generation();
         if before_dv == Some(self.outside.version)
@@ -296,11 +299,20 @@ impl Mail {
                 tracing::warn!(%error, "search indexer did not start; indexing inline");
             },
         }
-        match background::Worker::start(self.root.clone(), writer, self.session_search.clone()) {
+        match background::Worker::start(
+            self.root.clone(),
+            writer,
+            self.session_search.clone(),
+            Arc::clone(&self.wake),
+        ) {
             Ok(worker) => self.background = Some(worker),
             Err(error) => tracing::warn!(%error, "query worker did not start; querying inline"),
         }
-        match crate::reader_worker::ReaderWorker::start(self.root.clone()) {
+        match crate::reader_worker::ReaderWorker::start(
+            self.root.clone(),
+            self.reader_cache.clone(),
+            Arc::clone(&self.wake),
+        ) {
             Ok(worker) => self.reader_worker = Some(worker),
             Err(error) => tracing::warn!(%error, "reader worker did not start; loading inline"),
         }
@@ -425,6 +437,198 @@ impl Mail {
         Ok(changed)
     }
 
+    /// Apply a loaded message (from `moonmail-reader` or the neighbor prefetch cache).
+    fn apply_loaded_message(
+        &mut self,
+        mut loaded: crate::reader_worker::LoadedMessage,
+    ) -> Result<()> {
+        let id = loaded.detail.summary.id;
+        // Refresh live summary before applying so a flag/unread mutation made
+        // while loading or prefetching is never overwritten by an older snapshot.
+        let Some(fresh_summary) = self.archive()?.live_summary(id)? else {
+            self.clear_reader();
+            return Ok(());
+        };
+        loaded.detail.summary = fresh_summary;
+        let switching = self
+            .loaded_selected
+            .as_ref()
+            .is_none_or(|current| current.summary.id != id);
+        if switching {
+            self.image_state.reset();
+            if !self.reader_view_dirty {
+                self.reset_reader_view();
+            }
+        }
+        // Clear any previous notice before applying inspection so any
+        // attachment, header, or embedded-image warning is preserved.
+        self.view.set_notice("");
+        if self.apply_inspection(
+            id,
+            Some(loaded.detail.summary.attachments),
+            loaded.inspection,
+        ) && let Some(fresh_summary) = self.archive()?.live_summary(id)?
+        {
+            loaded.detail.summary = fresh_summary;
+        }
+        if self.security.view(&loaded.detail).is_none() {
+            self.security.reset();
+        }
+        if self.reader_view_dirty || self.security.view(&loaded.detail).is_some() {
+            self.prepare_reader(&loaded.detail)?;
+        } else {
+            let revision = self.reader_revision.wrapping_add(1);
+            match loaded.document {
+                crate::reader_worker::PreparedDocument::Native(mut pages) => {
+                    pages.revision = revision;
+                    self.documents.replace(pages);
+                    self.web_documents.replace(Default::default());
+                    self.plain_url.clear();
+                    self.html_url.clear();
+                },
+                crate::reader_worker::PreparedDocument::Webkit {
+                    style,
+                    plain_fragment,
+                    rich_fragment,
+                } => {
+                    self.web_documents.replace(moonframe::WebDocumentPages {
+                        revision,
+                        style,
+                        plain: Some(Arc::clone(&plain_fragment)),
+                        rich: rich_fragment.clone(),
+                    });
+                    if self.use_warm_webkit() {
+                        self.plain_url.clear();
+                        self.html_url.clear();
+                    } else {
+                        // All reader HTML file writes stay serialized on
+                        // `provider:mail` after generation checks so canceled
+                        // background loads can never overwrite the active file.
+                        let font = self.reader_font();
+                        let directory = self
+                            .reader_dir
+                            .as_ref()
+                            .context("Reader directory is missing")?
+                            .path();
+                        let web = |alternative| crate::reader_backend::WebKit {
+                            directory,
+                            alternative,
+                            revision,
+                        };
+                        use crate::reader_backend::ReaderBackend;
+                        self.plain_url = web("plain").prepare(&plain_fragment, &font)?;
+                        self.html_url = rich_fragment
+                            .as_deref()
+                            .map(|s| web("message").prepare(s, &font))
+                            .transpose()?
+                            .unwrap_or_default();
+                    }
+                    self.documents.replace(Default::default());
+                },
+            }
+            self.reader_revision = revision;
+        }
+        self.reader_view_dirty = false;
+        let security = match loaded.original {
+            Some(raw) => self.start_security_with(&loaded.detail, false, raw),
+            None => self.start_security(&loaded.detail, false),
+        };
+        if let Err(error) = security {
+            tracing::warn!(error = %error, "security check did not start");
+        }
+        self.loaded_selected = Some(loaded.detail.clone());
+        self.selected = Some(loaded.detail);
+        self.reader_links = loaded.links;
+        self.auto_load_images();
+        self.reader_images.clear();
+        Ok(())
+    }
+
+    /// Prefetch up to 8 adjacent messages around `id` on dedicated background
+    /// read-only connections so J/K/Up/Down navigation renders on the next frame.
+    fn schedule_neighbor_prefetch(&mut self, id: MessageId) {
+        let Some(index) = self.page.rows.iter().position(|row| row.id == id) else {
+            return;
+        };
+        let neighbors = crate::reader_cache::neighbor_ids(&self.page.rows, index, 8);
+        if neighbors.is_empty() {
+            return;
+        }
+        self.prefetch_related(&neighbors);
+        let Some(worker) = &self.reader_worker else {
+            return;
+        };
+        let font = self.reader_font();
+        let search_terms = self.search_terms();
+        let renderer = self.preferences.reader_renderer;
+        let ids: Vec<MessageId> = neighbors
+            .into_iter()
+            .filter(|&neighbor_id| {
+                let key = crate::reader_cache::ReaderCacheKey::new(
+                    neighbor_id,
+                    renderer,
+                    &font,
+                    search_terms.clone(),
+                );
+                !self.reader_cache.contains(&key)
+            })
+            .collect();
+        if !ids.is_empty() {
+            worker.prefetch(crate::reader_worker::PrefetchBatch {
+                epoch: self.reader_cache.epoch(),
+                ids,
+                renderer,
+                font,
+                search_terms,
+            });
+        }
+    }
+
+    /// Finalize anchor, unread-flag patching, Correspondence lookup, and
+    /// neighbor prefetch without running a full SQLite page query on ordinary
+    /// selection moves.
+    fn finish_selection(
+        &mut self,
+        id: MessageId,
+        anchor: bool,
+        was_unread: bool,
+        recount: bool,
+    ) -> Result<()> {
+        if anchor {
+            if self.anchor != Some(id) {
+                self.related_before = None;
+            }
+            self.anchor = Some(id);
+        }
+        self.schedule_neighbor_prefetch(id);
+        let unread_list = self.query.unread_only || self.query.filter == ViewFilter::Unread;
+        if was_unread && self.query.search_matches && self.background.is_some() {
+            let predicate = match &self.saved_predicate {
+                Some(predicate) => predicate.clone(),
+                None => moonmail_search::parse_query(&self.search)?,
+            };
+            return self.dispatch_async_search(predicate, false);
+        }
+        let in_page = self.page.rows.iter().any(|row| row.id == id);
+        if was_unread && (unread_list || self.query.threaded || !in_page) {
+            let counted = self.refresh_page()?;
+            if recount && !counted {
+                self.count_scope()?;
+            }
+            return Ok(());
+        }
+        if was_unread {
+            self.patch_row_unread(id, false);
+            self.request_related();
+            if recount {
+                self.count_scope()?;
+            }
+            return Ok(());
+        }
+        self.request_related();
+        Ok(())
+    }
+
     /// Apply finished async message loads from `moonmail-reader`. Drops stale
     /// replies superseded by a newer click.
     pub(crate) fn poll_reader(&mut self) -> Result<bool> {
@@ -440,71 +644,7 @@ impl Mail {
             changed = true;
             self.reader_pending_gen = None;
             match reply.result {
-                Ok(mut loaded) => {
-                    let id = loaded.detail.summary.id;
-                    // Refresh live summary before applying so a flag/unread
-                    // mutation made while ReaderWorker was decoding is never
-                    // overwritten by the earlier snapshot.
-                    let Some(fresh_summary) = self.archive()?.live_summary(id)? else {
-                        self.clear_reader();
-                        continue;
-                    };
-                    loaded.detail.summary = fresh_summary;
-                    let switching = self
-                        .loaded_selected
-                        .as_ref()
-                        .is_none_or(|current| current.summary.id != id);
-                    if switching {
-                        self.image_state.reset();
-                        if !self.reader_view_dirty {
-                            self.reset_reader_view();
-                        }
-                    }
-                    // Clear any previous notice before applying inspection so any
-                    // attachment, header, or embedded-image warning is preserved.
-                    self.view.set_notice("");
-                    self.apply_inspection(id, loaded.inspection);
-                    // Re-read summary if `apply_inspection` recorded a legacy attachment flag.
-                    if let Some(fresh_summary) = self.archive()?.live_summary(id)? {
-                        loaded.detail.summary = fresh_summary;
-                    }
-                    if self.security.view(&loaded.detail).is_none() {
-                        self.security.reset();
-                    }
-                    if self.reader_view_dirty || self.security.view(&loaded.detail).is_some() {
-                        self.prepare_reader(&loaded.detail)?;
-                    } else {
-                        match loaded.document {
-                            crate::reader_worker::PreparedDocument::Native(pages) => {
-                                self.documents.replace(pages);
-                                self.plain_url.clear();
-                                self.html_url.clear();
-                            },
-                            crate::reader_worker::PreparedDocument::Webkit {
-                                plain_url,
-                                html_url,
-                            } => {
-                                self.plain_url = plain_url;
-                                self.html_url = html_url;
-                                self.documents.replace(Default::default());
-                            },
-                        }
-                        self.reader_revision = loaded.revision;
-                    }
-                    self.reader_view_dirty = false;
-                    let security = match loaded.original {
-                        Some(raw) => self.start_security_with(&loaded.detail, false, raw),
-                        None => self.start_security(&loaded.detail, false),
-                    };
-                    if let Err(error) = security {
-                        tracing::warn!(error = %error, "security check did not start");
-                    }
-                    self.loaded_selected = Some(loaded.detail.clone());
-                    self.selected = Some(loaded.detail);
-                    self.reader_links = loaded.links;
-                    self.auto_load_images();
-                    self.reader_images.clear();
-                },
+                Ok(loaded) => self.apply_loaded_message(loaded)?,
                 Err(error) => {
                     self.view.set_notice("");
                     self.error = error;
@@ -572,6 +712,44 @@ impl Mail {
             if self.preferences.mark_read {
                 summary.unread = false;
             }
+            let font = self.reader_font();
+            let search_terms = self.search_terms();
+            let cache_key = crate::reader_cache::ReaderCacheKey::new(
+                id,
+                self.preferences.reader_renderer,
+                &font,
+                search_terms.clone(),
+            );
+            if !self.reader_view_dirty
+                && let Some(cached) = self.reader_cache.get(&cache_key)
+            {
+                self.reader_generation = self.reader_generation.wrapping_add(1);
+                self.reader_pending_gen = None;
+                if let Some(worker) = &self.reader_worker {
+                    worker.cancel(self.reader_generation);
+                }
+                let document = match cached.document {
+                    crate::reader_cache::CachedDocument::Native(pages) => {
+                        crate::reader_worker::PreparedDocument::Native(pages)
+                    },
+                    crate::reader_cache::CachedDocument::Webkit { style, plain, rich } => {
+                        crate::reader_worker::PreparedDocument::Webkit {
+                            style,
+                            plain_fragment: plain,
+                            rich_fragment: rich,
+                        }
+                    },
+                };
+                self.apply_loaded_message(crate::reader_worker::LoadedMessage {
+                    detail: cached.detail,
+                    links: cached.links,
+                    original: cached.original,
+                    inspection: cached.inspection,
+                    document,
+                })?;
+                laps.lap("reader cache hit");
+                return self.finish_selection(id, anchor, was_unread, recount);
+            }
             if self
                 .selected
                 .as_ref()
@@ -592,15 +770,13 @@ impl Mail {
             self.reader_generation = self.reader_generation.wrapping_add(1);
             self.reader_pending_gen = Some(self.reader_generation);
             self.reader_view_dirty = false;
-            let revision = self.reader_revision.wrapping_add(1);
             let request = crate::reader_worker::ReaderRequest {
                 generation: self.reader_generation,
+                epoch: self.reader_cache.epoch(),
                 id,
                 renderer: self.preferences.reader_renderer,
-                font: self.reader_font(),
-                reader_dir: self.reader_dir.as_ref().map(|dir| dir.path().to_owned()),
-                revision,
-                search_terms: self.search_terms(),
+                font,
+                search_terms,
             };
             let dispatched = self
                 .reader_worker
@@ -608,40 +784,7 @@ impl Mail {
                 .is_some_and(|worker| worker.request(request));
             if dispatched {
                 laps.lap("dispatch reader");
-                if anchor {
-                    if self.anchor != Some(id) {
-                        self.related_before = None;
-                    }
-                    self.anchor = Some(id);
-                }
-                let unread_list = self.query.unread_only || self.query.filter == ViewFilter::Unread;
-                if was_unread && self.query.search_matches {
-                    let predicate = match &self.saved_predicate {
-                        Some(predicate) => predicate.clone(),
-                        None => moonmail_search::parse_query(&self.search)?,
-                    };
-                    return self.dispatch_async_search(predicate, false);
-                }
-                if was_unread && (unread_list || self.query.threaded) {
-                    let counted = self.refresh_page()?;
-                    if recount && !counted {
-                        self.count_scope()?;
-                    }
-                    return Ok(());
-                }
-                if was_unread {
-                    if let Some(row) = self.page.rows.iter_mut().find(|row| row.id == id) {
-                        row.unread = false;
-                        self.mark_list_dirty();
-                    }
-                    self.request_related();
-                    if recount {
-                        self.count_scope()?;
-                    }
-                    return Ok(());
-                }
-                self.request_related();
-                return Ok(());
+                return self.finish_selection(id, anchor, was_unread, recount);
             }
             tracing::warn!("reader worker stopped; loading inline");
             self.reader_worker = None;
@@ -684,24 +827,7 @@ impl Mail {
         self.reader_links = links;
         self.auto_load_images();
         self.reader_images.clear();
-        if anchor {
-            if self.anchor != Some(id) {
-                self.related_before = None;
-            }
-            self.anchor = Some(id);
-        }
-        if was_unread && self.query.search_matches && self.background.is_some() {
-            let predicate = match &self.saved_predicate {
-                Some(predicate) => predicate.clone(),
-                None => moonmail_search::parse_query(&self.search)?,
-            };
-            return self.dispatch_async_search(predicate, false);
-        }
-        let counted = self.refresh_page()?;
-        if recount && !counted {
-            self.count_scope()?;
-        }
-        Ok(())
+        self.finish_selection(id, anchor, was_unread, recount)
     }
 
     pub(super) fn clear_reader(&mut self) {
@@ -721,6 +847,7 @@ impl Mail {
         self.reader_images.clear();
         self.security.reset();
         self.documents.replace(Default::default());
+        self.web_documents.replace(Default::default());
         self.html_url.clear();
         self.plain_url.clear();
     }

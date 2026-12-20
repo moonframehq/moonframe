@@ -64,6 +64,13 @@ impl NativeDocument {
         &self.html
     }
 
+    /// Approximate memory retained by this document's HTML and font settings.
+    pub fn estimated_bytes(&self) -> usize {
+        size_of::<Self>()
+            .saturating_add(self.html.len())
+            .saturating_add(self.font.family.len())
+    }
+
     pub fn plain(source: &str, font: &ReaderFont) -> Self {
         Self::parse(&crate::page::plain_fragment(source), font)
     }
