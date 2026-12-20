@@ -190,6 +190,8 @@ pub struct Workspace {
 /// raised when any does.
 #[derive(Default)]
 struct Versions {
+    /// Same snapshot as Workspace::app, for refining changed key stamps.
+    current: Rc<AppData>,
     appearance: u64,
     // Native worker revision last installed for a host key. Kept separate
     // from cache invalidation, which compares actual data.
@@ -202,7 +204,8 @@ impl Versions {
     /// Raises the count of every key whose value differs from `old` to `new`.
     /// Short-circuits in O(1) via [`SharedData::ptr_eq`] for unchanged shared
     /// slices.
-    fn compare(&mut self, old: &AppData, new: &AppData) {
+    fn compare(&mut self, old: &AppData, new: &Rc<AppData>) {
+        self.current = new.clone();
         let gone = old.keys().filter(|key| !new.contains_key(*key));
         let changed = new
             .iter()
@@ -989,16 +992,5 @@ impl Workspace {
     /// Total full module `view` runs performed by this workspace.
     pub fn views_run(&self) -> usize {
         self.views_run
-    }
-
-    pub fn visible_mods_only(&self) -> bool {
-        self.visible_mods_only
-    }
-
-    pub fn set_visible_mods_only(&mut self, enabled: bool) {
-        if self.visible_mods_only != enabled {
-            self.visible_mods_only = enabled;
-            self.redraw();
-        }
     }
 }

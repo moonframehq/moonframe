@@ -260,6 +260,17 @@ impl Workspace {
         Data::List(kinds.into_iter().map(|(_, kind)| kind).collect())
     }
 
+    pub fn visible_mods_only(&self) -> bool {
+        self.visible_mods_only
+    }
+
+    pub fn set_visible_mods_only(&mut self, enabled: bool) {
+        if self.visible_mods_only != enabled {
+            self.visible_mods_only = enabled;
+            self.redraw();
+        }
+    }
+
     /// Runs every view whose state, props, lists or `app` keys it read
     /// changed since it was last drawn; the others keep their view.
     pub(super) fn render(&mut self) {
@@ -281,10 +292,9 @@ impl Workspace {
     }
 
     fn render_pass(&mut self, needed: &mut BTreeSet<String>) {
-        let app = self.app();
+        let app = Rc::new(self.app());
         self.versions.compare(&self.app, &app);
-        self.app = Rc::new(app);
-        let app = self.app.clone();
+        self.app = app.clone();
         let style = self.style_generation;
         self.shell.strict = self.strict;
         let mut ran =
