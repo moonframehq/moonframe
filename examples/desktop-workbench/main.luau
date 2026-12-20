@@ -6,7 +6,7 @@ type State = {
 	epoch: string?, ready: boolean, problem: string?, note: Document, text: string,
 	request: number, note_request: number, loaded: boolean, retry: boolean,
 	files: {any}, unavailable: boolean?, total: number, selected: string?, shelf: {any}, pinned: string?, receiver: string?,
-	title: string?, sound: any, silent: boolean, error: string?, online: boolean,
+	ticket: number, detached: boolean, title: string?, sound: any, silent: boolean, error: string?, online: boolean,
 }
 
 -- The desktop-session editor protocol keeps late answers behind local edits.
@@ -198,7 +198,11 @@ local function action(state: State, msg: any): {any}?
 			if msg.phase == "move" or not t.duration then return nil end
 			local frame = if msg.step then t.position + msg.step * t.rate else msg.value
 			if type(frame) ~= "number" then return nil end
-			return send({ action = command, op = t.op, frame = math.clamp(math.floor(frame + 0.5), 0, t.duration) })
+			local target = math.clamp(math.floor(frame + 0.5), 0, t.duration)
+			if msg.step then
+				return send({ action = "step", op = t.op, frame = target, seek_epoch = msg.seek_epoch or t.seek_epoch })
+			end
+			return send({ action = command, op = t.op, frame = target })
 		end
 		return send({ action = command, op = t.op })
 	end
@@ -256,7 +260,7 @@ local function player(state: State): Child
 			sample_rate = t.rate, code = t.problem, commands = { pause = true, resume = true, seek = true, stop = true },
 			pause_msg = { control = "pause", op = t.op }, resume_msg = { control = "resume", op = t.op },
 			seek_msg = { control = "seek", op = t.op }, stop_msg = { control = "stop", op = t.op },
-			seek_back_msg = { control = "seek", step = -5, op = t.op }, seek_forward_msg = { control = "seek", step = 5, op = t.op },
+			seek_back_msg = { control = "seek", step = -5, op = t.op, seek_epoch = t.seek_epoch }, seek_forward_msg = { control = "seek", step = 5, op = t.op, seek_epoch = t.seek_epoch },
 		} else ui.column { grow = true, align = "center", justify = "center", gap = "small",
 			ui.icon { "audio-waveform", size = 32, tone = "muted" },
 			ui.text { "Play a WAV from Cabinet or the shelf.", tone = "muted" },
@@ -290,6 +294,14 @@ local function shelf(state: State): Child
 end
 
 local function monitor(state: State): Child
+	if state.detached then
+		return ui.row { align = "center", gap = "small",
+			ui.icon { "external-link", tone = "accent" },
+			ui.text { "Controls in a separate window", size = "small", tone = "muted" },
+			ui.spacer(), ui.button { "Reattach", small = true, variant = "outline",
+				msg = { action = "desktop.detach" }, tooltip = "Return controls to Notes  ·  Shift + D with Command or Control" },
+		}
+	end
 	local t = state.sound
 	if t.state ~= "playing" and t.state ~= "paused" then
 		return ui.text { "Playback controls appear here while you listen.", size = "small", tone = "muted" }
@@ -302,9 +314,11 @@ local function monitor(state: State): Child
 			ui.text { string.format("%d:%02d", math.floor(seconds / 60), seconds % 60), size = "small" },
 		},
 		ui.row { gap = "small",
-			ui.button { "−5s", variant = "outline", small = true, msg = { control = "seek", step = -5, op = t.op } },
+			ui.button { "−5s", variant = "outline", small = true, msg = { control = "seek", step = -5, op = t.op, seek_epoch = t.seek_epoch } },
 			ui.button { if t.state == "playing" then "Pause" else "Resume", small = true, msg = { control = "toggle", op = t.op } },
-			ui.button { "+5s", variant = "outline", small = true, msg = { control = "seek", step = 5, op = t.op } },
+			ui.button { "+5s", variant = "outline", small = true, msg = { control = "seek", step = 5, op = t.op, seek_epoch = t.seek_epoch } },
+			ui.spacer(), ui.button { "Detach", icon = "external-link", small = true, variant = "ghost",
+				msg = { action = "desktop.detach" }, tooltip = "Open controls in a separate window  ·  Shift + D with Command or Control" },
 		},
 	}
 end
@@ -314,6 +328,7 @@ return mod<<State>> {
 	window = { size = { width = 1040, height = 760 } },
 	subscribe = { "provider/desktop_session", "provider/workbench" },
 	keys = {
+		["secondary-shift-d"] = { action = "desktop.detach" },
 		["secondary-up"] = { move = -1 }, ["secondary-down"] = { move = 1 },
 		["secondary-enter"] = { action = "play" }, ["secondary-d"] = { action = "stage" },
 		["secondary-s"] = { note = "save" }, ["secondary-shift-p"] = { control = "toggle" },
@@ -322,15 +337,40 @@ return mod<<State>> {
 		["secondary-shift-i"] = { action = "cite" }, ["secondary-shift-backspace"] = { action = "remove" },
 		["secondary-."] = { control = "stop" },
 	},
-	init = function(): State
-		return {
+	init = function(previous: State?, _, restored: boolean): State
+		local state: State = {
 			ready = false, note = { edit = 1, gone = false }, text = "", request = 0, note_request = 0,
-			loaded = false, retry = false, files = {}, total = 0, shelf = {}, sound = {}, silent = false, online = false,
+			loaded = false, retry = false, files = {}, total = 0, shelf = {}, ticket = 0, detached = false, sound = {}, silent = false, online = false,
 		}
+		-- A hot reload keeps the running player and its window close callback.
+		if previous and not restored then
+			state.ticket, state.detached = previous.ticket, previous.detached
+			state.sound, state.title, state.silent = previous.sound, previous.title, previous.silent
+		end
+		return state
 	end,
 	update = function(state: State, msg: any): ...any
 		if type(msg) ~= "table" then return end
-		if msg.topic == "provider/workbench" then
+		if msg.action == "desktop.detach" then
+			if state.detached then
+				return state, { { to = "app:window", msg = { close = "controls" } } }
+			end
+			local t = state.sound
+			if t.state ~= "playing" and t.state ~= "paused" then return end
+			state.ticket += 1
+			state.detached = true
+			return state, {
+				{ to = "app:window", msg = { open = "controls", send = { start = state.ticket, op = t.op, title = state.title },
+					closed = { closed = state.ticket, op = t.op } } },
+				{ to = "provider:workbench", msg = { action = "mount", version = 1, op = t.op, ticket = state.ticket } },
+			}
+		elseif msg.closed and msg.closed == state.ticket and state.detached then
+			state.detached = false
+			return state, {
+				{ to = "controls", msg = { ended = msg.closed, op = msg.op } },
+				{ to = "provider:workbench", msg = { action = "unmount", op = msg.op, ticket = msg.closed } },
+			}
+		elseif msg.topic == "provider/workbench" then
 			return state, send({ action = "sync" })
 		elseif msg.topic == "provider/desktop_session" then
 			local host = msg.value
@@ -367,6 +407,9 @@ return mod<<State>> {
 			if msg.state ~= "opening" and state.sound.op ~= msg.op then return end
 			state.sound = msg
 			if msg.problem then state.error = msg.problem end
+			if state.detached and not active(msg) then
+				return state, { { to = "app:window", msg = { close = "controls" } } }
+			end
 		elseif msg.problem then
 			state.error = msg.problem
 		else

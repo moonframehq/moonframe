@@ -1,13 +1,17 @@
 use {
-    super::{cabinet::Catalog, player::Player},
+    super::{cabinet::Catalog, controls::VIEW, player::Player},
     moonframe_core::{Data, SHELL},
     moonframe_desktop::{
         AppDescriptor, AppId, AppIdentity, AppPolicy, Choice, Client, CommandHandler, CommandSpec,
         DesktopClient, DesktopRuntime, Error, Grant, HostId, Invocation, Kind, OperationId,
-        ProviderId, RequestId, ShelfItem, ShelfItemId, State,
+        ProviderId, RequestId, ShelfItem, ShelfItemId, State, TransportCommand,
     },
-    moonframe_providers::{Handle, Native},
-    std::{collections::BTreeMap, path::PathBuf, sync::Arc},
+    moonframe_providers::{Handle, Native, Origin},
+    std::{
+        collections::BTreeMap,
+        path::PathBuf,
+        sync::{Arc, PoisonError},
+    },
 };
 
 pub(super) struct Host {
@@ -19,6 +23,7 @@ pub(super) struct Host {
 struct Active {
     client: Client,
     _grant: Grant,
+    origin: Origin,
     op: OperationId,
 }
 
@@ -138,6 +143,7 @@ impl Session {
         self.active = Some(Active {
             client,
             _grant: grant,
+            origin: ui.origin(),
             op,
         });
         Ok(())
@@ -145,7 +151,8 @@ impl Session {
 
     fn control(&self, action: &str, msg: &Data) -> Result<(), Error> {
         let active = self.active.as_ref().ok_or(Error::Stale)?;
-        if msg.get("op").and_then(Data::as_str) != Some(&active.op.to_string()) {
+        let op = msg.get("op").and_then(Data::as_str).ok_or(Error::Invalid)?;
+        if op != active.op.to_string() {
             return Err(Error::Stale);
         }
         if action == "stop" {
@@ -155,17 +162,64 @@ impl Session {
             }
             return Ok(());
         }
+        if matches!(action, "seek" | "step") {
+            let frame = msg
+                .get("frame")
+                .and_then(Data::as_i64)
+                .and_then(|f| u64::try_from(f).ok())
+                .ok_or(Error::Invalid)?;
+            let basis = if action == "step" {
+                Some(
+                    msg.get("seek_epoch")
+                        .and_then(Data::as_i64)
+                        .ok_or(Error::Invalid)?,
+                )
+            } else {
+                None
+            };
+            let admitted = self
+                .player
+                .controls
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .owner_seek(op, basis);
+            if admitted == Err(Error::Stale) {
+                // An earlier seek overtook this queued UI event.
+                return Ok(());
+            }
+            admitted?;
+            return self.player.send_seek(op, frame);
+        }
         let ctrl = self.player.control().ok_or(Error::Unavailable)?;
         match action {
             "pause" => ctrl.pause(),
             "resume" => ctrl.resume(),
-            "seek" => ctrl.seek(
-                msg.get("frame")
-                    .and_then(Data::as_i64)
-                    .and_then(|f| u64::try_from(f).ok())
-                    .ok_or(Error::Invalid)?,
-            ),
             _ => return Err(Error::Unsupported),
+        }
+        .map_err(|_| Error::Unavailable)
+    }
+
+    fn detached(&self, ui: &Handle, from: &str, msg: &Data) -> Result<(), Error> {
+        let (command, delivery) = self
+            .player
+            .controls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .request(ui.origin(), from, msg)?;
+        if let Some(update) = delivery {
+            update.send(ui);
+        }
+        let Some(command) = command else {
+            return Ok(());
+        };
+        match command {
+            TransportCommand::Pause => self.player.control().ok_or(Error::Unavailable)?.pause(),
+            TransportCommand::Resume => self.player.control().ok_or(Error::Unavailable)?.resume(),
+            TransportCommand::Seek { frame } => {
+                let op = msg.get("op").and_then(Data::as_str).ok_or(Error::Invalid)?;
+                return self.player.send_seek(op, frame);
+            },
+            TransportCommand::Stop => return Err(Error::Denied),
         }
         .map_err(|_| Error::Unavailable)
     }
@@ -174,6 +228,21 @@ impl Session {
         let word = |k| msg.get(k).and_then(Data::as_str).ok_or(Error::Invalid);
         let action = word("action")?;
         match action {
+            "mount" | "unmount" => {
+                let active = self.active.as_ref().ok_or(Error::Stale)?;
+                if active.origin != ui.origin() {
+                    return Err(Error::Denied);
+                }
+                let delivery = self
+                    .player
+                    .controls
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .shell(ui.origin(), msg)?;
+                if let Some(update) = delivery {
+                    update.send(ui);
+                }
+            },
             "sync" => {
                 self.snapshot(ui, silent)?;
                 self.catalog.send_listing(ui);
@@ -208,7 +277,18 @@ impl Session {
                     .remove(&ShelfItemId::new(word("id")?)?)?;
                 self.snapshot(ui, silent)?;
             },
-            _ => self.control(action, msg)?,
+            _ => {
+                self.control(action, msg)?;
+                let delivery = self
+                    .player
+                    .controls
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .owner_command(action);
+                if let Some(update) = delivery {
+                    update.send(ui);
+                }
+            },
         }
         Ok(())
     }
@@ -250,6 +330,12 @@ impl Native for Host {
     fn tick(&mut self, _: &Handle) {}
 
     fn receive(&mut self, ui: &Handle, from: &str, msg: Data) {
+        if from == VIEW {
+            if let Some(session) = &self.session {
+                let _ = session.detached(ui, from, &msg);
+            }
+            return;
+        }
         if from != SHELL {
             return;
         }

@@ -47,11 +47,14 @@ pub(super) enum Control {
         frame: u64,
     },
     Start {},
+    StartWithSeekAcks {},
     Status {
         playing: bool,
         position: u64,
         total: u64,
         sample_rate: u32,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        seek_ack: bool,
     },
     // keep-sorted end
 }
@@ -218,6 +221,18 @@ fn remaining(deadline: Instant) -> io::Result<Duration> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_status_omits_the_opt_in_ack() -> io::Result<()> {
+        let wire = r#"{"type":"status","playing":true,"position":1,"total":2,"sample_rate":48000}"#;
+        let status: Control = serde_json::from_str(wire)?;
+        assert!(matches!(status, Control::Status {
+            seek_ack: false,
+            ..
+        }));
+        assert_eq!(serde_json::to_string(&status)?, wire);
+        Ok(())
+    }
 
     #[test]
     fn encode_kind_and_length_in_network_order() -> io::Result<()> {

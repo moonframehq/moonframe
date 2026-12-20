@@ -17,6 +17,7 @@ use {
 
 // keep-sorted start
 mod cabinet;
+mod controls;
 mod player;
 #[path = "../desktop_session/storage.rs"]
 mod storage;
