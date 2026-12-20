@@ -95,20 +95,29 @@ fn run_loop(
 ) {
     let mut consecutive_failures: u32 = 0;
     let mut circuit_open = false;
+    let mut waiting_for_index = false;
 
     while !stop.load(Ordering::Acquire) {
-        match inbox.recv() {
-            Ok(()) => {
-                // Coalesce bursts of commits.
-                for _ in inbox.try_iter() {}
-                // Explicit wake after a retry resets an open circuit.
-                if circuit_open {
-                    circuit_open = false;
-                    consecutive_failures = 0;
-                }
-            },
-            Err(_) => return,
+        let wake = if waiting_for_index {
+            match inbox.recv_timeout(Duration::from_secs(2)) {
+                Ok(()) => Ok(()),
+                Err(mpsc::RecvTimeoutError::Timeout) => Ok(()),
+                Err(mpsc::RecvTimeoutError::Disconnected) => Err(()),
+            }
+        } else {
+            inbox.recv().map_err(|_| ())
+        };
+        if wake.is_err() {
+            return;
         }
+        // Coalesce bursts of commits.
+        for _ in inbox.try_iter() {}
+        // Explicit wake resets an open circuit.
+        if !waiting_for_index && circuit_open {
+            circuit_open = false;
+            consecutive_failures = 0;
+        }
+        waiting_for_index = false;
 
         while !stop.load(Ordering::Acquire) {
             let Ok(reader) = Archive::open_read_only(root) else {
@@ -135,8 +144,9 @@ fn run_loop(
                         continue;
                     },
                     Ok(None) => {
-                        // Search index has not indexed this message yet; wait briefly.
-                        std::thread::sleep(Duration::from_millis(250));
+                        // Search index has not indexed this message yet; recheck shortly
+                        // without stalling until an unrelated archive commit.
+                        waiting_for_index = true;
                         break;
                     },
                     Err(error) => {

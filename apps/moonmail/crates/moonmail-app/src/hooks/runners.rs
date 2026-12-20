@@ -1,10 +1,17 @@
 //! Pluggable [`HookRunner`] implementations with zero hard external crate
 //! dependencies: detects installed binaries (`opencode`, `claude`, `codex`,
 //! optional `herdr-acp`, optional `tmux`, or a user `command`) at runtime.
+//!
+//! Security properties shared across runners:
+//! - Prompts and email content are always fed via stdin or a `0o600` file
+//!   inside the `0o700` ephemeral workspace—never via command-line `argv`,
+//!   preventing leakage through `ps` or `/proc/<pid>/cmdline`.
+//! - Built-in shell/file/web tools are explicitly disabled/denied on unattended
+//!   runners so email prompt injections cannot break out of Moonmail's scoped MCP.
 #[cfg(feature = "hook-runner-tmux")]
 use super::shell_quote;
 use {
-    super::{HookInvocation, HookOutcome, HookRunner, token_env_name},
+    super::{CLAUDE_DISALLOWED_TOOLS, HookInvocation, HookOutcome, HookRunner, token_env_name},
     serde::Serialize,
     std::{
         io::{Read, Write},
@@ -294,8 +301,8 @@ fn is_executable(path: &Path) -> bool {
     }
 }
 
-/// Spawn `command`, optionally feed `stdin_bytes`, and wait up to `timeout`,
-/// killing the child cleanly if the timeout expires.
+/// Spawn `command`, feed `stdin_bytes` while draining stdout/stderr on helper
+/// threads (preventing pipe deadlocks), and kill cleanly on timeout.
 fn run_with_timeout(
     runner: &'static str,
     mut command: Command,
@@ -313,13 +320,13 @@ fn run_with_timeout(
     let mut child = command
         .spawn()
         .map_err(|source| RunnerError::Spawn { runner, source })?;
+    let stdout_handle = child.stdout.take().map(spawn_drain);
+    let stderr_handle = child.stderr.take().map(spawn_drain);
     if let Some(bytes) = stdin_bytes
         && let Some(mut stdin) = child.stdin.take()
     {
         let _ = stdin.write_all(bytes);
     }
-    let stdout_handle = child.stdout.take().map(spawn_drain);
-    let stderr_handle = child.stderr.take().map(spawn_drain);
 
     let deadline = Instant::now() + timeout;
     let status = loop {
@@ -372,7 +379,6 @@ fn parse_json_outcome(stdout: &str) -> HookOutcome {
     }
     let mut session_id = None;
     let mut last_text = None;
-    // Handle either a single JSON document or newline-delimited JSON events.
     for line in trimmed.lines() {
         if let Ok(value) = serde_json::from_str::<serde_json::Value>(line) {
             if let Some(sid) = value
@@ -408,6 +414,66 @@ fn apply_common_env(cmd: &mut Command, invocation: &HookInvocation) {
         .env("MOONMAIL_RUN_ID", invocation.run_id.to_string());
 }
 
+fn claude_args(invocation: &HookInvocation) -> Vec<String> {
+    let allowed = invocation
+        .allowed_mcp_tools
+        .iter()
+        .map(|name| format!("mcp__moonmail__{name}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let disallowed = CLAUDE_DISALLOWED_TOOLS.join(",");
+    // Never pass `--permission-mode bypassPermissions` to an unattended,
+    // email-triggered agent. Disable every built-in tool via `--tools ""` and
+    // `--disallowedTools`, auto-approving only the scoped Moonmail MCP tools.
+    // The prompt arrives on stdin so email content never appears in argv.
+    let mut args = vec![
+        "-p".into(),
+        "--output-format".into(),
+        "json".into(),
+        "--mcp-config".into(),
+        ".mcp.json".into(),
+        "--strict-mcp-config".into(),
+        "--tools".into(),
+        String::new(),
+        "--disallowedTools".into(),
+        disallowed,
+        "--allowedTools".into(),
+        allowed,
+    ];
+    if !invocation.hook.model.is_empty() {
+        args.push("--model".into());
+        args.push(invocation.hook.model.clone());
+    }
+    args
+}
+
+fn opencode_args(invocation: &HookInvocation) -> Vec<String> {
+    let mut args = vec!["run".into(), "--format".into(), "json".into()];
+    if !invocation.hook.model.is_empty() {
+        args.push("--model".into());
+        args.push(invocation.hook.model.clone());
+    }
+    args
+}
+
+fn codex_args(invocation: &HookInvocation) -> Vec<String> {
+    let mut args = vec![
+        "exec".into(),
+        "--sandbox".into(),
+        "read-only".into(),
+        "--skip-git-repo-check".into(),
+        "--ephemeral".into(),
+        "--json".into(),
+    ];
+    if !invocation.hook.model.is_empty() {
+        args.push("--model".into());
+        args.push(invocation.hook.model.clone());
+    }
+    // `-` instructs Codex to read the prompt from stdin (never argv).
+    args.push("-".into());
+    args
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct OpenCodeRunner;
 
@@ -430,13 +496,14 @@ impl HookRunner for OpenCodeRunner {
         let bin = find_binary("opencode", &[])
             .ok_or_else(|| RunnerError::Unavailable("opencode".into()))?;
         let mut cmd = Command::new(bin);
-        cmd.args(["run", "--format", "json"]);
-        if !invocation.hook.model.is_empty() {
-            cmd.args(["--model", &invocation.hook.model]);
-        }
-        cmd.arg(&invocation.prompt);
+        cmd.args(opencode_args(invocation));
         apply_common_env(&mut cmd, invocation);
-        let stdout = run_with_timeout("opencode", cmd, None, invocation.timeout)?;
+        let stdout = run_with_timeout(
+            "opencode",
+            cmd,
+            Some(invocation.prompt.as_bytes()),
+            invocation.timeout,
+        )?;
         Ok(parse_json_outcome(&stdout))
     }
 }
@@ -462,31 +529,15 @@ impl HookRunner for ClaudeRunner {
     fn run(&self, invocation: &HookInvocation) -> Result<HookOutcome, RunnerError> {
         let bin =
             find_binary("claude", &[]).ok_or_else(|| RunnerError::Unavailable("claude".into()))?;
-        let allowed = invocation
-            .allowed_mcp_tools
-            .iter()
-            .map(|name| format!("mcp__moonmail__{name}"))
-            .collect::<Vec<_>>()
-            .join(",");
         let mut cmd = Command::new(bin);
-        cmd.args([
-            "-p",
-            &invocation.prompt,
-            "--output-format",
-            "json",
-            "--mcp-config",
-            ".mcp.json",
-            "--strict-mcp-config",
-            "--permission-mode",
-            "bypassPermissions",
-            "--allowedTools",
-            &allowed,
-        ]);
-        if !invocation.hook.model.is_empty() {
-            cmd.args(["--model", &invocation.hook.model]);
-        }
+        cmd.args(claude_args(invocation));
         apply_common_env(&mut cmd, invocation);
-        let stdout = run_with_timeout("claude", cmd, None, invocation.timeout)?;
+        let stdout = run_with_timeout(
+            "claude",
+            cmd,
+            Some(invocation.prompt.as_bytes()),
+            invocation.timeout,
+        )?;
         Ok(parse_json_outcome(&stdout))
     }
 }
@@ -513,13 +564,14 @@ impl HookRunner for CodexRunner {
         let bin =
             find_binary("codex", &[]).ok_or_else(|| RunnerError::Unavailable("codex".into()))?;
         let mut cmd = Command::new(bin);
-        cmd.args(["exec", "--sandbox", "read-only"]);
-        if !invocation.hook.model.is_empty() {
-            cmd.args(["--model", &invocation.hook.model]);
-        }
-        cmd.arg(&invocation.prompt);
+        cmd.args(codex_args(invocation));
         apply_common_env(&mut cmd, invocation);
-        let stdout = run_with_timeout("codex", cmd, None, invocation.timeout)?;
+        let stdout = run_with_timeout(
+            "codex",
+            cmd,
+            Some(invocation.prompt.as_bytes()),
+            invocation.timeout,
+        )?;
         Ok(parse_json_outcome(&stdout))
     }
 }
@@ -562,9 +614,13 @@ impl HookRunner for HerdrRunner {
         if !invocation.hook.model.is_empty() {
             cmd.args(["--model", &invocation.hook.model]);
         }
-        cmd.arg(&invocation.prompt);
         apply_common_env(&mut cmd, invocation);
-        let stdout = run_with_timeout("herdr", cmd, None, invocation.timeout)?;
+        let stdout = run_with_timeout(
+            "herdr",
+            cmd,
+            Some(invocation.prompt.as_bytes()),
+            invocation.timeout,
+        )?;
         Ok(parse_json_outcome(&stdout))
     }
 }
@@ -575,50 +631,44 @@ pub struct TmuxRunner;
 
 #[cfg(feature = "hook-runner-tmux")]
 impl TmuxRunner {
-    fn inner_command(invocation: &HookInvocation) -> Result<String, RunnerError> {
-        let prompt_file = invocation.workspace_dir.join("prompt.txt");
-        let prompt_q = shell_quote(&prompt_file.display().to_string());
+    /// Returns `(shell_command, stdin_filename)` so prompts and email data are
+    /// always redirected from a `0o600` file via stdin, never expanded into argv.
+    fn inner_command(invocation: &HookInvocation) -> Result<(String, &'static str), RunnerError> {
         if !invocation.hook.command.trim().is_empty() {
-            return Ok(invocation.hook.command.trim().to_owned());
+            return Ok((invocation.hook.command.trim().to_owned(), "event.json"));
         }
         if let Some(bin) = find_binary("opencode", &[]) {
-            let mut cmd = format!(
-                "{} run --format json",
-                shell_quote(&bin.display().to_string())
-            );
-            if !invocation.hook.model.is_empty() {
-                cmd.push_str(&format!(" --model {}", shell_quote(&invocation.hook.model)));
-            }
-            cmd.push_str(&format!(" \"$(cat {prompt_q})\""));
-            return Ok(cmd);
+            let args = opencode_args(invocation)
+                .into_iter()
+                .map(|a| shell_quote(&a))
+                .collect::<Vec<_>>()
+                .join(" ");
+            return Ok((
+                format!("{} {args}", shell_quote(&bin.display().to_string())),
+                "prompt.txt",
+            ));
         }
         if let Some(bin) = find_binary("claude", &[]) {
-            let allowed = invocation
-                .allowed_mcp_tools
-                .iter()
-                .map(|name| format!("mcp__moonmail__{name}"))
+            let args = claude_args(invocation)
+                .into_iter()
+                .map(|a| shell_quote(&a))
                 .collect::<Vec<_>>()
-                .join(",");
-            let mut cmd = format!(
-                "{} -p \"$(cat {prompt_q})\" --output-format json --mcp-config .mcp.json --strict-mcp-config --permission-mode bypassPermissions --allowedTools {}",
-                shell_quote(&bin.display().to_string()),
-                shell_quote(&allowed),
-            );
-            if !invocation.hook.model.is_empty() {
-                cmd.push_str(&format!(" --model {}", shell_quote(&invocation.hook.model)));
-            }
-            return Ok(cmd);
+                .join(" ");
+            return Ok((
+                format!("{} {args}", shell_quote(&bin.display().to_string())),
+                "prompt.txt",
+            ));
         }
         if let Some(bin) = find_binary("codex", &[]) {
-            let mut cmd = format!(
-                "{} exec --sandbox read-only",
-                shell_quote(&bin.display().to_string())
-            );
-            if !invocation.hook.model.is_empty() {
-                cmd.push_str(&format!(" --model {}", shell_quote(&invocation.hook.model)));
-            }
-            cmd.push_str(&format!(" \"$(cat {prompt_q})\""));
-            return Ok(cmd);
+            let args = codex_args(invocation)
+                .into_iter()
+                .map(|a| shell_quote(&a))
+                .collect::<Vec<_>>()
+                .join(" ");
+            return Ok((
+                format!("{} {args}", shell_quote(&bin.display().to_string())),
+                "prompt.txt",
+            ));
         }
         Err(RunnerError::Unavailable(
             "tmux (no inner agent CLI found; install opencode, claude, codex, or set hook command)"
@@ -646,18 +696,24 @@ impl HookRunner for TmuxRunner {
     fn run(&self, invocation: &HookInvocation) -> Result<HookOutcome, RunnerError> {
         let tmux =
             find_binary("tmux", &[]).ok_or_else(|| RunnerError::Unavailable("tmux".into()))?;
-        let inner = Self::inner_command(invocation)?;
+        let (inner, stdin_name) = Self::inner_command(invocation)?;
         let out_file = invocation.workspace_dir.join("tmux-stdout.txt");
         let code_file = invocation.workspace_dir.join("tmux-exit.txt");
-        let event_file = invocation.workspace_dir.join("event.json");
-        std::fs::write(&event_file, &invocation.event_json)?;
+        let stdin_file = invocation.workspace_dir.join(stdin_name);
         let env_file = invocation.workspace_dir.join("tmux-env.sh");
         let env_body = format!(
-            "export {}={}\nexport MOONMAIL_BIN={}\nexport MOONMAIL_RUN_ID={}\n",
+            "export {}={}\nexport MOONMAIL_BIN={}\nexport MOONMAIL_RUN_ID={}\nexport MOONMAIL_EVENT_FILE={}\n",
             token_env_name(),
             shell_quote(invocation.token_wire()),
             shell_quote(&invocation.moonmail_bin.display().to_string()),
             invocation.run_id,
+            shell_quote(
+                &invocation
+                    .workspace_dir
+                    .join("event.json")
+                    .display()
+                    .to_string()
+            ),
         );
         std::fs::write(&env_file, env_body)?;
         #[cfg(unix)]
@@ -670,7 +726,7 @@ impl HookRunner for TmuxRunner {
             "#!/bin/sh\n. {}\ncd {} || exit 1\n{inner} < {} > {} 2>&1\ncode=$?\nprintf '%s' \"$code\" > {}\nexit \"$code\"\n",
             shell_quote(&env_file.display().to_string()),
             shell_quote(&invocation.workspace_dir.display().to_string()),
-            shell_quote(&event_file.display().to_string()),
+            shell_quote(&stdin_file.display().to_string()),
             shell_quote(&out_file.display().to_string()),
             shell_quote(&code_file.display().to_string()),
         );
@@ -761,7 +817,11 @@ impl HookRunner for CommandRunner {
             Command::new(program)
         };
         apply_common_env(&mut cmd, invocation);
-        cmd.env("MOONMAIL_EVENT_JSON", &invocation.event_json);
+        // Pass event JSON via stdin and a 0o600 file path rather than process env.
+        cmd.env(
+            "MOONMAIL_EVENT_FILE",
+            invocation.workspace_dir.join("event.json"),
+        );
         let stdout = run_with_timeout(
             "command",
             cmd,
@@ -769,5 +829,74 @@ impl HookRunner for CommandRunner {
             invocation.timeout,
         )?;
         Ok(parse_json_outcome(&stdout))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use {
+        super::*,
+        moonmail_store::{AiHook, HookMailScope, HookProfile},
+    };
+
+    fn sample_invocation() -> HookInvocation {
+        HookInvocation {
+            run_id: 9,
+            hook: AiHook {
+                id: 1,
+                revision: 1,
+                name: "Test".into(),
+                enabled: true,
+                armed_at: 1,
+                mailbox: None,
+                smart_mailbox: None,
+                source: String::new(),
+                predicate: None,
+                runner: "claude".into(),
+                model: String::new(),
+                command: String::new(),
+                prompt: "Summarize".into(),
+                profile: HookProfile::ReadOnly,
+                mail_scope: HookMailScope::Message,
+                unread_only: true,
+                timeout_secs: 60,
+                max_per_hour: 10,
+            },
+            workspace_dir: PathBuf::from("/tmp/moonmail-test"),
+            moonmail_bin: PathBuf::from("/usr/local/bin/moonmail"),
+            prompt: "SECRET_EMAIL_BODY_CONTENT".into(),
+            event_json: "{}".into(),
+            allowed_mcp_tools: vec!["message", "hook_summary"],
+            timeout: Duration::from_secs(30),
+            token_wire: "9:secret".into(),
+        }
+    }
+
+    #[test]
+    fn runners_never_pass_bypass_permissions_or_email_body_in_argv() {
+        let inv = sample_invocation();
+        let claude = claude_args(&inv);
+        assert!(!claude.iter().any(|a| a.contains("bypassPermissions")));
+        assert!(
+            !claude
+                .iter()
+                .any(|a| a.contains("SECRET_EMAIL_BODY_CONTENT"))
+        );
+        assert!(claude.windows(2).any(|w| w == ["--tools", ""]));
+        assert!(claude.iter().any(|a| a == "--disallowedTools"));
+        assert!(claude.iter().any(|a| a.contains("Bash")));
+        assert!(
+            claude
+                .iter()
+                .any(|a| a == "mcp__moonmail__message,mcp__moonmail__hook_summary")
+        );
+
+        let oc = opencode_args(&inv);
+        assert!(!oc.iter().any(|a| a.contains("SECRET_EMAIL_BODY_CONTENT")));
+
+        let cx = codex_args(&inv);
+        assert!(!cx.iter().any(|a| a.contains("SECRET_EMAIL_BODY_CONTENT")));
+        assert_eq!(cx.last().map(String::as_str), Some("-"));
+        assert!(cx.iter().any(|a| a == "--skip-git-repo-check"));
     }
 }

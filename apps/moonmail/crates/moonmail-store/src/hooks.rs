@@ -952,4 +952,14 @@ impl Archive {
     pub fn message_hook_runs(&self, message_id: MessageId, limit: usize) -> Result<Vec<AiHookRun>> {
         self.ai_hook_runs(None, Some(message_id), limit)
     }
+
+    /// Check whether a single message occurrence matches a metadata/subject predicate.
+    pub fn message_matches_predicate(
+        &self,
+        mailbox: i64,
+        id: MessageId,
+        predicate: &MailPredicate,
+    ) -> Result<bool> {
+        matches_predicate(&self.connection, mailbox, id, predicate)
+    }
 }

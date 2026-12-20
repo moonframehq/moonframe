@@ -168,8 +168,7 @@ fn event_matches(
     event: &MailEvent,
     predicate: &moonmail_core::MailPredicate,
 ) -> Result<bool> {
-    let (matches, _) = archive.preview_entry_rule(event.mailbox_id, Some(predicate), 100)?;
-    Ok(matches.iter().any(|row| row.id == event.message_id))
+    Ok(archive.message_matches_predicate(event.mailbox_id, event.message_id, predicate)?)
 }
 
 #[cfg(test)]
