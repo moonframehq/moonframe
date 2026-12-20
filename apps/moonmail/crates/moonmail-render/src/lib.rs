@@ -396,4 +396,46 @@ mod tests {
             assert!(handle.join().is_ok());
         }
     }
+
+    #[test]
+    fn evict_slot_blocks_stale_in_flight_results_and_drop_is_non_blocking()
+    -> Result<(), RenderError> {
+        use std::time::Duration;
+
+        // Slow measurer to verify evict_slot prevents an in-flight job from publishing
+        // and LayoutWorker::drop returns immediately without joining the worker thread.
+        struct SlowMeasurer;
+        impl TextMeasurer for SlowMeasurer {
+            fn font_metrics(&self, font: &FontSpec) -> ResolvedFontMetrics {
+                FallbackMeasurer.font_metrics(font)
+            }
+
+            fn text_width(&self, spec: &FontSpec, text: &str) -> f32 {
+                std::thread::sleep(Duration::from_millis(25));
+                FallbackMeasurer.text_width(spec, text)
+            }
+        }
+
+        let worker = LayoutWorker::start(Arc::new(SlowMeasurer), None)?;
+        let req = input("<!doctype html><html><body><p>Slow job</p></body></html>");
+        assert!(worker.submit(1, 1, 100, req.clone()));
+        // Evict immediately while job 1 is queued or in flight.
+        worker.evict_slot(1);
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(
+            worker.latest(1).is_none(),
+            "evicted in-flight job must never publish into latest()"
+        );
+
+        // Queue another slow job and drop the worker: drop must not block waiting for layout.
+        assert!(worker.submit(1, 2, 200, req));
+        let start = Instant::now();
+        drop(worker);
+        assert!(
+            start.elapsed() < Duration::from_millis(20),
+            "LayoutWorker::drop blocked for {:?} waiting on worker",
+            start.elapsed()
+        );
+        Ok(())
+    }
 }

@@ -161,7 +161,7 @@ fn linear_gradient(value: &str) -> Option<String> {
         return None;
     }
     parts.push(inner[start..].trim());
-    if parts.len() < 2 || parts.len() > 9 {
+    if parts.len() < 2 || parts.len() > 3 {
         return None;
     }
     let mut out = Vec::with_capacity(parts.len());
@@ -178,7 +178,9 @@ fn linear_gradient(value: &str) -> Option<String> {
         out.push(gradient_stop(part)?);
         stop_count += 1;
     }
-    if !(2..=8).contains(&stop_count) {
+    // GPUI's native linear_gradient primitive supports two color stops; limit
+    // sanitized email gradients to two stops so middle colors are never dropped.
+    if stop_count != 2 {
         return None;
     }
     Some(format!("linear-gradient({})", out.join(", ")))
@@ -290,6 +292,11 @@ mod tests {
         );
         assert_eq!(
             declarations("background-image: linear-gradient(90deg, var(--x), #fff)"),
+            None
+        );
+        // Three-stop gradients are rejected rather than silently dropping middle colors.
+        assert_eq!(
+            declarations("background: linear-gradient(90deg, #ff0000, #00ff00, #0000ff)"),
             None
         );
     }

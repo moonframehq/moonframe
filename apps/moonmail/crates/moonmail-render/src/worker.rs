@@ -15,10 +15,9 @@ use {
         collections::HashMap,
         sync::{
             Arc, Condvar, Mutex,
-            atomic::{AtomicU64, Ordering},
+            atomic::{AtomicBool, Ordering},
             mpsc,
         },
-        thread::JoinHandle,
     },
 };
 
@@ -27,6 +26,7 @@ use {
 pub struct LayoutResult {
     pub slot_id: u64,
     pub revision: u64,
+    pub doc_key: u64,
     pub display_list: Arc<DisplayList>,
 }
 
@@ -36,6 +36,7 @@ pub type WakeCallback = Arc<dyn Fn() + Send + Sync>;
 enum WorkerMessage {
     Layout {
         slot_id: u64,
+        generation: u64,
         revision: u64,
         doc_key: u64,
         input: RenderInput,
@@ -47,6 +48,39 @@ enum WorkerMessage {
     Shutdown,
 }
 
+#[derive(Default)]
+struct SlotState {
+    generation: u64,
+    latest_revision: u64,
+}
+
+#[derive(Default)]
+struct WorkerShared {
+    slots: HashMap<u64, SlotState>,
+    results: HashMap<u64, LayoutResult>,
+}
+
+impl WorkerShared {
+    fn begin_job(&mut self, slot_id: u64, revision: u64) -> u64 {
+        let state = self.slots.entry(slot_id).or_default();
+        state.latest_revision = revision;
+        state.generation
+    }
+
+    fn evict(&mut self, slot_id: u64) {
+        let state = self.slots.entry(slot_id).or_default();
+        state.generation = state.generation.saturating_add(1);
+        state.latest_revision = 0;
+        self.results.remove(&slot_id);
+    }
+
+    fn is_current(&self, slot_id: u64, generation: u64, revision: u64) -> bool {
+        self.slots.get(&slot_id).is_some_and(|state| {
+            state.generation == generation && state.latest_revision == revision
+        })
+    }
+}
+
 struct CachedDoc {
     doc_key: u64,
     doc: LiteDocument,
@@ -55,10 +89,9 @@ struct CachedDoc {
 /// Dedicated background thread that parses and lays out HTML emails into [`DisplayList`]s.
 pub struct LayoutWorker {
     sender: mpsc::Sender<WorkerMessage>,
-    latest_by_slot: Arc<Mutex<HashMap<u64, Arc<AtomicU64>>>>,
-    results: Arc<Mutex<HashMap<u64, LayoutResult>>>,
+    shared: Arc<Mutex<WorkerShared>>,
     ready: Arc<(Mutex<u64>, Condvar)>,
-    thread: Option<JoinHandle<()>>,
+    shutdown: Arc<AtomicBool>,
 }
 
 impl LayoutWorker {
@@ -68,44 +101,47 @@ impl LayoutWorker {
         wake: Option<WakeCallback>,
     ) -> Result<Self, RenderError> {
         let (sender, receiver) = mpsc::channel::<WorkerMessage>();
-        let latest_by_slot: Arc<Mutex<HashMap<u64, Arc<AtomicU64>>>> = Default::default();
-        let results: Arc<Mutex<HashMap<u64, LayoutResult>>> = Default::default();
+        let shared: Arc<Mutex<WorkerShared>> = Default::default();
         let ready = Arc::new((Mutex::new(0u64), Condvar::new()));
+        let shutdown = Arc::new(AtomicBool::new(false));
 
-        let worker_latest = Arc::clone(&latest_by_slot);
-        let worker_results = Arc::clone(&results);
+        let worker_shared = Arc::clone(&shared);
         let worker_ready = Arc::clone(&ready);
+        let worker_shutdown = Arc::clone(&shutdown);
 
-        let thread = std::thread::Builder::new()
+        std::thread::Builder::new()
             .name("moonmail-layout".into())
             .spawn(move || {
                 run_worker(
                     receiver,
                     measurer,
                     wake,
-                    worker_latest,
-                    worker_results,
+                    worker_shared,
                     worker_ready,
+                    worker_shutdown,
                 );
             })?;
 
         Ok(Self {
             sender,
-            latest_by_slot,
-            results,
+            shared,
             ready,
-            thread: Some(thread),
+            shutdown,
         })
     }
 
     /// Queue an asynchronous layout job for `slot_id`. Rapid resizes or message
     /// switches coalesce via latest-revision-wins per slot.
     pub fn submit(&self, slot_id: u64, revision: u64, doc_key: u64, input: RenderInput) -> bool {
-        let counter = self.slot_counter(slot_id);
-        counter.store(revision, Ordering::Release);
+        let generation = self
+            .shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .begin_job(slot_id, revision);
         self.sender
             .send(WorkerMessage::Layout {
                 slot_id,
+                generation,
                 revision,
                 doc_key,
                 input,
@@ -123,12 +159,16 @@ impl LayoutWorker {
         doc_key: u64,
         input: RenderInput,
     ) -> Result<LayoutResult, RenderError> {
-        let counter = self.slot_counter(slot_id);
-        counter.store(revision, Ordering::Release);
+        let generation = self
+            .shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .begin_job(slot_id, revision);
         let (tx, rx) = mpsc::channel();
         self.sender
             .send(WorkerMessage::Layout {
                 slot_id,
+                generation,
                 revision,
                 doc_key,
                 input,
@@ -140,19 +180,21 @@ impl LayoutWorker {
 
     /// Read the most recently finished [`LayoutResult`] for `slot_id` without blocking.
     pub fn latest(&self, slot_id: u64) -> Option<LayoutResult> {
-        self.results
+        self.shared
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .results
             .get(&slot_id)
             .cloned()
     }
 
-    /// Release the cached parsed document for `slot_id` on the worker thread.
+    /// Release the cached parsed document for `slot_id` and invalidate any
+    /// in-flight jobs started before this eviction so they can never publish.
     pub fn evict_slot(&self, slot_id: u64) {
-        self.results
+        self.shared
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&slot_id);
+            .evict(slot_id);
         let _ = self.sender.send(WorkerMessage::EvictSlot { slot_id });
     }
 
@@ -170,35 +212,33 @@ impl LayoutWorker {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         *guard
     }
-
-    fn slot_counter(&self, slot_id: u64) -> Arc<AtomicU64> {
-        let mut map = self
-            .latest_by_slot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        Arc::clone(
-            map.entry(slot_id)
-                .or_insert_with(|| Arc::new(AtomicU64::new(0))),
-        )
-    }
 }
 
 impl Drop for LayoutWorker {
     fn drop(&mut self) {
+        // Never join on drop: ReaderView lives on the GPUI main thread and
+        // closing a window must never block waiting for an in-flight layout.
+        // Setting `shutdown` lets the worker skip queued jobs and exit on its own.
+        self.shutdown.store(true, Ordering::Release);
         let _ = self.sender.send(WorkerMessage::Shutdown);
-        if let Some(handle) = self.thread.take() {
-            let _ = handle.join();
-        }
     }
 }
+
+type PendingJob = (
+    u64,
+    u64,
+    u64,
+    RenderInput,
+    Option<mpsc::Sender<Result<LayoutResult, RenderError>>>,
+);
 
 fn run_worker(
     receiver: mpsc::Receiver<WorkerMessage>,
     measurer: Arc<dyn TextMeasurer>,
     wake: Option<WakeCallback>,
-    latest_by_slot: Arc<Mutex<HashMap<u64, Arc<AtomicU64>>>>,
-    results: Arc<Mutex<HashMap<u64, LayoutResult>>>,
+    shared: Arc<Mutex<WorkerShared>>,
     ready: Arc<(Mutex<u64>, Condvar)>,
+    shutdown_flag: Arc<AtomicBool>,
 ) {
     let mut cache: HashMap<u64, CachedDoc> = HashMap::new();
 
@@ -210,16 +250,8 @@ fn run_worker(
         }
 
         // Keep only the last layout request per slot while preserving explicit evictions/shutdown.
-        let mut shutdown = false;
-        let mut latest_jobs: HashMap<
-            u64,
-            (
-                u64,
-                u64,
-                RenderInput,
-                Option<mpsc::Sender<Result<LayoutResult, RenderError>>>,
-            ),
-        > = HashMap::new();
+        let mut shutdown = shutdown_flag.load(Ordering::Acquire);
+        let mut latest_jobs: HashMap<u64, PendingJob> = HashMap::new();
         for msg in pending {
             match msg {
                 WorkerMessage::Shutdown => {
@@ -227,17 +259,20 @@ fn run_worker(
                 },
                 WorkerMessage::EvictSlot { slot_id } => {
                     cache.remove(&slot_id);
-                    latest_jobs.remove(&slot_id);
+                    if let Some((_, _, _, _, Some(prev_reply))) = latest_jobs.remove(&slot_id) {
+                        let _ = prev_reply.send(Err(RenderError::WorkerStopped));
+                    }
                 },
                 WorkerMessage::Layout {
                     slot_id,
+                    generation,
                     revision,
                     doc_key,
                     input,
                     reply,
                 } => {
-                    if let Some((_, _, _, Some(prev_reply))) =
-                        latest_jobs.insert(slot_id, (revision, doc_key, input, reply))
+                    if let Some((_, _, _, _, Some(prev_reply))) =
+                        latest_jobs.insert(slot_id, (generation, revision, doc_key, input, reply))
                     {
                         let _ = prev_reply.send(Err(RenderError::WorkerStopped));
                     }
@@ -245,18 +280,47 @@ fn run_worker(
             }
         }
 
-        for (slot_id, (revision, doc_key, input, reply)) in latest_jobs {
-            if is_stale(&latest_by_slot, slot_id, revision) && reply.is_none() {
+        if shutdown {
+            for (_, (_, _, _, _, reply)) in latest_jobs {
+                if let Some(tx) = reply {
+                    let _ = tx.send(Err(RenderError::WorkerStopped));
+                }
+            }
+            break;
+        }
+
+        for (slot_id, (generation, revision, doc_key, input, reply)) in latest_jobs {
+            if shutdown_flag.load(Ordering::Acquire) {
+                if let Some(tx) = reply {
+                    let _ = tx.send(Err(RenderError::WorkerStopped));
+                }
+                break;
+            }
+            let current = shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_current(slot_id, generation, revision);
+            if !current && reply.is_none() {
                 continue;
             }
+
             let outcome = process_job(&mut cache, &measurer, slot_id, revision, doc_key, &input);
             match outcome {
                 Ok(result) => {
-                    if !is_stale(&latest_by_slot, slot_id, revision) || reply.is_some() {
-                        results
+                    let should_publish = {
+                        let mut guard = shared
                             .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .insert(slot_id, result.clone());
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        if !shutdown_flag.load(Ordering::Acquire)
+                            && guard.is_current(slot_id, generation, revision)
+                        {
+                            guard.results.insert(slot_id, result.clone());
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if should_publish {
                         let (lock, cvar) = &*ready;
                         let mut seq = lock
                             .lock()
@@ -264,7 +328,9 @@ fn run_worker(
                         *seq = seq.saturating_add(1);
                         cvar.notify_all();
                         drop(seq);
-                        if let Some(wake) = &wake {
+                        if !shutdown_flag.load(Ordering::Acquire)
+                            && let Some(wake) = &wake
+                        {
                             wake();
                         }
                     }
@@ -280,22 +346,10 @@ fn run_worker(
             }
         }
 
-        if shutdown {
+        if shutdown_flag.load(Ordering::Acquire) {
             break;
         }
     }
-}
-
-fn is_stale(
-    latest_by_slot: &Mutex<HashMap<u64, Arc<AtomicU64>>>,
-    slot_id: u64,
-    revision: u64,
-) -> bool {
-    let map = latest_by_slot
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    map.get(&slot_id)
-        .is_some_and(|counter| counter.load(Ordering::Acquire) > revision)
 }
 
 fn process_job(
@@ -341,6 +395,7 @@ fn process_job(
     Ok(LayoutResult {
         slot_id,
         revision,
+        doc_key,
         display_list: Arc::new(display_list),
     })
 }

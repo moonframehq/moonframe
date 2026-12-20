@@ -15,7 +15,7 @@ use {
     },
     moonmail_render::{
         BorderSide, BorderStyle, Borders, Color, Corners, DecodedImage, DisplayList, DrawCommand,
-        ImageId, MAX_CLIP_DEPTH, Rect, TextRun,
+        GradientStop, ImageId, MAX_CLIP_DEPTH, Rect, TextRun,
     },
     std::{collections::HashMap, sync::Arc},
 };
@@ -239,21 +239,7 @@ fn paint_slice(
                 if !ctx.visible(*bounds) || stops.is_empty() {
                     continue;
                 }
-                let first = stops[0];
-                let last = stops[stops.len() - 1];
-                let bg: Background = linear_gradient(
-                    *angle_deg,
-                    linear_color_stop(ctx.color(first.color), first.offset),
-                    linear_color_stop(ctx.color(last.color), last.offset),
-                );
-                window.paint_quad(PaintQuad {
-                    bounds: ctx.to_bounds(*bounds),
-                    corner_radii: to_corners(*radii),
-                    background: bg,
-                    border_widths: Edges::default(),
-                    border_color: transparent_black(),
-                    border_style: GpuiBorderStyle::Solid,
-                });
+                paint_linear_gradient(ctx, *bounds, *radii, *angle_deg, stops, window);
             },
             DrawCommand::BoxShadow {
                 bounds,
@@ -329,6 +315,111 @@ fn paint_slice(
             },
         }
     }
+}
+
+fn paint_linear_gradient(
+    ctx: &PaintContext<'_>,
+    bounds: Rect,
+    radii: Corners,
+    angle_deg: f32,
+    stops: &[GradientStop],
+    window: &mut Window,
+) {
+    if stops.len() <= 2 {
+        let first = stops[0];
+        let last = stops[stops.len() - 1];
+        let bg: Background = linear_gradient(
+            angle_deg,
+            linear_color_stop(ctx.color(first.color), first.offset),
+            linear_color_stop(ctx.color(last.color), last.offset),
+        );
+        window.paint_quad(PaintQuad {
+            bounds: ctx.to_bounds(bounds),
+            corner_radii: to_corners(radii),
+            background: bg,
+            border_widths: Edges::default(),
+            border_color: transparent_black(),
+            border_style: GpuiBorderStyle::Solid,
+        });
+        return;
+    }
+
+    // Multi-stop fallback: split cardinal-axis gradients into contiguous 2-stop bands
+    // clipped to the container bounds so intermediate colors are preserved.
+    let norm = angle_deg.rem_euclid(360.0);
+    let horizontal = (norm - 90.0).abs() < 1.0 || (norm - 270.0).abs() < 1.0;
+    let vertical = norm < 1.0 || (norm - 180.0).abs() < 1.0 || (norm - 360.0).abs() < 1.0;
+    if horizontal || vertical {
+        let reverse = (norm - 270.0).abs() < 1.0 || norm < 1.0 || (norm - 360.0).abs() < 1.0;
+        let clip_bounds = ctx.to_bounds(bounds);
+        window.with_content_mask(
+            Some(ContentMask {
+                bounds: clip_bounds,
+            }),
+            |window| {
+                for pair in stops.windows(2) {
+                    let a = pair[0];
+                    let b = pair[1];
+                    let t0 = a.offset.clamp(0.0, 1.0);
+                    let t1 = b.offset.clamp(t0, 1.0);
+                    if (t1 - t0) <= f32::EPSILON {
+                        continue;
+                    }
+                    let (p0, p1) = if reverse {
+                        (1.0 - t1, 1.0 - t0)
+                    } else {
+                        (t0, t1)
+                    };
+                    let band = if horizontal {
+                        Rect::new(
+                            bounds.x + bounds.width * p0,
+                            bounds.y,
+                            bounds.width * (p1 - p0),
+                            bounds.height,
+                        )
+                    } else {
+                        Rect::new(
+                            bounds.x,
+                            bounds.y + bounds.height * p0,
+                            bounds.width,
+                            bounds.height * (p1 - p0),
+                        )
+                    };
+                    let bg: Background = linear_gradient(
+                        angle_deg,
+                        linear_color_stop(ctx.color(a.color), 0.0),
+                        linear_color_stop(ctx.color(b.color), 1.0),
+                    );
+                    window.paint_quad(PaintQuad {
+                        bounds: ctx.to_bounds(band),
+                        corner_radii: GpuiCorners::default(),
+                        background: bg,
+                        border_widths: Edges::default(),
+                        border_color: transparent_black(),
+                        border_style: GpuiBorderStyle::Solid,
+                    });
+                }
+            },
+        );
+        return;
+    }
+
+    // Diagonal multi-stop fallback (sanitized emails are restricted to 2 stops).
+    let first = stops[0];
+    let last = stops[stops.len() - 1];
+    let bg: Background = linear_gradient(
+        angle_deg,
+        linear_color_stop(ctx.color(first.color), first.offset),
+        linear_color_stop(ctx.color(last.color), last.offset),
+    );
+    window.paint_quad(PaintQuad {
+        bounds: ctx.to_bounds(bounds),
+        corner_radii: to_corners(radii),
+        background: bg,
+        border_widths: Edges::default(),
+        border_color: transparent_black(),
+        border_style: GpuiBorderStyle::Solid,
+    });
 }
 
 fn paint_borders(ctx: &PaintContext<'_>, rect: Rect, borders: Borders, window: &mut Window) {

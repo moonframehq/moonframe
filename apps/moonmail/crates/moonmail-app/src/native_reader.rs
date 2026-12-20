@@ -69,10 +69,15 @@ impl NativeDocument {
     }
 
     pub fn parse(fragment: &str, font: &ReaderFont) -> Self {
-        let safe_fragment = if moonmail_render::check_html_limits(fragment).is_ok() {
-            None
+        let candidate = crate::page::document(fragment, font);
+        let (effective_fragment, full_html) = if moonmail_render::check_html_limits(&candidate)
+            .is_ok()
+        {
+            (None, candidate)
         } else {
-            let extracted = moonmail_render::html_to_plain_text(fragment, 200_000);
+            // Keep extracted fallback text bounded so HTML escaping + wrapper
+            // always stays comfortably inside MAX_HTML_BYTES and MAX_ELEMENT_DEPTH.
+            let extracted = moonmail_render::html_to_plain_text(fragment, 128_000);
             let fallback_text = if extracted.is_empty() {
                 "Simplified view: this message exceeded HTML nesting limits.".to_owned()
             } else {
@@ -80,12 +85,14 @@ impl NativeDocument {
                     "[Simplified view: this message exceeded HTML nesting limits.]\n\n{extracted}"
                 )
             };
-            Some(crate::page::plain_fragment(&fallback_text))
+            let plain = crate::page::plain_fragment(&fallback_text);
+            let wrapped = crate::page::document(&plain, font);
+            (Some(plain), wrapped)
         };
-        let effective = safe_fragment.as_deref().unwrap_or(fragment);
         #[cfg(test)]
-        let image_count = count_in_memory_images(effective);
-        let full_html = crate::page::document(effective, font);
+        let image_count = count_in_memory_images(effective_fragment.as_deref().unwrap_or(fragment));
+        #[cfg(not(test))]
+        let _ = effective_fragment;
         let mut hasher = DefaultHasher::new();
         full_html.hash(&mut hasher);
         font.family.hash(&mut hasher);
@@ -146,7 +153,9 @@ struct PendingResize {
     key: Option<LayoutKey>,
     job_revision: u64,
     doc_revision: u64,
+    in_flight_job_revision: u64,
     in_flight_doc_revision: u64,
+    in_flight_doc_key: u64,
 }
 
 /// GPUI host view drawing a [`NativeDocument`] via [`LayoutWorker`] and
@@ -219,7 +228,9 @@ impl ReaderView {
                 key: None,
                 job_revision: 0,
                 doc_revision: 0,
+                in_flight_job_revision: 0,
                 in_flight_doc_revision: 0,
+                in_flight_doc_key: 0,
             })),
             textures: Rc::new(RefCell::new(ImageTextureCache::default())),
             viewport_bounds: Rc::new(Cell::new(Bounds::default())),
@@ -280,7 +291,14 @@ impl ReaderView {
             self.scroll_y = 0.0;
             self.hovered_link = None;
             self.selection = None;
-            self.pending.borrow_mut().key = None;
+            {
+                let mut state = self.pending.borrow_mut();
+                state.key = None;
+                state.doc_revision = 0;
+                state.in_flight_job_revision = 0;
+                state.in_flight_doc_revision = 0;
+                state.in_flight_doc_key = 0;
+            }
             if let Some(worker) = &self.worker {
                 worker.evict_slot(self.slot_id);
             }
@@ -305,30 +323,60 @@ impl ReaderView {
                 self.selection = None;
                 self.selecting = false;
                 self.textures.borrow_mut().invalidate();
-                self.pending.borrow_mut().key = None;
+                {
+                    let mut state = self.pending.borrow_mut();
+                    state.key = None;
+                    state.in_flight_job_revision = 0;
+                    state.in_flight_doc_revision = 0;
+                    state.in_flight_doc_key = 0;
+                }
+                if let Some(worker) = &self.worker {
+                    worker.evict_slot(self.slot_id);
+                }
             }
             self.pending.borrow_mut().doc_revision = revision;
         }
     }
 
-    fn take_ready(&mut self, cx: &mut Context<Self>) {
+    fn accept_ready(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) -> bool {
+        let Some(doc) = &self.document else {
+            return false;
+        };
         let Some(worker) = &self.worker else {
-            return;
+            return false;
         };
         let Some(result) = worker.latest(self.slot_id) else {
-            return;
+            return false;
         };
-        if result.revision <= self.ready_job_revision {
-            return;
-        }
-        // Invalidate cached GPU textures whenever a new display list is accepted
+        let doc_rev = {
+            let state = self.pending.borrow();
+            if result.revision <= self.ready_job_revision
+                || result.revision != state.in_flight_job_revision
+                || result.doc_key != state.in_flight_doc_key
+                || result.doc_key != doc.doc_key
+            {
+                return false;
+            }
+            state.in_flight_doc_revision
+        };
+        // Invalidate/clear cached GPU textures whenever a new display list is accepted
         // because each parsed document restarts its ImageId sequence at 1.
-        self.textures.borrow_mut().invalidate();
+        if let Some(window) = window {
+            self.textures.borrow_mut().clear(Some(window), cx);
+        } else {
+            self.textures.borrow_mut().invalidate();
+        }
         self.ready_job_revision = result.revision;
-        self.ready_doc_revision = self.pending.borrow().in_flight_doc_revision;
+        self.ready_doc_revision = doc_rev;
         self.display_list = Some(result.display_list);
         self.clamp_scroll();
-        cx.notify();
+        true
+    }
+
+    fn take_ready(&mut self, cx: &mut Context<Self>) {
+        if self.accept_ready(None, cx) {
+            cx.notify();
+        }
     }
 
     fn max_scroll(&self) -> f32 {
@@ -481,16 +529,7 @@ impl HostView for ReaderView {
 impl Render for ReaderView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Pull any completed display list immediately (important during headless draws and resizes).
-        if let Some(worker) = &self.worker
-            && let Some(result) = worker.latest(self.slot_id)
-            && result.revision > self.ready_job_revision
-        {
-            self.textures.borrow_mut().clear(Some(window), cx);
-            self.ready_job_revision = result.revision;
-            self.ready_doc_revision = self.pending.borrow().in_flight_doc_revision;
-            self.display_list = Some(result.display_list);
-            self.clamp_scroll();
-        } else {
+        if !self.accept_ready(Some(window), cx) {
             self.textures.borrow_mut().flush_stale(window, cx);
         }
 
@@ -542,7 +581,9 @@ impl Render for ReaderView {
                     if state.key != Some(next_key) {
                         state.key = Some(next_key);
                         state.job_revision = state.job_revision.saturating_add(1);
+                        state.in_flight_job_revision = state.job_revision;
                         state.in_flight_doc_revision = state.doc_revision;
+                        state.in_flight_doc_key = doc.doc_key;
                         let job_rev = state.job_revision;
                         let input = doc.render_input(width, height, dark_mode);
                         drop(state);
@@ -776,5 +817,37 @@ mod tests {
         if let (Some(a), Some(b)) = (first, second) {
             assert!(!Arc::ptr_eq(&a, &b));
         }
+    }
+
+    #[test]
+    fn fragment_near_depth_limit_falls_back_after_document_wrapping() {
+        // Depth MAX_ELEMENT_DEPTH - 1 passes on the bare fragment, but exceeds
+        // MAX_ELEMENT_DEPTH once `page::document` adds `<html><body>`.
+        let depth = moonmail_render::MAX_ELEMENT_DEPTH - 1;
+        let mut near_limit = String::with_capacity(depth * 12 + 32);
+        for _ in 0..depth {
+            near_limit.push_str("<div>");
+        }
+        near_limit.push_str("Near limit payload");
+        for _ in 0..depth {
+            near_limit.push_str("</div>");
+        }
+        assert!(moonmail_render::check_html_limits(&near_limit).is_ok());
+        let doc = NativeDocument::parse(&near_limit, &ReaderFont::default());
+        assert!(moonmail_render::check_html_limits(&doc.html).is_ok());
+        assert!(doc.html.contains("Simplified view"));
+        assert!(doc.html.contains("Near limit payload"));
+        let input = RenderInput {
+            html: Arc::clone(&doc.html),
+            user_css: Arc::from(""),
+            cid_images: Arc::default(),
+            default_font_family: doc.font.family.clone(),
+            default_font_size: f32::from(doc.font.size),
+            viewport_width: 640.0,
+            viewport_height: 480.0,
+            dark_mode: false,
+        };
+        let dl = render_once(&input, Arc::new(FallbackMeasurer));
+        assert!(dl.is_ok(), "near-limit fallback failed: {:?}", dl.err());
     }
 }
