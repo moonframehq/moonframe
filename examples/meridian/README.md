@@ -2,7 +2,7 @@
 
 A single GPUI window contains two independent, live workspaces. The example
 host registers the native `meridian` provider. Launch it from the repository
-root with M01 (`meridian-layout`) present.
+root with M01 (`meridian-layout`) and Desktop 15 (`LocalComponent`) present.
 
 ```sh
 cargo run --locked -p moonframe-app --example meridian --no-default-features --features gpui,desktop -- --no-user
@@ -29,6 +29,30 @@ Use a desktop-sized viewport, ideally 1180 × 780 or larger. Small viewports
 clip the composition. `MERIDIAN_START=studio` or `MERIDIAN_START=split`
 starts in the corresponding live layout.
 
+## Carry a recording
+
+Use Cmd on macOS and Ctrl elsewhere for these shortcuts.
+
+1. **Launch** (Cmd+L) lists six live windows. Click one or use Cmd+1 through
+   Cmd+6 directly. An explicit launch brings its screen forward and raises
+   that window. Escape closes the menu without changing the active screen.
+2. From Low Tide, press Cmd+K. Select Gulls in Clips, choose **To shelf**
+   (Cmd+Shift+S) and dismiss the shelf with Escape. Select Undertow. The
+   shelf badge still counts Gulls. Staging the same clip twice keeps one entry.
+3. Press Cmd+3 to work on Press notes. Open **Shelf** (Cmd+B) and choose
+   **Load & pin** beside Gulls. This replaces the recorder's current audio
+   with the selected WAV at zero, paused. Play is always a separate action.
+   The × beside a shelf item removes the reference. A copy already loaded
+   stays in the recorder.
+4. Play or pause in Artwork, click the teal strip to seek, then split again
+   to compare the Studio playhead. Both views operate one deck. **Pin in
+   Artwork** in Studio connects the current deck without loading a shelf
+   item or starting playback. Minus collapses the controls. Expand shows
+   the latest state. The mount's × disconnects it and leaves Studio running.
+5. Quit with the controls pinned and reopen. **Connect** creates a fresh
+   view of the newly started recorder. The shelf starts empty. To carry a
+   particular recording again, stage and load it again.
+
 ## Scope and implementation
 
 M01 supplies the rects, clipping, stacking, focus and half-height release.
@@ -43,23 +67,72 @@ both drafts and the selected proof independently of which nodes are mounted.
 The prints and wallpapers are original procedural artwork. The clip names
 represent three 16-second synthesized studies in memory. The plot is an
 envelope guide. Play opens the real system output on the provider thread.
-Only active playback requests ticks. With the recorder hidden, playback
-continues and progress updates stay out of the UI. No microphone, external
-files, persistence, compositor or cross-screen transfer is involved.
+Only active playback requests ticks. When neither transport is exposed,
+playback continues without publishing progress to the shell. The worker
+clips each transport to its screen and subtracts every higher window.
+Multiple windows can hide the strip together. Even a one-pixel gap makes
+it visible again.
+
+Studio registers a `ShelfOwner` on a session-local Moonframe `Shelf`. The
+shell sees item IDs and labels. Loading calls `ExportRegistry::export_from_shelf`
+on the native worker, revalidates the staged identity and decodes one bounded
+float WAV. No path, reader, permit or audio buffer travels through Luau.
+This example uses synthetic audio and a single trusted shell. It does not
+record a microphone, launch external processes or manage Wayland clients.
+
+The Artwork strip uses Desktop 15's `LocalComponent<TransportCommand>`.
+The worker binds the shell to the v1 projection and accepts Pause, Resume,
+Seek and Stop only for a visible, current mount. During uninterrupted
+playback each progress tick advances the delivered component sequence
+while the buttons retain their one-use sequence. A click must match that
+exact button sequence. The worker dispatches it against the latest delivery
+and the component consumes that revision before applying the command.
+Transport changes, completion and failure refresh the buttons. A collapsed
+view skips intermediate updates. Collapse, full occlusion and switching
+away retire the button ticket immediately, even when paused. Showing an
+unchanged deck presents a fresh ticket with the last delivered audio state.
+Closing revokes the binding.
+
+Only an inert slot marker is written under `dev.moonframe.meridian` in
+the user's application data directory. Set `MERIDIAN_DATA_DIR` to an
+absolute private directory to isolate a run. If a private folder cannot
+be established, changes remain in memory. Drafts, shelf entries, playback
+state, mount IDs and permissions never enter the marker. Offscreen capture
+skips preference reads and writes.
 
 ## Verification
 
 ```sh
 just types examples/meridian
 cargo test --locked -p moonframe-app --example meridian --no-default-features --features gpui,desktop
-cargo test --locked -p moonframe-app --example meridian --no-default-features --features gpui,desktop -- --ignored --nocapture
+cargo test --locked -p moonframe-app --example meridian --no-default-features --features gpui,desktop -- --ignored --nocapture --test-threads=1
 ```
 
 Tests read the real shell tree, dispatch its pointer, input and key bindings,
 and deliver provider messages in process. Audio tests supply a fake output.
-The timing case measures 300 warm pointer updates through core dispatch,
-layout, publication and Luau tree construction. It excludes thread scheduling,
-GPUI paint, GPU presentation and device latency.
+The drag benchmark measures 300 warm pointer updates through core dispatch,
+layout, publication and Luau tree construction. The mounted progress benchmark
+advances a fake playhead for 300 warm ticks per case. It counts publications
+and includes shell tree construction when the worker requests a redraw.
+Both exclude scheduling, GPUI paint, GPU presentation and device latency.
+
+A paired debug run on the same Mac before and after the progress and
+occlusion fixes measured the following. Times are milliseconds.
+
+| Case | Publications before → after | p50 before → after | p95 before → after | p99 before → after |
+| --- | --- | --- | --- | --- |
+| Mounted strip visible | 300 → 300 | 1.888 → 2.169 | 2.108 → 2.409 | 2.238 → 2.512 |
+| Covered by Sleeve and Press notes | 300 → 0 | 1.865 → 0.0024 | 1.975 → 0.0025 | 2.078 → 0.0026 |
+| Pull-down drag | uncounted | 3.537 → 3.587 | 3.918 → 3.946 | 4.056 → 4.149 |
+
+No measured step exceeded 8.33 ms in either run.
+
+A separate pair isolating ticket retirement on hide measured visible progress
+p95 at 2.134 → 2.385 ms and drag p95 at 3.745 → 4.021 ms. Fully covered
+progress stayed at zero publications and 2.417 µs p95. The paused regression
+delivers captured Seek clicks after collapse and after joint occlusion,
+without advancing audio. A separate 4,096-layout sweep checks strip exposure
+against M01 hit tests at individual pixels.
 
 To capture the native scene without showing a window, build with capture
 support and keep both the absolute output path and the variant size argument.
@@ -67,9 +140,14 @@ support and keep both the absolute output path and the variant size argument.
 ```sh
 cargo build --locked -p moonframe-app --example meridian --no-default-features --features gpui,desktop,moonframe/capture
 dir="$(mktemp -d)"
-for mode in art split studio; do
+for mode in art split studio launcher shelf mounted; do
   MERIDIAN_START="$mode" MOONFRAME_CAPTURE="$dir/$mode.png" \
     "${CARGO_TARGET_DIR:-target}/debug/examples/meridian" --no-user --background --variant-size 1180x780
 done
 echo "$dir"
 ```
+
+
+The extra capture modes open Launch, stage Gulls in a split, or load it
+into the Artwork strip with Press notes active. They run only with
+`MOONFRAME_CAPTURE` set and never issue Play.
