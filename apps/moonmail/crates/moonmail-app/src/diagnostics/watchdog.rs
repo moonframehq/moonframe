@@ -1,18 +1,21 @@
 //! 5-second background hang watchdog for Moonmail's provider/UI loop.
 //!
 //! Design goals:
-//! - Beat every 1 second while the loop is active; trigger after 5 seconds of no
-//!   progress.
-//! - Catch stalls inside any `enter(phase)` work guard even when periodic ticks
-//!   are disabled.
-//! - Zero idle wakeups, zero idle timers, zero UI redraws: when disarmed and no
-//!   work guard is active, the `moonmail-hang-watch` thread parks in
-//!   `Condvar::wait` with no timeout.
+//! - Lock-free hot path: `enter()`, `WorkGuard::drop()`, and active `beat()`
+//!   update atomics with zero mutex acquisitions and zero heap allocations
+//!   while already active.
+//! - Beat every 1 second while the loop is active; trigger after 5 seconds of
+//!   no progress.
+//! - Zero idle wakeups, zero idle timers, zero UI redraws: when `set_idle()`
+//!   disarms monitoring and no `WorkGuard` is live, the `moonmail-hang-watch`
+//!   thread parks in `Condvar::wait` with no timeout.
+//! - Failed report writes still mark the hang active so an unwritable log
+//!   directory never triggers nonstop retries or CPU spin.
 //! - Zero file I/O on the provider/UI thread: all `hang-*.txt` writes and
 //!   recovery updates run exclusively on the watchdog background thread.
 
 use {
-    super::{Profile, file_timestamp, prune_reports, redact::Redactor},
+    super::{Profile, file_timestamp, prune_reports, redact::Redactor, write_private_file},
     std::{
         fmt::Write as _,
         fs::{self, OpenOptions},
@@ -20,7 +23,7 @@ use {
         path::{Path, PathBuf},
         sync::{
             Arc, Condvar, Mutex,
-            atomic::{AtomicUsize, Ordering},
+            atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering},
         },
         thread::{self, JoinHandle},
         time::{Duration, Instant},
@@ -28,28 +31,34 @@ use {
 };
 
 /// Target beat cadence from the active provider/UI loop.
-pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
+pub(crate) const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
 /// Default stall threshold before writing a hang report.
-pub const DEFAULT_HANG_THRESHOLD: Duration = Duration::from_secs(5);
+const DEFAULT_HANG_THRESHOLD: Duration = Duration::from_secs(5);
 /// Maximum `hang-*.txt` reports retained on disk.
-pub const MAX_HANG_REPORTS: usize = 5;
+const MAX_HANG_REPORTS: usize = 5;
 
 const HANG_PREFIX: &str = "hang-";
 const HANG_SUFFIX: &str = ".txt";
 
+const PHASE_STARTUP: u8 = 0;
+const PHASE_START: u8 = 1;
+const PHASE_TICK: u8 = 2;
+const PHASE_ACTION: u8 = 3;
+const PHASE_CUSTOM: u8 = 4;
+
 /// Configuration for [`HangWatchdog`].
 #[derive(Clone, Debug)]
-pub struct WatchdogConfig {
-    pub logs_dir: PathBuf,
-    pub threshold: Duration,
-    pub max_reports: usize,
-    pub version: String,
-    pub profile: Profile,
-    pub redactor: Redactor,
+pub(crate) struct WatchdogConfig {
+    logs_dir: PathBuf,
+    threshold: Duration,
+    max_reports: usize,
+    version: String,
+    profile: Profile,
+    redactor: Redactor,
 }
 
 impl WatchdogConfig {
-    pub fn new(logs_dir: PathBuf, profile: Profile) -> Self {
+    pub(crate) fn new(logs_dir: PathBuf, profile: Profile) -> Self {
         Self {
             logs_dir,
             threshold: DEFAULT_HANG_THRESHOLD,
@@ -63,45 +72,106 @@ impl WatchdogConfig {
 
 struct ActiveHang {
     started_at: Instant,
-    report_path: PathBuf,
+    /// `None` if writing `hang-*.txt` failed (e.g. disk full); still recorded so
+    /// the watchdog does not spin retrying on every tick of the same stall.
+    report_path: Option<PathBuf>,
 }
 
 struct PendingRecovery {
-    report_path: PathBuf,
+    report_path: Option<PathBuf>,
     duration: Duration,
     phase: String,
 }
 
 struct WatchState {
     stopped: bool,
-    heartbeat_armed: bool,
-    in_flight: usize,
-    beat_seq: u64,
-    last_beat: Instant,
-    phase: String,
+    custom_phase: String,
     active_hang: Option<ActiveHang>,
     pending_recoveries: Vec<PendingRecovery>,
 }
 
 struct Shared {
+    epoch: Instant,
+    /// Monotonic milliseconds since `epoch` of the latest beat/work transition.
+    last_beat_ms: AtomicU64,
+    /// Monotonic counter bumped on every beat/enter/drop for race-free checks.
+    beat_seq: AtomicU64,
+    /// Whether periodic heartbeat monitoring is currently armed.
+    heartbeat_armed: AtomicBool,
+    /// Number of active [`WorkGuard`] instances.
+    in_flight: AtomicUsize,
+    /// Set while a hang has been reported and recovery has not yet occurred.
+    hang_active: AtomicBool,
+    /// Fast-path phase tag avoiding mutex locks on `start`/`tick`/`action`.
+    phase_tag: AtomicU8,
+    /// Counts watchdog loop wakeups (verified in idle zero-wakeup tests).
+    #[cfg(test)]
+    wakeups: AtomicU64,
     state: Mutex<WatchState>,
     wake: Condvar,
 }
 
+impl Shared {
+    fn now_ms(&self) -> u64 {
+        self.epoch.elapsed().as_millis().min(u128::from(u64::MAX)) as u64
+    }
+
+    fn is_active(&self) -> bool {
+        self.heartbeat_armed.load(Ordering::Acquire) || self.in_flight.load(Ordering::Acquire) > 0
+    }
+
+    fn touch_lock_free(&self) {
+        self.last_beat_ms.store(self.now_ms(), Ordering::Release);
+        self.beat_seq.fetch_add(1, Ordering::Release);
+    }
+
+    fn current_phase(&self, state: &WatchState) -> String {
+        match self.phase_tag.load(Ordering::Acquire) {
+            PHASE_START => "start".to_owned(),
+            PHASE_TICK => "tick".to_owned(),
+            PHASE_ACTION => {
+                if state.custom_phase.is_empty() {
+                    "action".to_owned()
+                } else {
+                    state.custom_phase.clone()
+                }
+            },
+            PHASE_CUSTOM => state.custom_phase.clone(),
+            _ => "startup".to_owned(),
+        }
+    }
+
+    fn notify_recovery_if_hung(&self) {
+        if !self.hang_active.swap(false, Ordering::AcqRel) {
+            return;
+        }
+        let mut state = lock_state(self);
+        if let Some(hang) = state.active_hang.take() {
+            let phase = self.current_phase(&state);
+            state.pending_recoveries.push(PendingRecovery {
+                report_path: hang.report_path,
+                duration: hang.started_at.elapsed(),
+                phase,
+            });
+            self.wake.notify_one();
+        }
+    }
+}
+
 /// Owns the `moonmail-hang-watch` background thread and stops it cleanly on drop.
-pub struct HangWatchdog {
+pub(crate) struct HangWatchdog {
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
 }
 
-/// Cloneable handle passed to the provider/UI loop for zero-I/O beats and work guards.
+/// Cloneable handle passed to the provider/UI loop for lock-free beats and work guards.
 #[derive(Clone)]
-pub struct WatchdogHandle {
+pub(crate) struct WatchdogHandle {
     shared: Arc<Shared>,
 }
 
 /// RAII guard marking an active provider/UI step (`start`, `receive`, `tick`).
-pub struct WorkGuard {
+pub(crate) struct WorkGuard {
     shared: Arc<Shared>,
 }
 
@@ -109,15 +179,20 @@ impl HangWatchdog {
     /// Start the `moonmail-hang-watch` background thread. It starts parked
     /// (zero idle wakeups) until the first [`WatchdogHandle::beat`] or
     /// [`WatchdogHandle::enter`].
-    pub fn start(config: WatchdogConfig) -> io::Result<Self> {
+    pub(crate) fn start(config: WatchdogConfig) -> io::Result<Self> {
         let shared = Arc::new(Shared {
+            epoch: Instant::now(),
+            last_beat_ms: AtomicU64::new(0),
+            beat_seq: AtomicU64::new(0),
+            heartbeat_armed: AtomicBool::new(false),
+            in_flight: AtomicUsize::new(0),
+            hang_active: AtomicBool::new(false),
+            phase_tag: AtomicU8::new(PHASE_STARTUP),
+            #[cfg(test)]
+            wakeups: AtomicU64::new(0),
             state: Mutex::new(WatchState {
                 stopped: false,
-                heartbeat_armed: false,
-                in_flight: 0,
-                beat_seq: 0,
-                last_beat: Instant::now(),
-                phase: "startup".to_owned(),
+                custom_phase: String::new(),
                 active_hang: None,
                 pending_recoveries: Vec::new(),
             }),
@@ -134,14 +209,14 @@ impl HangWatchdog {
     }
 
     /// Return a lightweight handle for the provider/UI loop.
-    pub fn handle(&self) -> WatchdogHandle {
+    pub(crate) fn handle(&self) -> WatchdogHandle {
         WatchdogHandle {
             shared: Arc::clone(&self.shared),
         }
     }
 
     /// Stop and join the watchdog thread explicitly.
-    pub fn stop(&mut self) {
+    fn stop(&mut self) {
         {
             let mut state = lock_state(&self.shared);
             state.stopped = true;
@@ -161,51 +236,63 @@ impl Drop for HangWatchdog {
 
 impl WatchdogHandle {
     /// Record a periodic heartbeat beat from an active loop (called at most
-    /// once per [`HEARTBEAT_INTERVAL`]). Arms periodic hang monitoring until
-    /// [`Self::set_idle`] is called.
-    pub fn beat(&self, phase: &str) {
-        let mut state = lock_state(&self.shared);
-        let was_idle = !state.heartbeat_armed && state.in_flight == 0;
-        state.heartbeat_armed = true;
-        state.beat_seq = state.beat_seq.wrapping_add(1);
-        state.last_beat = Instant::now();
-        if !phase.is_empty() {
-            state.phase.clear();
-            state.phase.push_str(phase);
-        }
-        let recovered = complete_hang_locked(&mut state);
-        if was_idle || recovered {
+    /// once per [`HEARTBEAT_INTERVAL`]). Lock-free when already armed.
+    pub(crate) fn beat(&self) {
+        self.shared.touch_lock_free();
+        self.shared.phase_tag.store(PHASE_TICK, Ordering::Release);
+        let was_armed = self.shared.heartbeat_armed.swap(true, Ordering::AcqRel);
+        self.shared.notify_recovery_if_hung();
+        if !was_armed && self.shared.in_flight.load(Ordering::Acquire) == 0 {
+            let _guard = lock_state(&self.shared);
             self.shared.wake.notify_one();
         }
     }
 
     /// Disarm periodic heartbeat monitoring so the watchdog thread parks with
     /// zero wakeups while the app is completely idle.
-    pub fn set_idle(&self) {
-        let mut state = lock_state(&self.shared);
-        let recovered = complete_hang_locked(&mut state);
-        if state.heartbeat_armed || recovered {
-            state.heartbeat_armed = false;
+    pub(crate) fn set_idle(&self) {
+        self.shared.notify_recovery_if_hung();
+        if self.shared.heartbeat_armed.swap(false, Ordering::AcqRel) {
+            let _guard = lock_state(&self.shared);
             self.shared.wake.notify_one();
         }
     }
 
-    /// Enter a monitored work span (e.g. `start`, `action:move`, `tick`).
-    /// Arms monitoring while the returned [`WorkGuard`] is live, even if the
-    /// periodic heartbeat is disarmed for idle zero-wakeup mode.
-    pub fn enter(&self, phase: &str) -> WorkGuard {
+    /// Enter a lock-free monitored span for `start()`.
+    pub(crate) fn enter_start(&self) -> WorkGuard {
+        self.enter_tagged(PHASE_START)
+    }
+
+    /// Enter a lock-free monitored span for `tick()`.
+    pub(crate) fn enter_tick(&self) -> WorkGuard {
+        self.enter_tagged(PHASE_TICK)
+    }
+
+    /// Enter a lock-free monitored span for a provider `receive()` action.
+    pub(crate) fn enter_action(&self) -> WorkGuard {
+        self.enter_tagged(PHASE_ACTION)
+    }
+
+    /// Enter a monitored span with a custom diagnostic phase string (used when
+    /// attaching contextual detail in tests or non-hot paths).
+    #[cfg(test)]
+    pub(crate) fn enter_named(&self, phase: &str) -> WorkGuard {
         {
             let mut state = lock_state(&self.shared);
-            let was_idle = !state.heartbeat_armed && state.in_flight == 0;
-            state.in_flight = state.in_flight.saturating_add(1);
-            state.beat_seq = state.beat_seq.wrapping_add(1);
-            state.last_beat = Instant::now();
-            state.phase.clear();
-            state.phase.push_str(phase);
-            let recovered = complete_hang_locked(&mut state);
-            if was_idle || recovered {
-                self.shared.wake.notify_one();
-            }
+            state.custom_phase.clear();
+            state.custom_phase.push_str(phase);
+        }
+        self.enter_tagged(PHASE_CUSTOM)
+    }
+
+    fn enter_tagged(&self, tag: u8) -> WorkGuard {
+        self.shared.phase_tag.store(tag, Ordering::Release);
+        self.shared.touch_lock_free();
+        let prev_in_flight = self.shared.in_flight.fetch_add(1, Ordering::AcqRel);
+        self.shared.notify_recovery_if_hung();
+        if prev_in_flight == 0 && !self.shared.heartbeat_armed.load(Ordering::Acquire) {
+            let _guard = lock_state(&self.shared);
+            self.shared.wake.notify_one();
         }
         WorkGuard {
             shared: Arc::clone(&self.shared),
@@ -214,36 +301,21 @@ impl WatchdogHandle {
 
     #[cfg(test)]
     pub(crate) fn is_monitoring(&self) -> bool {
-        let state = lock_state(&self.shared);
-        state.heartbeat_armed || state.in_flight > 0
+        self.shared.is_active()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn wakeups(&self) -> u64 {
+        self.shared.wakeups.load(Ordering::Acquire)
     }
 }
 
 impl Drop for WorkGuard {
     fn drop(&mut self) {
-        let mut state = lock_state(&self.shared);
-        state.in_flight = state.in_flight.saturating_sub(1);
-        state.beat_seq = state.beat_seq.wrapping_add(1);
-        state.last_beat = Instant::now();
-        let recovered = complete_hang_locked(&mut state);
-        let now_idle = !state.heartbeat_armed && state.in_flight == 0;
-        if recovered || now_idle {
-            self.shared.wake.notify_one();
-        }
+        self.shared.touch_lock_free();
+        self.shared.in_flight.fetch_sub(1, Ordering::AcqRel);
+        self.shared.notify_recovery_if_hung();
     }
-}
-
-fn complete_hang_locked(state: &mut WatchState) -> bool {
-    let Some(hang) = state.active_hang.take() else {
-        return false;
-    };
-    let duration = hang.started_at.elapsed();
-    state.pending_recoveries.push(PendingRecovery {
-        report_path: hang.report_path,
-        duration,
-        phase: state.phase.clone(),
-    });
-    true
 }
 
 fn lock_state(shared: &Shared) -> std::sync::MutexGuard<'_, WatchState> {
@@ -254,6 +326,12 @@ fn lock_state(shared: &Shared) -> std::sync::MutexGuard<'_, WatchState> {
 }
 
 fn watch_loop(shared: Arc<Shared>, config: WatchdogConfig) {
+    let threshold_ms = config
+        .threshold
+        .as_millis()
+        .max(1)
+        .min(u128::from(u64::MAX)) as u64;
+
     loop {
         let (recoveries, trigger) = {
             let mut state = lock_state(&shared);
@@ -265,30 +343,35 @@ fn watch_loop(shared: Arc<Shared>, config: WatchdogConfig) {
                 if state.stopped {
                     return;
                 }
-                let active = state.heartbeat_armed || state.in_flight > 0;
-                if !active || state.active_hang.is_some() {
+                if !shared.is_active() || state.active_hang.is_some() {
                     // Zero-wakeup park when completely idle or awaiting recovery.
                     state = shared
                         .wake
                         .wait(state)
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    #[cfg(test)]
+                    shared.wakeups.fetch_add(1, Ordering::Release);
                     continue;
                 }
-                let elapsed = state.last_beat.elapsed();
-                if elapsed >= config.threshold {
-                    let snapshot = (
-                        state.beat_seq,
-                        state.last_beat,
-                        elapsed,
-                        state.phase.clone(),
-                    );
-                    break (Vec::new(), Some(snapshot));
+                let seq = shared.beat_seq.load(Ordering::Acquire);
+                let last_ms = shared.last_beat_ms.load(Ordering::Acquire);
+                let now_ms = shared.now_ms();
+                let elapsed_ms = now_ms.saturating_sub(last_ms);
+                if elapsed_ms >= threshold_ms {
+                    let stalled_for = Duration::from_millis(elapsed_ms);
+                    let started_at = Instant::now()
+                        .checked_sub(stalled_for)
+                        .unwrap_or_else(Instant::now);
+                    let phase = shared.current_phase(&state);
+                    break (Vec::new(), Some((seq, started_at, stalled_for, phase)));
                 }
-                let remaining = config.threshold.saturating_sub(elapsed);
+                let remaining = Duration::from_millis(threshold_ms - elapsed_ms);
                 let (next_state, _) = shared
                     .wake
                     .wait_timeout(state, remaining)
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
+                #[cfg(test)]
+                shared.wakeups.fetch_add(1, Ordering::Release);
                 state = next_state;
             }
         };
@@ -312,22 +395,22 @@ fn watch_loop(shared: Arc<Shared>, config: WatchdogConfig) {
                 "provider/UI loop hang detected"
             );
 
-            if let Some(path) = report_path {
-                let mut state = lock_state(&shared);
-                if state.beat_seq == seq && (state.heartbeat_armed || state.in_flight > 0) {
-                    state.active_hang = Some(ActiveHang {
-                        started_at,
-                        report_path: path,
-                    });
-                } else {
-                    // The loop already unblocked while we were writing the hang report.
-                    let recovered_phase = state.phase.clone();
-                    state.pending_recoveries.push(PendingRecovery {
-                        report_path: path,
-                        duration: started_at.elapsed(),
-                        phase: recovered_phase,
-                    });
-                }
+            // Record the active hang even when saving failed so an unwritable
+            // logs directory never causes nonstop retries during the same stall.
+            let mut state = lock_state(&shared);
+            if shared.beat_seq.load(Ordering::Acquire) == seq && shared.is_active() {
+                state.active_hang = Some(ActiveHang {
+                    started_at,
+                    report_path,
+                });
+                shared.hang_active.store(true, Ordering::Release);
+            } else {
+                let recovered_phase = shared.current_phase(&state);
+                state.pending_recoveries.push(PendingRecovery {
+                    report_path,
+                    duration: started_at.elapsed(),
+                    phase: recovered_phase,
+                });
             }
         }
     }
@@ -336,22 +419,26 @@ fn watch_loop(shared: Arc<Shared>, config: WatchdogConfig) {
 fn record_recovery(config: &WatchdogConfig, recovery: &PendingRecovery) {
     let secs = recovery.duration.as_secs_f64();
     let redacted_phase = config.redactor.redact_line(&recovery.phase);
-    let line = format!(
-        "\nrecovered_at: {}\nrecovered_after_secs: {:.3}\n",
-        chrono::Utc::now().to_rfc3339(),
-        secs
-    );
-    if let Ok(mut file) = OpenOptions::new().append(true).open(&recovery.report_path) {
-        let _ = file.write_all(line.as_bytes());
-        let _ = file.flush();
+    if let Some(report_path) = &recovery.report_path {
+        let line = format!(
+            "\nrecovered_at: {}\nrecovered_after_secs: {:.3}\n",
+            chrono::Utc::now().to_rfc3339(),
+            secs
+        );
+        if let Ok(mut file) = OpenOptions::new().append(true).open(report_path) {
+            let _ = file.write_all(line.as_bytes());
+            let _ = file.flush();
+        }
     }
     tracing::warn!(
         target: "moonmail::diagnostics",
         phase = %redacted_phase,
         recovered_secs = format_args!("{secs:.3}"),
-        report = %config
-            .redactor
-            .redact_line(&recovery.report_path.display().to_string()),
+        report = %recovery
+            .report_path
+            .as_ref()
+            .map(|p| config.redactor.redact_line(&p.display().to_string()))
+            .unwrap_or_else(|| "write-failed".to_owned()),
         "provider/UI loop recovered from hang"
     );
 }
@@ -415,7 +502,7 @@ fn collect_thread_snapshot() -> String {
 }
 
 /// List existing hang reports in `logs_dir`, oldest first.
-pub fn latest_hang_reports(logs_dir: &Path) -> Vec<PathBuf> {
+pub(super) fn latest_hang_reports(logs_dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(logs_dir) else {
         return Vec::new();
     };
@@ -449,16 +536,7 @@ fn write_hang_report(logs_dir: &Path, body: &str, keep: usize) -> io::Result<Pat
     } else {
         logs_dir.join(format!("{HANG_PREFIX}{stamp}-{pid}-{seq}{HANG_SUFFIX}"))
     };
-    let mut options = OpenOptions::new();
-    options.create(true).write(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
-    let mut file = options.open(&path)?;
-    file.write_all(body.as_bytes())?;
-    file.flush()?;
+    write_private_file(&path, body.as_bytes())?;
     prune_reports(logs_dir, HANG_PREFIX, HANG_SUFFIX, keep);
     Ok(path)
 }
@@ -484,8 +562,7 @@ mod tests {
         let mut watchdog = HangWatchdog::start(test_config(dir.path(), Duration::from_millis(80)))?;
         let handle = watchdog.handle();
 
-        // Enter a simulated stalled work guard containing PII to verify redaction.
-        let guard = handle.enter("action:sync alice@example.com /Users/alice/mail");
+        let guard = handle.enter_named("action:sync alice@example.com /Users/alice/mail");
         let deadline = Instant::now() + Duration::from_secs(2);
         while latest_hang_reports(dir.path()).is_empty() && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(15));
@@ -512,7 +589,6 @@ mod tests {
             "{before_recovery}"
         );
 
-        // Drop the stalled guard and verify recovery duration is appended.
         drop(guard);
         let recover_deadline = Instant::now() + Duration::from_secs(2);
         let mut after_recovery = String::new();
@@ -533,24 +609,57 @@ mod tests {
     }
 
     #[test]
-    fn idle_mode_parks_without_false_hangs() -> io::Result<()> {
+    fn idle_mode_parks_with_zero_wakeups_and_no_false_hangs() -> io::Result<()> {
         let dir = tempfile::tempdir()?;
-        let mut watchdog = HangWatchdog::start(test_config(dir.path(), Duration::from_millis(60)))?;
+        let mut watchdog = HangWatchdog::start(test_config(dir.path(), Duration::from_millis(40)))?;
         let handle = watchdog.handle();
 
-        // Starts idle (zero wakeups) and stays quiet past the threshold.
+        // Starts idle and incurs zero wakeups past the threshold.
         assert!(!handle.is_monitoring());
-        thread::sleep(Duration::from_millis(150));
+        thread::sleep(Duration::from_millis(140));
+        assert_eq!(handle.wakeups(), 0);
         assert!(latest_hang_reports(dir.path()).is_empty());
 
-        // Arm via beat, then immediately park idle before threshold expires.
-        handle.beat("tick");
+        // Arm via beat, then disarm back to idle and confirm zero further wakeups.
+        handle.beat();
         assert!(handle.is_monitoring());
         handle.set_idle();
         assert!(!handle.is_monitoring());
-        thread::sleep(Duration::from_millis(150));
+        thread::sleep(Duration::from_millis(30));
+        let settled_wakeups = handle.wakeups();
+        thread::sleep(Duration::from_millis(140));
+        assert_eq!(
+            handle.wakeups(),
+            settled_wakeups,
+            "idle watchdog must not wake while disarmed"
+        );
         assert!(latest_hang_reports(dir.path()).is_empty());
 
+        watchdog.stop();
+        Ok(())
+    }
+
+    #[test]
+    fn failed_report_write_does_not_busy_spin_retries() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        // Passing a regular file as logs_dir guarantees create_dir_all fails.
+        let blocked_path = dir.path().join("not-a-dir");
+        fs::write(&blocked_path, b"blocker")?;
+        let mut watchdog =
+            HangWatchdog::start(test_config(&blocked_path, Duration::from_millis(40)))?;
+        let handle = watchdog.handle();
+
+        let guard = handle.enter_action();
+        thread::sleep(Duration::from_millis(180));
+        // Even after >4x threshold, watchdog must have fired once and parked,
+        // NOT busy-spun retries.
+        let wakes = handle.wakeups();
+        assert!(
+            wakes <= 5,
+            "watchdog spun on failed report write: {wakes} wakeups"
+        );
+
+        drop(guard);
         watchdog.stop();
         Ok(())
     }
@@ -568,6 +677,51 @@ mod tests {
         let remaining = latest_hang_reports(dir.path());
         assert_eq!(remaining.len(), MAX_HANG_REPORTS);
         assert!(remaining.contains(&newest));
+        Ok(())
+    }
+
+    #[test]
+    fn provider_hot_path_watchdog_overhead_bench() -> io::Result<()> {
+        use std::hint::black_box;
+        const ITERATIONS: usize = 50_000;
+
+        // Baseline: provider loop without a watchdog attached.
+        let none_handle: Option<WatchdogHandle> = None;
+        let t_before = Instant::now();
+        for i in 0..ITERATIONS {
+            let guard = none_handle.as_ref().map(WatchdogHandle::enter_action);
+            black_box(i);
+            drop(guard);
+        }
+        let before = t_before.elapsed();
+
+        // After: provider loop with a live HangWatchdog attached (active hot path).
+        let dir = tempfile::tempdir()?;
+        let mut watchdog = HangWatchdog::start(test_config(dir.path(), DEFAULT_HANG_THRESHOLD))?;
+        let some_handle = Some(watchdog.handle());
+        if let Some(h) = &some_handle {
+            h.beat();
+        }
+        let t_after = Instant::now();
+        for i in 0..ITERATIONS {
+            let guard = some_handle.as_ref().map(WatchdogHandle::enter_action);
+            black_box(i);
+            drop(guard);
+        }
+        let after = t_after.elapsed();
+        watchdog.stop();
+
+        let before_ns = before.as_nanos() as f64 / (ITERATIONS as f64);
+        let after_ns = after.as_nanos() as f64 / (ITERATIONS as f64);
+        let delta_ns = after_ns - before_ns;
+        eprintln!(
+            "provider watchdog hot-path bench (n={ITERATIONS}): before={before_ns:.1} ns/op, after={after_ns:.1} ns/op, delta={delta_ns:+.1} ns/op"
+        );
+        // Must stay orders of magnitude below the 8.33 ms frame budget (< 50 us/op even under heavy load).
+        assert!(
+            delta_ns < 50_000.0,
+            "watchdog hot-path overhead too high: {delta_ns:.1} ns/op"
+        );
         Ok(())
     }
 }

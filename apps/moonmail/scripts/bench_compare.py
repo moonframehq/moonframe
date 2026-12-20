@@ -131,7 +131,12 @@ def compare_reports(
     memory_pct: float = 0.05,
     memory_floor_mb: float = 25.0,
 ) -> tuple[list[str], list[str]]:
-    """Return (failures, notes) comparing `current` against `baseline`."""
+    """Return (failures, notes) comparing `current` against `baseline`.
+
+    Missing required latency metrics, empty sample sets (`n <= 0`), missing
+    percentile fields, and missing memory checkpoints are treated as failures so
+    incomplete or broken benchmark runs can never pass silently.
+    """
     failures: list[str] = []
     notes: list[str] = []
 
@@ -146,17 +151,38 @@ def compare_reports(
             f"baseline={baseline.get('messages')})"
         )
 
-    cur_metrics = current.get("metrics", {})
-    base_metrics = baseline.get("metrics", {})
+    cur_metrics = current.get("metrics")
+    base_metrics = baseline.get("metrics")
+    if not isinstance(base_metrics, dict) or not base_metrics:
+        failures.append("FAIL invalid_baseline: baseline report contains no latency metrics")
+        base_metrics = {}
+    if not isinstance(cur_metrics, dict) or not cur_metrics:
+        failures.append("FAIL missing_metrics: current report contains no latency metrics")
+        cur_metrics = {}
+
     for metric in LATENCY_METRICS:
         if metric not in base_metrics:
             continue
-        if metric not in cur_metrics:
-            notes.append(f"note: metric `{metric}` missing from current report")
+        if metric not in cur_metrics or not isinstance(cur_metrics[metric], dict):
+            failures.append(f"FAIL missing_metric: `{metric}` missing from current report")
+            continue
+        cur_entry = cur_metrics[metric]
+        base_entry = base_metrics[metric]
+        cur_n = cur_entry.get("n")
+        if not isinstance(cur_n, int) or isinstance(cur_n, bool) or cur_n <= 0:
+            failures.append(f"FAIL empty_samples: `{metric}.n` must be > 0 (got {cur_n!r})")
             continue
         for stat in ("p50_ms", "p95_ms"):
-            base_val = float(base_metrics[metric].get(stat, 0.0))
-            cur_val = float(cur_metrics[metric].get(stat, 0.0))
+            raw_base = base_entry.get(stat)
+            raw_cur = cur_entry.get(stat)
+            if not isinstance(raw_base, (int, float)) or isinstance(raw_base, bool):
+                failures.append(f"FAIL invalid_baseline: `{metric}.{stat}` missing in baseline")
+                continue
+            if not isinstance(raw_cur, (int, float)) or isinstance(raw_cur, bool):
+                failures.append(f"FAIL missing_metric: `{metric}.{stat}` missing in current report")
+                continue
+            base_val = float(raw_base)
+            cur_val = float(raw_cur)
             delta = cur_val - base_val
             allowed = max(base_val * (1.0 + latency_pct), base_val + latency_floor_ms)
             if cur_val > base_val * (1.0 + latency_pct) and delta > latency_floor_ms:
@@ -166,15 +192,26 @@ def compare_reports(
                     f"(baseline {base_val:.2f} ms, +{delta:.2f} ms / +{pct:.1f}%)"
                 )
 
-    cur_mem = current.get("memory_mb", {})
-    base_mem = baseline.get("memory_mb", {})
+    cur_mem = current.get("memory_mb")
+    base_mem = baseline.get("memory_mb")
+    if not isinstance(base_mem, dict):
+        failures.append("FAIL invalid_baseline: baseline report missing `memory_mb`")
+        base_mem = {}
+    if not isinstance(cur_mem, dict):
+        failures.append("FAIL missing_memory: current report missing `memory_mb`")
+        cur_mem = {}
+
     for key in MEMORY_KEYS:
-        if key not in base_mem or key not in cur_mem:
+        raw_base = base_mem.get(key)
+        raw_cur = cur_mem.get(key)
+        if not isinstance(raw_base, (int, float)) or isinstance(raw_base, bool) or float(raw_base) <= 0.0:
+            failures.append(f"FAIL invalid_baseline: `memory_mb.{key}` missing or non-positive in baseline")
             continue
-        base_val = float(base_mem[key])
-        cur_val = float(cur_mem[key])
-        if base_val <= 0.0:
+        if not isinstance(raw_cur, (int, float)) or isinstance(raw_cur, bool) or float(raw_cur) <= 0.0:
+            failures.append(f"FAIL missing_memory: `memory_mb.{key}` missing or non-positive in current report")
             continue
+        base_val = float(raw_base)
+        cur_val = float(raw_cur)
         margin = max(base_val * memory_pct, memory_floor_mb)
         limit = base_val + margin
         if cur_val > limit:
@@ -295,6 +332,28 @@ def run_self_test() -> int:
     merged = merge_baselines([base, slow, bloated], "merged")
     assert merged["metrics"]["click_select_ms"]["p95_ms"] == 16.0
     assert merged["memory_mb"]["peak_mb"] == 170.0
+
+    # Incomplete / empty reports must FAIL, never silently pass.
+    missing_metric = json.loads(json.dumps(base))
+    del missing_metric["metrics"]["list_page_ms"]
+    fails, _ = compare_reports(missing_metric, base)
+    assert any("missing_metric" in f for f in fails), f"expected missing_metric fail, got {fails}"
+
+    empty_samples = json.loads(json.dumps(base))
+    empty_samples["metrics"]["click_select_ms"]["n"] = 0
+    fails, _ = compare_reports(empty_samples, base)
+    assert any("empty_samples" in f for f in fails), f"expected empty_samples fail, got {fails}"
+
+    missing_p95 = json.loads(json.dumps(base))
+    del missing_p95["metrics"]["click_select_ms"]["p95_ms"]
+    fails, _ = compare_reports(missing_p95, base)
+    assert any("click_select_ms.p95_ms" in f for f in fails), f"expected missing p95 fail, got {fails}"
+
+    missing_mem = json.loads(json.dumps(base))
+    del missing_mem["memory_mb"]["rest_mb"]
+    fails, _ = compare_reports(missing_mem, base)
+    assert any("missing_memory" in f for f in fails), f"expected missing_memory fail, got {fails}"
+
     print("bench_compare.py self-test: PASS")
     return 0
 

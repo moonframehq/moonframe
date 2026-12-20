@@ -179,7 +179,9 @@ def evaluate_soak(
     if rest_mb > max_rest_mb:
         failures.append(f"FAIL rest_mb: {rest_mb:.1f} MB > limit {max_rest_mb:.1f} MB")
     if growth_pct_per_hr is None:
-        failures.append("FAIL flat_line: fewer than two completed rest phases to measure growth")
+        failures.append(
+            "FAIL insufficient_samples: fewer than two completed rest phases to measure growth"
+        )
     elif (
         growth_pct_per_hr > max_growth_pct_per_hr
         and delta_mb is not None
@@ -431,6 +433,23 @@ def run_soak_once(
                 maild_proc.kill()
 
 
+def break_check_caught_leak(
+    data: dict[str, Any],
+    summary: dict[str, Any],
+    failures: list[str],
+    max_growth_pct_per_hr: float,
+) -> bool:
+    """Return True only when the workload completed cleanly and measured growth breached the limit."""
+    return (
+        data.get("driver_exit_code") == 0
+        and summary.get("early_rest") is not None
+        and summary.get("late_rest") is not None
+        and summary.get("growth_pct_per_hr") is not None
+        and float(summary["growth_pct_per_hr"]) > max_growth_pct_per_hr
+        and any(f.startswith("FAIL flat_line:") for f in failures)
+    )
+
+
 def run_self_test() -> int:
     # Flat run passes.
     flat_data = {
@@ -454,13 +473,28 @@ def run_self_test() -> int:
     summary, fails = evaluate_soak(flat_data)
     assert not fails, f"expected flat soak to pass, got {fails}"
     assert summary["growth_pct_per_hr"] is not None and summary["growth_pct_per_hr"] < 5.0
+    assert not break_check_caught_leak(flat_data, summary, fails, 5.0)
 
-    # Leaking run fails flat-line check.
+    # Leaking run fails flat-line check and satisfies break-check verification.
     leaky_data = json.loads(json.dumps(flat_data))
     leaky_data["rest_windows"][-1]["end_rss_mb"] = 58.0
     leaky_data["samples"][-1]["rss_mb"] = 58.0
     summary, fails = evaluate_soak(leaky_data)
-    assert any("FAIL flat_line" in f for f in fails), f"expected flat_line fail, got {fails}"
+    assert any(f.startswith("FAIL flat_line:") for f in fails), f"expected flat_line fail, got {fails}"
+    assert break_check_caught_leak(leaky_data, summary, fails, 5.0)
+
+    # Insufficient rest phases or crashed driver must NOT falsely pass break-check.
+    incomplete = json.loads(json.dumps(flat_data))
+    incomplete["rest_windows"] = incomplete["rest_windows"][:1]
+    summary, fails = evaluate_soak(incomplete)
+    assert any(f.startswith("FAIL insufficient_samples:") for f in fails), f"expected insufficient_samples, got {fails}"
+    assert not break_check_caught_leak(incomplete, summary, fails, 5.0)
+
+    crashed = json.loads(json.dumps(leaky_data))
+    crashed["driver_exit_code"] = 1
+    summary, fails = evaluate_soak(crashed)
+    assert not break_check_caught_leak(crashed, summary, fails, 5.0)
+
     print("soak.py self-test: PASS")
     return 0
 
@@ -536,10 +570,13 @@ def main(argv: list[str] | None = None) -> int:
         )
         md = format_markdown(data, summary, failures)
         print(md, end="")
-        if any("FAIL flat_line" in f for f in failures):
+        if break_check_caught_leak(data, summary, failures, args.max_growth_pct):
             print("BREAK-CHECK PASSED: soak harness detected deliberate memory leak.")
             return 0
-        print("BREAK-CHECK FAILED: deliberate memory leak was NOT caught!", file=sys.stderr)
+        print(
+            "BREAK-CHECK FAILED: deliberate memory leak was NOT measured and caught!",
+            file=sys.stderr,
+        )
         return 1
 
     data = run_soak_once(

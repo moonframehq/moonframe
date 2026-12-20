@@ -22,9 +22,12 @@ Overrides:
 - Isolated validation runs (`--check`, `mockup`, `bundle`) write into their
   temporary directory and never touch your real logs folder.
 
-Files inside the logs directory (created with `0600` permissions on Unix):
+Files inside the logs directory (created with `0600` permissions on Unix,
+including collected bug-report bundles):
 - `moonmail.log` (+ `.1`, `.2`, `.3`) — size-rotating logs, **1 MiB per file,
-  4 files max (4 MiB cap)**.
+  4 files max (4 MiB hard cap; oversized lines are truncated cleanly on UTF-8
+  boundaries)**, written asynchronously on a dedicated `moonmail-log-writer`
+  thread over a bounded queue so the UI/window thread never blocks on disk I/O.
 - `crash-<YYYYMMDD-HHMMSSZ>-<pid>.txt` — redacted panic reports, retaining the
   **5 newest** reports.
 - `crash-noted` — marker recording the newest crash report already logged on

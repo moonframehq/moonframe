@@ -1,41 +1,95 @@
-//! `tracing_subscriber::Layer` writing PII-redacted single-line log events to
-//! Moonmail's rotating file logger.
+//! Non-blocking `tracing_subscriber::Layer` writing PII-redacted single-line
+//! log events to Moonmail's rotating file logger via a dedicated background
+//! worker thread so the UI/window thread never performs file I/O or waits on a
+//! file lock.
 
 use {
     super::{redact::Redactor, rotating::RotatingFile},
     std::{
         fmt::{self, Write as _},
         path::PathBuf,
-        sync::Arc,
+        sync::{
+            Arc,
+            atomic::{AtomicU64, Ordering},
+            mpsc::{self, SyncSender, TrySendError},
+        },
+        thread,
     },
     tracing::{Event, Subscriber, field::Field},
     tracing_subscriber::{EnvFilter, Layer, layer::Context, registry::LookupSpan},
 };
 
 /// Default file log filter when neither `MOONMAIL_FILE_LOG` nor `RUST_LOG` is set.
-pub const DEFAULT_FILE_FILTER: &str = "info,moonmail=info,moonframe=info";
+const DEFAULT_FILE_FILTER: &str = "info,moonmail=info,moonframe=info";
+/// Bounded queue depth between emitters and the background log writer thread.
+const CHANNEL_CAPACITY: usize = 512;
 
-/// Tracing layer that formats every event onto one line, runs it through
-/// [`Redactor::redact_line`], and appends it to [`RotatingFile`].
-pub struct RedactingFileLayer {
-    writer: Arc<RotatingFile>,
+enum LogCommand {
+    Line(String),
+    #[cfg(test)]
+    Flush(mpsc::Sender<()>),
+}
+
+/// Tracing layer that formats and redacts each event in memory and submits it
+/// via a non-blocking bounded channel to a dedicated `moonmail-log-writer`
+/// worker thread owning [`RotatingFile`].
+struct RedactingFileLayer {
+    sender: SyncSender<LogCommand>,
+    dropped: Arc<AtomicU64>,
     redactor: Redactor,
 }
 
 impl RedactingFileLayer {
-    pub fn new(writer: Arc<RotatingFile>, redactor: Redactor) -> Self {
-        Self { writer, redactor }
+    fn spawn(writer: RotatingFile, redactor: Redactor) -> Self {
+        let (sender, receiver) = mpsc::sync_channel::<LogCommand>(CHANNEL_CAPACITY);
+        let dropped = Arc::new(AtomicU64::new(0));
+        let worker_dropped = Arc::clone(&dropped);
+        let _ = thread::Builder::new()
+            .name("moonmail-log-writer".to_owned())
+            .spawn(move || {
+                // Blocks on `recv()` with zero polling or timers when idle.
+                while let Ok(command) = receiver.recv() {
+                    let lost = worker_dropped.swap(0, Ordering::Relaxed);
+                    if lost > 0 {
+                        let _ = writer.write_line(&format!(
+                            "WARN moonmail::diagnostics: dropped {lost} log lines due to full queue"
+                        ));
+                    }
+                    match command {
+                        LogCommand::Line(line) => {
+                            let _ = writer.write_line(&line);
+                        },
+                        #[cfg(test)]
+                        LogCommand::Flush(ack) => {
+                            let _ = ack.send(());
+                        },
+                    }
+                }
+            });
+        Self {
+            sender,
+            dropped,
+            redactor,
+        }
+    }
+
+    #[cfg(test)]
+    fn flush(&self) {
+        let (tx, rx) = mpsc::channel();
+        if self.sender.send(LogCommand::Flush(tx)).is_ok() {
+            let _ = rx.recv();
+        }
     }
 }
 
 /// Build a filtered [`moonframe::LogLayer`] ready to pass to
 /// `Moonframe::log_layer`.
-pub fn layer(logs_dir: PathBuf) -> moonframe::LogLayer {
+pub(crate) fn layer(logs_dir: PathBuf) -> moonframe::LogLayer {
     let filter = EnvFilter::try_from_env("MOONMAIL_FILE_LOG")
         .or_else(|_| EnvFilter::try_from_default_env())
         .unwrap_or_else(|_| EnvFilter::new(DEFAULT_FILE_FILTER));
-    let file = Arc::new(RotatingFile::new(logs_dir));
-    Box::new(RedactingFileLayer::new(file, Redactor::new()).with_filter(filter))
+    let file = RotatingFile::new(logs_dir);
+    Box::new(RedactingFileLayer::spawn(file, Redactor::new()).with_filter(filter))
 }
 
 struct FieldCollector {
@@ -110,37 +164,44 @@ where
     fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
         let raw = format_event(event);
         let redacted = self.redactor.redact_line(&raw);
-        let _ = self.writer.write_line(&redacted);
+        if let Err(TrySendError::Full(_)) = self.sender.try_send(LogCommand::Line(redacted)) {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+        }
     }
-}
-
-/// Convenience helper for installing a scoped subscriber in tests.
-#[cfg(test)]
-fn test_registry(writer: Arc<RotatingFile>, redactor: Redactor) -> impl Subscriber + Send + Sync {
-    use tracing_subscriber::{Registry, layer::SubscriberExt as _};
-    Registry::default().with(RedactingFileLayer::new(writer, redactor))
 }
 
 #[cfg(test)]
 mod tests {
-    use {super::*, std::fs};
+    use {
+        super::*,
+        std::fs,
+        tracing_subscriber::{Registry, layer::SubscriberExt as _},
+    };
 
     #[test]
-    fn layer_redacts_emails_tokens_urls_and_paths_before_disk_write() -> std::io::Result<()> {
+    fn layer_redacts_and_writes_asynchronously_without_blocking() -> std::io::Result<()> {
         let dir = tempfile::tempdir()?;
-        let file = Arc::new(RotatingFile::new(dir.path()));
-        let subscriber = test_registry(Arc::clone(&file), Redactor::with_home("/Users/alice"));
+        let writer = RotatingFile::new(dir.path());
+        let active_path = writer.active_path();
+        let layer = RedactingFileLayer::spawn(writer, Redactor::with_home("/Users/alice"));
+        let flush_sender = layer.sender.clone();
+        let subscriber = Registry::default().with(layer);
 
         tracing::subscriber::with_default(subscriber, || {
             tracing::info!(
                 account = "alice@example.com",
+                mail_password = "hunter'sword",
                 url = "https://alice:hunter2@imap.example.org:993/INBOX?token=secret999",
                 path = "/Users/alice/Library/Application Support/moonmail/archive.sqlite3",
                 "sync failed with Bearer ya29.secret_oauth_token_1234567890"
             );
         });
 
-        let contents = fs::read_to_string(file.active_path())?;
+        let (tx, rx) = mpsc::channel();
+        let _ = flush_sender.send(LogCommand::Flush(tx));
+        let _ = rx.recv();
+
+        let contents = fs::read_to_string(&active_path)?;
         assert!(contents.contains("INFO"), "{contents}");
         assert!(
             contents.contains("https://imap.example.org:993/[REDACTED]"),
@@ -151,10 +212,25 @@ mod tests {
             "{contents}"
         );
         assert!(!contents.contains("alice@example.com"), "{contents}");
+        assert!(!contents.contains("hunter'sword"), "{contents}");
         assert!(!contents.contains("hunter2"), "{contents}");
         assert!(!contents.contains("secret999"), "{contents}");
         assert!(!contents.contains("ya29.secret_oauth_token"), "{contents}");
         assert!(!contents.contains("/Users/alice"), "{contents}");
+        Ok(())
+    }
+
+    #[test]
+    fn flush_helper_synchronizes_worker() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let writer = RotatingFile::new(dir.path());
+        let active_path = writer.active_path();
+        let layer = RedactingFileLayer::spawn(writer, Redactor::with_home("/Users/alice"));
+        let _ = layer
+            .sender
+            .try_send(LogCommand::Line("hello diagnostics".to_owned()));
+        layer.flush();
+        assert!(fs::read_to_string(active_path)?.contains("hello diagnostics"));
         Ok(())
     }
 }

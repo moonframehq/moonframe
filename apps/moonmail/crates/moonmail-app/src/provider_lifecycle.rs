@@ -101,8 +101,30 @@ impl Drop for Mail {
     }
 }
 
+const WATCHDOG_IDLE_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
 impl Mail {
-    fn beat_watchdog(&mut self, phase: &str) {
+    fn has_active_work(&self) -> bool {
+        self.job.is_some()
+            || self.discovery_job.is_some()
+            || self.reader_pending_gen.is_some()
+            || self.related_cache.has_pending()
+            || self.deferred_mail_refresh
+    }
+
+    fn mark_watchdog_active(&mut self) {
+        let now = std::time::Instant::now();
+        self.last_watchdog_activity = Some(now);
+        if self.watchdog_idle {
+            self.watchdog_idle = false;
+            if let Some(watchdog) = &self.watchdog {
+                watchdog.beat();
+                self.last_watchdog_beat = Some(now);
+            }
+        }
+    }
+
+    fn beat_watchdog(&mut self) {
         let Some(watchdog) = &self.watchdog else {
             return;
         };
@@ -110,15 +132,36 @@ impl Mail {
             .last_watchdog_beat
             .is_none_or(|at| at.elapsed() >= crate::diagnostics::watchdog::HEARTBEAT_INTERVAL);
         if due {
-            watchdog.beat(phase);
+            watchdog.beat();
             self.last_watchdog_beat = Some(std::time::Instant::now());
+        }
+    }
+
+    fn park_watchdog_if_idle(&mut self, changed: bool) {
+        if changed || self.has_active_work() {
+            self.mark_watchdog_active();
+            return;
+        }
+        if !self.watchdog_idle
+            && self
+                .last_watchdog_activity
+                .is_none_or(|at| at.elapsed() >= WATCHDOG_IDLE_GRACE)
+        {
+            if let Some(watchdog) = &self.watchdog {
+                watchdog.set_idle();
+            }
+            self.watchdog_idle = true;
+            self.last_watchdog_beat = None;
         }
     }
 }
 
 impl Native for Mail {
     fn start(&mut self, host: &Handle) -> std::result::Result<(), String> {
-        let _guard = self.watchdog.as_ref().map(|w| w.enter("start"));
+        let _guard = self
+            .watchdog
+            .as_ref()
+            .map(crate::diagnostics::watchdog::WatchdogHandle::enter_start);
         if let Some(report) = self.prior_crash_report.take() {
             tracing::warn!(
                 target: "moonmail::diagnostics",
@@ -131,7 +174,7 @@ impl Native for Mail {
             .and_then(|()| self.publish(host))
             .map_err(|error| format!("{error:#}"));
         if result.is_ok() {
-            self.beat_watchdog("ready");
+            self.mark_watchdog_active();
         }
         result
     }
@@ -155,7 +198,8 @@ impl Native for Mail {
         let _guard = self
             .watchdog
             .as_ref()
-            .map(|w| w.enter(&format!("action:{action}")));
+            .map(crate::diagnostics::watchdog::WatchdogHandle::enter_action);
+        self.mark_watchdog_active();
         let had_error = !self.error.is_empty();
         if action != "toggle_scramble" {
             self.error.clear();
@@ -244,8 +288,14 @@ impl Native for Mail {
     }
 
     fn tick(&mut self, host: &Handle) {
-        let _guard = self.watchdog.as_ref().map(|w| w.enter("tick"));
-        self.beat_watchdog("tick");
+        let _guard = if !self.watchdog_idle || self.has_active_work() {
+            self.beat_watchdog();
+            self.watchdog
+                .as_ref()
+                .map(crate::diagnostics::watchdog::WatchdogHandle::enter_tick)
+        } else {
+            None
+        };
         // Names the step when a tick stalls the UI thread.
         let mut laps = crate::perf::Laps::new("tick").quiet();
         let mut mail_changed = false;
@@ -578,8 +628,50 @@ impl Native for Mail {
             laps.lap("composers");
         }
         // A tick that changed something logs its laps at debug level too.
-        if mail_changed || other_changed || calendar_changed {
+        let any_changed = mail_changed || other_changed || calendar_changed;
+        if any_changed {
             laps.loud();
         }
+        self.park_watchdog_if_idle(any_changed || sync_changed);
+    }
+}
+
+#[cfg(test)]
+mod watchdog_tests {
+    use {
+        super::*,
+        crate::diagnostics::{
+            Profile,
+            watchdog::{HangWatchdog, WatchdogConfig},
+        },
+        std::time::{Duration, Instant},
+    };
+
+    #[test]
+    fn provider_disarms_watchdog_when_idle_and_rearms_on_activity() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let logs = dir.path().join("logs");
+        let watchdog = HangWatchdog::start(WatchdogConfig::new(logs, Profile::Demo))?;
+        let handle = watchdog.handle();
+
+        let mut mail = Mail::new(dir.path().to_owned(), true).with_watchdog(handle.clone());
+        mail.initialize()?;
+        mail.mark_watchdog_active();
+        assert!(handle.is_monitoring());
+
+        // Simulate quiet ticks past the idle grace period.
+        mail.last_watchdog_activity = Instant::now().checked_sub(Duration::from_secs(3));
+        mail.park_watchdog_if_idle(false);
+        assert!(mail.watchdog_idle);
+        assert!(!handle.is_monitoring());
+
+        // New activity immediately re-arms the watchdog.
+        mail.park_watchdog_if_idle(true);
+        assert!(!mail.watchdog_idle);
+        assert!(handle.is_monitoring());
+
+        drop(mail);
+        drop(watchdog);
+        Ok(())
     }
 }

@@ -6,6 +6,7 @@
 //! - Email addresses (including `mailto:` and angle-bracketed addresses)
 //! - URL userinfo, paths, queries, and fragments while keeping remote `scheme://host[:port]`
 //! - Bearer / Basic / SASL / OAuth credentials and secret key-value pairs
+//!   (including snake_case/kebab-case/camelCase prefixed keys and mixed quotes)
 //! - Known provider token prefixes and JWTs
 //! - Long opaque 32+ character IDs (mixed alphanumeric/base64 or 32+ digit identifiers)
 
@@ -19,6 +20,12 @@ const REDACTED_EMAIL: &str = "[REDACTED_EMAIL]";
 const REDACTED_TOKEN: &str = "[REDACTED_TOKEN]";
 const REDACTED_ID: &str = "[REDACTED_ID]";
 
+// Matches standalone or snake/kebab-prefixed secret key names (e.g. `password`,
+// `mail_password`, `imap-pass`, `account_secret`, `oauth_access_token`) as well
+// as camelCase prefixed keys (`mailPassword`, `imapSecret`, `authToken`, `apiKey`),
+// without falsely matching ordinary words like `bypass` or `compass`.
+const SECRET_KEY_PATTERN: &str = r"(?:\b(?:[A-Za-z0-9_-]*[_-])?(?:(?i:client[_-]?secret|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|session[_-]?token|bearer[_-]?token|oauth[_-]?token|api[_-]?key|apikey|private[_-]?key|x[_-]api[_-]key|set[_-]cookie|password|passwd|pass|pwd|secret|token|credential|credentials|sasl))|\b[a-z][a-z0-9]*(?:Password|Passwd|Pass|Pwd|Secret|Token|ApiKey|PrivateKey|Credential|Credentials))\b";
+
 struct Patterns {
     unix_home: Option<Regex>,
     win_home: Option<Regex>,
@@ -28,7 +35,8 @@ struct Patterns {
     auth_header: Option<Regex>,
     auth_scheme: Option<Regex>,
     imap_login: Option<Regex>,
-    kv_quoted: Option<Regex>,
+    kv_double_quoted: Option<Regex>,
+    kv_single_quoted: Option<Regex>,
     kv_bare: Option<Regex>,
     jwt: Option<Regex>,
     known_token: Option<Regex>,
@@ -41,6 +49,15 @@ struct Patterns {
 impl Patterns {
     fn compile() -> Self {
         let re = |pattern: &str| Regex::new(pattern).ok();
+        let kv_double = format!(
+            r#"(?P<open>["']?)(?P<key>{SECRET_KEY_PATTERN})(?P<close>["']?)(?P<sep>\s*[:=]\s*)"(?P<val>(?:\\.|[^"\r\n])*)""#
+        );
+        let kv_single = format!(
+            r#"(?P<open>["']?)(?P<key>{SECRET_KEY_PATTERN})(?P<close>["']?)(?P<sep>\s*[:=]\s*)'(?P<val>(?:\\.|[^'\r\n])*)'"#
+        );
+        let kv_bare = format!(
+            r#"(?P<key>{SECRET_KEY_PATTERN})(?P<sep>\s*[:=]\s*)(?P<val>\[REDACTED(?:_[A-Z]+)?\]|[^\s,;&)\]\}}\x22'\r\n]+)"#
+        );
         Self {
             // Standard Unix home directories (/Users/<name>, /home/<name>).
             unix_home: re(r"(?P<prefix>/(?:Users|home)/)(?P<user>[A-Za-z0-9._-]+)"),
@@ -64,14 +81,12 @@ impl Patterns {
             ),
             // IMAP LOGIN <user> <password>.
             imap_login: re(r"(?i)(?P<cmd>\bLOGIN)\s+(?P<user>\S+)\s+(?P<pass>\S+)"),
-            // Quoted secret values: "password": "val", password='val', access_token="val".
-            kv_quoted: re(
-                r"(?i)(?P<open>[\x22']?)(?P<key>\b(?:client[_-]?secret|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|session[_-]?token|bearer[_-]?token|oauth[_-]?token|api[_-]?key|apikey|private[_-]?key|x[_-]api[_-]key|set[_-]cookie|password|passwd|pass|pwd|secret|token|credential|credentials|sasl))(?P<close>[\x22']?)(?P<sep>\s*[:=]\s*)(?P<q>[\x22'])(?P<val>(?:\\.|[^\x22'\r\n])*)(?P<q2>[\x22'])",
-            ),
-            // Unquoted secret values: password=foo, access_token: bar.
-            kv_bare: re(
-                r"(?i)(?P<key>\b(?:client[_-]?secret|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|session[_-]?token|bearer[_-]?token|oauth[_-]?token|api[_-]?key|apikey|private[_-]?key|x[_-]api[_-]key|set[_-]cookie|password|passwd|pass|pwd|secret|token|credential|credentials|sasl))(?P<sep>\s*[:=]\s*)(?P<val>[^\s,;&)\]}\x22'\r\n]+)",
-            ),
+            // Double-quoted secret values (allows apostrophes inside double quotes).
+            kv_double_quoted: re(&kv_double),
+            // Single-quoted secret values (allows double quotes inside single quotes).
+            kv_single_quoted: re(&kv_single),
+            // Unquoted secret values: password=foo, mail_password=bar, access_token: baz.
+            kv_bare: re(&kv_bare),
             // JWTs (header.payload.signature).
             jwt: re(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*"),
             // Well-known secret/token prefixes.
@@ -101,7 +116,7 @@ impl Patterns {
 
 /// Configurable PII & secret redactor.
 #[derive(Clone, Debug)]
-pub struct Redactor {
+pub(crate) struct Redactor {
     home: Option<String>,
 }
 
@@ -113,7 +128,7 @@ impl Default for Redactor {
 
 impl Redactor {
     /// Construct a redactor using the current process's `HOME` or `USERPROFILE`.
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let home = std::env::var("HOME")
             .ok()
             .filter(|v| !v.is_empty())
@@ -123,7 +138,7 @@ impl Redactor {
 
     /// Construct a redactor with an explicit home directory (for tests).
     #[cfg(test)]
-    pub fn with_home(home: impl Into<String>) -> Self {
+    pub(super) fn with_home(home: impl Into<String>) -> Self {
         let home = home.into();
         let trimmed = home.trim_end_matches(['/', '\\']).to_owned();
         Self {
@@ -133,7 +148,7 @@ impl Redactor {
 
     /// Redact a single log line, flattening embedded newlines so log injection
     /// cannot forge additional lines.
-    pub fn redact_line(&self, input: &str) -> String {
+    pub(super) fn redact_line(&self, input: &str) -> String {
         let flattened: Cow<'_, str> = if input.contains(['\n', '\r']) {
             Cow::Owned(input.replace(['\r', '\n'], " "))
         } else {
@@ -144,7 +159,7 @@ impl Redactor {
 
     /// Redact multi-line text (crash reports, hang reports, bundles) while
     /// preserving line breaks.
-    pub fn redact_text(&self, input: &str) -> String {
+    pub(super) fn redact_text(&self, input: &str) -> String {
         let mut out = String::with_capacity(input.len());
         let mut lines = input.split('\n').peekable();
         while let Some(line) = lines.next() {
@@ -160,8 +175,8 @@ impl Redactor {
     fn redact_segment(&self, input: &str) -> String {
         let patterns = Patterns::global();
         let mut s = self.redact_home(input, patterns);
-        // Redact quoted key="secret" pairs before URL scanning so a URL
-        // immediately preceding `password="..."` cannot swallow the key name.
+        // Redact quoted key="secret" / key='secret' pairs before URL scanning
+        // so a URL immediately preceding a secret field cannot swallow the key.
         s = redact_kv_quoted(&s, patterns);
         s = redact_urls(&s, patterns);
         s = redact_secrets(&s, patterns);
@@ -295,28 +310,31 @@ fn is_benign_placeholder(value: &str) -> bool {
         || trimmed == "[]"
 }
 
-fn redact_kv_quoted(input: &str, patterns: &Patterns) -> String {
-    let Some(re) = &patterns.kv_quoted else {
-        return input.to_owned();
-    };
+fn replace_quoted_kv(input: &str, re: &Regex, quote: char) -> String {
     re.replace_all(input, |caps: &Captures<'_>| {
         let open = caps.name("open").map_or("", |m| m.as_str());
         let key = caps.name("key").map_or("", |m| m.as_str());
         let close = caps.name("close").map_or("", |m| m.as_str());
         let sep = caps.name("sep").map_or("=", |m| m.as_str());
-        let q = caps.name("q").map_or("\"", |m| m.as_str());
-        let q2 = caps.name("q2").map_or("\"", |m| m.as_str());
         let val = caps.name("val").map_or("", |m| m.as_str());
-        if q != q2 {
-            return caps.get(0).map_or("", |m| m.as_str()).to_owned();
-        }
         if val.is_empty() || is_benign_placeholder(val) {
-            format!("{open}{key}{close}{sep}{q}{val}{q2}")
+            format!("{open}{key}{close}{sep}{quote}{val}{quote}")
         } else {
-            format!("{open}{key}{close}{sep}{q}{REDACTED}{q2}")
+            format!("{open}{key}{close}{sep}{quote}{REDACTED}{quote}")
         }
     })
     .into_owned()
+}
+
+fn redact_kv_quoted(input: &str, patterns: &Patterns) -> String {
+    let mut out = input.to_owned();
+    if let Some(re) = &patterns.kv_double_quoted {
+        out = replace_quoted_kv(&out, re, '"');
+    }
+    if let Some(re) = &patterns.kv_single_quoted {
+        out = replace_quoted_kv(&out, re, '\'');
+    }
+    out
 }
 
 fn redact_secrets(input: &str, patterns: &Patterns) -> String {

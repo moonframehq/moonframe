@@ -2,29 +2,35 @@
 //! crash reports, a 5-second hang watchdog, and bug-report bundle collection.
 
 // keep-sorted start
-pub mod bundle;
-pub mod crash;
-pub mod logger;
-pub mod redact;
-pub mod rotating;
-pub mod watchdog;
+pub(crate) mod bundle;
+pub(crate) mod crash;
+pub(crate) mod logger;
+pub(crate) mod redact;
+mod rotating;
+pub(crate) mod watchdog;
 // keep-sorted end
 
-use std::path::PathBuf;
+use std::{
+    fs::{self, OpenOptions},
+    io::{self, Write as _},
+    path::{Path, PathBuf},
+};
 
 /// Runtime mode used to keep demo and read-only logs isolated from production.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Profile {
-    Normal,
+pub(crate) enum Profile {
+    // keep-sorted start
     Demo,
+    Normal,
     ReadOnly,
+    // keep-sorted end
 }
 
 impl Profile {
-    pub const fn as_str(self) -> &'static str {
+    pub(super) const fn as_str(self) -> &'static str {
         match self {
-            Self::Normal => "normal",
             Self::Demo => "demo",
+            Self::Normal => "normal",
             Self::ReadOnly => "read-only",
         }
     }
@@ -32,14 +38,16 @@ impl Profile {
 
 /// Target platform family for portable logs-directory resolution.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Platform {
-    MacOs,
+enum Platform {
+    // keep-sorted start
     Linux,
+    MacOs,
     Windows,
+    // keep-sorted end
 }
 
 impl Platform {
-    pub const fn current() -> Self {
+    const fn current() -> Self {
         if cfg!(target_os = "macos") {
             Self::MacOs
         } else if cfg!(target_os = "windows") {
@@ -59,14 +67,13 @@ impl Platform {
 ///    - macOS: `~/Library/Logs/Moonmail`
 ///    - Linux / Unix: `$XDG_STATE_HOME/moonmail/logs` (fallback `~/.local/state/moonmail/logs`)
 ///    - Windows: `%LOCALAPPDATA%\Moonmail\logs` (fallback `%USERPROFILE%\AppData\Local\Moonmail\logs`)
-pub fn logs_dir(profile: Profile) -> PathBuf {
+pub(crate) fn logs_dir(profile: Profile) -> PathBuf {
     resolve_logs_dir(Platform::current(), profile, |key| {
         std::env::var_os(key).map(PathBuf::from)
     })
 }
 
-/// Pure, testable implementation of [`logs_dir`].
-pub fn resolve_logs_dir(
+fn resolve_logs_dir(
     platform: Platform,
     profile: Profile,
     mut env: impl FnMut(&str) -> Option<PathBuf>,
@@ -81,13 +88,13 @@ pub fn resolve_logs_dir(
     }
 
     let suffix_title = match profile {
-        Profile::Normal => "Moonmail",
         Profile::Demo => "Moonmail-Demo",
+        Profile::Normal => "Moonmail",
         Profile::ReadOnly => "Moonmail-ReadOnly",
     };
     let suffix_lower = match profile {
-        Profile::Normal => "moonmail",
         Profile::Demo => "moonmail-demo",
+        Profile::Normal => "moonmail",
         Profile::ReadOnly => "moonmail-read-only",
     };
 
@@ -127,15 +134,35 @@ pub fn resolve_logs_dir(
     }
 }
 
+/// Write `bytes` to `path` with owner-only (`0600`) permissions on Unix,
+/// tightening permissions even when overwriting an existing file.
+pub(super) fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.create(true).write(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    file.write_all(bytes)?;
+    file.flush()
+}
+
 /// Format a UTC timestamp suitable for crash/hang filenames (`YYYYMMDD-HHMMSSZ`).
-pub(crate) fn file_timestamp() -> String {
+pub(super) fn file_timestamp() -> String {
     chrono::Utc::now().format("%Y%m%d-%H%M%SZ").to_string()
 }
 
 /// Prune files matching `prefix` and `suffix` in `dir`, keeping only the newest
-/// `keep` files ordered by filename (lexicographic timestamp order) and mtime.
-pub(crate) fn prune_reports(dir: &std::path::Path, prefix: &str, suffix: &str, keep: usize) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+/// `keep` files ordered by mtime and filename.
+pub(super) fn prune_reports(dir: &Path, prefix: &str, suffix: &str, keep: usize) {
+    let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     let mut matching: Vec<(std::time::SystemTime, String, PathBuf)> = entries
@@ -156,7 +183,7 @@ pub(crate) fn prune_reports(dir: &std::path::Path, prefix: &str, suffix: &str, k
     matching.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     let surplus = matching.len().saturating_sub(keep);
     for (_, _, path) in matching.into_iter().take(surplus) {
-        let _ = std::fs::remove_file(path);
+        let _ = fs::remove_file(path);
     }
 }
 

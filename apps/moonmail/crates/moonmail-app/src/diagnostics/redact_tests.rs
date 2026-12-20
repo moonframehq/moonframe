@@ -11,7 +11,8 @@ fn all_redactor_regexes_compile() {
     assert!(p.auth_header.is_some());
     assert!(p.auth_scheme.is_some());
     assert!(p.imap_login.is_some());
-    assert!(p.kv_quoted.is_some());
+    assert!(p.kv_double_quoted.is_some());
+    assert!(p.kv_single_quoted.is_some());
     assert!(p.kv_bare.is_some());
     assert!(p.jwt.is_some());
     assert!(p.known_token.is_some());
@@ -100,7 +101,7 @@ fn strips_url_userinfo_path_and_query_while_keeping_host() {
 }
 
 #[test]
-fn strips_bearer_tokens_passwords_and_secrets() {
+fn strips_bearer_tokens_passwords_mixed_quotes_and_prefixed_keys() {
     let r = Redactor::with_home("/Users/alice");
     let inputs = [
         (
@@ -138,15 +139,29 @@ fn strips_bearer_tokens_passwords_and_secrets() {
             "github token ghp_1234567890abcdefghijklmnop",
             "ghp_1234567890abcdefghijklmnop",
         ),
+        // Mixed quotes inside quoted values.
+        (r#"password="hunter'sword""#, "hunter"),
+        (r#"{"password": "abc'def"}"#, "abc'def"),
+        (r#"password='short"word'"#, "short"),
+        (r#"secret="escaped\"quote'still-secret""#, "still-secret"),
+        // Prefixed snake_case, kebab-case, and camelCase secret keys.
+        ("mail_password=hunter2", "hunter2"),
+        (r#"imap_password="let's-keep-secret""#, "keep-secret"),
+        (r#"smtp_pass="letmein""#, "letmein"),
+        ("account-secret=topsecret99", "topsecret99"),
+        (r#"oauth_refresh_token="ref-val-123""#, "ref-val-123"),
+        (r#"mailPassword="camelSecret1""#, "camelSecret1"),
+        (r#"imapSecret='camel"Secret2'"#, "Secret2"),
     ];
     for (input, secret) in inputs {
         let out = r.redact_line(input);
         assert!(!out.contains(secret), "leaked `{secret}` in `{out}`");
+        assert_eq!(out, r.redact_line(&out), "not idempotent for `{input}`");
     }
-    // Benign placeholders remain readable.
+    // Benign placeholders and unrelated words like `bypass` remain readable.
     assert_eq!(
-        r.redact_line("Debug { password: None, token: null }"),
-        "Debug { password: None, token: null }"
+        r.redact_line("Debug { password: None, token: null, bypass: \"ok\" }"),
+        "Debug { password: None, token: null, bypass: \"ok\" }"
     );
 }
 
@@ -180,7 +195,7 @@ fn strips_home_directory_prefixes_across_os_layouts() {
         r.redact_line("opened /Users/alice/Library/Application Support/moonmail/archive.sqlite3"),
         "opened ~/Library/Application Support/moonmail/archive.sqlite3"
     );
-    // Partial prefix match must not corrupt sibling directories.
+    // Sibling user directory is also redacted via generic Unix home pattern.
     assert_eq!(
         r.redact_line("checked /Users/alice_work/file.txt"),
         "checked ~/file.txt"
@@ -269,6 +284,7 @@ fn deterministic_fuzz_never_leaks_injected_secrets_or_panics() {
         let user = format!("fuzzuser{i}");
         let email = format!("{user}+tag{}@mail-host-{}.example.org", i % 7, i % 13);
         let pass = format!("Pw{}", rng.alnum(14));
+        let mixed_pass = format!("Mk'{}", rng.alnum(10));
         let token = rng.alnum(36);
         let path_part = format!("secret-folder-{i}");
         let url = format!("https://{user}:{pass}@imap.example.org:993/{path_part}?k={token}");
@@ -277,12 +293,16 @@ fn deterministic_fuzz_never_leaks_injected_secrets_or_panics() {
         let w2 = rng.pick(&wrappers);
 
         let line = format!(
-            "case={i}{w1}mail={email}{w2}url={url}{w1}password=\"{pass}\" Bearer {token} path={home_file}"
+            "case={i}{w1}mail={email}{w2}url={url}{w1}imap_password=\"{mixed_pass}\" password=\"{pass}\" Bearer {token} path={home_file}"
         );
         let out = r.redact_text(&line);
 
         assert!(!out.contains(&email), "case {i} leaked email in `{out}`");
         assert!(!out.contains(&pass), "case {i} leaked password in `{out}`");
+        assert!(
+            !out.contains(&mixed_pass),
+            "case {i} leaked mixed-quote password in `{out}`"
+        );
         assert!(!out.contains(&token), "case {i} leaked token in `{out}`");
         assert!(
             !out.contains(&path_part),

@@ -3,7 +3,7 @@
 use {
     super::{
         Profile, crash::latest_crash_reports, redact::Redactor, rotating::DEFAULT_LOG_FILE,
-        watchdog::latest_hang_reports,
+        watchdog::latest_hang_reports, write_private_file,
     },
     std::{
         fmt::Write as _,
@@ -19,20 +19,20 @@ const MAX_REPORT_BYTES: usize = 128 * 1024;
 
 /// High-level diagnostic status suitable for terminal output or bug reports.
 #[derive(Clone, Debug)]
-pub struct DiagnosticsSummary {
-    pub version: String,
-    pub profile: Profile,
-    pub os: &'static str,
-    pub arch: &'static str,
-    pub logs_dir: PathBuf,
-    pub log_file: PathBuf,
-    pub log_bytes: u64,
-    pub crash_reports: Vec<PathBuf>,
-    pub hang_reports: Vec<PathBuf>,
+pub(crate) struct DiagnosticsSummary {
+    version: String,
+    profile: Profile,
+    os: &'static str,
+    arch: &'static str,
+    logs_dir: PathBuf,
+    log_file: PathBuf,
+    log_bytes: u64,
+    crash_reports: Vec<PathBuf>,
+    hang_reports: Vec<PathBuf>,
 }
 
 impl DiagnosticsSummary {
-    pub fn gather(logs_dir: &Path, profile: Profile) -> Self {
+    pub(crate) fn gather(logs_dir: &Path, profile: Profile) -> Self {
         let log_file = logs_dir.join(DEFAULT_LOG_FILE);
         let log_bytes = fs::metadata(&log_file).map_or(0, |meta| meta.len());
         Self {
@@ -49,7 +49,7 @@ impl DiagnosticsSummary {
     }
 
     /// Format a redacted human-readable summary.
-    pub fn render(&self, redactor: &Redactor) -> String {
+    pub(crate) fn render(&self, redactor: &Redactor) -> String {
         let mut out = String::new();
         let _ = writeln!(out, "Moonmail Diagnostics Summary");
         let _ = writeln!(out, "version: {}", self.version);
@@ -75,8 +75,9 @@ impl DiagnosticsSummary {
     }
 }
 
-/// Write a single self-contained, re-redacted text bug-report bundle to `output`.
-pub fn write_bundle(
+/// Write a single self-contained, re-redacted text bug-report bundle to `output`
+/// with owner-only (`0600`) permissions on Unix.
+pub(crate) fn write_bundle(
     logs_dir: &Path,
     profile: Profile,
     output: &Path,
@@ -111,7 +112,7 @@ pub fn write_bundle(
     {
         fs::create_dir_all(parent)?;
     }
-    fs::write(output, redacted)?;
+    write_private_file(output, redacted.as_bytes())?;
     Ok(output.to_owned())
 }
 
@@ -132,13 +133,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bundle_collects_logs_crashes_and_hangs_with_full_redaction() -> io::Result<()> {
+    fn bundle_collects_logs_crashes_and_hangs_with_full_redaction_and_0600_mode() -> io::Result<()>
+    {
         let dir = tempfile::tempdir()?;
         let logs = dir.path().join("logs");
         fs::create_dir_all(&logs)?;
         fs::write(
             logs.join(DEFAULT_LOG_FILE),
-            "2026-12-19T20:00:00Z INFO sync: alice@example.com Bearer ya29.secret_tok_999\n",
+            "2026-12-19T20:00:00Z INFO sync: alice@example.com password=\"hunter'sword\" mail_password=topsecret Bearer ya29.secret_tok_999\n",
         )?;
         fs::write(
             logs.join("crash-20261219-200001Z-1.txt"),
@@ -163,9 +165,18 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("alice@example.com"), "{text}");
+        assert!(!text.contains("hunter'sword"), "{text}");
+        assert!(!text.contains("topsecret"), "{text}");
         assert!(!text.contains("ya29.secret_tok_999"), "{text}");
         assert!(!text.contains("hunter2"), "{text}");
         assert!(!text.contains("/Users/alice"), "{text}");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = fs::metadata(&out)?.permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "expected 0600 bundle mode, got {mode:o}");
+        }
         Ok(())
     }
 }

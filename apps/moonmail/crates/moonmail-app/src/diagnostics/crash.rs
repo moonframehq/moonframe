@@ -5,7 +5,7 @@
 //! and chains to the previous panic hook.
 
 use {
-    super::{Profile, file_timestamp, prune_reports, redact::Redactor},
+    super::{Profile, file_timestamp, prune_reports, redact::Redactor, write_private_file},
     std::{
         backtrace::Backtrace,
         fmt::Write as _,
@@ -17,7 +17,7 @@ use {
 };
 
 /// Maximum crash reports kept on disk across runs.
-pub const MAX_CRASH_REPORTS: usize = 5;
+const MAX_CRASH_REPORTS: usize = 5;
 /// Maximum crash reports written within a single process run.
 const MAX_PER_RUN: usize = 5;
 const CRASH_PREFIX: &str = "crash-";
@@ -26,13 +26,13 @@ const NOTED_MARKER: &str = "crash-noted";
 
 /// Metadata stamped into every crash report.
 #[derive(Clone, Debug)]
-pub struct CrashContext {
-    pub version: String,
-    pub profile: Profile,
+pub(crate) struct CrashContext {
+    version: String,
+    profile: Profile,
 }
 
 impl CrashContext {
-    pub fn current(profile: Profile) -> Self {
+    pub(crate) fn current(profile: Profile) -> Self {
         Self {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             profile,
@@ -42,7 +42,7 @@ impl CrashContext {
 
 /// Install the redacted crash panic hook writing to `logs_dir`, chaining to any
 /// previously installed panic hook.
-pub fn install(logs_dir: PathBuf, context: CrashContext) {
+pub(crate) fn install(logs_dir: PathBuf, context: CrashContext) {
     static WRITTEN: AtomicUsize = AtomicUsize::new(0);
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -55,8 +55,7 @@ pub fn install(logs_dir: PathBuf, context: CrashContext) {
     }));
 }
 
-/// Format a redacted crash report from a [`PanicHookInfo`].
-pub fn format_panic_report(
+fn format_panic_report(
     context: &CrashContext,
     info: &PanicHookInfo<'_>,
     redactor: &Redactor,
@@ -84,8 +83,7 @@ pub fn format_panic_report(
     )
 }
 
-/// Pure report formatter used by both the live hook and unit tests.
-pub(crate) fn build_report(
+fn build_report(
     context: &CrashContext,
     raw_message: &str,
     location: &str,
@@ -109,8 +107,7 @@ pub(crate) fn build_report(
     redactor.redact_text(&raw)
 }
 
-/// Write a crash report file into `logs_dir` and prune older reports to `keep`.
-pub fn write_crash_report(logs_dir: &Path, body: &str, keep: usize) -> io::Result<PathBuf> {
+fn write_crash_report(logs_dir: &Path, body: &str, keep: usize) -> io::Result<PathBuf> {
     fs::create_dir_all(logs_dir)?;
     let path = next_crash_path(logs_dir);
     write_private_file(&path, body.as_bytes())?;
@@ -120,7 +117,7 @@ pub fn write_crash_report(logs_dir: &Path, body: &str, keep: usize) -> io::Resul
 
 /// Check on startup whether a newer crash report exists than the one previously
 /// recorded in `crash-noted`, returning its path and updating the marker.
-pub fn note_unseen_crash(logs_dir: &Path) -> Option<PathBuf> {
+pub(crate) fn note_unseen_crash(logs_dir: &Path) -> Option<PathBuf> {
     let newest = latest_crash_reports(logs_dir).into_iter().last()?;
     let newest_name = newest.file_name()?.to_string_lossy().into_owned();
     let marker_path = logs_dir.join(NOTED_MARKER);
@@ -136,7 +133,7 @@ pub fn note_unseen_crash(logs_dir: &Path) -> Option<PathBuf> {
 }
 
 /// List existing crash reports in `logs_dir`, oldest first.
-pub fn latest_crash_reports(logs_dir: &Path) -> Vec<PathBuf> {
+pub(super) fn latest_crash_reports(logs_dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(logs_dir) else {
         return Vec::new();
     };
@@ -169,20 +166,6 @@ fn next_crash_path(logs_dir: &Path) -> PathBuf {
     } else {
         logs_dir.join(format!("{CRASH_PREFIX}{stamp}-{pid}-{seq}{CRASH_SUFFIX}"))
     }
-}
-
-fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    use std::io::Write as _;
-    let mut options = fs::OpenOptions::new();
-    options.create(true).write(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path)?;
-    file.write_all(bytes)?;
-    file.flush()
 }
 
 #[cfg(test)]
