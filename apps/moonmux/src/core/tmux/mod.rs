@@ -223,10 +223,10 @@ impl Backend for Tmux {
     }
 
     fn send(&mut self, address: &str, text: &str) -> Result<String, String> {
-        self.on_pane(
-            address,
-            &[&["send-keys", "-l", "--", text], &["send-keys", "Enter"]],
-        )
+        self.on_pane(address, &[&["send-keys", "-l", "--", text], &[
+            "send-keys",
+            "Enter",
+        ]])
     }
 
     fn keys(&mut self, address: &str, key: &str) -> Result<String, String> {
@@ -245,10 +245,11 @@ impl Backend for Tmux {
             let pane = pane_of(&session);
             if !pane.is_empty()
                 && panes.contains(&pane.as_str())
-                && let Err(failure) = tmux.run(
-                    &self.socket,
-                    &["kill-session", "-t", &format!("={session}")],
-                )
+                && let Err(failure) = tmux.run(&self.socket, &[
+                    "kill-session",
+                    "-t",
+                    &format!("={session}"),
+                ])
             {
                 problems.push(format!("{session}: {}", failure_text(&failure)));
             }
@@ -271,18 +272,24 @@ impl Backend for Tmux {
         let tmux = self.program()?;
         // A session option, set and read through its pane.
         let marked = tmux
-            .run(
-                &self.socket,
-                &["show-options", "-qv", "-t", &found.id, START_OPTION],
-            )
+            .run(&self.socket, &[
+                "show-options",
+                "-qv",
+                "-t",
+                &found.id,
+                START_OPTION,
+            ])
             .map_err(|failure| failure_text(&failure))?;
         if !marked.trim().is_empty() {
             return Ok(Some("already started".to_owned()));
         }
-        tmux.run(
-            &self.socket,
-            &["set-option", "-t", &found.id, START_OPTION, key],
-        )
+        tmux.run(&self.socket, &[
+            "set-option",
+            "-t",
+            &found.id,
+            START_OPTION,
+            key,
+        ])
         .map_err(|failure| failure_text(&failure))?;
         let address = found.address();
         self.send(&address, command).map(Some)

@@ -78,7 +78,7 @@ def build_binaries(release: bool) -> tuple[Path, Path]:
     if proc.returncode != 0:
         raise RuntimeError(f"cargo build failed with exit code {proc.returncode}")
     profile = "release" if release else "debug"
-    target_root = Path(os.environ["CARGO_TARGET_DIR"]) if os.environ.get("CARGO_TARGET_DIR") else (root / "target")
+    target_root = Path(os.environ["CARGO_TARGET_DIR"]) if os.environ.get("CARGO_TARGET_DIR") else (root.parent.parent / "target")
     target = target_root / profile
     ext = ".exe" if os.name == "nt" else ""
     return target / f"moonmail-test-maild{ext}", target / f"moonmail-bench{ext}"

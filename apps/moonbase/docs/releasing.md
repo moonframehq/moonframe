@@ -2,7 +2,8 @@
 
 Use the [product release guide](../../../docs/monorepo.md#releases) and run
 `just release-product moonbase` from the repository root. The product version
-lives in [Cargo.toml](../Cargo.toml). Existing clients continue to read the
+lives in [Cargo.toml](../crates/moonbase-app/Cargo.toml)
+and in the app's other crates, which must agree. Existing clients continue to read the
 [product releases](https://github.com/moonframehq/moonbase/releases).
 
 ## Verifying a download

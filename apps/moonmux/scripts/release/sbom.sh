@@ -14,5 +14,5 @@ cargo cyclonedx -q --manifest-path Cargo.toml --format json \
     --all-features --target all --spec-version 1.5 --override-filename "$name"
 mv "$name.json" "$out/moonmux-$version.cdx.json"
 # The lockfile must not have moved: the SBOM describes what was built.
-git diff --exit-code -- Cargo.lock
+git diff --exit-code -- ../../Cargo.lock
 ls "$out"

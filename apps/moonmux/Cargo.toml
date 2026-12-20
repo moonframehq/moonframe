@@ -1,20 +1,15 @@
 [package]
-description  = "Moonmux: spaces, tabs and panes of terminals kept by herdr-core or tmux, and the agents in them"
-edition      = "2024"
-license      = "MIT"
-name         = "moonmux"
-publish      = false
-repository   = "https://github.com/moonframehq/moonmux"
-rust-version = "1.100"
-version      = "0.1.0"
+description            = "Moonmux: spaces, tabs and panes of terminals kept by herdr-core or tmux, and the agents in them"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonmux"
+publish.workspace      = true
+repository             = "https://github.com/moonframehq/moonmux"
+rust-version.workspace = true
+version                = "0.1.0"
 
-[lints.rust]
-unsafe_code           = "deny"
-unused_qualifications = "deny"
-
-[lints.clippy]
-expect_used = "deny"
-unwrap_used = "deny"
+[lints]
+workspace = true
 
 [dependencies]
 # Every Moonframe default but `herdr-core`, which is our own feature below:
@@ -22,9 +17,9 @@ unwrap_used = "deny"
 # (`wasm`: the toolbox's `system`, behind `app.system`, and those users
 # add). Leaving a default out takes it from every user of the build, so
 # list each one when Moonframe adds another.
-moonframe  = { default-features = false, features = ["acp", "alacritty", "browser", "chat", "docs", "forge", "git", "markdown", "prose", "shell", "studio", "syntax", "tokio", "updates", "usage", "wasm"], path = "../../crates/moonframe" }
-serde_json = "1"
-tracing    = "0.1"
+moonframe            = { default-features = false, features = ["acp", "alacritty", "browser", "chat", "docs", "forge", "git", "markdown", "prose", "shell", "studio", "syntax", "tokio", "updates", "usage", "wasm"], path = "../../crates/moonframe" }
+serde_json.workspace = true
+tracing.workspace    = true
 
 [features]
 default = ["herdr-core", "tmux"]
@@ -33,15 +28,3 @@ herdr-core = ["moonframe/herdr-core"]
 # Terminals kept by tmux, on the app's own server, and the agents in the
 # user's other tmux servers. Moonframe's tmux backend needs no feature.
 tmux = []
-
-[profile.dev.package."*"]
-# GPUI and Luau are unusably slow unoptimised; keep our own crate
-# debuggable.
-opt-level = 2
-
-[profile.release]
-codegen-units = 16
-lto           = "thin"
-
-# A crate of its own, even inside another's folder.
-[workspace]

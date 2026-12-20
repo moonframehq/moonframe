@@ -4,13 +4,13 @@ license.workspace      = true
 name                   = "moonmail-store"
 publish.workspace      = true
 rust-version.workspace = true
-version.workspace      = true
+version                = "0.1.0"
 
 [dependencies]
 base64.workspace        = true
 flate2.workspace        = true
 html2text.workspace     = true
-mail-parser.workspace   = true
+mail-parser             = { features = ["full_encoding"], workspace = true }
 moonmail-core.workspace = true
 moonmail-mime.workspace = true
 rusqlite.workspace      = true

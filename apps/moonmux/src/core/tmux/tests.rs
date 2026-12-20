@@ -200,22 +200,19 @@ fn panes_on_a_real_server_are_found_typed_into_and_closed() {
     };
     let start = |session: &str| {
         program
-            .run(
-                &server.name,
-                &[
-                    "-f",
-                    "/dev/null",
-                    "new-session",
-                    "-d",
-                    "-s",
-                    session,
-                    "-x",
-                    "80",
-                    "-y",
-                    "24",
-                    "sh",
-                ],
-            )
+            .run(&server.name, &[
+                "-f",
+                "/dev/null",
+                "new-session",
+                "-d",
+                "-s",
+                session,
+                "-x",
+                "80",
+                "-y",
+                "24",
+                "sh",
+            ])
             .map_err(|failure| failure_text(&failure))
     };
     // tmux's `-f` comes before the command; `run` puts `-L` first.
