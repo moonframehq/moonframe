@@ -33,6 +33,8 @@ pub(crate) struct FocusKeys {
     pub(crate) views: Vec<FocusHandle>,
     /// The mod that drew it, whose `update` gets the messages.
     pub(crate) owner: String,
+    /// Optional explicit destination (`to = "provider:..."`) for `keys`.
+    pub(crate) to: Option<String>,
     pub(crate) keys: Keys,
     /// The paint priority of the layer it is drawn in: 0 for the window,
     /// an overlay's inside one, whose backdrop keeps keys from those below.
@@ -91,6 +93,7 @@ impl Painter<'_, '_> {
     pub(super) fn focus_keys(
         &mut self,
         keys: &Keys,
+        to: Option<&str>,
         views: Vec<FocusHandle>,
         place: &Place<'_>,
         cx: Cx,
@@ -103,6 +106,7 @@ impl Painter<'_, '_> {
             focus: focus.clone(),
             views,
             owner: place.owner.to_owned(),
+            to: to.map(str::to_owned),
             keys: keys.clone(),
             layer: self.layer,
         });

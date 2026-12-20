@@ -77,7 +77,7 @@ impl Mail {
         }
         self.certificates.apply_approved(&mut account);
         // OAuth grants must never be sent to manually substituted hosts.
-        if action == "login" {
+        if action == "login" && account.transport != moonmail_network::Transport::Graph {
             let preset = Account::preset(provider, &email)?;
             anyhow::ensure!(
                 account.imap_host == preset.imap_host
@@ -103,6 +103,8 @@ impl Mail {
             } else {
                 if provider == moonmail_network::Provider::Fastmail {
                     auth.authorize_fastmail(&email, account.transport)?;
+                } else if provider == moonmail_network::Provider::Microsoft {
+                    auth.authorize_microsoft(&email, account.transport)?;
                 } else {
                     auth.authorize_provider(provider, &email)?;
                 }
@@ -144,10 +146,15 @@ pub(super) fn configured(
             }
         };
         account.transport = match value("transport") {
-            "" | "imap" => moonmail_network::Transport::Imap,
+            "" => account.transport,
+            "imap" => moonmail_network::Transport::Imap,
             "jmap" => moonmail_network::Transport::Jmap,
+            "graph" => moonmail_network::Transport::Graph,
             _ => bail!("Unknown mail transport"),
         };
+        if account.transport == moonmail_network::Transport::Graph {
+            account.sent_copy = moonmail_network::SentCopy::Server;
+        }
         account.imap_host = value("imap_host").to_owned();
         account.smtp_host = value("smtp_host").to_owned();
         account.imap_port = value("imap_port").parse().context("Invalid IMAP port")?;

@@ -5,6 +5,7 @@ mod account_connection;
 mod address_pattern;
 mod attached_message;
 mod auth;
+mod blocked;
 mod certificate_probe;
 mod certificate_trust;
 mod composition;
@@ -15,6 +16,7 @@ mod error;
 mod folder_operations;
 mod folders;
 mod forwarding;
+pub mod graph;
 mod identities;
 mod idle;
 mod imap_copy;
@@ -52,7 +54,11 @@ pub use {
     account::{Account, JmapAuth, Provider, SentCopy, TlsMode, Transport, validate_address},
     account_connection::check_account,
     address_pattern::AddressPattern,
-    auth::{Auth, AuthError, LoginSecret, calendar_key, has_packaged_google_client, oauth_bearer},
+    auth::{
+        Auth, AuthError, LoginSecret, MICROSOFT_GRAPH_SCOPES, calendar_key,
+        has_packaged_google_client, oauth_bearer,
+    },
+    blocked::{BlockedError, BlockedReason, Service, ServiceBlockTracker},
     certificate_probe::{CertificateDetails, probe_certificates},
     certificate_trust::{
         CertificateError, CertificatePin, certificate_refused, fingerprint,
@@ -65,7 +71,7 @@ pub use {
     credentials::{CredentialStore, Keychain, KeychainError},
     delivery::{
         DeliveryError, DeliveryResult, send_queued, send_queued_with, send_queued_with_writer,
-        send_smtp_with, transmit_queued,
+        send_smtp_with, send_smtp_with_graph_fallback, transmit_queued,
     },
     error::{Error, Result},
     forwarding::{attached_message_name, compose_forward, compose_forward_as_attachment},

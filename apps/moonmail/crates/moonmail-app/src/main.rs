@@ -7,6 +7,7 @@ mod cli;
 mod columns;
 mod composer_windows;
 mod date_format;
+mod diagnostics;
 mod file_export;
 mod fonts;
 mod forward;
@@ -30,6 +31,7 @@ mod page;
 mod perf;
 mod provider;
 mod reader_backend;
+mod reader_cache;
 mod reader_calendar;
 mod reader_highlight;
 mod reader_message;
@@ -134,6 +136,38 @@ fn run() -> Result<ExitCode> {
             return Ok(ExitCode::SUCCESS);
         },
         Some("agent") => return Ok(agent::cli::run(&root, &args[1..])),
+        Some("diagnostics") => {
+            let profile = if std::env::var_os("MOONMAIL_DEMO").is_some() {
+                diagnostics::Profile::Demo
+            } else if moonmail_network::READ_ONLY_BUILD {
+                diagnostics::Profile::ReadOnly
+            } else {
+                diagnostics::Profile::Normal
+            };
+            let logs_dir = diagnostics::logs_dir(profile);
+            let redactor = diagnostics::redact::Redactor::new();
+            if let Some(flag) = args.get(1) {
+                if flag == "--bundle" {
+                    let output = args
+                        .get(2)
+                        .map(std::path::PathBuf::from)
+                        .unwrap_or_else(|| {
+                            logs_dir.join(format!(
+                                "moonmail-diagnostics-{}.txt",
+                                chrono::Utc::now().format("%Y%m%d-%H%M%SZ")
+                            ))
+                        });
+                    let written =
+                        diagnostics::bundle::write_bundle(&logs_dir, profile, &output, &redactor)?;
+                    println!("Wrote redacted diagnostics bundle to {}", written.display());
+                    return Ok(ExitCode::SUCCESS);
+                }
+                anyhow::bail!("Usage: moonmail diagnostics [--bundle OUTPUT_PATH]");
+            }
+            let summary = diagnostics::bundle::DiagnosticsSummary::gather(&logs_dir, profile);
+            print!("{}", summary.render(&redactor));
+            return Ok(ExitCode::SUCCESS);
+        },
         Some("mcp") => {
             let auth = agent::mcp::parse_auth(&args[1..])?;
             let stdin = std::io::stdin();
@@ -193,6 +227,41 @@ fn run() -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     let demo = !packaging && (check || std::env::var_os("MOONMAIL_DEMO").is_some());
+    let profile = if demo {
+        diagnostics::Profile::Demo
+    } else if moonmail_network::READ_ONLY_BUILD {
+        diagnostics::Profile::ReadOnly
+    } else {
+        diagnostics::Profile::Normal
+    };
+    let logs_dir = if temporary.is_some() {
+        root.join("logs")
+    } else {
+        diagnostics::logs_dir(profile)
+    };
+    if !check && !packaging {
+        diagnostics::crash::install(
+            logs_dir.clone(),
+            diagnostics::crash::CrashContext::current(profile),
+        );
+    }
+    let prior_crash = if !check && !packaging {
+        diagnostics::crash::note_unseen_crash(&logs_dir)
+    } else {
+        None
+    };
+    let watchdog = if !check && !packaging {
+        diagnostics::watchdog::HangWatchdog::start(diagnostics::watchdog::WatchdogConfig::new(
+            logs_dir.clone(),
+            profile,
+        ))
+        .ok()
+    } else {
+        None
+    };
+    let watchdog_handle = watchdog
+        .as_ref()
+        .map(diagnostics::watchdog::HangWatchdog::handle);
     if demo {
         moonmail_store::seed_demo(
             &mut moonmail_store::Archive::open(&root)?,
@@ -204,12 +273,15 @@ fn run() -> Result<ExitCode> {
     let icon = fonts::Preferences::load(&root)
         .map(|preferences| preferences.app_icon)
         .unwrap_or_default();
+    let (log_layer, log_guard) = diagnostics::logger::layer(logs_dir);
     let mut app = Moonframe::new(if demo { "moonmail-demo" } else { "moonmail" })
         .title("Moonmail")
         .app_id("dev.moonmail.app")
         .version(env!("CARGO_PKG_VERSION"))
         .icon(icon.png())
         .keep(["feedback"])
+        .log_layer(log_layer)
+        .visible_mods_only(true)
         .assets(AppAssets)
         .embedded_app::<AppFiles>()
         .project_dir(env!("CARGO_MANIFEST_DIR"));
@@ -230,6 +302,8 @@ fn run() -> Result<ExitCode> {
         });
     let documents = reader_backend::DocumentSlot::default();
     let view_documents = documents.clone();
+    let web_documents = moonframe::WebDocumentSlot::default();
+    let view_web_documents = web_documents.clone();
     let outbox_documents = reader_backend::DocumentSlot::default();
     let view_outbox = outbox_documents.clone();
     let font_documents = reader_backend::DocumentSlot::default();
@@ -243,9 +317,12 @@ fn run() -> Result<ExitCode> {
         linux_menu::Bar::new(init.props(), window, cx)
     });
     let (app, windows) = composer_windows::Windows::install(app)?;
-    Ok(app
+    let code = app
         .view("mail-reader", move |init, _, cx| {
             native_reader::ReaderView::new(view_documents.clone(), init.props(), cx)
+        })
+        .view("mail-webkit-reader", move |init, window, cx| {
+            moonframe::WebDocumentView::new(view_web_documents.clone(), init.props(), window, cx)
         })
         .view("outbox-reader", move |init, _, cx| {
             native_reader::ReaderView::new(view_outbox.clone(), init.props(), cx)
@@ -258,16 +335,25 @@ fn run() -> Result<ExitCode> {
             provider::CalendarProvider::new(calendar.clone())
         })
         .native("mail", move || {
-            provider::Mail::new(root.clone(), demo)
+            let mut mail = provider::Mail::new(root.clone(), demo)
                 .with_calendar(mail_calendar.clone())
                 .with_composers(windows.clone())
                 .with_font_config(font_config.clone())
                 .with_documents(documents.clone())
+                .with_web_documents(web_documents.clone())
                 .with_outbox_documents(outbox_documents.clone())
                 .with_font_documents(font_documents.clone())
                 .with_sync_slice(sync_for_mail.clone())
+                .with_prior_crash(prior_crash.clone());
+            if let Some(handle) = &watchdog_handle {
+                mail = mail.with_watchdog(handle.clone());
+            }
+            mail
         })
-        .run())
+        .run();
+    drop(watchdog);
+    drop(log_guard);
+    Ok(code)
 }
 
 fn main() -> ExitCode {

@@ -51,6 +51,7 @@ impl Mail {
             self.clear_checked();
             self.related_focus = false;
         }
+        self.update_outbox_active(&action);
         match action.as_str() {
             "calendar_open" | "calendar_attach" | "calendar_folder" | "calendar_load"
             | "calendar_connect" | "calendar_invite" | "calendar_accept" => {
@@ -637,6 +638,7 @@ impl Mail {
                 settings.layout = layout;
                 settings.save(&self.root)?;
                 self.preferences = settings;
+                self.reader_cache.invalidate_all();
                 if zen_changed {
                     self.mark_list_dirty();
                 }
@@ -745,10 +747,12 @@ impl Mail {
                 self.collapsed_branches.clear();
                 self.expanded.clear();
                 self.preferences = settings;
+                self.reader_cache.invalidate_all();
                 if zen_changed {
                     self.mark_list_dirty();
                 }
                 self.configure_workers()?;
+                self.refresh()?;
                 // Re-render without treating a preference change as reading mail.
                 if let Some(id) = self.selected.as_ref().map(|detail| detail.summary.id) {
                     let mark_read = self.preferences.mark_read;
@@ -756,8 +760,6 @@ impl Mail {
                     let result = self.select(id, false);
                     self.preferences.mark_read = mark_read;
                     result?;
-                } else {
-                    self.refresh()?;
                 }
                 if let Some(id) = self.outbox_reader.id {
                     self.select_outbox(id)?;
@@ -791,7 +793,11 @@ impl Mail {
                 }
             },
             "move" => {
-                self.navigate_message(text("value") == "up")?;
+                if self.outbox_active {
+                    self.handle_outbox("outbox_move", &message)?;
+                } else {
+                    self.navigate_message(text("value") == "up")?;
+                }
             },
             "star" | "unread" => {
                 if let Some(detail) = &self.selected {

@@ -103,6 +103,8 @@ fn clicks_leave_counts_correspondence_and_large_originals_to_threads() -> Result
     // other, and the worker's count agrees.
     assert_eq!(mail.snapshot()?["scope_count"]["unread"], 0);
 
+    // Exercise the cold-miss path (not served from neighbor prefetch cache).
+    mail.reader_cache.invalidate_all();
     mail.select(large, true)?;
     assert_eq!(
         mail.counts_generation, generation,
@@ -203,9 +205,10 @@ fn async_reader_and_search_workers_coalesce_latest_requests() -> Result<()> {
         Ok(mail.archive()?.index_work(10)?.is_empty())
     })?;
 
-    // Rapid clicks coalesce on ReaderWorker (latest-selection-wins) and return immediately.
+    // Rapid cold clicks coalesce on ReaderWorker (latest-selection-wins) and return immediately.
     mail.select(m1, true)?;
     mail.select(m2, true)?;
+    mail.reader_cache.invalidate_all();
     mail.select(m3, true)?;
     assert_eq!(mail.selected.as_ref().map(|d| d.summary.id), Some(m3));
     assert!(

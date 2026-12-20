@@ -242,6 +242,8 @@ local function zen_reader_view(ctx)
 		ui.column { grow = true,
 			if mail.preferences and mail.preferences.reader_renderer == "native" or (mail.security or {}).in_memory then
 				ui.view { name = "mail-reader", id = "message-reader-native", props = { revision = mail.reader_revision, rich = state.rich and reader_msg.html } }
+			elseif (mail.html_url or "") == "" and (mail.plain_url or "") == "" then
+				ui.view { name = "mail-webkit-reader", id = "message-reader-webkit", props = { revision = mail.reader_revision, rich = state.rich and reader_msg.html } }
 			else
 				ui.browser { id = "message-reader", url = if state.rich and mail.html_url ~= "" then mail.html_url else mail.plain_url }
 		},
@@ -410,6 +412,7 @@ return component {
 		else
 			local has_pages = m.has_pages
 			tray_body = ui.column { grow = true, gap = "none", style = { padding = { 8, 0, 0, 0 } },
+				keys = { up = { action = "move", value = "up" }, down = { action = "move", value = "down" } }, to = "provider:mail",
 				(not outgoing and ctx.first_sync) or zen_rows(m.items, m.anchor, m.key, outgoing, m.list_scroll_to, not outgoing and m.date_asc, m.opt_mut),
 				if has_pages then
 					ui.row { height = 34, shrink = false, align = "center", class = "zen-list-footer",

@@ -102,8 +102,10 @@ end
 
 local function mail_view(mail)
 	local checked = {}
-	for _, row in mail.rows or {} do
-		if row.checked then table.insert(checked, tostring(row.id)) end
+	if (mail.checked_count or 0) > 0 then
+		for _, id in mail.move_selection or {} do
+			table.insert(checked, tostring(id))
+		end
 	end
 	table.sort(checked)
 	local parts = {}

@@ -80,6 +80,7 @@ local function build_mail_body(ctx)
 	local mail_body
 	if effective_position == "left" then
 		local mail_app_list_pane = ui.column { grow = true, gap = "none",
+			keys = { up = { action = "move", value = "up" }, down = { action = "move", value = "down" } }, to = "provider:mail",
 			list.left_list_header(state, mail, outgoing),
 			(not outgoing and ctx.first_sync) or list.mail_app_rows(m.items, m.anchor, m.main_multi, m.key, m.threaded, outgoing, m.list_font_size, m.list_scroll_to, not outgoing and m.date_asc, m.opt_mut),
 			list_footer,
@@ -95,6 +96,7 @@ local function build_mail_body(ctx)
 		}
 	else
 		local message_list_pane = ui.column { grow = true, gap = "none",
+			keys = { up = { action = "move", value = "up" }, down = { action = "move", value = "down" } }, to = "provider:mail",
 			m.list_header,
 			(not outgoing and ctx.first_sync) or list.rows(m.items, m.anchor, m.main_multi, false, m.key, m.threaded, m.list_columns, outgoing, m.list_font_size, m.list_scroll_to, not outgoing and m.date_asc, false, m.opt_mut),
 			list_footer,

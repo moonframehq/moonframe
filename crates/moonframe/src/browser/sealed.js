@@ -243,6 +243,22 @@
         if (editable) body.setAttribute("contenteditable", "true");
         else body.removeAttribute("contenteditable");
       },
+      replace: (payload) => {
+        if (!payload || typeof payload !== "object") return;
+        if (typeof payload.style === "string") {
+          let el = document.getElementById("__moonframe_style");
+          if (!el) {
+            el = document.createElement("style");
+            el.id = "__moonframe_style";
+            (document.head || document.documentElement).appendChild(el);
+          }
+          if (el.textContent !== payload.style) el.textContent = payload.style;
+        }
+        if (typeof payload.body === "string" && document.body) {
+          document.body.innerHTML = payload.body;
+          window.scrollTo(0, 0);
+        }
+      },
     }),
   });
 })();

@@ -627,6 +627,8 @@ return component {
 				if #(mail.thread_warnings or {}) > 0 then ui.text { table.concat(mail.thread_warnings, "\n"), size = "small", tone = "muted" } else nil,
 				ui.column { grow = true, if mail.preferences and mail.preferences.reader_renderer == "native" or (mail.security or {}).in_memory then
 					ui.view { name = "mail-reader", id = "message-reader-native", props = { revision = mail.reader_revision, rich = state.rich and reader_msg.html } }
+				elseif (mail.html_url or "") == "" and (mail.plain_url or "") == "" then
+					ui.view { name = "mail-webkit-reader", id = "message-reader-webkit", props = { revision = mail.reader_revision, rich = state.rich and reader_msg.html } }
 				else ui.browser { id = "message-reader", url = if state.rich and mail.html_url ~= "" then mail.html_url else mail.plain_url } },
 			} else ui.column { class = "form", ui.text { "No message selected", tone = "muted" } }
 		end

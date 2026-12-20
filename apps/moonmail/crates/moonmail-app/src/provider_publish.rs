@@ -207,8 +207,13 @@ impl Mail {
                 && (folder.epoch > 0
                     || accounts.iter().any(|a| {
                         a.email == folder.account
-                            && a.transport == moonmail_network::Transport::Jmap
-                    }) && archive.is_jmap_folder(folder.id)?)
+                            && matches!(
+                                a.transport,
+                                moonmail_network::Transport::Jmap
+                                    | moonmail_network::Transport::Graph
+                            )
+                    }) && (archive.is_jmap_folder(folder.id)?
+                        || archive.is_graph_folder(folder.id)?))
             {
                 let (upper, selected_uid) = archive.deletion_bounds(
                     folder.id,

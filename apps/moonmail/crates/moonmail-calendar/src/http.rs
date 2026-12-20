@@ -9,6 +9,12 @@ pub enum Error {
     Http(#[from] reqwest::Error),
     #[error("Calendar server returned HTTP {0}")]
     Status(reqwest::StatusCode),
+    #[error("Calendar delta cursor expired")]
+    CursorExpired,
+    #[error("Calendar server throttled the request")]
+    Throttled(Option<u64>),
+    #[error(transparent)]
+    Blocked(#[from] moonmail_network::BlockedError),
     #[error("{0}")]
     Invalid(&'static str),
     #[error("Invalid calendar URL")]

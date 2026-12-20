@@ -28,6 +28,7 @@ impl Mail {
         };
         self.saved_predicate = saved;
         self.active_saved_search = None;
+        self.outbox_active = false;
         self.partition_selection = None;
         self.partition_after = None;
         self.partition_panel = false;

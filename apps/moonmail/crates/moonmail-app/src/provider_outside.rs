@@ -196,6 +196,7 @@ impl Mail {
         if version == self.outside.version {
             return Ok(false);
         }
+        let _watchdog_guard = self.arm_watchdog_for_work();
         self.outside.version = version;
         if let Some(worker) = &self.hooks.worker {
             worker.wake();
