@@ -74,6 +74,9 @@ impl Drop for Mail {
     /// 3. Drain any queued interactive `write_high` mutations and run a zero-wait
     ///    WAL checkpoint on `ArchiveWriter`, bounded to 50 ms total.
     fn drop(&mut self) {
+        if let Some(watchdog) = self.watchdog.take() {
+            watchdog.set_idle();
+        }
         self.workers.stop_and_detach();
         self.stop_hooks();
         self.maildir = None;
@@ -98,11 +101,39 @@ impl Drop for Mail {
     }
 }
 
+impl Mail {
+    fn beat_watchdog(&mut self, phase: &str) {
+        let Some(watchdog) = &self.watchdog else {
+            return;
+        };
+        let due = self
+            .last_watchdog_beat
+            .is_none_or(|at| at.elapsed() >= crate::diagnostics::watchdog::HEARTBEAT_INTERVAL);
+        if due {
+            watchdog.beat(phase);
+            self.last_watchdog_beat = Some(std::time::Instant::now());
+        }
+    }
+}
+
 impl Native for Mail {
     fn start(&mut self, host: &Handle) -> std::result::Result<(), String> {
-        self.initialize()
+        let _guard = self.watchdog.as_ref().map(|w| w.enter("start"));
+        if let Some(report) = self.prior_crash_report.take() {
+            tracing::warn!(
+                target: "moonmail::diagnostics",
+                report = %report.display(),
+                "previous Moonmail run recorded a crash report"
+            );
+        }
+        let result = self
+            .initialize()
             .and_then(|()| self.publish(host))
-            .map_err(|error| format!("{error:#}"))
+            .map_err(|error| format!("{error:#}"));
+        if result.is_ok() {
+            self.beat_watchdog("ready");
+        }
+        result
     }
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
@@ -121,6 +152,10 @@ impl Native for Mail {
             .and_then(Data::as_str)
             .unwrap_or_default()
             .to_owned();
+        let _guard = self
+            .watchdog
+            .as_ref()
+            .map(|w| w.enter(&format!("action:{action}")));
         let had_error = !self.error.is_empty();
         if action != "toggle_scramble" {
             self.error.clear();
@@ -209,6 +244,8 @@ impl Native for Mail {
     }
 
     fn tick(&mut self, host: &Handle) {
+        let _guard = self.watchdog.as_ref().map(|w| w.enter("tick"));
+        self.beat_watchdog("tick");
         // Names the step when a tick stalls the UI thread.
         let mut laps = crate::perf::Laps::new("tick").quiet();
         let mut mail_changed = false;

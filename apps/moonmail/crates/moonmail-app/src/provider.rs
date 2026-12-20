@@ -308,6 +308,9 @@ pub struct Mail {
     reader_view_dirty: bool,
     snapshot_seq: u64,
     related_cache: relationships::RelatedCache,
+    watchdog: Option<crate::diagnostics::watchdog::WatchdogHandle>,
+    last_watchdog_beat: Option<std::time::Instant>,
+    prior_crash_report: Option<PathBuf>,
 }
 
 impl Mail {
@@ -432,6 +435,9 @@ impl Mail {
             reader_view_dirty: false,
             snapshot_seq: 0,
             related_cache: Default::default(),
+            watchdog: None,
+            last_watchdog_beat: None,
+            prior_crash_report: None,
         }
     }
 
@@ -452,6 +458,16 @@ impl Mail {
 
     pub fn with_sync_slice(mut self, slice: crate::sync_slice::SyncSlice) -> Self {
         self.sync_slice = Some(slice);
+        self
+    }
+
+    pub fn with_watchdog(mut self, handle: crate::diagnostics::watchdog::WatchdogHandle) -> Self {
+        self.watchdog = Some(handle);
+        self
+    }
+
+    pub fn with_prior_crash(mut self, path: Option<PathBuf>) -> Self {
+        self.prior_crash_report = path;
         self
     }
 
