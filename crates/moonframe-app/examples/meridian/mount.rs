@@ -1,7 +1,7 @@
 //! A view of Studio's transport, hosted in the Artwork tool strip.
 use {
     super::{
-        Data, SHELL,
+        Data,
         sound::{self, Deck},
     },
     moonframe_desktop::{
@@ -17,6 +17,7 @@ pub(super) const HEIGHT: i32 = 68;
 pub(super) struct Controls {
     export: LocalComponent<TransportCommand>,
     id: MountId,
+    viewer: InstanceId,
     sound: Data,
     visible: bool,
     // One command per displayed transport state. The playhead may advance
@@ -26,9 +27,10 @@ pub(super) struct Controls {
 }
 
 impl Controls {
-    pub(super) fn new(deck: &Deck) -> Result<Self, Error> {
+    pub(super) fn new(viewer: InstanceId) -> Result<Self, Error> {
         use TransportCommandKind::*;
-        let (fields, values) = deck
+        // Seed the schema only. Desk publishes the live deck before first delivery.
+        let (fields, values) = Deck::default()
             .projection()
             .map(|(key, v)| (key.to_owned(), v))
             .unzip();
@@ -52,7 +54,7 @@ impl Controls {
             commands: vec![Pause, Resume, Seek, Stop],
         };
         let binding = MountBinding {
-            viewer: InstanceId::new(SHELL)?,
+            viewer: viewer.clone(),
             allowed_commands: spec.commands.iter().copied().collect(),
             supported_versions: 1..=1,
             visible: false,
@@ -61,6 +63,7 @@ impl Controls {
         let id = export.mount(binding)?;
         Ok(Self {
             export,
+            viewer,
             id,
             sound: Data::Nil,
             visible: false,
@@ -141,11 +144,17 @@ impl Controls {
             _ => return Err(Error::Invalid),
         };
         // Only SHELL reaches Desk::event. The message cannot name another viewer.
-        self.export
-            .dispatch(&self.id, SHELL, 1, self.delivered, command, |command| {
+        self.export.dispatch(
+            &self.id,
+            self.viewer.as_str(),
+            1,
+            self.delivered,
+            command,
+            |command| {
                 deck.transport(command);
                 Ok(())
-            })
+            },
+        )
     }
 }
 

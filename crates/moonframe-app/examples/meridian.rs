@@ -80,7 +80,7 @@ impl Desk {
             moving: None,
             pulling: false,
             sound: sound::Deck::default(),
-            tray: shelf::Tray::new().ok(),
+            tray: None,
             controls: None,
             pinned: false,
             collapsed: false,
@@ -88,6 +88,9 @@ impl Desk {
             menu: "",
             notice: "",
         };
+        if desk.restart().is_err() {
+            desk.notice = "Studio offline · Retry in Launch";
+        }
         desk.arrange();
         desk.layout.focus(WindowId(1));
         desk
@@ -201,9 +204,39 @@ impl Desk {
         self.storage = storage;
     }
 
+    fn studio(&self) -> &str {
+        self.tray
+            .as_ref()
+            .and_then(shelf::Tray::instance)
+            .unwrap_or("")
+    }
+
+    fn disconnect_studio(&mut self) -> Result<(), Error> {
+        // The deck owns the output stream. Dropping it stops playback even
+        // when reacquiring the recorder fails. Keep the slot and layout.
+        if let Some(view) = self.controls.take() {
+            view.close();
+        }
+        self.sound = sound::Deck::default();
+        self.collapsed = false;
+        self.menu = "";
+        if let Some(tray) = &mut self.tray {
+            tray.stop()?;
+        }
+        Ok(())
+    }
+
+    fn restart(&mut self) -> Result<(), Error> {
+        self.disconnect_studio()?;
+        if self.tray.is_none() {
+            self.tray = Some(shelf::Tray::new()?);
+        }
+        self.tray.as_mut().ok_or(Error::Unavailable)?.start()
+    }
+
     fn pin(&mut self, pinned: bool) -> Result<(), Error> {
         if pinned && self.controls.is_none() {
-            self.controls = Some(mount::Controls::new(&self.sound)?);
+            self.controls = Some(self.tray.as_ref().ok_or(Error::Unavailable)?.connect()?);
         } else if !pinned && let Some(view) = self.controls.take() {
             view.close();
         }
@@ -352,7 +385,25 @@ impl Desk {
 
     fn handle(&mut self, m: &Data) -> bool {
         let action = m.get("action").and_then(Data::as_str);
+        // A delayed callback must never attach to a replacement recorder,
+        // including a Connect click captured before the restart.
+        let studio = m.get("studio").and_then(Data::as_str);
+        if studio.is_some_and(|id| id != self.studio()) {
+            return false;
+        }
         match action {
+            Some("restart") if studio.is_some() => {
+                self.notice = match self.restart() {
+                    Ok(()) => "Studio restarted · Playback stopped",
+                    Err(_) => "Studio offline · Retry in Launch",
+                };
+            },
+            Some("sound" | "stage" | "pin" | "collapse" | "transport")
+                if studio.is_none_or(str::is_empty) =>
+            {
+                return false;
+            },
+            Some("close") if studio.is_none() => return false,
             Some("resize") => return self.resize(number(m, "width"), number(m, "height")),
             Some("launcher" | "shelf") => {
                 let next = if action == Some("launcher") {
@@ -381,6 +432,7 @@ impl Desk {
                 }
             },
             Some(op @ ("pin" | "close")) => {
+                self.notice = "";
                 if self.pin(op == "pin").is_err() {
                     self.notice = "Recorder unavailable";
                 }
@@ -498,16 +550,21 @@ impl Desk {
     fn capture(&mut self) {
         match std::env::var("MERIDIAN_START").as_deref() {
             Ok("launcher") => self.menu = "launcher",
-            Ok(mode @ ("shelf" | "mounted")) => {
+            Ok(mode @ ("shelf" | "mounted" | "restart")) => {
+                let studio = Data::from(self.studio());
                 self.peek();
                 self.event(&Data::map([
                     ("action", "sound".into()),
+                    ("studio", studio.clone()),
                     ("id", int(5)),
                     ("op", "track".into()),
                     ("track", int(2)),
                 ]));
-                self.event(&Data::map([("action", "stage".into())]));
-                if mode == "mounted" {
+                self.event(&Data::map([
+                    ("action", "stage".into()),
+                    ("studio", studio.clone()),
+                ]));
+                if mode != "shelf" {
                     self.cancel();
                     let items = self.tray.as_ref().map(shelf::Tray::snapshot);
                     if let Some(Data::List(items)) = items
@@ -518,6 +575,12 @@ impl Desk {
                             ("item", id.clone()),
                         ]));
                         self.event(&Data::map([("action", "focus".into()), ("id", int(3))]));
+                        if mode == "restart" {
+                            self.event(&Data::map([
+                                ("action", "restart".into()),
+                                ("studio", studio),
+                            ]));
+                        }
                     }
                 }
             },
@@ -561,6 +624,7 @@ impl Desk {
             ("tab", int(TAB)),
             ("split", l.dragging().into()),
             ("pulling", self.pulling.into()),
+            ("studio", self.studio().into()),
             ("sound", self.sound.snapshot()),
             (
                 "tracks",

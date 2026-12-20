@@ -8,6 +8,9 @@ use {
     std::time::Instant,
 };
 
+#[path = "restart.rs"]
+mod restart;
+
 struct Scene {
     app: Workspace,
     desk: Desk,
@@ -103,13 +106,15 @@ impl Scene {
     }
 
     fn key(&mut self, key: &str) {
+        let shift = key.starts_with("shift-");
+        let key = key.strip_prefix("shift-").unwrap_or(key);
         let pressed = Pressed {
             key,
             text: None,
             cmd: key != "escape",
             ctrl: false,
             alt: false,
-            shift: false,
+            shift,
         };
         let msg = self
             .app
