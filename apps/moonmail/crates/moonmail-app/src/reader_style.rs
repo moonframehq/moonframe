@@ -77,11 +77,19 @@ fn shadow(value: &str) -> Option<String> {
 
 fn property(name: &str, value: &str) -> Option<String> {
     match (name, value) {
-        ("text-align", "left" | "right" | "center" | "justify")
+        ("text-align", "left" | "right" | "center" | "justify" | "start" | "end")
         | ("font-weight", "normal" | "bold" | "400" | "500" | "600" | "700" | "800")
         | ("font-style", "italic" | "normal")
+        | ("text-decoration", "none" | "underline" | "line-through")
+        | ("text-transform", "none" | "uppercase" | "lowercase" | "capitalize")
+        | ("vertical-align", "top" | "middle" | "bottom" | "baseline")
+        | ("overflow-wrap" | "word-wrap", "normal" | "break-word" | "anywhere")
+        | ("word-break", "normal" | "break-all" | "break-word")
+        | ("overflow", "visible" | "hidden")
+        | ("font-family", "sans-serif" | "serif" | "monospace")
         | ("border-collapse", "collapse" | "separate")
-        | ("display", "none" | "block" | "inline-block") => Some(value.into()),
+        | ("display", "none" | "block" | "inline-block" | "flex") => Some(value.into()),
+        ("letter-spacing", _) => pixels(value, 16),
         ("color" | "background-color" | "background", _) => color(value),
         ("border" | "border-top" | "border-right" | "border-bottom" | "border-left", _) => {
             border(value)

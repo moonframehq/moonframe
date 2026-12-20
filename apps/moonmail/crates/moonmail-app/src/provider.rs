@@ -83,6 +83,9 @@ mod reader;
 #[cfg(all(feature = "capture", target_os = "macos"))]
 #[path = "provider_reader_bench.rs"]
 pub(crate) mod reader_bench;
+#[cfg(feature = "capture")]
+#[path = "provider_reader_fidelity.rs"]
+pub(crate) mod reader_fidelity;
 #[path = "provider_reader_view.rs"]
 mod reader_view;
 #[path = "provider_relationships.rs"]

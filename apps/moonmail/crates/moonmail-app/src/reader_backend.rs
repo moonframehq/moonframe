@@ -14,8 +14,9 @@ use {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Renderer {
+    #[cfg_attr(not(target_os = "macos"), default)]
     Native,
-    #[default]
+    #[cfg_attr(target_os = "macos", default)]
     Webkit,
 }
 

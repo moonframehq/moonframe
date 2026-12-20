@@ -100,21 +100,26 @@ impl Mail {
         let opened = self.security.view(detail);
         let detail = opened.as_ref().unwrap_or(detail);
 
-        let rich = detail.html.as_deref().map(|s| {
-            crate::page::sanitize_images(
-                s,
-                self.image_state.embedded.clone(),
-                self.image_state.remote.clone(),
-            )
-        });
-        let fragments = self.reader_fragments(detail, rich);
-        let font = &self.reader_font();
         // Opened (decrypted) content never reaches WebKit, which writes files.
         let renderer = if opened.is_some() {
             Renderer::Native
         } else {
             self.preferences.reader_renderer
         };
+        let rich = detail.html.as_deref().map(|s| match renderer {
+            Renderer::Native => crate::page::sanitize_images_for_native(
+                s,
+                self.image_state.embedded.clone(),
+                self.image_state.remote.clone(),
+            ),
+            Renderer::Webkit => crate::page::sanitize_images(
+                s,
+                self.image_state.embedded.clone(),
+                self.image_state.remote.clone(),
+            ),
+        });
+        let fragments = self.reader_fragments(detail, rich);
+        let font = &self.reader_font();
         match renderer {
             Renderer::Native => {
                 let plain = if fragments.plain_is_text {

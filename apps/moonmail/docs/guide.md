@@ -241,12 +241,12 @@ menu to go to the first, previous, or next page of messages.
 
 **Settings → Reading & Lists → Message renderer** changes the open message immediately.
 The choice is stored as `"reader_renderer": "native"` or `"reader_renderer": "webkit"`
-in the archive’s `preferences.json`. Existing and new profiles default to WebKit.
-Native draws selectable text, headings, table rows and styled boxes directly in GPUI.
-It keeps the selected message in memory. Complex layouts can differ from WebKit,
-and oversized or deeply nested documents fall back to text. Both renderers block
-remote resources. Local CID images (parts of the message itself) are shown
-automatically; remote images still need **Load images**.
+in the archive’s `preferences.json`. Linux and Windows default to Native; macOS defaults
+to WebKit while Native can be selected in Settings. Native lays out HTML and CSS off the
+UI thread with vendored BSD-3-Clause `litehtml` and draws flat display primitives directly
+in GPUI, keeping the selected message in memory with clickable external links and text
+selection. Both renderers block remote resources by default. Local CID images (parts of
+the message itself) are shown automatically; remote images still need **Load images**.
 
 **Settings → Reading & Lists → Message columns** controls main-list column order,
 visibility, and widths. From, Date, and To can be hidden; Subject stays visible
