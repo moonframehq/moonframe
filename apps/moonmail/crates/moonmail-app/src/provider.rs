@@ -316,6 +316,11 @@ pub struct Mail {
     reader_view_dirty: bool,
     snapshot_seq: u64,
     related_cache: relationships::RelatedCache,
+    watchdog: Option<crate::diagnostics::watchdog::WatchdogHandle>,
+    last_watchdog_beat: Option<std::time::Instant>,
+    last_watchdog_activity: Option<std::time::Instant>,
+    watchdog_idle: bool,
+    prior_crash_report: Option<PathBuf>,
 }
 
 impl Mail {
@@ -445,6 +450,11 @@ impl Mail {
             reader_view_dirty: false,
             snapshot_seq: 0,
             related_cache: Default::default(),
+            watchdog: None,
+            last_watchdog_beat: None,
+            last_watchdog_activity: None,
+            watchdog_idle: true,
+            prior_crash_report: None,
         }
     }
 
@@ -468,6 +478,19 @@ impl Mail {
         self
     }
 
+    pub(crate) fn with_watchdog(
+        mut self,
+        handle: crate::diagnostics::watchdog::WatchdogHandle,
+    ) -> Self {
+        self.watchdog = Some(handle);
+        self
+    }
+
+    pub(crate) fn with_prior_crash(mut self, path: Option<PathBuf>) -> Self {
+        self.prior_crash_report = path;
+        self
+    }
+
     pub fn with_web_documents(mut self, slot: moonframe::WebDocumentSlot) -> Self {
         self.web_documents = slot;
         self.web_documents_attached = true;
@@ -483,7 +506,6 @@ impl Mail {
         self.wake = wake;
         self
     }
-
     #[cfg(test)]
     pub fn with_page_size(mut self, size: usize) -> Self {
         self.page_size = size.max(1);

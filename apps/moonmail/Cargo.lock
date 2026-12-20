@@ -5887,6 +5887,7 @@ dependencies = [
  "moonmail-store",
  "open",
  "percent-encoding",
+ "regex",
  "reqwest",
  "rpassword",
  "rusqlite",
@@ -5899,6 +5900,7 @@ dependencies = [
  "tokio",
  "toml 1.2.0+spec-1.1.0",
  "tracing",
+ "tracing-subscriber",
  "url",
  "uuid",
  "winapi-util",
@@ -5908,12 +5910,21 @@ dependencies = [
 name = "moonmail-bench"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "chrono",
  "criterion",
  "moonmail-core",
  "moonmail-mime",
+ "moonmail-network",
  "moonmail-search",
  "moonmail-store",
+ "moonmail-test-maild",
+ "native-tls",
+ "rustls",
+ "serde",
+ "serde_json",
  "tempfile",
+ "tokio-rustls",
 ]
 
 [[package]]

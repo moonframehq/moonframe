@@ -85,6 +85,7 @@ tokio                    = { features = ["net", "rt-multi-thread", "sync", "time
 tokio-rustls             = { default-features = false, features = ["aws_lc_rs", "tls12"], version = "0.26" }
 toml                     = "1"
 tracing                  = "0.1"
+tracing-subscriber       = { default-features = false, features = ["ansi", "env-filter", "fmt", "std"], version = "0.3" }
 url                      = "2.5"
 uuid                     = { features = ["v4"], version = "1" }
 winapi-util              = "0.1.11"
