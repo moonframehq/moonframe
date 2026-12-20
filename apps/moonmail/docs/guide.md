@@ -1129,7 +1129,7 @@ Return or Tab inserts `"Name" <address>, `, Escape or a click elsewhere
 dismisses. Display names come from messages the person sent; someone you only
 wrote to shows by address. macOS Contacts are not consulted yet.
 
-Connect up to 32 accounts in **Settings → Internet Accounts**. A new message is
+Connect any number of accounts in **Settings → Internet Accounts**. A new message is
 from the account of the selected mailbox or account in the sidebar; in the
 unified Inbox, from the selected message's account. Otherwise (no selection,
 a saved search, or a local folder) the first connected account is the default. The compact **From** menu lists connected
@@ -1517,7 +1517,7 @@ live views; original bytes remain in the archive.
   Redirect keeps the original From, so strict DMARC domains can be refused.
 - A menu shortcut changed while a `just run` build reloads its modules works at
   once, but the menu shows its old key until the app restarts.
-- Up to 32 accounts per archive; macOS Keychain persistence only. Google browser sign-in uses a packaged or imported client. Microsoft uses an imported desktop client. No POP3/EWS support.
+- macOS Keychain persistence only. Google browser sign-in uses a packaged or imported client. Microsoft uses an imported desktop client. No POP3/EWS support.
 - Sync fixes the UID upper bound at SELECT. Full inventories use UID SEARCH and
   fetch metadata for up to 700 existing UIDs per command. With CONDSTORE, matching
   UIDVALIDITY, UIDNEXT and HIGHESTMODSEQ skip the inventory. Changed mailboxes use

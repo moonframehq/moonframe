@@ -23,6 +23,7 @@ mod mailbox_styles;
 mod msgvault;
 mod native_reader;
 mod navigation;
+mod open_files;
 mod page;
 mod perf;
 mod provider;
@@ -183,6 +184,7 @@ fn run() -> Result<ExitCode> {
             Err(error) => eprintln!("Moonmail: msgvault was not connected: {error:#}"),
         }
     }
+    open_files::raise_limit();
     if cli::dispatch(&root, &args)? {
         return Ok(ExitCode::SUCCESS);
     }

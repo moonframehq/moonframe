@@ -106,24 +106,34 @@ fn legacy_registry_migrates_on_write_and_keeps_registration_order() -> Result {
 #[test]
 fn rejected_registry_updates_preserve_the_previous_file() -> Result {
     let dir = tempfile::tempdir()?;
-    for index in 0..32 {
+    for index in 0..2 {
         Account::fastmail(&format!("account{index}@example.org"))?.save(dir.path())?;
     }
     let path = dir.path().join("account.json");
     let before = std::fs::read(&path)?;
-    assert!(
-        Account::fastmail("overflow@example.org")?
-            .save(dir.path())
-            .is_err()
-    );
-    assert_eq!(std::fs::read(&path)?, before);
     let mut invalid = Account::fastmail("account0@example.org")?;
     invalid.email = "invalid\r\naddress".into();
     assert!(invalid.save(dir.path()).is_err());
     assert_eq!(std::fs::read(&path)?, before);
-    // Updating an existing account still works at capacity.
-    Account::fastmail("account0@example.org")?.save(dir.path())?;
-    assert_eq!(Account::load_all(dir.path())?.len(), 32);
+    Ok(())
+}
+
+#[test]
+fn the_registry_has_no_account_limit() -> Result {
+    let dir = tempfile::tempdir()?;
+    let emails: Vec<_> = (0..100)
+        .map(|index| format!("account{index}@example.org"))
+        .collect();
+    for email in &emails {
+        Account::fastmail(email)?.save(dir.path())?;
+    }
+    // Saving a connected account again updates it in place.
+    Account::fastmail(&emails[0])?.save(dir.path())?;
+    let saved: Vec<_> = Account::load_all(dir.path())?
+        .into_iter()
+        .map(|account| account.email)
+        .collect();
+    assert_eq!(saved, emails);
     Ok(())
 }
 
@@ -134,7 +144,6 @@ fn malformed_or_duplicate_registry_is_never_silently_overwritten() -> Result {
     for bytes in [
         b"{broken".to_vec(),
         serde_json::to_vec(&serde_json::json!({"accounts":[account, account]}))?,
-        serde_json::to_vec(&serde_json::json!({"accounts":vec![&account; 33]}))?,
     ] {
         let path = dir.path().join("account.json");
         std::fs::write(&path, &bytes)?;
