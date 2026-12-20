@@ -3538,6 +3538,13 @@ paths, labels, text, grants or operations in a checkpoint, and never start
 playback or ask for access while restoring: show a placeholder with a button
 that sends `authorize`. See `examples/desktop-session`.
 
+For several Rust apps use `AppSessions` on the host worker. Bind each trusted
+app identity and live `DesktopRuntime` instance to its own private `SessionFile`
+and `RestoreHost`. Restore with primary-first `SessionDisplay` work areas,
+place without activation, and authorize only the exact document shown on a
+fresh user action. Save before stopping. Unbind on reload or exit. See
+`crates/moonframe-desktop/examples/app_sessions.rs`.
+
 To list another app's collection, grant a `CollectionScope` to one
 `CollectionClient` and show it with `CollectionProvider` (docs/desktop-commands.md,
 "Collections from another app"). Rows are nil until loaded: send `show` for the
