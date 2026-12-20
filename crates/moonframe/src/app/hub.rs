@@ -78,6 +78,7 @@ pub(crate) struct Hub {
     /// Open scratch windows across all main windows: canonical folder to
     /// `(entry name, owning window)`.
     scratch: HashMap<PathBuf, (String, WeakEntity<MoonframeApp>)>,
+    visible_mods_only: bool,
 }
 
 /// A main window, as the hub knows it.
@@ -276,6 +277,7 @@ impl Hub {
                 tailor: None,
                 zoom: zooming::Zoom::default(),
                 scratch: HashMap::new(),
+                visible_mods_only: workspace.visible_mods_only(),
             }
         });
         cx.set_global(Installed(hub.clone()));
@@ -726,6 +728,7 @@ fn open_settled(cx: &mut App) {
         cx.theme().is_dark(),
         None,
     );
+    workspace.set_visible_mods_only(hub.read(cx).visible_mods_only);
     if let Some(report) = &launch.providers.on_entry_status {
         workspace.on_entry_status(report.clone());
     }

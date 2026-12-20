@@ -124,7 +124,7 @@ pub(super) fn sanitize_images(
         .to_string()
 }
 
-pub fn document(clean: &str, font: &crate::fonts::ReaderFont) -> String {
+pub fn stylesheet(font: &crate::fonts::ReaderFont) -> String {
     // CSS string escaping also keeps closing tags out of the style element.
     let family: String = font
         .family
@@ -138,8 +138,13 @@ pub fn document(clean: &str, font: &crate::fonts::ReaderFont) -> String {
     };
     let size = font.size.clamp(8, 32);
     let stylesheet = include_str!("reader.css");
+    format!(":root{{font-size:{size}px;font-family:{family},sans-serif}}{stylesheet}")
+}
+
+pub fn document(clean: &str, font: &crate::fonts::ReaderFont) -> String {
+    let css = stylesheet(font);
     format!(
-        r#"<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>:root{{font-size:{size}px;font-family:{family},sans-serif}}{stylesheet}</style></head><body>{clean}</body></html>"#
+        r#"<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>{css}</style></head><body>{clean}</body></html>"#
     )
 }
 

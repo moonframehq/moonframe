@@ -20,6 +20,27 @@ impl Mail {
         self
     }
 
+    pub(super) fn update_outbox_active(&mut self, action: &str) {
+        if action == "outbox_open" {
+            self.outbox_active = true;
+        } else if matches!(
+            action,
+            "partition_close"
+                | "inbox"
+                | "folder"
+                | "account"
+                | "filter"
+                | "select"
+                | "related"
+                | "search"
+                | "history_back"
+                | "history_forward"
+                | "outbox_sent"
+        ) {
+            self.outbox_active = false;
+        }
+    }
+
     pub(super) fn select_outbox(&mut self, id: i64) -> Result<()> {
         let item = self.archive()?.outbox_item(id)?;
         let reader = &mut self.outbox_reader;

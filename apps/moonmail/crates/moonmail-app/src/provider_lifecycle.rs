@@ -100,6 +100,8 @@ impl Drop for Mail {
 
 impl Native for Mail {
     fn start(&mut self, host: &Handle) -> std::result::Result<(), String> {
+        let wake_host = host.clone();
+        self.wake = Arc::new(move || wake_host.wake());
         self.initialize()
             .and_then(|()| self.publish(host))
             .map_err(|error| format!("{error:#}"))
@@ -387,6 +389,7 @@ impl Native for Mail {
             laps.lap("outside");
         }
         if maildir_changed {
+            self.reader_cache.invalidate_all();
             self.wake_background_workers();
         }
         if maildir_changed

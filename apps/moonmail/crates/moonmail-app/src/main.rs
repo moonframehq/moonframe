@@ -28,6 +28,7 @@ mod page;
 mod perf;
 mod provider;
 mod reader_backend;
+mod reader_cache;
 mod reader_calendar;
 mod reader_highlight;
 mod reader_message;
@@ -206,6 +207,7 @@ fn run() -> Result<ExitCode> {
         .version(env!("CARGO_PKG_VERSION"))
         .icon(icon.png())
         .keep(["feedback"])
+        .visible_mods_only(true)
         .assets(AppAssets)
         .embedded_app::<AppFiles>()
         .project_dir(env!("CARGO_MANIFEST_DIR"));
@@ -226,6 +228,8 @@ fn run() -> Result<ExitCode> {
         });
     let documents = reader_backend::DocumentSlot::default();
     let view_documents = documents.clone();
+    let web_documents = moonframe::WebDocumentSlot::default();
+    let view_web_documents = web_documents.clone();
     let outbox_documents = reader_backend::DocumentSlot::default();
     let view_outbox = outbox_documents.clone();
     let font_documents = reader_backend::DocumentSlot::default();
@@ -243,6 +247,9 @@ fn run() -> Result<ExitCode> {
         .view("mail-reader", move |init, _, _| {
             native_reader::ReaderView::new(view_documents.clone(), init.props())
         })
+        .view("mail-webkit-reader", move |init, window, cx| {
+            moonframe::WebDocumentView::new(view_web_documents.clone(), init.props(), window, cx)
+        })
         .view("outbox-reader", move |init, _, _| {
             native_reader::ReaderView::new(view_outbox.clone(), init.props())
         })
@@ -259,6 +266,7 @@ fn run() -> Result<ExitCode> {
                 .with_composers(windows.clone())
                 .with_font_config(font_config.clone())
                 .with_documents(documents.clone())
+                .with_web_documents(web_documents.clone())
                 .with_outbox_documents(outbox_documents.clone())
                 .with_font_documents(font_documents.clone())
                 .with_sync_slice(sync_for_mail.clone())

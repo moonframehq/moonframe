@@ -559,6 +559,7 @@ mod tests {
             drag: false,
             key: None,
             keys: Default::default(),
+            keys_to: None,
             pointer: None,
             children,
             slots: Vec::new(),

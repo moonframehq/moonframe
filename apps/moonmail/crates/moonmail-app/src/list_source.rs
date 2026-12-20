@@ -1,7 +1,10 @@
 use {
     chrono::{DateTime, FixedOffset, Local},
     moonframe::{Data, ListSource, SharedList},
-    std::{collections::BTreeMap, sync::Arc},
+    std::{
+        collections::{BTreeMap, HashMap},
+        sync::Arc,
+    },
 };
 
 #[derive(Clone, Debug)]
@@ -42,6 +45,7 @@ pub enum MailListRow {
 #[derive(Clone, Debug)]
 pub struct MailListSource {
     rows: Arc<Vec<MailListRow>>,
+    unread_overrides: Arc<HashMap<u64, bool>>,
     reversed: bool,
     revision: u64,
     now: DateTime<FixedOffset>,
@@ -51,6 +55,7 @@ impl MailListSource {
     pub fn empty() -> Self {
         Self {
             rows: Arc::new(Vec::new()),
+            unread_overrides: Arc::new(HashMap::new()),
             reversed: false,
             revision: 0,
             now: Local::now().fixed_offset(),
@@ -60,6 +65,7 @@ impl MailListSource {
     pub fn new(rows: Vec<MailListRow>, revision: u64) -> Self {
         Self {
             rows: Arc::new(rows),
+            unread_overrides: Arc::new(HashMap::new()),
             reversed: false,
             revision,
             now: Local::now().fixed_offset(),
@@ -70,9 +76,34 @@ impl MailListSource {
     pub fn reversed_clone(&self, revision: u64) -> Self {
         Self {
             rows: Arc::clone(&self.rows),
+            unread_overrides: Arc::clone(&self.unread_overrides),
             reversed: !self.reversed,
             revision,
             now: self.now,
+        }
+    }
+
+    /// Patch one message's `unread` indicator in O(1) without cloning the row vector.
+    pub fn with_unread(&self, id: u64, unread: bool, revision: u64) -> Self {
+        let mut overrides = (*self.unread_overrides).clone();
+        overrides.insert(id, unread);
+        Self {
+            rows: Arc::clone(&self.rows),
+            unread_overrides: Arc::new(overrides),
+            reversed: self.reversed,
+            revision,
+            now: self.now,
+        }
+    }
+
+    fn effective_unread(&self, row: &MailMessageRow) -> bool {
+        if self.unread_overrides.is_empty() {
+            row.unread
+        } else {
+            self.unread_overrides
+                .get(&row.id)
+                .copied()
+                .unwrap_or(row.unread)
         }
     }
 
@@ -152,7 +183,7 @@ impl ListSource for MailListSource {
                 "date" => Some(Data::Integer(row.date)),
                 "date_label" => Some(Data::String(format_date_label(row.date))),
                 "date_fmt" => Some(format_date_data(row.date, self.now)),
-                "unread" => Some(Data::Bool(row.unread)),
+                "unread" => Some(Data::Bool(self.effective_unread(row))),
                 "starred" => Some(Data::Bool(row.starred)),
                 "attachments" => Some(Data::Bool(row.attachments)),
                 "checked" => Some(Data::Bool(row.checked)),
@@ -212,7 +243,7 @@ impl ListSource for MailListSource {
                 if !matches!(date_fmt, Data::Nil) {
                     map.insert("date_fmt".to_owned(), date_fmt);
                 }
-                map.insert("unread".to_owned(), Data::Bool(row.unread));
+                map.insert("unread".to_owned(), Data::Bool(self.effective_unread(row)));
                 map.insert("starred".to_owned(), Data::Bool(row.starred));
                 map.insert("attachments".to_owned(), Data::Bool(row.attachments));
                 map.insert("checked".to_owned(), Data::Bool(row.checked));

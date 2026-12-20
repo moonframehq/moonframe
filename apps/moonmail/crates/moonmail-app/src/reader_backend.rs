@@ -15,7 +15,7 @@ use {
 /// its address, so messages there always use the native reader.
 pub const WEB_VIEW: bool = cfg!(any(target_os = "macos", windows));
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Renderer {
     Native,
@@ -78,7 +78,7 @@ impl ReaderBackend for WebKit<'_> {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct NativePages {
     pub revision: u64,
     pub plain: Option<Arc<NativeDocument>>,

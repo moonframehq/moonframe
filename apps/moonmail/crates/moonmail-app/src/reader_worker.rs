@@ -1,20 +1,20 @@
-//! Dedicated read-only message reader worker (`moonmail-reader`).
+//! Dedicated read-only message reader workers (`moonmail-reader` and
+//! `moonmail-reader-prefetch`).
 //!
-//! Owns its own pure read-only [`Archive`] (`SQLITE_OPEN_READ_ONLY`,
-//! `PRAGMA query_only = ON`) and [`FileBlobs`] handle so selecting a message
-//! never blocks `provider:mail` on body queries, blob reads/SHA-256 checks,
-//! MIME inspection, CID image decoding, link extraction, or HTML/native
-//! rendering.
+//! Each thread owns its own pure read-only WAL [`Archive`]
+//! (`SQLITE_OPEN_READ_ONLY`, `PRAGMA query_only = ON`) and [`FileBlobs`] handle
+//! so foreground clicks never wait behind sidebar counts, background writes, or
+//! neighbor prefetching.
 //!
-//! Rapid selection changes coalesce via latest-selection-wins: queued requests
-//! are drained to the newest entry and in-flight work checks a shared
-//! [`AtomicU64`] generation between expensive stages to abort stale loads early.
+//! Rapid selection changes coalesce via latest-selection-wins and push-wake
+//! `provider:mail` immediately on completion instead of waiting for `tick()`.
 
 use {
     crate::{
         fonts::ReaderFont,
         page,
         reader_backend::{Native, NativePages, ReaderBackend, Renderer, WebKit},
+        reader_cache::{CachedDocument, CachedMessage, ReaderCache, ReaderCacheKey},
         reader_calendar, reader_highlight,
         reader_message::{self, ReaderMessage},
         reader_resources::{self, ReaderLinks},
@@ -35,17 +35,33 @@ use {
 
 pub(crate) struct ReaderRequest {
     pub generation: u64,
+    pub epoch: u64,
     pub id: MessageId,
     pub renderer: Renderer,
     pub font: ReaderFont,
     pub reader_dir: Option<PathBuf>,
+    pub write_files: bool,
     pub revision: u64,
+    pub search_terms: Vec<String>,
+}
+
+pub(crate) struct PrefetchBatch {
+    pub epoch: u64,
+    pub ids: Vec<MessageId>,
+    pub renderer: Renderer,
+    pub font: ReaderFont,
     pub search_terms: Vec<String>,
 }
 
 pub(crate) enum PreparedDocument {
     Native(NativePages),
-    Webkit { plain_url: String, html_url: String },
+    Webkit {
+        style: Arc<str>,
+        plain_fragment: Arc<str>,
+        rich_fragment: Option<Arc<str>>,
+        plain_url: String,
+        html_url: String,
+    },
 }
 
 pub(crate) struct LoadedMessage {
@@ -64,24 +80,46 @@ pub(crate) struct ReaderReply {
 
 pub(crate) struct ReaderWorker {
     requests: mpsc::Sender<ReaderRequest>,
+    prefetch: mpsc::Sender<PrefetchBatch>,
     latest: Arc<AtomicU64>,
     done: Arc<(Mutex<u64>, Condvar)>,
     pub replies: mpsc::Receiver<ReaderReply>,
 }
 
 impl ReaderWorker {
-    pub fn start(root: PathBuf) -> std::io::Result<Self> {
+    pub fn start(
+        root: PathBuf,
+        cache: ReaderCache,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> std::io::Result<Self> {
         let (requests, inbox) = mpsc::channel();
+        let (prefetch, prefetch_inbox) = mpsc::channel();
         let (outbox, replies) = mpsc::channel();
         let latest = Arc::new(AtomicU64::new(0));
         let done = Arc::new((Mutex::new(0u64), Condvar::new()));
         let worker_latest = Arc::clone(&latest);
         let worker_done = Arc::clone(&done);
+        let reader_root = root.clone();
+        let reader_cache = cache.clone();
         std::thread::Builder::new()
             .name("moonmail-reader".into())
-            .spawn(move || run(&root, &inbox, &outbox, &worker_latest, &worker_done))?;
+            .spawn(move || {
+                run(
+                    &reader_root,
+                    &inbox,
+                    &outbox,
+                    &worker_latest,
+                    &worker_done,
+                    &reader_cache,
+                    &wake,
+                );
+            })?;
+        std::thread::Builder::new()
+            .name("moonmail-reader-prefetch".into())
+            .spawn(move || run_prefetch(&root, &prefetch_inbox, &cache))?;
         Ok(Self {
             requests,
+            prefetch,
             latest,
             done,
             replies,
@@ -91,6 +129,12 @@ impl ReaderWorker {
     pub fn request(&self, request: ReaderRequest) -> bool {
         self.latest.store(request.generation, Ordering::Release);
         self.requests.send(request).is_ok()
+    }
+
+    pub fn prefetch(&self, batch: PrefetchBatch) {
+        if !batch.ids.is_empty() {
+            let _ = self.prefetch.send(batch);
+        }
     }
 
     pub fn wait_generation(&self, generation: u64, timeout: Duration) {
@@ -124,6 +168,8 @@ fn run(
     outbox: &mpsc::Sender<ReaderReply>,
     latest: &AtomicU64,
     done: &(Mutex<u64>, Condvar),
+    cache: &ReaderCache,
+    wake: &Arc<dyn Fn() + Send + Sync>,
 ) {
     let archive = match Archive::open_read_only(root) {
         Ok(archive) => archive,
@@ -146,6 +192,45 @@ fn run(
         let outcome = load_message(root, &archive, &blobs, &request, latest);
         crate::perf::record("worker.reader", start);
         if let Some(result) = outcome {
+            if let Ok(loaded) = &result {
+                let key = ReaderCacheKey::new(
+                    request.id,
+                    request.renderer,
+                    &request.font,
+                    request.search_terms.clone(),
+                );
+                let cached_doc = match &loaded.document {
+                    PreparedDocument::Native(pages) => CachedDocument::Native(pages.clone()),
+                    PreparedDocument::Webkit {
+                        style,
+                        plain_fragment,
+                        rich_fragment,
+                        ..
+                    } => CachedDocument::Webkit {
+                        style: Arc::clone(style),
+                        plain: Arc::clone(plain_fragment),
+                        rich: rich_fragment.clone(),
+                    },
+                };
+                let bytes = CachedMessage::estimate_bytes(
+                    &loaded.detail,
+                    loaded.original.as_ref(),
+                    &loaded.inspection,
+                    &cached_doc,
+                );
+                cache.insert_if_epoch(
+                    request.epoch,
+                    key,
+                    CachedMessage {
+                        detail: loaded.detail.clone(),
+                        links: loaded.links.clone(),
+                        original: loaded.original.clone(),
+                        inspection: loaded.inspection.clone(),
+                        document: cached_doc,
+                        bytes,
+                    },
+                );
+            }
             if outbox.send(ReaderReply { generation, result }).is_err() {
                 return;
             }
@@ -157,7 +242,106 @@ fn run(
                 *completed = generation;
             }
             cvar.notify_all();
+            wake();
         }
+    }
+}
+
+fn run_prefetch(root: &Path, inbox: &mpsc::Receiver<PrefetchBatch>, cache: &ReaderCache) {
+    let archive = match Archive::open_read_only(root) {
+        Ok(archive) => archive,
+        Err(error) => {
+            tracing::warn!(%error, "reader prefetch worker could not open read-only archive");
+            return;
+        },
+    };
+    let blobs = FileBlobs::new(root);
+    let dummy_latest = AtomicU64::new(0);
+
+    let mut pending: Option<PrefetchBatch> = None;
+    loop {
+        let batch = match pending.take() {
+            Some(batch) => batch,
+            None => match inbox.recv() {
+                Ok(first) => std::iter::once(first).chain(inbox.try_iter()).last(),
+                Err(_) => return,
+            }
+            .unwrap_or(PrefetchBatch {
+                epoch: 0,
+                ids: Vec::new(),
+                renderer: Renderer::Webkit,
+                font: ReaderFont::default(),
+                search_terms: Vec::new(),
+            }),
+        };
+        if batch.ids.is_empty() || cache.epoch() != batch.epoch {
+            continue;
+        }
+        let mut interrupted = false;
+        for id in batch.ids {
+            if let Some(newer) = inbox.try_iter().last() {
+                pending = Some(newer);
+                interrupted = true;
+                break;
+            }
+            if cache.epoch() != batch.epoch {
+                interrupted = true;
+                break;
+            }
+            let key =
+                ReaderCacheKey::new(id, batch.renderer, &batch.font, batch.search_terms.clone());
+            if cache.contains(&key) {
+                continue;
+            }
+            let request = ReaderRequest {
+                generation: 0,
+                epoch: batch.epoch,
+                id,
+                renderer: batch.renderer,
+                font: batch.font.clone(),
+                reader_dir: None,
+                write_files: false,
+                revision: 0,
+                search_terms: batch.search_terms.clone(),
+            };
+            let start = Instant::now();
+            if let Some(Ok(loaded)) = load_message(root, &archive, &blobs, &request, &dummy_latest)
+            {
+                crate::perf::reader("worker.prefetch", start);
+                let cached_doc = match loaded.document {
+                    PreparedDocument::Native(pages) => CachedDocument::Native(pages),
+                    PreparedDocument::Webkit {
+                        style,
+                        plain_fragment,
+                        rich_fragment,
+                        ..
+                    } => CachedDocument::Webkit {
+                        style,
+                        plain: plain_fragment,
+                        rich: rich_fragment,
+                    },
+                };
+                let bytes = CachedMessage::estimate_bytes(
+                    &loaded.detail,
+                    loaded.original.as_ref(),
+                    &loaded.inspection,
+                    &cached_doc,
+                );
+                cache.insert_if_epoch(
+                    batch.epoch,
+                    key,
+                    CachedMessage {
+                        detail: loaded.detail,
+                        links: loaded.links,
+                        original: loaded.original,
+                        inspection: loaded.inspection,
+                        document: cached_doc,
+                        bytes,
+                    },
+                );
+            }
+        }
+        let _ = interrupted;
     }
 }
 
@@ -304,23 +488,34 @@ fn build_document(
             }))
         },
         Renderer::Webkit => {
-            let Some(directory) = request.reader_dir.as_deref() else {
-                return Err("Reader directory is missing".into());
+            let style: Arc<str> = page::stylesheet(font).into();
+            let plain_arc: Arc<str> = plain_fragment.into();
+            let rich_arc: Option<Arc<str>> = rich_fragment.map(Into::into);
+            let (plain_url, html_url) = if request.write_files {
+                let Some(directory) = request.reader_dir.as_deref() else {
+                    return Err("Reader directory is missing".into());
+                };
+                let web = |alternative| WebKit {
+                    directory,
+                    alternative,
+                    revision: request.revision,
+                };
+                let plain_url = web("plain")
+                    .prepare(plain_fragment, font)
+                    .map_err(|error| error.to_string())?;
+                let html_url = rich_fragment
+                    .map(|fragment| web("message").prepare(fragment, font))
+                    .transpose()
+                    .map_err(|error| error.to_string())?
+                    .unwrap_or_default();
+                (plain_url, html_url)
+            } else {
+                (String::new(), String::new())
             };
-            let web = |alternative| WebKit {
-                directory,
-                alternative,
-                revision: request.revision,
-            };
-            let plain_url = web("plain")
-                .prepare(plain_fragment, font)
-                .map_err(|error| error.to_string())?;
-            let html_url = rich_fragment
-                .map(|fragment| web("message").prepare(fragment, font))
-                .transpose()
-                .map_err(|error| error.to_string())?
-                .unwrap_or_default();
             Ok(PreparedDocument::Webkit {
+                style,
+                plain_fragment: plain_arc,
+                rich_fragment: rich_arc,
                 plain_url,
                 html_url,
             })

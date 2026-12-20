@@ -181,6 +181,9 @@ pub struct Workspace {
     /// The catalogue previews and demos were not loaded with the rest, being
     /// hidden: they load when shown.
     demos_stale: bool,
+    /// When true (live windows), skip rendering mods that are neither mounted
+    /// in a visible view, open in a mod window, nor assigned to a region.
+    visible_mods_only: bool,
 }
 
 /// A count for each key of `app`, raised when its value changes, and one
@@ -468,6 +471,7 @@ impl Workspace {
             // its Components window opens.
             demos_shown,
             demos_stale: false,
+            visible_mods_only: false,
         }
     }
 
@@ -980,5 +984,16 @@ impl Workspace {
     /// Total full module `view` runs performed by this workspace.
     pub fn views_run(&self) -> usize {
         self.views_run
+    }
+
+    pub fn visible_mods_only(&self) -> bool {
+        self.visible_mods_only
+    }
+
+    pub fn set_visible_mods_only(&mut self, enabled: bool) {
+        if self.visible_mods_only != enabled {
+            self.visible_mods_only = enabled;
+            self.redraw();
+        }
     }
 }
