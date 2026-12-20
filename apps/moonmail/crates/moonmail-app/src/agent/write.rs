@@ -85,12 +85,15 @@ pub fn call(
             let value = args.boolean("value")?.unwrap_or(true);
             let account = require_messages(&archive, access, &ids, Capability::Flags)?;
             let canonical = canonical_keyword(keyword).context("Invalid IMAP keyword atom")?;
-            let mut prior = Vec::with_capacity(ids.len());
-            let unique_ids: BTreeSet<MessageId> = ids.iter().copied().collect();
-            for id in unique_ids {
-                let had = archive.message_keywords(id)?.contains(&canonical);
-                prior.push((id.0, had));
-            }
+            let prior: Vec<OccurrenceFlagUndo> = archive
+                .message_occurrence_keyword_states(&ids, &canonical)?
+                .into_iter()
+                .map(|(mailbox_id, id, had)| OccurrenceFlagUndo {
+                    mailbox_id,
+                    message_id: id.0,
+                    value: had,
+                })
+                .collect();
             let count = archive.set_keywords(&ids, keyword, value)?;
             let verb = if value { "Tagged" } else { "Untagged" };
             WriteOutcome {
@@ -508,6 +511,15 @@ pub fn call(
                 mailbox,
                 Capability::Rules,
             )?;
+            let runner = args.text("runner").unwrap_or("auto").trim();
+            let command = args.text("command").unwrap_or_default().trim();
+            if access.agent().is_some()
+                && (runner.eq_ignore_ascii_case("command") || !command.is_empty())
+            {
+                bail!(
+                    "Agents cannot create or modify shell command hooks; configure command hooks directly in Moonmail"
+                );
+            }
             let hook_id = args.integer("id")?.unwrap_or(0);
             if hook_id > 0 {
                 let existing = archive
@@ -515,6 +527,11 @@ pub fn call(
                     .into_iter()
                     .find(|hook| hook.id == hook_id)
                     .context("No AI hook with that ID")?;
+                if access.agent().is_some() && is_command_hook(&existing) {
+                    bail!(
+                        "Agents cannot modify shell command hooks; configure command hooks directly in Moonmail"
+                    );
+                }
                 require_hook_mailbox_access(
                     root,
                     &archive,
@@ -534,6 +551,9 @@ pub fn call(
                 args.text("profile"),
                 args.text("mail_scope"),
             )?;
+            require_hook_execution_grants(
+                root, &archive, access, &mailboxes, mailbox, profile, mail_scope,
+            )?;
             let hook = moonmail_store::AiHook {
                 id: hook_id,
                 revision: args.integer("revision")?.unwrap_or(0),
@@ -544,9 +564,9 @@ pub fn call(
                 smart_mailbox: args.integer("smart_mailbox")?,
                 source: source.into(),
                 predicate,
-                runner: args.text("runner").unwrap_or("auto").trim().into(),
+                runner: runner.into(),
                 model: args.text("model").unwrap_or_default().trim().into(),
-                command: args.text("command").unwrap_or_default().trim().into(),
+                command: command.into(),
                 prompt: args.required("prompt")?.trim().into(),
                 profile,
                 mail_scope,
@@ -575,6 +595,11 @@ pub fn call(
                 .into_iter()
                 .find(|hook| hook.id == id)
                 .context("No AI hook with that ID")?;
+            if access.agent().is_some() && is_command_hook(&existing) {
+                bail!(
+                    "Agents cannot delete shell command hooks; manage command hooks directly in Moonmail"
+                );
+            }
             let mailboxes = archive.mailboxes()?;
             let account = require_hook_mailbox_access(
                 root,
@@ -599,6 +624,11 @@ pub fn call(
                 .into_iter()
                 .find(|hook| hook.id == hook_id)
                 .context("No AI hook with that ID")?;
+            if access.agent().is_some() && is_command_hook(&existing) {
+                bail!(
+                    "Agents cannot run shell command hooks; run command hooks directly in Moonmail"
+                );
+            }
             let mailboxes = archive.mailboxes()?;
             require_hook_mailbox_access(
                 root,
@@ -607,6 +637,15 @@ pub fn call(
                 &mailboxes,
                 existing.mailbox,
                 Capability::Rules,
+            )?;
+            require_hook_execution_grants(
+                root,
+                &archive,
+                access,
+                &mailboxes,
+                existing.mailbox,
+                existing.profile,
+                existing.mail_scope,
             )?;
             let msg_id = args.message("message")?;
             let account = archive.message_account(msg_id)?;
@@ -627,6 +666,61 @@ pub fn call(
         },
         _ => bail!("Unknown tool `{name}`"),
     })
+}
+
+fn is_command_hook(hook: &moonmail_store::AiHook) -> bool {
+    hook.runner.eq_ignore_ascii_case("command") || !hook.command.trim().is_empty()
+}
+
+/// Prevent an agent from escalating its own capabilities by saving or running
+/// an AI hook whose profile/mail_scope grants broader access than the caller holds.
+fn require_hook_execution_grants(
+    root: &Path,
+    archive: &Archive,
+    access: &AccessContext,
+    mailboxes: &[moonmail_core::Mailbox],
+    mailbox: Option<i64>,
+    profile: moonmail_store::HookProfile,
+    mail_scope: moonmail_store::HookMailScope,
+) -> Result<()> {
+    if access.agent().is_none() {
+        return Ok(());
+    }
+    match profile {
+        moonmail_store::HookProfile::ReadOnly => {},
+        moonmail_store::HookProfile::Triage => {
+            require_hook_mailbox_access(
+                root,
+                archive,
+                access,
+                mailboxes,
+                mailbox,
+                Capability::Flags,
+            )?;
+            require_hook_mailbox_access(
+                root,
+                archive,
+                access,
+                mailboxes,
+                mailbox,
+                Capability::Move,
+            )?;
+        },
+        moonmail_store::HookProfile::Draft => {
+            require_hook_mailbox_access(
+                root,
+                archive,
+                access,
+                mailboxes,
+                mailbox,
+                Capability::Draft,
+            )?;
+        },
+    }
+    if mail_scope == moonmail_store::HookMailScope::Archive {
+        access.require_all_known(root, archive, Capability::Read)?;
+    }
+    Ok(())
 }
 
 /// Verify `cap` for an AI hook's optional mailbox scope (global hooks require

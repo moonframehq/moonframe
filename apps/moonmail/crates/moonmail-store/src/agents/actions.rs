@@ -16,10 +16,10 @@ pub enum StoreUndoOp {
         flag: String,
         prior: Vec<(i64, MessageId, bool)>,
     },
-    /// Restore exact per-message keyword membership `(message_id, had_keyword)`.
+    /// Restore exact per-occurrence keyword membership `(mailbox_id, message_id, had_keyword)`.
     Keywords {
         keyword: String,
-        prior: Vec<(MessageId, bool)>,
+        prior: Vec<(i64, MessageId, bool)>,
     },
     /// Reverse a batch of server-backed and/or local moves atomically.
     Moves { entries: Vec<MoveRecord> },
@@ -132,6 +132,36 @@ impl Archive {
         for &id in ids {
             let rows = stmt
                 .query_map([id.0 as i64], |row| {
+                    Ok((row.get::<_, i64>(0)?, id, row.get::<_, i64>(1)? != 0))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            out.extend(rows);
+        }
+        Ok(out)
+    }
+
+    /// Snapshot exact per-occurrence keyword membership `(mailbox_id, message_id, has_keyword)`
+    /// before mutating a canonical keyword across a message's copies.
+    pub fn message_occurrence_keyword_states(
+        &self,
+        ids: &[MessageId],
+        keyword: &str,
+    ) -> Result<Vec<(i64, MessageId, bool)>> {
+        let canonical =
+            canonical_keyword(keyword).ok_or(Error::Invalid("Invalid IMAP keyword atom"))?;
+        let mut stmt = self.connection.prepare(
+            "SELECT o.mailbox_id,
+                    EXISTS(SELECT 1 FROM occurrence_keywords k
+                           WHERE k.mailbox_id=o.mailbox_id AND k.message_id=o.message_id AND k.keyword=?2)
+             FROM occurrences o
+             WHERE o.message_id=?1
+             ORDER BY o.mailbox_id",
+        )?;
+        let mut out = Vec::new();
+        let unique_ids: std::collections::BTreeSet<MessageId> = ids.iter().copied().collect();
+        for id in unique_ids {
+            let rows = stmt
+                .query_map(params![id.0 as i64, &canonical], |row| {
                     Ok((row.get::<_, i64>(0)?, id, row.get::<_, i64>(1)? != 0))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -287,12 +317,14 @@ fn apply_undo_in_tx(tx: &Connection, op: &StoreUndoOp) -> Result<String> {
         StoreUndoOp::Keywords { keyword, prior } => {
             let canonical =
                 canonical_keyword(keyword).ok_or(Error::Invalid("Invalid IMAP keyword atom"))?;
-            for &(message_id, had) in prior {
-                crate::keywords::set_one(tx, message_id, &canonical, had)?;
+            let mut touched = std::collections::BTreeSet::new();
+            for &(mailbox_id, message_id, had) in prior {
+                crate::keywords::set_one_occurrence(tx, mailbox_id, message_id, &canonical, had)?;
+                touched.insert(message_id);
             }
             Ok(format!(
                 "Undid `{canonical}` tag change on {} message(s)",
-                prior.len()
+                touched.len()
             ))
         },
         StoreUndoOp::Moves { entries } => {

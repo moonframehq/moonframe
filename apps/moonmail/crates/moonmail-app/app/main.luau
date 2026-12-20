@@ -541,6 +541,8 @@ return mod {
 		if msg == "compose" or COMPOSE_FROM_MESSAGE[msg] then
 			state.zen_folders = false; state.zen_palette = false
 			return state, { { to = "provider:mail", msg = { action = msg } } }
+		elseif msg == "calendar-today" and state.pane == "calendars" then
+			return state, { { to = "provider:calendar", msg = { action = "calendar_jump", today = true } } }
 		elseif msg == "help-shortcuts" then state.shortcuts_open = not state.shortcuts_open
 		elseif msg == "shortcuts-close" then state.shortcuts_open = false
 		elseif HELP_LINKS[msg] then return state, { { to = "app:open", msg = HELP_LINKS[msg] } }

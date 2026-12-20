@@ -175,11 +175,16 @@ impl Mail {
             }
         }
         snapshot["outbox_more"] = json!(outbox.next.is_some());
-        snapshot["keymap"] = json!(moonmail_core::keymap::snapshot(
-            moonmail_core::keymap::Platform::current()
-        ));
+        static KEYMAP_SNAPSHOT: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+        snapshot["keymap"] = KEYMAP_SNAPSHOT
+            .get_or_init(|| {
+                json!(moonmail_core::keymap::snapshot(
+                    moonmail_core::keymap::Platform::current()
+                ))
+            })
+            .clone();
         laps.lap("inbox+outbox rows");
-        self.outside_snapshot(&mut snapshot)?;
+        self.outside_snapshot(&mut snapshot, &accounts, &mailboxes)?;
         self.sender_snapshot(&mut snapshot)?;
         self.certificates.snapshot(&mut snapshot);
         laps.lap("outside+sender");

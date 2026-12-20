@@ -164,6 +164,23 @@ impl AccessContext {
         Ok(())
     }
 
+    /// True if this caller holds `cap` on every known account in this archive.
+    pub fn allows_all_known(
+        &self,
+        root: &Path,
+        archive: &Archive,
+        cap: Capability,
+    ) -> Result<bool> {
+        if self.agent.is_none() {
+            return Ok(true);
+        }
+        let accounts = known_accounts(root, archive)?;
+        if accounts.is_empty() {
+            return Ok(self.allows_any(cap));
+        }
+        Ok(accounts.iter().all(|account| self.allows(account, cap)))
+    }
+
     /// Require `cap` on every known account in this archive (used for
     /// archive-wide mutations such as global AI hooks or saved searches).
     pub fn require_all_known(&self, root: &Path, archive: &Archive, cap: Capability) -> Result<()> {

@@ -162,7 +162,7 @@ pub fn call(root: &Path, access: &AccessContext, name: &str, args: &Args<'_>) ->
             json!({"matches":matches,"more":more})
         },
         "saved_searches" => {
-            access.require_any(Capability::Read)?;
+            access.require_all_known(root, &archive, Capability::Read)?;
             json!({ "saved_searches": archive.saved_searches()? })
         },
         "drafts" => {
@@ -244,6 +244,7 @@ pub fn call(root: &Path, access: &AccessContext, name: &str, args: &Args<'_>) ->
         "hooks" => {
             access.require_any(Capability::Read)?;
             let mailboxes = archive.mailboxes()?;
+            let can_read_all = access.allows_all_known(root, &archive, Capability::Read)?;
             let hooks: Vec<_> = archive
                 .ai_hooks()?
                 .into_iter()
@@ -252,7 +253,7 @@ pub fn call(root: &Path, access: &AccessContext, name: &str, args: &Args<'_>) ->
                         .iter()
                         .find(|folder| folder.id == mailbox_id)
                         .is_some_and(|folder| access.allows(&folder.account, Capability::Read)),
-                    None => access.agent().is_none() || access.allows_any(Capability::Read),
+                    None => can_read_all,
                 })
                 .collect();
             json!({

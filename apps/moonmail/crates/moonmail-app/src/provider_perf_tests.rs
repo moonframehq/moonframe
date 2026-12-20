@@ -764,5 +764,40 @@ fn reader_source_zoom_and_inspection_warnings_survive_async_reader_completion() 
     Ok(())
 }
 
+#[test]
+fn snapshot_hot_path_caches_keymap_and_agent_settings() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut archive = Archive::open(dir.path())?;
+    moonmail_store::seed_demo(&mut archive, &FileBlobs::new(dir.path()))?;
+    drop(archive);
+
+    let mut mail = Mail::new(dir.path().to_owned(), true);
+    mail.initialize()?;
+    // Warm one-time caches (keymap OnceLock + agent settings cache).
+    let first = mail.snapshot()?;
+    assert!(first["keymap"]["actions"].is_array());
+    assert!(first["agent"]["keys"].is_array());
+
+    let iterations = 100u32;
+    let mut samples_us = Vec::with_capacity(iterations as usize);
+    for _ in 0..iterations {
+        let start = Instant::now();
+        let snap = mail.snapshot()?;
+        samples_us.push(start.elapsed().as_micros());
+        assert!(snap["agent"]["access_enabled"].is_boolean());
+    }
+    samples_us.sort_unstable();
+    let median_us = samples_us[samples_us.len() / 2];
+    let p95_us = samples_us[(samples_us.len() * 95) / 100];
+    eprintln!(
+        "snapshot_hot_path ({iterations} runs): median={}us ({:.2}ms) p95={}us ({:.2}ms)",
+        median_us,
+        median_us as f64 / 1000.0,
+        p95_us,
+        p95_us as f64 / 1000.0,
+    );
+    Ok(())
+}
+
 #[path = "provider_perf_tests_listing.rs"]
 mod listing;

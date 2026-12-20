@@ -67,6 +67,7 @@ return component {
 				"-",
 				{ label = "Back", msg = { action = "history_back" }, shortcut = key("nav.history_back") },
 				{ label = "Forward", msg = { action = "history_forward" }, shortcut = key("nav.history_forward") },
+				{ label = "Jump to Today", msg = "calendar-today", shortcut = key("calendar.today") },
 				{ label = "Customize Toolbar…", msg = "customize-toolbar" },
 			} },
 			{ title = "Mailbox", items = {

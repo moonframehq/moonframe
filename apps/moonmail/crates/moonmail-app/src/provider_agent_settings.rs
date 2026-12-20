@@ -166,52 +166,110 @@ impl Mail {
             },
             _ => bail!("Unknown agent settings action `{action}`"),
         }
+        self.outside.settings_cache.borrow_mut().take();
         Ok(())
     }
 
-    pub(super) fn agent_settings_snapshot(&self, agent_obj: &mut serde_json::Value) -> Result<()> {
-        let archive = self.archive()?;
-        let accounts = crate::agent::access::known_accounts(&self.root, archive)?;
-        let exe = std::env::current_exe()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|_| "moonmail".to_owned());
-        let keys: Vec<_> = archive
-            .list_agents()?
-            .into_iter()
-            .map(|record| {
-                let mut perms = serde_json::Map::new();
-                for account in &accounts {
-                    let stored = record
-                        .permissions
-                        .get(account)
-                        .copied()
-                        .unwrap_or(moonmail_store::CapabilitySet::EMPTY);
-                    let mut flags = serde_json::Map::new();
-                    for &cap in Capability::ALL {
-                        flags.insert(
-                            cap.as_str().to_owned(),
-                            json!({
-                                "stored": stored.raw_has(cap),
-                                "effective": stored.has(cap),
-                            }),
-                        );
-                    }
-                    perms.insert(account.clone(), serde_json::Value::Object(flags));
-                }
-                json!({
-                    "id": record.id,
-                    "name": record.name,
-                    "fingerprint": record.key_fingerprint,
-                    "preset": record.preset,
-                    "active": record.is_active(),
-                    "created_at": record.created_at,
-                    "rotated_at": record.rotated_at,
-                    "last_used_at": record.last_used_at,
-                    "revoked_at": record.revoked_at,
-                    "permissions": perms,
+    pub(super) fn agent_settings_snapshot(
+        &self,
+        agent_obj: &mut serde_json::Value,
+        configured_accounts: &[Account],
+        mailboxes: &[moonmail_core::Mailbox],
+    ) -> Result<()> {
+        static CAPABILITIES_JSON: std::sync::OnceLock<serde_json::Value> =
+            std::sync::OnceLock::new();
+        static MCP_BINARY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+        let exe = MCP_BINARY.get_or_init(|| {
+            std::env::current_exe()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|_| "moonmail".to_owned())
+        });
+        let capabilities = CAPABILITIES_JSON.get_or_init(|| {
+            let list: Vec<_> = Capability::ALL
+                .iter()
+                .map(|cap| {
+                    json!({
+                        "id": cap.as_str(),
+                        "label": capability_label(*cap),
+                        "base": cap.base().map(Capability::as_str),
+                    })
                 })
-            })
-            .collect();
+                .collect();
+            json!(list)
+        });
+
+        let mut account_set = std::collections::BTreeSet::new();
+        for account in configured_accounts {
+            if !account.email.trim().is_empty() {
+                account_set.insert(account.email.clone());
+            }
+        }
+        for mailbox in mailboxes {
+            if !mailbox.account.trim().is_empty() {
+                account_set.insert(mailbox.account.clone());
+            }
+        }
+        let accounts: Vec<String> = account_set.into_iter().collect();
+
+        let version = self.outside.version;
+        let cached = {
+            let mut slot = self.outside.settings_cache.borrow_mut();
+            let hit = slot
+                .as_ref()
+                .is_some_and(|(ver, accs, _)| *ver == version && *accs == accounts);
+            if !hit {
+                let archive = self.archive()?;
+                let keys: Vec<_> = archive
+                    .list_agents()?
+                    .into_iter()
+                    .map(|record| {
+                        let mut perms = serde_json::Map::new();
+                        for account in &accounts {
+                            let stored = record
+                                .permissions
+                                .get(account)
+                                .copied()
+                                .unwrap_or(moonmail_store::CapabilitySet::EMPTY);
+                            let mut flags = serde_json::Map::new();
+                            for &cap in Capability::ALL {
+                                flags.insert(
+                                    cap.as_str().to_owned(),
+                                    json!({
+                                        "stored": stored.raw_has(cap),
+                                        "effective": stored.has(cap),
+                                    }),
+                                );
+                            }
+                            perms.insert(account.clone(), serde_json::Value::Object(flags));
+                        }
+                        json!({
+                            "id": record.id,
+                            "name": record.name,
+                            "fingerprint": record.key_fingerprint,
+                            "preset": record.preset,
+                            "active": record.is_active(),
+                            "created_at": record.created_at,
+                            "rotated_at": record.rotated_at,
+                            "last_used_at": record.last_used_at,
+                            "revoked_at": record.revoked_at,
+                            "permissions": perms,
+                        })
+                    })
+                    .collect();
+                *slot = Some((
+                    version,
+                    accounts.clone(),
+                    outside::AgentSettingsCache {
+                        access_enabled: archive.agent_access_enabled()?,
+                        accounts: json!(accounts),
+                        keys: json!(keys),
+                    },
+                ));
+            }
+            slot.as_ref().map(|(_, _, entry)| entry.clone())
+        };
+
         let revealed = self.outside.revealed_key.as_ref().map(|(name, secret)| {
             json!({
                 "name": name,
@@ -220,20 +278,12 @@ impl Mail {
                 "mcp_env_var": "MOONMAIL_AGENT_KEY",
             })
         });
-        let capabilities: Vec<_> = Capability::ALL
-            .iter()
-            .map(|cap| {
-                json!({
-                    "id": cap.as_str(),
-                    "label": capability_label(*cap),
-                    "base": cap.base().map(Capability::as_str),
-                })
-            })
-            .collect();
-        agent_obj["access_enabled"] = json!(archive.agent_access_enabled()?);
-        agent_obj["accounts"] = json!(accounts);
-        agent_obj["keys"] = json!(keys);
-        agent_obj["capabilities"] = json!(capabilities);
+        if let Some(cached) = cached {
+            agent_obj["access_enabled"] = json!(cached.access_enabled);
+            agent_obj["accounts"] = cached.accounts;
+            agent_obj["keys"] = cached.keys;
+        }
+        agent_obj["capabilities"] = capabilities.clone();
         agent_obj["mcp_binary"] = json!(exe);
         agent_obj["revealed"] = json!(revealed);
         Ok(())

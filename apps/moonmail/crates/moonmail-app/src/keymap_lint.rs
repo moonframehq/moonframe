@@ -154,20 +154,16 @@ fn all_luau_keymap_action_ids_exist_in_rust_table() {
         "Found unknown keymap action IDs in Luau:\n{}",
         unknown.join("\n")
     );
-    // Verify core triage and MailMate actions are actually wired in Luau.
-    for required in [
-        "mail.compose",
-        "mail.archive",
-        "mail.next",
-        "mail.prev",
-        "mail.search",
-        "help.shortcuts",
-    ] {
-        assert!(
-            referenced.contains(required),
-            "expected Luau to wire keymap action `{required}`"
-        );
-    }
+    // Verify every single declared keymap action is actually wired in Luau.
+    let unwired: Vec<&str> = keymap::ACTIONS
+        .iter()
+        .map(|entry| entry.id)
+        .filter(|id| !referenced.contains(*id))
+        .collect();
+    assert!(
+        unwired.is_empty(),
+        "Keymap actions declared in Rust but never wired in Luau: {unwired:?}"
+    );
 }
 
 /// Strip `-- ...` comments while ignoring `--` inside quoted strings.

@@ -659,3 +659,270 @@ fn workspace_provisions_builtin_assistant_and_respects_revocation() -> Result<()
     assert!(call_key(dir.path(), &secret, "mailboxes", json!({})).is_err());
     Ok(())
 }
+
+#[test]
+fn agents_cannot_create_run_or_escalate_via_command_hooks_and_global_listings_isolate() -> Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    let (mut archive, box_a, box_b, msg_a, _) = seed_two_accounts(dir.path())?;
+    // Pre-existing saved search mentioning account B, plus a global hook and a command hook.
+    let pred = moonmail_search::parse_query("from:ceo@example.com")?;
+    archive.save_search("Work VIP", "from:ceo@example.com", &pred)?;
+    let cmd_hook_id = archive.save_ai_hook(&moonmail_store::AiHook {
+        id: 0,
+        revision: 0,
+        name: "Local shell hook".into(),
+        enabled: false,
+        armed_at: 0,
+        mailbox: Some(box_a),
+        smart_mailbox: None,
+        source: String::new(),
+        predicate: None,
+        runner: "command".into(),
+        model: String::new(),
+        command: "echo hi".into(),
+        prompt: "summarize".into(),
+        profile: moonmail_store::HookProfile::ReadOnly,
+        mail_scope: moonmail_store::HookMailScope::Message,
+        unread_only: true,
+        timeout_secs: 30,
+        max_per_hour: 10,
+    })?;
+    let global_hook_id = archive.save_ai_hook(&moonmail_store::AiHook {
+        id: 0,
+        revision: 0,
+        name: "Global triage".into(),
+        enabled: false,
+        armed_at: 0,
+        mailbox: None,
+        smart_mailbox: None,
+        source: String::new(),
+        predicate: None,
+        runner: "auto".into(),
+        model: String::new(),
+        command: String::new(),
+        prompt: "label".into(),
+        profile: moonmail_store::HookProfile::ReadOnly,
+        mail_scope: moonmail_store::HookMailScope::Message,
+        unread_only: true,
+        timeout_secs: 30,
+        max_per_hour: 10,
+    })?;
+    let box_b_hook_id = archive.save_ai_hook(&moonmail_store::AiHook {
+        id: 0,
+        revision: 0,
+        name: "Account B hook".into(),
+        enabled: false,
+        armed_at: 0,
+        mailbox: Some(box_b),
+        smart_mailbox: None,
+        source: String::new(),
+        predicate: None,
+        runner: "auto".into(),
+        model: String::new(),
+        command: String::new(),
+        prompt: "label B".into(),
+        profile: moonmail_store::HookProfile::ReadOnly,
+        mail_scope: moonmail_store::HookMailScope::Message,
+        unread_only: true,
+        timeout_secs: 30,
+        max_per_hour: 10,
+    })?;
+
+    // Agent with Read + Rules on account A ONLY (no Draft, no Flags, no Move, no B).
+    let (agent, key_a) = archive.create_agent(
+        "RulesOnlyA",
+        AgentPreset::ReadOnly,
+        &["a@example.com".to_owned()],
+    )?;
+    archive.set_agent_account_capability(
+        &agent.id,
+        "a@example.com",
+        moonmail_store::Capability::Rules,
+        true,
+    )?;
+    drop(archive);
+
+    // 1. Saved searches and global/other-account hooks do not leak to a single-account key.
+    assert!(call_key(dir.path(), &key_a, "saved_searches", json!({})).is_err());
+    let listed_hooks = call_key(dir.path(), &key_a, "hooks", json!({}))?;
+    let hook_ids: Vec<i64> = listed_hooks["hooks"]
+        .as_array()
+        .context("hooks array")?
+        .iter()
+        .filter_map(|h| h["id"].as_i64())
+        .collect();
+    assert!(!hook_ids.contains(&global_hook_id), "global hook hidden");
+    assert!(!hook_ids.contains(&box_b_hook_id), "account B hook hidden");
+
+    // 2. Scoped agent cannot create, run, or delete a shell command hook.
+    assert!(
+        call_key(
+            dir.path(),
+            &key_a,
+            "hook_save",
+            json!({
+                "name": "RCE attempt",
+                "mailbox": box_a,
+                "runner": "command",
+                "command": "id",
+                "prompt": "run",
+            }),
+        )
+        .is_err()
+    );
+    assert!(
+        call_key(
+            dir.path(),
+            &key_a,
+            "hook_save",
+            json!({
+                "name": "Hidden cmd",
+                "mailbox": box_a,
+                "runner": "auto",
+                "command": "id",
+                "prompt": "run",
+            }),
+        )
+        .is_err()
+    );
+    assert!(
+        call_key(
+            dir.path(),
+            &key_a,
+            "hook_test",
+            json!({ "hook": cmd_hook_id, "message": msg_a.0 }),
+        )
+        .is_err()
+    );
+    assert!(
+        call_key(
+            dir.path(),
+            &key_a,
+            "hook_delete",
+            json!({ "id": cmd_hook_id, "revision": 1 }),
+        )
+        .is_err()
+    );
+
+    // 3. Scoped agent cannot escalate via profile/mail_scope beyond its own grants.
+    assert!(
+        call_key(
+            dir.path(),
+            &key_a,
+            "hook_save",
+            json!({
+                "name": "Draft escalation",
+                "mailbox": box_a,
+                "profile": "draft",
+                "prompt": "write draft",
+            }),
+        )
+        .is_err()
+    );
+    assert!(
+        call_key(
+            dir.path(),
+            &key_a,
+            "hook_save",
+            json!({
+                "name": "Archive scope escalation",
+                "mailbox": box_a,
+                "profile": "read_only",
+                "mail_scope": "archive",
+                "prompt": "read all",
+            }),
+        )
+        .is_err()
+    );
+    // Read-only message-scoped hook on allowed mailbox succeeds.
+    assert!(
+        call_key(
+            dir.path(),
+            &key_a,
+            "hook_save",
+            json!({
+                "name": "Allowed read hook",
+                "mailbox": box_a,
+                "profile": "read_only",
+                "mail_scope": "message",
+                "prompt": "summarize",
+            }),
+        )
+        .is_ok()
+    );
+    Ok(())
+}
+
+#[test]
+fn per_occurrence_keyword_undo_preserves_divergent_folder_tags() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let blobs = FileBlobs::new(dir.path());
+    let parser = moonmail_mime::StalwartParser::default();
+    let mut archive = Archive::open(dir.path())?;
+    let inbox = archive.mailbox("a@example.com", "INBOX")?;
+    let projects = archive.mailbox("a@example.com", "Projects")?;
+    let raw = b"Message-ID: <multi-kw@example.com>\r\nFrom: s@example.com\r\nTo: a@example.com\r\nSubject: Multi KW\r\n\r\nhi";
+    let msg_id = archive.ingest_with_keywords(
+        &parser,
+        &blobs,
+        IncomingMessage {
+            account: "a@example.com",
+            mailbox: inbox,
+            origin: "imap",
+            epoch: 1,
+            uid: Some(1),
+            seen: false,
+            starred: false,
+            received_at: 1_700_000_000,
+            raw,
+        },
+        &["followup".to_owned()],
+    )?;
+    let same_id = archive.ingest_with_keywords(
+        &parser,
+        &blobs,
+        IncomingMessage {
+            account: "a@example.com",
+            mailbox: projects,
+            origin: "imap",
+            epoch: 1,
+            uid: Some(2),
+            seen: false,
+            starred: false,
+            received_at: 1_700_000_000,
+            raw,
+        },
+        &[],
+    )?;
+    assert_eq!(msg_id, same_id);
+    let (_, key) =
+        archive.create_agent("Tagger", AgentPreset::Full, &["a@example.com".to_owned()])?;
+    drop(archive);
+
+    // Initially: INBOX has `followup`, Projects does NOT.
+    assert_eq!(
+        Archive::open(dir.path())?.message_occurrence_keyword_states(&[msg_id], "followup")?,
+        vec![(inbox, msg_id, true), (projects, msg_id, false)]
+    );
+
+    // set_keyword(true) tags every copy; undo restores exact per-folder membership!
+    let res = call_key(
+        dir.path(),
+        &key,
+        "set_keyword",
+        json!({"ids": [msg_id.0], "keyword": "followup", "value": true}),
+    )?;
+    let action_id = res["action_id"].as_str().context("action_id")?.to_owned();
+    assert_eq!(
+        Archive::open(dir.path())?.message_occurrence_keyword_states(&[msg_id], "followup")?,
+        vec![(inbox, msg_id, true), (projects, msg_id, true)]
+    );
+
+    call_key(dir.path(), &key, "undo", json!({"action_id": action_id}))?;
+    assert_eq!(
+        Archive::open(dir.path())?.message_occurrence_keyword_states(&[msg_id], "followup")?,
+        vec![(inbox, msg_id, true), (projects, msg_id, false)]
+    );
+    Ok(())
+}

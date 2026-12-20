@@ -146,6 +146,17 @@ pub(super) struct Outside {
     /// Newly created or rotated agent API key shown once in Settings, kept
     /// only in RAM until dismissed and never persisted.
     pub(super) revealed_key: Option<(String, secrecy::SecretString)>,
+    /// Cached `(data_version, accounts_hash, agent_settings_fields)` so normal
+    /// UI snapshots perform zero extra SQLite/filesystem reads when agent keys
+    /// and permissions have not changed.
+    pub(super) settings_cache: std::cell::RefCell<Option<(i64, Vec<String>, AgentSettingsCache)>>,
+}
+
+#[derive(Clone)]
+pub(super) struct AgentSettingsCache {
+    pub(super) access_enabled: bool,
+    pub(super) accounts: serde_json::Value,
+    pub(super) keys: serde_json::Value,
 }
 
 impl Mail {
@@ -402,7 +413,12 @@ impl Mail {
         Ok(format!("Sending “{subject}”"))
     }
 
-    pub(super) fn outside_snapshot(&self, snapshot: &mut serde_json::Value) -> Result<()> {
+    pub(super) fn outside_snapshot(
+        &self,
+        snapshot: &mut serde_json::Value,
+        accounts: &[Account],
+        mailboxes: &[moonmail_core::Mailbox],
+    ) -> Result<()> {
         let mut approvals = Vec::new();
         for request in self.archive()?.pending_requests()? {
             if request.kind == "send"
@@ -416,7 +432,7 @@ impl Mail {
             "activity": self.outside.recent,
             "approvals": approvals,
         });
-        self.agent_settings_snapshot(&mut agent)?;
+        self.agent_settings_snapshot(&mut agent, accounts, mailboxes)?;
         snapshot["agent"] = agent;
         Ok(())
     }

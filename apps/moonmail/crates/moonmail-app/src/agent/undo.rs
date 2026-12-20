@@ -37,7 +37,7 @@ pub enum UndoPayload {
     },
     Keyword {
         keyword: String,
-        prior: Vec<(u64, bool)>,
+        prior: Vec<OccurrenceFlagUndo>,
     },
     Move {
         moves: Vec<MoveUndoEntry>,
@@ -84,7 +84,7 @@ impl UndoPayload {
                 keyword: keyword.clone(),
                 prior: prior
                     .iter()
-                    .map(|&(id, had)| (MessageId(id), had))
+                    .map(|entry| (entry.mailbox_id, MessageId(entry.message_id), entry.value))
                     .collect(),
             },
             Self::Move { moves, .. } => StoreUndoOp::Moves {
@@ -169,15 +169,9 @@ fn verify_payload_accounts(
     required: Capability,
 ) -> Result<()> {
     match payload {
-        UndoPayload::Flags { prior, .. } => {
+        UndoPayload::Flags { prior, .. } | UndoPayload::Keyword { prior, .. } => {
             for entry in prior {
                 let account = archive.message_account(MessageId(entry.message_id))?;
-                access.require(&account, required)?;
-            }
-        },
-        UndoPayload::Keyword { prior, .. } => {
-            for &(id, _) in prior {
-                let account = archive.message_account(MessageId(id))?;
                 access.require(&account, required)?;
             }
         },
