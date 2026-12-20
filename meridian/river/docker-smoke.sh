@@ -20,17 +20,19 @@ trap 'exit 1' HUP INT TERM
 
 docker exec "$lab" sh -ec '
     apk add --no-cache river=0.5.2-r0 weston weston-backend-headless weston-shell-kiosk \
-        foot font-dejavu grim wtype python3 py3-pillow cargo gcc musl-dev rustfmt rust-clippy \
+        foot font-dejavu grim wtype python3 py3-pillow cargo gcc g++ musl-dev rustfmt rust-clippy \
         wlr-protocols wayland-dev wlr-randr py3-gobject3 gtk+3.0
     adduser -D lab
-    mkdir -p /lab/meridian/river /lab/crates /lab/evidence
+    mkdir -p /lab/meridian/river /lab/crates /lab/types /lab/evidence
     apk info -v > /lab/evidence/packages.txt
 '
 docker cp rustfmt.toml "$lab:/lab/"
 docker cp "./Cargo.toml" "$lab:/lab/"
 docker cp "./crates/meridian-layout" "$lab:/lab/crates/"
+docker cp "./types/moonframe.d.luau" "$lab:/lab/types/"
+docker cp "./crates/moonframe-core" "$lab:/lab/crates/"
 docker cp "./crates/moonframe-desktop" "$lab:/lab/crates/"
-for file in Cargo.toml Cargo.lock src river-window-management-v1.xml smoke.py \
+for file in Cargo.toml Cargo.lock src apps sleeve.py sleeve_smoke.py river-window-management-v1.xml smoke.py \
     build-pointer.sh pointer.c motion.py client.py studio.py isolation.py; do
     docker cp "meridian/river/$file" "$lab:/lab/meridian/river/"
 done
@@ -49,6 +51,7 @@ docker exec -u lab -w /lab/meridian/river \
     python3 smoke.py "$binary" /lab/evidence/foot foot
     python3 smoke.py "$binary" /lab/evidence/gtk gtk
     python3 smoke.py "$binary" /lab/evidence/isolation isolation
+    python3 smoke.py "$binary" /lab/evidence/sleeve sleeve
 '
 docker cp "$lab:/lab/evidence/." "$out/"
 echo "Evidence saved in $out"
