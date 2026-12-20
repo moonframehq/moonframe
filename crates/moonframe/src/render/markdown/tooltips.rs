@@ -37,8 +37,8 @@ pub(super) struct Tips {
 #[derive(Default)]
 pub(super) struct Titling {
     tips: Tips,
-    /// The text `titles` are being read from, or were.
-    of: Option<String>,
+    /// Whether the last source held a link marker. None before first use.
+    marked: Option<bool>,
     /// Counts the texts read: a read publishes only while its text is
     /// still the latest, so an older one finishing last changes nothing.
     latest: Arc<AtomicU64>,
@@ -52,7 +52,13 @@ impl Titling {
 
     /// Takes the mod's `given` tooltips, and reads the titles of `text`
     /// again when it changed.
-    pub(super) fn follow(&mut self, text: &str, given: &BTreeMap<String, String>, cx: &App) {
+    pub(super) fn follow(
+        &mut self,
+        old: &str,
+        text: &str,
+        given: &BTreeMap<String, String>,
+        cx: &App,
+    ) {
         {
             let mut kept = self
                 .tips
@@ -63,14 +69,17 @@ impl Titling {
                 kept.clone_from(given);
             }
         }
-        if self.of.as_deref() == Some(text) {
+        if self.marked.is_some() && old == text {
             return;
         }
-        self.of = Some(text.to_owned());
+        let marked = has_marker(self.marked, old, text);
+        if self.marked.replace(marked) == Some(false) && !marked {
+            return;
+        }
         let mine = self.latest.fetch_add(1, Ordering::AcqRel) + 1;
         let (titles, latest) = (Arc::clone(&self.tips.titles), Arc::clone(&self.latest));
         // Nothing to read in text with no link or link definition.
-        if !text.contains("](") && !text.contains("]:") {
+        if !marked {
             self.reading = None;
             publish(&titles, &latest, mine, HashMap::new());
             return;
@@ -80,6 +89,19 @@ impl Titling {
             publish(&titles, &latest, mine, titles_of(&text));
         }));
     }
+}
+
+/// Only the absence of title candidates is cached. Once there is a
+/// candidate, reparse the full source even for appends: later definitions,
+/// fences or conflicting links can change the title of an earlier link.
+fn has_marker(previous: Option<bool>, old: &str, text: &str) -> bool {
+    let scan = |s: &str| s.contains("](") || s.contains("]:");
+    if let Some(marked) = previous
+        && let Some(delta) = text.strip_prefix(old)
+    {
+        return marked || (old.ends_with(']') && delta.starts_with(['(', ':'])) || scan(delta);
+    }
+    scan(text)
 }
 
 /// Puts `found`, read from text number `mine`, in `titles`, unless a later
@@ -209,9 +231,78 @@ fn text(tips: &Tips, url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use {
-        super::{Tips, publish, text, titles_of},
+        super::{Tips, has_marker, publish, text, titles_of},
         std::{collections::HashMap, sync::PoisonError},
     };
+
+    #[test]
+    fn marker_follows_every_split_and_replacement() {
+        let mut old = "";
+        let mut marked = None;
+        for source in [
+            "Zoë\n\n[link](url \"Title\")",
+            "[a][id]\n\n[id]: url \"Title\"",
+            "~~~\n[a](url)\n~~~",
+            "| a | b |\n| - | - |\n| [a] | b |",
+            "plain",
+        ] {
+            for end in source
+                .char_indices()
+                .map(|(i, _)| i)
+                .chain([source.len()])
+                .skip(1)
+            {
+                let text = &source[..end];
+                let next = has_marker(marked, old, text);
+                assert_eq!(
+                    next,
+                    text.contains("](") || text.contains("]:"),
+                    "{old:?} -> {text:?}"
+                );
+                if !next {
+                    assert!(titles_of(text).is_empty());
+                }
+                marked = Some(next);
+                old = text;
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "synthetic marker replay, run with --ignored --nocapture"]
+    fn marker_replay() {
+        use std::{hint::black_box, time::Instant};
+
+        let mut body = "Prose with [brackets] and no title.\n\n".repeat(2048);
+        let snapshots: Vec<_> = (0..96)
+            .map(|_| {
+                body.push_str(" word");
+                body.clone()
+            })
+            .collect();
+
+        let start = Instant::now();
+        for text in &snapshots {
+            let text = black_box(text);
+            assert!(!text.contains("](") && !text.contains("]:"));
+        }
+        let baseline = start.elapsed();
+        let start = Instant::now();
+        let mut old = "";
+        let mut marked = None;
+        for text in &snapshots {
+            let next = has_marker(marked, old, black_box(text));
+            assert!(!next);
+            marked = Some(next);
+            old = text;
+        }
+        eprintln!(
+            "{} snapshots from {} bytes, markers full {baseline:?}, incremental {:?}",
+            snapshots.len(),
+            snapshots[0].len(),
+            start.elapsed()
+        );
+    }
 
     #[test]
     fn the_mods_tooltip_comes_before_the_links_title() {
