@@ -55,13 +55,13 @@ pub fn transmit_queued<S: Submission, B: BlobStore>(
 }
 
 pub fn send_queued(root: &Path, id: i64) -> Result<()> {
-    send_queued_with(root, id, &Auth::new(Keychain))
+    send_queued_inner(root, id, &Auth::new(Keychain), true)
 }
 
 /// Send one queued message routing all outbox transitions through `writer` (`write_high`).
 pub fn send_queued_with_writer(root: &Path, id: i64, writer: ArchiveWriterHandle) -> Result<()> {
     let mut store = SyncStore::managed(root, writer)?;
-    send_queued_store(root, id, &Auth::new(Keychain), &mut store)
+    send_queued_store(root, id, &Auth::new(Keychain), true, &mut store)
 }
 
 fn transmit_queued_store<S: Submission, B: BlobStore>(
@@ -105,6 +105,7 @@ fn send_queued_store<C>(
     root: &Path,
     id: i64,
     auth: &Auth<C>,
+    keychain_refresh: bool,
     store: &mut SyncStore<'_>,
 ) -> Result<()>
 where
@@ -134,6 +135,26 @@ where
             archive.prepare_sent_copy(id, false)
         })?;
         transmit_queued_store(store, &access, &account.email, id, &blobs, &mut client)?;
+        return Ok(());
+    }
+    if account.transport == crate::Transport::GmailRest {
+        let client = if keychain_refresh {
+            crate::gmail_rest::Client::connect_live_seeded(&account, &secret)?
+        } else {
+            crate::gmail_rest::Client::connect(&account, &secret)?
+        };
+        let raw = blobs.get(&item.blob)?;
+        let (in_reply_to, references) = crate::gmail_rest::reply_headers_from_raw(&raw);
+        let thread_id = store.reader().gmail_rest_thread_for_reply(
+            &account.email,
+            in_reply_to.as_deref(),
+            &references,
+        )?;
+        let mut submission = crate::gmail_rest::GmailSubmission::new(&client, thread_id);
+        store.write_high("prepare_sent_copy", move |archive| {
+            archive.prepare_sent_copy(id, false)
+        })?;
+        transmit_queued_store(store, &access, &account.email, id, &blobs, &mut submission)?;
         return Ok(());
     }
     if account.transport == crate::Transport::Graph {
@@ -194,6 +215,14 @@ where
     C: crate::CredentialStore,
     Error: From<crate::AuthError<C::Error>>,
 {
+    send_queued_inner(root, id, auth, false)
+}
+
+fn send_queued_inner<C>(root: &Path, id: i64, auth: &Auth<C>, keychain_refresh: bool) -> Result<()>
+where
+    C: crate::CredentialStore,
+    Error: From<crate::AuthError<C::Error>>,
+{
     let archive = Archive::open(root)?;
     let item = archive.outbox_item(id)?;
     let account = Account::load_for(root, &item.account)?
@@ -216,6 +245,32 @@ where
             id,
             &FileBlobs::new(root),
             &mut client,
+        )?;
+        return Ok(());
+    }
+    if account.transport == crate::Transport::GmailRest {
+        let client = if keychain_refresh {
+            crate::gmail_rest::Client::connect_live_seeded(&account, &secret)?
+        } else {
+            crate::gmail_rest::Client::connect(&account, &secret)?
+        };
+        let blobs = FileBlobs::new(root);
+        let raw = blobs.get(&item.blob)?;
+        let (in_reply_to, references) = crate::gmail_rest::reply_headers_from_raw(&raw);
+        let thread_id = archive.gmail_rest_thread_for_reply(
+            &account.email,
+            in_reply_to.as_deref(),
+            &references,
+        )?;
+        let mut submission = crate::gmail_rest::GmailSubmission::new(&client, thread_id);
+        archive.prepare_sent_copy(id, false)?;
+        transmit_queued(
+            &archive,
+            &access,
+            &account.email,
+            id,
+            &blobs,
+            &mut submission,
         )?;
         return Ok(());
     }

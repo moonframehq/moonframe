@@ -202,22 +202,19 @@ impl<C: CredentialStore> Auth<C> {
         provider: &str,
     ) -> Result<(), AuthError<C::Error>> {
         let _lock = self.store.lock(email).map_err(AuthError::Credentials)?;
-        self.save(
-            email,
-            &Record {
-                password,
-                provider: provider.into(),
-                resource: String::new(),
-                client_secret: empty_secret(),
-                client_id: String::new(),
-                access_token: empty_secret(),
-                refresh_token: empty_secret(),
-                expires_at: 0,
-                refreshing: false,
-                graph_access_token: empty_secret(),
-                graph_expires_at: 0,
-            },
-        )
+        self.save(email, &Record {
+            password,
+            provider: provider.into(),
+            resource: String::new(),
+            client_secret: empty_secret(),
+            client_id: String::new(),
+            access_token: empty_secret(),
+            refresh_token: empty_secret(),
+            expires_at: 0,
+            refreshing: false,
+            graph_access_token: empty_secret(),
+            graph_expires_at: 0,
+        })
     }
 
     pub fn authorize(&self, email: &str) -> Result<(), AuthError<C::Error>> {
@@ -233,6 +230,11 @@ impl<C: CredentialStore> Auth<C> {
             crate::Transport::Imap => "urn:ietf:params:oauth:scope:mail offline_access",
             crate::Transport::Jmap => {
                 "urn:ietf:params:jmap:core urn:ietf:params:jmap:mail urn:ietf:params:jmap:submission offline_access"
+            },
+            crate::Transport::GmailRest => {
+                return Err(AuthError::Protocol(
+                    "Gmail REST is available only for Google accounts",
+                ));
             },
             crate::Transport::Graph => {
                 return Err(AuthError::Protocol(
@@ -344,38 +346,44 @@ impl<C: CredentialStore> Auth<C> {
         let expires_at = time::OffsetDateTime::now_utc()
             .unix_timestamp()
             .saturating_add(tokens.expires_in.min(i64::MAX as u64) as i64);
-        self.save(
-            email,
-            &Record {
-                password: empty_secret(),
-                client_id,
-                access_token: tokens.access_token.clone(),
-                refresh_token: tokens.refresh_token.clone(),
-                expires_at,
-                refreshing: false,
-                provider: String::new(),
-                resource: String::new(),
-                client_secret: empty_secret(),
-                graph_access_token: empty_secret(),
-                graph_expires_at: 0,
-            },
-        )
+        self.save(email, &Record {
+            password: empty_secret(),
+            client_id,
+            access_token: tokens.access_token.clone(),
+            refresh_token: tokens.refresh_token.clone(),
+            expires_at,
+            refreshing: false,
+            provider: String::new(),
+            resource: String::new(),
+            client_secret: empty_secret(),
+            graph_access_token: empty_secret(),
+            graph_expires_at: 0,
+        })
     }
 
     pub fn credentials(&self, email: &str) -> Result<LoginSecret, AuthError<C::Error>> {
-        self.credentials_bound(email, None, false)
+        self.credentials_bound(email, None, false, false)
     }
 
     pub fn credentials_for(
         &self,
         account: &crate::Account,
     ) -> Result<LoginSecret, AuthError<C::Error>> {
-        self.credentials_bound(&account.email, Some(account), false)
+        self.credentials_bound(&account.email, Some(account), false, false)
+    }
+
+    /// Force an OAuth access-token refresh for `account` (for example after an
+    /// HTTP 401 when a token was revoked before its nominal expiry).
+    pub fn refresh_for(
+        &self,
+        account: &crate::Account,
+    ) -> Result<LoginSecret, AuthError<C::Error>> {
+        self.credentials_bound(&account.email, Some(account), false, true)
     }
 
     pub fn google_calendar_token(&self, email: &str) -> Result<SecretString, AuthError<C::Error>> {
         Ok(self
-            .credentials_bound(&calendar_key(Provider::Google, email), None, true)?
+            .credentials_bound(&calendar_key(Provider::Google, email), None, true, false)?
             .value)
     }
 
@@ -384,6 +392,7 @@ impl<C: CredentialStore> Auth<C> {
         email: &str,
         account: Option<&crate::Account>,
         calendar: bool,
+        force_refresh: bool,
     ) -> Result<LoginSecret, AuthError<C::Error>> {
         let _lock = self.store.lock(email).map_err(AuthError::Credentials)?;
         let json = self
@@ -418,6 +427,11 @@ impl<C: CredentialStore> Auth<C> {
             ));
         }
         if !record.password.expose_secret().is_empty() {
+            if account.is_some_and(|a| a.transport == crate::Transport::GmailRest) {
+                return Err(AuthError::Protocol(
+                    "Gmail REST requires Sign in with Google (OAuth)",
+                ));
+            }
             // A secret verified for one transport or server kind is never
             // presented to another.
             let expected = match account {
@@ -449,7 +463,13 @@ impl<C: CredentialStore> Auth<C> {
                 "microsoft" => Provider::Microsoft,
                 _ => Provider::Fastmail,
             };
-            if account.transport == crate::Transport::Graph {
+            if account.transport == crate::Transport::GmailRest {
+                if account.provider != Provider::Google || provider != Provider::Google {
+                    return Err(AuthError::Protocol(
+                        "Gmail REST requires Google OAuth credentials; reconnect this account",
+                    ));
+                }
+            } else if account.transport == crate::Transport::Graph {
                 if account.provider != Provider::Microsoft || provider != Provider::Microsoft {
                     return Err(AuthError::Protocol(
                         "Microsoft Graph requires a Microsoft OAuth sign-in; reconnect this account",
@@ -481,13 +501,14 @@ impl<C: CredentialStore> Auth<C> {
         }
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
         if account.is_some_and(|a| a.transport == crate::Transport::Graph) {
-            if record.resource == "graph" && record.expires_at > now + 90 {
+            if !force_refresh && record.resource == "graph" && record.expires_at > now + 90 {
                 return Ok(LoginSecret {
                     bearer: true,
                     value: record.access_token.clone(),
                 });
             }
-            if !record.graph_access_token.expose_secret().is_empty()
+            if !force_refresh
+                && !record.graph_access_token.expose_secret().is_empty()
                 && record.graph_expires_at > now + 90
             {
                 return Ok(LoginSecret {
@@ -502,7 +523,7 @@ impl<C: CredentialStore> Auth<C> {
                 "Reconnect this Microsoft account for IMAP/SMTP access",
             ));
         }
-        if record.expires_at > now + 90 {
+        if !force_refresh && record.expires_at > now + 90 {
             return Ok(LoginSecret {
                 bearer: true,
                 value: record.access_token.clone(),
@@ -768,15 +789,19 @@ mod tests {
     impl CredentialStore for Stored {
         type Error = std::io::Error;
         type Guard = ();
+
         fn lock(&self, _: &str) -> Result<Self::Guard, Self::Error> {
             Ok(())
         }
+
         fn load(&self, _: &str) -> Result<Option<SecretString>, Self::Error> {
             Ok(Some(self.0.clone().into()))
         }
+
         fn save(&self, _: &str, _: &SecretString) -> Result<(), Self::Error> {
             panic!("interrupted refresh must not write or retry")
         }
+
         fn delete(&self, _: &str) -> Result<(), Self::Error> {
             Ok(())
         }

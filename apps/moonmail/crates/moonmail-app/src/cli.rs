@@ -64,6 +64,11 @@ pub fn dispatch(root: &Path, args: &[String]) -> Result<bool> {
                 (moonmail_network::Transport::Imap, _) => "Mail server password: ",
                 (moonmail_network::Transport::Jmap, true) => "JMAP API token: ",
                 (moonmail_network::Transport::Jmap, false) => "JMAP password: ",
+                (moonmail_network::Transport::GmailRest, _) => {
+                    bail!(
+                        "Gmail REST accounts use Google OAuth; run `moonmail login EMAIL google`"
+                    );
+                },
                 (moonmail_network::Transport::Graph, _) => "Microsoft Graph access token: ",
             };
             let secret = moonmail_network::LoginSecret {

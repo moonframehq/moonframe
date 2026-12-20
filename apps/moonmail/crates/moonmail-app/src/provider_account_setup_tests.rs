@@ -204,3 +204,44 @@ fn account_details_and_certificate_review_render() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn google_account_setup_allows_selecting_gmail_rest_transport() -> Result<()> {
+    let (_dir, mut workspace) = workspace_with_mail()?;
+    for message in [
+        json!({"page":"account"}),
+        json!("add-account"),
+        json!({"provider":"google"}),
+        json!({"msg":"email","value":"alice@gmail.com"}),
+        json!("server-settings"),
+        json!({"account_field":"transport","value":"gmail_rest"}),
+    ] {
+        workspace.send("shell", "settings", data(message));
+    }
+    assert!(
+        workspace.problems().is_empty(),
+        "{:?}",
+        workspace.problems()
+    );
+    let view = settings_view(&workspace)?;
+    assert!(view.contains("Gmail REST"), "{view}");
+    assert!(
+        !view.contains("Use app password…"),
+        "Gmail REST uses Google OAuth, not app passwords"
+    );
+    workspace.take_outbox();
+    workspace.send("shell", "settings", "connect-account".into());
+    let outbox = workspace.take_outbox();
+    let config = outbox
+        .first()
+        .and_then(|(_, _, message)| message.get("config"))
+        .context("No connect message")?;
+    let account = accounts::configured(
+        moonmail_network::Provider::Google,
+        "alice@gmail.com",
+        Some(config),
+    )?;
+    assert_eq!(account.transport, moonmail_network::Transport::GmailRest);
+    assert_eq!(account.sent_copy, moonmail_network::SentCopy::Server);
+    Ok(())
+}

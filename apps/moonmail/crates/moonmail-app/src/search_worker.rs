@@ -100,6 +100,9 @@ fn index_one_batch(
         if should_stop(inbox) {
             return Ok(false);
         }
+        if entry.blob.is_empty() {
+            continue;
+        }
         let raw = blobs.get(&entry.blob)?;
         match moonmail_mime::attachment_filenames(&raw) {
             Ok(names) => entry.document.filenames = names.join("\n"),

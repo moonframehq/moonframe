@@ -15,6 +15,8 @@ mod expunge;
 mod external_blobs;
 mod folder_operations;
 mod gmail;
+mod gmail_rest;
+mod gmail_rest_drafts;
 mod graph;
 mod graph_drafts;
 mod hooks;
@@ -84,6 +86,10 @@ pub use {
     expunge::{DeletionTarget, RemoteOperation},
     folder_operations::{FolderEdit, FolderMember, FolderOperation, FolderOperationSummary},
     gmail::valid_gmail_label,
+    gmail_rest::{
+        GmailRestDeletion, GmailRestFlag, GmailRestLabel, GmailRestMessageHandle, GmailRestMetadata,
+    },
+    gmail_rest_drafts::GmailRestDraftBinding,
     graph::{
         GraphDeletion, GraphDraftCleanup, GraphEmailHandle, GraphFlag, GraphFolder,
         GraphFolderState, GraphObservation,
