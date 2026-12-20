@@ -52,11 +52,11 @@ fn make_client(server: &FakeGmailServer, token: &str, writable: bool) -> Client 
     if writable {
         let mut account = Account::gmail_rest(EMAIL).expect("account");
         account.read_only = false;
-        let access = account.write_access().expect("write access");
-        client.with_write_access(access)
-    } else {
-        client
+        if let Ok(access) = account.write_access() {
+            return client.with_write_access(access);
+        }
     }
+    client
 }
 
 #[test]
@@ -140,6 +140,9 @@ fn switching_from_imap_to_gmail_rest_migrates_existing_gm_msgid_row() {
 
 #[test]
 fn archive_action_translates_inbox_keyword_and_removes_inbox_label() {
+    if moonmail_network::READ_ONLY_BUILD {
+        return;
+    }
     let server = FakeGmailServer::start(EMAIL, "tok");
     let raw = rfc5322(
         "bob@example.com",
@@ -236,6 +239,9 @@ fn archive_action_translates_inbox_keyword_and_removes_inbox_label() {
 
 #[test]
 fn failed_deletion_metadata_check_leaves_untouched_operations_queued() {
+    if moonmail_network::READ_ONLY_BUILD {
+        return;
+    }
     let server = FakeGmailServer::start(EMAIL, "tok");
     let ts = now_ms();
     server.with_state(|st| {

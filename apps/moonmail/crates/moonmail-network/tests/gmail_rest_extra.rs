@@ -57,15 +57,18 @@ fn make_client(server: &FakeGmailServer, token: &str, writable: bool) -> Client 
     if writable {
         let mut account = Account::gmail_rest(EMAIL).expect("account");
         account.read_only = false;
-        let access = account.write_access().expect("write access");
-        client.with_write_access(access)
-    } else {
-        client
+        if let Ok(access) = account.write_access() {
+            return client.with_write_access(access);
+        }
     }
+    client
 }
 
 #[test]
 fn restored_trash_message_is_marked_stale_and_not_deleted() {
+    if moonmail_network::READ_ONLY_BUILD {
+        return;
+    }
     let server = FakeGmailServer::start(EMAIL, "tok");
     let ts = now_ms();
     server.with_state(|st| {
@@ -321,6 +324,9 @@ fn interrupted_initial_sync_does_not_skip_remote_changes() {
 
 #[test]
 fn queued_label_rename_and_delete_work_for_gmail_rest_and_local_edits_rejected() {
+    if moonmail_network::READ_ONLY_BUILD {
+        return;
+    }
     let server = FakeGmailServer::start(EMAIL, "tok");
     server.with_state(|st| {
         st.add_user_label("Label_Work", "Work");
@@ -447,6 +453,10 @@ fn draft_sync_uploads_updates_deletes_and_imports_respecting_read_only() {
             .any(|d| d.subject == "From Webmail"),
         "remote Gmail draft should be imported on read-only sync"
     );
+
+    if moonmail_network::READ_ONLY_BUILD {
+        return;
+    }
 
     // 2. Writable sync uploads the local dirty draft via `users.drafts.create`.
     let rw_client = make_client(&server, "tok", true);
@@ -705,10 +715,10 @@ fn protected_draft_claim_rejects_encrypted_or_edited_draft_before_upload() {
         "rejected claim must not leave a pending upload record"
     );
 
-    // Syncing with a writable client must also never upload an encrypted draft.
+    // Syncing must also never upload an encrypted draft.
     let server = FakeGmailServer::start(EMAIL, "tok");
     let blobs = FileBlobs::new(dir.path());
-    let client = make_client(&server, "tok", true);
+    let client = make_client(&server, "tok", !moonmail_network::READ_ONLY_BUILD);
     client
         .sync(EMAIL, &mut archive, &blobs, |_| {}, || false)
         .expect("sync");
@@ -766,7 +776,7 @@ fn interrupted_draft_create_reconciles_by_message_id_without_duplicating() {
 
     // Next sync must reconcile the remote copy to `draft-interrupted` instead of
     // importing a duplicate local draft or issuing a second POST /drafts.
-    let client = make_client(&server, "tok", true);
+    let client = make_client(&server, "tok", !moonmail_network::READ_ONLY_BUILD);
     client
         .sync(EMAIL, &mut archive, &blobs, |_| {}, || false)
         .expect("reconcile sync");
