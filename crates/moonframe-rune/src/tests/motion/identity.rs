@@ -254,3 +254,74 @@ fn replay() {
     samples.sort_by(f64::total_cmp);
     println!("36 rows, ms/update {samples:?}");
 }
+
+#[test]
+fn unnamed_draft_and_caret_follow_the_key_across_retarget_and_reorder() {
+    let dir = folder(
+        r##"
+        return mod {
+            styles = {
+                [".paint"] = { background="#ff00ff", transition="fade 300ms" },
+                [".paint:edit"] = { background="#00ff00" },
+            },
+            init = function() return { page="start" } end,
+            update = function(state, msg)
+                if type(msg) == "table" then
+                    return state, {{to="provider:test", msg=msg.msg .. ":" .. msg.value}}
+                end
+                state.page = msg
+                return state
+            end,
+            view = function(state)
+                local ids = if state.page == "swap" then "ba" else "ab"
+                local action = if state.page == "start" then "open" else "edit"
+                return ui.list { id="drafts", row_height=48, count=2, height=120,
+                    row=function(i)
+                        local id = string.sub(ids, i, i)
+                        return ui.row { key=id, class="paint", state=action, msg=id,
+                            semantic={action=action, id="target~/:>" .. id},
+                            ui.row {key="avatar", class="paint", state=action, ui.text(id)},
+                            ui.input {placeholder="draft-" .. id, focus=id=="a",
+                                submit=`{action}-{id}-{i}`},
+                        }
+                    end,
+                }
+            end,
+        }
+    "##,
+    );
+    let mut window = open(dir.path());
+    let press = |window: &mut Runtime<Ui>, key| {
+        window.key(KeyEvent {
+            key,
+            mods: Mods::default(),
+        });
+        window.frame(STEP);
+    };
+    let original_keys: Vec<_> = window.state.fields.borrow().keys().cloned().collect();
+    press(&mut window, Key::Text("ac".into()));
+    press(&mut window, Key::Left);
+    for page in ["start", "edit", "swap"] {
+        if page != "start" {
+            change(&mut window, page);
+            // Reset paint on retarget, but retain the field and its insertion point.
+            assert_eq!(sample(&window, "a"), [255; 2]);
+        }
+        let fields = window.state.fields.borrow();
+        let editing = fields.values().find(|field| field.edit.focused).unwrap();
+        assert_eq!(editing.edit.text, "ac", "{page}");
+        assert_eq!(editing.edit.focus, 1, "{page}");
+        assert_eq!(fields.len(), original_keys.len(), "{page}");
+        assert!(original_keys.iter().all(|key| fields.contains_key(key)));
+        let elements = window.elements();
+        let focused = elements.iter().find(|el| el.focused).unwrap();
+        assert_eq!(focused.label.as_deref(), Some("draft-a"), "{page}");
+    }
+    press(&mut window, Key::Text("b".into()));
+    press(&mut window, Key::Enter);
+    assert_eq!(window.state.workspace_mut().take_outbox(), vec![(
+        "test".into(),
+        SHELL.into(),
+        Data::from("edit-a-2:abc")
+    )]);
+}

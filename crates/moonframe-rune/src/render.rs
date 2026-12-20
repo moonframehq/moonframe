@@ -78,6 +78,9 @@ pub(crate) struct Painter<'w> {
 pub(crate) struct Place<'w> {
     owner: &'w str,
     path: String,
+    /// Unnamed editor storage follows the row key when motion also depends
+    /// on its action. Otherwise the ordinary path already does both jobs.
+    field_path: Option<String>,
     parent: Direction,
     ink: Ink,
     mounts: usize,
@@ -88,19 +91,27 @@ pub(crate) struct Place<'w> {
 }
 
 impl Place<'_> {
-    fn child(&self, index: usize) -> Self {
+    fn descend(&self, extend: impl Fn(&str) -> String) -> Self {
         Self {
-            path: format!("{}/{index}", self.path),
-            ..self.clone()
+            path: extend(&self.path),
+            field_path: self.field_path.as_deref().map(extend),
+            picked_action: self.picked_action.clone(),
+            ..*self
         }
+    }
+
+    fn child(&self, index: usize) -> Self {
+        self.descend(|path| format!("{path}/{index}"))
     }
 
     /// The place of a child its stack names with `key`.
     fn keyed(&self, key: &str) -> Self {
-        Self {
-            path: format!("{}/:{key}", self.path),
-            ..self.clone()
-        }
+        self.descend(|path| format!("{path}/:{key}"))
+    }
+
+    fn field_key(&self, id: Option<&str>) -> String {
+        let id = id.or(self.field_path.as_deref()).unwrap_or(&self.path);
+        format!("{}:{id}", self.owner)
     }
 }
 
@@ -133,6 +144,7 @@ pub(crate) fn window(ui: &Ui) -> El {
     let place = Place {
         owner: SHELL,
         path: SHELL.to_owned(),
+        field_path: None,
         parent: Direction::Column,
         ink: Ink {
             color: painter.palette.token(Token::Foreground),
@@ -335,11 +347,10 @@ impl<'w> Painter<'w> {
             Some(Node::Stack(stack)) if stack.spread && place.mounts < MAX_MOUNTS => {
                 let inner = Place {
                     owner: name,
-                    path: format!("{}>{name}", place.path),
                     mounts: place.mounts + 1,
                     picked_action: None,
                     parent: Direction::Row,
-                    ..place.clone()
+                    ..place.descend(|path| format!("{path}>{name}"))
                 };
                 self.nodes(&stack.children, &inner)
             },
@@ -363,10 +374,9 @@ impl<'w> Painter<'w> {
         };
         let inner = Place {
             owner,
-            path: format!("{}>{owner}", place.path),
             mounts: place.mounts + 1,
             picked_action: None,
-            ..place.clone()
+            ..place.descend(|path| format!("{path}>{owner}"))
         };
         let drawn = self.node(view, &inner);
         let Some(error) = slot.error() else {

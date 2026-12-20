@@ -31,20 +31,16 @@ fn segment(scope: &str, node: &Node, key: RowTransitionKey<'_>) -> String {
         Node::Item(_) => 'i',
         _ => unreachable!("only stacks, buttons and items have row keys"),
     });
-    let semantic = match key {
-        RowTransitionKey::Explicit { key, semantic } => {
+    match key {
+        RowTransitionKey::Explicit { key, .. } => {
             path.push('k');
             component(&mut path, key);
-            semantic
         },
         RowTransitionKey::Semantic(action) => {
             path.push('s');
-            Some(action)
+            component(&mut path, &action.action);
+            component(&mut path, &action.id);
         },
-    };
-    if let Some(action) = semantic {
-        component(&mut path, &action.action);
-        component(&mut path, &action.id);
     }
     path
 }
@@ -53,10 +49,13 @@ impl<'w> Painter<'w> {
     pub(super) fn list_rows(&self, list: &'w List, place: &Place<'w>) -> Vec<El> {
         // Place already supplies the window's mount path. A list can be
         // replaced in place, and different owners may use the same IDs.
-        let mut scope = format!("{}/:list", place.path);
-        component(&mut scope, place.owner);
-        component(&mut scope, &list.id);
-        scope.push(':');
+        let scope = place.descend(|path| {
+            let mut scope = format!("{path}/:list");
+            component(&mut scope, place.owner);
+            component(&mut scope, &list.id);
+            scope.push(':');
+            scope
+        });
         list.rows
             .iter()
             .zip(list.transition_keys())
@@ -65,10 +64,19 @@ impl<'w> Painter<'w> {
                 let height = list.row_height.height(list.start + offset);
                 let row = if let Some(key) = key {
                     // Rebuild handlers from the current node even on a match.
-                    let row = Place {
-                        path: segment(&scope, node, key),
-                        ..place.clone()
-                    };
+                    let mut row = scope.descend(|path| segment(path, node, key));
+                    if let RowTransitionKey::Explicit {
+                        semantic: Some(action),
+                        ..
+                    } = key
+                    {
+                        // Preserve the explicit key for editors before adding
+                        // the motion-only target. Nested rows may already have
+                        // a storage path independent of their parent's action.
+                        row.field_path.get_or_insert_with(|| row.path.clone());
+                        component(&mut row.path, &action.action);
+                        component(&mut row.path, &action.id);
+                    }
                     self.node(node, &row)
                 } else {
                     // A fresh native parent resets even explicitly animated
@@ -78,7 +86,8 @@ impl<'w> Painter<'w> {
                     let child = self.node(node, &place.child(offset)).h(height).w_full();
                     col()
                         .key(format!(
-                            "{scope}?{}:{}:{offset}",
+                            "{}?{}:{}:{offset}",
+                            scope.path,
                             self.ws.views_run(),
                             list.start
                         ))
@@ -90,5 +99,40 @@ impl<'w> Painter<'w> {
                 row.transition(Transition::none()).h(height).w_full()
             })
             .collect()
+    }
+}
+
+#[test]
+fn ordinary_stack_keys_are_opaque_to_unnamed_fields() {
+    // Luau currently restricts stack keys to plain IDs. Exercise Place
+    // directly so arbitrary native keys cannot masquerade as list metadata.
+    let root = Place {
+        owner: "owner",
+        path: "root".into(),
+        field_path: None,
+        parent: Direction::Column,
+        ink: crate::style::Ink {
+            color: rune::Color::WHITE,
+            base: 14.,
+            size: 14.,
+            weight: 400.,
+            mono: false,
+            line_height: None,
+        },
+        mounts: 0,
+        picked_action: None,
+        parent_box: None,
+    };
+    for field_path in [None, Some("drafts".to_owned())] {
+        let place = Place {
+            field_path,
+            ..root.clone()
+        };
+        let field = |key| place.keyed(key).child(0).field_key(None);
+        assert_ne!(field("list:x~a"), field("list:x~b"));
+        assert_ne!(
+            field("list:x~a"),
+            place.keyed("list:x~a").child(1).field_key(None)
+        );
     }
 }
