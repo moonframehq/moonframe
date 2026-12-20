@@ -90,7 +90,9 @@ impl CachedMessage {
             }
         }
         match document {
-            CachedDocument::Native(_) => total = total.saturating_add(16 * 1024),
+            CachedDocument::Native(pages) => {
+                total = total.saturating_add(pages.estimated_bytes());
+            },
             CachedDocument::Webkit { style, plain, rich } => {
                 total = total
                     .saturating_add(style.len())
@@ -373,6 +375,58 @@ mod tests {
                 .into_iter()
                 .map(MessageId)
                 .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn native_document_estimate_counts_owned_text_and_images_against_budget() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+        let font = ReaderFont::default();
+        let big_text = "x".repeat(64 * 1024);
+        let img_bytes = vec![0x89u8; 32 * 1024];
+        let b64 = STANDARD.encode(&img_bytes);
+        let html = format!("<div><p>{big_text}</p><img src=\"data:image/png;base64,{b64}\"></div>");
+        let doc = Arc::new(crate::native_reader::NativeDocument::parse(&html, &font));
+        assert!(
+            doc.estimated_bytes() >= 96 * 1024,
+            "NativeDocument::estimated_bytes must count text + decoded image bytes, got {}",
+            doc.estimated_bytes()
+        );
+        let pages = NativePages {
+            revision: 1,
+            plain: Some(Arc::clone(&doc)),
+            rich: Some(Arc::new(crate::native_reader::NativeDocument::parse(
+                &html, &font,
+            ))),
+        };
+        assert!(
+            pages.estimated_bytes() >= 192 * 1024,
+            "NativePages::estimated_bytes must count both distinct plain and rich docs, got {}",
+            pages.estimated_bytes()
+        );
+
+        let (_, mut base) = fake_entry(1, 0);
+        base.document = CachedDocument::Native(pages);
+        let estimated = CachedMessage::estimate_bytes(
+            &base.detail,
+            base.original.as_ref(),
+            &base.inspection,
+            &base.document,
+        );
+        assert!(
+            estimated >= 192 * 1024,
+            "CachedMessage::estimate_bytes must use native document size, got {estimated}"
+        );
+        base.bytes = estimated;
+
+        // A cache with a 256 KiB budget has a 128 KiB single-entry cap and must
+        // reject this ~192 KiB native document instead of charging a flat 16 KiB.
+        let cache = ReaderCache::with_limits(8, 256 * 1024);
+        let key = ReaderCacheKey::new(MessageId(1), Renderer::Native, &font, Vec::new());
+        assert!(
+            !cache.insert_if_epoch(cache.epoch(), key, base),
+            "oversized native entry must be rejected by single-entry byte cap"
         );
     }
 }

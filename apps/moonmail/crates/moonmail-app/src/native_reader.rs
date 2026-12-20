@@ -127,10 +127,32 @@ enum Block {
     Group(BoxStyle, Vec<Block>),
 }
 
+impl Block {
+    fn estimated_bytes(&self) -> usize {
+        let mut total = 0usize;
+        let mut stack = vec![self];
+        while let Some(block) = stack.pop() {
+            total = total.saturating_add(size_of::<Self>());
+            match block {
+                Self::Text(text) => {
+                    total = total.saturating_add(text.len());
+                },
+                Self::Group(_, children) => {
+                    for child in children {
+                        stack.push(child);
+                    }
+                },
+            }
+        }
+        total
+    }
+}
+
 pub struct NativeDocument {
     blocks: Vec<Block>,
     font: ReaderFont,
     images: Arc<HashMap<String, Arc<Image>>>,
+    image_bytes: usize,
 }
 
 fn flush(text: &mut String, blocks: &mut Vec<Block>) {
@@ -184,17 +206,31 @@ impl NativeDocument {
         self.images.len()
     }
 
+    /// Approximate memory retained by this document's blocks, strings, and
+    /// embedded images.
+    pub fn estimated_bytes(&self) -> usize {
+        let mut total = size_of::<Self>()
+            .saturating_add(self.font.family.len())
+            .saturating_add(self.image_bytes);
+        for block in &self.blocks {
+            total = total.saturating_add(block.estimated_bytes());
+        }
+        total
+    }
+
     pub fn plain(source: &str, font: &ReaderFont) -> Self {
         Self {
             blocks: vec![Block::Text(crate::page::plain_fragment(source).into())],
             font: font.clone(),
             images: Default::default(),
+            image_bytes: 0,
         }
     }
 
     pub fn parse(fragment: &str, font: &ReaderFont) -> Self {
         let tree = kuchikiki::parse_html().one(fragment).document_node;
         let mut images = HashMap::new();
+        let mut image_bytes = 0usize;
         // Rewrite every image before handing any markup to GPUI's HTML parser.
         if let Ok(nodes) = tree.select("img") {
             for image in nodes.collect::<Vec<_>>() {
@@ -205,6 +241,9 @@ impl NativeDocument {
                     .and_then(|s| STANDARD.decode(s).ok());
                 if let Some(bytes) = bytes {
                     let key = format!("moonmail-cid:{}", images.len());
+                    image_bytes = image_bytes
+                        .saturating_add(key.len())
+                        .saturating_add(bytes.len());
                     images.insert(
                         key.clone(),
                         Arc::new(Image::from_bytes(ImageFormat::Png, bytes)),
@@ -260,6 +299,7 @@ impl NativeDocument {
             blocks,
             font: font.clone(),
             images: Arc::new(images),
+            image_bytes,
         }
     }
 

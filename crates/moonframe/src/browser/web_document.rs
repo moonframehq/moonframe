@@ -11,15 +11,16 @@ use {
     crate::hosted::HostView,
     gpui_kit::*,
     moonframe_core::Data,
-    std::sync::{Arc, Mutex},
+    std::{
+        cell::{Cell, RefCell},
+        sync::{Arc, Mutex},
+    },
 };
 
 #[cfg(all(feature = "browser", target_os = "macos"))]
 use {
-    super::native,
-    futures::StreamExt as _,
-    gpui_kit::component::ActiveTheme as _,
-    std::{cell::Cell, rc::Rc},
+    super::native, crate::alerts::Alerts, futures::StreamExt as _,
+    gpui_kit::component::ActiveTheme as _, std::rc::Rc,
 };
 
 /// One revision's stylesheet and sanitized plain/rich HTML fragments.
@@ -94,6 +95,8 @@ pub struct WebDocumentView {
     applied_dark: Option<bool>,
     #[cfg(all(feature = "browser", target_os = "macos"))]
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    #[cfg(all(feature = "browser", target_os = "macos"))]
+    alerts: Alerts,
 }
 
 impl WebDocumentView {
@@ -117,6 +120,26 @@ impl WebDocumentView {
                 }
             })
             .detach();
+            let (link_tx, mut link_rx) = futures::channel::mpsc::unbounded::<String>();
+            cx.spawn(async move |this, cx| {
+                while let Some(raw) = link_rx.next().await {
+                    let _ = this.update(cx, |view, cx| {
+                        if let Some(url) = allowed_external_url(&raw) {
+                            if view.alerts.may_open() {
+                                cx.open_url(&url);
+                            } else {
+                                tracing::warn!("web document: link open rate limited");
+                            }
+                        }
+                    });
+                }
+            })
+            .detach();
+            let constructing = Rc::new(Cell::new(true));
+            let sync_result: Rc<RefCell<Option<Result<native::Native, String>>>> =
+                Rc::new(RefCell::new(None));
+            let constructing_cb = Rc::clone(&constructing);
+            let sync_result_cb = Rc::clone(&sync_result);
             let weak = cx.weak_entity();
             let async_cx = cx.to_async();
             let dark = cx.theme().is_dark();
@@ -124,26 +147,22 @@ impl WebDocumentView {
                 move || {
                     let _ = finish_tx.unbounded_send(());
                 },
+                move |url| {
+                    let _ = link_tx.unbounded_send(url);
+                },
                 move |built| {
-                    let _ = weak.update(&mut async_cx.clone(), |view, cx| {
-                        match built {
-                            Ok(native) => {
-                                native.set_dark(dark);
-                                view.applied_dark = Some(dark);
-                                native.load_html(WARM_SHELL);
-                                view.native = Some(Rc::new(native));
-                            },
-                            Err(error) => {
-                                view.failed = Some(error);
-                            },
-                        }
-                        cx.notify();
+                    route_ready(&constructing_cb, &sync_result_cb, built, move |built| {
+                        let _ = weak.update(&mut async_cx.clone(), |view, cx| {
+                            view.attach_built(built, dark);
+                            cx.notify();
+                        });
                     });
                 },
                 window,
                 cx,
             );
-            Self {
+            constructing.set(false);
+            let mut view = Self {
                 slot,
                 revision,
                 rich,
@@ -154,7 +173,12 @@ impl WebDocumentView {
                 applied_style: None,
                 applied_dark: None,
                 bounds: Rc::new(Cell::new(None)),
+                alerts: Alerts::default(),
+            };
+            if let Some(built) = sync_result.borrow_mut().take() {
+                view.attach_built(built, dark);
             }
+            view
         }
         #[cfg(not(all(feature = "browser", target_os = "macos")))]
         {
@@ -164,6 +188,21 @@ impl WebDocumentView {
                 revision,
                 rich,
             }
+        }
+    }
+
+    #[cfg(all(feature = "browser", target_os = "macos"))]
+    fn attach_built(&mut self, built: Result<native::Native, String>, dark: bool) {
+        match built {
+            Ok(native) => {
+                native.set_dark(dark);
+                self.applied_dark = Some(dark);
+                native.load_html(WARM_SHELL);
+                self.native = Some(Rc::new(native));
+            },
+            Err(error) => {
+                self.failed = Some(error);
+            },
         }
     }
 
@@ -196,6 +235,43 @@ impl WebDocumentView {
         native.call("replace", &payload);
         self.applied = Some(target);
     }
+}
+
+/// Routes a `build_warm_sealed` completion: while `WebDocumentView::new` is
+/// still running inside `cx.new`, stash the result in `sync_slot` so the
+/// constructor attaches it directly instead of calling `weak.update`
+/// re-entrantly; once construction finishes, hand it to `async_deliver`.
+#[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
+fn route_ready<T>(
+    constructing: &Cell<bool>,
+    sync_slot: &RefCell<Option<T>>,
+    value: T,
+    async_deliver: impl FnOnce(T),
+) {
+    if constructing.get() {
+        *sync_slot.borrow_mut() = Some(value);
+    } else {
+        async_deliver(value);
+    }
+}
+
+/// Validates a link clicked inside a sealed document before forwarding it to
+/// the system browser: only explicit `http`/`https` URLs without embedded
+/// credentials, whitespace, or control characters are permitted.
+#[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
+fn allowed_external_url(raw: &str) -> Option<String> {
+    if !moonframe_core::is_remote_url(raw) {
+        return None;
+    }
+    let parsed = url::Url::parse(raw).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return None;
+    }
+    Some(parsed.into())
 }
 
 fn parse_props(props: &Data) -> (u64, bool) {
@@ -288,8 +364,11 @@ impl Render for WebDocumentView {
 #[cfg(test)]
 mod tests {
     use {
-        super::{WebDocumentPages, WebDocumentSlot},
-        std::sync::Arc,
+        super::{WebDocumentPages, WebDocumentSlot, allowed_external_url, route_ready},
+        std::{
+            cell::{Cell, RefCell},
+            sync::Arc,
+        },
     };
 
     #[test]
@@ -322,5 +401,59 @@ mod tests {
             slot.read(4, false),
             Some((Arc::from("body{color:blue}"), Arc::from("<pre>plain</pre>")))
         );
+    }
+
+    #[test]
+    fn route_ready_stashes_sync_result_and_delivers_async_result() {
+        let constructing = Cell::new(true);
+        let sync_slot = RefCell::new(None);
+        let async_delivered = RefCell::new(None);
+
+        // Synchronous completion (e.g. cached WKContentRuleList) must not run
+        // the async entity update while cx.new is still constructing.
+        route_ready(&constructing, &sync_slot, "sync-built", |value| {
+            *async_delivered.borrow_mut() = Some(value);
+        });
+        assert_eq!(sync_slot.borrow_mut().take(), Some("sync-built"));
+        assert_eq!(async_delivered.borrow().as_deref(), None);
+
+        // Asynchronous completion after construction runs async_deliver.
+        constructing.set(false);
+        route_ready(&constructing, &sync_slot, "async-built", |value| {
+            *async_delivered.borrow_mut() = Some(value);
+        });
+        assert_eq!(sync_slot.borrow().as_deref(), None);
+        assert_eq!(async_delivered.borrow_mut().take(), Some("async-built"));
+    }
+
+    #[test]
+    fn allowed_external_url_filters_to_safe_http_and_https_links() {
+        assert_eq!(
+            allowed_external_url("https://example.org/path?q=1#top").as_deref(),
+            Some("https://example.org/path?q=1#top")
+        );
+        assert_eq!(
+            allowed_external_url("http://example.org").as_deref(),
+            Some("http://example.org/")
+        );
+        for blocked in [
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "data:text/html,<h1>x</h1>",
+            "mailto:user@example.org",
+            "vscode://file/tmp/x",
+            "https://user:pass@example.org/",
+            "https://user@example.org/",
+            "https://example.org/a b",
+            "https://example.org/\n",
+            "/relative/path",
+            "#anchor",
+            "",
+        ] {
+            assert!(
+                allowed_external_url(blocked).is_none(),
+                "expected link to be rejected: {blocked:?}"
+            );
+        }
     }
 }

@@ -21,21 +21,33 @@ impl Mail {
     }
 
     pub(super) fn update_outbox_active(&mut self, action: &str) {
-        if action == "outbox_open" {
+        if matches!(action, "outbox_open" | "outbox_select") {
             self.outbox_active = true;
         } else if matches!(
             action,
-            "partition_close"
-                | "inbox"
-                | "folder"
-                | "account"
+            "account"
+                | "attachments"
+                | "choose_copy"
+                | "choose_move"
+                | "confirm_delete_message"
+                | "confirm_empty_folder"
+                | "confirm_empty_mailbox"
+                | "draft_discard"
                 | "filter"
-                | "select"
-                | "related"
-                | "search"
+                | "folder"
                 | "history_back"
                 | "history_forward"
+                | "hook_open"
+                | "inbox"
                 | "outbox_sent"
+                | "partition_choose"
+                | "partition_close"
+                | "partition_open"
+                | "related"
+                | "search"
+                | "search_open"
+                | "select"
+                | "toggle_selection"
         ) {
             self.outbox_active = false;
         }

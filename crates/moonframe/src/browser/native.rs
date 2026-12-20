@@ -392,10 +392,12 @@ mod platform {
     impl Native {
         /// Builds and seals a standalone warm `WKWebView` document host on
         /// macOS, invoking `on_ready` on the main thread once content rules
-        /// are installed. `on_finish` fires whenever a load finishes.
+        /// are installed. `on_finish` fires whenever a load finishes, and
+        /// `on_link` receives external links clicked inside the sealed page.
         #[cfg(target_os = "macos")]
         pub(crate) fn build_warm_sealed(
             on_finish: impl Fn() + Send + Sync + 'static,
+            on_link: impl Fn(String) + Send + Sync + 'static,
             on_ready: impl FnOnce(Result<Native, String>) + 'static,
             window: &mut Window,
             cx: &mut App,
@@ -407,6 +409,11 @@ mod platform {
                 .with_javascript_disabled()
                 .with_incognito(true)
                 .with_initialization_script_for_main_only(sealed::SCRIPT, true)
+                .with_ipc_handler(move |request| {
+                    if let Some(sealed::Reported::Link { url, .. }) = sealed::read(request.body()) {
+                        on_link(url);
+                    }
+                })
                 .with_navigation_handler(|url| url == sealed::BLANK)
                 .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
                 .with_download_started_handler(|_, _| false)

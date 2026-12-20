@@ -569,7 +569,6 @@ impl Mail {
         anchor: bool,
         was_unread: bool,
         recount: bool,
-        thread_count: u64,
     ) -> Result<()> {
         if anchor {
             if self.anchor != Some(id) {
@@ -586,7 +585,8 @@ impl Mail {
             };
             return self.dispatch_async_search(predicate, false);
         }
-        if was_unread && (unread_list || (self.query.threaded && thread_count > 1)) {
+        let in_page = self.page.rows.iter().any(|row| row.id == id);
+        if was_unread && (unread_list || self.query.threaded || !in_page) {
             let counted = self.refresh_page()?;
             if recount && !counted {
                 self.count_scope()?;
@@ -685,7 +685,6 @@ impl Mail {
                         .flatten()
                 })
                 .context("Message not found")?;
-            let thread_count = summary.thread_count;
             if self.preferences.mark_read {
                 summary.unread = false;
             }
@@ -752,7 +751,7 @@ impl Mail {
                     revision,
                 })?;
                 laps.lap("reader cache hit");
-                return self.finish_selection(id, anchor, was_unread, recount, thread_count);
+                return self.finish_selection(id, anchor, was_unread, recount);
             }
             if self
                 .selected
@@ -791,13 +790,12 @@ impl Mail {
                 .is_some_and(|worker| worker.request(request));
             if dispatched {
                 laps.lap("dispatch reader");
-                return self.finish_selection(id, anchor, was_unread, recount, thread_count);
+                return self.finish_selection(id, anchor, was_unread, recount);
             }
             tracing::warn!("reader worker stopped; loading inline");
             self.reader_worker = None;
         }
         let detail = self.archive()?.detail(id)?;
-        let thread_count = detail.summary.thread_count;
         laps.lap("detail");
         let shown = self.security.view(&detail);
         let effective = shown.as_ref().unwrap_or(&detail);
@@ -835,7 +833,7 @@ impl Mail {
         self.reader_links = links;
         self.auto_load_images();
         self.reader_images.clear();
-        self.finish_selection(id, anchor, was_unread, recount, thread_count)
+        self.finish_selection(id, anchor, was_unread, recount)
     }
 
     pub(super) fn clear_reader(&mut self) {

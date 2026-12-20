@@ -247,6 +247,7 @@ fn ordinary_selection_moves_skip_refresh_page_and_patch_unread_in_o1() -> Result
 
     let mut mail = Mail::new(dir.path().to_owned(), true);
     mail.initialize()?;
+    mail.index_pending()?;
     mail.query.threaded = false;
     mail.refresh()?;
     // Populate list_source once.
@@ -536,6 +537,204 @@ fn bench_click_to_open_latency_before_vs_after() -> Result<()> {
         percentile(&warm_after_ms, 0.50),
         percentile(&warm_after_ms, 0.95),
         warm_after_ms.last().copied().unwrap_or(0.0),
+    );
+    Ok(())
+}
+
+#[test]
+fn search_open_from_outbox_clears_outbox_active_for_move_navigation() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut archive = Archive::open(dir.path())?;
+    let inbox = archive.mailbox("you@example.com", "INBOX")?;
+    for i in 1..=4 {
+        add_message(
+            &mut archive,
+            dir.path(),
+            inbox,
+            i,
+            true,
+            &format!("Content-Type: text/plain\r\n\r\nQuarterly report item {i}\r\n"),
+        )?;
+    }
+    let predicate = moonmail_search::parse_query("Quarterly")?;
+    let saved_id = archive.save_search("Reports", "Quarterly", &predicate)?;
+    drop(archive);
+
+    let mut mail = Mail::new(dir.path().to_owned(), true);
+    mail.initialize()?;
+    mail.index_pending()?;
+    mail.query.threaded = false;
+    mail.refresh()?;
+
+    // Queue an outbox entry and enter the Outbox pane.
+    let frozen = FileBlobs::new(dir.path())
+        .put(b"From: you@example.com\r\nTo: peer@example.com\r\nSubject: Queued\r\n\r\nHi\r\n")?;
+    let queued = mail.write_high("queue_outbox_for_test", move |archive| {
+        archive.queue(
+            &Draft {
+                id: "outbox-search-test".into(),
+                subject: "Queued".into(),
+                ..Default::default()
+            },
+            "you@example.com",
+            &frozen,
+            &["peer@example.com".into()],
+        )
+    })?;
+    mail.handle(tests::data(json!({"action": "outbox_open"})))?;
+    assert!(mail.outbox_active);
+    assert_eq!(mail.outbox_reader.id, Some(queued));
+
+    // Open a saved search directly from Outbox: this switches the shell back to
+    // the mail pane, so `move` must navigate the search results, not Outbox.
+    mail.handle(tests::data(json!({
+        "action": "search_open",
+        "id": saved_id,
+        "source": "Quarterly",
+    })))?;
+    assert!(
+        !mail.outbox_active,
+        "search_open must clear outbox_active so direct move keys navigate mail"
+    );
+    let before_selected = mail.selected.as_ref().map(|d| d.summary.id);
+    mail.handle(tests::data(json!({"action": "move", "value": "down"})))?;
+    let after_selected = mail.selected.as_ref().map(|d| d.summary.id);
+    assert_ne!(
+        before_selected, after_selected,
+        "move down after search_open must advance the mail selection"
+    );
+    Ok(())
+}
+
+#[test]
+fn selecting_unread_reply_in_expanded_thread_clears_child_and_thread_unread() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut archive = Archive::open(dir.path())?;
+    let inbox = archive.mailbox("you@example.com", "INBOX")?;
+
+    // Build a 2-message thread: read root + unread reply, plus a newer
+    // unrelated read message so `initialize()` opens the unrelated message
+    // instead of marking our thread's reply read during startup.
+    let root_id = add_message(
+        &mut archive,
+        dir.path(),
+        inbox,
+        1,
+        true,
+        "Content-Type: text/plain\r\n\r\nRead root body\r\n",
+    )?;
+    let reply_id = add_message(
+        &mut archive,
+        dir.path(),
+        inbox,
+        2,
+        false,
+        "In-Reply-To: <click-1@example.org>\r\n\
+         References: <click-1@example.org>\r\n\
+         Content-Type: text/plain\r\n\r\n\
+         Unread reply body\r\n",
+    )?;
+    let _other_id = add_message(
+        &mut archive,
+        dir.path(),
+        inbox,
+        3,
+        true,
+        "Content-Type: text/plain\r\n\r\nNewer unrelated message\r\n",
+    )?;
+    drop(archive);
+
+    let mut mail = Mail::new(dir.path().to_owned(), true);
+    mail.initialize()?;
+    mail.query.threaded = true;
+    mail.refresh()?;
+
+    // Locate the 2-message thread row in `page.rows`.
+    let thread_row = mail
+        .page
+        .rows
+        .iter()
+        .find(|row| row.thread_count == 2)
+        .context("expected grouped 2-message thread row")?
+        .clone();
+    let head_id = thread_row.id;
+    let child_id = if head_id == root_id {
+        reply_id
+    } else {
+        root_id
+    };
+    // Ensure the child (not the head row in `page.rows`) is the unread message.
+    if child_id == root_id {
+        mail.write_high("mark_head_read", move |archive| {
+            archive.mark_opened(head_id)
+        })?;
+        mail.write_high("mark_child_unread", move |archive| {
+            archive.set_seen_for_ids(&[child_id], false)
+        })?;
+        mail.refresh()?;
+    }
+    let thread_row = mail
+        .page
+        .rows
+        .iter()
+        .find(|row| row.id == head_id)
+        .context("thread head row missing")?;
+    assert!(
+        thread_row.unread,
+        "grouped thread row must be unread while its child reply is unread"
+    );
+
+    // Expand the thread so the unread child is shown beneath the head.
+    mail.handle(tests::data(json!({"action": "expand", "id": head_id.0})))?;
+    let _ = mail.publish_data()?;
+    assert!(
+        mail.expanded.contains_key(&head_id),
+        "thread must be expanded"
+    );
+
+    // Opening the unread child inside the expanded thread must clear unread on
+    // both the child row and its grouped thread row.
+    mail.select(child_id, true)?;
+    let _ = mail.publish_data()?;
+    let updated_head = mail
+        .page
+        .rows
+        .iter()
+        .find(|row| row.id == head_id)
+        .context("thread head row missing after selecting child")?;
+    assert!(
+        !updated_head.unread,
+        "grouped thread row must clear unread after opening its unread reply"
+    );
+    let len = ListSource::len(mail.list_source.as_ref());
+    assert!(
+        len >= 3,
+        "expanded thread must expose the unrelated row plus head and child rows"
+    );
+    let mut saw_head = false;
+    let mut saw_child = false;
+    for idx in 0..len {
+        let row_id = ListSource::field(mail.list_source.as_ref(), idx, "id");
+        let unread = ListSource::field(mail.list_source.as_ref(), idx, "unread");
+        if row_id == Some(Data::Integer(child_id.0 as i64)) {
+            saw_child = true;
+            assert_eq!(
+                unread,
+                Some(Data::Bool(false)),
+                "expanded child row must be marked read"
+            );
+        } else if row_id == Some(Data::Integer(head_id.0 as i64)) {
+            saw_head = true;
+            assert_eq!(
+                unread,
+                Some(Data::Bool(false)),
+                "grouped head row must be marked read"
+            );
+        }
+    }
+    assert!(
+        saw_head && saw_child,
+        "expanded thread list must contain both head and child rows"
     );
     Ok(())
 }
