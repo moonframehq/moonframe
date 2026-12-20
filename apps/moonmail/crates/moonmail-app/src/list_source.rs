@@ -9,6 +9,7 @@ pub struct MailMessageRow {
     pub id: u64,
     pub sender: Arc<str>,
     pub subject: Arc<str>,
+    pub snippet: Option<Arc<str>>,
     pub recipients: Arc<str>,
     pub date: i64,
     pub unread: bool,
@@ -143,6 +144,10 @@ impl ListSource for MailListSource {
                 "id" => Some(u64_to_data(row.id)),
                 "sender" => Some(Data::String(row.sender.as_ref().to_owned())),
                 "subject" => Some(Data::String(row.subject.as_ref().to_owned())),
+                "snippet" => row
+                    .snippet
+                    .as_deref()
+                    .map(|snippet| Data::String(snippet.to_owned())),
                 "recipients" => Some(Data::String(row.recipients.as_ref().to_owned())),
                 "date" => Some(Data::Integer(row.date)),
                 "date_label" => Some(Data::String(format_date_label(row.date))),
@@ -191,6 +196,9 @@ impl ListSource for MailListSource {
                     "subject".to_owned(),
                     Data::String(row.subject.as_ref().to_owned()),
                 );
+                if let Some(snippet) = row.snippet.as_deref() {
+                    map.insert("snippet".to_owned(), Data::String(snippet.to_owned()));
+                }
                 map.insert(
                     "recipients".to_owned(),
                     Data::String(row.recipients.as_ref().to_owned()),

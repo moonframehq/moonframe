@@ -6,6 +6,7 @@ local HEIGHTS = {
 	mail = { normal = 32, compact = 26 },
 	mailmate = { normal = 28, compact = 24 },
 	moonmail = { normal = 30, compact = 26 },
+	zen = { normal = 30, compact = 26 },
 }
 
 local function build(props)
@@ -29,6 +30,7 @@ local function build(props)
 	end
 	local surface = if variant == "default" and layout == "mailmate" then "mm-btn-default-mailmate"
 		elseif variant == "default" and layout == "moonmail" then "mm-btn-default-moonmail"
+		elseif variant == "default" and layout == "zen" then "mm-btn-default-zen"
 		else ("mm-btn-" .. variant)
 	local font_size = if compact then 11.5 else 12
 	local icon_size = if compact then (if icon_only then 13 else 12) else (if icon_only then 14 else 13)
@@ -39,7 +41,7 @@ local function build(props)
 		elseif variant == "ghost" and not props.on then "muted-foreground"
 		else nil
 	local chip_class = "mm-btn-chip"
-		.. (if layout == "mailmate" then " mm-btn-chip-mailmate" elseif layout == "moonmail" then " mm-btn-chip-moonmail" else "")
+		.. (if layout == "mailmate" then " mm-btn-chip-mailmate" elseif layout == "moonmail" or layout == "zen" then " mm-btn-chip-moonmail" else "")
 		.. (if props.chip_danger then " mm-btn-chip-danger" else "")
 	local children = {}
 	if props.icon then
