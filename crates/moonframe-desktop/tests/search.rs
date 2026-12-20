@@ -34,6 +34,17 @@ fn projection(id: usize, label: &str) -> SearchEntry<usize> {
 }
 
 #[test]
+fn overlapping_word_matches_beat_earlier_substrings_before_truncation() {
+    for (text, plain, better) in [
+        ("foo-foo", "xfoo-foo", "xfoo-foo-foo"),
+        ("é—é", "xé—é", "xé—é—é"),
+    ] {
+        let entries = [projection(0, plain), projection(1, better)];
+        assert_eq!(search_projection(&entries, text, 1).unwrap()[0].id, 1);
+    }
+}
+
+#[test]
 fn ranks_labels_before_provenance_with_stable_ties_and_unicode() {
     let mut entries = vec![
         projection(0, "Replay"),

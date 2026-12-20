@@ -93,14 +93,18 @@ impl Query {
         if field.starts_with(&self.text) {
             return Some(1);
         }
-        let mut rank = None;
-        for (offset, _) in field.match_indices(&self.text) {
-            if field[..offset].ends_with(|c: char| !c.is_alphanumeric()) {
-                return Some(2);
-            }
-            rank = Some(3);
-        }
-        rank
+        let first = field.find(&self.text)?;
+        // A later word boundary can overlap the first match (xfoo-foo-foo).
+        // Check starts following separators, including multibyte ones.
+        let boundary = field.char_indices().any(|(i, c)| {
+            let start = i + c.len_utf8();
+            start >= first && !c.is_alphanumeric() && field[start..].starts_with(&self.text)
+        });
+        Some(if boundary {
+            2
+        } else {
+            3
+        })
     }
 
     pub(super) fn top<'a>(&self, ranked: &'a mut [(u8, usize)]) -> &'a [(u8, usize)] {
