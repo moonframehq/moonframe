@@ -16,7 +16,8 @@ def benchmark(trace, marker):
     samples = []
     start = None
     for line in trace.splitlines():
-        match = re.match(r"\[([0-9.]+)\]\[rs\]", line)
+        # The Rust trace pads short millisecond timestamps with spaces.
+        match = re.match(r"\[ *([0-9]+(?:\.[0-9]+)?)\]\[rs\]", line)
         if match:
             now = float(match[1])
             if marker in line:
