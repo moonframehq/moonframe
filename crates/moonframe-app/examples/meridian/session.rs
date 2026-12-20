@@ -293,7 +293,9 @@ impl Desk {
     ) {
         match m.get("action").and_then(Data::as_str) {
             Some("cycle" | "peek" | "launch") => self.save_screen(ART),
-            Some("cancel") if !carrying && !pulling => self.save_screen(ART),
+            // Escape can end a divider pull or just dismiss a menu mid-pull.
+            // Only the resulting, settled layout belongs in the checkpoint.
+            Some("cancel") if !carrying && !self.pulling => self.save_screen(ART),
             Some("arrange") => {
                 self.save_screen(ART);
                 self.save_screen(SOUND);

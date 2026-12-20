@@ -153,6 +153,32 @@ fn reopen(dir: &std::path::Path) -> Scene {
 }
 
 #[test]
+fn escape_during_divider_drag_keeps_split_closed_after_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = moonframe_desktop::private_folder(&root.path().join("project")).unwrap();
+    let checkpoint = || std::fs::read(dir.join("artwork.json")).unwrap();
+    let mut scene = reopen(&dir);
+    scene.key("k");
+    let split = checkpoint();
+    let divider = scene.keyed("front");
+    scene.press(&divider, Down, 0., 0.);
+    scene.press(&divider, Move, 0., 80.);
+    assert!(scene.desk.pulling);
+    assert_eq!(checkpoint(), split);
+
+    scene.key("escape");
+    assert!(!scene.desk.layout.dragging());
+    let closed = checkpoint();
+    scene.press(&divider, Up, 0., 80.);
+    assert_eq!(checkpoint(), closed);
+    drop(scene);
+
+    let fresh = reopen(&dir);
+    assert_eq!(fresh.desk.layout.front(), Some(ART));
+    assert!(!fresh.desk.layout.dragging());
+}
+
+#[test]
 fn independent_live_checkpoints_restore_without_replaying_or_reconnecting() {
     let root = tempfile::tempdir().unwrap();
     let dir = moonframe_desktop::private_folder(&root.path().join("project")).unwrap();
