@@ -137,6 +137,15 @@ impl Mail {
         }
     }
 
+    pub(super) fn arm_watchdog_for_work(
+        &mut self,
+    ) -> Option<crate::diagnostics::watchdog::WorkGuard> {
+        self.mark_watchdog_active();
+        self.watchdog
+            .as_ref()
+            .map(crate::diagnostics::watchdog::WatchdogHandle::enter_action)
+    }
+
     fn park_watchdog_if_idle(&mut self, changed: bool) {
         if changed || self.has_active_work() {
             self.mark_watchdog_active();
@@ -288,7 +297,7 @@ impl Native for Mail {
     }
 
     fn tick(&mut self, host: &Handle) {
-        let _guard = if !self.watchdog_idle || self.has_active_work() {
+        let mut tick_guard = if !self.watchdog_idle || self.has_active_work() {
             self.beat_watchdog();
             self.watchdog
                 .as_ref()
@@ -570,6 +579,11 @@ impl Native for Mail {
             && self
                 .last_calendar_mail_publish
                 .is_none_or(|at| at.elapsed() >= throttle_interval);
+        if (mail_changed || flush_due || other_changed || calendar_changed || sync_changed)
+            && tick_guard.is_none()
+        {
+            tick_guard = self.arm_watchdog_for_work();
+        }
         if mail_changed || flush_due {
             // While the user is viewing the Calendar, throttle background mail
             // sync redraws so GPUI stays responsive for calendar interactions.
@@ -632,6 +646,7 @@ impl Native for Mail {
         if any_changed {
             laps.loud();
         }
+        drop(tick_guard);
         self.park_watchdog_if_idle(any_changed || sync_changed);
     }
 }

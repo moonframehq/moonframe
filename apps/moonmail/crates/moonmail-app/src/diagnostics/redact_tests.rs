@@ -8,6 +8,7 @@ fn all_redactor_regexes_compile() {
     assert!(p.mailto.is_some());
     assert!(p.file_url.is_some());
     assert!(p.remote_url.is_some());
+    assert!(p.cookie_header.is_some());
     assert!(p.auth_header.is_some());
     assert!(p.auth_scheme.is_some());
     assert!(p.imap_login.is_some());
@@ -126,6 +127,11 @@ fn strips_bearer_tokens_passwords_mixed_quotes_and_prefixed_keys() {
         ),
         ("X-Api-Key: fmu1-12345678-deadbeef9999", "fmu1-12345678"),
         ("Cookie: session=abc987654; csrf=111", "abc987654"),
+        ("Cookie: theme=dark; sid=shortSession42", "shortSession42"),
+        (
+            "Set-Cookie: sid=s1; Expires=Wed, 21 Oct 2026 07:28:00 GMT; csrf=tok99",
+            "tok99",
+        ),
         (
             "imap: AUTH PLAIN dXNlcgBwYXNzd29yZA==",
             "dXNlcgBwYXNzd29yZA==",
@@ -144,6 +150,10 @@ fn strips_bearer_tokens_passwords_mixed_quotes_and_prefixed_keys() {
         (r#"{"password": "abc'def"}"#, "abc'def"),
         (r#"password='short"word'"#, "short"),
         (r#"secret="escaped\"quote'still-secret""#, "still-secret"),
+        // Unquoted secret values containing embedded quotes.
+        ("mail_password=pass'word123 user=1", "word123"),
+        ("password: hunter'2 next=ok", "'2"),
+        (r#"account_secret=pre"post done=1"#, "post"),
         // Prefixed snake_case, kebab-case, and camelCase secret keys.
         ("mail_password=hunter2", "hunter2"),
         (r#"imap_password="let's-keep-secret""#, "keep-secret"),

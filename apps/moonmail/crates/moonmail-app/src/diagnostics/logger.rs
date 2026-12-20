@@ -14,6 +14,7 @@ use {
             mpsc::{self, SyncSender, TrySendError},
         },
         thread,
+        time::Duration,
     },
     tracing::{Event, Subscriber, field::Field},
     tracing_subscriber::{EnvFilter, Layer, layer::Context, registry::LookupSpan},
@@ -23,11 +24,38 @@ use {
 const DEFAULT_FILE_FILTER: &str = "info,moonmail=info,moonframe=info";
 /// Bounded queue depth between emitters and the background log writer thread.
 const CHANNEL_CAPACITY: usize = 512;
+/// Maximum time [`LogWriterGuard`] waits for final queued log lines on shutdown.
+const SHUTDOWN_FLUSH_TIMEOUT: Duration = Duration::from_millis(250);
 
 enum LogCommand {
     Line(String),
-    #[cfg(test)]
     Flush(mpsc::Sender<()>),
+}
+
+/// Shutdown guard returned alongside the [`moonframe::LogLayer`] from
+/// [`layer`]. Dropping it after `Moonframe::run` returns flushes queued log
+/// lines on the background writer thread so final shutdown diagnostics are not
+/// lost while keeping the window thread free of file I/O.
+pub(crate) struct LogWriterGuard {
+    sender: SyncSender<LogCommand>,
+}
+
+impl LogWriterGuard {
+    /// Block up to `timeout` until the background log writer has processed all
+    /// lines queued before this call. Must only be called off the UI/window
+    /// thread (e.g. during process teardown after `Moonframe::run` returns).
+    pub(crate) fn flush(&self, timeout: Duration) {
+        let (tx, rx) = mpsc::channel();
+        if self.sender.send(LogCommand::Flush(tx)).is_ok() {
+            let _ = rx.recv_timeout(timeout);
+        }
+    }
+}
+
+impl Drop for LogWriterGuard {
+    fn drop(&mut self) {
+        self.flush(SHUTDOWN_FLUSH_TIMEOUT);
+    }
 }
 
 /// Tracing layer that formats and redacts each event in memory and submits it
@@ -40,7 +68,7 @@ struct RedactingFileLayer {
 }
 
 impl RedactingFileLayer {
-    fn spawn(writer: RotatingFile, redactor: Redactor) -> Self {
+    fn spawn(writer: RotatingFile, redactor: Redactor) -> (Self, LogWriterGuard) {
         let (sender, receiver) = mpsc::sync_channel::<LogCommand>(CHANNEL_CAPACITY);
         let dropped = Arc::new(AtomicU64::new(0));
         let worker_dropped = Arc::clone(&dropped);
@@ -59,37 +87,36 @@ impl RedactingFileLayer {
                         LogCommand::Line(line) => {
                             let _ = writer.write_line(&line);
                         },
-                        #[cfg(test)]
                         LogCommand::Flush(ack) => {
                             let _ = ack.send(());
                         },
                     }
                 }
             });
-        Self {
-            sender,
-            dropped,
-            redactor,
-        }
-    }
-
-    #[cfg(test)]
-    fn flush(&self) {
-        let (tx, rx) = mpsc::channel();
-        if self.sender.send(LogCommand::Flush(tx)).is_ok() {
-            let _ = rx.recv();
-        }
+        let guard = LogWriterGuard {
+            sender: sender.clone(),
+        };
+        (
+            Self {
+                sender,
+                dropped,
+                redactor,
+            },
+            guard,
+        )
     }
 }
 
 /// Build a filtered [`moonframe::LogLayer`] ready to pass to
-/// `Moonframe::log_layer`.
-pub(crate) fn layer(logs_dir: PathBuf) -> moonframe::LogLayer {
+/// `Moonframe::log_layer`, paired with a [`LogWriterGuard`] to flush queued
+/// lines on shutdown after `Moonframe::run` returns.
+pub(crate) fn layer(logs_dir: PathBuf) -> (moonframe::LogLayer, LogWriterGuard) {
     let filter = EnvFilter::try_from_env("MOONMAIL_FILE_LOG")
         .or_else(|_| EnvFilter::try_from_default_env())
         .unwrap_or_else(|_| EnvFilter::new(DEFAULT_FILE_FILTER));
     let file = RotatingFile::new(logs_dir);
-    Box::new(RedactingFileLayer::spawn(file, Redactor::new()).with_filter(filter))
+    let (file_layer, guard) = RedactingFileLayer::spawn(file, Redactor::new());
+    (Box::new(file_layer.with_filter(filter)), guard)
 }
 
 struct FieldCollector {
@@ -179,27 +206,25 @@ mod tests {
     };
 
     #[test]
-    fn layer_redacts_and_writes_asynchronously_without_blocking() -> std::io::Result<()> {
+    fn layer_redacts_and_flushes_asynchronously_on_guard_drop() -> std::io::Result<()> {
         let dir = tempfile::tempdir()?;
         let writer = RotatingFile::new(dir.path());
         let active_path = writer.active_path();
-        let layer = RedactingFileLayer::spawn(writer, Redactor::with_home("/Users/alice"));
-        let flush_sender = layer.sender.clone();
+        let (layer, guard) = RedactingFileLayer::spawn(writer, Redactor::with_home("/Users/alice"));
         let subscriber = Registry::default().with(layer);
 
         tracing::subscriber::with_default(subscriber, || {
             tracing::info!(
                 account = "alice@example.com",
-                mail_password = "hunter'sword",
+                mail_password = "pass'word123",
                 url = "https://alice:hunter2@imap.example.org:993/INBOX?token=secret999",
                 path = "/Users/alice/Library/Application Support/moonmail/archive.sqlite3",
-                "sync failed with Bearer ya29.secret_oauth_token_1234567890"
+                "Cookie: theme=dark; sid=shortSession42 Bearer ya29.secret_oauth_token_1234567890"
             );
         });
 
-        let (tx, rx) = mpsc::channel();
-        let _ = flush_sender.send(LogCommand::Flush(tx));
-        let _ = rx.recv();
+        // Dropping the shutdown guard flushes all queued lines cleanly.
+        drop(guard);
 
         let contents = fs::read_to_string(&active_path)?;
         assert!(contents.contains("INFO"), "{contents}");
@@ -212,25 +237,12 @@ mod tests {
             "{contents}"
         );
         assert!(!contents.contains("alice@example.com"), "{contents}");
-        assert!(!contents.contains("hunter'sword"), "{contents}");
+        assert!(!contents.contains("word123"), "{contents}");
+        assert!(!contents.contains("shortSession42"), "{contents}");
         assert!(!contents.contains("hunter2"), "{contents}");
         assert!(!contents.contains("secret999"), "{contents}");
         assert!(!contents.contains("ya29.secret_oauth_token"), "{contents}");
         assert!(!contents.contains("/Users/alice"), "{contents}");
-        Ok(())
-    }
-
-    #[test]
-    fn flush_helper_synchronizes_worker() -> std::io::Result<()> {
-        let dir = tempfile::tempdir()?;
-        let writer = RotatingFile::new(dir.path());
-        let active_path = writer.active_path();
-        let layer = RedactingFileLayer::spawn(writer, Redactor::with_home("/Users/alice"));
-        let _ = layer
-            .sender
-            .try_send(LogCommand::Line("hello diagnostics".to_owned()));
-        layer.flush();
-        assert!(fs::read_to_string(active_path)?.contains("hello diagnostics"));
         Ok(())
     }
 }

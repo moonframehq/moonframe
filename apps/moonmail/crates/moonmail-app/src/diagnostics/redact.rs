@@ -32,6 +32,7 @@ struct Patterns {
     mailto: Option<Regex>,
     file_url: Option<Regex>,
     remote_url: Option<Regex>,
+    cookie_header: Option<Regex>,
     auth_header: Option<Regex>,
     auth_scheme: Option<Regex>,
     imap_login: Option<Regex>,
@@ -55,8 +56,11 @@ impl Patterns {
         let kv_single = format!(
             r#"(?P<open>["']?)(?P<key>{SECRET_KEY_PATTERN})(?P<close>["']?)(?P<sep>\s*[:=]\s*)'(?P<val>(?:\\.|[^'\r\n])*)'"#
         );
+        // Bare (unquoted) secret values: must not start with a quote (quoted
+        // values are handled above), then consume through any embedded quote
+        // characters up to whitespace or field delimiters.
         let kv_bare = format!(
-            r#"(?P<key>{SECRET_KEY_PATTERN})(?P<sep>\s*[:=]\s*)(?P<val>\[REDACTED(?:_[A-Z]+)?\]|[^\s,;&)\]\}}\x22'\r\n]+)"#
+            r#"(?P<key>{SECRET_KEY_PATTERN})(?P<sep>\s*[:=]\s*)(?P<val>\[REDACTED(?:_[A-Z]+)?\]|[^\s,;&)\]\}}\x22'\r\n][^\s,;&)\]\}}\r\n]*)"#
         );
         Self {
             // Standard Unix home directories (/Users/<name>, /home/<name>).
@@ -71,9 +75,15 @@ impl Patterns {
             remote_url: re(
                 r"(?i)\b(?P<scheme>https?|imaps?|smtps?|caldavs?|carddavs?|wss?|ftps?|jmap)://(?P<rest>[^\s<>()\[\]{}\x22',;]+)",
             ),
-            // HTTP-style sensitive headers (Authorization, Cookie, Set-Cookie, X-Api-Key).
+            // HTTP Cookie / Set-Cookie headers span semicolon-delimited pairs
+            // (including Expires dates with commas/spaces) without swallowing
+            // unrelated trailing structured log fields.
+            cookie_header: re(
+                r"(?i)(?P<key>\bset-cookie|\bcookie)(?P<sep>\s*:\s*)(?P<val>(?:[^;\r\n}\x22]+;\s*)*[^\s;\r\n}\x22]+)",
+            ),
+            // Single-value HTTP auth headers (Authorization, Proxy-Authorization, X-Api-Key).
             auth_header: re(
-                r"(?i)(?P<key>\b(?:proxy-)?authorization|\bx-api-key|\bset-cookie|\bcookie)(?P<sep>\s*:\s*)(?P<val>[^\r\n,;}\x22']+)",
+                r"(?i)(?P<key>\b(?:proxy-)?authorization|\bx-api-key)(?P<sep>\s*:\s*)(?P<val>[^\r\n,;}\x22']+)",
             ),
             // Bearer / Basic / XOAUTH2 / PLAIN tokens.
             auth_scheme: re(
@@ -339,6 +349,20 @@ fn redact_kv_quoted(input: &str, patterns: &Patterns) -> String {
 
 fn redact_secrets(input: &str, patterns: &Patterns) -> String {
     let mut out = input.to_owned();
+    if let Some(re) = &patterns.cookie_header {
+        out = re
+            .replace_all(&out, |caps: &Captures<'_>| {
+                let key = caps.name("key").map_or("", |m| m.as_str());
+                let sep = caps.name("sep").map_or(": ", |m| m.as_str());
+                let val = caps.name("val").map_or("", |m| m.as_str());
+                if is_benign_placeholder(val) {
+                    format!("{key}{sep}{val}")
+                } else {
+                    format!("{key}{sep}{REDACTED}")
+                }
+            })
+            .into_owned();
+    }
     if let Some(re) = &patterns.auth_header {
         out = re
             .replace_all(&out, |caps: &Captures<'_>| {

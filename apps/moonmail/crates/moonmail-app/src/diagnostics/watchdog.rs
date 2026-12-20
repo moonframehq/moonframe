@@ -122,7 +122,10 @@ impl Shared {
 
     fn touch_lock_free(&self) {
         self.last_beat_ms.store(self.now_ms(), Ordering::Release);
-        self.beat_seq.fetch_add(1, Ordering::Release);
+        // `SeqCst` pairs with `hang_active.store(true, SeqCst)` +
+        // `beat_seq.load(SeqCst)` in `watch_loop` so a concurrent beat during
+        // hang publication can never miss recovery.
+        self.beat_seq.fetch_add(1, Ordering::SeqCst);
     }
 
     fn current_phase(&self, state: &WatchState) -> String {
@@ -142,11 +145,12 @@ impl Shared {
     }
 
     fn notify_recovery_if_hung(&self) {
-        if !self.hang_active.swap(false, Ordering::AcqRel) {
+        if !self.hang_active.load(Ordering::SeqCst) {
             return;
         }
         let mut state = lock_state(self);
         if let Some(hang) = state.active_hang.take() {
+            self.hang_active.store(false, Ordering::SeqCst);
             let phase = self.current_phase(&state);
             state.pending_recoveries.push(PendingRecovery {
                 report_path: hang.report_path,
@@ -395,16 +399,20 @@ fn watch_loop(shared: Arc<Shared>, config: WatchdogConfig) {
                 "provider/UI loop hang detected"
             );
 
-            // Record the active hang even when saving failed so an unwritable
-            // logs directory never causes nonstop retries during the same stall.
+            // Dekker `SeqCst` publish while holding `state`: set `hang_active`
+            // BEFORE checking `beat_seq`, so any concurrent provider progress
+            // either (a) is observed here via `beat_seq != seq` and immediately
+            // recorded as recovered, or (b) observes `hang_active == true` and
+            // acquires `state` after us to record recovery.
             let mut state = lock_state(&shared);
-            if shared.beat_seq.load(Ordering::Acquire) == seq && shared.is_active() {
+            shared.hang_active.store(true, Ordering::SeqCst);
+            if shared.beat_seq.load(Ordering::SeqCst) == seq && shared.is_active() {
                 state.active_hang = Some(ActiveHang {
                     started_at,
                     report_path,
                 });
-                shared.hang_active.store(true, Ordering::Release);
             } else {
+                shared.hang_active.store(false, Ordering::SeqCst);
                 let recovered_phase = shared.current_phase(&state);
                 state.pending_recoveries.push(PendingRecovery {
                     report_path,

@@ -275,13 +275,14 @@ fn run() -> Result<ExitCode> {
     let icon = fonts::Preferences::load(&root)
         .map(|preferences| preferences.app_icon)
         .unwrap_or_default();
+    let (log_layer, log_guard) = diagnostics::logger::layer(logs_dir);
     let mut app = Moonframe::new(if demo { "moonmail-demo" } else { "moonmail" })
         .title("Moonmail")
         .app_id("dev.moonmail.app")
         .version(env!("CARGO_PKG_VERSION"))
         .icon(icon.png())
         .keep(["feedback"])
-        .log_layer(diagnostics::logger::layer(logs_dir))
+        .log_layer(log_layer)
         .assets(AppAssets)
         .embedded_app::<AppFiles>()
         .project_dir(env!("CARGO_MANIFEST_DIR"));
@@ -346,6 +347,7 @@ fn run() -> Result<ExitCode> {
         })
         .run();
     drop(watchdog);
+    drop(log_guard);
     Ok(code)
 }
 
