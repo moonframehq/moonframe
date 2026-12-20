@@ -109,7 +109,6 @@ impl Preferences {
             Err(error) => Err(error.into()),
         }
     }
-
     pub fn validate(&self) -> Result<()> {
         self.security.validate()?;
         self.columns.validate()?;
@@ -138,7 +137,6 @@ impl Preferences {
         );
         self.reader.validate()
     }
-
     pub fn save(&self, root: &Path) -> Result<()> {
         self.validate()?;
         atomic_write(
@@ -146,7 +144,6 @@ impl Preferences {
             &serde_json::to_vec_pretty(self)?,
         )
     }
-
     pub fn apply_fonts(&self, target: &Path) -> Result<()> {
         self.validate()?;
         let original = match std::fs::read_to_string(target) {
@@ -192,20 +189,7 @@ fn atomic_write(target: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 pub fn path(demo: bool) -> PathBuf {
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| {
-            cfg!(windows)
-                .then(|| std::env::var_os("APPDATA").map(PathBuf::from))
-                .flatten()
-        })
-        .unwrap_or_else(|| {
-            let home = std::env::var_os("HOME")
-                .or_else(|| std::env::var_os("USERPROFILE"))
-                .unwrap_or_default();
-            PathBuf::from(home).join(".config")
-        });
-    config
+    moonmail_store::config_dir()
         .join(if demo { "moonmail-demo" } else { "moonmail" })
         .join("style.luau")
 }
@@ -223,7 +207,7 @@ pub fn family(name: &str) -> &str {
 }
 
 /// The families fontconfig lists, each by its first name; none without it.
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(windows)))]
 fn fontconfig() -> Vec<String> {
     std::process::Command::new("fc-list")
         .args(["--format", "%{family[0]}\\n"])
@@ -240,6 +224,29 @@ fn fontconfig() -> Vec<String> {
         .unwrap_or_default()
 }
 
+#[cfg(windows)]
+fn windows_fonts() -> Vec<String> {
+    const FALLBACKS: &[&str] = &[
+        "Arial",
+        "Cascadia Mono",
+        "Consolas",
+        "JetBrains Mono",
+        "Segoe UI",
+    ];
+    let mut db = fontdb::Database::new();
+    db.load_system_fonts();
+    let families: Vec<String> = db
+        .faces()
+        .flat_map(|face| face.families.iter().map(|(name, _)| name.trim().to_owned()))
+        .filter(|name| !name.is_empty() && !name.starts_with('.') && name.len() <= 100)
+        .collect();
+    if families.is_empty() {
+        FALLBACKS.iter().map(|&name| name.to_owned()).collect()
+    } else {
+        families
+    }
+}
+
 /// Query the system's fonts on the provider worker, once per settings session.
 pub fn installed() -> Vec<String> {
     #[cfg(target_os = "macos")]
@@ -248,7 +255,9 @@ pub fn installed() -> Vec<String> {
         .map(|name| name.to_string())
         .filter(|name| !name.starts_with('.') && name.len() <= 100)
         .collect();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    let mut families = windows_fonts();
+    #[cfg(all(not(target_os = "macos"), not(windows)))]
     let mut families = fontconfig();
     families.sort_by_key(|name| name.to_lowercase());
     families.dedup();

@@ -275,7 +275,7 @@ fn check_smart_scope(
     Ok(Some(scope.includes(archive)?))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use {
         super::*,

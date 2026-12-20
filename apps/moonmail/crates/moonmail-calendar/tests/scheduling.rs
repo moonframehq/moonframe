@@ -21,8 +21,9 @@ fn write() -> moonmail_network::Result<moonmail_network::WriteAccess> {
 #[test]
 fn two_accounts_invite_receive_accept_and_reject_stale_reply()
 -> Result<(), Box<dyn std::error::Error>> {
+    let python = if cfg!(windows) { "python" } else { "python3" };
     let mut fixture = Fixture(
-        Command::new("python3")
+        Command::new(python)
             .arg(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../fixtures/caldav/server.py"

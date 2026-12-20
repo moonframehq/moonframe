@@ -35,7 +35,7 @@ pub struct AttachedMessage {
     pub html: Option<String>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ReaderMessage {
     /// Address headers after From: To, Cc, Reply-To (when it differs), Bcc.
     pub fields: Vec<Field>,

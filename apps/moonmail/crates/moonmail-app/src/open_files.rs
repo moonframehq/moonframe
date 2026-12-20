@@ -26,7 +26,7 @@ pub fn raise_limit() {
     }
 }
 
-/// Windows has no POSIX RLIMIT_NOFILE cap.
+/// Windows does not use POSIX `RLIMIT_NOFILE`.
 #[cfg(not(unix))]
 pub fn raise_limit() {}
 

@@ -135,12 +135,20 @@ impl Mail {
             trusted_auth,
         } = match prepared {
             Ok(prepared) => prepared,
-            Err(error) => return self.apply_inspection(id, Err(format!("{error:#}"))),
+            Err(error) => {
+                let _ = self.apply_inspection(
+                    id,
+                    Some(detail.summary.attachments),
+                    Err(format!("{error:#}")),
+                );
+                return;
+            },
         };
         if self.background.is_none() || raw.len() <= INLINE_INSPECT {
             let result = reader_message::read(&raw, outgoing, cid, &trusted_auth)
                 .map_err(|e| format!("{e:#}"));
-            return self.apply_inspection(id, result);
+            let _ = self.apply_inspection(id, Some(detail.summary.attachments), result);
+            return;
         }
         // The body is already in the reader; files and extra headers follow.
         self.view.message = ReaderMessage::default();
@@ -148,6 +156,7 @@ impl Mail {
         self.attachment_message = None;
         self.view.notice = "Reading attachments…".into();
         let (send, receive) = mpsc::channel();
+        let wake = Arc::clone(&self.wake);
         let spawned = std::thread::Builder::new()
             .name("moonmail-inspect".into())
             .spawn(move || {
@@ -156,10 +165,17 @@ impl Mail {
                     .map_err(|e| format!("{e:#}"));
                 crate::perf::record("worker.inspect", start);
                 let _ = send.send(result);
+                wake();
             });
         match spawned {
             Ok(_) => self.view.inspecting = Some((id, receive)),
-            Err(error) => self.apply_inspection(id, Err(error.to_string())),
+            Err(error) => {
+                let _ = self.apply_inspection(
+                    id,
+                    Some(detail.summary.attachments),
+                    Err(error.to_string()),
+                );
+            },
         }
     }
 
@@ -182,21 +198,32 @@ impl Mail {
         else {
             return Ok(false);
         };
-        self.apply_inspection(id, result);
+        let _ = self.apply_inspection(id, Some(detail.summary.attachments), result);
         // Embedded images are part of the rendered page.
         self.prepare_reader(&detail)?;
         Ok(true)
     }
 
-    pub(super) fn apply_inspection(&mut self, id: MessageId, result: Inspection) {
+    /// Apply inspection metadata to the reader state. Returns `true` if the
+    /// persisted `attachments` flag on the archive row was updated.
+    pub(super) fn apply_inspection(
+        &mut self,
+        id: MessageId,
+        current_attachments: Option<bool>,
+        result: Inspection,
+    ) -> bool {
         self.view.notice.clear();
         match result {
             Ok(mut message) => {
                 let has_files = message.has_files;
-                if let Err(error) = self.write_high("record_attachments", move |archive| {
-                    archive.record_attachments(id, has_files)
-                }) {
-                    tracing::warn!("attachment flag not recorded: {error}");
+                let mut updated = false;
+                if current_attachments != Some(has_files) {
+                    match self.write_high("record_attachments", move |archive| {
+                        archive.record_attachments(id, has_files)
+                    }) {
+                        Ok(changed) => updated = changed,
+                        Err(error) => tracing::warn!("attachment flag not recorded: {error}"),
+                    }
                 }
                 self.attachments = message.attachments.clone();
                 self.attachment_message = Some(id);
@@ -216,6 +243,7 @@ impl Mail {
                     self.view.reply = moonmail_calendar::mail_reply(&invitation, &account);
                 }
                 self.view.message = message;
+                updated
             },
             Err(error) => {
                 tracing::warn!("reader could not inspect message structure");
@@ -223,6 +251,7 @@ impl Mail {
                 self.attachments.clear();
                 self.attachment_message = None;
                 self.view.notice = format!("Attachments and headers unavailable: {error}");
+                false
             },
         }
     }
@@ -421,10 +450,12 @@ impl Mail {
                             .write_access()
                             .context("This account is read-only; nothing is sent")?;
                         let (send, receive) = mpsc::channel();
+                        let wake = Arc::clone(&self.wake);
                         std::thread::spawn(move || {
                             let result = crate::reader_unsubscribe::post(&access, &target)
                                 .map_err(|error| format!("{error:#}"));
                             let _ = send.send(result);
+                            wake();
                         });
                         self.view.unsubscribe = Some((id, receive));
                         self.view.unsubscribe_status = format!(

@@ -21,11 +21,13 @@ impl Home {
     fn new(program: &Path) -> Result<Self> {
         let mut builder = tempfile::Builder::new();
         #[cfg(unix)]
-        {
+        let directory = {
             use std::os::unix::fs::PermissionsExt;
             builder.permissions(std::fs::Permissions::from_mode(0o700));
-        }
-        let directory = builder.prefix("mm-gpg").tempdir_in("/tmp")?;
+            builder.prefix("mm-gpg").tempdir_in("/tmp")?
+        };
+        #[cfg(not(unix))]
+        let directory = builder.prefix("mm-gpg").tempdir()?;
         Ok(Self {
             directory,
             program: program.to_owned(),

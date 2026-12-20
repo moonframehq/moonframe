@@ -236,6 +236,7 @@ impl Archive {
             OR EXISTS(SELECT 1 FROM keyword_operations k JOIN mailboxes b ON b.id=k.mailbox_id WHERE b.account=?1 AND k.state IN ('queued','blocked'))
             OR EXISTS(SELECT 1 FROM move_operations m JOIN mailboxes b ON b.id=m.source_id WHERE b.account=?1 AND m.state IN ('queued','running','unknown'))
             OR EXISTS(SELECT 1 FROM expunge_operations WHERE account=?1 AND state IN ('queued','unknown'))
+            OR EXISTS(SELECT 1 FROM graph_draft_cleanups WHERE account=?1 AND state IN ('queued','unknown'))
             OR EXISTS(SELECT 1 FROM draft_uploads WHERE account=?1)
             OR EXISTS(SELECT 1 FROM folder_operations WHERE account=?1 AND state IN ('queued','running','unknown'))")?.query_row([account],|r|r.get(0))?)
     }

@@ -282,8 +282,8 @@ mod tests {
             fs::create_dir_all(source.path().join(path))?;
         }
         let bytes = b"Subject: Flags\r\n\r\nhello";
-        let info_sep = if cfg!(windows) { ";2," } else { ":2," };
-        fs::write(source.path().join(format!("cur/unique{info_sep}FS")), bytes)?;
+        let sep = crate::live_maildir::FLAG_SEPARATOR;
+        fs::write(source.path().join(format!("cur/unique{sep}FS")), bytes)?;
         fs::write(
             source.path().join(".Lists.Rust/new/other"),
             b"Subject: New\n\nbody",

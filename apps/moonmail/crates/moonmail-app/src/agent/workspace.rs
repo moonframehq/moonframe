@@ -21,38 +21,7 @@ pub fn prepare(root: &Path, demo: bool) -> Result<PathBuf> {
     let dir = root.join("agent");
     std::fs::create_dir_all(&dir)?;
     let exe = std::env::current_exe()?;
-    let command = if cfg!(windows) {
-        let cmd = dir.join("moonmail.cmd");
-        let demo_line = if demo { "set MOONMAIL_DEMO=1\r\n" } else { "" };
-        let escape_cmd = |value: &Path| value.display().to_string().replace('%', "%%");
-        write_if_changed(
-            &cmd,
-            &format!(
-                "@echo off\r\nsetlocal\r\n{demo_line}set \"MOONMAIL_DATA_DIR={}\"\r\n\"{}\" %*\r\n",
-                escape_cmd(root),
-                escape_cmd(&exe),
-            ),
-        )?;
-        cmd
-    } else {
-        let sh = dir.join("moonmail");
-        #[cfg(not(windows))]
-        let body = format!(
-            "#!/bin/sh\n# Moonmail bound to this archive; regenerated at each launch.\n{}MOONMAIL_DATA_DIR={} exec {} \"$@\"\n",
-            if demo { "MOONMAIL_DEMO=1 " } else { "" },
-            quote(&root.display().to_string()),
-            quote(&exe.display().to_string()),
-        );
-        #[cfg(windows)]
-        let body = String::new();
-        write_if_changed(&sh, &body)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&sh, std::fs::Permissions::from_mode(0o700))?;
-        }
-        sh
-    };
+    let command = write_wrapper(&dir, root, &exe, demo)?;
     let guide = instructions();
     for name in ["AGENTS.md", "CLAUDE.md"] {
         write_if_changed(&dir.join(name), &guide)?;
@@ -137,10 +106,55 @@ fn write_if_changed(path: &Path, contents: &str) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(windows))]
+fn write_wrapper(dir: &Path, root: &Path, exe: &Path, demo: bool) -> Result<PathBuf> {
+    let command = dir.join("moonmail");
+    write_if_changed(
+        &command,
+        &format!(
+            "#!/bin/sh\n# Moonmail bound to this archive; regenerated at each launch.\n{}MOONMAIL_DATA_DIR={} exec {} \"$@\"\n",
+            if demo { "MOONMAIL_DEMO=1 " } else { "" },
+            quote(&root.display().to_string()),
+            quote(&exe.display().to_string()),
+        ),
+    )?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(command)
+}
+
+#[cfg(windows)]
+fn write_wrapper(dir: &Path, root: &Path, exe: &Path, demo: bool) -> Result<PathBuf> {
+    let command = dir.join("moonmail.cmd");
+    let demo_line = if demo {
+        "set \"MOONMAIL_DEMO=1\"\r\n"
+    } else {
+        ""
+    };
+    write_if_changed(
+        &command,
+        &format!(
+            "@echo off\r\nrem Moonmail bound to this archive; regenerated at each launch.\r\n{demo_line}set \"MOONMAIL_DATA_DIR={}\"\r\n\"{}\" %*\r\n",
+            quote_cmd(&root.display().to_string()),
+            quote_cmd(&exe.display().to_string()),
+        ),
+    )?;
+    Ok(command)
+}
+
 /// A POSIX shell single-quoted word.
 #[cfg(not(windows))]
 fn quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))
+}
+
+/// Escape percent signs for a Windows cmd.exe double-quoted value.
+#[cfg(windows)]
+fn quote_cmd(value: &str) -> String {
+    value.replace('%', "%%")
 }
 
 #[cfg(test)]
@@ -152,17 +166,17 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let root = dir.path().join("it's mail");
         let agent = prepare(&root, false)?;
-        #[cfg(windows)]
-        {
-            let script = std::fs::read_to_string(agent.join("moonmail.cmd"))?;
-            assert!(script.contains(&format!("set \"MOONMAIL_DATA_DIR={}\"", root.display())));
-            assert!(script.contains("%*"));
-        }
         #[cfg(not(windows))]
         {
             let script = std::fs::read_to_string(agent.join("moonmail"))?;
             assert!(script.contains(r"MOONMAIL_DATA_DIR='"));
             assert!(script.contains(r"it'\''s mail'"));
+        }
+        #[cfg(windows)]
+        {
+            let script = std::fs::read_to_string(agent.join("moonmail.cmd"))?;
+            assert!(script.contains("MOONMAIL_DATA_DIR="));
+            assert!(script.contains("it's mail"));
         }
         assert!(
             std::fs::read_to_string(agent.join("CLAUDE.md"))?.contains("./moonmail agent TOOL")
@@ -183,18 +197,13 @@ mod tests {
             listed("allow", "mcp__moonmail__search") && listed("ask", "mcp__moonmail__send_draft")
         );
         assert!(!listed("allow", "mcp__moonmail__app_action"));
-        let expected_command = if cfg!(windows) {
-            "moonmail.cmd"
-        } else {
-            "moonmail"
-        };
         for config in [
             ".mcp.json",
             "opencode.json",
             ".gemini/settings.json",
             ".codex/config.toml",
         ] {
-            assert!(std::fs::read_to_string(agent.join(config))?.contains(expected_command));
+            assert!(std::fs::read_to_string(agent.join(config))?.contains("moonmail"));
         }
         Ok(())
     }

@@ -11,6 +11,16 @@ struct DesktopClient {
 
 const CALENDAR_SCOPE: &str = "https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events";
 
+/// Delegated Microsoft Graph scopes covering mail sync, mail submission, and calendars.
+pub const MICROSOFT_GRAPH_SCOPES: &str = "https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/Calendars.ReadWrite offline_access";
+
+/// Delegated Microsoft Graph scopes for a dedicated Calendar grant (used when
+/// an IMAP Microsoft account connects Calendar without replacing its mail token).
+pub const MICROSOFT_CALENDAR_SCOPES: &str =
+    "https://graph.microsoft.com/Calendars.ReadWrite offline_access";
+
+const MICROSOFT_IMAP_SCOPES: &str = "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access";
+
 pub fn calendar_key(provider: Provider, email: &str) -> String {
     format!("calendar-{provider:?}:{email}")
 }
@@ -36,12 +46,41 @@ fn endpoints<E: std::error::Error + 'static>(
             key: "microsoft",
             authorize: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
             token: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
-            scope: "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access",
+            scope: MICROSOFT_IMAP_SCOPES,
         }),
         _ => Err(AuthError::Protocol(
             "This provider does not use an imported OAuth client",
         )),
     }
+}
+
+fn decode_token_response<E: std::error::Error + 'static>(
+    provider: Provider,
+    client_id: &str,
+    service: crate::Service,
+    response: reqwest::blocking::Response,
+) -> Result<Tokens, AuthError<E>> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response.json()?);
+    }
+    if provider == Provider::Microsoft && matches!(status.as_u16(), 400 | 401) {
+        let mut body = String::new();
+        let _ = response.take(65536).read_to_string(&mut body);
+        if crate::blocked::is_microsoft_admin_consent_json(&body) {
+            return Err(AuthError::Blocked(crate::BlockedError::admin_consent(
+                service,
+                Some(client_id),
+            )));
+        }
+        return Err(AuthError::Protocol(
+            "Microsoft rejected the OAuth token request; reconnect the account",
+        ));
+    }
+    Err(response.error_for_status().err().map_or(
+        AuthError::Protocol("OAuth token request failed"),
+        AuthError::Http,
+    ))
 }
 
 fn parse_client<E: std::error::Error + 'static>(
@@ -219,7 +258,27 @@ impl<C: CredentialStore> Auth<C> {
         if provider == Provider::Fastmail {
             return self.authorize(email);
         }
-        self.authorize_desktop(provider, email, email, false)
+        if provider == Provider::Microsoft {
+            return self.authorize_microsoft(email, crate::Transport::Graph);
+        }
+        self.authorize_desktop(provider, email, email, false, None)
+    }
+
+    pub fn authorize_microsoft(
+        &self,
+        email: &str,
+        transport: crate::Transport,
+    ) -> Result<(), AuthError<C::Error>> {
+        let scope = match transport {
+            crate::Transport::Graph => Some(MICROSOFT_GRAPH_SCOPES),
+            crate::Transport::Imap => Some(MICROSOFT_IMAP_SCOPES),
+            crate::Transport::Jmap => {
+                return Err(AuthError::Protocol(
+                    "Microsoft accounts do not support JMAP",
+                ));
+            },
+        };
+        self.authorize_desktop(Provider::Microsoft, email, email, false, scope)
     }
 
     pub fn authorize_google_calendar(&self, email: &str) -> Result<(), AuthError<C::Error>> {
@@ -228,7 +287,92 @@ impl<C: CredentialStore> Auth<C> {
             email,
             &calendar_key(Provider::Google, email),
             true,
+            None,
         )
+    }
+
+    /// Authorize Microsoft Calendar under a dedicated calendar credential key
+    /// so connecting Calendar on an IMAP Microsoft account never replaces its
+    /// mail token.
+    pub fn authorize_microsoft_calendar(&self, email: &str) -> Result<(), AuthError<C::Error>> {
+        self.authorize_desktop(
+            Provider::Microsoft,
+            email,
+            &calendar_key(Provider::Microsoft, email),
+            true,
+            Some(MICROSOFT_CALENDAR_SCOPES),
+        )
+    }
+
+    /// Acquire a Microsoft Graph Bearer token for `service` (`Mail`, `Submit`, or
+    /// `Calendar`). For `Service::Calendar`, a dedicated calendar credential is
+    /// preferred when present so IMAP accounts keep their mail grant isolated.
+    pub fn microsoft_graph_token(
+        &self,
+        email: &str,
+        service: crate::Service,
+    ) -> Result<SecretString, AuthError<C::Error>> {
+        if service == crate::Service::Calendar {
+            let key = calendar_key(Provider::Microsoft, email);
+            let _lock = self.store.lock(&key).map_err(AuthError::Credentials)?;
+            if let Some(json) = self.store.load(&key).map_err(AuthError::Credentials)? {
+                let mut record: Record = serde_json::from_str(json.expose_secret())?;
+                if record.provider != "microsoft-calendar" {
+                    return Err(AuthError::Protocol(
+                        "Reconnect Microsoft Calendar in Settings → Internet Accounts",
+                    ));
+                }
+                if record.refreshing {
+                    return Err(AuthError::Protocol(
+                        "A previous token refresh was interrupted. Reconnect to avoid reusing a rotated refresh token",
+                    ));
+                }
+                let now = time::OffsetDateTime::now_utc().unix_timestamp();
+                if record.resource == "graph" && record.expires_at > now + 90 {
+                    return Ok(record.access_token.clone());
+                }
+                if !record.graph_access_token.expose_secret().is_empty()
+                    && record.graph_expires_at > now + 90
+                {
+                    return Ok(record.graph_access_token.clone());
+                }
+                return Ok(self
+                    .refresh_microsoft_graph(&key, &mut record, service)?
+                    .value);
+            }
+        }
+        let _lock = self.store.lock(email).map_err(AuthError::Credentials)?;
+        let json = self
+            .store
+            .load(email)
+            .map_err(AuthError::Credentials)?
+            .ok_or(AuthError::Protocol("Connect your Microsoft account first"))?;
+        let mut record: Record = serde_json::from_str(json.expose_secret())?;
+        if record.provider == "microsoft-graph" && !record.password.expose_secret().is_empty() {
+            return Ok(record.password.clone());
+        }
+        if record.provider != "microsoft" {
+            return Err(AuthError::Protocol(
+                "Reconnect this Microsoft account with browser sign-in",
+            ));
+        }
+        if record.refreshing {
+            return Err(AuthError::Protocol(
+                "A previous token refresh was interrupted. Reconnect to avoid reusing a rotated refresh token",
+            ));
+        }
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        if record.resource == "graph" && record.expires_at > now + 90 {
+            return Ok(record.access_token.clone());
+        }
+        if !record.graph_access_token.expose_secret().is_empty()
+            && record.graph_expires_at > now + 90
+        {
+            return Ok(record.graph_access_token.clone());
+        }
+        Ok(self
+            .refresh_microsoft_graph(email, &mut record, service)?
+            .value)
     }
 
     fn authorize_desktop(
@@ -237,13 +381,25 @@ impl<C: CredentialStore> Auth<C> {
         email: &str,
         record_key: &str,
         calendar: bool,
+        scope_override: Option<&'static str>,
     ) -> Result<(), AuthError<C::Error>> {
         let _lock = self
             .store
             .lock(record_key)
             .map_err(AuthError::Credentials)?;
         let config = endpoints(provider)?;
-        tracing::debug!(provider = config.key, "starting OAuth sign-in");
+        let requested_scope = match (provider, calendar, scope_override) {
+            (_, _, Some(scope)) => scope,
+            (Provider::Google, true, None) => CALENDAR_SCOPE,
+            (Provider::Microsoft, true, None) => MICROSOFT_CALENDAR_SCOPES,
+            _ => config.scope,
+        };
+        let is_graph = provider == Provider::Microsoft
+            && matches!(
+                requested_scope,
+                MICROSOFT_GRAPH_SCOPES | MICROSOFT_CALENDAR_SCOPES
+            );
+        tracing::debug!(provider = config.key, is_graph, "starting OAuth sign-in");
         let key = format!("oauth-client:{}", config.key);
         let desktop: DesktopClient = {
             let _lock = self.store.lock(&key).map_err(AuthError::Credentials)?;
@@ -268,14 +424,7 @@ impl<C: CredentialStore> Auth<C> {
             ("client_id", desktop.client_id.as_str()),
             ("redirect_uri", redirect.as_str()),
             ("response_type", "code"),
-            (
-                "scope",
-                if calendar {
-                    CALENDAR_SCOPE
-                } else {
-                    config.scope
-                },
-            ),
+            ("scope", requested_scope),
             ("state", state.secret()),
             ("code_challenge", challenge.as_str()),
             ("code_challenge_method", "S256"),
@@ -299,19 +448,29 @@ impl<C: CredentialStore> Auth<C> {
         if !desktop.client_secret.expose_secret().is_empty() {
             form.push(("client_secret", desktop.client_secret.expose_secret()));
         }
-        let tokens: Tokens = client
-            .post(config.token)
-            .form(&form)
-            .send()?
-            .error_for_status()?
-            .json()?;
-        let mut record = Record {
-            provider: if calendar {
-                "google-calendar"
+        let response = client.post(config.token).form(&form).send()?;
+        let tokens = decode_token_response(
+            provider,
+            &desktop.client_id,
+            if calendar {
+                crate::Service::Calendar
             } else {
-                config.key
+                crate::Service::Mail
+            },
+            response,
+        )?;
+        let mut record = Record {
+            provider: match (provider, calendar) {
+                (Provider::Google, true) => "google-calendar",
+                (Provider::Microsoft, true) => "microsoft-calendar",
+                _ => config.key,
             }
             .into(),
+            resource: if is_graph {
+                "graph".into()
+            } else {
+                String::new()
+            },
             client_id: desktop.client_id.clone(),
             client_secret: desktop.client_secret.clone(),
             password: empty_secret(),
@@ -319,8 +478,14 @@ impl<C: CredentialStore> Auth<C> {
             refresh_token: empty_secret(),
             expires_at: 0,
             refreshing: false,
+            graph_access_token: empty_secret(),
+            graph_expires_at: 0,
         };
         apply_tokens(&mut record, &tokens, true)?;
+        if is_graph {
+            record.graph_access_token = record.access_token.clone();
+            record.graph_expires_at = record.expires_at;
+        }
         tracing::debug!(provider = config.key, "OAuth tokens received; saving them");
         self.save(record_key, &record)
     }
@@ -360,23 +525,143 @@ impl<C: CredentialStore> Auth<C> {
             },
         };
         let status = response.status();
-        let tokens: Tokens = match response.error_for_status().and_then(|ok| ok.json()) {
-            Ok(tokens) => tokens,
-            Err(error) => {
-                if provider == Provider::Google && (status.is_success() || status.is_server_error())
-                {
-                    record.refreshing = false;
-                    self.save(email, record)?;
-                }
-                return Err(error.into());
-            },
+        let service = if record.provider == "google-calendar" {
+            crate::Service::Calendar
+        } else {
+            crate::Service::Mail
         };
+        let tokens: Tokens =
+            match decode_token_response(provider, &record.client_id, service, response) {
+                Ok(tokens) => tokens,
+                Err(error) => {
+                    if matches!(error, AuthError::Blocked(_))
+                        || (provider == Provider::Google
+                            && (status.is_success() || status.is_server_error()))
+                    {
+                        record.refreshing = false;
+                        self.save(email, record)?;
+                    }
+                    return Err(error);
+                },
+            };
         apply_tokens(record, &tokens, false)?;
         self.save(email, record)?;
         Ok(LoginSecret {
             bearer: true,
             value: tokens.access_token.clone(),
         })
+    }
+
+    pub(super) fn refresh_microsoft_graph(
+        &self,
+        email: &str,
+        record: &mut Record,
+        service: crate::Service,
+    ) -> Result<LoginSecret, AuthError<C::Error>> {
+        let config = endpoints(Provider::Microsoft)?;
+        self.refresh_microsoft_graph_at(email, record, service, config.token)
+    }
+
+    fn refresh_microsoft_graph_at(
+        &self,
+        email: &str,
+        record: &mut Record,
+        service: crate::Service,
+        token_url: &str,
+    ) -> Result<LoginSecret, AuthError<C::Error>> {
+        let client = self.client()?;
+        record.refreshing = true;
+        self.save(email, record)?;
+        let scope = if record.provider == "microsoft-calendar" {
+            MICROSOFT_CALENDAR_SCOPES
+        } else {
+            MICROSOFT_GRAPH_SCOPES
+        };
+        let mut form = vec![
+            ("client_id", record.client_id.as_str()),
+            ("grant_type", "refresh_token"),
+            ("refresh_token", record.refresh_token.expose_secret()),
+            ("scope", scope),
+        ];
+        if !record.client_secret.expose_secret().is_empty() {
+            form.push(("client_secret", record.client_secret.expose_secret()));
+        }
+        let response = match client.post(token_url).form(&form).send() {
+            Ok(response) => response,
+            Err(error) => {
+                if error.is_connect() {
+                    record.refreshing = false;
+                    self.save(email, record)?;
+                }
+                return Err(error.into());
+            },
+        };
+        let tokens = match decode_token_response(
+            Provider::Microsoft,
+            &record.client_id,
+            service,
+            response,
+        ) {
+            Ok(tokens) => tokens,
+            Err(error) => {
+                // AdminConsent on one resource leaves the refresh token intact for other services.
+                if matches!(error, AuthError::Blocked(_)) {
+                    record.refreshing = false;
+                    self.save(email, record)?;
+                }
+                return Err(error);
+            },
+        };
+        if !tokens.token_type.eq_ignore_ascii_case("bearer")
+            || tokens.access_token.expose_secret().is_empty()
+            || tokens.expires_in == 0
+        {
+            return Err(AuthError::Protocol(
+                "Microsoft returned an incomplete Graph token response; reconnect the account",
+            ));
+        }
+        let expires_at = time::OffsetDateTime::now_utc()
+            .unix_timestamp()
+            .saturating_add(tokens.expires_in.min(i64::MAX as u64) as i64);
+        if !tokens.refresh_token.expose_secret().is_empty() {
+            record.refresh_token.clone_from(&tokens.refresh_token);
+        }
+        if record.resource == "graph" {
+            record.access_token.clone_from(&tokens.access_token);
+            record.expires_at = expires_at;
+        }
+        record.graph_access_token.clone_from(&tokens.access_token);
+        record.graph_expires_at = expires_at;
+        record.refreshing = false;
+        self.save(email, record)?;
+        Ok(LoginSecret {
+            bearer: true,
+            value: tokens.access_token.clone(),
+        })
+    }
+
+    /// Exchange a stored Microsoft refresh token against a caller-supplied
+    /// loopback token endpoint (for offline conformance tests).
+    pub fn refresh_microsoft_graph_with_endpoint(
+        &self,
+        email: &str,
+        service: crate::Service,
+        token_url: &str,
+    ) -> Result<LoginSecret, AuthError<C::Error>> {
+        let parsed = url::Url::parse(token_url)?;
+        if parsed.scheme() != "http" || parsed.host_str() != Some("127.0.0.1") {
+            return Err(AuthError::Protocol(
+                "Custom token endpoints are restricted to 127.0.0.1 fixtures",
+            ));
+        }
+        let _lock = self.store.lock(email).map_err(AuthError::Credentials)?;
+        let json = self
+            .store
+            .load(email)
+            .map_err(AuthError::Credentials)?
+            .ok_or(AuthError::Protocol("Connect your Microsoft account first"))?;
+        let mut record: Record = serde_json::from_str(json.expose_secret())?;
+        self.refresh_microsoft_graph_at(email, &mut record, service, token_url)
     }
 
     pub(super) fn revoke_google(&self, record: &Record) -> Result<(), AuthError<C::Error>> {
@@ -462,6 +747,7 @@ mod tests {
     fn refresh_keeps_google_refresh_token_and_accepts_rotation() -> TestResult {
         let mut record = Record {
             provider: "google".into(),
+            resource: String::new(),
             refresh_token: "original".into(),
             refreshing: true,
             client_id: String::new(),
@@ -469,6 +755,8 @@ mod tests {
             password: empty_secret(),
             access_token: empty_secret(),
             expires_at: 0,
+            graph_access_token: empty_secret(),
+            graph_expires_at: 0,
         };
         let mut tokens: Tokens = serde_json::from_str(
             r#"{"access_token":"new","expires_in":3600,"token_type":"Bearer"}"#,
