@@ -25,6 +25,16 @@ struct MetaJob<'a> {
     result: Option<Component>,
 }
 
+// Style loading often compiled this already. The cache can only supply
+// in-process compiler output for exactly the embedded prelude text.
+fn worker_prelude() -> Option<CachedChunk<'static>> {
+    #[cfg(test)]
+    if crate::component::startup::baseline() {
+        return None;
+    }
+    CachedChunk::get(include_str!("../../prelude.luau"))
+}
+
 /// Evaluates `title`, `tab`, and `styles` for every component in `library`,
 /// parallelizing across worker threads when the library is large enough to
 /// amortize thread setup.
@@ -69,11 +79,23 @@ pub(super) fn catalogue_without_previews(
             for job in batch.iter_mut() {
                 job.cached = job.source.and_then(CachedChunk::get);
             }
+            let prelude = worker_prelude();
             let snapshot = library.snapshot();
             if let Ok(handle) = thread::Builder::new().spawn_scoped(scope, move || {
+                // Install the entire batch before its first definition:
+                // an early `use` can import a later job.
+                if let Some(prelude) = prelude {
+                    prelude.install();
+                    for job in batch.iter_mut() {
+                        if let Some(cached) = job.cached.take() {
+                            cached.install();
+                        }
+                    }
+                }
                 let worker_lib = Library::from_snapshot(snapshot);
                 let mut shared: Option<(Lua, Meter)> = None;
                 for job in batch {
+                    // Without a prelude seed, retain the per-job path.
                     if let Some(cached) = job.cached.take() {
                         cached.install();
                     }
@@ -212,6 +234,78 @@ mod tests {
         crate::{Roots, Stylesheet, component::Library, vm::CachedChunk},
         std::{fs, path::Path},
     };
+
+    #[test]
+    #[ignore = "release startup timing replay"]
+    fn component_startup_replay() {
+        use {
+            crate::{Workspace, component::startup},
+            std::time::Instant,
+        };
+        startup::compare(|root| {
+            let mut ws = Workspace::blank(root.into(), false, None, Default::default(), false);
+            let mut marks = Vec::with_capacity(16);
+            let start = Instant::now();
+            ws.reload_stages(|stage| marks.push((stage, Instant::now())));
+            let total = start.elapsed();
+            let at = |key| marks.iter().find(|(name, _)| *name == key).unwrap().1;
+            let sources = at("sources") - at("style_words");
+            let catalogue = at("catalogue") - at("sources");
+            assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+            ([sources, catalogue, total], ws.components().to_vec())
+        });
+    }
+
+    #[test]
+    fn warm_metadata_rechecks_imports_after_same_length_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let components = root.join("components");
+        fs::create_dir(&components).unwrap();
+        fs::write(root.join("style.luau"), "return style {}").unwrap();
+        fs::write(
+            root.join("main.luau"),
+            "return mod {view=function() return ui.text 'ok' end}",
+        )
+        .unwrap();
+        for i in 0..63 {
+            fs::write(
+                components.join(format!("c{i:02}.luau")),
+                "return component {build=function() return ui.text 'ok' end}",
+            )
+            .unwrap();
+        }
+        fs::write(components.join("c63.luau"),
+            "local leaf = use 'leaf'\nreturn component {title=leaf(), build=function() return ui.text 'ok' end}").unwrap();
+        let leaf = components.join("leaf.luau");
+        let original = "return component {build=function() return 'first' end}";
+        fs::write(&leaf, original).unwrap();
+        let mut ws = crate::Workspace::open_for_window(root, false, None, Default::default());
+        let check = |ws: &crate::Workspace, title| {
+            let entry = ws.components().iter().find(|c| c.name == "c63").unwrap();
+            assert_eq!(entry.title, title);
+            assert!(entry.preview.is_ok());
+        };
+        check(&ws, "first");
+        assert!(super::worker_prelude().is_some());
+        assert!(CachedChunk::get(original).is_some());
+        ws.reload();
+        check(&ws, "first");
+        let edited = original.replace("first", "later");
+        assert!(CachedChunk::get(&edited).is_none());
+        fs::write(&leaf, &edited).unwrap();
+        ws.reload();
+        check(&ws, "later");
+        assert!(CachedChunk::get(&edited).is_some());
+        fs::write(&leaf, "-- feature: absent\n".to_owned() + &edited).unwrap();
+        ws.reload();
+        assert!(!ws.components().iter().any(|c| c.name == "leaf"));
+        assert!(
+            ws.components()
+                .iter()
+                .any(|c| c.name == "c63" && c.preview.is_err())
+        );
+    }
 
     #[test]
     fn parallel_metadata_matches_serial_for_toolbox_and_warms_cache() {

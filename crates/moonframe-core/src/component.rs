@@ -5,16 +5,20 @@
 //! lists every component, with a preview drawn from its `example`, so the
 //! user can pick one for an agent to add.
 
+// keep-sorted start
 mod catalogue;
 mod metadata;
+mod sources;
+#[cfg(test)]
+pub(crate) mod startup;
 #[cfg(test)]
 mod tests;
+// keep-sorted end
 
 use {
     crate::{
         Data, Error, IconName, Node, Rules, Stylesheet, TabKind, node,
         read::{Cx, Fields, NO_NAMES, Read as _},
-        style,
         vm::{self, Meter},
         words::{WordSnapshot, Words},
     },
@@ -115,7 +119,7 @@ impl Library {
 
     pub(crate) fn read(files: BTreeMap<String, PathBuf>) -> Self {
         Self {
-            sources: Arc::new(sources(files).collect()),
+            sources: Arc::new(sources::read(files)),
             words: Words::default(),
         }
     }
@@ -158,7 +162,7 @@ impl Library {
             return self.clone();
         }
         let mut all = (*self.sources).clone();
-        all.extend(sources(files));
+        all.extend(sources::serial(files));
         Self {
             sources: Arc::new(all),
             words: self.words.clone(),
@@ -176,24 +180,6 @@ fn feature_of(text: &str) -> Option<&str> {
         .strip_prefix("feature:")?
         .trim();
     (!name.is_empty()).then_some(name)
-}
-
-fn sources(files: BTreeMap<String, PathBuf>) -> impl Iterator<Item = (String, Arc<Source>)> {
-    files.into_iter().map(|(name, path)| {
-        // The name goes into the demo's and usage's Luau as
-        // `use "name"`, so it keeps to a mod name's letters.
-        let text = if style::valid_name(&name) {
-            std::fs::read_to_string(&path)
-                .map(Arc::from)
-                .map_err(|error| Error::new(format!("cannot read {}: {error}", path.display())))
-        } else {
-            Err(Error::new(format!(
-                "{}: a component's file name is a-z, 0-9, - and _",
-                path.display()
-            )))
-        };
-        (name, Arc::new(Source { path, text }))
-    })
 }
 
 impl Library {
