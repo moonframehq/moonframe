@@ -3,6 +3,8 @@
 import asyncio
 import unittest
 from array import array
+from contextlib import aclosing
+from unittest.mock import Mock, patch
 
 from route import SINK, Route, changes, sink
 from scenario import match, period, policy_ready, read_au_header, read_pcm
@@ -56,6 +58,52 @@ class Recording(unittest.TestCase):
 
 
 class Loss(unittest.IsolatedAsyncioTestCase):
+    async def test_loss_during_spawn(self):
+        for cause in ("removal", "EOF"):
+            with self.subTest(cause=cause):
+                before = asyncio.all_tasks()
+                route = Route()
+                route.identity = (6, 81)
+                route.state = "ready"
+                started = asyncio.Event()
+                release = asyncio.Event()
+                child = Mock(spec=asyncio.subprocess.Process, returncode=None)
+                child.wait.return_value = -15
+
+                async def delayed_spawn(*args):
+                    started.set()
+                    await release.wait()
+                    return child
+
+                with patch("route.spawn", delayed_spawn):
+                    play = asyncio.create_task(route.play())
+                    try:
+                        async with asyncio.timeout(2):
+                            await started.wait()
+                            self.assertEqual(route.state, "starting")
+                            stream = asyncio.StreamReader()
+                            if cause == "removal":
+                                # Keep the stream open so EOF cannot mask a missed removal.
+                                stream.feed_data(b'[{"id":6,"info":null}]')
+                            else:
+                                stream.feed_eof()
+                            async with aclosing(changes(stream)) as updates:
+                                await route._watch(updates)
+                            self.assertTrue(route.lost.is_set())
+                            self.assertFalse(play.done())
+                            release.set()
+                            with self.assertRaisesRegex(RuntimeError, "device lost during Play"):
+                                await play
+                        child.terminate.assert_called_once_with()
+                        child.wait.assert_awaited_once_with()
+                        self.assertIsNone(route.player)
+                        self.assertEqual(route.state, "disconnected")
+                    finally:
+                        play.cancel()
+                        await asyncio.gather(play, return_exceptions=True)
+                        await route.close()
+                self.assertEqual(asyncio.all_tasks() - before, set())
+
     async def test_registry(self):
         stream = asyncio.StreamReader()
         stream.feed_data(b'[{"id":4}]\n[{"id":6,"info":null}]')
