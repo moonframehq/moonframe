@@ -25,7 +25,11 @@ stop the preview. When playback ends the extra window closes.
 
 The host mounts a v1 local transport for the controls mod with just pause,
 resume and seek. It checks the window origin, sender, operation, fresh mount
-ID, version and rendered revision. The mod never gets a path, shelf grant,
+ID, version and rendered revision. A click stays valid while only the playing
+position advances. The first accepted command from either window consumes
+all outstanding clicks on those frames. A playback state change, hide/show,
+reload or close also invalidates them. The host passes the exact current
+sequence to the local component. The mod never gets a path, shelf grant,
 device handle or child process control. Explicit Hide suppresses progress
 delivery. OS occlusion is separate. No placement or grant is saved.
 

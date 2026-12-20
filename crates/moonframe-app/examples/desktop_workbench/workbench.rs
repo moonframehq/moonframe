@@ -252,7 +252,18 @@ impl Session {
                     .remove(&ShelfItemId::new(word("id")?)?)?;
                 self.snapshot(ui, silent)?;
             },
-            _ => self.control(action, msg)?,
+            _ => {
+                self.control(action, msg)?;
+                let delivery = self
+                    .player
+                    .controls
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .owner_command(action);
+                if let Some(update) = delivery {
+                    update.send(ui);
+                }
+            },
         }
         Ok(())
     }

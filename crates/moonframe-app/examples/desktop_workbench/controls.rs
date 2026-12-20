@@ -25,6 +25,10 @@ struct Mounted {
     generation: i64,
     origin: Origin,
     revision: u64,
+    // All delivered revisions in this interval describe the same controls.
+    // Only advancing playhead ticks may extend the interval.
+    first_valid_revision: u64,
+    delivered: u64,
     visible: bool,
 }
 
@@ -61,8 +65,32 @@ fn policy(visible: bool) -> Result<MountBinding, Error> {
 }
 
 impl Mounted {
+    fn publish(
+        &mut self,
+        op: &str,
+        status: TransportStatus,
+        position_only: bool,
+    ) -> Option<Delivery> {
+        if !self.visible {
+            return None;
+        }
+        self.revision += 1;
+        self.component
+            .publish(projection(op, status, self.revision))
+            .ok()?;
+        self.deliver(position_only)
+    }
+
     fn drain(&mut self) -> Option<Delivery> {
+        self.deliver(false)
+    }
+
+    fn deliver(&mut self, position_only: bool) -> Option<Delivery> {
         let update = self.component.take_update(&self.id).ok()??;
+        if !position_only || self.delivered.checked_add(1) != Some(update.seq) {
+            self.first_valid_revision = update.seq;
+        }
+        self.delivered = update.seq;
         let fields = update.fields.iter();
         let mut data = fields
             .zip(update.values)
@@ -96,6 +124,7 @@ fn number(msg: &Data, key: &str) -> Result<i64, Error> {
 
 impl Controls {
     pub fn progress(&mut self, op: &str, status: TransportStatus) -> Option<Delivery> {
+        let mut position_only = false;
         if let Some((last, previous)) = &mut self.latest {
             if last != op {
                 self.mounted = None;
@@ -103,19 +132,27 @@ impl Controls {
             } else if *previous == status {
                 return None;
             }
+            position_only = previous.playing
+                && status.playing
+                && status.position > previous.position
+                && status.total == previous.total
+                && status.sample_rate == previous.sample_rate;
             *previous = status;
         } else {
             self.latest = Some((op.into(), status));
         }
-        let view = self.mounted.as_mut()?;
-        view.revision += 1;
-        if !view.visible {
+        self.mounted.as_mut()?.publish(op, status, position_only)
+    }
+
+    // A seek from the main Player can look just like another progress tick.
+    // End the old click interval on admission, even for a no-op seek.
+    pub fn owner_command(&mut self, action: &str) -> Option<Delivery> {
+        if action == "stop" {
+            self.mounted = None;
             return None;
         }
-        view.component
-            .publish(projection(op, status, view.revision))
-            .ok()?;
-        view.drain()
+        let (op, status) = self.latest.as_ref()?;
+        self.mounted.as_mut()?.publish(op, *status, false)
     }
 
     pub fn shell(&mut self, origin: Origin, msg: &Data) -> Result<Option<Delivery>, Error> {
@@ -157,6 +194,8 @@ impl Controls {
             generation: 0,
             origin,
             revision: 1,
+            first_valid_revision: 0,
+            delivered: 0,
             visible: true,
         });
         Ok(view.drain())
@@ -217,13 +256,13 @@ impl Controls {
             let Some(Data::Bool(visible)) = msg.get("visible") else {
                 return Err(Error::Invalid);
             };
+            if view.visible == *visible {
+                return Ok((None, None));
+            }
             view.component.set_visible(&view.id, *visible)?;
             view.visible = *visible;
-            if *visible {
-                view.component
-                    .publish(projection(op, *status, view.revision))?;
-            }
-            return Ok((None, view.drain()));
+            // Show always starts a new interval, even if playback is paused.
+            return Ok((None, view.publish(op, *status, false)));
         }
         let cmd = match (action, msg.get("frame")) {
             ("pause", None) => TransportCommand::Pause,
@@ -238,7 +277,18 @@ impl Controls {
             _ => return Err(Error::Denied),
         };
         let seq = word(msg, "revision")?.parse().map_err(|_| Error::Invalid)?;
-        let admitted = view.component.dispatch(&view.id, sender, 1, seq, cmd, Ok)?;
+        if !(view.first_valid_revision..=view.delivered).contains(&seq) {
+            return Err(Error::Stale);
+        }
+        // Validate the displayed frame above, then dispatch against the exact
+        // current sequence under the same lock. Admission consumes the entire
+        // interval before any backend I/O.
+        let admitted = view
+            .component
+            .dispatch(&view.id, sender, 1, view.delivered, cmd, Ok)?;
         Ok((Some(admitted), view.drain()))
     }
 }
+
+#[cfg(test)]
+mod tests;
