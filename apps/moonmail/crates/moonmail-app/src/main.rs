@@ -13,7 +13,7 @@ mod forward;
 mod history;
 mod hooks;
 mod layout;
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(not(target_os = "macos"), test))]
 mod linux_menu;
 mod list_source;
 mod live_maildir;
@@ -28,6 +28,7 @@ mod page;
 mod perf;
 mod provider;
 mod reader_backend;
+mod reader_cache;
 mod reader_calendar;
 mod reader_highlight;
 mod reader_message;
@@ -94,6 +95,13 @@ fn run() -> Result<ExitCode> {
         && command == "reader-bench"
     {
         provider::reader_bench::run(output.as_ref(), helper.as_ref())?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    #[cfg(feature = "capture")]
+    if let [command, manifest, results] = args.as_slice()
+        && command == "reader-fidelity"
+    {
+        provider::reader_fidelity::run(manifest.as_ref(), results.as_ref())?;
         return Ok(ExitCode::SUCCESS);
     }
     let check = args.iter().any(|arg| arg == "--check")
@@ -206,6 +214,7 @@ fn run() -> Result<ExitCode> {
         .version(env!("CARGO_PKG_VERSION"))
         .icon(icon.png())
         .keep(["feedback"])
+        .visible_mods_only(true)
         .assets(AppAssets)
         .embedded_app::<AppFiles>()
         .project_dir(env!("CARGO_MANIFEST_DIR"));
@@ -226,6 +235,8 @@ fn run() -> Result<ExitCode> {
         });
     let documents = reader_backend::DocumentSlot::default();
     let view_documents = documents.clone();
+    let web_documents = moonframe::WebDocumentSlot::default();
+    let view_web_documents = web_documents.clone();
     let outbox_documents = reader_backend::DocumentSlot::default();
     let view_outbox = outbox_documents.clone();
     let font_documents = reader_backend::DocumentSlot::default();
@@ -234,20 +245,23 @@ fn run() -> Result<ExitCode> {
     let sync_for_mail = sync.clone();
     let calendar = provider::CalendarSlot::new(root.clone(), demo);
     let mail_calendar = calendar.clone();
-    #[cfg(any(target_os = "linux", test))]
+    #[cfg(any(not(target_os = "macos"), test))]
     let app = app.view("application-menu", |init, window, cx| {
         linux_menu::Bar::new(init.props(), window, cx)
     });
     let (app, windows) = composer_windows::Windows::install(app)?;
     Ok(app
-        .view("mail-reader", move |init, _, _| {
-            native_reader::ReaderView::new(view_documents.clone(), init.props())
+        .view("mail-reader", move |init, _, cx| {
+            native_reader::ReaderView::new(view_documents.clone(), init.props(), cx)
         })
-        .view("outbox-reader", move |init, _, _| {
-            native_reader::ReaderView::new(view_outbox.clone(), init.props())
+        .view("mail-webkit-reader", move |init, window, cx| {
+            moonframe::WebDocumentView::new(view_web_documents.clone(), init.props(), window, cx)
         })
-        .view("font-reader", move |init, _, _| {
-            native_reader::ReaderView::new(view_fonts.clone(), init.props())
+        .view("outbox-reader", move |init, _, cx| {
+            native_reader::ReaderView::new(view_outbox.clone(), init.props(), cx)
+        })
+        .view("font-reader", move |init, _, cx| {
+            native_reader::ReaderView::new(view_fonts.clone(), init.props(), cx)
         })
         .native("sync", move || sync_slice::SyncProvider::new(sync.clone()))
         .native("calendar", move || {
@@ -259,6 +273,7 @@ fn run() -> Result<ExitCode> {
                 .with_composers(windows.clone())
                 .with_font_config(font_config.clone())
                 .with_documents(documents.clone())
+                .with_web_documents(web_documents.clone())
                 .with_outbox_documents(outbox_documents.clone())
                 .with_font_documents(font_documents.clone())
                 .with_sync_slice(sync_for_mail.clone())

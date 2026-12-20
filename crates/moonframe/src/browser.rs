@@ -29,12 +29,14 @@ mod popups;
 mod presenter;
 mod room;
 pub(crate) mod sealed;
+mod web_document;
 // keep-sorted end
 
 #[cfg(all(feature = "video", target_os = "macos"))]
 pub(crate) use presenter::covers;
 #[cfg(test)]
 use presenter::{press_hits_page, shows};
+pub use web_document::{WebDocumentPages, WebDocumentSlot, WebDocumentView};
 pub(crate) use {
     popups::web_window,
     presenter::{cover, presenter, snap},

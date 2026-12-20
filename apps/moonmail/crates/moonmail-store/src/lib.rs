@@ -99,7 +99,7 @@ pub use {
     operations::{PendingFlag, ReadChange},
     outbox::{FrozenDelivery, OutboxItem, OutboxPage},
     partitions::{PartitionBucket, PartitionField, PartitionPage},
-    paths::data_dir,
+    paths::{config_dir, data_dir, home_dir},
     recipient_suggestions::{RecipientSuggestion, SUGGESTION_WINDOW},
     remote_drafts::RemoteDraftSource,
     requests::AgentRequest,

@@ -16,7 +16,7 @@ workspace = true
 cxx.workspace = true
 
 [dev-dependencies]
-sha1_smol = "1"
+sha1_smol.workspace = true
 
 [build-dependencies]
 cxx-build.workspace  = true

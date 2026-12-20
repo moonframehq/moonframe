@@ -468,6 +468,9 @@ impl Archive {
         if query_only {
             connection.pragma_update(None, "query_only", "ON")?;
         }
+        // Keep dedicated WAL readers fast on large archives without affecting durability.
+        let _ = connection.pragma_update(None, "cache_size", -8192);
+        let _ = connection.pragma_update(None, "mmap_size", 67_108_864i64);
         Ok(connection)
     }
 

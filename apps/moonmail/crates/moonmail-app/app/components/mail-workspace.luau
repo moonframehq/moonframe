@@ -626,6 +626,8 @@ return component {
 				if #(mail.thread_warnings or {}) > 0 then ui.text { table.concat(mail.thread_warnings, "\n"), size = "small", tone = "muted" } else nil,
 				ui.column { grow = true, if mail.preferences and mail.preferences.reader_renderer == "native" or (mail.security or {}).in_memory then
 					ui.view { name = "mail-reader", id = "message-reader-native", props = { revision = mail.reader_revision, rich = state.rich and reader_msg.html } }
+				elseif (mail.html_url or "") == "" and (mail.plain_url or "") == "" then
+					ui.view { name = "mail-webkit-reader", id = "message-reader-webkit", props = { revision = mail.reader_revision, rich = state.rich and reader_msg.html } }
 				else ui.browser { id = "message-reader", url = if state.rich and mail.html_url ~= "" then mail.html_url else mail.plain_url } },
 			} else ui.column { class = "form", ui.text { "No message selected", tone = "muted" } }
 		end
@@ -747,7 +749,7 @@ return component {
 		local sync_status = sync.status or mail.status or "Opening local archive…"
 		local sync_schedule = sync.sync_schedule or mail.sync_schedule or ""
 		local status_bar = if is_zen then nil else ui.row { class = "status", height = 22, shrink = false, align = "center", ui.text { sync_status }, ui.spacer {}, ui.text { sync_schedule, tone = "muted" } }
-		local linux = app.window and app.window.platform == "linux"
+		local linux = app.window and (app.window.platform == "linux" or app.window.platform == "windows")
 		local zen_reading_mail = is_zen and state.pane == "mail" and state.zen_reading == true
 		local reader_msg = if zen_reading_mail then (mail.reader_selected or selected) else nil
 		local ctx = {

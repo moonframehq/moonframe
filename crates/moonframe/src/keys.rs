@@ -197,20 +197,22 @@ impl MoonframeApp {
             .filter(|stack| stack.layer >= above && stack.holds_focus(window, cx))
             .find_map(
                 |stack| match stack.keys.answer(None, &pressed, MAC, typing, repeat) {
-                    KeyAnswer::Send(msg) => Some(Some((stack.owner.clone(), msg.clone()))),
+                    KeyAnswer::Send(msg) => {
+                        Some(Some((stack.owner.clone(), stack.to.clone(), msg.clone())))
+                    },
                     KeyAnswer::SendOnce(msg) => {
                         crate::key_repeat::acted_once(&keystroke.key);
-                        Some(Some((stack.owner.clone(), msg.clone())))
+                        Some(Some((stack.owner.clone(), stack.to.clone(), msg.clone())))
                     },
                     KeyAnswer::Held => Some(None),
                     KeyAnswer::Free => None,
                 },
             );
         match taken {
-            Some(Some((owner, msg))) => {
+            Some(Some((owner, to, msg))) => {
                 self.dispatch_via(
                     &owner,
-                    &Action::Send { to: None, msg },
+                    &Action::Send { to, msg },
                     moonframe_activity::Via::Key,
                     crate::app::shortcut_chord(keystroke),
                     window,
