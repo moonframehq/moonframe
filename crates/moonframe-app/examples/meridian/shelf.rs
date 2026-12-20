@@ -17,33 +17,48 @@ use {
         collections::BTreeMap,
         io::Read,
         sync::{
-            Arc,
+            Arc, OnceLock,
             mpsc::{Receiver, SyncSender, sync_channel},
         },
     },
 };
 
-struct Recordings(Vec<ObjectRef>);
+struct Recording {
+    object: ObjectRef,
+    // Synthesized studies are immutable for the lifetime of this Studio.
+    source: OnceLock<Result<Arc<BytesSource>, Error>>,
+}
+
+struct Recordings(Vec<Recording>);
 
 impl Recordings {
     fn track(&self, object: &ObjectRef) -> Result<usize, Error> {
-        self.0.iter().position(|r| r == object).ok_or(Error::Stale)
+        self.0
+            .iter()
+            .position(|r| &r.object == object)
+            .ok_or(Error::Stale)
     }
 }
 
 impl ShelfOwner for Recordings {
     fn resolve(&self, object: &ObjectRef) -> Result<Resolution, Error> {
         let track = self.track(object)?;
-        let bytes = encode_wav(
-            &[sound::samples(track as i32)],
-            sound::RATE as u32,
-            BitDepth::Float32,
-        )
-        .map_err(|_| Error::Invalid)?;
+        let source = self.0[track]
+            .source
+            .get_or_init(|| {
+                let bytes = encode_wav(
+                    &[sound::samples(track as i32)],
+                    sound::RATE as u32,
+                    BitDepth::Float32,
+                )
+                .map_err(|_| Error::Invalid)?;
+                BytesSource::wav(NAMES[track], bytes).map(Arc::new)
+            })
+            .clone()?;
         Ok(Resolution::Ready(ResolvedObject {
             object: object.clone(),
             description: Description::wav(NAMES[track]),
-            source: Arc::new(BytesSource::wav(NAMES[track], bytes)?),
+            source,
         }))
     }
 }
@@ -199,14 +214,19 @@ impl Tray {
         let recordings = Arc::new(Recordings(
             NAMES
                 .iter()
-                .map(|_| ObjectRef::wav("studio", "recorder", "1"))
+                .map(|_| {
+                    ObjectRef::wav("studio", "recorder", "1").map(|object| Recording {
+                        object,
+                        source: OnceLock::new(),
+                    })
+                })
                 .collect::<Result<_, _>>()?,
         ));
         let viewer = self.artwork.instance.clone();
         let transport = Owner::start(&mut self.runtime, &self.connect, move |_| {
             Controls::new(viewer.clone())
         })?;
-        let first = &recordings.0[0];
+        let first = &recordings.0[0].object;
         if let Err(error) = self.runtime.register_owner(
             first.origin.clone(),
             first.provider.clone(),
@@ -226,7 +246,7 @@ impl Tray {
         let Some(studio) = self.studio.take() else {
             return Ok(());
         };
-        let first = &studio.recordings.0[0];
+        let first = &studio.recordings.0[0].object;
         let stopped = self.runtime.stop(&studio.transport.instance);
         self.runtime
             .unregister_owner(&first.origin, &first.provider)?;
@@ -248,6 +268,39 @@ impl Tray {
         Some(self.studio.as_ref()?.transport.instance.as_str())
     }
 
+    pub(super) fn runtime(&self) -> &DesktopRuntime {
+        &self.runtime
+    }
+
+    pub(super) fn identity(&self, screen: super::ScreenId) -> Result<(AppId, InstanceId), Error> {
+        match screen {
+            super::ART => Ok((self.load.app.clone(), self.artwork.instance.clone())),
+            super::SOUND => Ok((
+                self.connect.app.clone(),
+                self.studio
+                    .as_ref()
+                    .ok_or(Error::Unavailable)?
+                    .transport
+                    .instance
+                    .clone(),
+            )),
+            _ => Err(Error::Invalid),
+        }
+    }
+
+    // A transient reference cannot consume an item already on the user's shelf.
+    pub(super) fn transfer(&self, track: usize, deck: &mut sound::Deck) -> Result<(), Error> {
+        let studio = self.studio.as_ref().ok_or(Error::Unavailable)?;
+        let object = &studio.recordings.0.get(track).ok_or(Error::Invalid)?.object;
+        let item =
+            self.runtime
+                .shelf()
+                .stage(object.clone(), Description::wav(NAMES[track]), None)?;
+        let result = self.load(&item.id, deck);
+        let removed = self.remove(&item.id);
+        result.and(removed)
+    }
+
     pub(super) fn connect(&self) -> Result<Controls, Error> {
         let studio = self.studio.as_ref().ok_or(Error::Unavailable)?;
         let directory = self.runtime.directory();
@@ -263,7 +316,7 @@ impl Tray {
 
     pub(super) fn stage(&self, track: usize) -> Result<(), Error> {
         let studio = self.studio.as_ref().ok_or(Error::Unavailable)?;
-        let object = studio.recordings.0.get(track).ok_or(Error::Invalid)?;
+        let object = &studio.recordings.0.get(track).ok_or(Error::Invalid)?.object;
         let shelf = self.runtime.shelf();
         if !shelf
             .list(None, NAMES.len())?
@@ -323,10 +376,6 @@ impl Tray {
 
 #[cfg(test)]
 impl Tray {
-    pub(super) fn runtime(&self) -> &DesktopRuntime {
-        &self.runtime
-    }
-
     pub(super) fn block_restart(&self) -> Result<moonframe_desktop::OwnerLease, Error> {
         let object = ObjectRef::wav("studio", "recorder", "1")?;
         self.runtime.shelf().register_owner(

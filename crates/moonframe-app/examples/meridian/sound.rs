@@ -77,13 +77,18 @@ impl Deck {
         }
     }
 
+    pub(super) fn select(&mut self, track: usize) {
+        self.loaded = None;
+        self.track = track as i32;
+        self.transport(TransportCommand::Stop);
+    }
+
     pub(super) fn command(&mut self, m: &Data) {
         use TransportCommand::*;
         let command = match m.get("op").and_then(Data::as_str) {
             Some("track") => {
-                self.loaded = None;
-                self.track = number(m, "track").clamp(1, NAMES.len() as i32) - 1;
-                Stop
+                self.select(number(m, "track").clamp(1, NAMES.len() as i32) as usize - 1);
+                return;
             },
             Some("seek") => Seek {
                 frame: number(m, "ms").max(0) as u64 * FRAMES_PER_MS as u64,
@@ -172,7 +177,17 @@ pub(super) mod tests {
     };
 
     #[derive(Clone, Default)]
-    struct Output(Arc<AtomicUsize>, Arc<AtomicUsize>);
+    struct Output(Arc<AtomicUsize>, Arc<AtomicUsize>, Arc<AtomicUsize>);
+
+    pub(in super::super) fn starts(deck: &mut Deck) -> impl Fn() -> usize + use<> {
+        let output = Output::default();
+        deck.backend = Some(Box::new(output.clone()));
+        move || output.2.load(Ordering::Relaxed)
+    }
+
+    pub(in super::super) fn imported(deck: &Deck) -> Option<&[f32]> {
+        deck.loaded.as_deref()
+    }
 
     pub(in super::super) fn fake_output(deck: &mut Deck) -> impl Fn(usize) + use<> {
         let (advance, _) = tracked_output(deck);
@@ -211,6 +226,7 @@ pub(super) mod tests {
             assert!(!looping && start < end);
             assert_eq!(channels[0].len(), end);
             assert!(channels[0].iter().any(|s| s.abs() > 0.1));
+            self.2.fetch_add(1, Ordering::Relaxed);
             self.0.store(start, Ordering::Relaxed);
             Ok(Box::new(self.clone()))
         }

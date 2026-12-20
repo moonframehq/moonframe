@@ -4,7 +4,9 @@ This Linux test window manager uses the first logical output. By default it
 tiles one screen (M03). Pass `--screens` for two live screens (M04).
 See [pulling a screen](#pulling-a-screen) for controls and known limitations.
 Pass `--studio-smoke` for the [M06 process isolation test](#studio-process-isolation).
-The standalone Cargo workspace uses `meridian-layout` and `moonframe-desktop`.
+Pass `--screens --sleeve` for the [M07 record sleeve](#record-sleeve).
+The standalone Cargo workspace uses `meridian-layout`, `moonframe-core` and
+`moonframe-desktop`.
 All Wayland dependencies are Linux-only and local to this workspace. Moonframe
 does not start River or link this binary.
 
@@ -16,8 +18,8 @@ From the checkout root with Docker running and an unused destination path:
 sh meridian/river/docker-smoke.sh /tmp/meridian-m06-results
 ```
 
-The runner copies the root Cargo manifest, portable layout and desktop
-crates, and River client into a disposable container. It leaves the checkout unchanged.
+The runner copies the root Cargo manifest, portable layout, core and desktop
+crates, Luau declarations and River client into a disposable container. It leaves the checkout unchanged.
 
 The runner uses a pinned Alpine base image, installs the packages listed in
 [docker-smoke.sh](docker-smoke.sh) inside the container and runs the build and
@@ -42,6 +44,7 @@ sh build-pointer.sh
 python3 smoke.py "$binary" /tmp/meridian-m04-foot foot
 python3 smoke.py "$binary" /tmp/meridian-m04-gtk gtk
 python3 smoke.py "$binary" /tmp/meridian-m06-isolation isolation
+python3 smoke.py "$binary" /tmp/meridian-m07-sleeve sleeve
 ```
 
 Use a new evidence directory each time. The Python harness creates its own
@@ -277,6 +280,102 @@ connection, shared GPUI registry, interactive grant prompt, cross-screen
 workflow or login-session integration. On Unix, `cargo test --locked`
 exercises the worker with real headless child processes and the receiver's WAV
 decoder. Only the nested run tests River focus, pixels and keyboard delivery.
+
+## Record sleeve
+
+The last Docker case uses the same nested Weston, River, M01 layout and M04
+pointer helper. For a local Linux run use the commands above, including
+`cargo build` for both binaries and `sh build-pointer.sh`. Keep the same
+`CARGO_TARGET_DIR` for the build and smoke. The pointer helper lives at
+`${CARGO_TARGET_DIR:-target}/pointer`, one level above the debug binaries.
+Core builds Luau
+with a C++ compiler and generates its icon table from `src/node/icons.txt`.
+Run `cargo test --locked --bin sleeve` to exercise the two apps and runtime
+without a display.
+
+[The host](src/bin/sleeve.rs) runs two independent `moonframe_core::Workspace`
+instances on a worker outside the WM. Each loads its own Luau entry point
+([Studio](apps/studio/main.luau), [Artwork](apps/artwork/main.luau)).
+[The adapter](sleeve.py) draws their panel text, buttons and input in separate
+GTK 3 processes. It uses a fixed layout for this 1280 × 720 lab. Button events
+resolve against the current view before dispatch. The host pairs each private
+pipe with its own process. The third client is unmodified foot. In this mode
+new windows preserve keyboard focus and the exposed Studio strip takes pointer
+input while typing stays in the front tile.
+
+[The driver](sleeve_smoke.py) checks the following sequence. Look in the
+`sleeve/` evidence folder for `host.log` and `wm.log` from the first session,
+`restored.log` and `second-wm.log` from the second, and `Console.input` for
+the independent terminal input.
+
+1. Park the front screen at 232 px, type in foot, click the sleeve note and
+   type. Choose Tidal Light. Drag the waveform over the cover and back off
+   before releasing. Repeat and release on the cover. Check two Wayland
+   `start_drag` calls, one destination receipt and one verified start.
+   Continue typing without clicking the editor again.
+2. The only drag format is `application/x-meridian-recording`. The payload is
+   an opaque selection ID. A matched drop redeems it through
+   `DesktopRuntime::offer_checked` for Studio's Play command. The player opens
+   only `audio/wav`, verifies the full synthetic RIFF and samples, and exports
+   `player.transport`. Artwork receives a separately authorized mount. No
+   path, WAV or registry object goes to GTK. A duplicate invocation must return
+   the same operation and a fresh request without a grant must fail.
+3. Pause in Artwork, seek in Studio, preview and approve moving the sun,
+   seek again, type and undo only the layout. Hide the Artwork controls,
+   resume and seek in Studio, show them again, close and remount. The hidden
+   mount receives no adapter updates during those commands. The driver checks
+   delivered views, not compositor frame counts.
+4. Change the note externally. Check file exposes Reload and Keep both.
+   Keep both saves the draft separately via `Document::save_as`. Verify
+   both files. Kill the supervised Studio GTK child, retire its VM, runtime
+   instance and export, check stale and fresh requests, and type in foot.
+5. Restart the WM, worker and clients on the same nested River. Reopen the
+   bound note and check its revision and Cabinet selection against the typed
+   `SessionFile` checkpoint. Require a fresh drop for playback.
+6. After the restore capture, reload a conflicting edit and check two further
+   external updates. Compare the GTK entry with the Luau field even when
+   both checks say Current. Stop the worker briefly, queue a refresh and a
+   keystroke, then resume it. Check the newer text survives the delayed
+   response. Repeat Keep both on the copy and verify `copy-2.txt`.
+
+**Recovery.** The adapter tracks document updates separately from the number
+of local edits acknowledged by the worker. Keep both assigns a new bound
+destination on each attempt and never replaces an occupied file. Save failed
+leaves the draft and conflict choices available. Copy only means the file
+was saved but its session checkpoint could not be updated. Each successful
+checkpoint records the new copy and advances the expected session revision.
+
+**Keep both works before playback.** Before the first accepted drop the
+checkpoint contains the note reference and no recording selection. Restart
+reopens the saved draft with Choose in Studio and Drop recording in Artwork.
+There is no drag ticket or playback grant. Choose and drop a recording to
+link it. The next Keep both also saves that selection. Restoring a linked
+sleeve still requires a fresh drop to start playback.
+
+Studio has one restart whether the worker first sees a failed draw or the
+end of its input pipe. Each launch has a distinct ID so delayed messages
+and exits from the retired child cannot affect its replacement.
+`cargo test --locked --bin sleeve` exercises both the broken pipe race and
+repeated saves, including restoration from a numbered copy.
+
+**Linux run.** The original five steps passed after correcting the pointer
+helper path in the lab. The run verified cancellation followed by one WAV
+start, linked controls, layout undo, both copies of the note, Studio
+replacement and silent restore. Compare `cancelled.png` with `linked.png`,
+`review.png` with `conflict.png`, and `replacement.png` with `restored.png`.
+The external edit remains in `original.txt` and the draft in `copy.txt`.
+
+**Limits.** This is one trusted recording and two bundled apps. The fake sink
+checks sample identity and addresses frames on seek. It has no audio device
+or advancing wall clock. Detachment mounts controls in Artwork. There is no
+floating third player window. The host shares one worker for the two VMs.
+Killing a renderer exercises replacement of its owner, while the separate
+M06 case tests a blocked provider. Placement follows creation order and the
+driver repeats the pull on restart. There is no general window restoration,
+keyboard-only screen pull, login integration or sandbox against other code
+running under the lab user. The evidence uses synthetic notes throughout.
+Only the nested run can establish real input delivery, rendering and drag
+behavior. It provides no hardware pacing or audible playback evidence.
 
 ## Measuring the adapter
 

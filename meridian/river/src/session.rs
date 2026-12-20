@@ -38,8 +38,13 @@ pub(super) fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mode = args.next();
     let screens = mode.as_deref() == Some("--screens".as_ref());
     let studio = mode.as_deref() == Some("--studio-smoke".as_ref());
-    if args.next().is_some() || (mode.is_some() && !screens && !studio) {
-        return Err("expected --screens or --studio-smoke".into());
+    let option = args.next();
+    let sleeve = screens && option.as_deref() == Some("--sleeve".as_ref());
+    if (option.is_some() && !sleeve)
+        || args.next().is_some()
+        || (mode.is_some() && !screens && !studio)
+    {
+        return Err("expected --screens [--sleeve] or --studio-smoke".into());
     }
     let conn = Connection::from_socket(socket)?;
     let (globals, mut queue) = registry_queue_init::<Session>(&conn)?;
@@ -60,6 +65,7 @@ pub(super) fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut session = Session {
         screens,
+        sleeve,
         studio,
         ..Session::default()
     };
@@ -84,6 +90,7 @@ pub(super) fn run() -> Result<(), Box<dyn std::error::Error>> {
 #[derive(Default)]
 struct Session {
     screens: bool,
+    sleeve: bool,
     studio: Option<crate::studio::Worker>,
     pull: pull::Pull,
     outputs: Vec<(Output, Rect)>,
@@ -329,7 +336,7 @@ impl Dispatch<Manager, ()> for Session {
                 let key = WindowId(s.next_id);
                 // Studio mode preserves focus on every new map, regardless of
                 // app_id. A seat interaction still selects any visible window.
-                if s.studio.is_none() || s.windows.is_empty() {
+                if (s.studio.is_none() && !s.sleeve) || s.windows.is_empty() {
                     s.requested = Some(key);
                 }
                 if let Some(worker) = &mut s.studio {
@@ -443,8 +450,19 @@ impl Dispatch<Seat, ()> for Session {
     ) {
         match event {
             seat::Event::WindowInteraction { window } => {
+                let target = s.windows.iter().find(|w| w.window == window);
+                // In the sleeve lab the exposed deck is a pointer tool. Keep
+                // typing in the visible front tile while borrowing its clip.
+                if s.sleeve
+                    && target.is_some_and(|w| w.screen == STUDIO)
+                    && s.layout
+                        .as_ref()
+                        .is_some_and(|l| l.front() == Some(DESK) && l.dragging())
+                {
+                    return;
+                }
                 s.needs_layout = true;
-                s.requested = s.windows.iter().find(|w| w.window == window).map(|w| w.id);
+                s.requested = target.map(|w| w.id);
             },
             seat::Event::Removed => {
                 s.pull.remove(seat);
