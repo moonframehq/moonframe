@@ -38,27 +38,27 @@ provider = [
 ]
 
 [dependencies]
-base64.workspace      = true
-chrono.workspace      = true
-gix                   = { optional = true, workspace = true }
-ignore                = "0.4"
-markdown.workspace    = true
-moonframe-core        = { optional = true, workspace = true }
-moonframe-packages    = { optional = true, workspace = true }
-moonframe-providers   = { optional = true, workspace = true }
-notify                = { optional = true, workspace = true }
-rusqlite.workspace    = true
-serde.workspace       = true
-serde_json.workspace  = true
-sha2.workspace        = true
-similar               = "3"
-thiserror.workspace   = true
-tracing.workspace     = true
-unicode-normalization = "0.1"
-ureq                  = { optional = true, workspace = true }
-uuid.workspace        = true
-walkdir               = "2"
-yaml-rust2            = "0.13"
+base64.workspace                = true
+chrono.workspace                = true
+gix                             = { optional = true, workspace = true }
+ignore.workspace                = true
+markdown.workspace              = true
+moonframe-core                  = { optional = true, workspace = true }
+moonframe-packages              = { optional = true, workspace = true }
+moonframe-providers             = { optional = true, workspace = true }
+notify                          = { optional = true, workspace = true }
+rusqlite.workspace              = true
+serde.workspace                 = true
+serde_json.workspace            = true
+sha2.workspace                  = true
+similar.workspace               = true
+thiserror.workspace             = true
+tracing.workspace               = true
+unicode-normalization.workspace = true
+ureq                            = { optional = true, workspace = true }
+uuid.workspace                  = true
+walkdir.workspace               = true
+yaml-rust2.workspace            = true
 
 [target.'cfg(unix)'.dependencies]
 # Imports open their file without blocking, so a named pipe cannot hang them.
