@@ -69,6 +69,7 @@ pub fn dispatch(root: &Path, args: &[String]) -> Result<bool> {
                         "Gmail REST accounts use Google OAuth; run `moonmail login EMAIL google`"
                     );
                 },
+                (moonmail_network::Transport::Graph, _) => "Microsoft Graph access token: ",
             };
             let secret = moonmail_network::LoginSecret {
                 bearer,

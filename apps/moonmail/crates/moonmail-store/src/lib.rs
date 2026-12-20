@@ -16,6 +16,8 @@ mod folder_operations;
 mod gmail;
 mod gmail_rest;
 mod gmail_rest_drafts;
+mod graph;
+mod graph_drafts;
 mod hooks;
 mod hooks_runs;
 mod identities;
@@ -82,6 +84,10 @@ pub use {
         GmailRestDeletion, GmailRestFlag, GmailRestLabel, GmailRestMessageHandle, GmailRestMetadata,
     },
     gmail_rest_drafts::GmailRestDraftBinding,
+    graph::{
+        GraphDeletion, GraphDraftCleanup, GraphEmailHandle, GraphFlag, GraphFolder,
+        GraphFolderState, GraphObservation,
+    },
     hooks::{AiHook, AiHookJob, AiHookRun, HookMailScope, HookProfile, HookTokenGrant, MailEvent},
     identities::Identity,
     jmap::{JmapFolder, JmapObservation},
