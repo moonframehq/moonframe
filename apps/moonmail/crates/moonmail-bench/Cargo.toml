@@ -4,7 +4,7 @@ license.workspace      = true
 name                   = "moonmail-bench"
 publish.workspace      = true
 rust-version.workspace = true
-version.workspace      = true
+version                = "0.1.0"
 
 [[bin]]
 name = "moonmail-bench"
@@ -12,7 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace              = true
-chrono.workspace              = true
+chrono                        = { features = ["std"], workspace = true }
 moonmail-core.workspace       = true
 moonmail-mime.workspace       = true
 moonmail-network.workspace    = true
@@ -20,7 +20,7 @@ moonmail-search.workspace     = true
 moonmail-store.workspace      = true
 moonmail-test-maild.workspace = true
 native-tls.workspace          = true
-rustls.workspace              = true
+rustls                        = { features = ["aws_lc_rs"], workspace = true }
 serde.workspace               = true
 serde_json.workspace          = true
 tempfile.workspace            = true

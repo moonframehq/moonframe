@@ -37,13 +37,13 @@ dev-bundle:
     cargo build --locked -p moonmap-app
     mkdir -p target/dev/Moonmap.app/Contents/MacOS
     cp crates/moonmap-app/Info.plist target/dev/Moonmap.app/Contents/Info.plist
-    cp target/debug/moonmap target/dev/Moonmap.app/Contents/MacOS/moonmap
+    cp ../../target/debug/moonmap target/dev/Moonmap.app/Contents/MacOS/moonmap
     codesign --force --sign - target/dev/Moonmap.app 2>/dev/null
 
 # A standalone release bundle in target/bundle, with the location keys.
 app:
     cargo build --locked -p moonmap-app --release
-    target/release/moonmap bundle target/bundle
+    ../../target/release/moonmap bundle target/bundle
     /usr/libexec/PlistBuddy -c "Merge crates/moonmap-app/Info.plist" target/bundle/Moonmap.app/Contents/Info.plist
     codesign --force --deep --sign - target/bundle/Moonmap.app
     @echo "target/bundle/Moonmap.app"
@@ -55,7 +55,7 @@ build:
 [macos]
 package out="target/dist":
     cargo build --locked -p moonmap-app --release
-    scripts/release/package-macos.sh {{out}} target/release/moonmap
+    scripts/release/package-macos.sh {{out}} ../../target/release/moonmap
 
 # Capture the real GPUI frame with the demo library in an isolated folder.
 # A process id as the view captures that running window instead: the sparkles'
@@ -102,7 +102,7 @@ benchmark:
     MOONFRAME_MAP_BENCHMARK=1 \
     MOONFRAME_MAP_BENCHMARK_SINCE="$(python3 -c 'import time; print(time.time() * 1000)')" \
     RUST_LOG=off \
-    target/release/moonmap
+    ../../target/release/moonmap
 
 # Render the app icon, which Moonframe finds in the app folder.
 icon:
@@ -131,5 +131,5 @@ check:
     cargo run --locked -p moonmap-app -- --check --no-user
 
 ci: format-check check
-    cargo clippy --locked --workspace --all-targets -- -D warnings
-    cargo test --locked --workspace
+    cargo clippy --locked -p 'moonmap*' --all-targets -- -D warnings
+    cargo test --locked -p 'moonmap*'

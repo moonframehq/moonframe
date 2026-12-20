@@ -354,18 +354,15 @@ mod tests {
                 })
                 .collect()
         };
-        assert_eq!(
-            names(""),
-            [
-                ("src".into(), true),
-                ("b.txt".into(), false),
-                ("README.md".into(), false)
-            ]
-        );
-        assert_eq!(
-            names("src"),
-            [("app".into(), true), ("main.rs".into(), false)]
-        );
+        assert_eq!(names(""), [
+            ("src".into(), true),
+            ("b.txt".into(), false),
+            ("README.md".into(), false)
+        ]);
+        assert_eq!(names("src"), [
+            ("app".into(), true),
+            ("main.rs".into(), false)
+        ]);
         // Only plain folders inside the root are listed.
         assert!(dirs.get("../etc").is_none());
         assert!(dirs.get("nope").is_none());
