@@ -317,6 +317,21 @@ fn paint_slice(
     }
 }
 
+/// Collapse redundant leading/trailing same-color endpoint stops that `litehtml`
+/// pads at 0% and 100% (e.g. `linear-gradient(90deg, red 25%, blue 75%)`), since
+/// GPUI's `linear_gradient` already extends the first/last stop color outward.
+fn trim_padded_gradient_stops(stops: &[GradientStop]) -> &[GradientStop] {
+    let mut start = 0usize;
+    while start + 1 < stops.len() && stops[start].color == stops[start + 1].color {
+        start += 1;
+    }
+    let mut end = stops.len();
+    while end > start + 1 && stops[end - 1].color == stops[end - 2].color {
+        end -= 1;
+    }
+    &stops[start..end]
+}
+
 fn paint_linear_gradient(
     ctx: &PaintContext<'_>,
     bounds: Rect,
@@ -325,9 +340,10 @@ fn paint_linear_gradient(
     stops: &[GradientStop],
     window: &mut Window,
 ) {
-    if stops.len() <= 2 {
-        let first = stops[0];
-        let last = stops[stops.len() - 1];
+    let trimmed = trim_padded_gradient_stops(stops);
+    if trimmed.len() <= 2 {
+        let first = trimmed[0];
+        let last = trimmed[trimmed.len() - 1];
         let bg: Background = linear_gradient(
             angle_deg,
             linear_color_stop(ctx.color(first.color), first.offset),
@@ -345,7 +361,7 @@ fn paint_linear_gradient(
     }
 
     // Multi-stop fallback: split cardinal-axis gradients into contiguous 2-stop bands
-    // clipped to the container bounds so intermediate colors are preserved.
+    // clipped to the container bounds while preserving outer corner radii on edge bands.
     let norm = angle_deg.rem_euclid(360.0);
     let horizontal = (norm - 90.0).abs() < 1.0 || (norm - 270.0).abs() < 1.0;
     let vertical = norm < 1.0 || (norm - 180.0).abs() < 1.0 || (norm - 360.0).abs() < 1.0;
@@ -370,19 +386,37 @@ fn paint_linear_gradient(
                     } else {
                         (t0, t1)
                     };
-                    let band = if horizontal {
-                        Rect::new(
-                            bounds.x + bounds.width * p0,
-                            bounds.y,
-                            bounds.width * (p1 - p0),
-                            bounds.height,
+                    let at_start = p0 <= f32::EPSILON;
+                    let at_end = (1.0 - p1) <= f32::EPSILON;
+                    let (band, band_radii) = if horizontal {
+                        (
+                            Rect::new(
+                                bounds.x + bounds.width * p0,
+                                bounds.y,
+                                bounds.width * (p1 - p0),
+                                bounds.height,
+                            ),
+                            Corners {
+                                top_left: if at_start { radii.top_left } else { 0.0 },
+                                bottom_left: if at_start { radii.bottom_left } else { 0.0 },
+                                top_right: if at_end { radii.top_right } else { 0.0 },
+                                bottom_right: if at_end { radii.bottom_right } else { 0.0 },
+                            },
                         )
                     } else {
-                        Rect::new(
-                            bounds.x,
-                            bounds.y + bounds.height * p0,
-                            bounds.width,
-                            bounds.height * (p1 - p0),
+                        (
+                            Rect::new(
+                                bounds.x,
+                                bounds.y + bounds.height * p0,
+                                bounds.width,
+                                bounds.height * (p1 - p0),
+                            ),
+                            Corners {
+                                top_left: if at_start { radii.top_left } else { 0.0 },
+                                top_right: if at_start { radii.top_right } else { 0.0 },
+                                bottom_left: if at_end { radii.bottom_left } else { 0.0 },
+                                bottom_right: if at_end { radii.bottom_right } else { 0.0 },
+                            },
                         )
                     };
                     let bg: Background = linear_gradient(
@@ -392,7 +426,7 @@ fn paint_linear_gradient(
                     );
                     window.paint_quad(PaintQuad {
                         bounds: ctx.to_bounds(band),
-                        corner_radii: GpuiCorners::default(),
+                        corner_radii: to_corners(band_radii),
                         background: bg,
                         border_widths: Edges::default(),
                         border_color: transparent_black(),
@@ -683,4 +717,56 @@ fn intersect_bounds(
     let right = a.right().min(b.right()).max(left);
     let bottom = a.bottom().min(b.bottom()).max(top);
     Bounds::new(point(left, top), size(right - left, bottom - top))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Color, GradientStop, trim_padded_gradient_stops};
+
+    #[test]
+    fn trims_padded_endpoint_stops_so_two_color_gradients_keep_rounded_corners() {
+        let red = Color::rgba(255, 0, 0, 255);
+        let green = Color::rgba(0, 255, 0, 255);
+        let blue = Color::rgba(0, 0, 255, 255);
+        let padded_two = [
+            GradientStop {
+                color: red,
+                offset: 0.0,
+            },
+            GradientStop {
+                color: red,
+                offset: 0.25,
+            },
+            GradientStop {
+                color: blue,
+                offset: 0.75,
+            },
+            GradientStop {
+                color: blue,
+                offset: 1.0,
+            },
+        ];
+        let trimmed = trim_padded_gradient_stops(&padded_two);
+        assert_eq!(trimmed.len(), 2);
+        assert_eq!(trimmed[0].color, red);
+        assert!((trimmed[0].offset - 0.25).abs() < f32::EPSILON);
+        assert_eq!(trimmed[1].color, blue);
+        assert!((trimmed[1].offset - 0.75).abs() < f32::EPSILON);
+
+        let three = [
+            GradientStop {
+                color: red,
+                offset: 0.0,
+            },
+            GradientStop {
+                color: green,
+                offset: 0.5,
+            },
+            GradientStop {
+                color: blue,
+                offset: 1.0,
+            },
+        ];
+        assert_eq!(trim_padded_gradient_stops(&three).len(), 3);
+    }
 }
