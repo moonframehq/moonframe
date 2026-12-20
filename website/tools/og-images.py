@@ -19,6 +19,7 @@ import os
 import pathlib
 import re
 import subprocess
+import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -43,6 +44,15 @@ PAGES = {
         "providers, working with an agent, and whole apps as profiles.",
         "alt": "Moonframe docs. Build a native app in Luau, on Rust: quick start, mods, components, "
         "working with an agent, apps as profiles.",
+    },
+    "vision": {
+        "file": SITE / "vision" / "index.html",
+        "url": "https://moonframe.dev/vision/",
+        "title": "Moonframe v2: software you can reshape while you use it",
+        "description": "Where Moonframe is going: change apps without losing your work, "
+        "connect apps together, pull down screens in Meridian, query local data, run natively.",
+        "alt": "Moonframe v2 Vision. Software you can reshape while you use it: "
+        "Change the app keep your work, Apps that work together, Meridian screens, Local data & Tailor, One UI every native host.",
     },
 }
 
@@ -100,8 +110,14 @@ for page, info in PAGES.items():
     if len(info["description"]) > 155:
         raise SystemExit(f"{page}: description is {len(info['description'])} characters; keep it to 155")
 
+selected = sys.argv[1:] or list(PAGES)
+unknown = [page for page in selected if page not in PAGES]
+if unknown:
+    raise SystemExit(f"unknown page(s): {', '.join(unknown)}")
+
 OG.mkdir(parents=True, exist_ok=True)
-for page, info in PAGES.items():
+for page in selected:
+    info = PAGES[page]
     data = render(page)
     name = f"{page}-{hashlib.sha256(data).hexdigest()[:10]}.png"
     (OG / name).write_bytes(data)

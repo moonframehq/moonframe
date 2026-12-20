@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>moonframe.dev/vision — 4 v2 mockups</title>
+<style>
+  * { box-sizing:border-box; margin:0 }
+  body { background:#121318; color:#eeeae2; font:15px/1.55 Inter,system-ui,-apple-system,sans-serif; padding:32px }
+  .wrap { max-width:1360px; margin:0 auto }
+  header { display:flex; justify-content:space-between; align-items:flex-end; gap:24px; margin-bottom:28px; padding-bottom:18px; border-bottom:1px solid #ffffff18 }
+  h1 { font-size:24px; letter-spacing:-.02em }
+  .sub { color:#9c9890; margin-top:4px; max-width:740px; font-size:14px }
+  .pills { display:flex; gap:8px; flex-wrap:wrap }
+  .pills span { font:600 11.5px ui-monospace,monospace; padding:4px 9px; border-radius:999px; background:#ffffff0d; color:#d8b88a; border:1px solid #ffffff14 }
+  .grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:26px }
+  .card { background:#1a1c24; border:1px solid #ffffff16; border-radius:14px; overflow:hidden; display:flex; flex-direction:column }
+  .vp { height:420px; overflow:hidden; position:relative; background:#0b0c10; border-bottom:1px solid #ffffff14 }
+  .vp iframe { width:1360px; height:960px; border:0; transform:scale(.46); transform-origin:0 0; position:absolute; pointer-events:none }
+  .meta { padding:16px 18px; display:flex; gap:14px; align-items:flex-start; flex:1 }
+  .meta .n { font:700 12px ui-monospace,monospace; color:#f0b254; margin-right:6px }
+  .meta b { font-size:16px }
+  .meta p { color:#a6a29a; font-size:13.5px; margin-top:4px }
+  .meta .tags { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px }
+  .meta .tags span { font:11px ui-monospace,monospace; color:#b6bcc8; background:#ffffff0a; padding:2px 7px; border-radius:4px }
+  .act { margin-left:auto; display:flex; gap:8px; flex-shrink:0 }
+  .act a, .act button { font:600 13px Inter,sans-serif; padding:8px 13px; border-radius:8px; border:1px solid #ffffff24; background:none; color:#eeeae2; cursor:pointer; text-decoration:none }
+  .act a:hover { border-color:#ffffff55 }
+  .act button { background:#d9541f; border-color:#d9541f; color:#fff }
+  .act button:hover { background:#e6632e }
+  .act button.picked { background:#237a4b; border-color:#237a4b }
+  @media (max-width:980px) { .grid { grid-template-columns:1fr } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>moonframe.dev/vision — 4 directions for Moonframe v2</h1>
+      <p class="sub">Each mockup showcases the five pillars of what Moonframe wants to be (Semantic Runtime · Composable Desktop · Meridian Screens · Moondata &amp; Tailor · Multi-Host Native @ 120 Hz). Open any card to try its interactive Explorer undo, Listening Room replicants, and draggable Meridian pull-down screen.</p>
+    </div>
+    <div class="pills">
+      <span>5 Pillars</span><span>Dedicated /vision or /v2</span><span>Zero build step</span>
+    </div>
+  </header>
+
+  <div class="grid" id="grid"></div>
+</div>
+
+<script>
+const MOCKUPS = [
+  {
+    id: "01-monograph",
+    num: "01",
+    name: "Monograph",
+    desc: "Warm paper & serif editorial evolution of moonframe.dev, with a sticky Roman-numeral chapter rail and interactive plates for Explorer undo, Listening Room, and Meridian pull-down.",
+    tags: ["Warm paper", "Sticky rail", "Explorer v2 sim", "Listening Room", "Meridian drag"]
+  },
+  {
+    id: "02-atelier",
+    num: "02",
+    name: "Atelier",
+    desc: "Nocturnal obsidian & copper studio look. Leads with a 5-pillar interactive Horizon switcher, followed by a tactile dark workbench bento with live Meridian pull-down and replicants.",
+    tags: ["Dark studio", "5-pillar horizon", "Bento workbench", "Meridian drag"]
+  },
+  {
+    id: "03-workbench",
+    num: "03",
+    name: "Workbench",
+    desc: "Crisp Swiss International Style grid specimen on drafting paper. Pairs sharp systems metrics with live Operate/Develop permission toggles, Meridian pull-down, Host specs, and the Seven Questions.",
+    tags: ["Swiss grid", "Operate vs Develop", "Host matrix", "Seven Questions"]
+  },
+  {
+    id: "04-screens",
+    num: "04",
+    name: "Screens",
+    desc: "Meridian-first storytelling: the hero itself is a live pull-down Artwork & Sound Studio canvas with synchronized audio controls, rising into warm ivory tabbed pillar sheets below.",
+    tags: ["Meridian hero", "Dusk + Ivory", "Synced waveform", "Tabbed pillars"]
+  }
+];
+
+const grid = document.getElementById("grid");
+function scaleFrames() {
+  document.querySelectorAll(".vp").forEach(vp => {
+    const f = vp.querySelector("iframe");
+    if (f) f.style.transform = `scale(${vp.clientWidth / 1360})`;
+  });
+}
+
+for (const m of MOCKUPS) {
+  const c = document.createElement("article");
+  c.className = "card";
+  c.innerHTML = `
+    <div class="vp"><iframe src="${m.id}.html" loading="lazy" tabindex="-1"></iframe></div>
+    <div class="meta">
+      <div>
+        <div><span class="n">${m.num}</span><b>${m.name}</b></div>
+        <p>${m.desc}</p>
+        <div class="tags">${m.tags.map(t => `<span>${t}</span>`).join("")}</div>
+      </div>
+      <div class="act">
+        <a href="${m.id}.html" target="_blank">Open</a>
+        <button type="button">Pick</button>
+      </div>
+    </div>`;
+  const btn = c.querySelector("button");
+  btn.onclick = () => {
+    const msg = `Picked v2 vision mockup ${m.num} — ${m.name}`;
+    if (window.sheprd && sheprd.send) sheprd.send(msg, { mockup: m.id });
+    else if (window.herdr && herdr.send) herdr.send(msg, { mockup: m.id });
+    else if (navigator.clipboard) navigator.clipboard.writeText(msg);
+    btn.textContent = "Picked ✓";
+    btn.classList.add("picked");
+  };
+  grid.appendChild(c);
+}
+scaleFrames();
+window.addEventListener("resize", scaleFrames);
+</script>
+</body>
+</html>
