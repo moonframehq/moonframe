@@ -402,6 +402,29 @@ impl Archive {
             transaction.execute_batch(include_str!("jmap_expunge.sql"))?;
         }
         // Additive tables without a schema version of their own.
+        transaction.execute_batch(include_str!("agents.sql"))?;
+        for (table, column, spec) in [
+            ("agent_requests", "agent_id", "TEXT"),
+            ("activity", "agent_id", "TEXT"),
+            (
+                "agent_settings",
+                "assistant_dismissed",
+                "INTEGER NOT NULL DEFAULT 0",
+            ),
+        ] {
+            let exists: bool = transaction.query_row(
+                &format!(
+                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('{table}') WHERE name='{column}')"
+                ),
+                [],
+                |row| row.get(0),
+            )?;
+            if !exists {
+                transaction
+                    .execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {spec};"))?;
+            }
+        }
+        transaction.execute_batch(include_str!("gmail_rest.sql"))?;
         transaction.execute_batch(include_str!("graph.sql"))?;
         transaction.execute_batch(include_str!("hooks.sql"))?;
         transaction.execute_batch(include_str!("mute.sql"))?;
@@ -758,10 +781,11 @@ impl Archive {
                 params![incoming.account,incoming.origin,hash,parsed.subject.as_deref().unwrap_or("(No subject)"),sender,address,recipients,parsed.date.unwrap_or(incoming.received_at),snippet,parsed.message_id,thread_key,serde_json::to_string(&parsed.references)?,parsed.in_reply_to,serde_json::to_string(&ReplyAddresses::from(&parsed))?,parsed.date,if incoming.uid.is_some() || incoming.received_at !=0 {Some(incoming.received_at)} else {None},attachments],
             )?;
             let id = transaction.last_insert_rowid();
-            transaction.execute(
-                "INSERT INTO bodies VALUES (?1,?2,?3)",
-                params![id, text, parsed.html_body],
-            )?;
+            transaction.execute("INSERT INTO bodies VALUES (?1,?2,?3)", params![
+                id,
+                text,
+                parsed.html_body
+            ])?;
             for (role, addresses) in [
                 ("from", &parsed.from),
                 ("to", &parsed.to),

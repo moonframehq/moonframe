@@ -143,6 +143,10 @@ pub struct MailQuery {
     /// With neither a mailbox nor an account, adapters may show a message
     /// that two accounts hold, such as a mirror and its source, only once.
     pub account: Option<String>,
+    /// Optional multi-account allowlist enforced in SQL before page limits
+    /// (used by scoped agent queries so denied accounts never consume `LIMIT`).
+    /// An empty list matches none.
+    pub allowed_accounts: Option<Vec<String>>,
     pub filter: ViewFilter,
     pub before: Option<PageCursor>,
     /// Optional explicit ID restriction, independent of the search snapshot.

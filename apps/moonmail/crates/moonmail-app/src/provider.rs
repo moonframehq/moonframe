@@ -26,6 +26,8 @@ mod account_settings;
 mod accounts;
 #[path = "provider_actions.rs"]
 mod actions;
+#[path = "provider_agent_settings.rs"]
+mod agent_settings;
 #[path = "provider_attachments.rs"]
 mod attachments;
 #[path = "provider_background.rs"]
@@ -74,6 +76,8 @@ mod navigation_tests;
 mod outbox;
 #[path = "provider_outside.rs"]
 mod outside;
+#[path = "provider_outside_auth.rs"]
+mod outside_auth;
 #[path = "provider_partitions.rs"]
 mod partitions;
 #[path = "provider_publish.rs"]
@@ -111,6 +115,9 @@ mod workers;
 // keep-sorted end
 
 // keep-sorted start
+#[cfg(test)]
+#[path = "provider_agent_security_tests.rs"]
+mod agent_security_tests;
 #[cfg(test)]
 #[path = "provider_forward_tests.rs"]
 mod forward_tests;
@@ -257,6 +264,7 @@ pub struct Mail {
     reader_links: crate::reader_resources::ReaderLinks,
     reader_images: String,
     image_state: reader::ImageState,
+    body_fetch: reader::BodyFetchState,
     view: reader_view::ReaderView,
     security: security::SecurityState,
     reader_dir: Option<tempfile::TempDir>,
@@ -316,6 +324,11 @@ pub struct Mail {
     reader_view_dirty: bool,
     snapshot_seq: u64,
     related_cache: relationships::RelatedCache,
+    watchdog: Option<crate::diagnostics::watchdog::WatchdogHandle>,
+    last_watchdog_beat: Option<std::time::Instant>,
+    last_watchdog_activity: Option<std::time::Instant>,
+    watchdog_idle: bool,
+    prior_crash_report: Option<PathBuf>,
 }
 
 impl Mail {
@@ -397,6 +410,7 @@ impl Mail {
             reader_links: crate::reader_resources::ReaderLinks::default(),
             reader_images: String::new(),
             image_state: Default::default(),
+            body_fetch: Default::default(),
             view: Default::default(),
             security: Default::default(),
             reader_dir: None,
@@ -445,6 +459,11 @@ impl Mail {
             reader_view_dirty: false,
             snapshot_seq: 0,
             related_cache: Default::default(),
+            watchdog: None,
+            last_watchdog_beat: None,
+            last_watchdog_activity: None,
+            watchdog_idle: true,
+            prior_crash_report: None,
         }
     }
 
@@ -468,6 +487,19 @@ impl Mail {
         self
     }
 
+    pub(crate) fn with_watchdog(
+        mut self,
+        handle: crate::diagnostics::watchdog::WatchdogHandle,
+    ) -> Self {
+        self.watchdog = Some(handle);
+        self
+    }
+
+    pub(crate) fn with_prior_crash(mut self, path: Option<PathBuf>) -> Self {
+        self.prior_crash_report = path;
+        self
+    }
+
     pub fn with_web_documents(mut self, slot: moonframe::WebDocumentSlot) -> Self {
         self.web_documents = slot;
         self.web_documents_attached = true;
@@ -483,7 +515,6 @@ impl Mail {
         self.wake = wake;
         self
     }
-
     #[cfg(test)]
     pub fn with_page_size(mut self, size: usize) -> Self {
         self.page_size = size.max(1);

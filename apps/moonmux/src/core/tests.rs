@@ -42,37 +42,48 @@ impl Backend for Fake {
     fn id(&self) -> &'static str {
         self.id
     }
+
     fn installed(&self) -> bool {
         self.installed
     }
+
     fn find(&mut self) {}
+
     fn info(&self) -> Value {
         json!({ "name": "here", "version": "1.0" })
     }
+
     fn list(&mut self, _ticks: u64, _home: &str) -> Result<Listing, String> {
         Ok(Listing {
             terminals: self.listing.clone()?,
             finished: self.finished.clone(),
         })
     }
+
     fn owns(&self, address: &str) -> bool {
         address.starts_with(self.prefix)
     }
+
     fn read(&mut self, address: &str) -> Result<String, String> {
         Ok(format!("screen of {address}"))
     }
+
     fn send(&mut self, address: &str, text: &str) -> Result<String, String> {
         self.tell(format!("send {address} {text}"))
     }
+
     fn keys(&mut self, address: &str, key: &str) -> Result<String, String> {
         self.tell(format!("keys {address} {key}"))
     }
+
     fn interrupt(&mut self, address: &str) -> Result<String, String> {
         self.tell(format!("interrupt {address}"))
     }
+
     fn close_panes(&mut self, panes: &[&str]) -> Result<String, String> {
         self.tell(format!("close {}", panes.join(",")))
     }
+
     fn start(&mut self, pane: &str, _key: &str, command: &str) -> Result<Option<String>, String> {
         self.tell(format!("start {pane} {command}"))?;
         self.started.clone()
@@ -183,15 +194,12 @@ fn actions_go_to_the_backend_that_owns_the_address() {
     let (_, _, result) = core.act(&interrupt).unwrap();
     assert!(result.unwrap_err().contains("not a terminal"));
     core.act(&Data::map([("close_panes", "p1,p4".into())]));
-    assert_eq!(
-        *told.lock().unwrap(),
-        [
-            "tmux send default:%3 hi",
-            "herdr-core keys t7 esc",
-            "herdr-core close p1,p4",
-            "tmux close p1,p4",
-        ]
-    );
+    assert_eq!(*told.lock().unwrap(), [
+        "tmux send default:%3 hi",
+        "herdr-core keys t7 esc",
+        "herdr-core close p1,p4",
+        "tmux close p1,p4",
+    ]);
     // A peek reads from the owner too.
     core.watching = "default:%3".into();
     assert_eq!(core.snapshot()["peek"]["text"], "screen of default:%3");
@@ -297,10 +305,10 @@ fn an_agent_starts_on_tmux_when_herdr_core_fails() {
         Ok("started".into())
     );
     // herdr-core was asked first, and its failure did not stop tmux.
-    assert_eq!(
-        *told.lock().unwrap(),
-        ["herdr-core start p3 claude", "tmux start p3 claude"]
-    );
+    assert_eq!(*told.lock().unwrap(), [
+        "herdr-core start p3 claude",
+        "tmux start p3 claude"
+    ]);
 }
 
 #[test]

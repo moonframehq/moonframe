@@ -510,14 +510,11 @@ mod tests {
     #[test]
     fn only_this_apps_terminals_are_ours() {
         let ours = json!({ "labels": { "moonframe-app": "moonmux", "moonframe": "pane#p3/term" } });
-        assert_eq!(
-            labels_from(&ours),
-            Labels {
-                ours: true,
-                pane: "p3".into(),
-                started: String::new(),
-            }
-        );
+        assert_eq!(labels_from(&ours), Labels {
+            ours: true,
+            pane: "p3".into(),
+            started: String::new(),
+        });
         let started = json!({ "labels": {
             "moonframe-app": "moonmux",
             "moonframe": "pane#p4/term",
@@ -608,14 +605,11 @@ mod tests {
         );
         assert!(core.stamps.is_empty());
         let working = json!({ "address": "t2", "status": "working", "turn": 3 });
-        core.stamps.insert(
-            "t2".into(),
-            Stamp {
-                status: "working".into(),
-                turn: 3,
-                ms: 42,
-            },
-        );
+        core.stamps.insert("t2".into(), Stamp {
+            status: "working".into(),
+            turn: 3,
+            ms: 42,
+        });
         assert_eq!(core.status_ms(&working), 42);
         // A new status is looked up. Here `hc` is missing, so the read
         // fails: it says 0 and keeps the old stamp, to try again next tick.

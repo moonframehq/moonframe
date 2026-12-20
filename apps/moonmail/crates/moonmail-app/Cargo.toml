@@ -5,53 +5,56 @@ license.workspace      = true
 name                   = "moonmail-app"
 publish.workspace      = true
 rust-version.workspace = true
-version.workspace      = true
+version                = "0.1.0"
 
 [[bin]]
 name = "moonmail"
 path = "src/main.rs"
 
 [dependencies]
-ammonia.workspace           = true
-anyhow.workspace            = true
-base64.workspace            = true
-chrono.workspace            = true
-css-inline.workspace        = true
-flate2.workspace            = true
-fs2.workspace               = true
-image.workspace             = true
-kuchikiki.workspace         = true
-linkify.workspace           = true
-moonframe.workspace         = true
-moonmail-calendar.workspace = true
-moonmail-core.workspace     = true
-moonmail-crypto.workspace   = true
-moonmail-mime.workspace     = true
-moonmail-network.workspace  = true
-moonmail-render.workspace   = true
-moonmail-search.workspace   = true
-moonmail-store.workspace    = true
-open.workspace              = true
-percent-encoding.workspace  = true
-reqwest.workspace           = true
-rpassword.workspace         = true
-rusqlite.workspace          = true
-serde.workspace             = true
-serde_json.workspace        = true
-sha2.workspace              = true
-tempfile.workspace          = true
-time.workspace              = true
-tokio.workspace             = true
-toml.workspace              = true
-tracing.workspace           = true
-url.workspace               = true
-uuid.workspace              = true
+ammonia.workspace            = true
+anyhow.workspace             = true
+base64.workspace             = true
+chrono                       = { features = ["std"], workspace = true }
+css-inline.workspace         = true
+flate2.workspace             = true
+fs2.workspace                = true
+image                        = { features = ["gif", "jpeg", "png", "webp"], workspace = true }
+kuchikiki.workspace          = true
+linkify.workspace            = true
+moonframe                    = { default-features = false, features = ["acp", "browser", "chat", "dock", "markdown", "status-item", "studio", "updates"], path = "../../../../crates/moonframe" }
+moonmail-calendar.workspace  = true
+moonmail-core.workspace      = true
+moonmail-crypto.workspace    = true
+moonmail-mime.workspace      = true
+moonmail-network.workspace   = true
+moonmail-render.workspace    = true
+moonmail-search.workspace    = true
+moonmail-store.workspace     = true
+open.workspace               = true
+percent-encoding.workspace   = true
+regex.workspace              = true
+reqwest.workspace            = true
+rpassword.workspace          = true
+rusqlite.workspace           = true
+secrecy.workspace            = true
+serde.workspace              = true
+serde_json.workspace         = true
+sha2.workspace               = true
+tempfile.workspace           = true
+time.workspace               = true
+tokio                        = { features = ["net", "rt-multi-thread", "sync", "time"], workspace = true }
+toml.workspace               = true
+tracing.workspace            = true
+tracing-subscriber.workspace = true
+url.workspace                = true
+uuid.workspace               = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-text.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-rustix.workspace = true
+rustix = { features = ["process"], workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 fontdb.workspace      = true

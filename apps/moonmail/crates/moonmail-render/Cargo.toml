@@ -4,11 +4,11 @@ license.workspace      = true
 name                   = "moonmail-render"
 publish.workspace      = true
 rust-version.workspace = true
-version.workspace      = true
+version                = "0.1.0"
 
 [dependencies]
 base64.workspace           = true
-image.workspace            = true
+image                      = { features = ["gif", "jpeg", "png", "webp"], workspace = true }
 percent-encoding.workspace = true
 thiserror.workspace        = true
 url.workspace              = true

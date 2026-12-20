@@ -1,5 +1,7 @@
 //! Stacks, panels, splits, regions and lists.
 
+mod identity;
+
 use {
     crate::{
         Ui, Watched,
@@ -573,17 +575,13 @@ impl<'w> Painter<'w> {
         let end = list.start + list.rows.len();
         let above = heights.top(list.start);
         let below = heights.total(list.count) - heights.top(end);
-        let rows = self
-            .nodes(&list.rows, place)
-            .into_iter()
-            .enumerate()
-            .map(|(offset, built)| built.h(heights.height(list.start + offset)).w_full());
+        let rows = self.list_rows(list, place);
         let report_end = self.list_ends(list.ends.as_deref(), place);
         let element = col()
             .key(place.path.clone())
             .min_h(0.)
             .child(el().h(above))
-            .children(rows.collect::<Vec<_>>())
+            .children(rows)
             .child(el().h(below))
             .scroll(ScrollSpec {
                 stick_bottom: list.frame.follow,

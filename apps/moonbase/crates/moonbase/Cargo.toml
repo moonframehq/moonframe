@@ -4,9 +4,9 @@ edition.workspace      = true
 license.workspace      = true
 name                   = "moonbase"
 publish.workspace      = true
-repository.workspace   = true
+repository             = "https://github.com/moonframehq/moonbase"
 rust-version.workspace = true
-version.workspace      = true
+version                = "0.1.0"
 
 [lints]
 workspace = true
@@ -21,7 +21,7 @@ default = ["embed"]
 embed = ["dep:moonframe", "moonframe-notes/provider"]
 
 [dependencies]
-moonframe                 = { optional = true, workspace = true }
+moonframe                 = { default-features = false, features = ["markdown", "notes", "prose"], optional = true, path = "../../../../crates/moonframe" }
 moonframe-notes.workspace = true
 serde.workspace           = true
 serde_json.workspace      = true

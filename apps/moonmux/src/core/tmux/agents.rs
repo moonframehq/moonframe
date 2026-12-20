@@ -326,28 +326,22 @@ mod tests {
         // Printing between two hints, it still works, since it started.
         assert_eq!(working.next(Seen::Quiet, true, 20), working);
         let done = working.next(Seen::Quiet, false, 30);
-        assert_eq!(
-            done,
-            Track {
-                status: Status::Done,
-                since: 30,
-                turn: 1,
-                ..Track::default()
-            }
-        );
+        assert_eq!(done, Track {
+            status: Status::Done,
+            since: 30,
+            turn: 1,
+            ..Track::default()
+        });
         assert_eq!(done.next(Seen::Quiet, false, 40), done);
         let again = done
             .next(Seen::Working, true, 50)
             .next(Seen::Quiet, false, 60);
-        assert_eq!(
-            again,
-            Track {
-                status: Status::Done,
-                since: 60,
-                turn: 2,
-                ..Track::default()
-            }
-        );
+        assert_eq!(again, Track {
+            status: Status::Done,
+            since: 60,
+            turn: 2,
+            ..Track::default()
+        });
     }
 
     #[test]

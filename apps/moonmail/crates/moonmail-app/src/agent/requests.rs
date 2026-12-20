@@ -4,11 +4,11 @@
 //! (see src/provider_outside.rs).
 
 use {
-    super::args::Args,
+    super::{access::AccessContext, args::Args},
     crate::provider::AGENT_ACTIONS,
     anyhow::{Context, Result, bail},
     moonmail_core::MailRepository,
-    moonmail_store::{AgentRequest, Archive},
+    moonmail_store::{AgentRequest, Archive, Capability},
     serde_json::{Value, json},
     std::{
         path::Path,
@@ -22,45 +22,82 @@ const WAIT: Duration = Duration::from_secs(10);
 const SEND_WAIT: u64 = 300;
 const MAX_WAIT: u64 = 600;
 
-pub fn call(root: &Path, source: &str, name: &str, args: &Args<'_>) -> Result<(Value, String)> {
+pub fn call(
+    root: &Path,
+    source: &str,
+    access: &AccessContext,
+    name: &str,
+    args: &Args<'_>,
+) -> Result<(Value, String, String)> {
     let archive = Archive::open(root)?;
-    let (kind, target, summary) = match name {
+    let (kind, target, summary, account) = match name {
         "open_draft" => {
             let id = args.required("id")?;
             let draft = archive.draft(id)?.context("No draft with that ID")?;
+            access.require(&draft.account, Capability::Read)?;
             (
                 "open_draft",
                 id.to_owned(),
                 format!("Opened draft “{}”", draft.subject),
+                draft.account,
             )
         },
         "show_message" => {
             let id = args.message("id")?;
+            let account = archive.message_account(id)?;
+            access.require(&account, Capability::Read)?;
             let subject = archive.detail(id)?.summary.subject;
             (
                 "show_message",
                 id.0.to_string(),
                 format!("Showed “{subject}”"),
+                account,
             )
         },
         "show_search" => {
+            access.require_any(Capability::Read)?;
             let query = args.required("query")?;
             moonmail_search::parse_query(query)?;
             (
                 "show_search",
                 query.to_owned(),
                 format!("Showed search {query}"),
+                String::new(),
             )
         },
-        "sync" => ("sync", String::new(), "Started sync".to_owned()),
-        "app_state" => ("state", String::new(), "Read the window's state".to_owned()),
-        "send_draft" => return send(&archive, source, args.required("id")?, args),
+        "sync" => {
+            if !(access.allows_any(Capability::Move)
+                || access.allows_any(Capability::Flags)
+                || access.allows_any(Capability::Folders))
+            {
+                access.require_any(Capability::Folders)?;
+            }
+            (
+                "sync",
+                String::new(),
+                "Started sync".to_owned(),
+                String::new(),
+            )
+        },
+        "app_state" => {
+            if !(access.allows_any(Capability::Read) || access.allows_any(Capability::CalendarRead))
+            {
+                access.require_any(Capability::Read)?;
+            }
+            (
+                "state",
+                String::new(),
+                "Read the window's state".to_owned(),
+                String::new(),
+            )
+        },
+        "send_draft" => return send(&archive, source, access, args.required("id")?, args),
         "app_action" if args.text("action") == Some("queue") => {
             let id = match args.0.get("args").and_then(|fields| fields.get("id")) {
                 Some(Value::String(id)) => id.clone(),
                 _ => bail!("`queue` needs args.id, the draft to send"),
             };
-            return send(&archive, source, &id, args);
+            return send(&archive, source, access, &id, args);
         },
         "app_action" => {
             let action = args.required("action")?;
@@ -69,6 +106,7 @@ pub fn call(root: &Path, source: &str, name: &str, args: &Args<'_>) -> Result<(V
                     "Only the user can do `{action}` in Moonmail (send, files, accounts, settings); send_draft asks them to send"
                 );
             }
+            access.check_app_action(action)?;
             let mut message = match args.0.get("args") {
                 None | Some(Value::Null) => serde_json::Map::new(),
                 Some(Value::Object(fields)) => fields.clone(),
@@ -84,11 +122,12 @@ pub fn call(root: &Path, source: &str, name: &str, args: &Args<'_>) -> Result<(V
                 "action",
                 Value::Object(message).to_string(),
                 format!("UI action {shown}"),
+                String::new(),
             )
         },
         _ => bail!("Unknown tool `{name}`"),
     };
-    let id = archive.add_request(source, kind, &target, &summary)?;
+    let id = archive.add_request_for(source, access.agent_id(), kind, &target, &summary)?;
     let request = wait_for(&archive, id, WAIT)?;
     let mut value = outcome(&request);
     if request.state == "done" && !request.detail.is_empty() {
@@ -99,7 +138,7 @@ pub fn call(root: &Path, source: &str, name: &str, args: &Args<'_>) -> Result<(V
         }
     }
     match request.state.as_str() {
-        "done" => Ok((value, summary)),
+        "done" => Ok((value, summary, account)),
         "pending" => {
             // Nobody acted on it: do not leave it for a later window.
             archive.settle_request(id, "expired", "Moonmail did not answer")?;
@@ -112,7 +151,13 @@ pub fn call(root: &Path, source: &str, name: &str, args: &Args<'_>) -> Result<(V
 /// Ask the user to send a draft: Moonmail shows it in the assistant panel
 /// and sends only on their click. Waits for the answer, leaving the request
 /// pending (for `request_status`) when they have not answered yet.
-fn send(archive: &Archive, source: &str, id: &str, args: &Args<'_>) -> Result<(Value, String)> {
+fn send(
+    archive: &Archive,
+    source: &str,
+    access: &AccessContext,
+    id: &str,
+    args: &Args<'_>,
+) -> Result<(Value, String, String)> {
     let draft = archive.draft(id)?.context("No draft with that ID")?;
     anyhow::ensure!(
         !draft.recipients.trim().is_empty(),
@@ -122,8 +167,10 @@ fn send(archive: &Archive, source: &str, id: &str, args: &Args<'_>) -> Result<(V
         !draft.account.is_empty(),
         "The draft has no sending account"
     );
+    // Enforce server-side `send` capability BEFORE showing the human approval card.
+    access.require(&draft.account, Capability::Send)?;
     let summary = format!("Asked to send “{}” to {}", draft.subject, draft.recipients);
-    let request = archive.add_request(source, "send", id, &summary)?;
+    let request = archive.add_request_for(source, access.agent_id(), "send", id, &summary)?;
     let wait = args
         .integer("wait")?
         .map_or(SEND_WAIT, |wait| wait.clamp(0, MAX_WAIT as i64) as u64);
@@ -138,17 +185,29 @@ fn send(archive: &Archive, source: &str, id: &str, args: &Args<'_>) -> Result<(V
         _ => "",
     });
     match answer.state.as_str() {
-        "done" | "pending" | "denied" => Ok((value, summary)),
+        "done" | "pending" | "denied" => Ok((value, summary, draft.account)),
         _ => bail!("{}", answer.detail),
     }
 }
 
 /// `request_status`: an earlier request, after waiting while it is pending.
-pub fn status(archive: &Archive, args: &Args<'_>) -> Result<Value> {
+/// Scoped agents may only inspect requests they created themselves.
+pub fn status(archive: &Archive, access: &AccessContext, args: &Args<'_>) -> Result<Value> {
     let id = args.required_integer("id")?;
-    archive
+    let initial = archive
         .agent_request(id)?
         .context("No request with that ID")?;
+    if let Some(caller_id) = access.agent_id() {
+        anyhow::ensure!(
+            initial.agent_id.as_deref() == Some(caller_id),
+            "No request with that ID"
+        );
+        if initial.kind == "send"
+            && let Some(draft) = archive.draft(&initial.target)?
+        {
+            access.require(&draft.account, Capability::Read)?;
+        }
+    }
     let wait = args
         .integer("wait")?
         .map_or(0, |wait| wait.clamp(0, MAX_WAIT as i64) as u64);
@@ -177,9 +236,10 @@ fn outcome(request: &AgentRequest) -> Value {
 pub fn queue(
     archive: &Archive,
     source: &str,
+    agent_id: Option<&str>,
     kind: &str,
     target: &str,
     summary: &str,
 ) -> Result<i64> {
-    Ok(archive.add_request(source, kind, target, summary)?)
+    Ok(archive.add_request_for(source, agent_id, kind, target, summary)?)
 }

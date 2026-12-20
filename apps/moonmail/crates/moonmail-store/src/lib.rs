@@ -1,6 +1,7 @@
 //! Durable local archive and rebuildable projections.
 // keep-sorted start
 mod activity;
+mod agents;
 mod archive;
 mod blobs;
 mod correspondents;
@@ -14,6 +15,8 @@ mod expunge;
 mod external_blobs;
 mod folder_operations;
 mod gmail;
+mod gmail_rest;
+mod gmail_rest_drafts;
 mod graph;
 mod graph_drafts;
 mod hooks;
@@ -60,6 +63,11 @@ mod writer;
 
 pub use {
     activity::{Activity, Call},
+    agents::{
+        ACTION_ID_PREFIX, AGENT_KEY_PREFIX, AgentActionRecord, AgentPreset, AgentRecord,
+        Capability, CapabilitySet, StoreUndoOp, generate_agent_key, hash_agent_key,
+        valid_action_id, valid_key_shape,
+    },
     archive::{
         Archive, IncomingMessage, IndexWork, SCHEMA_VERSION, StoredMime, WalCheckpoint,
         display_text,
@@ -78,6 +86,10 @@ pub use {
     expunge::{DeletionTarget, RemoteOperation},
     folder_operations::{FolderEdit, FolderMember, FolderOperation, FolderOperationSummary},
     gmail::valid_gmail_label,
+    gmail_rest::{
+        GmailRestDeletion, GmailRestFlag, GmailRestLabel, GmailRestMessageHandle, GmailRestMetadata,
+    },
+    gmail_rest_drafts::GmailRestDraftBinding,
     graph::{
         GraphDeletion, GraphDraftCleanup, GraphEmailHandle, GraphFlag, GraphFolder,
         GraphFolderState, GraphObservation,
@@ -93,7 +105,7 @@ pub use {
     lists::{ListId, MailingList, canonical_id as canonical_list_id, extract as extract_list_id},
     mailbox_commands::MarkedRead,
     maildir::{MaildirAccount, MaildirFile, MaildirLocation},
-    moves::{MoveOperation, MoveTarget},
+    moves::{MoveOperation, MoveRecord, MoveTarget},
     msgvault::{MsgvaultAccount, MsgvaultChange, MsgvaultState},
     mute::MuteOutcome,
     operations::{PendingFlag, ReadChange},

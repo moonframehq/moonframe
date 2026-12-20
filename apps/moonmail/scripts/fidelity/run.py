@@ -258,7 +258,7 @@ def main() -> int:
         cwd=APP_ROOT,
     )
     target_dir = pathlib.Path(
-        os.environ.get("CARGO_TARGET_DIR") or str(APP_ROOT / "target")
+        os.environ.get("CARGO_TARGET_DIR") or str(APP_ROOT.parent.parent / "target")
     )
     moonmail_bin = target_dir / "debug" / "moonmail"
 

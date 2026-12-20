@@ -50,9 +50,10 @@ local search_partitions = use "search-partitions"
 local mailbox_views = use "mailbox-views"
 local toolbar_editor = use "toolbar-editor"
 local security_notice = use "security-notice"
-local hint = use "shortcut-hint"
 local mail_operations = use "mail-operations"
 local dry_run = use "dry-run"
+local keymap = use "keymap"
+local shortcuts_sheet = use "shortcuts-sheet"
 
 -- The Dry Run screen appears while an account is read-only or its log has entries.
 local function dry_run_visible(mail)
@@ -588,7 +589,7 @@ return component {
 						ui.row {
 							class = "safety-pill safety-pill-" .. (mail.safety.verdict or "neutral"),
 							shrink = false, align = "center",
-							tooltip = (mail.safety.title or "Message Safety") .. hint { " — Click to inspect DMARC, DKIM, SPF & route gates (⇧⌘I)", mail = mail },
+							tooltip = (mail.safety.title or "Message Safety") .. " — Click to inspect DMARC, DKIM, SPF & route gates (" .. keymap { hint = "reader.message_safety", mail = mail } .. ")",
 							msg = "open", to = "message-safety",
 							ui.icon { name = "shield", size = "small", style = { color = "safety-" .. (mail.safety.verdict or "neutral") } },
 							ui.text { mail.safety.badge or "Safety", size = "small", style = { color = "safety-" .. (mail.safety.verdict or "neutral"), weight = "semibold" } },
@@ -770,7 +771,8 @@ return component {
 		local window = if is_zen then layout_zen(ctx) else layout_classic(ctx)
 		local with_palette = if state.zen_palette == true then ui.column { grow = true, gap = "none", window, mail_command_palette(ctx) } else window
 		local content = scramble_view { tree = with_palette, enabled = mail.scrambled }
-		if not linux then return content end
-		return ui.column { grow = true, gap = "none", props.linux_menu_bar(app.window), content }
+		local sheet = if state.shortcuts_open == true then shortcuts_sheet { open = true, mail = mail, layout = layout } else nil
+		if not linux and not sheet then return content end
+		return ui.column { grow = true, gap = "none", if linux then props.linux_menu_bar(app.window) else nil, content, sheet }
 	end,
 }
