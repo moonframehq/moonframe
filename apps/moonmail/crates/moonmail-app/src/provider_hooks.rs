@@ -354,7 +354,7 @@ fn compute_hook_preview(
         more = page.rows.len() > 10 || page.next.is_some();
         matches.extend(page.rows.into_iter().take(10));
     } else {
-        let archive = Archive::open_read_only(root)?;
+        let archive = Archive::open_read_only_searchable(root)?;
         let mailboxes: Vec<i64> = if let Some(id) = mailbox {
             vec![id]
         } else {
@@ -453,19 +453,24 @@ mod tests {
         let mut mail = Mail::new(dir.path().to_owned(), true);
         mail.initialize()?;
 
-        // Preview runs off the provider thread and lands via poll_hooks().
+        // Preview runs off the provider thread and lands via poll_hooks(),
+        // including `subject:` queries that write to temp.rule_subject.
         mail.handle(data(json!({
             "action": "hook_preview",
             "mailbox": 0,
             "smart_mailbox": 0,
-            "source": "",
-            "unread_only": true,
+            "source": "subject:a",
+            "unread_only": false,
         })))?;
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while mail.hooks.preview.is_none() && std::time::Instant::now() < deadline {
+        while mail.hooks.preview.is_none()
+            && mail.error.is_empty()
+            && std::time::Instant::now() < deadline
+        {
             mail.poll_hooks()?;
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+        assert!(mail.error.is_empty(), "preview error: {}", mail.error);
         assert!(mail.hooks.preview.is_some());
 
         mail.handle(data(json!({

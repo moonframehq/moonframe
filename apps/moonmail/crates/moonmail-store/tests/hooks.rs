@@ -232,3 +232,63 @@ fn smart_hooks_enforce_predicate_block_search_deletion_and_cancelled_jobs_skip()
     );
     Ok(())
 }
+
+#[test]
+fn set_seen_for_ids_is_atomic_across_more_than_100_messages() -> TestResult {
+    use moonmail_core::{MailQuery, MailRepository};
+
+    let dir = tempfile::tempdir()?;
+    let mut archive = Archive::open(dir.path())?;
+    let blobs = FileBlobs::new(dir.path());
+    let inbox = archive.mailbox("me@example.org", "INBOX")?;
+    let other = archive.mailbox("me@example.org", "Archive")?;
+    let now = now_unix();
+
+    let mut ids = Vec::with_capacity(105);
+    for uid in 1..=105u32 {
+        let id = ingest(
+            &mut archive,
+            &blobs,
+            inbox,
+            uid,
+            &format!("Thread msg {uid}"),
+            false,
+            now,
+        )?;
+        ids.push(id);
+    }
+
+    // Put a pending move on the 105th message (past the 100-message boundary).
+    archive.queue_moves(
+        &[ids[104]],
+        Some(inbox),
+        moonmail_store::MoveTarget::Folder(other),
+    )?;
+    assert!(archive.set_seen_for_ids(&ids, true).is_err());
+
+    // None of the earlier 104 messages may have been partially updated.
+    let page = archive.page(
+        &MailQuery {
+            mailbox: Some(inbox),
+            ..MailQuery::default()
+        },
+        200,
+    )?;
+    assert_eq!(page.rows.len(), 104);
+    assert!(
+        page.rows.iter().all(|row| row.unread),
+        "failed set_seen_for_ids must not leave earlier messages marked read"
+    );
+
+    // Without the moving message, all 104 commit together in one call.
+    assert_eq!(archive.set_seen_for_ids(&ids[..104], true)?, 104);
+    let after = archive.page(
+        &MailQuery {
+            mailbox: Some(inbox),
+            ..MailQuery::default()
+        },
+        200,
+    )?;
+    assert!(after.rows.iter().all(|row| !row.unread));
+    Ok(())
+}

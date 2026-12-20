@@ -749,7 +749,7 @@ pub fn call_scoped(
         return Ok(json!({ "recorded": true }));
     }
     // Under non-archive mail scopes, apply `mark_thread` strictly to the
-    // verified member IDs (never uncapped `set_thread_seen`).
+    // verified member IDs in one atomic transaction (never uncapped `set_thread_seen`).
     if name == "mark_thread" && grant.mail_scope != moonmail_store::HookMailScope::Archive {
         let read = prepared
             .get("read")
@@ -757,10 +757,7 @@ pub fn call_scoped(
             .ok_or_else(|| anyhow::anyhow!("`mark_thread` needs `--read`"))?;
         let ids = super::scope::verified_thread_ids(root, grant)?;
         let mut archive = moonmail_store::Archive::open(root)?;
-        let mut updated = 0usize;
-        for chunk in ids.chunks(100) {
-            updated += archive.set_flags(chunk, "seen", read)?;
-        }
+        let updated = archive.set_seen_for_ids(&ids, read)?;
         let what = if read { "read" } else { "unread" };
         let summary = format!("Marked {updated} verified thread message(s) {what}");
         archive.record_activity(&moonmail_store::Call {
