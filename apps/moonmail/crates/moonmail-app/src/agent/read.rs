@@ -59,9 +59,15 @@ pub fn call(root: &Path, access: &AccessContext, name: &str, args: &Args<'_>) ->
             if account.is_none() && mailbox.is_none() {
                 access.require_any(Capability::Read)?;
             }
+            let allowed_accounts = if account.is_none() && mailbox.is_none() {
+                access.allowed_accounts(Capability::Read)
+            } else {
+                None
+            };
             let query = MailQuery {
                 mailbox,
                 account: account.map(str::to_owned),
+                allowed_accounts,
                 filter: if args.boolean("unread")? == Some(true) {
                     ViewFilter::Unread
                 } else {
@@ -76,15 +82,7 @@ pub fn call(root: &Path, access: &AccessContext, name: &str, args: &Args<'_>) ->
                 query,
                 args.limit(20, 100)?,
             )?;
-            let mut rows = Vec::with_capacity(page.rows.len());
-            for row in page.rows {
-                if access.agent().is_none()
-                    || access.allows(&archive.message_account(row.id)?, Capability::Read)
-                {
-                    rows.push(row);
-                }
-            }
-            json!({ "messages": rows, "more": page.next.is_some() })
+            json!({ "messages": page.rows, "more": page.next.is_some() })
         },
         "message" => {
             let id = args.message("id")?;
@@ -169,17 +167,16 @@ pub fn call(root: &Path, access: &AccessContext, name: &str, args: &Args<'_>) ->
         },
         "drafts" => {
             access.require_any(Capability::Read)?;
-            let drafts: Vec<_> = archive
-                .drafts(None, args.limit(20, 50)?)?
-                .rows
-                .into_iter()
-                .filter(|draft| access.allows(&draft.account, Capability::Read))
-                .collect();
+            let limit = args.limit(20, 50)?;
+            let drafts = match access.allowed_accounts(Capability::Read) {
+                Some(accounts) => archive.drafts_for_accounts(&accounts, None, limit)?.rows,
+                None => archive.drafts(None, limit)?.rows,
+            };
             json!({ "drafts": drafts })
         },
         "request_status" => {
             access.require_any(Capability::Read)?;
-            super::requests::status(&archive, args)?
+            super::requests::status(&archive, access, args)?
         },
         "draft" => {
             let draft = archive
@@ -190,26 +187,25 @@ pub fn call(root: &Path, access: &AccessContext, name: &str, args: &Args<'_>) ->
         },
         "outbox" => {
             access.require_any(Capability::Read)?;
-            let outbox: Vec<_> = archive
-                .outbox_page(None, args.limit(20, 50)?)?
-                .rows
-                .into_iter()
-                .filter(|item| access.allows(&item.account, Capability::Read))
-                .collect();
+            let limit = args.limit(20, 50)?;
+            let outbox = match access.allowed_accounts(Capability::Read) {
+                Some(accounts) => {
+                    archive
+                        .outbox_page_for_accounts(&accounts, None, limit)?
+                        .rows
+                },
+                None => archive.outbox_page(None, limit)?.rows,
+            };
             json!({ "outbox": outbox })
         },
         "activity" => {
             access.require_any(Capability::Read)?;
-            let entries: Vec<_> = archive
-                .activity_after(args.integer("after")?.unwrap_or(0), args.limit(50, 500)?)?
-                .into_iter()
-                .filter(|entry| {
-                    access.agent_id().is_none()
-                        || entry.agent_id.as_deref() == access.agent_id()
-                        || entry.source == access.source_label("mcp")
-                        || entry.source == access.source_label("cli")
-                })
-                .collect();
+            let after = args.integer("after")?.unwrap_or(0);
+            let limit = args.limit(50, 500)?;
+            let entries = match access.agent_id() {
+                Some(agent_id) => archive.activity_after_for_agent(agent_id, after, limit)?,
+                None => archive.activity_after(after, limit)?,
+            };
             json!({ "activity": entries })
         },
         "events" => {
@@ -247,8 +243,20 @@ pub fn call(root: &Path, access: &AccessContext, name: &str, args: &Args<'_>) ->
         },
         "hooks" => {
             access.require_any(Capability::Read)?;
+            let mailboxes = archive.mailboxes()?;
+            let hooks: Vec<_> = archive
+                .ai_hooks()?
+                .into_iter()
+                .filter(|hook| match hook.mailbox {
+                    Some(mailbox_id) => mailboxes
+                        .iter()
+                        .find(|folder| folder.id == mailbox_id)
+                        .is_some_and(|folder| access.allows(&folder.account, Capability::Read)),
+                    None => access.agent().is_none() || access.allows_any(Capability::Read),
+                })
+                .collect();
             json!({
-                "hooks": archive.ai_hooks()?,
+                "hooks": hooks,
                 "paused": archive.ai_hooks_paused()?,
                 "runners": crate::hooks::available_runners(),
             })
@@ -263,12 +271,23 @@ pub fn call(root: &Path, access: &AccessContext, name: &str, args: &Args<'_>) ->
                 let account = archive.message_account(message_id)?;
                 access.require(&account, Capability::Read)?;
             }
+            let limit = args.limit(50, 200)?;
+            let runs = archive.ai_hook_runs(args.integer("hook")?, message, limit)?;
+            let runs: Vec<_> = if access.agent().is_none() {
+                runs
+            } else {
+                let mut filtered = Vec::with_capacity(runs.len());
+                for run in runs {
+                    if let Ok(account) = archive.message_account(run.message_id)
+                        && access.allows(&account, Capability::Read)
+                    {
+                        filtered.push(run);
+                    }
+                }
+                filtered
+            };
             json!({
-                "runs": archive.ai_hook_runs(
-                    args.integer("hook")?,
-                    message,
-                    args.limit(50, 200)?,
-                )?,
+                "runs": runs,
             })
         },
         _ => bail!("Unknown tool `{name}`"),

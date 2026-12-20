@@ -11,10 +11,10 @@ show a message or a search, press any of its buttons with `app_action`).
 Moonmail's tools come from its MCP server, `moonmail`, listed below. Per-agent
 API keys (`mmk_*`) and per-account capabilities (`read`, `flags`, `move`,
 `trash`, `draft`, `send`, `rules`, `folders`, `calendar_read`, `calendar_write`)
-are enforced server-side on every call (`moonmail mcp --key mmk_...`, or via
-shell `./moonmail agent TOOL --param value` with `MOONMAIL_AGENT_KEY` or
-`--key mmk_...`). `tools/list` only exposes tools granted to your key, and new
-keys default to read-only.
+are enforced server-side on every call (`MOONMAIL_AGENT_KEY=mmk_... moonmail mcp`
+or `MOONMAIL_AGENT_KEY_FILE`, or via shell `./moonmail agent TOOL --param value`).
+`tools/list` only exposes tools granted to your key, and new keys default to
+read-only.
 
 Tools marked **writes** change mail or the app and return a typed `act_*`
 `action_id` plus a `reversible` flag. Use `undo --action_id act_...` to reverse

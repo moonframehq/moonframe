@@ -127,7 +127,7 @@ pub fn call(
         },
         _ => bail!("Unknown tool `{name}`"),
     };
-    let id = archive.add_request(source, kind, &target, &summary)?;
+    let id = archive.add_request_for(source, access.agent_id(), kind, &target, &summary)?;
     let request = wait_for(&archive, id, WAIT)?;
     let mut value = outcome(&request);
     if request.state == "done" && !request.detail.is_empty() {
@@ -170,7 +170,7 @@ fn send(
     // Enforce server-side `send` capability BEFORE showing the human approval card.
     access.require(&draft.account, Capability::Send)?;
     let summary = format!("Asked to send “{}” to {}", draft.subject, draft.recipients);
-    let request = archive.add_request(source, "send", id, &summary)?;
+    let request = archive.add_request_for(source, access.agent_id(), "send", id, &summary)?;
     let wait = args
         .integer("wait")?
         .map_or(SEND_WAIT, |wait| wait.clamp(0, MAX_WAIT as i64) as u64);
@@ -191,11 +191,23 @@ fn send(
 }
 
 /// `request_status`: an earlier request, after waiting while it is pending.
-pub fn status(archive: &Archive, args: &Args<'_>) -> Result<Value> {
+/// Scoped agents may only inspect requests they created themselves.
+pub fn status(archive: &Archive, access: &AccessContext, args: &Args<'_>) -> Result<Value> {
     let id = args.required_integer("id")?;
-    archive
+    let initial = archive
         .agent_request(id)?
         .context("No request with that ID")?;
+    if let Some(caller_id) = access.agent_id() {
+        anyhow::ensure!(
+            initial.agent_id.as_deref() == Some(caller_id),
+            "No request with that ID"
+        );
+        if initial.kind == "send"
+            && let Some(draft) = archive.draft(&initial.target)?
+        {
+            access.require(&draft.account, Capability::Read)?;
+        }
+    }
     let wait = args
         .integer("wait")?
         .map_or(0, |wait| wait.clamp(0, MAX_WAIT as i64) as u64);
@@ -224,9 +236,10 @@ fn outcome(request: &AgentRequest) -> Value {
 pub fn queue(
     archive: &Archive,
     source: &str,
+    agent_id: Option<&str>,
     kind: &str,
     target: &str,
     summary: &str,
 ) -> Result<i64> {
-    Ok(archive.add_request(source, kind, target, summary)?)
+    Ok(archive.add_request_for(source, agent_id, kind, target, summary)?)
 }

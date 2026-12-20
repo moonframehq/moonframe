@@ -21,7 +21,6 @@ const fn action(
         category,
         scopes,
         keys,
-        desktop_keys: None,
     }
 }
 
@@ -184,16 +183,15 @@ pub const ACTIONS: &[KeyAction] = &[
         MAIL_SCOPES,
         &["secondary-alt-shift-j"],
     ),
-    KeyAction {
-        id: "mail.mute_thread",
-        label: "Mute Thread",
-        category: "Triage & Filing",
-        scopes: MAIL_SCOPES,
-        keys: &["secondary-ctrl-m"],
-        // On Linux/Windows `secondary` resolves to `ctrl`, so `secondary-ctrl-m`
-        // would collapse onto `window.minimize` (`Ctrl+M`); use Ctrl+Alt+Shift+M there.
-        desktop_keys: Some(&["secondary-alt-shift-m"]),
-    },
+    // Uses secondary-alt-shift-m across all platforms so Linux/Windows never
+    // collapse onto window.minimize (secondary-m = Ctrl+M).
+    action(
+        "mail.mute_thread",
+        "Mute Thread",
+        "Triage & Filing",
+        MAIL_SCOPES,
+        &["secondary-alt-shift-m"],
+    ),
     action(
         "mail.select_all",
         "Select All Messages",

@@ -3,7 +3,7 @@ use {
         access::AccessContext,
         args::Args,
         read::page,
-        undo::{MoveUndoEntry, UndoPayload},
+        undo::{MoveUndoEntry, OccurrenceFlagUndo, UndoPayload},
     },
     anyhow::{Context, Result, bail},
     moonmail_core::{
@@ -53,10 +53,14 @@ pub fn call(
             let flag = args.required("flag")?;
             let value = args.boolean("value")?.context("Missing `value`")?;
             let account = require_messages(&archive, access, &ids, Capability::Flags)?;
-            let prior: Vec<(u64, bool)> = archive
-                .message_flag_states(&ids, flag)?
+            let prior: Vec<OccurrenceFlagUndo> = archive
+                .message_occurrence_flag_states(&ids, flag)?
                 .into_iter()
-                .map(|(id, was)| (id.0, was))
+                .map(|(mailbox_id, id, was)| OccurrenceFlagUndo {
+                    mailbox_id,
+                    message_id: id.0,
+                    value: was,
+                })
                 .collect();
             let count = archive.set_flags(&ids, flag, value)?;
             let what = match (flag, value) {
@@ -119,55 +123,16 @@ pub fn call(
                 access.require(&dest.account, cap)?;
             }
             let from_arg = args.integer("from")?;
-            let unique_ids: Vec<MessageId> = ids
-                .iter()
-                .copied()
-                .collect::<BTreeSet<_>>()
+            let (count, records) = archive.queue_moves_detailed(&ids, from_arg, move_target)?;
+            let move_undos: Vec<MoveUndoEntry> = records
                 .into_iter()
+                .map(|record| MoveUndoEntry {
+                    message_id: record.message_id.0,
+                    operation_id: record.operation_id,
+                    from_mailbox: record.from_mailbox,
+                    to_mailbox: record.to_mailbox,
+                })
                 .collect();
-            let mut before_folders = Vec::with_capacity(unique_ids.len());
-            for &id in &unique_ids {
-                before_folders.push((id, archive.message_mailbox_ids(id)?));
-            }
-            let before_op_id = archive.latest_move_operation_id()?;
-            let count = archive.queue_moves(&ids, from_arg, move_target)?;
-            let created_ops = archive.move_operations_after(before_op_id)?;
-            let mut move_undos = Vec::new();
-            if !created_ops.is_empty() {
-                for (op_id, msg_id, src_id, dst_id) in created_ops {
-                    move_undos.push(MoveUndoEntry {
-                        message_id: msg_id.0,
-                        operation_id: Some(op_id),
-                        from_mailbox: src_id,
-                        to_mailbox: dst_id,
-                    });
-                }
-            } else {
-                // Local/demo moves complete immediately without a move_operations row.
-                for (msg_id, prior_folders) in before_folders {
-                    let after_folders = archive.message_mailbox_ids(msg_id)?;
-                    let src = from_arg
-                        .filter(|id| prior_folders.contains(id))
-                        .or_else(|| {
-                            prior_folders
-                                .iter()
-                                .copied()
-                                .find(|id| !after_folders.contains(id))
-                        });
-                    let dst = after_folders
-                        .iter()
-                        .copied()
-                        .find(|id| !prior_folders.contains(id));
-                    if let (Some(from_mailbox), Some(to_mailbox)) = (src, dst) {
-                        move_undos.push(MoveUndoEntry {
-                            message_id: msg_id.0,
-                            operation_id: None,
-                            from_mailbox,
-                            to_mailbox,
-                        });
-                    }
-                }
-            }
             let undo = (!move_undos.is_empty()).then_some(UndoPayload::Move {
                 moves: move_undos,
                 was_trash: is_trash,
@@ -181,12 +146,34 @@ pub fn call(
         },
         "rule_save" => {
             let mailbox = args.required_integer("mailbox")?;
-            let folder = archive
-                .mailboxes()?
-                .into_iter()
+            let mailboxes = archive.mailboxes()?;
+            let folder = mailboxes
+                .iter()
                 .find(|folder| folder.id == mailbox)
+                .cloned()
                 .context("No folder with that ID")?;
             access.require(&folder.account, Capability::Rules)?;
+            let destination = args.integer("destination")?;
+            if let Some(dest_id) = destination {
+                let dest = mailboxes
+                    .iter()
+                    .find(|folder| folder.id == dest_id)
+                    .context("No destination folder with that ID")?;
+                access.require(&dest.account, Capability::Rules)?;
+            }
+            let rule_id = args.integer("id")?.unwrap_or(0);
+            if rule_id > 0 {
+                let existing = archive
+                    .keyword_rules()?
+                    .into_iter()
+                    .find(|rule| rule.id == rule_id)
+                    .context("No rule with that ID")?;
+                let existing_folder = mailboxes
+                    .iter()
+                    .find(|folder| folder.id == existing.mailbox)
+                    .context("No folder for that existing rule")?;
+                access.require(&existing_folder.account, Capability::Rules)?;
+            }
             let account = folder.account.clone();
             let source = args.text("query").unwrap_or_default();
             let predicate = if source.trim().is_empty() {
@@ -195,13 +182,13 @@ pub fn call(
                 moonmail_search::parse_query(source)?
             };
             let rule = KeywordRule {
-                id: args.integer("id")?.unwrap_or(0),
+                id: rule_id,
                 revision: args.integer("revision")?.unwrap_or(0),
                 mailbox,
                 name: args.required("name")?.trim().into(),
                 source: source.into(),
                 predicate,
-                destination: args.integer("destination")?,
+                destination,
                 keyword: args.text("keyword").unwrap_or_default().into(),
                 value: args.boolean("value")?.unwrap_or(true),
                 enabled: args.boolean("enabled")?.unwrap_or(true),
@@ -261,7 +248,7 @@ pub fn call(
             }
         },
         "save_search" => {
-            access.require_any(Capability::Rules)?;
+            access.require_all_known(root, &archive, Capability::Rules)?;
             let name = args.required("name")?.trim();
             let source = args.required("query")?;
             let predicate = moonmail_search::parse_query(source)?;
@@ -274,7 +261,7 @@ pub fn call(
             }
         },
         "delete_search" => {
-            access.require_any(Capability::Rules)?;
+            access.require_all_known(root, &archive, Capability::Rules)?;
             let id = args.required_integer("id")?;
             let name = archive.saved_search(id)?.name;
             archive.delete_search(id)?;
@@ -299,6 +286,7 @@ pub fn call(
                 Some(super::requests::queue(
                     &archive,
                     source,
+                    access.agent_id(),
                     "open_draft",
                     &draft.id,
                     &summary,
@@ -423,10 +411,21 @@ pub fn call(
             let read = args.boolean("read")?.context("Missing `read`")?;
             let account = archive.message_account(id)?;
             access.require(&account, Capability::Flags)?;
-            let prior: Vec<(u64, bool)> = archive
-                .thread_seen_states(id)?
+            let raw_prior = archive.thread_occurrence_seen_states(id)?;
+            let thread_ids: Vec<MessageId> = raw_prior
+                .iter()
+                .map(|(_, msg_id, _)| *msg_id)
+                .collect::<BTreeSet<_>>()
                 .into_iter()
-                .map(|(msg_id, seen)| (msg_id.0, seen))
+                .collect();
+            require_messages(&archive, access, &thread_ids, Capability::Flags)?;
+            let prior: Vec<OccurrenceFlagUndo> = raw_prior
+                .into_iter()
+                .map(|(mailbox_id, msg_id, seen)| OccurrenceFlagUndo {
+                    mailbox_id,
+                    message_id: msg_id.0,
+                    value: seen,
+                })
                 .collect();
             let count = archive.set_thread_seen(id, read)?;
             let what = if read { "read" } else { "unread" };
@@ -499,19 +498,32 @@ pub fn call(
             }
         },
         "hook_save" => {
+            let mailboxes = archive.mailboxes()?;
             let mailbox = args.integer("mailbox")?;
-            let account = if let Some(mailbox_id) = mailbox {
-                let folder = archive
-                    .mailboxes()?
+            let account = require_hook_mailbox_access(
+                root,
+                &archive,
+                access,
+                &mailboxes,
+                mailbox,
+                Capability::Rules,
+            )?;
+            let hook_id = args.integer("id")?.unwrap_or(0);
+            if hook_id > 0 {
+                let existing = archive
+                    .ai_hooks()?
                     .into_iter()
-                    .find(|folder| folder.id == mailbox_id)
-                    .context("No folder with that ID")?;
-                access.require(&folder.account, Capability::Rules)?;
-                folder.account
-            } else {
-                access.require_any(Capability::Rules)?;
-                String::new()
-            };
+                    .find(|hook| hook.id == hook_id)
+                    .context("No AI hook with that ID")?;
+                require_hook_mailbox_access(
+                    root,
+                    &archive,
+                    access,
+                    &mailboxes,
+                    existing.mailbox,
+                    Capability::Rules,
+                )?;
+            }
             let source = args.text("query").unwrap_or_default();
             let predicate = if source.trim().is_empty() {
                 None
@@ -523,7 +535,7 @@ pub fn call(
                 args.text("mail_scope"),
             )?;
             let hook = moonmail_store::AiHook {
-                id: args.integer("id")?.unwrap_or(0),
+                id: hook_id,
                 revision: args.integer("revision")?.unwrap_or(0),
                 name: args.required("name")?.trim().into(),
                 enabled: args.boolean("enabled")?.unwrap_or(false),
@@ -557,18 +569,45 @@ pub fn call(
             }
         },
         "hook_delete" => {
-            access.require_any(Capability::Rules)?;
             let id = args.required_integer("id")?;
+            let existing = archive
+                .ai_hooks()?
+                .into_iter()
+                .find(|hook| hook.id == id)
+                .context("No AI hook with that ID")?;
+            let mailboxes = archive.mailboxes()?;
+            let account = require_hook_mailbox_access(
+                root,
+                &archive,
+                access,
+                &mailboxes,
+                existing.mailbox,
+                Capability::Rules,
+            )?;
             archive.delete_ai_hook(id, args.required_integer("revision")?)?;
             WriteOutcome {
                 value: json!({ "deleted": id }),
                 summary: format!("Deleted AI hook {id}"),
-                account: String::new(),
+                account,
                 undo: None,
             }
         },
         "hook_test" => {
             let hook_id = args.required_integer("hook")?;
+            let existing = archive
+                .ai_hooks()?
+                .into_iter()
+                .find(|hook| hook.id == hook_id)
+                .context("No AI hook with that ID")?;
+            let mailboxes = archive.mailboxes()?;
+            require_hook_mailbox_access(
+                root,
+                &archive,
+                access,
+                &mailboxes,
+                existing.mailbox,
+                Capability::Rules,
+            )?;
             let msg_id = args.message("message")?;
             let account = archive.message_account(msg_id)?;
             access.require(&account, Capability::Rules)?;
@@ -588,6 +627,29 @@ pub fn call(
         },
         _ => bail!("Unknown tool `{name}`"),
     })
+}
+
+/// Verify `cap` for an AI hook's optional mailbox scope (global hooks require
+/// `cap` on every known account in the archive).
+fn require_hook_mailbox_access(
+    root: &Path,
+    archive: &Archive,
+    access: &AccessContext,
+    mailboxes: &[moonmail_core::Mailbox],
+    mailbox: Option<i64>,
+    cap: Capability,
+) -> Result<String> {
+    if let Some(mailbox_id) = mailbox {
+        let folder = mailboxes
+            .iter()
+            .find(|folder| folder.id == mailbox_id)
+            .context("No folder with that ID")?;
+        access.require(&folder.account, cap)?;
+        Ok(folder.account.clone())
+    } else {
+        access.require_all_known(root, archive, cap)?;
+        Ok(String::new())
+    }
 }
 
 /// Verify `cap` on EVERY message's account BEFORE mutating anything.

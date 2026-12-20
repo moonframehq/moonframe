@@ -26,7 +26,7 @@ local ACTIONS = {
 	["mail.toggle_unread"] = { label = "Mark as Unread", category = "Triage & Filing", scopes = { "mail_list", "reader" }, keys = { "secondary-shift-u" }, mac = { "⇧⌘U" }, desktop = { "Ctrl+Shift+U" } },
 	["mail.junk"] = { label = "Report Junk", category = "Triage & Filing", scopes = { "mail_list", "reader" }, keys = { "secondary-shift-j" }, mac = { "⇧⌘J" }, desktop = { "Ctrl+Shift+J" } },
 	["mail.not_junk"] = { label = "Mark as Not Junk (Move Out of Junk)", category = "Triage & Filing", scopes = { "mail_list", "reader" }, keys = { "secondary-alt-shift-j" }, mac = { "⌥⇧⌘J" }, desktop = { "Ctrl+Alt+Shift+J" } },
-	["mail.mute_thread"] = { label = "Mute Thread", category = "Triage & Filing", scopes = { "mail_list", "reader" }, keys = { "secondary-ctrl-m" }, mac = { "⌃⌘M" }, desktop = { "Ctrl+Alt+Shift+M" } },
+	["mail.mute_thread"] = { label = "Mute Thread", category = "Triage & Filing", scopes = { "mail_list", "reader" }, keys = { "secondary-alt-shift-m" }, mac = { "⌥⇧⌘M" }, desktop = { "Ctrl+Alt+Shift+M" } },
 	["mail.select_all"] = { label = "Select All Messages", category = "Triage & Filing", scopes = { "mail_list" }, keys = { "secondary-a" }, mac = { "⌘A" }, desktop = { "Ctrl+A" } },
 	["view.toggle_list_position"] = { label = "Toggle Message List Layout", category = "View & Layout", scopes = { "global" }, keys = { "secondary-shift-l" }, mac = { "⇧⌘L" }, desktop = { "Ctrl+Shift+L" } },
 	["view.layout_mailmate"] = { label = "MailMate Layout", category = "View & Layout", scopes = { "global" }, keys = { "secondary-1" }, mac = { "⌘1" }, desktop = { "Ctrl+1" } },

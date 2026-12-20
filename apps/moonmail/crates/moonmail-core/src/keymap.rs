@@ -472,18 +472,12 @@ pub struct KeyAction {
     /// Built-in shortcuts in Moonframe chord syntax. The first key is the
     /// primary (menu) binding; additional keys are triage/alternate bindings.
     pub keys: &'static [&'static str],
-    /// Optional override for non-macOS platforms when a macOS `secondary-ctrl-*`
-    /// chord would collapse onto `ctrl-*` on Linux/Windows.
-    pub desktop_keys: Option<&'static [&'static str]>,
 }
 
 impl KeyAction {
     /// Effective built-in chords on `platform`.
-    pub const fn keys_for(&self, platform: Platform) -> &'static [&'static str] {
-        match (platform, self.desktop_keys) {
-            (Platform::Linux | Platform::Windows, Some(keys)) => keys,
-            _ => self.keys,
-        }
+    pub const fn keys_for(&self, _platform: Platform) -> &'static [&'static str] {
+        self.keys
     }
 }
 

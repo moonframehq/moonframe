@@ -16,6 +16,7 @@ use {
 };
 
 mod actions;
+pub use actions::StoreUndoOp;
 
 /// Prefix for every Moonmail agent API key.
 pub const AGENT_KEY_PREFIX: &str = "mmk_";

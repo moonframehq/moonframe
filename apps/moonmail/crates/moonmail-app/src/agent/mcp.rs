@@ -81,6 +81,12 @@ pub fn parse_auth(args: &[String]) -> anyhow::Result<Option<McpCredential>> {
     {
         return Ok(Some(McpCredential::Key(SecretString::from(env_key))));
     }
+    if let Ok(key_file) = std::env::var("MOONMAIL_AGENT_KEY_FILE")
+        && !key_file.trim().is_empty()
+    {
+        let secret = super::access::read_key_from_file(Path::new(key_file.trim()))?;
+        return Ok(Some(McpCredential::Key(secret)));
+    }
     Ok(None)
 }
 
@@ -208,7 +214,7 @@ fn respond(root: &Path, auth: Option<&McpCredential>, line: &str) -> Option<Valu
                 return Some(error(
                     id,
                     -32001,
-                    "Agent API key required: pass `--key mmk_...` or set MOONMAIL_AGENT_KEY",
+                    "Agent API key required: set MOONMAIL_AGENT_KEY (or MOONMAIL_AGENT_KEY_FILE, or pass `--key mmk_...`)",
                 ));
             },
         },
@@ -232,7 +238,7 @@ fn respond(root: &Path, auth: Option<&McpCredential>, line: &str) -> Option<Valu
                     call_with_auth(root, "mcp", &agent_auth, name, arguments)
                 },
                 None => Err(anyhow::anyhow!(
-                    "Agent API key required: start MCP with `moonmail mcp --key mmk_...` or set MOONMAIL_AGENT_KEY. Create a key in Settings → Agents & MCP or run `moonmail agent keys create <name>`."
+                    "Agent API key required: set MOONMAIL_AGENT_KEY (recommended), set MOONMAIL_AGENT_KEY_FILE, or pass `--key mmk_...`. Create a key in Settings → Agents & MCP or run `moonmail agent keys create <name>`."
                 )),
             };
             match outcome {

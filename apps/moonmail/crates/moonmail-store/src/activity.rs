@@ -51,6 +51,11 @@ impl Archive {
     /// Logged after the change it describes commits: an audit trail for the
     /// user, not part of the change's own atomicity.
     pub fn record_activity(&self, call: &Call<'_>) -> Result<i64> {
+        self.record_activity_for(call, None)
+    }
+
+    /// Log an activity entry tagged with the exact non-colliding `agent_id`.
+    pub fn record_activity_for(&self, call: &Call<'_>, agent_id: Option<&str>) -> Result<i64> {
         if call.source.is_empty() || call.source.len() > 32 || call.tool.len() > 64 {
             return Err(Error::Invalid("Invalid activity entry"));
         }
@@ -60,8 +65,8 @@ impl Archive {
             end -= 1;
         }
         self.connection.execute(
-            "INSERT INTO activity(at,source,tool,writes,ok,summary) VALUES (unixepoch(),?1,?2,?3,?4,?5)",
-            params![call.source, call.tool, call.writes, call.ok, &call.summary[..end]],
+            "INSERT INTO activity(at,source,agent_id,tool,writes,ok,summary) VALUES (unixepoch(),?1,?2,?3,?4,?5,?6)",
+            params![call.source, agent_id, call.tool, call.writes, call.ok, &call.summary[..end]],
         )?;
         let id = self.connection.last_insert_rowid();
         self.connection
@@ -73,27 +78,35 @@ impl Archive {
     pub fn activity_after(&self, after: i64, limit: usize) -> Result<Vec<Activity>> {
         let mut query = self.connection.prepare(
             "SELECT a.id,a.at,a.source,a.tool,a.writes,a.ok,a.summary,
-                    aa.action_id,aa.agent_id,COALESCE(aa.reversible,0),aa.undone_at IS NOT NULL
+                    aa.action_id,COALESCE(a.agent_id,aa.agent_id),COALESCE(aa.reversible,0),aa.undone_at IS NOT NULL
              FROM activity a
              LEFT JOIN agent_actions aa ON aa.activity_id=a.id
              WHERE a.id>?1 ORDER BY a.id LIMIT ?2",
         )?;
         Ok(query
-            .query_map(params![after, limit.min(1000) as i64], |row| {
-                Ok(Activity {
-                    id: row.get(0)?,
-                    at: row.get(1)?,
-                    source: row.get(2)?,
-                    tool: row.get(3)?,
-                    writes: row.get(4)?,
-                    ok: row.get(5)?,
-                    summary: row.get(6)?,
-                    action_id: row.get(7)?,
-                    agent_id: row.get(8)?,
-                    reversible: row.get::<_, i64>(9)? != 0,
-                    undone: row.get::<_, i64>(10)? != 0,
-                })
-            })?
+            .query_map(params![after, limit.min(1000) as i64], decode_activity)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Entries strictly owned by `agent_id`, filtered in SQL before `LIMIT`.
+    pub fn activity_after_for_agent(
+        &self,
+        agent_id: &str,
+        after: i64,
+        limit: usize,
+    ) -> Result<Vec<Activity>> {
+        let mut query = self.connection.prepare(
+            "SELECT a.id,a.at,a.source,a.tool,a.writes,a.ok,a.summary,
+                    aa.action_id,COALESCE(a.agent_id,aa.agent_id),COALESCE(aa.reversible,0),aa.undone_at IS NOT NULL
+             FROM activity a
+             LEFT JOIN agent_actions aa ON aa.activity_id=a.id
+             WHERE a.id>?1 AND COALESCE(a.agent_id,aa.agent_id)=?2 ORDER BY a.id LIMIT ?3",
+        )?;
+        Ok(query
+            .query_map(
+                params![after, agent_id, limit.min(1000) as i64],
+                decode_activity,
+            )?
             .collect::<rusqlite::Result<_>>()?)
     }
 
@@ -105,6 +118,22 @@ impl Archive {
                 row.get(0)
             })?)
     }
+}
+
+fn decode_activity(row: &rusqlite::Row<'_>) -> rusqlite::Result<Activity> {
+    Ok(Activity {
+        id: row.get(0)?,
+        at: row.get(1)?,
+        source: row.get(2)?,
+        tool: row.get(3)?,
+        writes: row.get(4)?,
+        ok: row.get(5)?,
+        summary: row.get(6)?,
+        action_id: row.get(7)?,
+        agent_id: row.get(8)?,
+        reversible: row.get::<_, i64>(9)? != 0,
+        undone: row.get::<_, i64>(10)? != 0,
+    })
 }
 
 #[cfg(test)]

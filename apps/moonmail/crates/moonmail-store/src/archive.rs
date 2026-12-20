@@ -403,6 +403,19 @@ impl Archive {
         }
         // Additive tables without a schema version of their own.
         transaction.execute_batch(include_str!("agents.sql"))?;
+        for (table, column) in [("agent_requests", "agent_id"), ("activity", "agent_id")] {
+            let exists: bool = transaction.query_row(
+                &format!(
+                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('{table}') WHERE name='{column}')"
+                ),
+                [],
+                |row| row.get(0),
+            )?;
+            if !exists {
+                transaction
+                    .execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} TEXT;"))?;
+            }
+        }
         transaction.execute_batch(include_str!("hooks.sql"))?;
         transaction.execute_batch(include_str!("mute.sql"))?;
         transaction.execute_batch(include_str!("spamsieve.sql"))?;

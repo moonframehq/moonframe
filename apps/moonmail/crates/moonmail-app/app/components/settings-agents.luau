@@ -188,9 +188,9 @@ local function build(props)
 				ui.spacer {},
 				layout_button { layout = layout, compact = true, label = "Done", msg = { action = "agent_key_dismiss" }, to = "provider:mail" },
 			},
-			ui.text { "Copy this key now. Moonmail stores only its SHA-256 hash and will not show it again.", size = "small", tone = "muted" },
+			ui.text { "Copy this key now. Moonmail stores only its SHA-256 hash and will not show it again. Pass it via MOONMAIL_AGENT_KEY (not --key) so it stays out of process arguments.", size = "small", tone = "muted", wrap = true },
 			ui.text { revealed.api_key or "", size = "small", weight = "semibold" },
-			ui.text { "MCP command: " .. (revealed.mcp_command or ""), size = "small", tone = "muted", wrap = true },
+			ui.text { "MCP env command: " .. (revealed.mcp_command or ""), size = "small", tone = "muted", wrap = true },
 		})
 	end
 

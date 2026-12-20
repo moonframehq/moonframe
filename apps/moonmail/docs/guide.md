@@ -563,7 +563,7 @@ shortcut, and the shortcut works wherever the item does.
 | Message | Move to Trash | ⌫ |
 | Message | Next/Previous Message, Unread, Thread | ⌘↓/↑, ⌥⌘↓/↑, ⇧⌘↓/↑ |
 | Message | Report Junk, Mark as Not Junk | ⇧⌘J, ⌥⇧⌘J |
-| Message | Mute Thread | ⌃⌘M |
+| Message | Mute Thread | ⌥⇧⌘M |
 | Window | Minimize | ⌘M |
 
 **Window** also offers Zoom and lists the open windows (the main window and
@@ -635,7 +635,7 @@ to off. If filtering pauses, fix the reported error in **Settings → Junk Mail*
 and click **Retry**. Queued work survives restarts. Disabling SpamSieve clears
 its queue.
 
-**Message → Mute Thread** (⌃⌘M) mutes the selected message's whole thread in its
+**Message → Mute Thread** (⌥⇧⌘M) mutes the selected message's whole thread in its
 account and marks its unread messages read. New replies to a muted message
 arrive already read and are muted in turn, following MailMate. A reply whose
 To includes the account's address or one of its identities is not muted.

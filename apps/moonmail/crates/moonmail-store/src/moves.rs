@@ -48,7 +48,27 @@ pub(crate) const SELECT: &str = "SELECT o.id,o.message_id,m.subject,s.account,o.
     FROM move_operations o JOIN messages m ON m.id=o.message_id
     JOIN mailboxes s ON s.id=o.source_id JOIN mailboxes d ON d.id=o.destination_id";
 
+/// Exact move provenance returned from the queuing transaction for atomic undo.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MoveRecord {
+    pub message_id: MessageId,
+    pub operation_id: Option<i64>,
+    pub from_mailbox: i64,
+    pub to_mailbox: i64,
+}
+
 impl Archive {
+    /// Queue remote moves or execute local moves, returning exact per-message
+    /// provenance (`MoveRecord`) captured inside the same transaction.
+    pub fn queue_moves_detailed(
+        &mut self,
+        ids: &[MessageId],
+        source: Option<i64>,
+        target: MoveTarget,
+    ) -> Result<(usize, Vec<MoveRecord>)> {
+        self.queue_transfers_detailed(ids, TransferSource::Folder(source), target, false)
+    }
+
     /// Queue up to 100 explicit messages atomically, preserving the source's
     /// UIDVALIDITY/UID. A grouped row means its representative message only.
     /// Remote occurrences change only when the server confirms; until then
@@ -92,6 +112,16 @@ impl Archive {
         target: MoveTarget,
         copy: bool,
     ) -> Result<usize> {
+        Ok(self.queue_transfers_detailed(ids, source, target, copy)?.0)
+    }
+
+    fn queue_transfers_detailed(
+        &mut self,
+        ids: &[MessageId],
+        source: TransferSource,
+        target: MoveTarget,
+        copy: bool,
+    ) -> Result<(usize, Vec<MoveRecord>)> {
         if ids.is_empty() || ids.len() > 100 {
             return Err(Error::Invalid("Choose between one and 100 messages"));
         }
@@ -131,6 +161,7 @@ impl Archive {
                 |r| r.get::<_, bool>(0),
             )?;
         let mut count = 0;
+        let mut records = Vec::new();
         for (id, destination) in resolved {
             let source = match source {
                 TransferSource::Folder(source) => source,
@@ -159,10 +190,15 @@ impl Archive {
             if train_moves {
                 crate::spamsieve::train_move(&transaction, id, source, destination)?;
             }
-            count += usize::from(transfer_one(&transaction, id, source, destination, copy)?);
+            if let Some(record) =
+                transfer_one_detailed(&transaction, id, source, destination, copy)?
+            {
+                count += 1;
+                records.push(record);
+            }
         }
         transaction.commit()?;
-        Ok(count)
+        Ok((count, records))
     }
 
     pub fn has_queued_moves(&self, account: &str) -> Result<bool> {
@@ -306,65 +342,7 @@ impl Archive {
     /// identical copies are refused, and so is a copy sync has not seen yet.
     pub fn undo_move(&mut self, id: i64) -> Result<String> {
         let transaction = self.connection.transaction()?;
-        let operation = transaction
-            .query_row(
-                "SELECT o.message_id,o.source_id,o.destination_id,s.name,o.kind,o.state,
-                 EXISTS(SELECT 1 FROM move_operations u WHERE u.undo_of=o.id AND u.state NOT IN ('cancelled','failed')),
-                 o.destination_epoch,o.destination_uid
-                 FROM move_operations o JOIN mailboxes s ON s.id=o.source_id WHERE o.id=?1",
-                [id],
-                |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, i64>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, String>(5)?,
-                        row.get::<_, bool>(6)?,
-                        row.get::<_, Option<u32>>(7)?,
-                        row.get::<_, Option<u32>>(8)?,
-                    ))
-                },
-            )
-            .optional()?
-            .ok_or(Error::NotFound)?;
-        let (message, source, destination, source_name, kind, state, undone, epoch, uid) =
-            operation;
-        if state == "queued" {
-            transaction.execute("UPDATE move_operations SET state='cancelled',detail='Undone before dispatch',finished=unixepoch() WHERE id=?1 AND state='queued'", [id])?;
-            transaction.commit()?;
-            return Ok(source_name);
-        }
-        if kind != "move" {
-            return Err(Error::Invalid(
-                "A copy left the original in place; move or delete the copy instead",
-            ));
-        }
-        if state != "done" {
-            return Err(Error::Invalid(
-                "Only queued or finished moves can be undone; the message never left a failed move's folder",
-            ));
-        }
-        if undone {
-            return Err(Error::Invalid("This move is already undone"));
-        }
-        let copy = moved_copy(&transaction, message, destination, epoch.zip(uid))?;
-        let train = transaction.query_row(
-            "SELECT enabled AND train FROM spamsieve_settings",
-            [],
-            |r| r.get::<_, bool>(0),
-        )?;
-        if train {
-            crate::spamsieve::train_move(&transaction, copy, Some(destination), source)?;
-        }
-        transfer_one(&transaction, copy, Some(destination), source, false)?;
-        // A remote copy queues a move; a local one has moved already.
-        transaction.execute(
-            "UPDATE move_operations SET undo_of=?1 WHERE id=(SELECT MAX(id) FROM move_operations
-             WHERE message_id=?2 AND source_id=?3 AND destination_id=?4 AND state='queued')",
-            params![id, copy.0 as i64, destination, source],
-        )?;
+        let source_name = undo_move_in_tx(&transaction, id)?;
         transaction.commit()?;
         Ok(source_name)
     }
@@ -483,6 +461,75 @@ fn moved_copy(
     }
 }
 
+pub(crate) fn undo_move_in_tx(transaction: &rusqlite::Connection, id: i64) -> Result<String> {
+    let operation = transaction
+        .query_row(
+            "SELECT o.message_id,o.source_id,o.destination_id,s.name,o.kind,o.state,
+             EXISTS(SELECT 1 FROM move_operations u WHERE u.undo_of=o.id AND u.state NOT IN ('cancelled','failed')),
+             o.destination_epoch,o.destination_uid
+             FROM move_operations o JOIN mailboxes s ON s.id=o.source_id WHERE o.id=?1",
+            [id],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, bool>(6)?,
+                    row.get::<_, Option<u32>>(7)?,
+                    row.get::<_, Option<u32>>(8)?,
+                ))
+            },
+        )
+        .optional()?
+        .ok_or(Error::NotFound)?;
+    let (message, source, destination, source_name, kind, state, undone, epoch, uid) = operation;
+    if state == "queued" {
+        transaction.execute(
+            "UPDATE move_operations SET state='cancelled',detail='Undone before dispatch',finished=unixepoch() WHERE id=?1 AND state='queued'",
+            [id],
+        )?;
+        return Ok(source_name);
+    }
+    if state == "cancelled" {
+        return Ok(source_name);
+    }
+    if kind != "move" {
+        return Err(Error::Invalid(
+            "A copy left the original in place; move or delete the copy instead",
+        ));
+    }
+    if state != "done" {
+        return Err(Error::Invalid(
+            "Only queued or finished moves can be undone; the message never left a failed move's folder",
+        ));
+    }
+    if undone {
+        return Err(Error::Invalid("This move is already undone"));
+    }
+    let copy = moved_copy(transaction, message, destination, epoch.zip(uid))?;
+    let train = transaction.query_row(
+        "SELECT enabled AND train FROM spamsieve_settings",
+        [],
+        |r| r.get::<_, bool>(0),
+    )?;
+    if train {
+        crate::spamsieve::train_move(transaction, copy, Some(destination), source)?;
+    }
+    if let Some(record) =
+        transfer_one_detailed(transaction, copy, Some(destination), source, false)?
+        && let Some(reverse_id) = record.operation_id
+    {
+        transaction.execute(
+            "UPDATE move_operations SET undo_of=?1 WHERE id=?2",
+            params![id, reverse_id],
+        )?;
+    }
+    Ok(source_name)
+}
+
 pub(crate) fn transfer_one(
     transaction: &rusqlite::Connection,
     id: MessageId,
@@ -490,6 +537,16 @@ pub(crate) fn transfer_one(
     destination: i64,
     copy: bool,
 ) -> Result<bool> {
+    Ok(transfer_one_detailed(transaction, id, source, destination, copy)?.is_some())
+}
+
+pub(crate) fn transfer_one_detailed(
+    transaction: &rusqlite::Connection,
+    id: MessageId,
+    source: Option<i64>,
+    destination: i64,
+    copy: bool,
+) -> Result<Option<MoveRecord>> {
     let mut statement = transaction.prepare("SELECT o.mailbox_id,o.epoch,o.uid,o.seen,o.flagged,b.account FROM occurrences o JOIN mailboxes b ON b.id=o.mailbox_id WHERE o.message_id=?1 AND b.active=1 AND b.selectable=1 AND (?2 IS NULL OR o.mailbox_id=?2) LIMIT 2")?;
     let origins = statement
         .query_map(params![id.0 as i64, source], |row| {
@@ -523,7 +580,7 @@ pub(crate) fn transfer_one(
         ));
     }
     if *source == destination {
-        return Ok(false);
+        return Ok(None);
     }
     let pending: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM move_operations WHERE message_id=?1 AND state IN ('queued','running','unknown'))", [id.0 as i64], |row| row.get(0))?;
     if pending {
@@ -531,8 +588,9 @@ pub(crate) fn transfer_one(
             "Message already has a pending or uncertain move; inspect Mail operations",
         ));
     }
-    if let Some(uid) = uid {
+    let operation_id = if let Some(uid) = uid {
         transaction.execute("INSERT INTO move_operations(message_id,source_id,destination_id,epoch,uid,state,kind) VALUES (?1,?2,?3,?4,?5,'queued',?6)", params![id.0 as i64,source,destination,epoch,uid,if copy {"copy"}else{"move"}])?;
+        Some(transaction.last_insert_rowid())
     } else {
         let present: bool = transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM occurrences WHERE mailbox_id=?1 AND message_id=?2)",
@@ -561,6 +619,12 @@ pub(crate) fn transfer_one(
         if !present {
             crate::rules::on_entry(transaction, destination, id)?;
         }
-    }
-    Ok(true)
+        None
+    };
+    Ok(Some(MoveRecord {
+        message_id: id,
+        operation_id,
+        from_mailbox: *source,
+        to_mailbox: destination,
+    }))
 }

@@ -35,8 +35,12 @@ pub fn run(root: &Path, args: &[String]) -> ExitCode {
                 json!({
                     "dir": dir.display().to_string(),
                     "command": command,
-                    "mcp": { "command": command, "args": ["mcp", "--key", "<mmk_...>"] },
-                    "note": "Create an agent key with `moonmail agent keys create <name>` (or Settings → Agents & MCP) and pass it via `--key` or MOONMAIL_AGENT_KEY.",
+                    "mcp": {
+                        "command": command,
+                        "args": ["mcp"],
+                        "env": { "MOONMAIL_AGENT_KEY": "<mmk_...>" },
+                    },
+                    "note": "Create an agent key with `moonmail agent keys create <name>` (or Settings → Agents & MCP) and pass it via MOONMAIL_AGENT_KEY (recommended) or MOONMAIL_AGENT_KEY_FILE. The built-in Moonmail Assistant key is provisioned automatically as read_only.",
                 })
             }),
         "keys" => run_keys(root, &rest[1..]),
@@ -84,7 +88,7 @@ fn run_tool(root: &Path, key: Option<SecretString>, name: &str, rest: &[String])
     let parsed = parse(tool, rest)?;
     let secret = key.ok_or_else(|| {
         anyhow::anyhow!(
-            "Agent API key required: pass `--key mmk_...` or set MOONMAIL_AGENT_KEY. Create one with `moonmail agent keys create <name>` or in Settings → Agents & MCP."
+            "Agent API key required: set MOONMAIL_AGENT_KEY (recommended), set MOONMAIL_AGENT_KEY_FILE, or pass `--key mmk_...`. Create one with `moonmail agent keys create <name>` or in Settings → Agents & MCP."
         )
     })?;
     call_with_auth(root, "cli", &AgentAuth::Key(secret), name, &parsed)
@@ -134,8 +138,13 @@ fn run_keys(root: &Path, args: &[String]) -> Result<Value> {
             Ok(json!({
                 "agent": agent_summary_json(&record),
                 "api_key": secret.expose_secret(),
-                "mcp_command": format!("{exe} mcp --key {}", secret.expose_secret()),
-                "warning": "Store this key now; Moonmail keeps only its SHA-256 hash and will not show it again.",
+                "mcp_command": format!("MOONMAIL_AGENT_KEY={} {exe} mcp", secret.expose_secret()),
+                "mcp_config": {
+                    "command": exe,
+                    "args": ["mcp"],
+                    "env": { "MOONMAIL_AGENT_KEY": secret.expose_secret() },
+                },
+                "warning": "Store this key now; Moonmail keeps only its SHA-256 hash and will not show it again. Prefer MOONMAIL_AGENT_KEY over --key so secrets stay out of process arguments.",
             }))
         },
         "rotate" => {
@@ -144,6 +153,9 @@ fn run_keys(root: &Path, args: &[String]) -> Result<Value> {
                 .context("Usage: moonmail agent keys rotate NAME_OR_ID")?;
             let mut archive = Archive::open(root)?;
             let (record, secret) = archive.rotate_agent_key(target)?;
+            if record.name == super::workspace::BUILTIN_ASSISTANT_NAME {
+                super::workspace::write_assistant_key_file(root, &secret)?;
+            }
             Ok(json!({
                 "agent": agent_summary_json(&record),
                 "api_key": secret.expose_secret(),
@@ -156,6 +168,9 @@ fn run_keys(root: &Path, args: &[String]) -> Result<Value> {
                 .context("Usage: moonmail agent keys revoke NAME_OR_ID")?;
             let archive = Archive::open(root)?;
             let record = archive.revoke_agent(target)?;
+            if record.name == super::workspace::BUILTIN_ASSISTANT_NAME {
+                super::workspace::remove_assistant_key_file(root);
+            }
             Ok(json!({ "revoked": agent_summary_json(&record) }))
         },
         "remove" | "delete" => {
@@ -163,7 +178,14 @@ fn run_keys(root: &Path, args: &[String]) -> Result<Value> {
                 .get(1)
                 .context("Usage: moonmail agent keys remove NAME_OR_ID")?;
             let archive = Archive::open(root)?;
+            let existing = archive.agent_by_id_or_name(target)?;
             archive.delete_agent(target)?;
+            if existing
+                .as_ref()
+                .is_some_and(|record| record.name == super::workspace::BUILTIN_ASSISTANT_NAME)
+            {
+                super::workspace::remove_assistant_key_file(root);
+            }
             Ok(json!({ "removed": target }))
         },
         other => {
@@ -346,6 +368,14 @@ fn extract_key(args: &[String]) -> Result<(Option<SecretString>, Vec<String>)> {
     {
         key = Some(SecretString::from(env_key));
     }
+    if key.is_none()
+        && let Ok(key_file) = std::env::var("MOONMAIL_AGENT_KEY_FILE")
+        && !key_file.trim().is_empty()
+    {
+        key = Some(super::access::read_key_from_file(Path::new(
+            key_file.trim(),
+        ))?);
+    }
     Ok((key, rest))
 }
 
@@ -436,8 +466,8 @@ fn help() -> String {
            undo ACT_ID                             Reverse a reversible agent action\n\
            tools [--key mmk_...]                   Print JSON Schemas (filtered when --key is set)\n\
            setup                                   Write an agent workspace folder\n\n\
-         Tool calls require `--key mmk_...` or MOONMAIL_AGENT_KEY. Capabilities are enforced server-side per account.\n\
-         `moonmail mcp --key mmk_...` serves the same tools over MCP (stdio).\n\n",
+         Tool calls require MOONMAIL_AGENT_KEY (recommended), MOONMAIL_AGENT_KEY_FILE, or `--key mmk_...`. Capabilities are enforced server-side per account.\n\
+         `MOONMAIL_AGENT_KEY=mmk_... moonmail mcp` serves the same tools over MCP (stdio).\n\n",
     );
     for tool in TOOLS {
         text.push_str(&format!(

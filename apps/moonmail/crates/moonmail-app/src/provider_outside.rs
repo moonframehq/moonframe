@@ -128,8 +128,6 @@ pub(crate) const AGENT_ACTIONS: &[&str] = &[
 
 /// The newest agent calls shown in the window.
 const RECENT: usize = 50;
-/// Rows of the list `app_state` reports.
-const STATE_ROWS: usize = 50;
 
 #[derive(Default)]
 pub(super) struct Outside {
@@ -166,14 +164,14 @@ impl Mail {
                 })?;
             }
         }
-        let version = self.archive()?.data_version()?;
-        self.outside.version = version;
-        self.outside.seen = seen;
-        self.outside.recent = recent;
         match crate::agent::workspace::prepare(&self.root, self.demo) {
             Ok(dir) => self.outside.agent_dir = Some(dir),
             Err(error) => tracing::warn!("agent workspace unavailable: {error:#}"),
         }
+        let version = self.archive()?.data_version()?;
+        self.outside.version = version;
+        self.outside.seen = seen;
+        self.outside.recent = recent;
         Ok(())
     }
 
@@ -255,6 +253,10 @@ impl Mail {
         &mut self,
         request: &moonmail_store::AgentRequest,
     ) -> Result<Option<serde_json::Value>> {
+        let caller = self.resolve_request_agent(request)?;
+        if let Some(agent) = &caller {
+            self.authorize_agent_request(agent, request)?;
+        }
         match request.kind.as_str() {
             "open_draft" => {
                 let draft = self
@@ -276,7 +278,7 @@ impl Mail {
                 }
             },
             "sync" => self.start_sync()?,
-            "state" => return Ok(Some(self.window_state()?)),
+            "state" => return Ok(Some(self.window_state(caller.as_ref(), false)?)),
             "action" => {
                 let message: serde_json::Value =
                     serde_json::from_str(&request.target).context("Invalid UI action")?;
@@ -298,65 +300,11 @@ impl Mail {
                     self.outside.composer_id = composer_id;
                 }
                 self.refresh()?;
-                return Ok(Some(self.window_state()?));
+                return Ok(Some(self.window_state(caller.as_ref(), true)?));
             },
             _ => bail!("Moonmail does not know this request"),
         }
         Ok(None)
-    }
-
-    /// What the window shows, for `app_state` and after an action.
-    fn window_state(&self) -> Result<serde_json::Value> {
-        let archive = self.archive()?;
-        let rows: Vec<_> = self
-            .page
-            .rows
-            .iter()
-            .take(STATE_ROWS)
-            .map(|row| {
-                json!({ "id": row.id, "subject": row.subject, "sender": row.sender, "date": row.date_label,
-                    "unread": row.unread, "starred": row.starred, "checked": self.checked.contains(&row.id) })
-            })
-            .collect();
-        let folder = match self.query.mailbox {
-            Some(id) => archive
-                .mailboxes()?
-                .into_iter()
-                .find(|folder| folder.id == id)
-                .map(|folder| json!({ "id": folder.id, "name": folder.name, "account": folder.account })),
-            None => None,
-        };
-        // The request journal caps each answer. Related rows need only a label
-        // and an ID to read the full message, even for large mailing lists.
-        let related_row = |row: &moonmail_core::MailSummary| {
-            json!({
-                "id": row.id, "subject": row.subject.chars().take(256).collect::<String>(),
-                "sender": row.sender.chars().take(96).collect::<String>(), "date": row.date,
-            })
-        };
-        Ok(json!({
-            "folder": folder,
-            "unified_inbox": self.query.unified_inbox,
-            "account": self.query.account,
-            "filter": match self.query.filter { ViewFilter::All => "all", ViewFilter::Unread => "unread", ViewFilter::Starred => "starred" },
-            "search": self.search,
-            "rows": rows,
-            "more": self.page.next.is_some(),
-            "selected": self.selected.as_ref().map(|detail| &detail.summary),
-            "related": self.related_page()?.map(|page| json!({
-                "mode": self.relationship, "anchor": related_row(&page.anchor),
-                "rows": page.rows.iter().take(200).map(related_row).collect::<Vec<_>>(),
-                "more": page.next.is_some() || page.rows.len() > 200
-            })),
-            "checked": self.checked.iter().collect::<Vec<_>>(),
-            "draft": self.draft,
-            "layout": self.preferences.layout,
-            "list_position": self.preferences.list_position,
-            "busy": self.job.is_some(),
-            "status": self.status,
-            "error": self.error,
-            "calendar": self.calendar_agent_state(),
-        }))
     }
 
     /// A send waiting for the user: the draft as it is now, and the digest

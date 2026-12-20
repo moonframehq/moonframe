@@ -76,6 +76,8 @@ mod navigation_tests;
 mod outbox;
 #[path = "provider_outside.rs"]
 mod outside;
+#[path = "provider_outside_auth.rs"]
+mod outside_auth;
 #[path = "provider_partitions.rs"]
 mod partitions;
 #[path = "provider_publish.rs"]
@@ -110,6 +112,9 @@ mod workers;
 // keep-sorted end
 
 // keep-sorted start
+#[cfg(test)]
+#[path = "provider_agent_security_tests.rs"]
+mod agent_security_tests;
 #[cfg(test)]
 #[path = "provider_forward_tests.rs"]
 mod forward_tests;

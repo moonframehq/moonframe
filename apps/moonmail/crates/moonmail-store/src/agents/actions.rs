@@ -1,12 +1,36 @@
-//! Reversible agent action records (`act_*`), one-shot atomic undo claims,
-//! and pre-mutation snapshot helpers on [`Archive`].
+//! Reversible agent action records (`act_*`), single-transaction atomic undo
+//! execution, and per-occurrence pre-mutation snapshot helpers on [`Archive`].
 
 use {
     super::{ACTION_ID_PREFIX, AgentActionRecord, generate_prefixed_id, valid_action_id},
-    crate::{Archive, Error, Result},
-    moonmail_core::MessageId,
-    rusqlite::{OptionalExtension, params},
+    crate::{Archive, Draft, Error, MoveRecord, Result},
+    moonmail_core::{MessageId, canonical_keyword},
+    rusqlite::{Connection, OptionalExtension, params},
 };
+
+/// Transactional undo operation committed atomically with `agent_actions.undone_at`.
+#[derive(Clone, Debug)]
+pub enum StoreUndoOp {
+    /// Restore exact per-occurrence `seen` or `flagged` values `(mailbox_id, message_id, value)`.
+    OccurrenceFlags {
+        flag: String,
+        prior: Vec<(i64, MessageId, bool)>,
+    },
+    /// Restore exact per-message keyword membership `(message_id, had_keyword)`.
+    Keywords {
+        keyword: String,
+        prior: Vec<(MessageId, bool)>,
+    },
+    /// Reverse a batch of server-backed and/or local moves atomically.
+    Moves { entries: Vec<MoveRecord> },
+    /// Delete a newly created draft and expire any pending open/send requests.
+    DraftCreated { draft_id: String },
+    /// Restore a draft's previous snapshot, optionally expiring pending send requests.
+    DraftRestore {
+        draft: Box<Draft>,
+        expire_send: bool,
+    },
+}
 
 impl Archive {
     /// Record a typed `act_*` action linked to an activity log entry.
@@ -64,76 +88,83 @@ impl Archive {
             .optional()?)
     }
 
-    /// Atomically claim a reversible action for undo so it can run at most once.
-    pub fn claim_agent_action_undo(
-        &self,
+    /// Claim `action_id` and execute `op` inside ONE SQLite transaction.
+    /// If any item in `op` fails (e.g. a batch move still running or unsynced),
+    /// the entire transaction rolls back cleanly so a later retry can succeed.
+    pub fn execute_atomic_undo(
+        &mut self,
         action_id: &str,
         undone_by: &str,
-    ) -> Result<Option<AgentActionRecord>> {
+        op: &StoreUndoOp,
+    ) -> Result<String> {
         if !valid_action_id(action_id) {
-            return Ok(None);
+            return Err(Error::Invalid("Invalid action ID"));
         }
-        let changed = self.connection.execute(
+        let tx = self.connection.transaction()?;
+        let changed = tx.execute(
             "UPDATE agent_actions SET undone_at=unixepoch(), undone_by=?2
              WHERE action_id=?1 AND reversible=1 AND undone_at IS NULL",
             params![action_id, undone_by],
         )?;
         if changed == 0 {
-            return Ok(None);
+            return Err(Error::Invalid(
+                "Action was already undone or not reversible",
+            ));
         }
-        self.agent_action(action_id)
+        let summary = apply_undo_in_tx(&tx, op)?;
+        tx.commit()?;
+        Ok(summary)
     }
 
-    /// Release an undo claim if executing the reversal failed.
-    pub fn unclaim_agent_action_undo(&self, action_id: &str) -> Result<()> {
-        self.connection.execute(
-            "UPDATE agent_actions SET undone_at=NULL, undone_by=NULL WHERE action_id=?1",
-            [action_id],
-        )?;
-        Ok(())
-    }
-
-    /// Snapshot current flag values (`seen` or `flagged`) for messages before mutation.
-    pub fn message_flag_states(
+    /// Snapshot exact per-occurrence flag values `(mailbox_id, message_id, value)`
+    /// before mutating `seen` or `flagged`.
+    pub fn message_occurrence_flag_states(
         &self,
         ids: &[MessageId],
         flag: &str,
-    ) -> Result<Vec<(MessageId, bool)>> {
-        let column = match flag {
-            "seen" => "seen",
-            "flagged" => "flagged",
-            _ => return Err(Error::Invalid("unknown flag")),
-        };
-        let sql = format!("SELECT COALESCE(MAX({column}), 0) FROM occurrences WHERE message_id=?1");
+    ) -> Result<Vec<(i64, MessageId, bool)>> {
+        let column = flag_column(flag)?;
+        let sql = format!(
+            "SELECT mailbox_id, {column} FROM occurrences WHERE message_id=?1 ORDER BY mailbox_id"
+        );
         let mut stmt = self.connection.prepare(&sql)?;
-        let mut out = Vec::with_capacity(ids.len());
+        let mut out = Vec::new();
         for &id in ids {
-            let value: i64 = stmt.query_row([id.0 as i64], |row| row.get(0))?;
-            out.push((id, value != 0));
+            let rows = stmt
+                .query_map([id.0 as i64], |row| {
+                    Ok((row.get::<_, i64>(0)?, id, row.get::<_, i64>(1)? != 0))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            out.extend(rows);
         }
         Ok(out)
     }
 
-    /// Snapshot current `seen` values for every live member of a message's thread.
-    pub fn thread_seen_states(&self, id: MessageId) -> Result<Vec<(MessageId, bool)>> {
+    /// Snapshot exact per-occurrence `seen` values `(mailbox_id, message_id, seen)`
+    /// for every live member of a message's thread.
+    pub fn thread_occurrence_seen_states(
+        &self,
+        id: MessageId,
+    ) -> Result<Vec<(i64, MessageId, bool)>> {
         let component: i64 = self.connection.query_row(
             "SELECT n.component FROM thread_members t JOIN thread_nodes n ON n.id=t.node_id WHERE t.message_id=?1",
             [id.0 as i64],
             |row| row.get(0),
         )?;
         let mut stmt = self.connection.prepare(
-            "SELECT t.message_id, COALESCE(MAX(o.seen), 0)
+            "SELECT o.mailbox_id, t.message_id, o.seen
              FROM thread_nodes n
              JOIN thread_members t ON t.node_id=n.id
              JOIN occurrences o ON o.message_id=t.message_id
              WHERE n.component=?1
-             GROUP BY t.message_id",
+             ORDER BY t.message_id, o.mailbox_id",
         )?;
         Ok(stmt
             .query_map([component], |row| {
                 Ok((
-                    MessageId(row.get::<_, i64>(0)? as u64),
-                    row.get::<_, i64>(1)? != 0,
+                    row.get::<_, i64>(0)?,
+                    MessageId(row.get::<_, i64>(1)? as u64),
+                    row.get::<_, i64>(2)? != 0,
                 ))
             })?
             .collect::<rusqlite::Result<_>>()?)
@@ -149,43 +180,160 @@ impl Archive {
             .collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Highest `move_operations.id` currently recorded (0 when empty).
-    pub fn latest_move_operation_id(&self) -> Result<i64> {
-        Ok(self.connection.query_row(
-            "SELECT COALESCE(MAX(id), 0) FROM move_operations",
-            [],
-            |row| row.get(0),
-        )?)
-    }
-
-    /// Move operations created after `after_id` (oldest first).
-    pub fn move_operations_after(&self, after_id: i64) -> Result<Vec<(i64, MessageId, i64, i64)>> {
-        let mut stmt = self.connection.prepare(
-            "SELECT id, message_id, source_id, destination_id
-             FROM move_operations WHERE id>?1 ORDER BY id",
-        )?;
-        Ok(stmt
-            .query_map([after_id], |row| {
-                Ok((
-                    row.get(0)?,
-                    MessageId(row.get::<_, i64>(1)? as u64),
-                    row.get(2)?,
-                    row.get(3)?,
-                ))
-            })?
-            .collect::<rusqlite::Result<_>>()?)
-    }
-
-    /// Current state of a single `move_operations` row.
-    pub fn move_operation_state(&self, id: i64) -> Result<Option<String>> {
+    /// Source mailbox account for a `move_operations` row (used for per-account auth).
+    pub fn move_operation_account(&self, id: i64) -> Result<Option<String>> {
         Ok(self
             .connection
             .query_row(
-                "SELECT state FROM move_operations WHERE id=?1",
+                "SELECT b.account FROM move_operations m JOIN mailboxes b ON b.id=m.source_id WHERE m.id=?1",
                 [id],
                 |row| row.get(0),
             )
             .optional()?)
+    }
+
+    /// Account owning a `folder_operations` row.
+    pub fn folder_operation_account(&self, id: i64) -> Result<Option<String>> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT account FROM folder_operations WHERE id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Account owning an `expunge_operations` row.
+    pub fn expunge_operation_account(&self, id: i64) -> Result<Option<String>> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT account FROM expunge_operations WHERE id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Account owning a `keyword_operations` row.
+    pub fn keyword_operation_account(&self, id: i64) -> Result<Option<String>> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT b.account FROM keyword_operations k JOIN mailboxes b ON b.id=k.mailbox_id WHERE k.id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+}
+
+fn flag_column(flag: &str) -> Result<&'static str> {
+    match flag {
+        "seen" => Ok("seen"),
+        "flagged" => Ok("flagged"),
+        _ => Err(Error::Invalid("unknown flag")),
+    }
+}
+
+fn apply_undo_in_tx(tx: &Connection, op: &StoreUndoOp) -> Result<String> {
+    match op {
+        StoreUndoOp::OccurrenceFlags { flag, prior } => {
+            let column = flag_column(flag)?;
+            let pending = if column == "seen" {
+                "want_seen"
+            } else {
+                "want_star"
+            };
+            let mut touched = std::collections::BTreeSet::new();
+            for &(mailbox_id, message_id, value) in prior {
+                let moving: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM move_operations WHERE message_id=?1 AND state IN ('queued','running','unknown'))",
+                    [message_id.0 as i64],
+                    |row| row.get(0),
+                )?;
+                if moving {
+                    return Err(Error::Invalid(
+                        "Finish or cancel pending moves before undoing flags",
+                    ));
+                }
+                tx.execute(
+                    "INSERT INTO flag_operations(mailbox_id,epoch,uid,kind,value)
+                     SELECT mailbox_id,epoch,uid,?3,?4 FROM occurrences
+                     WHERE mailbox_id=?1 AND message_id=?2 AND uid IS NOT NULL
+                     ON CONFLICT(mailbox_id,epoch,uid,kind) DO UPDATE SET value=excluded.value",
+                    params![mailbox_id, message_id.0 as i64, column, value],
+                )?;
+                tx.execute(
+                    &format!(
+                        "UPDATE maildir_files SET {pending}=?3 WHERE mailbox=?1 AND message=?2"
+                    ),
+                    params![mailbox_id, message_id.0 as i64, value],
+                )?;
+                tx.execute(
+                    &format!(
+                        "UPDATE occurrences SET {column}=?3 WHERE mailbox_id=?1 AND message_id=?2"
+                    ),
+                    params![mailbox_id, message_id.0 as i64, value],
+                )?;
+                touched.insert(message_id);
+            }
+            Ok(format!(
+                "Undid `{flag}` flag change on {} message(s)",
+                touched.len()
+            ))
+        },
+        StoreUndoOp::Keywords { keyword, prior } => {
+            let canonical =
+                canonical_keyword(keyword).ok_or(Error::Invalid("Invalid IMAP keyword atom"))?;
+            for &(message_id, had) in prior {
+                crate::keywords::set_one(tx, message_id, &canonical, had)?;
+            }
+            Ok(format!(
+                "Undid `{canonical}` tag change on {} message(s)",
+                prior.len()
+            ))
+        },
+        StoreUndoOp::Moves { entries } => {
+            let mut undone = 0usize;
+            for entry in entries {
+                if let Some(op_id) = entry.operation_id {
+                    crate::moves::undo_move_in_tx(tx, op_id)?;
+                    undone += 1;
+                } else {
+                    crate::moves::transfer_one_detailed(
+                        tx,
+                        entry.message_id,
+                        Some(entry.to_mailbox),
+                        entry.from_mailbox,
+                        false,
+                    )?;
+                    undone += 1;
+                }
+            }
+            Ok(format!("Undid move of {undone} message(s)"))
+        },
+        StoreUndoOp::DraftCreated { draft_id } => {
+            tx.execute("DELETE FROM drafts WHERE id=?1", [draft_id])?;
+            tx.execute(
+                "UPDATE agent_requests SET state='expired',detail='The draft creation was undone'
+                 WHERE state='pending' AND kind IN ('open_draft','send') AND target=?1",
+                [draft_id],
+            )?;
+            Ok(format!("Undid creation of draft {draft_id}"))
+        },
+        StoreUndoOp::DraftRestore { draft, expire_send } => {
+            Archive::persist_draft(tx, draft)?;
+            if *expire_send {
+                tx.execute(
+                    "UPDATE agent_requests SET state='expired',detail='The draft edit was undone'
+                     WHERE state='pending' AND kind='send' AND target=?1",
+                    [&draft.id],
+                )?;
+            }
+            Ok(format!("Restored draft “{}”", draft.subject))
+        },
     }
 }
 
@@ -194,38 +342,78 @@ mod tests {
     use super::*;
 
     #[test]
-    fn undo_action_claim_is_atomic_and_one_shot() -> Result<()> {
+    fn atomic_undo_is_one_shot_and_rolls_back_on_error() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let archive = Archive::open(dir.path())?;
+        let mut archive = Archive::open(dir.path())?;
         let act_id = archive.record_activity(&crate::Call {
             source: "mcp",
-            tool: "set_flag",
+            tool: "create_draft",
             writes: true,
             ok: true,
-            summary: "Marked 1 message(s) read",
+            summary: "Created draft",
         })?;
+        let draft = Draft {
+            id: "d-atomic".into(),
+            account: "alice@example.com".into(),
+            recipients: "bob@example.com".into(),
+            subject: "Hi".into(),
+            body: "Hello".into(),
+            ..Default::default()
+        };
+        archive.save_draft(&draft)?;
         let action_id = archive.record_agent_action(
             act_id,
             Some("agt_1234567890abcdef"),
-            "set_flag",
+            "create_draft",
             "alice@example.com",
-            Some(r#"{"kind":"flags"}"#),
+            Some(r#"{"kind":"draft_created","draft_id":"d-atomic"}"#),
         )?;
         assert!(valid_action_id(&action_id));
 
-        let claimed = archive.claim_agent_action_undo(&action_id, "user")?;
-        assert!(claimed.is_some());
+        // A failing undo leaves undone_at NULL so a subsequent valid undo succeeds.
         assert!(
             archive
-                .claim_agent_action_undo(&action_id, "user")?
+                .execute_atomic_undo(
+                    &action_id,
+                    "user",
+                    &StoreUndoOp::Moves {
+                        entries: vec![MoveRecord {
+                            message_id: MessageId(999),
+                            operation_id: Some(999),
+                            from_mailbox: 1,
+                            to_mailbox: 2,
+                        }],
+                    },
+                )
+                .is_err()
+        );
+        assert!(
+            archive
+                .agent_action(&action_id)?
+                .ok_or(Error::NotFound)?
+                .undone_at
                 .is_none()
         );
 
-        archive.unclaim_agent_action_undo(&action_id)?;
+        // Now valid undo succeeds once and second call fails.
+        archive.execute_atomic_undo(
+            &action_id,
+            "user",
+            &StoreUndoOp::DraftCreated {
+                draft_id: "d-atomic".into(),
+            },
+        )?;
+        assert!(archive.draft("d-atomic")?.is_none());
         assert!(
             archive
-                .claim_agent_action_undo(&action_id, "user")?
-                .is_some()
+                .execute_atomic_undo(
+                    &action_id,
+                    "user",
+                    &StoreUndoOp::DraftCreated {
+                        draft_id: "d-atomic".into(),
+                    },
+                )
+                .is_err()
         );
         Ok(())
     }

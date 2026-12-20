@@ -806,13 +806,16 @@ pub fn call_with_auth(
         Err(error) => format!("{error:#}"),
     };
     let archive = moonmail_store::Archive::open(root)?;
-    let activity_id = archive.record_activity(&moonmail_store::Call {
-        source: &source_label,
-        tool: name,
-        writes: tool.writes(),
-        ok: result.is_ok(),
-        summary: &summary,
-    })?;
+    let activity_id = archive.record_activity_for(
+        &moonmail_store::Call {
+            source: &source_label,
+            tool: name,
+            writes: tool.writes(),
+            ok: result.is_ok(),
+            summary: &summary,
+        },
+        access.agent_id(),
+    )?;
     match result {
         Ok(mut outcome) => {
             if tool.writes() && name != "undo" {

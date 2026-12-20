@@ -56,6 +56,9 @@ impl Mail {
                 let (record, secret) = self.write_high("agent_key_rotate", move |archive| {
                     archive.rotate_agent_key(&id_for_write)
                 })?;
+                if record.name == crate::agent::workspace::BUILTIN_ASSISTANT_NAME {
+                    crate::agent::workspace::write_assistant_key_file(&self.root, &secret)?;
+                }
                 self.outside.revealed_key = Some((record.name.clone(), secret));
                 self.status = format!("Rotated key for {} (previous key invalidated)", record.name);
             },
@@ -65,6 +68,9 @@ impl Mail {
                 let record = self.write_high("agent_key_revoke", move |archive| {
                     archive.revoke_agent(&id_for_write)
                 })?;
+                if record.name == crate::agent::workspace::BUILTIN_ASSISTANT_NAME {
+                    crate::agent::workspace::remove_assistant_key_file(&self.root);
+                }
                 if self
                     .outside
                     .revealed_key
@@ -77,10 +83,16 @@ impl Mail {
             },
             "agent_key_delete" => {
                 let id = text("id");
+                let existing = self.archive()?.agent_by_id_or_name(&id)?;
                 let id_for_write = id.clone();
                 self.write_high("agent_key_delete", move |archive| {
                     archive.delete_agent(&id_for_write)
                 })?;
+                if existing.as_ref().is_some_and(|record| {
+                    record.name == crate::agent::workspace::BUILTIN_ASSISTANT_NAME
+                }) {
+                    crate::agent::workspace::remove_assistant_key_file(&self.root);
+                }
                 self.outside.revealed_key = None;
                 self.status = "Removed agent".into();
             },
@@ -204,7 +216,8 @@ impl Mail {
             json!({
                 "name": name,
                 "api_key": secret.expose_secret(),
-                "mcp_command": format!("{exe} mcp --key {}", secret.expose_secret()),
+                "mcp_command": format!("MOONMAIL_AGENT_KEY={} {exe} mcp", secret.expose_secret()),
+                "mcp_env_var": "MOONMAIL_AGENT_KEY",
             })
         });
         let capabilities: Vec<_> = Capability::ALL
@@ -273,9 +286,13 @@ mod tests {
             .context("revealed api_key")?
             .to_owned();
         assert!(api_key.starts_with("mmk_"));
-        let agent_id = snap["agent"]["keys"][0]["id"]
-            .as_str()
-            .context("agent id")?
+        let agent_id = snap["agent"]["keys"]
+            .as_array()
+            .context("agent keys")?
+            .iter()
+            .find(|entry| entry["name"].as_str() == Some("Claude Code"))
+            .and_then(|entry| entry["id"].as_str())
+            .context("Claude Code agent id")?
             .to_owned();
         let account = snap["agent"]["accounts"][0]
             .as_str()

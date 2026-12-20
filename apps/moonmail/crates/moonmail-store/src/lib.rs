@@ -61,8 +61,8 @@ pub use {
     activity::{Activity, Call},
     agents::{
         ACTION_ID_PREFIX, AGENT_KEY_PREFIX, AgentActionRecord, AgentPreset, AgentRecord,
-        Capability, CapabilitySet, generate_agent_key, hash_agent_key, valid_action_id,
-        valid_key_shape,
+        Capability, CapabilitySet, StoreUndoOp, generate_agent_key, hash_agent_key,
+        valid_action_id, valid_key_shape,
     },
     archive::{
         Archive, IncomingMessage, IndexWork, SCHEMA_VERSION, StoredMime, WalCheckpoint,
@@ -93,7 +93,7 @@ pub use {
     lists::{ListId, MailingList, canonical_id as canonical_list_id, extract as extract_list_id},
     mailbox_commands::MarkedRead,
     maildir::{MaildirAccount, MaildirFile, MaildirLocation},
-    moves::{MoveOperation, MoveTarget},
+    moves::{MoveOperation, MoveRecord, MoveTarget},
     msgvault::{MsgvaultAccount, MsgvaultChange, MsgvaultState},
     mute::MuteOutcome,
     operations::{PendingFlag, ReadChange},

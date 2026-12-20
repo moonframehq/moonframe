@@ -164,6 +164,34 @@ impl AccessContext {
         Ok(())
     }
 
+    /// Require `cap` on every known account in this archive (used for
+    /// archive-wide mutations such as global AI hooks or saved searches).
+    pub fn require_all_known(&self, root: &Path, archive: &Archive, cap: Capability) -> Result<()> {
+        if self.agent.is_none() {
+            return Ok(());
+        }
+        let accounts = known_accounts(root, archive)?;
+        if accounts.is_empty() {
+            return self.require_any(cap);
+        }
+        for account in &accounts {
+            self.require(account, cap)?;
+        }
+        Ok(())
+    }
+
+    /// Accounts granted `cap` for this caller (`None` when unrestricted).
+    pub fn allowed_accounts(&self, cap: Capability) -> Option<Vec<String>> {
+        self.agent.as_ref().map(|agent| {
+            agent
+                .permissions
+                .keys()
+                .filter(|account| agent.allows(account, cap))
+                .cloned()
+                .collect()
+        })
+    }
+
     /// Enforce capability for a UI `app_action` command by action name.
     pub fn check_app_action(&self, action: &str) -> Result<()> {
         let Some(required) = app_action_capability(action) else {
@@ -171,6 +199,24 @@ impl AccessContext {
         };
         self.require_any(required)
     }
+}
+
+/// Read an agent API key from a file path (used for `MOONMAIL_AGENT_KEY_FILE`
+/// so secrets never appear in process arguments or shell history).
+pub fn read_key_from_file(path: &Path) -> Result<SecretString> {
+    let raw = std::fs::read_to_string(path).map_err(|error| {
+        anyhow::anyhow!(
+            "Could not read agent key file `{}`: {error}",
+            path.display()
+        )
+    })?;
+    let trimmed = raw.trim();
+    anyhow::ensure!(
+        !trimmed.is_empty(),
+        "Agent key file `{}` is empty",
+        path.display()
+    );
+    Ok(SecretString::from(trimmed.to_owned()))
 }
 
 /// Map every allowed UI `app_action` name to its required capability.

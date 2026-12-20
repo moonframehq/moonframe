@@ -1,16 +1,24 @@
-//! Reversible agent actions (`act_*`) and one-shot atomic undo execution.
+//! Reversible agent actions (`act_*`) and single-transaction atomic undo execution.
 
 use {
     super::access::AccessContext,
     anyhow::{Context, Result, bail},
     moonmail_core::MessageId,
-    moonmail_store::{Archive, Capability, Draft, MoveTarget},
+    moonmail_store::{Archive, Capability, Draft, MoveRecord, StoreUndoOp},
     serde::{Deserialize, Serialize},
     serde_json::{Value, json},
     std::path::Path,
 };
 
-/// One moved message's reversal coordinates.
+/// One occurrence's prior flag state `(mailbox_id, message_id, value)`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct OccurrenceFlagUndo {
+    pub mailbox_id: i64,
+    pub message_id: u64,
+    pub value: bool,
+}
+
+/// One moved message's reversal coordinates (server-backed or local).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MoveUndoEntry {
     pub message_id: u64,
@@ -25,7 +33,7 @@ pub struct MoveUndoEntry {
 pub enum UndoPayload {
     Flags {
         flag: String,
-        prior: Vec<(u64, bool)>,
+        prior: Vec<OccurrenceFlagUndo>,
     },
     Keyword {
         keyword: String,
@@ -62,9 +70,51 @@ impl UndoPayload {
             },
         }
     }
+
+    fn to_store_op(&self) -> StoreUndoOp {
+        match self {
+            Self::Flags { flag, prior } => StoreUndoOp::OccurrenceFlags {
+                flag: flag.clone(),
+                prior: prior
+                    .iter()
+                    .map(|entry| (entry.mailbox_id, MessageId(entry.message_id), entry.value))
+                    .collect(),
+            },
+            Self::Keyword { keyword, prior } => StoreUndoOp::Keywords {
+                keyword: keyword.clone(),
+                prior: prior
+                    .iter()
+                    .map(|&(id, had)| (MessageId(id), had))
+                    .collect(),
+            },
+            Self::Move { moves, .. } => StoreUndoOp::Moves {
+                entries: moves
+                    .iter()
+                    .map(|entry| MoveRecord {
+                        message_id: MessageId(entry.message_id),
+                        operation_id: entry.operation_id,
+                        from_mailbox: entry.from_mailbox,
+                        to_mailbox: entry.to_mailbox,
+                    })
+                    .collect(),
+            },
+            Self::DraftCreated { draft_id } => StoreUndoOp::DraftCreated {
+                draft_id: draft_id.clone(),
+            },
+            Self::DraftUpdated { previous } => StoreUndoOp::DraftRestore {
+                draft: previous.clone(),
+                expire_send: true,
+            },
+            Self::DraftDeleted { previous } => StoreUndoOp::DraftRestore {
+                draft: previous.clone(),
+                expire_send: false,
+            },
+        }
+    }
 }
 
-/// Undo a previously recorded reversible agent action (`act_*`).
+/// Undo a previously recorded reversible agent action (`act_*`) inside a single
+/// atomic SQLite transaction (claim + full reversal commit or roll back together).
 pub fn execute(
     root: &Path,
     access: &AccessContext,
@@ -101,29 +151,15 @@ pub fn execute(
         verify_payload_accounts(&archive, access, &payload, required)?;
     }
 
-    // Atomically claim so concurrent undo attempts cannot run twice.
-    if archive
-        .claim_agent_action_undo(action_id, caller)?
-        .is_none()
-    {
-        bail!("Action `{action_id}` was already undone");
-    }
-
-    let outcome = apply_undo(&mut archive, &payload);
-    match outcome {
-        Ok(summary) => Ok((
-            json!({
-                "undone": action_id,
-                "tool": record.tool,
-                "summary": summary,
-            }),
-            summary,
-        )),
-        Err(error) => {
-            let _ = archive.unclaim_agent_action_undo(action_id);
-            Err(error)
-        },
-    }
+    let summary = archive.execute_atomic_undo(action_id, caller, &payload.to_store_op())?;
+    Ok((
+        json!({
+            "undone": action_id,
+            "tool": record.tool,
+            "summary": summary,
+        }),
+        summary,
+    ))
 }
 
 fn verify_payload_accounts(
@@ -133,7 +169,13 @@ fn verify_payload_accounts(
     required: Capability,
 ) -> Result<()> {
     match payload {
-        UndoPayload::Flags { prior, .. } | UndoPayload::Keyword { prior, .. } => {
+        UndoPayload::Flags { prior, .. } => {
+            for entry in prior {
+                let account = archive.message_account(MessageId(entry.message_id))?;
+                access.require(&account, required)?;
+            }
+        },
+        UndoPayload::Keyword { prior, .. } => {
             for &(id, _) in prior {
                 let account = archive.message_account(MessageId(id))?;
                 access.require(&account, required)?;
@@ -155,102 +197,4 @@ fn verify_payload_accounts(
         },
     }
     Ok(())
-}
-
-fn apply_undo(archive: &mut Archive, payload: &UndoPayload) -> Result<String> {
-    match payload {
-        UndoPayload::Flags { flag, prior } => {
-            let mut to_true = Vec::new();
-            let mut to_false = Vec::new();
-            for &(id, was) in prior {
-                if was {
-                    to_true.push(MessageId(id));
-                } else {
-                    to_false.push(MessageId(id));
-                }
-            }
-            for chunk in to_true.chunks(100) {
-                archive.set_flags(chunk, flag, true)?;
-            }
-            for chunk in to_false.chunks(100) {
-                archive.set_flags(chunk, flag, false)?;
-            }
-            Ok(format!(
-                "Undid `{flag}` flag change on {} message(s)",
-                prior.len()
-            ))
-        },
-        UndoPayload::Keyword { keyword, prior } => {
-            let mut to_add = Vec::new();
-            let mut to_remove = Vec::new();
-            for &(id, had) in prior {
-                if had {
-                    to_add.push(MessageId(id));
-                } else {
-                    to_remove.push(MessageId(id));
-                }
-            }
-            for chunk in to_add.chunks(100) {
-                archive.set_keywords(chunk, keyword, true)?;
-            }
-            for chunk in to_remove.chunks(100) {
-                archive.set_keywords(chunk, keyword, false)?;
-            }
-            Ok(format!(
-                "Undid `{keyword}` tag change on {} message(s)",
-                prior.len()
-            ))
-        },
-        UndoPayload::Move { moves, .. } => {
-            let mut undone = 0usize;
-            for entry in moves {
-                if let Some(op_id) = entry.operation_id {
-                    match archive.move_operation_state(op_id)?.as_deref() {
-                        Some("queued") => {
-                            archive.cancel_move(op_id)?;
-                            undone += 1;
-                        },
-                        Some("done") => {
-                            archive.undo_move(op_id)?;
-                            undone += 1;
-                        },
-                        Some("cancelled") => {
-                            undone += 1;
-                        },
-                        Some(other) => {
-                            bail!("Move operation {op_id} is `{other}` and cannot be undone");
-                        },
-                        None => {
-                            bail!("Move operation {op_id} no longer exists");
-                        },
-                    }
-                } else {
-                    archive.queue_moves(
-                        &[MessageId(entry.message_id)],
-                        Some(entry.to_mailbox),
-                        MoveTarget::Folder(entry.from_mailbox),
-                    )?;
-                    undone += 1;
-                }
-            }
-            Ok(format!("Undid move of {undone} message(s)"))
-        },
-        UndoPayload::DraftCreated { draft_id } => {
-            if archive.draft(draft_id)?.is_some() {
-                archive.discard_draft(draft_id)?;
-            }
-            archive.expire_requests("open_draft", draft_id, "The draft creation was undone")?;
-            archive.expire_requests("send", draft_id, "The draft creation was undone")?;
-            Ok(format!("Undid creation of draft {draft_id}"))
-        },
-        UndoPayload::DraftUpdated { previous } => {
-            archive.save_draft(previous)?;
-            archive.expire_requests("send", &previous.id, "The draft edit was undone")?;
-            Ok(format!("Restored draft “{}”", previous.subject))
-        },
-        UndoPayload::DraftDeleted { previous } => {
-            archive.save_draft(previous)?;
-            Ok(format!("Restored deleted draft “{}”", previous.subject))
-        },
-    }
 }
