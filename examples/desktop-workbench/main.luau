@@ -438,7 +438,7 @@ return mod<<State>> {
 				layout_info(layout),
 				if layout then ui.column {
 					width = if layout.mac then 300 else 390, height = 32, shrink = false,
-					ui.view { name = "room_layout", id = "room_layout", props = layout.serial },
+					ui.view { name = "room_layout", id = "room_layout", props = tostring(layout.serial) },
 				} else nil,
 				if not layout or layout.summary or layout.title == "" then ui.text {
 					if state.online then "Local session" else "Waiting for workbench host", style = { color = "#b9e3db" }, size = "small",

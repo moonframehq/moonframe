@@ -38,6 +38,17 @@ pub(super) struct Panel {
     keys: Option<Subscription>,
 }
 
+impl Drop for Panel {
+    fn drop(&mut self) {
+        if self.keys.is_some() {
+            // A reload may destroy the hosted view before mounting its successor.
+            self.drawn.set(None);
+            self.channel.pending.set(None);
+            self.channel.mounted.set(false);
+        }
+    }
+}
+
 impl Panel {
     pub(super) fn new(
         init: &ViewInit,
@@ -143,6 +154,7 @@ impl Render for Panel {
         self.drawn.set(Some(serial));
         for &action in review.actions() {
             let channel = self.channel.clone();
+            let drawn = self.drawn.clone();
             let label = action.label(review.phase, review.compact());
             let chord = if cfg!(target_os = "macos") {
                 "⇧⌘"
@@ -186,7 +198,10 @@ impl Render for Panel {
                     )
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                     .on_click(move |event, _, _| {
-                        if event.standard_click() && event.click_count() == 1 {
+                        if drawn.get() == Some(serial)
+                            && event.standard_click()
+                            && event.click_count() == 1
+                        {
                             channel.send(serial, action);
                         }
                     }),
@@ -226,4 +241,20 @@ fn review_shortcut_keeps_window_focus() {
     panel.update(test, |panel, cx| panel.set_props(&"999".into(), cx));
     test.simulate_keystrokes(chord);
     assert!(channel.pending.take().is_none());
+
+    // Retire the owner while another reference to its drawn serial exists.
+    let old = panel.read_with(test, |panel, _| panel.drawn.clone());
+    old.set(Some(1));
+    channel.send(1, Action::Explain);
+    test.update(|window, cx| {
+        panel.update(cx, |panel, cx| {
+            *panel = Panel::mount(false, &Data::Nil, window, cx, channel.clone());
+            assert!(channel.pending.get().is_none());
+            assert!(old.get().is_none());
+            *panel = Panel::mount(true, &"1".into(), window, cx, channel.clone());
+            cx.notify();
+        });
+    });
+    test.simulate_keystrokes(chord);
+    assert!(matches!(channel.pending.take(), Some((1, Action::Explain))));
 }
