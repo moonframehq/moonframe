@@ -738,3 +738,74 @@ fn selecting_unread_reply_in_expanded_thread_clears_child_and_thread_unread() ->
     );
     Ok(())
 }
+
+#[test]
+fn canceled_worker_load_cannot_overwrite_cached_reader_files_in_file_mode() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut archive = Archive::open(dir.path())?;
+    let inbox = archive.mailbox("you@example.com", "INBOX")?;
+    let msg_a = add_message(
+        &mut archive,
+        dir.path(),
+        inbox,
+        1,
+        true,
+        &format!(
+            "Content-Type: text/html; charset=utf-8\r\n\r\n<html><body><p>STALE-MESSAGE-A {}</p></body></html>",
+            "padding ".repeat(4000)
+        ),
+    )?;
+    let msg_b = add_message(
+        &mut archive,
+        dir.path(),
+        inbox,
+        2,
+        true,
+        "Content-Type: text/html; charset=utf-8\r\n\r\n<html><body><p>ACTIVE-MESSAGE-B</p></body></html>",
+    )?;
+    drop(archive);
+
+    let mut mail = Mail::new(dir.path().to_owned(), true);
+    mail.preferences.reader_renderer = crate::reader_backend::Renderer::Webkit;
+    mail.web_documents_attached = false;
+    mail.initialize()?;
+    mail.query.threaded = false;
+    mail.refresh()?;
+    mail.start_background();
+
+    // Warm Message B in the reader cache while keeping Message A uncached.
+    mail.select(msg_b, true)?;
+    wait_until(&mut mail, |m| {
+        let key = crate::reader_cache::ReaderCacheKey::new(
+            msg_b,
+            crate::reader_backend::Renderer::Webkit,
+            &m.reader_font(),
+            m.search_terms(),
+        );
+        Ok(m.reader_pending_gen.is_none() && m.reader_cache.contains(&key))
+    })?;
+    mail.reader_cache.invalidate_message(msg_a);
+
+    // Repeat rapidly: dispatch uncached Message A to the worker, then
+    // immediately switch to cached Message B (file-backed WebKit path).
+    for _ in 0..8 {
+        mail.reader_cache.invalidate_message(msg_a);
+        mail.select(msg_a, true)?;
+        mail.select(msg_b, true)?;
+        // Let any canceled worker load finish and drain replies.
+        std::thread::sleep(Duration::from_millis(20));
+        mail.poll_reader()?;
+
+        assert_eq!(mail.selected.as_ref().map(|d| d.summary.id), Some(msg_b));
+        let html_path = url::Url::parse(&mail.html_url)?
+            .to_file_path()
+            .map_err(|()| anyhow::anyhow!("invalid html_url: {}", mail.html_url))?;
+        let html_contents = std::fs::read_to_string(&html_path)?;
+        assert!(
+            html_contents.contains("ACTIVE-MESSAGE-B")
+                && !html_contents.contains("STALE-MESSAGE-A"),
+            "canceled worker load must never overwrite active Message B HTML file"
+        );
+    }
+    Ok(())
+}

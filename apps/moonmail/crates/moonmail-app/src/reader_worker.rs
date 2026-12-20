@@ -13,7 +13,7 @@ use {
     crate::{
         fonts::ReaderFont,
         page,
-        reader_backend::{Native, NativePages, ReaderBackend, Renderer, WebKit},
+        reader_backend::{Native, NativePages, ReaderBackend, Renderer},
         reader_cache::{CachedDocument, CachedMessage, ReaderCache, ReaderCacheKey},
         reader_calendar, reader_highlight,
         reader_message::{self, ReaderMessage},
@@ -39,9 +39,6 @@ pub(crate) struct ReaderRequest {
     pub id: MessageId,
     pub renderer: Renderer,
     pub font: ReaderFont,
-    pub reader_dir: Option<PathBuf>,
-    pub write_files: bool,
-    pub revision: u64,
     pub search_terms: Vec<String>,
 }
 
@@ -59,8 +56,6 @@ pub(crate) enum PreparedDocument {
         style: Arc<str>,
         plain_fragment: Arc<str>,
         rich_fragment: Option<Arc<str>>,
-        plain_url: String,
-        html_url: String,
     },
 }
 
@@ -70,7 +65,6 @@ pub(crate) struct LoadedMessage {
     pub original: Option<Arc<[u8]>>,
     pub inspection: Result<ReaderMessage, String>,
     pub document: PreparedDocument,
-    pub revision: u64,
 }
 
 pub(crate) struct ReaderReply {
@@ -205,7 +199,6 @@ fn run(
                         style,
                         plain_fragment,
                         rich_fragment,
-                        ..
                     } => CachedDocument::Webkit {
                         style: Arc::clone(style),
                         plain: Arc::clone(plain_fragment),
@@ -299,9 +292,6 @@ fn run_prefetch(root: &Path, inbox: &mpsc::Receiver<PrefetchBatch>, cache: &Read
                 id,
                 renderer: batch.renderer,
                 font: batch.font.clone(),
-                reader_dir: None,
-                write_files: false,
-                revision: 0,
                 search_terms: batch.search_terms.clone(),
             };
             let start = Instant::now();
@@ -314,7 +304,6 @@ fn run_prefetch(root: &Path, inbox: &mpsc::Receiver<PrefetchBatch>, cache: &Read
                         style,
                         plain_fragment,
                         rich_fragment,
-                        ..
                     } => CachedDocument::Webkit {
                         style,
                         plain: plain_fragment,
@@ -456,7 +445,6 @@ fn load_message(
         original,
         inspection,
         document,
-        revision: request.revision,
     }))
 }
 
@@ -482,7 +470,7 @@ fn build_document(
                 .map_err(|error| -> String { match error {} })?
                 .map(Into::into);
             Ok(PreparedDocument::Native(NativePages {
-                revision: request.revision,
+                revision: 0,
                 plain: Some(plain.into()),
                 rich,
             }))
@@ -491,33 +479,10 @@ fn build_document(
             let style: Arc<str> = page::stylesheet(font).into();
             let plain_arc: Arc<str> = plain_fragment.into();
             let rich_arc: Option<Arc<str>> = rich_fragment.map(Into::into);
-            let (plain_url, html_url) = if request.write_files {
-                let Some(directory) = request.reader_dir.as_deref() else {
-                    return Err("Reader directory is missing".into());
-                };
-                let web = |alternative| WebKit {
-                    directory,
-                    alternative,
-                    revision: request.revision,
-                };
-                let plain_url = web("plain")
-                    .prepare(plain_fragment, font)
-                    .map_err(|error| error.to_string())?;
-                let html_url = rich_fragment
-                    .map(|fragment| web("message").prepare(fragment, font))
-                    .transpose()
-                    .map_err(|error| error.to_string())?
-                    .unwrap_or_default();
-                (plain_url, html_url)
-            } else {
-                (String::new(), String::new())
-            };
             Ok(PreparedDocument::Webkit {
                 style,
                 plain_fragment: plain_arc,
                 rich_fragment: rich_arc,
-                plain_url,
-                html_url,
             })
         },
     }

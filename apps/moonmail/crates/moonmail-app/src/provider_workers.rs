@@ -477,8 +477,10 @@ impl Mail {
         if self.reader_view_dirty || self.security.view(&loaded.detail).is_some() {
             self.prepare_reader(&loaded.detail)?;
         } else {
+            let revision = self.reader_revision.wrapping_add(1);
             match loaded.document {
-                crate::reader_worker::PreparedDocument::Native(pages) => {
+                crate::reader_worker::PreparedDocument::Native(mut pages) => {
+                    pages.revision = revision;
                     self.documents.replace(pages);
                     self.web_documents.replace(Default::default());
                     self.plain_url.clear();
@@ -488,21 +490,43 @@ impl Mail {
                     style,
                     plain_fragment,
                     rich_fragment,
-                    plain_url,
-                    html_url,
                 } => {
                     self.web_documents.replace(moonframe::WebDocumentPages {
-                        revision: loaded.revision,
+                        revision,
                         style,
-                        plain: Some(plain_fragment),
-                        rich: rich_fragment,
+                        plain: Some(Arc::clone(&plain_fragment)),
+                        rich: rich_fragment.clone(),
                     });
-                    self.plain_url = plain_url;
-                    self.html_url = html_url;
+                    if self.use_warm_webkit() {
+                        self.plain_url.clear();
+                        self.html_url.clear();
+                    } else {
+                        // All reader HTML file writes stay serialized on
+                        // `provider:mail` after generation checks so canceled
+                        // background loads can never overwrite the active file.
+                        let font = self.reader_font();
+                        let directory = self
+                            .reader_dir
+                            .as_ref()
+                            .context("Reader directory is missing")?
+                            .path();
+                        let web = |alternative| crate::reader_backend::WebKit {
+                            directory,
+                            alternative,
+                            revision,
+                        };
+                        use crate::reader_backend::ReaderBackend;
+                        self.plain_url = web("plain").prepare(&plain_fragment, &font)?;
+                        self.html_url = rich_fragment
+                            .as_deref()
+                            .map(|s| web("message").prepare(s, &font))
+                            .transpose()?
+                            .unwrap_or_default();
+                    }
                     self.documents.replace(Default::default());
                 },
             }
-            self.reader_revision = loaded.revision;
+            self.reader_revision = revision;
         }
         self.reader_view_dirty = false;
         let security = match loaded.original {
@@ -690,7 +714,6 @@ impl Mail {
             }
             let font = self.reader_font();
             let search_terms = self.search_terms();
-            let revision = self.reader_revision.wrapping_add(1);
             let cache_key = crate::reader_cache::ReaderCacheKey::new(
                 id,
                 self.preferences.reader_renderer,
@@ -706,39 +729,14 @@ impl Mail {
                     worker.cancel(self.reader_generation);
                 }
                 let document = match cached.document {
-                    crate::reader_cache::CachedDocument::Native(mut pages) => {
-                        pages.revision = revision;
+                    crate::reader_cache::CachedDocument::Native(pages) => {
                         crate::reader_worker::PreparedDocument::Native(pages)
                     },
                     crate::reader_cache::CachedDocument::Webkit { style, plain, rich } => {
-                        let (plain_url, html_url) = if self.use_warm_webkit() {
-                            (String::new(), String::new())
-                        } else {
-                            let directory = self
-                                .reader_dir
-                                .as_ref()
-                                .context("Reader directory is missing")?
-                                .path();
-                            let web = |alternative| crate::reader_backend::WebKit {
-                                directory,
-                                alternative,
-                                revision,
-                            };
-                            use crate::reader_backend::ReaderBackend;
-                            let plain_url = web("plain").prepare(&plain, &font)?;
-                            let html_url = rich
-                                .as_deref()
-                                .map(|s| web("message").prepare(s, &font))
-                                .transpose()?
-                                .unwrap_or_default();
-                            (plain_url, html_url)
-                        };
                         crate::reader_worker::PreparedDocument::Webkit {
                             style,
                             plain_fragment: plain,
                             rich_fragment: rich,
-                            plain_url,
-                            html_url,
                         }
                     },
                 };
@@ -748,7 +746,6 @@ impl Mail {
                     original: cached.original,
                     inspection: cached.inspection,
                     document,
-                    revision,
                 })?;
                 laps.lap("reader cache hit");
                 return self.finish_selection(id, anchor, was_unread, recount);
@@ -779,9 +776,6 @@ impl Mail {
                 id,
                 renderer: self.preferences.reader_renderer,
                 font,
-                reader_dir: self.reader_dir.as_ref().map(|dir| dir.path().to_owned()),
-                write_files: !self.use_warm_webkit(),
-                revision,
                 search_terms,
             };
             let dispatched = self
