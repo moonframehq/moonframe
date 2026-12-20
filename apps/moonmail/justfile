@@ -135,6 +135,10 @@ bench-reader:
     swiftc -O scripts/reader_bench.swift -o target/reader-bench/webkit-peer
     cargo --config 'profile.dev.package.moonmail-app.opt-level=3' run --locked -p moonmail-app --features capture -- reader-bench target/reader-bench target/reader-bench/webkit-peer
 
+# Time the mail snapshot with 1, 32 and 100 connected accounts; no network.
+bench-accounts:
+    cargo test --locked --release -p moonmail-app snapshot_with_many_accounts -- --ignored --nocapture
+
 bench-check:
     cargo bench --locked -p moonmail-bench --bench backends -- --test
 
