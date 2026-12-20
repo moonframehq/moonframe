@@ -1,3 +1,7 @@
+// keep-sorted start
+mod search;
+// keep-sorted end
+
 use {
     super::{cabinet::Catalog, controls::VIEW, player::Player},
     moonframe_core::{Data, SHELL},
@@ -28,6 +32,7 @@ struct Active {
 }
 
 struct Session {
+    search: search::Finder,
     runtime: DesktopRuntime,
     catalog: Arc<Catalog>,
     _watcher: Box<dyn Native>,
@@ -59,6 +64,7 @@ impl Session {
         )?;
         let watcher = catalog.watch(root, ui)?;
         Ok(Self {
+            search: search::Finder::new(&runtime, &catalog, ui),
             runtime,
             catalog,
             _watcher: watcher,
@@ -228,6 +234,10 @@ impl Session {
         let word = |k| msg.get(k).and_then(Data::as_str).ok_or(Error::Invalid);
         let action = word("action")?;
         match action {
+            "search" | "reveal" | "dismiss_search" => {
+                self.search
+                    .receive(&self.runtime, &self.catalog, ui, action, msg);
+            },
             "mount" | "unmount" => {
                 let active = self.active.as_ref().ok_or(Error::Stale)?;
                 if active.origin != ui.origin() {
@@ -307,6 +317,11 @@ impl Drop for Session {
 }
 
 impl Host {
+    #[cfg(test)]
+    pub(super) fn shelf(&self) -> Option<&moonframe_desktop::Shelf> {
+        self.session.as_ref().map(|s| s.runtime.shelf())
+    }
+
     pub fn new(root: PathBuf, silent: bool) -> Self {
         Self {
             root,

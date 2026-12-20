@@ -340,6 +340,11 @@ fn gpui_cabinet_and_detached_mod_window_share_transport_without_focus_theft(
     let mut detached = VisualTestContext::from_window(mod_handle, window.cx);
     settle_mod(&mut detached);
 
+    // Keep a real composition open in Cabinet through the detached
+    // controls' replies and the removal of the second window.
+    dispatch(&mut window, "shell", "open-search".into());
+    let search = desktop_input::Composition::begin(&mut window, "cabinet-filter", "Search");
+
     // Pause from detached ModWindow -> both windows agree on Paused.
     dispatch(
         &mut window,
@@ -360,6 +365,8 @@ fn gpui_cabinet_and_detached_mod_window_share_transport_without_focus_theft(
                 .and_then(|t| t.get("state").cloned())
                 == Some(Data::from("paused"))
     });
+
+    search.check(&mut window);
 
     // Seek to 72,000 from main window -> both views display 0:01.5 / 0:03.0.
     dispatch(
@@ -399,10 +406,14 @@ fn gpui_cabinet_and_detached_mod_window_share_transport_without_focus_theft(
         "{transport_text}"
     );
 
+    search.check(&mut window);
+
     // Close detached ModWindow -> unmounts `transport` cleanly while playback continues in main window.
     detached.update(|w, _| w.remove_window());
     window.settle();
     assert_eq!(window.cx.update(|_, cx| cx.windows().len()), 1);
+
+    search.check(&mut window);
 
     // Resume from main window still works after detached ModWindow closed.
     dispatch(
@@ -419,6 +430,14 @@ fn gpui_cabinet_and_detached_mod_window_share_transport_without_focus_theft(
             .and_then(|t| t.get("state").cloned())
             == Some(Data::from("playing"))
     });
+
+    search.commit(&mut window);
+    assert_eq!(
+        window.app.read_with(window.cx, |app, _| {
+            app.workspace.slot("shell").unwrap().state_field("query")
+        }),
+        Some(Data::from("🎵仮名xb"))
+    );
 
     // Stop cleanly before test exits.
     dispatch(

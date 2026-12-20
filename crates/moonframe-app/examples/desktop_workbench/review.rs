@@ -190,6 +190,16 @@ impl Review {
         if serial != self.serial || !self.actions().contains(&action) {
             return false;
         }
+        // A callback can already be queued when the palette takes focus.
+        // Leave the proposal intact until its buttons are visible again.
+        if let Some(Node::Stack(root)) = ws.slot(SHELL).and_then(|slot| slot.view())
+            && root
+                .children
+                .iter()
+                .any(|node| matches!(node, Node::Overlay(panel) if panel.open && panel.backdrop))
+        {
+            return false;
+        }
         let generation = ws.desktop_generation(SHELL);
         let live = generation.map(|g| (g, self.project.version()));
         let current = self.matches(ws)
