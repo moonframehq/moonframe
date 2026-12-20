@@ -19,9 +19,10 @@ Understanding a control must never give an agent permission to change it.
 
 ## Starting point
 
-Verified against Moonframe `3896f3c92` on 19 December 2026. The twelve
-planned API changes have landed. The remaining work is to make them work
-together, test the interaction with real windows and measure the result.
+At `8fb5b17c8`, Moonframe has merged the foundations through 16 and
+Meridian through M05 on main. The GPUI prototype and the nested River
+session run separately. The record-sleeve story above is the acceptance
+goal. The table records the parts you can already exercise.
 Numbers below describe the roadmap. GitHub PR numbers appear separately.
 
 | Landed on main | What works | Where the boundary is |
@@ -32,6 +33,10 @@ Numbers below describe the roadmap. GitHub PR numbers appear separately.
 | [10](https://github.com/moonframehq/moonframe/pull/471) | Authorized collections, bounded pages, watch recovery and Cabinet selection | Treat an unprovable identity as gone when restoring. |
 | [11](https://github.com/moonframehq/moonframe/pull/472) | Versioned sessions, private drafts, save conflicts, paused resume and Cabinet tabs | Hosts still have to opt in and place views. Access requires fresh authorization. |
 | [12](https://github.com/moonframehq/moonframe/pull/473) and [v2](https://github.com/moonframehq/moonframe/pull/455) | Separate histories, explanation, review, verification and undo | Layout publishing in this example is confined to temporary projects. |
+| [13](https://github.com/moonframehq/moonframe/pull/476) and [14](https://github.com/moonframehq/moonframe/pull/479) | Trusted app discovery, explicit command offers and a working [Listening Room](../examples/desktop-workbench/README.md) | The workbench launches its own Unix playback child. |
+| [15](https://github.com/moonframehq/moonframe/pull/486) and [16](https://github.com/moonframehq/moonframe/pull/487) | Detachable live controls and [per-app restore](../crates/moonframe-desktop/examples/app_sessions.rs) | Hosts provide placement and fresh authorization. The restore example uses synthetic displays. |
+| [M01](https://github.com/moonframehq/moonframe/pull/475), [M02](https://github.com/moonframehq/moonframe/pull/478) and [M05](https://github.com/moonframehq/moonframe/pull/489) | [Meridian](../examples/meridian/README.md) shares one layout model across its two screens. Launch a window, stage a clip and pin the recorder in Artwork. | One GPUI window. Restoring a tool slot requires a fresh connection. |
+| [M03](https://github.com/moonframehq/moonframe/pull/477) and [M04](https://github.com/moonframehq/moonframe/pull/485) | [Nested River](../meridian/river/README.md) moves and clips real clients and transfers GTK text. | Grabbed popups can cross the seam and receive input. Focus the GTK source before dragging. |
 
 Start with the [API contracts](../docs/desktop-commands.md),
 [undo and restoration](../docs/desktop-workflow.md) and
@@ -54,9 +59,13 @@ dependency belongs exclusively in the Linux adapter.
 | M02 | M01 | Interactive Moonframe prototype with two live screens. Pull down the front one, act on the exposed area, cancel or rotate with keys. Text, selection and focus follow the same model as pointer hits. |
 | M03 | M01 | Run a minimal window manager under nested River. Map, focus and close real clients, with no dependency on a Moonframe client or a real login session. Capture the protocol version and a reproducible smoke test. |
 
-Work on 13 and M01 can start independently. M02 and M03 both consume M01.
-Keep each review limited to its own change. Merge the two foundations before
-their dependents, updating bases and retesting if ancestry changes.
+## Review a live change
+
+In [Listening Room](../examples/desktop-workbench/README.md), try step 4
+below with Cabinet's row height. Check both the decline and acceptance paths.
+After applying the change, edit the draft and seek again before undoing.
+The trusted host owns the decision. Publishing changes one setting in the
+running project. It grants no filesystem or source-editing authority.
 
 ## What follows
 

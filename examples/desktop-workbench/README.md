@@ -53,6 +53,46 @@ Paused views get a snapshot immediately. Hidden views get only the information
 needed to request **Show**. Old messages cannot operate the replacement mount.
 Restoring saved state never initiates this handshake.
 
+## Review Cabinet while writing
+
+Start Pacific, detach its controls and pause. Click in Listening notes and
+type a line. Keep the insertion point there. In the main window use
+Command + Shift on macOS or Control + Shift on Linux with each letter below.
+The header also has buttons for each available step.
+
+1. **E** explains why Cabinet uses roomy 40 px rows. **R** previews 28 px
+   rows on the current recordings. **N** declines and returns to 40 px.
+2. Press **E**, **R**, then **Y** to apply. Wait for **Compact verified**.
+3. Seek five seconds in Player or the detached controls and type more.
+   With the main window active, **R** previews undo. **N** keeps compact
+   rows. **R** then **Y** restores the original spacing.
+4. Check **Undo verified**, the newer text, selection and Player position.
+   Resume in the same detached controls. The layout resets on relaunch.
+
+![Reviewing compact rows alongside an edited draft and paused track](../../docs/screenshots/desktop-workbench/17-review.png)
+
+### What approval changes
+
+Only Cabinet's row height in this running project. The Rust host owns the
+buttons, shortcuts, pending decision and one layout undo receipt. The
+`room_layout` provider publishes display data and ignores all messages.
+Preview draws the alternate height without changing the committed setting.
+The review accepts no paths, source, arbitrary sizes, URLs or remote
+commands. It has no disk publisher. The launcher's profile staging, Notes
+draft recovery and explicit Save remain separate. Use the bundled shell in
+one main window with a trusted local profile. This example does not defend
+against replacement of the host or deceptive overlays by local code.
+
+The host checks the staged shell path, loaded generation, current proposal,
+layout revision and the requested heights of all live rows. A decision is
+single-use. A reload during review requires a fresh preview. Cabinet needs
+at least one listed file to verify the layout. The post-change check reads
+the new Luau view tree after the host strip receives updated props. It
+cannot attest to OS presentation. If the provider restarts during the
+check, **Check rows** retries verification. If it fails after publication,
+check the rows before acting again. An applied change retains its undo.
+Only the Cabinet `UndoHistory` moves. No workspace snapshot is replayed.
+
 ## Keyboard
 
 Use Command on macOS or Control on Linux as the modifier.
@@ -61,6 +101,8 @@ Use Command on macOS or Control on Linux as the modifier.
 | --- | --- |
 | Up / Down | Select previous / next Cabinet row |
 | D / Enter | Stage / play selection |
+| Shift E / Shift R | Explain Cabinet / preview compact rows or undo |
+| Shift N / Shift Y | Close or decline / approve the displayed preview |
 | Shift D | Detach or reattach controls |
 | Shift H | Hide or show the detached transport |
 | Shift P | Pause or resume in either window |
@@ -100,6 +142,17 @@ an existing directory and run the capture command above with the filter
 `live_controls`. The test feeds each real view its current in-memory state
 under a capture-only initializer. It checks keyboard mappings, window
 requests and close callbacks in the workspace. It does not open OS windows.
+
+For the review image, set `REVIEW_SHOT` to an output PNG and use the
+`review_cabinet_while_typing_and_seeking` filter with the capture build.
+The test supplies live state and the current provider projection under
+the capture entry's own key. The headless entry omits shell metadata
+and the native header buttons, which `render_entry` cannot register.
+The header keeps the space for the native strip. The test checks all
+three rows, Player and the draft at 1040 × 656 and 1280 × 720 during
+explanation and preview. A separate GPUI
+test exercises a native shortcut and click with a focused handle. Verify physical
+keyboard, cursor, IME and pointer behavior in a normal window.
 
 Run `progress_view_bench -- --ignored --nocapture` as the test filter and
 arguments to time 500 progress messages through Luau. Set `WORKBENCH_BASELINE`
