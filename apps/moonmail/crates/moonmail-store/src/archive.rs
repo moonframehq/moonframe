@@ -402,6 +402,7 @@ impl Archive {
             transaction.execute_batch(include_str!("jmap_expunge.sql"))?;
         }
         // Additive tables without a schema version of their own.
+        transaction.execute_batch(include_str!("agents.sql"))?;
         transaction.execute_batch(include_str!("mute.sql"))?;
         transaction.execute_batch(include_str!("spamsieve.sql"))?;
         transaction.commit()?;

@@ -145,6 +145,9 @@ pub(super) struct Outside {
     /// and given only to its card: an agent can compute a draft's digest,
     /// but not this, so it cannot answer its own request.
     keys: std::cell::RefCell<HashMap<i64, String>>,
+    /// Newly created or rotated agent API key shown once in Settings, kept
+    /// only in RAM until dismissed and never persisted.
+    pub(super) revealed_key: Option<(String, secrecy::SecretString)>,
 }
 
 impl Mail {
@@ -457,11 +460,13 @@ impl Mail {
                 approvals.push(approval);
             }
         }
-        snapshot["agent"] = json!({
+        let mut agent = json!({
             "dir": self.outside.agent_dir.as_ref().map(|dir| dir.display().to_string()),
             "activity": self.outside.recent,
             "approvals": approvals,
         });
+        self.agent_settings_snapshot(&mut agent)?;
+        snapshot["agent"] = agent;
         Ok(())
     }
 }

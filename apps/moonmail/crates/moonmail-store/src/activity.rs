@@ -22,6 +22,12 @@ pub struct Activity {
     /// It succeeded; otherwise `summary` says why not.
     pub ok: bool,
     pub summary: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    pub reversible: bool,
+    pub undone: bool,
 }
 
 /// A call to log.
@@ -66,7 +72,11 @@ impl Archive {
     /// Entries after `after`, oldest first, at most `limit`.
     pub fn activity_after(&self, after: i64, limit: usize) -> Result<Vec<Activity>> {
         let mut query = self.connection.prepare(
-            "SELECT id,at,source,tool,writes,ok,summary FROM activity WHERE id>?1 ORDER BY id LIMIT ?2",
+            "SELECT a.id,a.at,a.source,a.tool,a.writes,a.ok,a.summary,
+                    aa.action_id,aa.agent_id,COALESCE(aa.reversible,0),aa.undone_at IS NOT NULL
+             FROM activity a
+             LEFT JOIN agent_actions aa ON aa.activity_id=a.id
+             WHERE a.id>?1 ORDER BY a.id LIMIT ?2",
         )?;
         Ok(query
             .query_map(params![after, limit.min(1000) as i64], |row| {
@@ -78,6 +88,10 @@ impl Archive {
                     writes: row.get(4)?,
                     ok: row.get(5)?,
                     summary: row.get(6)?,
+                    action_id: row.get(7)?,
+                    agent_id: row.get(8)?,
+                    reversible: row.get::<_, i64>(9)? != 0,
+                    undone: row.get::<_, i64>(10)? != 0,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?)

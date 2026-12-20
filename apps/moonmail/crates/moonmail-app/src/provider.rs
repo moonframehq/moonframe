@@ -26,6 +26,8 @@ mod account_settings;
 mod accounts;
 #[path = "provider_actions.rs"]
 mod actions;
+#[path = "provider_agent_settings.rs"]
+mod agent_settings;
 #[path = "provider_attachments.rs"]
 mod attachments;
 #[path = "provider_background.rs"]

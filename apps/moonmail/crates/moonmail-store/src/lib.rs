@@ -1,6 +1,7 @@
 //! Durable local archive and rebuildable projections.
 // keep-sorted start
 mod activity;
+mod agents;
 mod archive;
 mod blobs;
 mod correspondents;
@@ -55,6 +56,11 @@ mod writer;
 
 pub use {
     activity::{Activity, Call},
+    agents::{
+        ACTION_ID_PREFIX, AGENT_KEY_PREFIX, AgentActionRecord, AgentPreset, AgentRecord,
+        Capability, CapabilitySet, generate_agent_key, hash_agent_key, valid_action_id,
+        valid_key_shape,
+    },
     archive::{
         Archive, IncomingMessage, IndexWork, SCHEMA_VERSION, StoredMime, WalCheckpoint,
         display_text,

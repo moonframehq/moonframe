@@ -11,6 +11,8 @@ mod file_export;
 mod fonts;
 mod forward;
 mod history;
+#[cfg(test)]
+mod keymap_lint;
 mod layout;
 #[cfg(any(target_os = "linux", test))]
 mod linux_menu;
@@ -124,8 +126,9 @@ fn run() -> Result<ExitCode> {
         },
         Some("agent") => return Ok(agent::cli::run(&root, &args[1..])),
         Some("mcp") => {
+            let key = agent::mcp::parse_key(&args[1..])?;
             let stdin = std::io::stdin();
-            agent::mcp::serve(&root, stdin.lock(), std::io::stdout().lock())?;
+            agent::mcp::serve_with_key(&root, key, stdin.lock(), std::io::stdout().lock())?;
             return Ok(ExitCode::SUCCESS);
         },
         _ => {},

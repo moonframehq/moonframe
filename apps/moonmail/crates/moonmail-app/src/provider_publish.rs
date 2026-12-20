@@ -172,6 +172,9 @@ impl Mail {
             }
         }
         snapshot["outbox_more"] = json!(outbox.next.is_some());
+        snapshot["keymap"] = json!(moonmail_core::keymap::snapshot(
+            moonmail_core::keymap::Platform::current()
+        ));
         laps.lap("inbox+outbox rows");
         self.outside_snapshot(&mut snapshot)?;
         self.sender_snapshot(&mut snapshot)?;

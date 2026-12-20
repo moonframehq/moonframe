@@ -2,6 +2,7 @@
 
 // keep-sorted start
 mod attachments;
+pub mod keymap;
 mod keywords;
 mod mail;
 mod mime;
