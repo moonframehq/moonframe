@@ -16,6 +16,7 @@ mod error;
 mod folder_operations;
 mod folders;
 mod forwarding;
+pub mod gmail_rest;
 pub mod graph;
 mod identities;
 mod idle;

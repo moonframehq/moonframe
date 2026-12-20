@@ -277,6 +277,11 @@ impl<C: CredentialStore> Auth<C> {
                     "Microsoft accounts do not support JMAP",
                 ));
             },
+            crate::Transport::GmailRest => {
+                return Err(AuthError::Protocol(
+                    "Microsoft accounts do not support Gmail REST",
+                ));
+            },
         };
         self.authorize_desktop(Provider::Microsoft, email, email, false, scope)
     }

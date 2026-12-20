@@ -31,6 +31,12 @@ pub enum Error {
         #[from]
         crate::DeliveryError<crate::jmap_submission::SubmissionError, moonmail_store::BlobError>,
     ),
+    #[error(transparent)]
+    GmailRest(#[from] crate::gmail_rest::GmailError),
+    #[error(transparent)]
+    GmailRestDelivery(
+        #[from] crate::DeliveryError<crate::gmail_rest::SubmissionError, moonmail_store::BlobError>,
+    ),
     #[error("mail connection failed")]
     Imap(#[from] imap::Error),
     #[error("TLS connection failed")]
@@ -130,6 +136,16 @@ impl Error {
             ) => true,
             Self::Jmap(crate::jmap::JmapError::Http(e)) => {
                 e.is_timeout()
+                    || e.status()
+                        .is_some_and(|s| s.is_server_error() || s.as_u16() == 429)
+            },
+            Self::GmailRest(
+                crate::gmail_rest::GmailError::RateLimited { .. }
+                | crate::gmail_rest::GmailError::ServerFailure,
+            ) => true,
+            Self::GmailRest(crate::gmail_rest::GmailError::Http(e)) => {
+                e.is_timeout()
+                    || e.is_connect()
                     || e.status()
                         .is_some_and(|s| s.is_server_error() || s.as_u16() == 429)
             },

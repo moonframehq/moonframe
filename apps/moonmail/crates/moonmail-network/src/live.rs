@@ -112,6 +112,21 @@ impl LiveAccount {
         })
     }
 
+    /// Start a live account worker driven by a caller-provided Gmail REST v1 client.
+    pub fn start_gmail_rest_with(
+        root: PathBuf,
+        email: String,
+        minutes: u16,
+        connect: impl Fn() -> Result<crate::gmail_rest::Client> + Send + 'static,
+    ) -> Result<Self> {
+        let manual = minutes == 0;
+        Self::spawn(minutes, manual, move |owner| {
+            owner.run_loop(manual, |failures| {
+                owner.connected_gmail_rest_with(&root, &email, None, &connect, failures)
+            });
+        })
+    }
+
     /// Start a live Microsoft Graph worker with a caller-provided connector.
     pub fn start_graph_with(
         root: PathBuf,
@@ -157,7 +172,11 @@ impl LiveAccount {
     ) -> Result<Self> {
         let (events, receiver) = mpsc::channel();
         let control = Arc::new(Control {
-            command: Arc::new(AtomicU8::new(if manual { NONE } else { SYNC })),
+            command: Arc::new(AtomicU8::new(if manual {
+                NONE
+            } else {
+                SYNC
+            })),
             minutes: AtomicU16::new(minutes),
             requested: AtomicBool::new(false),
             focused: Mutex::new(None),
@@ -185,19 +204,24 @@ impl LiveAccount {
         self.signal(STOP);
         let _ = self.worker.take();
     }
+
     pub fn finished(&self) -> bool {
         self.worker.as_ref().is_none_or(JoinHandle::is_finished)
     }
+
     pub fn events(&self) -> impl Iterator<Item = LiveStatus> + '_ {
         self.events.try_iter()
     }
+
     pub fn sync(&self) {
         self.control.requested.store(true, Ordering::Release);
         self.signal(SYNC);
     }
+
     pub fn pause(&self) {
         self.signal(PAUSE);
     }
+
     pub fn flush(&self) {
         if self
             .control
@@ -210,6 +234,7 @@ impl LiveAccount {
             self.wake();
         }
     }
+
     /// Prioritize syncing `folder`: preempts background backfill during a pass
     /// and refreshes the folder right away when the worker is Idle, Waiting, or Manual.
     pub fn focus(&self, folder: impl Into<String>) {
@@ -226,6 +251,7 @@ impl LiveAccount {
             self.wake();
         }
     }
+
     /// Clear any pending folder focus (for example when navigating away).
     pub fn clear_focus(&self) {
         self.control.focus_generation.fetch_add(1, Ordering::AcqRel);
@@ -233,16 +259,19 @@ impl LiveAccount {
             *guard = None;
         }
     }
+
     pub fn interval(&self, minutes: u16) {
         if self.control.minutes.swap(minutes, Ordering::AcqRel) != minutes {
             self.flush();
         }
     }
+
     fn wake(&self) {
         if let Some(worker) = &self.worker {
             worker.thread().unpark();
         }
     }
+
     fn signal(&self, command: u8) {
         // STOP is terminal: never let a concurrent sync/pause overwrite it.
         let _ = self
@@ -268,9 +297,11 @@ impl Control {
     fn command(&self) -> u8 {
         self.command.load(Ordering::Acquire)
     }
+
     fn pending_focus(&self) -> Option<(u64, String)> {
         self.focused.lock().ok().and_then(|guard| guard.clone())
     }
+
     fn complete_focus(&self, generation: u64) {
         if let Ok(mut guard) = self.focused.lock()
             && guard
@@ -280,9 +311,11 @@ impl Control {
             *guard = None;
         }
     }
+
     fn emit(&self, status: LiveStatus) {
         let _ = self.events.send(status);
     }
+
     fn run_loop(&self, manual: bool, mut connected: impl FnMut(&mut u32) -> Result<()>) {
         if manual {
             self.emit(LiveStatus::Manual);
@@ -320,7 +353,11 @@ impl Control {
                 // failure now rather than after the backoff. A permanent one,
                 // such as a refused password, waits for an explicit Sync so
                 // filing mail never repeats a failing sign-in.
-                let wake = if deadline.is_some() { FLUSH } else { SYNC };
+                let wake = if deadline.is_some() {
+                    FLUSH
+                } else {
+                    SYNC
+                };
                 while self.command() < wake {
                     if let Some(end) = deadline {
                         if Instant::now() >= end {
@@ -411,6 +448,68 @@ impl Control {
                         }
                     })?);
                 }
+                self.emit(LiveStatus::Waiting);
+                let end = Instant::now() + Duration::from_secs(u64::from(minutes) * 60);
+                while self.command() == NONE && Instant::now() < end {
+                    thread::park_timeout(end.saturating_duration_since(Instant::now()));
+                }
+            }
+        }
+    }
+
+    fn connected_gmail_rest_with(
+        &self,
+        root: &Path,
+        email: &str,
+        writer: Option<ArchiveWriterHandle>,
+        connect: &impl Fn() -> Result<crate::gmail_rest::Client>,
+        failures: &mut u32,
+    ) -> Result<()> {
+        if self
+            .command
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |c| {
+                (c < PAUSE).then_some(NONE)
+            })
+            .is_err()
+        {
+            return Ok(());
+        }
+        let client = connect()?;
+        let mut store = SyncStore::open(root, writer)?;
+        {
+            let account = email.to_owned();
+            store.write_low("invalidate_jmap", move |archive| {
+                archive.invalidate_jmap(&account)
+            })?;
+        }
+        let blobs = moonmail_store::FileBlobs::new(root);
+        loop {
+            if self
+                .command
+                .try_update(Ordering::AcqRel, Ordering::Acquire, |c| {
+                    (c < PAUSE).then_some(NONE)
+                })
+                .is_err()
+            {
+                return Ok(());
+            }
+            self.emit(LiveStatus::Syncing);
+            let result = client.sync_store(
+                email,
+                &mut store,
+                &blobs,
+                |_| {},
+                || self.command() >= PAUSE,
+            );
+            result?;
+            *failures = 0;
+            let minutes = self.minutes.load(Ordering::Acquire);
+            if minutes == 0 {
+                self.emit(LiveStatus::Manual);
+                while self.command() == NONE {
+                    thread::park();
+                }
+            } else {
                 self.emit(LiveStatus::Waiting);
                 let end = Instant::now() + Duration::from_secs(u64::from(minutes) * 60);
                 while self.command() == NONE && Instant::now() < end {
@@ -522,6 +621,15 @@ impl Control {
                 failures,
             );
         }
+        if account.transport == crate::Transport::GmailRest {
+            return self.connected_gmail_rest_with(
+                root,
+                &account.email,
+                writer,
+                &|| crate::gmail_rest::Client::connect_live(account),
+                failures,
+            );
+        }
         if account.transport == crate::Transport::Graph {
             return self.connected_graph_with(
                 root,
@@ -541,6 +649,7 @@ impl Control {
             let email = account.email.clone();
             store.write_low("invalidate_jmap", move |archive| {
                 archive.invalidate_jmap(&email)?;
+                archive.invalidate_gmail_rest(&email)?;
                 archive.invalidate_graph(&email)
             })?;
         }

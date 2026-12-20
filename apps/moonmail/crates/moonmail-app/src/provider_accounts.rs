@@ -92,6 +92,9 @@ impl Mail {
             );
         }
         let password_login = action == "account_password";
+        if password_login && account.transport == moonmail_network::Transport::GmailRest {
+            bail!("Gmail REST requires Sign in with Google (OAuth)");
+        }
         self.launch(move |root, progress| {
             account.check_registration(&root)?;
             let auth = Auth::new(Keychain);
@@ -149,26 +152,31 @@ pub(super) fn configured(
             "" => account.transport,
             "imap" => moonmail_network::Transport::Imap,
             "jmap" => moonmail_network::Transport::Jmap,
+            "gmail_rest" => moonmail_network::Transport::GmailRest,
             "graph" => moonmail_network::Transport::Graph,
             _ => bail!("Unknown mail transport"),
         };
-        if account.transport == moonmail_network::Transport::Graph {
+        if account.transport == moonmail_network::Transport::GmailRest {
             account.sent_copy = moonmail_network::SentCopy::Server;
+        } else {
+            if account.transport == moonmail_network::Transport::Graph {
+                account.sent_copy = moonmail_network::SentCopy::Server;
+            }
+            account.imap_host = value("imap_host").to_owned();
+            account.smtp_host = value("smtp_host").to_owned();
+            account.imap_port = value("imap_port").parse().context("Invalid IMAP port")?;
+            account.smtp_port = value("smtp_port").parse().context("Invalid SMTP port")?;
+            account.imap_tls = tls("imap_tls")?;
+            account.smtp_tls = tls("smtp_tls")?;
+            account.imap_username = value("imap_username").to_owned();
+            account.smtp_username = value("smtp_username").to_owned();
+            account.sent_copy = match value("sent_copy") {
+                "append" => moonmail_network::SentCopy::Append,
+                "server" => moonmail_network::SentCopy::Server,
+                "" => account.sent_copy,
+                _ => bail!("Choose how Sent copies are saved"),
+            };
         }
-        account.imap_host = value("imap_host").to_owned();
-        account.smtp_host = value("smtp_host").to_owned();
-        account.imap_port = value("imap_port").parse().context("Invalid IMAP port")?;
-        account.smtp_port = value("smtp_port").parse().context("Invalid SMTP port")?;
-        account.imap_tls = tls("imap_tls")?;
-        account.smtp_tls = tls("smtp_tls")?;
-        account.imap_username = value("imap_username").to_owned();
-        account.smtp_username = value("smtp_username").to_owned();
-        account.sent_copy = match value("sent_copy") {
-            "append" => moonmail_network::SentCopy::Append,
-            "server" => moonmail_network::SentCopy::Server,
-            "" => account.sent_copy,
-            _ => bail!("Choose how Sent copies are saved"),
-        };
         if account.generic_jmap() {
             crate::account_setup::apply_jmap(&mut account, value)?;
         }

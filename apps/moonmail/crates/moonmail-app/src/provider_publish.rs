@@ -37,7 +37,11 @@ impl Mail {
         let related_loading =
             related.is_none() && self.anchor.is_some() && !keeping_previous_related;
         let related_more = related.as_ref().is_some_and(|page| page.next.is_some());
-        let related_payload = if include_rows { related } else { None };
+        let related_payload = if include_rows {
+            related
+        } else {
+            None
+        };
         let reader_detail = self.loaded_selected.as_ref().or(self.selected.as_ref());
         let (more, previous) = if self.is_date_ascending() {
             (self.query.before.is_some(), self.page.next.is_some())
@@ -197,15 +201,18 @@ impl Mail {
                 && let Some(role @ (MailboxRole::Trash | MailboxRole::Junk)) = folder.role
                 && archive.role_mailbox(&folder.account, role).ok() == Some(folder.id)
                 && (folder.epoch > 0
-                    || accounts.iter().any(|a| {
+                    || (accounts.iter().any(|a| {
                         a.email == folder.account
-                            && matches!(
-                                a.transport,
-                                moonmail_network::Transport::Jmap
-                                    | moonmail_network::Transport::Graph
-                            )
-                    }) && (archive.is_jmap_folder(folder.id)?
-                        || archive.is_graph_folder(folder.id)?))
+                            && a.transport == moonmail_network::Transport::Jmap
+                    }) && archive.is_jmap_folder(folder.id)?)
+                    || (accounts.iter().any(|a| {
+                        a.email == folder.account
+                            && a.transport == moonmail_network::Transport::GmailRest
+                    }) && archive.is_gmail_rest_folder(folder.id)?)
+                    || (accounts.iter().any(|a| {
+                        a.email == folder.account
+                            && a.transport == moonmail_network::Transport::Graph
+                    }) && archive.is_graph_folder(folder.id)?))
             {
                 let (upper, selected_uid) = archive.deletion_bounds(
                     folder.id,
