@@ -33,7 +33,19 @@ pub(super) fn run() -> Result<(), Box<dyn std::error::Error>> {
     // The supervisor supplies an already connected, nested socket on stdin.
     // Never resolve WAYLAND_DISPLAY, WAYLAND_SOCKET or a default display.
     let socket = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
-    socket.peer_addr()?;
+    let peer = socket.peer_addr()?;
+    let mut args = std::env::args_os().skip(1);
+    let mode = args.next();
+    let screens = mode.as_deref() == Some("--screens".as_ref());
+    let studio = mode.as_deref() == Some("--studio-smoke".as_ref());
+    let option = args.next();
+    let sleeve = screens && option.as_deref() == Some("--sleeve".as_ref());
+    if (option.is_some() && !sleeve)
+        || args.next().is_some()
+        || (mode.is_some() && !screens && !studio)
+    {
+        return Err("expected --screens [--sleeve] or --studio-smoke".into());
+    }
     let conn = Connection::from_socket(socket)?;
     let (globals, mut queue) = registry_queue_init::<Session>(&conn)?;
     let wm: Manager = globals.bind(&queue.handle(), 2..=6, ())?;
@@ -42,14 +54,33 @@ pub(super) fn run() -> Result<(), Box<dyn std::error::Error>> {
         Manager::interface().name,
         wm.version()
     );
+    let studio = if studio {
+        let display = peer
+            .as_pathname()
+            .filter(|p| p.is_absolute())
+            .ok_or("missing nested socket")?;
+        Some(crate::studio::Worker::new(display)?)
+    } else {
+        None
+    };
     let mut session = Session {
-        screens: std::env::args_os().nth(1).is_some_and(|a| a == "--screens"),
+        screens,
+        sleeve,
+        studio,
         ..Session::default()
     };
-    while !session.finished {
-        queue.blocking_dispatch(&mut session)?;
+    let result = (|| -> Result<(), Box<dyn std::error::Error>> {
+        while !session.finished {
+            queue.blocking_dispatch(&mut session)?;
+        }
+        conn.flush()?;
+        Ok(())
+    })();
+    // The compositor is finished before we wait for any child cleanup.
+    if let Some(worker) = session.studio.take() {
+        worker.finish()?;
     }
-    conn.flush()?;
+    result?;
     if session.unavailable {
         return Err("River already has a window manager".into());
     }
@@ -59,6 +90,8 @@ pub(super) fn run() -> Result<(), Box<dyn std::error::Error>> {
 #[derive(Default)]
 struct Session {
     screens: bool,
+    sleeve: bool,
+    studio: Option<crate::studio::Worker>,
     pull: pull::Pull,
     outputs: Vec<(Output, Rect)>,
     seats: Vec<Seat>,
@@ -301,7 +334,14 @@ impl Dispatch<Manager, ()> for Session {
                 s.needs_layout = true;
                 s.next_id += 1;
                 let key = WindowId(s.next_id);
-                s.requested = Some(key);
+                // Studio mode preserves focus on every new map, regardless of
+                // app_id. A seat interaction still selects any visible window.
+                if (s.studio.is_none() && !s.sleeve) || s.windows.is_empty() {
+                    s.requested = Some(key);
+                }
+                if let Some(worker) = &mut s.studio {
+                    worker.launch_once();
+                }
                 s.windows.push(Client {
                     id: key,
                     screen: if s.screens {
@@ -410,8 +450,19 @@ impl Dispatch<Seat, ()> for Session {
     ) {
         match event {
             seat::Event::WindowInteraction { window } => {
+                let target = s.windows.iter().find(|w| w.window == window);
+                // In the sleeve lab the exposed deck is a pointer tool. Keep
+                // typing in the visible front tile while borrowing its clip.
+                if s.sleeve
+                    && target.is_some_and(|w| w.screen == STUDIO)
+                    && s.layout
+                        .as_ref()
+                        .is_some_and(|l| l.front() == Some(DESK) && l.dragging())
+                {
+                    return;
+                }
                 s.needs_layout = true;
-                s.requested = s.windows.iter().find(|w| w.window == window).map(|w| w.id);
+                s.requested = target.map(|w| w.id);
             },
             seat::Event::Removed => {
                 s.pull.remove(seat);
