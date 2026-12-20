@@ -44,6 +44,8 @@ pub struct FakeMessage {
 pub(super) struct State {
     pub(super) folders: Vec<FakeFolder>,
     pub(super) messages: HashMap<String, FakeMessage>,
+    /// Per-message Graph `changeKey` values (`id -> changeKey`).
+    pub(super) change_keys: HashMap<String, String>,
     /// Per-folder delta queue: `(folder_id -> (upserted_ids, removed_ids))`.
     pub(super) pending_delta: HashMap<String, (Vec<String>, Vec<String>)>,
     /// Issued delta tokens `(token -> folder_id)`.
@@ -69,6 +71,8 @@ pub struct FakeGraphServer {
     forbid_all: Arc<AtomicBool>,
     reject_next_draft: Arc<AtomicBool>,
     drop_after_draft_create: Arc<AtomicBool>,
+    fail_next_get_message: Arc<AtomicBool>,
+    drop_after_delete: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     handle: Option<thread::JoinHandle<()>>,
 }
@@ -133,6 +137,8 @@ impl FakeGraphServer {
         let forbid_all = Arc::new(AtomicBool::new(false));
         let reject_next_draft = Arc::new(AtomicBool::new(false));
         let drop_after_draft_create = Arc::new(AtomicBool::new(false));
+        let fail_next_get_message = Arc::new(AtomicBool::new(false));
+        let drop_after_delete = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
 
         let ctx = ServerContext {
@@ -151,6 +157,8 @@ impl FakeGraphServer {
             forbid_all: Arc::clone(&forbid_all),
             reject_next_draft: Arc::clone(&reject_next_draft),
             drop_after_draft_create: Arc::clone(&drop_after_draft_create),
+            fail_next_get_message: Arc::clone(&fail_next_get_message),
+            drop_after_delete: Arc::clone(&drop_after_delete),
         };
         let stop_flag = Arc::clone(&stop);
         let handle = thread::spawn(move || {
@@ -182,6 +190,8 @@ impl FakeGraphServer {
             forbid_all,
             reject_next_draft,
             drop_after_draft_create,
+            fail_next_get_message,
+            drop_after_delete,
             stop,
             handle: Some(handle),
         })
@@ -233,8 +243,29 @@ impl FakeGraphServer {
         if let Ok(mut s) = self.state.lock() {
             let folder = msg.folder_id.clone();
             let id = msg.id.clone();
+            s.id_seq += 1;
+            let ck = format!("ck-{}", s.id_seq);
+            s.change_keys.insert(id.clone(), ck);
             s.messages.insert(id.clone(), msg);
             s.pending_delta.entry(folder).or_default().0.push(id);
+        }
+    }
+
+    pub fn edit_draft_server_side(&self, id: &str, raw_mime: Vec<u8>) {
+        if let Ok(mut s) = self.state.lock()
+            && let Some(folder_id) = s.messages.get_mut(id).map(|m| {
+                m.raw_mime = raw_mime;
+                m.folder_id.clone()
+            })
+        {
+            s.id_seq += 1;
+            let ck = format!("ck-{}", s.id_seq);
+            s.change_keys.insert(id.to_owned(), ck);
+            s.pending_delta
+                .entry(folder_id)
+                .or_default()
+                .0
+                .push(id.to_owned());
         }
     }
 
@@ -326,6 +357,14 @@ impl FakeGraphServer {
     pub fn drop_after_next_draft_create(&self) {
         self.drop_after_draft_create.store(true, Ordering::Release);
     }
+
+    pub fn fail_next_get_message(&self) {
+        self.fail_next_get_message.store(true, Ordering::Release);
+    }
+
+    pub fn drop_after_next_delete(&self) {
+        self.drop_after_delete.store(true, Ordering::Release);
+    }
 }
 
 impl Drop for FakeGraphServer {
@@ -354,6 +393,8 @@ pub(super) struct ServerContext {
     forbid_all: Arc<AtomicBool>,
     pub(super) reject_next_draft: Arc<AtomicBool>,
     pub(super) drop_after_draft_create: Arc<AtomicBool>,
+    pub(super) fail_next_get_message: Arc<AtomicBool>,
+    pub(super) drop_after_delete: Arc<AtomicBool>,
 }
 
 struct InFlightGuard<'a>(&'a AtomicUsize);

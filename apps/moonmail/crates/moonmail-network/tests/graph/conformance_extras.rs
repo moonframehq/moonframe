@@ -578,3 +578,198 @@ fn large_folder_resumes_across_sync_passes_without_skipping_later_folders() -> T
     assert!(inbox_done.delta_link.is_some());
     Ok(())
 }
+
+#[cfg(not(feature = "read-only"))]
+#[test]
+fn draft_cleanup_recovers_after_read_failure_and_uncertain_delete() -> TestResult {
+    let server = FakeGraphServer::start("tok-cleanup-retry")?;
+    let dir = tempfile::tempdir()?;
+    let mut archive = Archive::open(dir.path())?;
+    let blobs = FileBlobs::new(dir.path());
+    let client = Client::with_base_url(server.base_url(), "tok-cleanup-retry".into())?
+        .with_write_access(writable_access()?);
+    client.sync(ACCOUNT, &mut archive, &blobs, |_| {}, || false)?;
+
+    // Upload two drafts, then discard both locally.
+    for id in ["cleanup-1", "cleanup-2"] {
+        archive.save_draft(&Draft {
+            id: id.into(),
+            account: ACCOUNT.into(),
+            recipients: "bob@example.test".into(),
+            subject: id.into(),
+            body: "body".into(),
+            ..Draft::default()
+        })?;
+    }
+    client.sync(ACCOUNT, &mut archive, &blobs, |_| {}, || false)?;
+    let r1 = archive
+        .graph_draft_remote(ACCOUNT, "cleanup-1")?
+        .ok_or("cleanup-1 remote missing")?;
+    let r2 = archive
+        .graph_draft_remote(ACCOUNT, "cleanup-2")?
+        .ok_or("cleanup-2 remote missing")?;
+
+    archive.discard_draft("cleanup-1")?;
+    // 1. Metadata GET fails with 500 before DELETE: cleanup must stay retryable.
+    server.fail_next_get_message();
+    assert!(
+        client
+            .sync(ACCOUNT, &mut archive, &blobs, |_| {}, || false)
+            .is_err()
+    );
+    assert!(server.message(&r1).is_some());
+    assert!(!archive.graph_draft_cleanups(ACCOUNT, 10)?.is_empty());
+
+    // Next sync retries and deletes r1 cleanly.
+    client.sync(ACCOUNT, &mut archive, &blobs, |_| {}, || false)?;
+    assert!(server.message(&r1).is_none());
+    assert!(archive.graph_draft_cleanups(ACCOUNT, 10)?.is_empty());
+
+    // 2. Uncertain DELETE (server deletes r2 then drops TCP before 204):
+    // next sync re-checks metadata (404) and settles the cleanup as done.
+    archive.discard_draft("cleanup-2")?;
+    server.drop_after_next_delete();
+    assert!(
+        client
+            .sync(ACCOUNT, &mut archive, &blobs, |_| {}, || false)
+            .is_err()
+    );
+    assert!(server.message(&r2).is_none());
+    assert!(!archive.graph_draft_cleanups(ACCOUNT, 10)?.is_empty());
+
+    client.sync(ACCOUNT, &mut archive, &blobs, |_| {}, || false)?;
+    assert!(archive.graph_draft_cleanups(ACCOUNT, 10)?.is_empty());
+    Ok(())
+}
+
+#[cfg(not(feature = "read-only"))]
+#[test]
+fn recovered_draft_with_attachments_stays_dirty_and_uploads_files() -> TestResult {
+    let server = FakeGraphServer::start("tok-recover-att")?;
+    let dir = tempfile::tempdir()?;
+    let mut archive = Archive::open(dir.path())?;
+    let blobs = FileBlobs::new(dir.path());
+    let client = Client::with_base_url(server.base_url(), "tok-recover-att".into())?
+        .with_write_access(writable_access()?);
+    client.sync(ACCOUNT, &mut archive, &blobs, |_| {}, || false)?;
+
+    let file_bytes = b"important-contract-bytes".to_vec();
+    let file_blob = blobs.draft_attachments().put(&file_bytes)?;
+    archive.save_draft(&Draft {
+        id: "draft-att-recover".into(),
+        account: ACCOUNT.into(),
+        recipients: "bob@example.test".into(),
+        subject: "Contract".into(),
+        body: "Attached".into(),
+        attachments: vec![DraftAttachment {
+            calendar_reply: false,
+            id: "att-1".into(),
+            name: "contract.txt".into(),
+            bytes: file_bytes.len() as u64,
+            blob: file_blob,
+        }],
+        ..Draft::default()
+    })?;
+
+    // Server commits POST /me/messages then drops connection before attachment upload.
+    server.drop_after_next_draft_create();
+    assert!(
+        client
+            .sync(ACCOUNT, &mut archive, &blobs, |_| {}, || false)
+            .is_err()
+    );
+    assert_eq!(server.messages_in_folder("fld-drafts").len(), 1);
+    assert!(
+        server.messages_in_folder("fld-drafts")[0]
+            .attachments
+            .is_empty()
+    );
+
+    // Pass 2: reconciles remote_uid via internetMessageId, keeping dirty=1 because
+    // the draft has attachments that were not uploaded yet.
+    client.sync(ACCOUNT, &mut archive, &blobs, |_| {}, || false)?;
+    assert!(
+        archive
+            .graph_draft_remote(ACCOUNT, "draft-att-recover")?
+            .is_some()
+    );
+    assert!(archive.dirty_draft(ACCOUNT, 0)?.is_some());
+
+    // Pass 3: updates the SAME remote draft in place and uploads its attachment.
+    client.sync(ACCOUNT, &mut archive, &blobs, |_| {}, || false)?;
+    let drafts = server.messages_in_folder("fld-drafts");
+    assert_eq!(drafts.len(), 1);
+    assert_eq!(drafts[0].attachments.len(), 1);
+    assert_eq!(drafts[0].attachments[0].1, "contract.txt");
+    assert_eq!(drafts[0].attachments[0].2, file_bytes);
+    assert!(archive.dirty_draft(ACCOUNT, 0)?.is_none());
+    Ok(())
+}
+
+#[cfg(not(feature = "read-only"))]
+#[test]
+fn outlook_draft_edits_refresh_clean_draft_and_preserve_dirty_local_edits() -> TestResult {
+    let server = FakeGraphServer::start("tok-outlook-edit")?;
+    let v1_mime = format!(
+        "From: {ACCOUNT}\r\nTo: alice@example.test\r\nSubject: Draft v1\r\nMessage-ID: <od-edit@contoso.test>\r\nDate: Fri, 04 Dec 2026 10:00:00 +0000\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nVersion 1 body\r\n"
+    )
+    .into_bytes();
+    server.add_message(FakeMessage {
+        id: "imm-od-edit".into(),
+        folder_id: "fld-drafts".into(),
+        is_read: true,
+        flagged: false,
+        categories: Vec::new(),
+        received_at: "2026-12-04T10:00:00Z".into(),
+        raw_mime: v1_mime,
+        is_draft: true,
+        subject: "Draft v1".into(),
+        body: "Version 1 body".into(),
+        attachments: Vec::new(),
+    });
+
+    let dir = tempfile::tempdir()?;
+    let mut archive = Archive::open(dir.path())?;
+    let blobs = FileBlobs::new(dir.path());
+    let client = Client::with_base_url(server.base_url(), "tok-outlook-edit".into())?
+        .with_write_access(writable_access()?);
+    client.sync(ACCOUNT, &mut archive, &blobs, |_| {}, || false)?;
+
+    let draft_id = archive.drafts(None, 50)?.rows[0].id.clone();
+    let d1 = archive.draft(&draft_id)?.ok_or("v1 draft missing")?;
+    assert_eq!(d1.subject, "Draft v1");
+    assert!(d1.body.contains("Version 1 body"));
+
+    // 1. User edits the draft in Outlook (same ImmutableId, new changeKey & MIME):
+    // clean local draft refreshes in place with new subject, recipient, and body.
+    let v2_mime = format!(
+        "From: {ACCOUNT}\r\nTo: alice@example.test, bob@example.test\r\nSubject: Draft v2 from Outlook\r\nMessage-ID: <od-edit@contoso.test>\r\nDate: Fri, 04 Dec 2026 10:05:00 +0000\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nVersion 2 edited in Outlook\r\n"
+    )
+    .into_bytes();
+    server.edit_draft_server_side("imm-od-edit", v2_mime);
+    client.sync(ACCOUNT, &mut archive, &blobs, |_| {}, || false)?;
+
+    let mut d2 = archive.draft(&draft_id)?.ok_or("v2 draft missing")?;
+    assert_eq!(d2.subject, "Draft v2 from Outlook");
+    assert!(d2.recipients.contains("bob@example.test"));
+    assert!(d2.body.contains("Version 2 edited in Outlook"));
+    assert!(archive.dirty_draft(ACCOUNT, 0)?.is_none());
+
+    // 2. Local dirty edit is preserved even if Outlook also changed remotely
+    // (tested in read-only mode so flush_drafts does not upload first).
+    d2.subject = "Local Unsaved Edit".into();
+    d2.body = "Local text".into();
+    archive.save_draft(&d2)?;
+    let v3_mime = format!(
+        "From: {ACCOUNT}\r\nTo: alice@example.test\r\nSubject: Outlook v3\r\nMessage-ID: <od-edit@contoso.test>\r\nDate: Fri, 04 Dec 2026 10:10:00 +0000\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nOutlook v3 body\r\n"
+    )
+    .into_bytes();
+    server.edit_draft_server_side("imm-od-edit", v3_mime);
+    let ro_client = Client::with_base_url(server.base_url(), "tok-outlook-edit".into())?;
+    ro_client.sync(ACCOUNT, &mut archive, &blobs, |_| {}, || false)?;
+
+    let preserved = archive.draft(&draft_id)?.ok_or("dirty draft missing")?;
+    assert_eq!(preserved.subject, "Local Unsaved Edit");
+    assert_eq!(preserved.body, "Local text");
+    Ok(())
+}

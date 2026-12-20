@@ -11,7 +11,8 @@ use {
     serde_json::Value,
 };
 
-const DELTA_SELECT: &str = "id,parentFolderId,isRead,flag,categories,receivedDateTime,isDraft";
+const DELTA_SELECT: &str =
+    "id,parentFolderId,isRead,flag,categories,receivedDateTime,isDraft,changeKey";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +35,8 @@ struct DeltaMessage {
     received_date_time: Option<String>,
     #[serde(default)]
     is_draft: Option<bool>,
+    #[serde(default)]
+    change_key: Option<String>,
     #[serde(rename = "@removed", default)]
     removed: Option<Value>,
 }
@@ -298,6 +301,21 @@ impl<F: Fn() -> bool> FolderSync<'_, '_, F> {
                     .filter_map(|c| canonical_keyword(c))
                     .collect();
                 if let Some(message) = handle.message {
+                    if let Some(raw) = downloaded {
+                        let account = self.account.to_owned();
+                        let remote = msg.id.clone();
+                        let change_key = msg.change_key.clone();
+                        self.store
+                            .write_low("refresh_graph_draft_content", move |archive| {
+                                archive.refresh_graph_draft_content(
+                                    &account,
+                                    &remote,
+                                    message,
+                                    raw,
+                                    change_key.as_deref(),
+                                )
+                            })?;
+                    }
                     observations.push(GraphObservation {
                         remote: msg.id.clone(),
                         message,
@@ -324,8 +342,11 @@ impl<F: Fn() -> bool> FolderSync<'_, '_, F> {
                     let origin = format!("graph:{}", msg.id);
                     let uid = handle.uid;
                     let kw = keywords.clone();
+                    let remote_for_ck = msg.id.clone();
+                    let change_key = msg.change_key.clone();
+                    let is_draft = msg.is_draft == Some(true);
                     let id = self.store.write_low("graph_ingest", move |archive| {
-                        archive.ingest_stored_with_keywords(
+                        let id = archive.ingest_stored_with_keywords(
                             IncomingMessage {
                                 account: &account,
                                 mailbox,
@@ -338,7 +359,16 @@ impl<F: Fn() -> bool> FolderSync<'_, '_, F> {
                                 raw,
                             },
                             &kw,
-                        )
+                        )?;
+                        if is_draft {
+                            archive.record_graph_draft_change_key(
+                                &account,
+                                &remote_for_ck,
+                                change_key.as_deref(),
+                                false,
+                            )?;
+                        }
+                        Ok(id)
                     })?;
                     observations.push(GraphObservation {
                         remote: msg.id.clone(),
@@ -375,7 +405,11 @@ impl<F: Fn() -> bool> FolderSync<'_, '_, F> {
         window: &[DeltaMessage],
         handles: &[GraphEmailHandle],
     ) -> Result<Vec<Option<StoredMime>>> {
-        let missing_count = handles.iter().filter(|h| h.message.is_none()).count();
+        let missing_count = window
+            .iter()
+            .zip(handles)
+            .filter(|(msg, handle)| needs_mime_download(msg, handle))
+            .count();
         let fetch_one = |msg: &DeltaMessage| -> Result<Option<StoredMime>> {
             match self.client.download_mime(&msg.id) {
                 Ok(raw) => Ok(Some(StoredMime::prepare(
@@ -394,7 +428,7 @@ impl<F: Fn() -> bool> FolderSync<'_, '_, F> {
                 .iter()
                 .zip(handles)
                 .map(|(msg, handle)| {
-                    if handle.message.is_none() {
+                    if needs_mime_download(msg, handle) {
                         fetch_one(msg)
                     } else {
                         Ok(None)
@@ -405,7 +439,7 @@ impl<F: Fn() -> bool> FolderSync<'_, '_, F> {
         std::thread::scope(|scope| {
             let mut jobs = Vec::with_capacity(window.len());
             for (msg, handle) in window.iter().zip(handles) {
-                let job = if handle.message.is_none() {
+                let job = if needs_mime_download(msg, handle) {
                     Some(std::thread::Builder::new().spawn_scoped(scope, || fetch_one(msg))?)
                 } else {
                     None
@@ -424,4 +458,10 @@ impl<F: Fn() -> bool> FolderSync<'_, '_, F> {
             results.into_iter().collect()
         })
     }
+}
+
+fn needs_mime_download(msg: &DeltaMessage, handle: &GraphEmailHandle) -> bool {
+    handle.message.is_none()
+        || (msg.is_draft == Some(true)
+            && (msg.change_key.is_none() || msg.change_key != handle.change_key))
 }

@@ -91,6 +91,8 @@ pub(super) struct MessageMeta {
     pub(super) parent_folder_id: Option<String>,
     #[serde(default)]
     pub(super) is_draft: Option<bool>,
+    #[serde(default)]
+    pub(super) change_key: Option<String>,
 }
 
 fn is_definite_draft_rejection(error: &GraphError) -> bool {
@@ -152,7 +154,7 @@ impl Client {
     pub(super) fn get_message_meta(&self, id: &str) -> Result<MessageMeta> {
         let mut url = self.endpoint(&["me", "messages", id])?;
         url.query_pairs_mut()
-            .append_pair("$select", "id,parentFolderId,isDraft");
+            .append_pair("$select", "id,parentFolderId,isDraft,changeKey");
         self.get_json(url, Service::Mail)
     }
 
@@ -268,12 +270,8 @@ impl Client {
                     return Err(crate::Error::Cancelled);
                 }
                 let op_id = op.id;
-                let claimed = store.write_low("claim_graph_draft_cleanup", move |archive| {
-                    archive.claim_graph_draft_cleanup(op_id)
-                })?;
-                if !claimed {
-                    continue;
-                }
+                // Re-check remote state before claiming so transient read/auth
+                // failures never strand the cleanup request.
                 let still_draft = match self.get_message_meta(&op.remote) {
                     Ok(meta) => meta.is_draft != Some(false),
                     Err(GraphError::NotFound) => false,
@@ -283,6 +281,12 @@ impl Client {
                     store.write_low("finish_graph_draft_cleanup", move |archive| {
                         archive.finish_graph_draft_cleanup(op_id, "done")
                     })?;
+                    continue;
+                }
+                let claimed = store.write_low("claim_graph_draft_cleanup", move |archive| {
+                    archive.claim_graph_draft_cleanup(op_id)
+                })?;
+                if !claimed {
                     continue;
                 }
                 match self.delete_message(access, &op.remote) {
@@ -296,7 +300,14 @@ impl Client {
                             archive.finish_graph_draft_cleanup(op_id, "unsupported")
                         })?;
                     },
-                    Err(error) => return Err(error.into()),
+                    Err(error) => {
+                        if is_definite_draft_rejection(&error) {
+                            store.write_low("requeue_graph_draft_cleanup", move |archive| {
+                                archive.requeue_graph_draft_cleanup(op_id)
+                            })?;
+                        }
+                        return Err(error.into());
+                    },
                 }
             }
         }
@@ -384,11 +395,22 @@ impl Client {
                     return Err(error.into());
                 },
             };
+            let change_key = self
+                .get_message_meta(&remote_id)
+                .ok()
+                .and_then(|meta| meta.change_key);
             let uid = {
                 let account_owned = account.to_owned();
                 let remote_owned = remote_id.clone();
                 store.write_low("graph_uid", move |archive| {
-                    archive.graph_uid(&account_owned, &remote_owned)
+                    let uid = archive.graph_uid(&account_owned, &remote_owned)?;
+                    archive.record_graph_draft_change_key(
+                        &account_owned,
+                        &remote_owned,
+                        change_key.as_deref(),
+                        false,
+                    )?;
+                    Ok(uid)
                 })?
             };
             let account_owned = account.to_owned();
@@ -462,8 +484,8 @@ impl Client {
             if let Some(upload_id) = source.upload {
                 let account_owned = account_email.to_owned();
                 let path = folder.path.clone();
-                if store.write_low("accept_graph_draft_upload", move |archive| {
-                    archive.accept_graph_draft_upload(&account_owned, &path, uid, &upload_id)
+                if store.write_low("reconcile_graph_draft_upload", move |archive| {
+                    archive.reconcile_graph_draft_upload(&account_owned, &path, uid, &upload_id)
                 })? {
                     continue;
                 }
@@ -484,6 +506,43 @@ impl Client {
             let path = folder.path.clone();
             store.write_low("import_remote_draft", move |archive| {
                 archive.import_remote_draft(&draft, &path, 0, uid)
+            })?;
+        }
+        // Refresh clean imported drafts whose remote content changed in Outlook,
+        // while preserving any dirty local edits.
+        let mut refresh_after = 0;
+        loop {
+            if stop() {
+                return Err(crate::Error::Cancelled);
+            }
+            let Some(source) = store.reader().refreshable_graph_draft(
+                account_email,
+                &folder.path,
+                folder.mailbox,
+                refresh_after,
+            )?
+            else {
+                break;
+            };
+            let uid = source.uid;
+            refresh_after = uid;
+            let Ok(raw) = blobs.get(&source.blob) else {
+                continue;
+            };
+            let Ok(draft) = crate::remote_drafts::decode(
+                &raw,
+                &account,
+                pattern.as_ref(),
+                source.body,
+                &attachments,
+                &identities,
+            ) else {
+                continue;
+            };
+            let account_owned = account_email.to_owned();
+            let path = folder.path.clone();
+            store.write_low("apply_graph_draft_refresh", move |archive| {
+                archive.apply_graph_draft_refresh(&account_owned, &path, uid, &draft)
             })?;
         }
         let account_owned = account_email.to_owned();

@@ -40,6 +40,13 @@ CREATE TABLE IF NOT EXISTS graph_draft_flags (
     is_draft INTEGER NOT NULL,
     PRIMARY KEY(account, remote)
 );
+CREATE TABLE IF NOT EXISTS graph_draft_revisions (
+    account TEXT NOT NULL,
+    remote TEXT NOT NULL,
+    change_key TEXT,
+    needs_refresh INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(account, remote)
+);
 CREATE TABLE IF NOT EXISTS graph_draft_cleanups (
     id INTEGER PRIMARY KEY,
     account TEXT NOT NULL,

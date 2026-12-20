@@ -251,8 +251,10 @@ fn handle_attachments(
             };
             s.id_seq += 1;
             let att_id = format!("att-{}", s.id_seq);
+            let ck = format!("ck-{}", s.id_seq);
             if let Some(msg) = s.messages.get_mut(id) {
                 msg.attachments.push((att_id.clone(), name, bytes));
+                s.change_keys.insert(id.to_owned(), ck);
                 write_json(stream, 201, &json!({ "id": att_id }));
             } else {
                 write_not_found(stream);
@@ -310,6 +312,7 @@ fn handle_messages(
         };
         s.id_seq += 1;
         let id = format!("imm-draft-{}", s.id_seq);
+        let ck = format!("ck-{}", s.id_seq);
         let subject = payload["subject"].as_str().unwrap_or("").to_owned();
         let text = payload["body"]["content"].as_str().unwrap_or("").to_owned();
         let rfc_id = payload["internetMessageId"]
@@ -320,6 +323,7 @@ fn handle_messages(
             "From: me@contoso.test\r\nSubject: {subject}\r\nMessage-ID: {rfc_id}\r\n\r\n{text}\r\n"
         )
         .into_bytes();
+        s.change_keys.insert(id.clone(), ck);
         s.messages.insert(
             id.clone(),
             FakeMessage {
@@ -409,9 +413,18 @@ fn handle_messages(
         && !id.contains('/')
     {
         if method == "GET" {
+            if ctx.fail_next_get_message.swap(false, Ordering::AcqRel) {
+                write_response(
+                    stream,
+                    500,
+                    &[],
+                    br#"{"error":{"code":"ErrorInternalServerError"}}"#,
+                );
+                return true;
+            }
             let Ok(s) = ctx.state.lock() else { return true };
             match s.messages.get(id) {
-                Some(m) => write_json(stream, 200, &message_json(m)),
+                Some(m) => write_json(stream, 200, &message_json(&s, m)),
                 None => write_not_found(stream),
             }
             return true;
@@ -424,7 +437,11 @@ fn handle_messages(
             let Ok(mut s) = ctx.state.lock() else {
                 return true;
             };
-            if let Some(m) = s.messages.get_mut(id) {
+            let next_ck = {
+                s.id_seq += 1;
+                format!("ck-{}", s.id_seq)
+            };
+            let updated = if let Some(m) = s.messages.get_mut(id) {
                 if let Some(read) = payload.get("isRead").and_then(Value::as_bool) {
                     m.is_read = read;
                 }
@@ -451,7 +468,13 @@ fn handle_messages(
                 {
                     m.body = content.to_owned();
                 }
-                let out = message_json(m);
+                Some(m.clone())
+            } else {
+                None
+            };
+            if let Some(m) = updated {
+                s.change_keys.insert(id.to_owned(), next_ck);
+                let out = message_json(&s, &m);
                 write_json(stream, 200, &out);
             } else {
                 write_not_found(stream);
@@ -463,11 +486,16 @@ fn handle_messages(
                 return true;
             };
             if let Some(msg) = s.messages.remove(id) {
+                s.change_keys.remove(id);
                 s.pending_delta
                     .entry(msg.folder_id)
                     .or_default()
                     .1
                     .push(id.to_owned());
+                drop(s);
+                if ctx.drop_after_delete.swap(false, Ordering::AcqRel) {
+                    return true;
+                }
                 write_response(stream, 204, &[], b"");
             } else {
                 write_not_found(stream);
@@ -529,7 +557,7 @@ fn handle_delta(stream: &mut TcpStream, ctx: &ServerContext, folder_id: &str, qu
             if let Some(m) = s.messages.get(&id)
                 && m.folder_id == folder_id
             {
-                items.push(message_json(m));
+                items.push(message_json(&s, m));
             }
         }
         for id in removals {
@@ -568,7 +596,7 @@ fn handle_delta(stream: &mut TcpStream, ctx: &ServerContext, folder_id: &str, qu
         .unwrap_or(&[])
         .iter()
         .take(page_size)
-        .map(message_json)
+        .map(|m| message_json(&s, m))
         .collect::<Vec<_>>();
     let next_skip = skip + slice.len();
     if next_skip < folder_msgs.len() {
@@ -613,7 +641,12 @@ fn folder_json(s: &State, f: &FakeFolder) -> Value {
     })
 }
 
-fn message_json(m: &FakeMessage) -> Value {
+fn message_json(s: &State, m: &FakeMessage) -> Value {
+    let change_key = s
+        .change_keys
+        .get(&m.id)
+        .map(String::as_str)
+        .unwrap_or("ck-0");
     json!({
         "id": m.id,
         "parentFolderId": m.folder_id,
@@ -622,6 +655,7 @@ fn message_json(m: &FakeMessage) -> Value {
         "categories": m.categories,
         "receivedDateTime": m.received_at,
         "isDraft": m.is_draft,
+        "changeKey": change_key,
     })
 }
 
