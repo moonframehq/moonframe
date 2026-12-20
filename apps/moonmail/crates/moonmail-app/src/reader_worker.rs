@@ -398,10 +398,10 @@ fn load_message(
         .unwrap_or_default();
     let remote: Arc<HashMap<String, String>> = Arc::default();
 
-    let rich = detail
-        .html
-        .as_deref()
-        .map(|html| page::sanitize_images(html, embedded, remote));
+    let rich = detail.html.as_deref().map(|html| match request.renderer {
+        Renderer::Native => page::sanitize_images_for_native(html, embedded, remote),
+        Renderer::Webkit => page::sanitize_images(html, embedded, remote),
+    });
 
     let empty_message = ReaderMessage::default();
     let message = inspection.as_ref().unwrap_or(&empty_message);

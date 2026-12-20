@@ -16,7 +16,7 @@ DESKTOP = (MAC, LINUX, "ubuntu-24.04-arm", "windows-2025")
 PRODUCTS = {
     # keep-sorted start
     "moonbase": DESKTOP,
-    "moonmail": (MAC, LINUX),
+    "moonmail": DESKTOP,
     "moonmap": DESKTOP,
     "moonmux": DESKTOP,
     "msgvault": DESKTOP,

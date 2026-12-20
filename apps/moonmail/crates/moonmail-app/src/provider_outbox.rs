@@ -14,6 +14,15 @@ pub(super) struct OutboxReader {
     documents: DocumentSlot,
 }
 
+#[cfg(test)]
+impl OutboxReader {
+    pub(super) fn document_html(&self) -> Option<String> {
+        self.documents
+            .read(self.revision, false)
+            .map(|doc| doc.html().to_owned())
+    }
+}
+
 impl Mail {
     pub fn with_outbox_documents(mut self, slot: DocumentSlot) -> Self {
         self.outbox_reader.documents = slot;

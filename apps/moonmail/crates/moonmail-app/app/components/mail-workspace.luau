@@ -749,7 +749,7 @@ return component {
 		local sync_status = sync.status or mail.status or "Opening local archive…"
 		local sync_schedule = sync.sync_schedule or mail.sync_schedule or ""
 		local status_bar = if is_zen then nil else ui.row { class = "status", height = 22, shrink = false, align = "center", ui.text { sync_status }, ui.spacer {}, ui.text { sync_schedule, tone = "muted" } }
-		local linux = app.window and app.window.platform == "linux"
+		local linux = app.window and (app.window.platform == "linux" or app.window.platform == "windows")
 		local zen_reading_mail = is_zen and state.pane == "mail" and state.zen_reading == true
 		local reader_msg = if zen_reading_mail then (mail.reader_selected or selected) else nil
 		local ctx = {
