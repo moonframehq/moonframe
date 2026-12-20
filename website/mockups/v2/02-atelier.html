@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moonframe v2 · 02 Atelier</title>
+<style>
+  :root {
+    --bg:#0d0e12; --bg2:#14161d; --panel:#191c24; --line:#ffffff16; --line-hi:#ffffff2c;
+    --ink:#f0ece3; --ink2:#b9b2a4; --dim:#7f7a70;
+    --copper:#e59247; --copper-dim:#e5924722; --mint:#6fd6a0; --sky:#7cb3f0; --gold:#f0c75e;
+    --serif:"Iowan Old Style","Palatino Linotype",Georgia,serif;
+    --sans:Inter,system-ui,-apple-system,sans-serif;
+    --mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  }
+  * { box-sizing:border-box; margin:0 }
+  html { scroll-behavior:smooth }
+  body { background:var(--bg); color:var(--ink); font:16px/1.65 var(--sans); -webkit-font-smoothing:antialiased;
+    background-image:radial-gradient(ellipse 900px 460px at 50% -120px,#e592471c,transparent 70%) }
+  a { color:inherit; text-decoration:none }
+  code { font:.84em var(--mono); background:#ffffff0d; padding:1px 6px; border-radius:4px; color:#f4d3a4 }
+  .wrap { max-width:1180px; margin:0 auto; padding:0 28px }
+
+  header { display:flex; align-items:center; justify-content:space-between; padding:20px 0; border-bottom:1px solid var(--line) }
+  .brand { display:flex; align-items:center; gap:10px; font:600 17px var(--sans); letter-spacing:-.01em }
+  .brand i { width:20px; height:20px; border-radius:5px; background:linear-gradient(135deg,#f4b252,#d4531f); display:block }
+  nav { display:flex; gap:22px; font-size:13.5px; color:var(--ink2) }
+  nav a:hover, nav a.on { color:var(--ink) }
+  nav .badge { padding:2px 8px; border:1px solid var(--copper); color:var(--copper); border-radius:999px; font:600 11px var(--mono) }
+
+  .hero { padding:76px 0 56px; text-align:center }
+  .eyebrow { display:inline-flex; gap:10px; align-items:center; font:600 11.5px var(--mono); letter-spacing:.12em; text-transform:uppercase; color:var(--copper); padding:5px 12px; border:1px solid #e5924744; border-radius:999px; background:var(--copper-dim) }
+  h1 { font:500 clamp(44px,6.4vw,78px)/1.02 var(--serif); letter-spacing:-.025em; margin:22px auto 0; max-width:900px }
+  h1 em { color:var(--copper); font-style:italic }
+  .deck { font-size:19px; line-height:1.55; color:var(--ink2); max-width:690px; margin:20px auto 0 }
+
+  /* Interactive 5-Pillar Horizon Selector */
+  .horizon { margin-top:46px; border:1px solid var(--line-hi); border-radius:16px; background:var(--bg2); overflow:hidden; text-align:left; box-shadow:0 30px 90px -40px #000 }
+  .h-tabs { display:grid; grid-template-columns:repeat(5,1fr); border-bottom:1px solid var(--line) }
+  .h-tabs button { padding:16px 14px; border:0; border-right:1px solid var(--line); background:transparent; color:var(--dim); text-align:left; cursor:pointer; font:13px var(--sans); transition:background .15s,color .15s }
+  .h-tabs button:last-child { border-right:0 }
+  .h-tabs button span { display:block; font:600 11px var(--mono); color:var(--copper); margin-bottom:4px }
+  .h-tabs button b { display:block; color:var(--ink2); font-weight:600 }
+  .h-tabs button:hover { background:#ffffff06 }
+  .h-tabs button.on { background:var(--panel); box-shadow:inset 0 -2px 0 var(--copper) }
+  .h-tabs button.on b { color:var(--ink) }
+  .h-body { display:grid; grid-template-columns:1.05fr 1.15fr; min-height:330px }
+  .h-copy { padding:28px 30px; border-right:1px solid var(--line); display:flex; flex-direction:column; justify-content:space-between }
+  .h-copy .tag { font:600 11px var(--mono); letter-spacing:.1em; text-transform:uppercase; color:var(--mint) }
+  .h-copy h2 { font:500 32px/1.15 var(--serif); margin:10px 0 12px }
+  .h-copy p { color:var(--ink2); font-size:15px }
+  .h-copy .foot { display:flex; gap:12px; align-items:center; padding-top:18px; margin-top:18px; border-top:1px solid var(--line); font:12px var(--mono); color:var(--dim) }
+  .h-stage { padding:22px; background:#0b0c10; display:flex; flex-direction:column; justify-content:center }
+
+  /* Bento Pillars below */
+  .section { padding:72px 0 0 }
+  .sec-k { font:600 11.5px var(--mono); letter-spacing:.12em; text-transform:uppercase; color:var(--copper); margin-bottom:8px }
+  .sec-h { font:500 clamp(28px,3.4vw,40px)/1.12 var(--serif); margin-bottom:28px }
+  .bento { display:grid; grid-template-columns:repeat(12,1fr); gap:18px }
+  .tile { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:24px; display:flex; flex-direction:column; gap:12px }
+  .c7 { grid-column:span 7 } .c5 { grid-column:span 5 } .c6 { grid-column:span 6 } .c4 { grid-column:span 4 } .c12 { grid-column:span 12 }
+  .tile .meta { display:flex; justify-content:space-between; font:600 11px var(--mono); letter-spacing:.09em; text-transform:uppercase; color:var(--copper) }
+  .tile .meta em { font-style:normal; color:var(--dim) }
+  .tile h3 { font:500 24px/1.2 var(--serif) }
+  .tile p { color:var(--ink2); font-size:14.5px }
+
+  /* Meridian dark interactive widget */
+  .mer { position:relative; height:250px; border-radius:10px; overflow:hidden; border:1px solid var(--line-hi); background:#0c1118; user-select:none }
+  .mer-rear { position:absolute; inset:0; padding:16px; display:flex; flex-direction:column; justify-content:space-between; background:radial-gradient(circle at 25% 20%,#1e3049,#0c1118 70%) }
+  .mer-front { position:absolute; inset:0; background:#1c1a17; border-top:2px solid var(--gold); box-shadow:0 -18px 40px #00000099; transition:transform .22s ease; display:flex; flex-direction:column }
+  .mer-front.drag { transition:none }
+  .mer-bar { display:flex; align-items:center; gap:10px; padding:8px 12px; background:#26231d; border-bottom:1px solid var(--line); cursor:ns-resize; font:600 12px var(--sans) }
+  .mer-bar .dot { width:8px; height:8px; border-radius:50%; background:var(--gold) }
+  .mer-bar span { margin-left:auto; font:11px var(--mono); color:var(--dim) }
+  .mer-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; padding:14px; flex:1 }
+  .mer-card { background:#131210; border:1px solid var(--line); border-radius:8px; padding:10px; font-size:12.5px; color:var(--ink2) }
+  .mer-btns { display:flex; gap:8px; margin-top:8px }
+  .mer-btns button { font:600 12px var(--mono); padding:6px 10px; border-radius:6px; border:1px solid var(--line-hi); background:var(--bg2); color:var(--ink2); cursor:pointer }
+  .mer-btns button.on { border-color:var(--gold); color:var(--gold) }
+
+  /* Replicant dark widget */
+  .rep-row { display:grid; grid-template-columns:1fr 1fr; gap:10px }
+  .rep-box { background:#101218; border:1px solid var(--line); border-radius:9px; padding:12px; font-size:12.5px }
+  .rep-box .top { display:flex; justify-content:space-between; font:600 11px var(--mono); color:var(--sky); margin-bottom:8px }
+  .rep-bar { height:5px; border-radius:99px; background:#ffffff14; overflow:hidden; margin:8px 0 }
+  .rep-bar i { display:block; height:100%; background:var(--copper); width:40%; transition:width .18s }
+  .rep-act { display:flex; gap:6px }
+  .rep-act button { font:600 11px var(--mono); padding:4px 8px; border-radius:5px; border:1px solid var(--line-hi); background:#1d212b; color:var(--ink); cursor:pointer }
+
+  /* Host pills */
+  .host-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:12px }
+  .host { background:#101218; border:1px solid var(--line); border-radius:10px; padding:16px }
+  .host b { display:block; font-size:15px; margin:6px 0 4px }
+  .host span { font:600 11px var(--mono); color:var(--mint) }
+  .host p { font-size:13px; color:var(--dim) }
+
+  footer { margin-top:76px; padding:26px 0 48px; border-top:1px solid var(--line); display:flex; justify-content:space-between; font:13px var(--mono); color:var(--dim) }
+  @media (max-width:920px) {
+    .h-tabs, .h-body, .host-grid, .rep-row { grid-template-columns:1fr }
+    .c7,.c5,.c6,.c4 { grid-column:span 12 }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a class="brand" href="#"><i></i>Moonframe</a>
+    <nav>
+      <a class="on" href="#">v2 Vision <span class="badge">5 pillars</span></a>
+      <a href="#">Apps</a>
+      <a href="#">Moondata</a>
+      <a href="#">Docs</a>
+      <a href="#">GitHub ↗</a>
+    </nav>
+  </header>
+
+  <section class="hero">
+    <span class="eyebrow">Moonframe v2 · Beyond Live Reload</span>
+    <h1>Software people and agents can <em>understand, compose, and keep.</em></h1>
+    <p class="deck">Not just an app toolkit — a native personal computing architecture where every window can explain itself, share live controls across apps, slide down to reveal another screen, and run at 120 Hz across desktop and mobile.</p>
+
+    <div class="horizon">
+      <div class="h-tabs" id="htabs">
+        <button class="on" data-i="0"><span>01 · RUNTIME</span><b>Undo the edit</b></button>
+        <button data-i="1"><span>02 · DESKTOP</span><b>Construction kit</b></button>
+        <button data-i="2"><span>03 · MERIDIAN</span><b>Live screens</b></button>
+        <button data-i="3"><span>04 · DATA &amp; TAILOR</span><b>Living software</b></button>
+        <button data-i="4"><span>05 · HOSTS</span><b>120 Hz native</b></button>
+      </div>
+      <div class="h-body">
+        <div class="h-copy">
+          <div>
+            <span class="tag" id="htag"></span>
+            <h2 id="htitle"></h2>
+            <p id="hdesc"></p>
+          </div>
+          <div class="foot" id="hfoot"></div>
+        </div>
+        <div class="h-stage" id="hstage"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <p class="sec-k">Architectural workbench</p>
+    <h2 class="sec-h">Five pillars, built in the open.</h2>
+    <div class="bento">
+      <div class="tile c7">
+        <div class="meta"><span>Pillar III · Meridian</span><em>M01–M03 · active PRs</em></div>
+        <h3>Pull down a live workbench to reveal the studio underneath.</h3>
+        <p>Drag the gold title edge below. <code>meridian-layout</code> owns screen stacking, clipping, hit-testing, and explicit focus — shared by a single-window Moonframe prototype and a nested River Wayland session.</p>
+        <div class="mer" id="a-mer">
+          <div class="mer-rear">
+            <div style="display:flex;justify-content:space-between;font:600 11px var(--mono);color:var(--sky)"><span>SCREEN 02 · SOUND STUDIO</span><span>LIVE BEHIND</span></div>
+            <div style="display:flex;gap:4px;height:44px;align-items:center" id="a-wave"></div>
+            <div style="font:12px var(--mono);color:#a7bdd8">Gulls.wav · 16.0s · system output · rear screen interactive</div>
+          </div>
+          <div class="mer-front" id="a-front">
+            <div class="mer-bar" id="a-grip"><i class="dot"></i>Low Tide · Artwork Workbench<span>↕ drag down</span></div>
+            <div class="mer-grid">
+              <div class="mer-card"><b style="color:var(--gold)">Sleeve Proof · Lagoon</b><p style="margin-top:6px;font-size:12px">Focus stays on Artwork until you explicitly click the studio above.</p></div>
+              <div class="mer-card"><b style="color:var(--ink)">Press Notes</b><p style="margin-top:6px;font-size:12px">Draft survives cycling, splitting, and resizing without losing cursor state.</p></div>
+            </div>
+          </div>
+        </div>
+        <div class="mer-btns">
+          <button class="on" data-m="0">Front</button>
+          <button data-m="48">Split 47%</button>
+          <button data-m="84">Studio</button>
+        </div>
+      </div>
+
+      <div class="tile c5">
+        <div class="meta"><span>Pillar II · Composable Desktop</span><em>Desktop 01–14</em></div>
+        <h3>Detachable live controls, zero leaked paths.</h3>
+        <p>Select a WAV in Cabinet, play it in an isolated Unix peer, then pause from Notes or seek from Player. One playback session, synchronized everywhere.</p>
+        <div class="rep-row">
+          <div class="rep-box">
+            <div class="top"><span>IN NOTES</span><span id="a-st1">PLAYING</span></div>
+            <b>Pacific.wav</b>
+            <div class="rep-bar"><i id="a-b1"></i></div>
+            <div class="rep-act"><button data-ap>Pause</button><button data-as="75">0:12</button></div>
+          </div>
+          <div class="rep-box">
+            <div class="top"><span>PLAYER</span><span id="a-st2">PLAYING</span></div>
+            <b>Pacific.wav</b>
+            <div class="rep-bar"><i id="a-b2"></i></div>
+            <div class="rep-act"><button data-ap>Pause</button><button data-as="25">0:04</button></div>
+          </div>
+        </div>
+        <p style="font:12px var(--mono);color:var(--dim);margin-top:auto">Scoped grants · Shared shelf · Owner-scoped undo · Silent draft recovery</p>
+      </div>
+
+      <div class="tile c6">
+        <div class="meta"><span>Pillar I · Semantic Runtime</span><em>v2 Tracks 1–8 · main</em></div>
+        <h3>Causal introspection &amp; reviewed edits.</h3>
+        <p>Attach any agent with <code>--agent</code> on GPUI or Rune. Asking <em>why</em> a file size disappeared returns exact width predicates, winning styles, and bounds — never permission to edit. Approved edits preview off-thread across every consumer and undo cleanly without rolling back your work.</p>
+      </div>
+
+      <div class="tile c6">
+        <div class="meta"><span>Pillar IV · Moondata &amp; Tailor</span><em>Studio + Local Activity</em></div>
+        <h3>Queryable local data &amp; apps that adapt privately.</h3>
+        <p><b>Moondata</b> joins CSV, SQLite, web APIs, and other Moonframe apps with SQLite caching and row lineage — zero LLM calls after creation. <b>Tailor</b> turns private local habits into Markdown memories and opt-in one-click polish.</p>
+      </div>
+
+      <div class="tile c12">
+        <div class="meta"><span>Pillar V · Multi-Host Native</span><em>8.33 ms @ 120 Hz · zero idle polling</em></div>
+        <h3>One checked Luau UI layer across desktop and mobile.</h3>
+        <div class="host-grid">
+          <div class="host"><span>DESKTOP · DEFAULT</span><b>GPUI 0.3</b><p>GPU-rendered macOS, Linux, Windows apps with NativeView webviews and zero-rerender animations.</p></div>
+          <div class="host"><span>DESKTOP · NATIVE</span><b>Rune</b><p>Second native renderer sharing the exact same Luau, causal explain, review, and desktop contracts.</p></div>
+          <div class="host"><span>APPLE · SWIFTPM</span><b>MoonKit</b><p>Compiles pure Luau views into typed native Swift layouts with row caching, shipped via SwiftPM.</p></div>
+          <div class="host"><span>ANDROID · COMPOSE</span><b>MoonKotlin</b><p>Runs the shared vendored Luau VM to produce native Kotlin &amp; Compose view trees.</p></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <span>MOONFRAME V2 · PERSONAL COMPUTING ARCHITECTURE</span>
+    <span>MOCKUP 02 · ATELIER</span>
+  </footer>
+</div>
+
+<script>
+const PILLARS = [
+  {
+    tag: "Pillar I · Smalltalk + Reviewed Agents",
+    title: "Undo the edit, not the work.",
+    desc: "Point at any element and ask why it looks that way. Separate operating an app from changing it. Preview edits off the UI thread, verify every consumer, and undo a layout change without losing the folders you opened or the note you typed.",
+    foot: "PRs #440, #455, #467 · GPUI & Rune parity · 0 private wire leaks",
+    stage: `<pre style="font:12px/1.65 var(--mono);color:#d7d2c8;background:#13161e;padding:16px;border-radius:10px;border:1px solid #ffffff16"><span style="color:#7f7a70">$ moonframe --agent</span>
+<span style="color:#e59247">› explain</span> picked=explorer/main.rs
+  <span style="color:#6fd6a0">width_decision:</span> 239 pt &lt; 240 pt (hidden)
+  <span style="color:#6fd6a0">winning_style:</span>  .tree-row (style.luau:42)
+  <span style="color:#6fd6a0">permission:</span>     read_only (no edit grant)
+
+<span style="color:#e59247">› review</span>  patch minimum 240 → 220 pt
+  <span style="color:#7cb3f0">replay:</span> 4 consumers verified off-thread
+  <span style="color:#6fd6a0">undo:</span>   240 pt restored · 2 open folders kept</pre>`
+  },
+  {
+    tag: "Pillar II · BeOS Replicants + NeXT Services",
+    title: "Every app is a construction kit.",
+    desc: "Scoped object references stay separate from read permission. Stage typed items on a shared shelf, choose among live receivers, mount live Player controls inside Cabinet or Notes, and restore drafts and tabs cleanly after a restart.",
+    foot: "PRs #459–#465, #468–#473, #476, #479 · moonframe-desktop",
+    stage: `<pre style="font:12px/1.65 var(--mono);color:#d7d2c8;background:#13161e;padding:16px;border-radius:10px;border:1px solid #ffffff16"><span style="color:#7cb3f0">Cabinet</span> ── scoped grant (no path) ──▶ <span style="color:#e59247">Player peer</span>
+                                         │
+              ┌──── live control ────────┤
+              ▼                          ▼
+        <span style="color:#6fd6a0">[ Notes window ]</span>         <span style="color:#6fd6a0">[ Detached Player ]</span>
+        Pause · Seek · 0:05       Pause · Seek · 0:05
+        <span style="color:#7f7a70">hidden view = 0 redraws · close keeps audio alive</span></pre>`
+  },
+  {
+    tag: "Pillar III · Amiga Screens + River/Wayland",
+    title: "Meridian: spatial, pull-down screens.",
+    desc: "Give separate worlds a physical relationship. Pull down a workbench to reveal a live sound studio underneath, hold both screens open in a split, or manage ordinary Linux Wayland clients alongside Moonframe apps under River.",
+    foot: "PRs #475, #477, #478 · meridian-layout · 25.5 ns median hit-test",
+    stage: `<pre style="font:12px/1.65 var(--mono);color:#d7d2c8;background:#13161e;padding:16px;border-radius:10px;border:1px solid #ffffff16">┌──────────────────────────────────────────────┐
+│ <span style="color:#7cb3f0">SCREEN 02 · Sound Studio</span>       (live above) │
+│   [ Gulls.wav ▁▃▆█▅▃▂  0:06 / 0:16 ]        │
+╞══════════════════════════════════════════════╡ <span style="color:#f0c75e">↕ drag 47%</span>
+│ <span style="color:#f0c75e">SCREEN 01 · Low Tide Artwork</span>   (focused)    │
+│   [ Lagoon proof ]   [ Press notes draft ]  │
+└──────────────────────────────────────────────┘</pre>`
+  },
+  {
+    tag: "Pillar IV · Moondata, Studio & Tailor",
+    title: "Local data, and software that adapts.",
+    desc: "Query CSV, SQLite, web APIs, and other Moonframe apps locally with row lineage — turn a natural-language dashboard into a permanent native mod with zero runtime LLM calls. Let Tailor privately distil local habits into opt-in fixes.",
+    foot: "PRs #389, #437, #443 · SQLite cache · local-only activity",
+    stage: `<pre style="font:12px/1.65 var(--mono);color:#d7d2c8;background:#13161e;padding:16px;border-radius:10px;border:1px solid #ffffff16"><span style="color:#e59247">Moondata</span>  usage.csv ⋈ rates.json ⋈ app.git
+          └─ SQLite cache · traceable to exact row
+
+<span style="color:#6fd6a0">Tailor</span>    habit: sidebar closed on 9/10 launches
+          └─ memory.md → <span style="color:#f0c75e">[ Keep ] [ Undo ] [ Never ]</span></pre>`
+  },
+  {
+    tag: "Pillar V · Multi-Host Native @ 120 Hz",
+    title: "One Luau UI, every native platform.",
+    desc: "Ship the same checked Luau views on GPUI 0.3, Rune, MoonKit (compiled native Swift layouts via SwiftPM), and MoonKotlin (Android/Compose). Backed by Rust & Wasmtime providers, voice-core, deferred startup, and an 8.33 ms frame budget.",
+    foot: "PRs #397, #407, #438, #439, #448–#453, #456–#457",
+    stage: `<pre style="font:12px/1.65 var(--mono);color:#d7d2c8;background:#13161e;padding:16px;border-radius:10px;border:1px solid #ffffff16">            ┌──▶ <span style="color:#6fd6a0">GPUI 0.3</span>     (macOS · Linux · Win)
+<span style="color:#e59247">Luau UI</span> ────┼──▶ <span style="color:#6fd6a0">Rune</span>         (independent native)
+<span style="color:#7f7a70">checked tree</span>┼──▶ <span style="color:#7cb3f0">MoonKit</span>      (SwiftPM · typed Swift)
+            └──▶ <span style="color:#7cb3f0">MoonKotlin</span>   (Android · Compose)</pre>`
+  }
+];
+const htabs = document.querySelectorAll("#htabs button");
+function showPillar(i) {
+  const p = PILLARS[i];
+  document.getElementById("htag").textContent = p.tag;
+  document.getElementById("htitle").textContent = p.title;
+  document.getElementById("hdesc").textContent = p.desc;
+  document.getElementById("hfoot").textContent = p.foot;
+  document.getElementById("hstage").innerHTML = p.stage;
+  htabs.forEach((b, idx) => b.classList.toggle("on", idx === i));
+}
+htabs.forEach(b => b.onclick = () => showPillar(+b.dataset.i));
+showPillar(0);
+
+// Meridian widget
+const aw = document.getElementById("a-wave");
+[14,28,42,30,18,38,44,24,16,36,40,26,20,34,42,22,12,30].forEach(h => {
+  const i = document.createElement("i");
+  i.style.cssText = `flex:1;height:${h}px;background:#7cb3f0;border-radius:2px;display:block`;
+  aw.appendChild(i);
+});
+const af = document.getElementById("a-front"), ag = document.getElementById("a-grip"), am = document.getElementById("a-mer");
+let aOff = 0, aDrag = false, aY = 0, aStart = 0;
+function setAM(p) {
+  aOff = Math.max(0, Math.min(86, p));
+  af.style.transform = `translateY(${aOff}%)`;
+  document.querySelectorAll("[data-m]").forEach(b => b.classList.toggle("on", Math.abs(+b.dataset.m - aOff) < 16));
+}
+document.querySelectorAll("[data-m]").forEach(b => b.onclick = () => setAM(+b.dataset.m));
+ag.onpointerdown = e => { aDrag = true; aY = e.clientY; aStart = aOff; af.classList.add("drag"); ag.setPointerCapture(e.pointerId); };
+ag.onpointermove = e => { if (!aDrag) return; setAM(aStart + ((e.clientY - aY) / am.clientHeight) * 100); };
+ag.onpointerup = () => { aDrag = false; af.classList.remove("drag"); };
+
+// Replicant sync
+let ap = true, as = 40;
+function syncA() {
+  document.querySelectorAll("[data-ap]").forEach(b => b.textContent = ap ? "Pause" : "Play");
+  ["1","2"].forEach(k => {
+    document.getElementById("a-st" + k).textContent = ap ? "PLAYING" : "PAUSED";
+    document.getElementById("a-b" + k).style.width = as + "%";
+  });
+}
+document.querySelectorAll("[data-ap]").forEach(b => b.onclick = () => { ap = !ap; syncA(); });
+document.querySelectorAll("[data-as]").forEach(b => b.onclick = () => { as = +b.dataset.as; syncA(); });
+</script>
+</body>
+</html>

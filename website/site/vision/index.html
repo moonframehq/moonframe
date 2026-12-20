@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moonframe v2 · Where it's going</title>
+<!-- social -->
+<meta name="description" content="Where Moonframe is going: change apps without losing your work, connect apps together, pull down screens in Meridian, query local data, run natively.">
+<link rel="canonical" href="https://moonframe.dev/vision/">
+<meta name="theme-color" content="#f6eedc">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Moonframe">
+<meta property="og:url" content="https://moonframe.dev/vision/">
+<meta property="og:title" content="Moonframe v2: software you can reshape while you use it">
+<meta property="og:description" content="Where Moonframe is going: change apps without losing your work, connect apps together, pull down screens in Meridian, query local data, run natively.">
+<meta property="og:image" content="https://moonframe.dev/social/vision-d2506b6641.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Moonframe v2 Vision. Software you can reshape while you use it: Change the app keep your work, Apps that work together, Meridian screens, Local data &amp; Tailor, One UI every native host.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Moonframe v2: software you can reshape while you use it">
+<meta name="twitter:description" content="Where Moonframe is going: change apps without losing your work, connect apps together, pull down screens in Meridian, query local data, run natively.">
+<meta name="twitter:image" content="https://moonframe.dev/social/vision-d2506b6641.png">
+<meta name="twitter:image:alt" content="Moonframe v2 Vision. Software you can reshape while you use it: Change the app keep your work, Apps that work together, Meridian screens, Local data &amp; Tailor, One UI every native host.">
+<!-- /social -->
+<link rel="icon" href="/img/icon.png">
+<link rel="stylesheet" href="vision.css">
+<script defer src="vision.js"></script>
+</head>
+<body>
+<div class="wrap">
+  <header class="mast">
+    <span>Vision · Moonframe v2</span>
+    <a class="name" href="/"><img src="/img/icon.png" alt="">Moonframe</a>
+    <nav>
+      <a href="/vision/" aria-current="page">Vision</a>
+      <a href="/apps/">Apps</a>
+      <a href="/moondata/">Moondata</a>
+      <a href="/docs/">Docs</a>
+      <a class="repo" aria-label="GitHub" href="https://github.com/moonframehq/moonframe"><span class="mark" aria-hidden="true"></span><span class="repo-name">GitHub</span></a>
+    </nav>
+  </header>
+  <div class="sub">
+    <span>Where Moonframe is going · <b>five pillars</b></span>
+    <span>Rust · Luau · GPUI · Rune · Swift · Kotlin</span>
+  </div>
+
+  <section class="hero">
+    <div>
+      <p class="kicker">Where Moonframe is going</p>
+      <h1>Software you can reshape <i>while you use it.</i></h1>
+      <p class="deck">Moonframe started with live reload for native desktop apps. Next, we want apps you can question, change safely without losing your place, connect to each other, and arrange across screens of their own.</p>
+    </div>
+    <aside class="hero-side">
+      <p><b>Apps shouldn't be locked boxes.</b> Put a music player's controls inside your notes. Pull one workspace down like a shade to peek at another underneath. Try a new layout, keep working, and undo the layout without losing what you did.</p>
+      <div class="lineage">
+        <span>Smalltalk · live inspection</span>
+        <span>BeOS · shared controls</span>
+        <span>Amiga · pull-down screens</span>
+        <span>NeXT · app services</span>
+        <span>Elm · clear state</span>
+      </div>
+    </aside>
+  </section>
+
+  <div class="layout">
+    <aside class="rail" aria-label="Vision chapters">
+      <h4>The five pillars</h4>
+      <ol>
+        <li><a class="on" href="#p1"><b>I</b>Edit Without Losing Work</a></li>
+        <li><a href="#p2"><b>II</b>Apps That Work Together</a></li>
+        <li><a href="#p3"><b>III</b>Meridian Screens</a></li>
+        <li><a href="#p4"><b>IV</b>Local Data &amp; Tailor</a></li>
+        <li><a href="#p5"><b>V</b>One UI, Every Native Host</a></li>
+        <li><a href="#questions"><b>Q</b>Seven Questions</a></li>
+      </ol>
+      <p class="note">Badges show what works today versus what is still in progress. More detail in <a href="https://github.com/moonframehq/moonframe/blob/main/docs/philosophy.md">philosophy.md</a>.</p>
+    </aside>
+
+    <main>
+      <section class="pillar" id="p1">
+        <div class="p-head">
+          <span class="p-num">Pillar I</span>
+          <span class="status live">Working in v2</span>
+        </div>
+        <h2>Change the app, <i>keep your work.</i></h2>
+        <p class="lead">Imagine you're halfway through a folder of files and want file sizes to show in a narrower sidebar. You try a new layout, open a couple more folders, then decide you liked the old layout better. When you put the old layout back, the folders you just opened should still be open.</p>
+
+        <div class="plate">
+          <div class="plate-bar">
+            <span>Try it · Step through a layout change and undo</span>
+            <code>Explorer · 239 px sidebar</code>
+          </div>
+          <div class="v2-sim">
+            <div class="sim-app">
+              <div class="sim-pane-head"><span>EXPLORER · 239 px</span><span id="m1-rule">hides under 240 px</span></div>
+              <div class="sim-row picked" id="m1-main"><span>main.rs</span><span class="sz hidden">12 KB</span></div>
+              <div class="sim-row" id="m1-docs"><span>docs/</span><span class="sz hidden">—</span></div>
+              <div class="sim-row sub" id="m1-notes" style="display:none"><span>notes.txt</span><span class="sz hidden">4 KB</span></div>
+              <div class="sim-row" id="m1-tests"><span>tests/</span><span class="sz hidden">—</span></div>
+              <div class="sim-row sub" id="m1-spec" style="display:none"><span>vision.rs</span><span class="sz hidden">8 KB</span></div>
+              <div class="sim-focus"><span>cursor</span><b>filter box</b></div>
+            </div>
+            <div class="sim-side">
+              <div class="sim-json" id="m1-out">You ask: "Why did file sizes disappear?"
+
+Answer: This sidebar is 239 px wide.
+explorer/main.luau (line 378) hides sizes below 240 px.</div>
+              <div class="sim-status" id="m1-st" aria-live="polite">Step 1 · Asked why sizes were hidden (nothing changed yet).</div>
+              <div class="sim-steps" role="group" aria-label="Explorer layout change steps">
+                <button class="sim-btn" type="button" data-step="0" aria-pressed="true">1. Ask Why</button>
+                <button class="sim-btn" type="button" data-step="1" aria-pressed="false">2. Try 220 px</button>
+                <button class="sim-btn" type="button" data-step="2" aria-pressed="false">3. Keep Working</button>
+                <button class="sim-btn" type="button" data-step="3" aria-pressed="false">4. Undo Layout</button>
+              </div>
+            </div>
+          </div>
+          <noscript><p class="noscript-note">Point at a file row to see why sizes are hidden (239 px is below the 240 px cutoff), preview lowering it to 220 px, open two folders, then undo the layout change while both folders stay open.</p></noscript>
+        </div>
+        <p class="plate-cap"><b>Fig. 1</b> Click steps 1 through 4. At step 4, the old layout comes back while <code>docs/</code>, <code>tests/</code>, and your selected file stay right where you left them.</p>
+
+        <div class="two-col">
+          <div>
+            <h3>Ask the running app why</h3>
+            <p>Point at anything on screen — a hidden label, a disabled button, a weird color — and the app can tell you which rule or style caused it, without an agent guessing from a screenshot.</p>
+          </div>
+          <div>
+            <h3>Using an app is not editing it</h3>
+            <p>An agent you let click a button does not automatically get to read private data or change code. Any code edit is previewed first and waits for your approval before touching a file.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="pillar" id="p2">
+        <div class="p-head">
+          <span class="p-num">Pillar II</span>
+          <span class="status live">Building now</span>
+        </div>
+        <h2>Apps that <i>work together.</i></h2>
+        <p class="lead">You can already drag a file from Finder into a player on macOS — and that's where the connection ends. Moonframe goes further: apps can embed each other's live controls, stage live items on a shared shelf, and keep working together across windows.</p>
+
+        <div class="plate">
+          <div class="plate-bar">
+            <span>Try it · One recording controlled from two windows</span>
+            <code>Cabinet · Notes · Player</code>
+          </div>
+          <div class="lr">
+            <div class="lr-col">
+              <div class="lr-title"><span>Cabinet</span><span>2 files</span></div>
+              <button class="lr-file" type="button" data-file="Pacific.wav" aria-pressed="true"><span>Pacific.wav</span><code>48k</code></button>
+              <button class="lr-file" type="button" data-file="Breakwater.wav" aria-pressed="false"><span>Breakwater.wav</span><code>48k</code></button>
+              <div class="mini-btns" style="margin-top:auto">
+                <button type="button" id="lr-play-sel">Play selected</button>
+              </div>
+            </div>
+            <div class="lr-col">
+              <div class="lr-title"><span>Notes</span><span>borrowed control</span></div>
+              <div class="note-box" contenteditable="true">Low tide intro enters at 0:05 — keep the room tone warm.</div>
+              <div class="replicant">
+                <div class="meta"><span id="lr-track-a">Pacific.wav</span><span class="pill" id="lr-state-a">Playing · 0:05</span></div>
+                <div class="bar-track" data-lr-seek><div class="bar-fill" id="lr-bar-a"></div></div>
+                <div class="mini-btns">
+                  <button type="button" data-lr-toggle>Pause</button>
+                  <button type="button" data-lr-seek-to="70">Jump to 0:11</button>
+                </div>
+              </div>
+            </div>
+            <div class="lr-col">
+              <div class="lr-title"><span>Player</span><span>separate window</span></div>
+              <div class="replicant">
+                <div class="meta"><span id="lr-track-b">Pacific.wav</span><span class="pill" id="lr-state-b">Playing · 0:05</span></div>
+                <div class="bar-track" data-lr-seek><div class="bar-fill" id="lr-bar-b"></div></div>
+                <div class="mini-btns">
+                  <button type="button" data-lr-toggle>Pause</button>
+                  <button type="button" data-lr-seek-to="20">Jump to 0:03</button>
+                </div>
+              </div>
+              <p class="lr-hint">Click <b>Breakwater.wav</b> in Cabinet: <b>Pacific.wav</b> keeps playing. Pause in Notes or seek in Player — both stay in sync.</p>
+            </div>
+          </div>
+          <noscript><p class="noscript-note">Start playing Pacific.wav from Cabinet, then select another file while editing a note. Pause from Notes or seek from Player — both control the same playback, and closing either control leaves the audio running.</p></noscript>
+        </div>
+        <p class="plate-cap"><b>Fig. 2</b> Try clicking Breakwater.wav, pausing in Notes, or jumping to a timestamp in Player. Closing one control leaves playback running. Technical notes in <a href="https://github.com/moonframehq/moonframe/blob/main/docs/desktop-commands.md">desktop-commands.md</a>.</p>
+
+        <div class="two-col">
+          <div>
+            <h3>Live controls inside other apps</h3>
+            <p>Instead of switching windows to pause or scrub, an audio player can offer a small live control that sits right inside your Notes or file browser. Both stay in sync, and closing either control leaves playback running.</p>
+          </div>
+          <div>
+            <h3>One item at a time, restored on reopen</h3>
+            <p>When Cabinet sends a recording to Player, Player gets only that recording — not access to your folders. Quit and reopen: your drafts, open tabs, and playback position come back, paused until you press Play.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="pillar" id="p3">
+        <div class="p-head">
+          <span class="p-num">Pillar III · Meridian</span>
+          <span class="status proto">Early prototype</span>
+        </div>
+        <h2>Screens you can <i>pull down.</i></h2>
+        <p class="lead">Keep separate workspaces on separate screens. Grab the top edge of the front screen and pull it down like a shade to peek at the studio behind it — or split the display and work in both at once.</p>
+
+        <div class="plate">
+          <div class="plate-bar">
+            <span>Try it · Drag the top bar down, or click Split</span>
+            <code>Meridian</code>
+          </div>
+          <div class="meridian" id="m-stage">
+            <div class="m-back">
+              <div>
+                <h4>Sound Studio (Screen behind)</h4>
+                <p>Stays live while revealed. Click any bar in the waveform to jump around without disturbing the screen below.</p>
+                <div class="wave" id="m-wave" role="group" aria-label="Studio waveform seek"></div>
+              </div>
+              <div class="m-log">
+                <div class="m-log-h">NOW LOADED</div>
+                <div class="m-log-b">Gulls.wav (16.0s)<br>Position: <span id="m-studio-time">0:06 / 0:16</span><br>Status: ready behind front screen</div>
+              </div>
+            </div>
+            <div class="m-front" id="m-front">
+              <div class="m-grip" id="m-grip">
+                <span class="stripes" aria-hidden="true"></span>
+                <b>Low Tide · Artwork</b>
+                <span class="hint">↕ drag down to reveal Sound Studio</span>
+              </div>
+              <div class="m-body">
+                <div class="m-win">
+                  <span class="tab">Artwork · Focused</span>
+                  <div class="m-proof" aria-hidden="true"></div>
+                  <div style="font:12px var(--mono);color:var(--dim)">Sleeve Proof · Lagoon</div>
+                </div>
+                <div class="m-win">
+                  <span class="tab muted">Press Notes</span>
+                  <p style="font:14.5px/1.55 var(--serif);color:var(--ink2)">Pull the top edge down to use both screens together, or press Escape while dragging to snap back. New windows never steal keyboard focus.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="m-controls" role="group" aria-label="Meridian screen position">
+            <button type="button" id="m-top" aria-pressed="true">Front (0%)</button>
+            <button type="button" id="m-split" aria-pressed="false">Split (47%)</button>
+            <button type="button" id="m-studio" aria-pressed="false">Studio (84%)</button>
+            <span id="m-pct" aria-live="polite">0% pulled down</span>
+          </div>
+        </div>
+        <p class="plate-cap"><b>Fig. 3</b> Drag the bar down or use the buttons. Pull it open, click the waveform behind it, and slide it right back up.</p>
+
+        <div class="two-col">
+          <div>
+            <h3>Borrowed from the Amiga</h3>
+            <p>Instead of juggling overlapping windows or switching full-screen spaces blindly, screens sit in a physical stack. Pull one halfway down to glance at the other, check a number, or drag something across.</p>
+          </div>
+          <div>
+            <h3>Inside a window, or on Linux</h3>
+            <p>The same screen layout runs inside a Moonframe window on macOS and as a Wayland window manager on Linux (via River), where ordinary Linux apps sit right beside Moonframe apps.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="pillar" id="p4">
+        <div class="p-head">
+          <span class="p-num">Pillar IV</span>
+          <span class="status live">Working today</span>
+        </div>
+        <h2>Your data, and apps <i>that adapt to you.</i></h2>
+        <p class="lead">Connect local files, databases, APIs, and other Moonframe apps to build views for your own work — and let apps quietly notice repetitive friction and offer small fixes.</p>
+        <div class="cards-2">
+          <div class="card">
+            <h3>Moondata</h3>
+            <p>Join CSV files, SQLite tables, web APIs, and data from other Moonframe apps locally, cached in SQLite so you can trace any number back to its source row. Ask an agent for a custom dashboard once — after that, it runs as plain native code with no AI calls needed.</p>
+            <p class="more"><a href="/moondata/">Try the Moondata example →</a></p>
+          </div>
+          <div class="card">
+            <h3>Tailor</h3>
+            <p>Keeps a local-only log of which actions you repeat (never your file contents, messages, or text). If you close the same sidebar on nine out of ten launches, Tailor can suggest starting with it closed — one click to keep, undo, or ignore forever.</p>
+            <p class="more"><a href="https://github.com/moonframehq/moonframe/blob/main/plans/tailor.md">Read how Tailor works →</a></p>
+          </div>
+        </div>
+      </section>
+
+      <section class="pillar" id="p5">
+        <div class="p-head">
+          <span class="p-num">Pillar V</span>
+          <span class="status live">Desktop &amp; mobile</span>
+        </div>
+        <h2>Write the UI once, <i>run it natively.</i></h2>
+        <p class="lead">Every screen is written in sandboxed Luau and rendered natively — no browser engine, no Electron. Rust handles heavy work off the main thread so the window stays smooth at 120 Hz and draws nothing when idle.</p>
+        <div class="hosts">
+          <div>
+            <span class="tag">Desktop · Default</span>
+            <h3>GPUI</h3>
+            <p>GPU-rendered desktop apps for macOS, Linux, and Windows, with native webviews and smooth animations.</p>
+          </div>
+          <div>
+            <span class="tag">Desktop · Second host</span>
+            <h3>Rune</h3>
+            <p>An independent native desktop renderer that runs the exact same Luau apps without linking GPUI.</p>
+          </div>
+          <div>
+            <span class="tag">macOS &amp; iOS</span>
+            <h3>MoonKit</h3>
+            <p>A Swift package in this repository that compiles pure Luau views into native Swift layouts.</p>
+          </div>
+          <div>
+            <span class="tag">Android</span>
+            <h3>MoonKotlin</h3>
+            <p>Runs the same Luau runtime to build native Kotlin and Jetpack Compose views on Android.</p>
+          </div>
+        </div>
+        <p class="plate-cap"><b>Fast enough to feel native.</b> See how Cabinet compares against macOS Finder in a folder of 10,000 files in our <a href="/benchmarks/finder/">Finder benchmark study →</a></p>
+      </section>
+
+      <section class="pillar" id="questions" style="border-bottom:0">
+        <div class="p-head">
+          <span class="p-num">The test</span>
+          <span class="status live">docs/philosophy.md</span>
+        </div>
+        <h2>Seven questions every app <i>should answer.</i></h2>
+        <p class="lead">This is our checklist for Moonframe v2 — what we can already do today, and what we are still working toward.</p>
+        <table class="qtable">
+          <thead>
+            <tr><th>Question</th><th>What works today</th><th>What we're still building</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>What am I looking at?</td><td>Click any control to see which component drew it, its label, size, and whether it's clipped.</td><td>Match that directly to the exact pixels on your display.</td></tr>
+            <tr><td>Why does it look this way?</td><td>See which layout cutoff, stylesheet rule, or update caused the current view.</td><td>Trace how a chain of earlier actions led to what you see now.</td></tr>
+            <tr><td>What can I do?</td><td>Declare an action once and share it across buttons, menus, shortcuts, accessibility, and agents.</td><td>Adopt this across every app and cross-app shelf action.</td></tr>
+            <tr><td>What will happen?</td><td>See which message a control will send before pressing it.</td><td>Preview broader side effects safely without running them.</td></tr>
+            <tr><td>What changed?</td><td>Track selection and view changes across live reloads.</td><td>Follow one click all the way from input and data fetch to the updated screen.</td></tr>
+            <tr><td>How can I change it?</td><td>Preview a change in isolation, approve it, and undo only the edit while keeping your work.</td><td>Bring that review flow into every app's everyday UI.</td></tr>
+            <tr><td>How can I prove it?</td><td>Replay interactions automatically on both GPUI and Rune.</td><td>Test across window sizes, themes, languages, and screen readers automatically.</td></tr>
+          </tbody>
+        </table>
+
+        <div class="try-band">
+          <div>
+            <p class="kicker">Start today</p>
+            <h2>Built in the open, <i>ready to try.</i></h2>
+            <p>Install Moonframe or try one of the standalone apps built with it, then read the philosophy notes to see how it all fits together.</p>
+            <div class="try-links">
+              <a class="primary" href="/#get-started">Get started</a>
+              <a href="/apps/">Browse apps</a>
+              <a href="https://github.com/moonframehq/moonframe/blob/main/docs/philosophy.md">Read philosophy.md ↗</a>
+            </div>
+          </div>
+          <div class="try-cmds">
+            <pre>brew install moonframehq/tap/moonframe</pre>
+            <pre>git clone https://github.com/moonframehq/moonframe
+cd moonframe &amp;&amp; mise install &amp;&amp; just run</pre>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <footer>
+    <div><span class="name"><img src="/img/icon.png" alt="">Moonframe</span>Native desktop apps in Rust, shaped live in Luau.<br>MIT licensed.</div>
+    <div><b>Vision</b><a href="#p1">Edit Without Losing Work</a><a href="#p2">Apps That Work Together</a><a href="#p3">Meridian Screens</a><a href="#p4">Local Data &amp; Tailor</a><a href="#p5">One UI, Every Host</a></div>
+    <div><b>Explore</b><a href="/">Home</a><a href="/apps/">Apps</a><a href="/moondata/">Moondata</a><a href="/benchmarks/finder/">Benchmarks</a><a href="/docs/">Docs</a></div>
+    <div><b>Project</b><a href="https://github.com/moonframehq/moonframe">GitHub</a><a href="https://github.com/moonframehq/moonframe/blob/main/docs/philosophy.md">Philosophy</a><a href="/llms.txt">For agents</a><a href="https://github.com/moonframehq/moonframe/blob/main/LICENSE">License</a></div>
+  </footer>
+</div>
+</body>
+</html>
