@@ -758,11 +758,25 @@ fn bench_list_build_and_layout_render() -> Result<()> {
         mail.refresh_list_source()?;
         let published = mail.publish_data()?;
         let mut view_samples = Vec::with_capacity(60);
-        for _ in 0..60 {
+        let views_start = workspace.views_run();
+        for i in 0..60u64 {
+            let mut frame = published.clone();
+            if let Data::Map(ref mut map) = frame {
+                map.insert("status".into(), Data::String(format!("Bench frame {i}")));
+            }
+            let before = workspace.views_run();
             let t0 = Instant::now();
-            workspace.set_host("mail", published.clone());
+            workspace.set_host("mail", frame);
             view_samples.push(t0.elapsed());
+            assert!(
+                workspace.views_run() > before,
+                "benchmark sample {i} for {layout} must rerun the shell view"
+            );
         }
+        assert!(
+            workspace.views_run() >= views_start + 60,
+            "every timed sample for {layout} must execute view()"
+        );
         assert!(
             workspace.problems().is_empty(),
             "{:?}",
