@@ -164,7 +164,13 @@ local function build(props)
 			},
 			btn {
 				label = "Preview matches",
-				msg = { action = "hook_preview", mailbox = edit.mailbox or 0, source = edit.source or "" },
+				msg = {
+					action = "hook_preview",
+					mailbox = edit.mailbox or 0,
+					smart_mailbox = edit.smart_mailbox or 0,
+					source = edit.source or "",
+					unread_only = edit.unread_only ~= false,
+				},
 				to = "provider:mail",
 			},
 			btn {
@@ -185,7 +191,12 @@ local function build(props)
 			},
 		})
 		local preview = mail.ai_hook_preview
-		if preview and preview.source == (edit.source or "") then
+		if preview
+			and preview.mailbox == (edit.mailbox or 0)
+			and preview.smart_mailbox == (edit.smart_mailbox or 0)
+			and preview.source == (edit.source or "")
+			and preview.unread_only == (edit.unread_only ~= false)
+		then
 			table.insert(items, ui.text { tostring(#preview.subjects) .. (if preview.more then "+ matches" else " matches"), weight = "semibold" })
 			for _, subject in preview.subjects do table.insert(items, ui.text { subject, truncate = true }) end
 		end

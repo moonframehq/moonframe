@@ -246,7 +246,9 @@ mod tests {
             .next_ai_hook_job()?
             .ok_or_else(|| anyhow::anyhow!("job"))?;
         let secret = "run-secret-xyz";
-        let run_id = archive.start_ai_hook_run(&job, "opencode", secret)?;
+        let run_id = archive
+            .start_ai_hook_run(&job, "opencode", secret)?
+            .ok_or_else(|| anyhow::anyhow!("run started"))?;
         drop(archive);
 
         let token = HookToken::new(run_id, secret);
@@ -280,6 +282,7 @@ mod tests {
         assert!(names.contains(&"create_draft"));
         assert!(names.contains(&"hook_summary"));
         assert!(!names.contains(&"send_draft"));
+        assert!(!names.contains(&"mark_thread"));
         assert!(!names.contains(&"search"));
         assert!(!names.contains(&"app_action"));
 

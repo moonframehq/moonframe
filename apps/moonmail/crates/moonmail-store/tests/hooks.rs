@@ -153,7 +153,9 @@ fn hook_run_tokens_verify_while_running_and_revoke_on_finish_or_recovery() -> Te
     assert!(job.manual);
 
     let secret = "super-secret-random-token-value";
-    let run_id = archive.start_ai_hook_run(&job, "opencode", secret)?;
+    let run_id = archive
+        .start_ai_hook_run(&job, "opencode", secret)?
+        .ok_or("expected run to start")?;
     assert!(archive.next_ai_hook_job()?.is_none());
 
     let grant = archive
@@ -181,10 +183,52 @@ fn hook_run_tokens_verify_while_running_and_revoke_on_finish_or_recovery() -> Te
     // Interrupted runs recover cleanly and revoke tokens.
     archive.enqueue_manual_hook(hook_id, msg)?;
     let job2 = archive.next_ai_hook_job()?.ok_or("expected second job")?;
-    let run2 = archive.start_ai_hook_run(&job2, "claude", "secret-2")?;
+    let run2 = archive
+        .start_ai_hook_run(&job2, "claude", "secret-2")?
+        .ok_or("expected run2")?;
     assert_eq!(archive.recover_interrupted_hook_runs()?, 1);
     assert!(archive.verify_hook_token(run2, "secret-2")?.is_none());
     let runs = archive.message_hook_runs(msg, 10)?;
     assert_eq!(runs[0].state, "failed");
+    Ok(())
+}
+
+#[test]
+fn smart_hooks_enforce_predicate_block_search_deletion_and_cancelled_jobs_skip() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut archive = Archive::open(dir.path())?;
+    let blobs = FileBlobs::new(dir.path());
+    let inbox = archive.mailbox("me@example.org", "INBOX")?;
+    let now = now_unix();
+
+    let search_id = archive.save_search(
+        "Unread mail",
+        "is:unread",
+        &moonmail_search::parse_query("is:unread")?,
+    )?;
+    let mut hook = sample_hook("Smart invoice", None, true, now)?;
+    hook.smart_mailbox = Some(search_id);
+    let hook_id = archive.save_ai_hook(&hook)?;
+
+    // Deleting a saved search referenced by a hook must fail rather than broadening it.
+    assert!(archive.delete_search(search_id).is_err());
+
+    // Smart-mailbox hook still enforces its own subject predicate on entry.
+    let _non_invoice = ingest(&mut archive, &blobs, inbox, 20, "Weekly notes", false, now)?;
+    assert!(archive.next_ai_hook_job()?.is_none());
+
+    let invoice = ingest(&mut archive, &blobs, inbox, 21, "March invoice", false, now)?;
+    let job = archive.next_ai_hook_job()?.ok_or("expected invoice job")?;
+    assert_eq!(job.message_id, invoice);
+
+    // Disabling the hook after peeking prevents start_ai_hook_run from launching it.
+    let mut current = archive.ai_hook(hook_id)?.ok_or("hook")?;
+    current.enabled = false;
+    archive.save_ai_hook(&current)?;
+    assert!(
+        archive
+            .start_ai_hook_run(&job, "opencode", "sec")?
+            .is_none()
+    );
     Ok(())
 }

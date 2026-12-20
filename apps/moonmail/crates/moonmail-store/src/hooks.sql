@@ -1,6 +1,6 @@
--- Durable arrival event log, event-triggered AI hooks, work queue and run
--- audit history. Additive and idempotent so it runs on every open without a
--- schema version of its own.
+-- Durable arrival event log, event-triggered AI hooks, work queue, durable
+-- dedup table, and run audit history. Additive and idempotent so it runs on
+-- every open without a schema version of its own.
 CREATE TABLE IF NOT EXISTS mail_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     at INTEGER NOT NULL,
@@ -51,6 +51,14 @@ CREATE TABLE IF NOT EXISTS ai_hook_queue (
     UNIQUE(hook_id, message_id)
 );
 
+-- Durable automatic-execution dedup record, retained independently of
+-- `ai_hook_runs` display-history pruning so old messages never run twice.
+CREATE TABLE IF NOT EXISTS ai_hook_seen (
+    hook_id INTEGER NOT NULL REFERENCES ai_hooks(id) ON DELETE CASCADE,
+    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    PRIMARY KEY(hook_id, message_id)
+);
+
 CREATE TABLE IF NOT EXISTS ai_hook_runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     hook_id INTEGER NOT NULL,
@@ -74,3 +82,21 @@ CREATE TABLE IF NOT EXISTS ai_hook_runs (
 );
 CREATE INDEX IF NOT EXISTS ai_hook_runs_message ON ai_hook_runs(message_id, id DESC);
 CREATE INDEX IF NOT EXISTS ai_hook_runs_rate ON ai_hook_runs(hook_id, started_at);
+
+-- Never silently broaden a hook to "All Inboxes" if its scoped saved search or
+-- physical folder is deleted: disable it and clear pending automatic jobs.
+CREATE TRIGGER IF NOT EXISTS ai_hooks_disable_on_search_delete
+BEFORE DELETE ON saved_searches
+BEGIN
+    DELETE FROM ai_hook_queue
+     WHERE manual=0 AND hook_id IN (SELECT id FROM ai_hooks WHERE smart_mailbox_id=OLD.id);
+    UPDATE ai_hooks SET enabled=0, smart_mailbox_id=NULL WHERE smart_mailbox_id=OLD.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS ai_hooks_disable_on_mailbox_delete
+BEFORE DELETE ON mailboxes
+BEGIN
+    DELETE FROM ai_hook_queue
+     WHERE manual=0 AND hook_id IN (SELECT id FROM ai_hooks WHERE mailbox_id=OLD.id);
+    UPDATE ai_hooks SET enabled=0, mailbox_id=NULL WHERE mailbox_id=OLD.id;
+END;

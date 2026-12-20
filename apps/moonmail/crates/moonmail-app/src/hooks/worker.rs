@@ -19,6 +19,12 @@ use {
 
 const CIRCUIT_BREAKER_LIMIT: u32 = 3;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Wake {
+    Commit,
+    Retry,
+}
+
 #[derive(Clone, Debug)]
 pub enum HookWorkerEvent {
     Finished {
@@ -30,7 +36,7 @@ pub enum HookWorkerEvent {
 }
 
 pub struct Worker {
-    wake: mpsc::Sender<()>,
+    wake: mpsc::Sender<Wake>,
     stop: Arc<AtomicBool>,
     writer: ArchiveWriterHandle,
     subscription: u64,
@@ -45,7 +51,7 @@ impl Worker {
         let stop_thread = Arc::clone(&stop);
         let wake_sub = wake.clone();
         let subscription = writer.subscribe(move |_| {
-            let _ = wake_sub.send(());
+            let _ = wake_sub.send(Wake::Commit);
         });
         let writer_thread = writer.clone();
         let moonmail_bin = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("moonmail"));
@@ -62,7 +68,7 @@ impl Worker {
                 );
             })?;
         // Kick once on startup to drain any jobs queued before restart.
-        let _ = wake.send(());
+        let _ = wake.send(Wake::Commit);
         Ok(Self {
             wake,
             stop,
@@ -72,8 +78,14 @@ impl Worker {
         })
     }
 
+    /// Wake the worker after a manual test enqueue (does not clear an open circuit).
     pub fn wake(&self) {
-        let _ = self.wake.send(());
+        let _ = self.wake.send(Wake::Commit);
+    }
+
+    /// Explicitly reset an open circuit breaker and resume automatic draining.
+    pub fn retry(&self) {
+        let _ = self.wake.send(Wake::Retry);
     }
 }
 
@@ -81,7 +93,7 @@ impl Drop for Worker {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
         self.writer.unsubscribe(self.subscription);
-        let _ = self.wake.send(());
+        let _ = self.wake.send(Wake::Commit);
     }
 }
 
@@ -89,7 +101,7 @@ fn run_loop(
     root: &Path,
     writer: &ArchiveWriterHandle,
     moonmail_bin: &Path,
-    inbox: &mpsc::Receiver<()>,
+    inbox: &mpsc::Receiver<Wake>,
     outbox: &mpsc::Sender<HookWorkerEvent>,
     stop: &AtomicBool,
 ) {
@@ -98,22 +110,26 @@ fn run_loop(
     let mut waiting_for_index = false;
 
     while !stop.load(Ordering::Acquire) {
-        let wake = if waiting_for_index {
+        let first = if waiting_for_index {
             match inbox.recv_timeout(Duration::from_secs(2)) {
-                Ok(()) => Ok(()),
-                Err(mpsc::RecvTimeoutError::Timeout) => Ok(()),
-                Err(mpsc::RecvTimeoutError::Disconnected) => Err(()),
+                Ok(msg) => Some(msg),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
             }
         } else {
-            inbox.recv().map_err(|_| ())
+            match inbox.recv() {
+                Ok(msg) => Some(msg),
+                Err(_) => return,
+            }
         };
-        if wake.is_err() {
-            return;
+        // Coalesce bursts of commits; only an explicit `Wake::Retry` resets an open circuit.
+        let mut got_retry = first == Some(Wake::Retry);
+        for msg in inbox.try_iter() {
+            if msg == Wake::Retry {
+                got_retry = true;
+            }
         }
-        // Coalesce bursts of commits.
-        for _ in inbox.try_iter() {}
-        // Explicit wake resets an open circuit.
-        if !waiting_for_index && circuit_open {
+        if got_retry {
             circuit_open = false;
             consecutive_failures = 0;
         }
@@ -168,9 +184,7 @@ fn run_loop(
                     let job_clone = job.clone();
                     let msg_clone = msg.clone();
                     let _ = writer.write_low_labeled("hook_unavailable", move |a| {
-                        let run_id =
-                            a.start_ai_hook_run(&job_clone, &job_clone.hook.runner, "none")?;
-                        a.finish_ai_hook_run(run_id, "failed", None, &msg_clone, None)
+                        a.record_hook_skip(&job_clone, "failed", &msg_clone)
                     });
                     if !job.manual {
                         consecutive_failures += 1;
@@ -250,8 +264,12 @@ fn check_smart_scope(
 mod tests {
     use {
         super::*,
-        moonmail_core::MailRepository,
-        moonmail_store::{AiHook, ArchiveWriter, FileBlobs, HookMailScope, HookProfile},
+        moonmail_core::{MailRepository, MailboxRole},
+        moonmail_mime::StalwartParser,
+        moonmail_store::{
+            AiHook, ArchiveWriter, FileBlobs, HookMailScope, HookProfile, IncomingMessage,
+        },
+        std::time::{SystemTime, UNIX_EPOCH},
     };
 
     #[cfg(unix)]
@@ -310,6 +328,102 @@ mod tests {
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].state, "done");
         assert_eq!(runs[0].summary, "Handled by shell command");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn circuit_breaker_stays_open_across_commits_until_explicit_retry() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut archive = Archive::open(dir.path())?;
+        let blobs = FileBlobs::new(dir.path());
+        let inbox = archive.mailbox("me@example.org", "INBOX")?;
+        archive.mailbox_server_role(inbox, Some(MailboxRole::Inbox))?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(1_700_000_000);
+        archive.save_ai_hook(&AiHook {
+            id: 0,
+            revision: 0,
+            name: "Failing hook".into(),
+            enabled: true,
+            armed_at: now,
+            mailbox: Some(inbox),
+            smart_mailbox: None,
+            source: String::new(),
+            predicate: None,
+            runner: "command".into(),
+            model: String::new(),
+            command: "exit 1".into(),
+            prompt: "Fail".into(),
+            profile: HookProfile::ReadOnly,
+            mail_scope: HookMailScope::Message,
+            unread_only: true,
+            timeout_secs: 10,
+            max_per_hour: 50,
+        })?;
+        // Queue 4 automatic arrivals: 3 should fail and trip the breaker, leaving #4 queued.
+        for uid in 1..=4u32 {
+            let raw = format!(
+                "From: a@example.org\r\nTo: me@example.org\r\nSubject: Msg {uid}\r\n\r\nHi"
+            );
+            archive.ingest(
+                &StalwartParser::default(),
+                &blobs,
+                IncomingMessage {
+                    account: "me@example.org",
+                    mailbox: inbox,
+                    origin: &format!("cb-{uid}"),
+                    epoch: 1,
+                    uid: Some(uid),
+                    seen: false,
+                    starred: false,
+                    received_at: now,
+                    raw: raw.as_bytes(),
+                },
+            )?;
+        }
+        drop(archive);
+
+        let writer = ArchiveWriter::start(dir.path())?;
+        let handle = writer.handle();
+        let worker = Worker::start(dir.path().to_owned(), handle.clone())?;
+
+        let mut broke = false;
+        for _ in 0..5 {
+            match worker.events.recv_timeout(Duration::from_secs(5)) {
+                Ok(HookWorkerEvent::CircuitBroken(_)) => {
+                    broke = true;
+                    break;
+                },
+                Ok(HookWorkerEvent::Finished { .. }) => {},
+                Err(_) => break,
+            }
+        }
+        assert!(broke, "circuit breaker should trip after 3 failures");
+
+        // Trigger another ordinary commit wake: job #4 must NOT run while circuit is open.
+        worker.wake();
+        assert!(
+            worker
+                .events
+                .recv_timeout(Duration::from_millis(300))
+                .is_err(),
+            "ordinary commit wake must not reopen the circuit"
+        );
+        assert!(
+            Archive::open_read_only(dir.path())?
+                .next_ai_hook_job()?
+                .is_some()
+        );
+
+        // Explicit retry reopens the circuit and drains job #4.
+        worker.retry();
+        assert!(matches!(
+            worker.events.recv_timeout(Duration::from_secs(5)),
+            Ok(HookWorkerEvent::Finished { .. })
+        ));
         Ok(())
     }
 }

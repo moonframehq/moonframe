@@ -749,6 +749,7 @@ pub fn call_scoped(
         return Ok(json!({ "recorded": true }));
     }
     let value = call(root, &source, name, &prepared)?;
+    let value = super::scope::filter_scoped_result(root, grant, name, value)?;
     let mut archive = moonmail_store::Archive::open(root)?;
     if name == "create_draft"
         && let Some(draft_id) = value.get("id").and_then(Value::as_str)

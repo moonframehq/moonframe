@@ -85,14 +85,16 @@ pub struct RunnerInfo {
 /// Static-dispatch wrapper over built-in runners.
 #[derive(Clone, Debug)]
 pub enum BuiltinRunner {
-    OpenCode(OpenCodeRunner),
+    // keep-sorted start
     Claude(ClaudeRunner),
     Codex(CodexRunner),
+    Command(CommandRunner),
     #[cfg(feature = "hook-runner-herdr")]
     Herdr(HerdrRunner),
+    OpenCode(OpenCodeRunner),
     #[cfg(feature = "hook-runner-tmux")]
     Tmux(TmuxRunner),
-    Command(CommandRunner),
+    // keep-sorted end
 }
 
 impl HookRunner for BuiltinRunner {
@@ -301,14 +303,33 @@ fn is_executable(path: &Path) -> bool {
     }
 }
 
-/// Spawn `command`, feed `stdin_bytes` while draining stdout/stderr on helper
-/// threads (preventing pipe deadlocks), and kill cleanly on timeout.
+/// Kill the child's entire process group on Unix so background grandchildren
+/// holding stdout/stderr open cannot outlive the hook timeout.
+fn terminate_process_group(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    if let Ok(raw) = i32::try_from(child.id())
+        && let Some(pgid) = rustix::process::Pid::from_raw(raw)
+    {
+        let _ = rustix::process::kill_process_group(pgid, rustix::process::Signal::KILL);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Spawn `command` in its own process group, feed `stdin_bytes` asynchronously,
+/// and enforce a single `timeout` across input, child exit, and output drains.
 fn run_with_timeout(
     runner: &'static str,
     mut command: Command,
     stdin_bytes: Option<&[u8]>,
     timeout: Duration,
 ) -> Result<String, RunnerError> {
+    let deadline = Instant::now() + timeout;
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
     command
         .stdin(if stdin_bytes.is_some() {
             Stdio::piped()
@@ -320,21 +341,22 @@ fn run_with_timeout(
     let mut child = command
         .spawn()
         .map_err(|source| RunnerError::Spawn { runner, source })?;
-    let stdout_handle = child.stdout.take().map(spawn_drain);
-    let stderr_handle = child.stderr.take().map(spawn_drain);
+    let stdout_rx = child.stdout.take().map(spawn_drain);
+    let stderr_rx = child.stderr.take().map(spawn_drain);
     if let Some(bytes) = stdin_bytes
         && let Some(mut stdin) = child.stdin.take()
     {
-        let _ = stdin.write_all(bytes);
+        let payload = bytes.to_vec();
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&payload);
+        });
     }
 
-    let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait()? {
             Some(status) => break status,
             None if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
+                terminate_process_group(&mut child);
                 return Err(RunnerError::Timeout {
                     runner,
                     secs: timeout.as_secs(),
@@ -343,12 +365,20 @@ fn run_with_timeout(
             None => std::thread::sleep(Duration::from_millis(25)),
         }
     };
-    let stdout = stdout_handle
-        .and_then(|h| h.join().ok())
-        .unwrap_or_default();
-    let stderr = stderr_handle
-        .and_then(|h| h.join().ok())
-        .unwrap_or_default();
+    let collect = |rx: Option<std::sync::mpsc::Receiver<String>>| -> Option<String> {
+        let Some(rx) = rx else {
+            return Some(String::new());
+        };
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        rx.recv_timeout(remaining).ok()
+    };
+    let (Some(stdout), Some(stderr)) = (collect(stdout_rx), collect(stderr_rx)) else {
+        terminate_process_group(&mut child);
+        return Err(RunnerError::Timeout {
+            runner,
+            secs: timeout.as_secs(),
+        });
+    };
     if !status.success() {
         let detail = if stderr.trim().is_empty() {
             stdout.trim().chars().take(400).collect()
@@ -364,12 +394,14 @@ fn run_with_timeout(
     Ok(stdout)
 }
 
-fn spawn_drain(pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<String> {
+fn spawn_drain(pipe: impl Read + Send + 'static) -> std::sync::mpsc::Receiver<String> {
+    let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut buf = Vec::new();
         let _ = pipe.take(512 * 1024).read_to_end(&mut buf);
-        String::from_utf8_lossy(&buf).into_owned()
-    })
+        let _ = tx.send(String::from_utf8_lossy(&buf).into_owned());
+    });
+    rx
 }
 
 fn parse_json_outcome(stdout: &str) -> HookOutcome {
@@ -898,5 +930,16 @@ mod tests {
         assert!(!cx.iter().any(|a| a.contains("SECRET_EMAIL_BODY_CONTENT")));
         assert_eq!(cx.last().map(String::as_str), Some("-"));
         assert!(cx.iter().any(|a| a == "--skip-git-repo-check"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn timeout_kills_background_child_holding_stdout_open() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "sleep 30 & exit 0"]);
+        let started = Instant::now();
+        let result = run_with_timeout("command", cmd, None, Duration::from_secs(1));
+        assert!(matches!(result, Err(RunnerError::Timeout { .. })));
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 }

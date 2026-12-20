@@ -100,7 +100,10 @@ pub fn allowed_tool_names(profile: HookProfile, scope: HookMailScope) -> Vec<&'s
         },
     }
     if matches!(profile, HookProfile::Triage | HookProfile::Draft) {
-        tools.extend(["set_flag", "set_keyword", "move", "mark_thread"]);
+        tools.extend(["set_flag", "set_keyword", "move"]);
+        if scope != HookMailScope::Message {
+            tools.push("mark_thread");
+        }
     }
     if profile == HookProfile::Draft {
         tools.extend(["create_draft", "update_draft"]);
@@ -140,9 +143,23 @@ pub fn authorize_and_prepare(
 
     let referenced = referenced_message_ids(tool_name, &prepared)?;
     if !referenced.is_empty() && grant.mail_scope != HookMailScope::Archive {
+        // Prevent pivoting: `thread` and `correspondence` may only expand from
+        // the original trigger message, never from a secondary message that
+        // could pull in unrelated threads or third-party correspondents.
+        if matches!(tool_name, "thread" | "correspondence") {
+            for id in &referenced {
+                if *id != grant.message_id {
+                    bail!(
+                        "Tool `{tool_name}` may only query the triggering message ({}) under scope `{}`",
+                        grant.message_id.0,
+                        grant.mail_scope.as_str(),
+                    );
+                }
+            }
+        }
         let permitted = permitted_message_ids(root, grant)?;
-        for id in referenced {
-            if !permitted.contains(&id) {
+        for id in &referenced {
+            if !permitted.contains(id) {
                 bail!(
                     "Message {} is outside hook `{}` mail scope `{}`",
                     id.0,
@@ -151,9 +168,48 @@ pub fn authorize_and_prepare(
                 );
             }
         }
+        if tool_name == "mark_thread" {
+            let archive = Archive::open_read_only(root)?;
+            for id in &referenced {
+                for member in archive.thread(*id, 200)? {
+                    if !permitted.contains(&member.id) {
+                        bail!(
+                            "Thread member {} is outside hook `{}` mail scope `{}`",
+                            member.id.0,
+                            grant.hook_name,
+                            grant.mail_scope.as_str(),
+                        );
+                    }
+                }
+            }
+        }
     }
 
     Ok(prepared)
+}
+
+/// Filter expanded read results (`thread`, `correspondence`) against the grant's
+/// original permitted message set as defense-in-depth.
+pub fn filter_scoped_result(
+    root: &Path,
+    grant: &HookTokenGrant,
+    tool_name: &str,
+    mut value: Value,
+) -> Result<Value> {
+    if grant.mail_scope == HookMailScope::Archive
+        || !matches!(tool_name, "thread" | "correspondence")
+    {
+        return Ok(value);
+    }
+    let permitted = permitted_message_ids(root, grant)?;
+    if let Some(messages) = value.get_mut("messages").and_then(Value::as_array_mut) {
+        messages.retain(|row| {
+            row.get("id")
+                .and_then(Value::as_u64)
+                .is_some_and(|id| permitted.contains(&MessageId(id)))
+        });
+    }
+    Ok(value)
 }
 
 fn referenced_message_ids(tool_name: &str, args: &Map<String, Value>) -> Result<Vec<MessageId>> {

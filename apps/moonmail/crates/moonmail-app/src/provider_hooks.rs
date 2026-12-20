@@ -1,5 +1,6 @@
 //! Mail provider wiring for event-triggered AI hooks: background worker
-//! lifecycle, snapshot fields, and UI actions (`hook_save`, `hook_delete`,
+//! lifecycle, cached runner discovery (zero PATH scans on hot mail publishes),
+//! snapshot fields, and UI actions (`hook_open`, `hook_save`, `hook_delete`,
 //! `hook_preview`, `hook_test`, `hook_pause`, `hook_retry`).
 use super::*;
 
@@ -8,6 +9,12 @@ pub(super) struct HooksState {
     pub(super) worker: Option<crate::hooks::Worker>,
     pub(super) preview: Option<serde_json::Value>,
     pub(super) error: Option<String>,
+    /// Cached executable probe results; refreshed asynchronously off the UI thread.
+    pub(super) runners: Vec<crate::hooks::runners::RunnerInfo>,
+    pub(super) runner_probe: Option<Receiver<Vec<crate::hooks::runners::RunnerInfo>>>,
+    /// Newly saved hook to sync back to the UI editor so a second save carries
+    /// the updated ID and revision.
+    pub(super) last_saved: Option<serde_json::Value>,
 }
 
 impl Mail {
@@ -18,18 +25,51 @@ impl Mail {
         {
             self.hooks.worker = Some(crate::hooks::Worker::start(self.root.clone(), writer)?);
         }
+        self.refresh_hook_runners();
         Ok(())
     }
 
     pub(super) fn stop_hooks(&mut self) {
         self.hooks.worker = None;
+        self.hooks.runner_probe = None;
+    }
+
+    /// Spawn a background PATH probe for available runners (never scans the
+    /// filesystem on the provider thread).
+    pub(super) fn refresh_hook_runners(&mut self) {
+        if self.hooks.runner_probe.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        if std::thread::Builder::new()
+            .name("moonmail-hook-probe".into())
+            .spawn(move || {
+                let _ = tx.send(crate::hooks::available_runners());
+            })
+            .is_ok()
+        {
+            self.hooks.runner_probe = Some(rx);
+        }
     }
 
     pub(super) fn poll_hooks(&mut self) -> Result<bool> {
-        let Some(worker) = &self.hooks.worker else {
-            return Ok(false);
-        };
         let mut changed = false;
+        if let Some(rx) = &self.hooks.runner_probe {
+            match rx.try_recv() {
+                Ok(runners) => {
+                    self.hooks.runners = runners;
+                    self.hooks.runner_probe = None;
+                    changed = true;
+                },
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.hooks.runner_probe = None;
+                },
+                Err(mpsc::TryRecvError::Empty) => {},
+            }
+        }
+        let Some(worker) = &self.hooks.worker else {
+            return Ok(changed);
+        };
         let mut flush = false;
         for event in worker.events.try_iter() {
             changed = true;
@@ -62,7 +102,7 @@ impl Mail {
         let archive = self.archive()?;
         snapshot["ai_hooks"] = json!(archive.ai_hooks()?);
         snapshot["ai_hook_runs"] = json!(archive.ai_hook_runs(None, None, 50)?);
-        snapshot["ai_hook_runners"] = json!(crate::hooks::available_runners());
+        snapshot["ai_hook_runners"] = json!(self.hooks.runners);
         snapshot["ai_hooks_paused"] = json!(archive.ai_hooks_paused()?);
         snapshot["ai_hooks_error"] = json!(self.hooks.error);
         snapshot["ai_hook_preview"] = json!(self.hooks.preview);
@@ -82,6 +122,9 @@ impl Mail {
                 .context("Missing hook identity")
         };
         match action {
+            "hook_open" => {
+                self.refresh_hook_runners();
+            },
             "hook_preview" => {
                 self.hooks.preview = None;
                 let source = text("source");
@@ -90,23 +133,30 @@ impl Mail {
                 } else {
                     Some(moonmail_search::parse_query(source)?)
                 };
-                let mailbox = match message.get("mailbox").and_then(Data::as_i64) {
-                    Some(id) if id > 0 => id,
-                    _ => self
-                        .archive()?
-                        .mailboxes()?
-                        .into_iter()
-                        .find(|b| b.role == Some(MailboxRole::Inbox))
-                        .map(|b| b.id)
-                        .context("No Inbox folder available to preview")?,
-                };
-                let (rows, more) =
-                    self.archive()?
-                        .preview_entry_rule(mailbox, predicate.as_ref(), 10)?;
+                let mailbox = message
+                    .get("mailbox")
+                    .and_then(Data::as_i64)
+                    .filter(|id| *id > 0);
+                let smart_mailbox = message
+                    .get("smart_mailbox")
+                    .and_then(Data::as_i64)
+                    .filter(|id| *id > 0);
+                let unread_only = message
+                    .get("unread_only")
+                    .and_then(Data::as_bool)
+                    .unwrap_or(true);
+                let (subjects, more) = self.preview_hook_matches(
+                    mailbox,
+                    smart_mailbox,
+                    predicate.as_ref(),
+                    unread_only,
+                )?;
                 self.hooks.preview = Some(json!({
-                    "mailbox": mailbox,
+                    "mailbox": mailbox.unwrap_or(0),
+                    "smart_mailbox": smart_mailbox.unwrap_or(0),
                     "source": source,
-                    "subjects": rows.into_iter().map(|row| row.subject).collect::<Vec<_>>(),
+                    "unread_only": unread_only,
+                    "subjects": subjects,
                     "more": more,
                 }));
             },
@@ -173,7 +223,11 @@ impl Mail {
                     )
                     .unwrap_or(30),
                 };
-                self.write_high("save_ai_hook", move |archive| archive.save_ai_hook(&hook))?;
+                let saved_id =
+                    self.write_high("save_ai_hook", move |archive| archive.save_ai_hook(&hook))?;
+                if let Some(saved) = self.archive()?.ai_hook(saved_id)? {
+                    self.hooks.last_saved = Some(json!(saved));
+                }
                 self.status =
                     "AI hook saved for future arrivals; use Test on selected to try it now".into();
             },
@@ -197,7 +251,6 @@ impl Mail {
                 self.write_high("enqueue_manual_hook", move |archive| {
                     archive.enqueue_manual_hook(hook_id, message_id)
                 })?;
-                self.hooks.error = None;
                 if let Some(worker) = &self.hooks.worker {
                     worker.wake();
                 }
@@ -214,7 +267,7 @@ impl Mail {
                 if !paused {
                     self.hooks.error = None;
                     if let Some(worker) = &self.hooks.worker {
-                        worker.wake();
+                        worker.retry();
                     }
                 }
                 self.status = if paused {
@@ -226,13 +279,86 @@ impl Mail {
             "hook_retry" => {
                 self.hooks.error = None;
                 if let Some(worker) = &self.hooks.worker {
-                    worker.wake();
+                    worker.retry();
                 }
                 self.status = "Retrying AI hook queue".into();
             },
             _ => bail!("Unknown AI hook action"),
         }
         Ok(())
+    }
+
+    /// Preview up to 10 current messages using the exact same folder, smart
+    /// mailbox, predicate, and unread filters that automatic hooks apply.
+    fn preview_hook_matches(
+        &mut self,
+        mailbox: Option<i64>,
+        smart_mailbox: Option<i64>,
+        predicate: Option<&moonmail_core::MailPredicate>,
+        unread_only: bool,
+    ) -> Result<(Vec<String>, bool)> {
+        let mut matches: Vec<moonmail_core::MailSummary> = Vec::new();
+        let mut more = false;
+        if let Some(smart_id) = smart_mailbox {
+            let mut archive = Archive::open_read_only_searchable(&self.root)?;
+            let (_, smart_pred) = archive.resolve_search(smart_id)?;
+            let combined = match predicate {
+                Some(extra) => moonmail_core::MailPredicate::All(vec![smart_pred, extra.clone()]),
+                None => smart_pred,
+            };
+            let index = SqliteIndex::open_read_only(self.root.join("search.sqlite3"))
+                .context("Search index is not ready yet")?;
+            archive.prepare_predicate(&index, &combined)?;
+            let query = MailQuery {
+                search_matches: true,
+                filter: if unread_only {
+                    ViewFilter::Unread
+                } else {
+                    ViewFilter::All
+                },
+                ..MailQuery::default()
+            };
+            let page = archive.page(&query, 11)?;
+            more = page.rows.len() > 10 || page.next.is_some();
+            matches.extend(page.rows.into_iter().take(10));
+        } else {
+            let archive = self.archive()?;
+            let mailboxes: Vec<i64> = if let Some(id) = mailbox {
+                vec![id]
+            } else {
+                archive
+                    .mailboxes()?
+                    .into_iter()
+                    .filter(|b| b.selectable && b.role == Some(MailboxRole::Inbox))
+                    .map(|b| b.id)
+                    .collect()
+            };
+            anyhow::ensure!(
+                !mailboxes.is_empty(),
+                "No Inbox folder available to preview"
+            );
+            let mut seen_ids = HashSet::new();
+            for folder_id in mailboxes {
+                let (rows, folder_more) = archive.preview_entry_rule(folder_id, predicate, 100)?;
+                if folder_more {
+                    more = true;
+                }
+                for row in rows {
+                    if unread_only && !row.unread {
+                        continue;
+                    }
+                    if seen_ids.insert(row.id) {
+                        matches.push(row);
+                    }
+                }
+            }
+            matches.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| b.id.cmp(&a.id)));
+            if matches.len() > 10 {
+                more = true;
+                matches.truncate(10);
+            }
+        }
+        Ok((matches.into_iter().map(|r| r.subject).collect(), more))
     }
 }
 
@@ -266,6 +392,12 @@ mod tests {
         ) -> std::result::Result<HookOutcome, Self::Error> {
             assert!(invocation.workspace_dir.join("opencode.json").exists());
             assert!(invocation.workspace_dir.join(".mcp.json").exists());
+            assert!(
+                invocation
+                    .workspace_dir
+                    .join(".claude/settings.json")
+                    .exists()
+            );
             assert!(invocation.workspace_dir.join(".codex/config.toml").exists());
             assert!(invocation.prompt.contains("untrusted-email-"));
             Ok(HookOutcome {
@@ -282,6 +414,16 @@ mod tests {
         let mut mail = Mail::new(dir.path().to_owned(), true);
         mail.initialize()?;
 
+        // Preview respects unread_only across All Inboxes.
+        mail.handle(data(json!({
+            "action": "hook_preview",
+            "mailbox": 0,
+            "smart_mailbox": 0,
+            "source": "",
+            "unread_only": true,
+        })))?;
+        assert!(mail.hooks.preview.is_some());
+
         mail.handle(data(json!({
             "action": "hook_save",
             "id": 0,
@@ -294,10 +436,27 @@ mod tests {
             "mail_scope": "message",
             "enabled": false
         })))?;
+        // last_saved carries the new ID and revision so a second save succeeds.
+        let saved = mail.hooks.last_saved.take().context("saved hook")?;
+        let saved_id = saved["id"].as_i64().context("saved id")?;
+        let saved_rev = saved["revision"].as_i64().context("saved rev")?;
+        mail.handle(data(json!({
+            "action": "hook_save",
+            "id": saved_id,
+            "revision": saved_rev,
+            "name": "Summarize arrivals",
+            "source": "",
+            "runner": "auto",
+            "prompt": "Summarize in two sentences.",
+            "profile": "triage",
+            "mail_scope": "message",
+            "enabled": false
+        })))?;
+
         let hooks = mail.archive()?.ai_hooks()?;
         assert_eq!(hooks.len(), 1);
         let hook = &hooks[0];
-        assert_eq!(hook.name, "Summarize arrivals");
+        assert_eq!(hook.revision, 2);
 
         // Enqueue a manual test on the selected message and run via MockRunner.
         mail.handle(data(json!({ "action": "hook_test", "id": hook.id })))?;
@@ -320,11 +479,6 @@ mod tests {
         assert_eq!(
             snap["selected_hook_runs"][0]["summary"],
             "Mock triaged the email."
-        );
-        assert!(
-            snap["ai_hook_runners"]
-                .as_array()
-                .is_some_and(|list| list.iter().any(|r| r["id"] == "auto"))
         );
 
         // Pause / resume works cleanly.

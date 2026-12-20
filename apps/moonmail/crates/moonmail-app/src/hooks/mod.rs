@@ -350,9 +350,12 @@ pub fn execute_job<R: HookRunner>(
     let runner_id = runner.id().to_owned();
     let job_clone = job.clone();
     let secret_for_start = secret.clone();
-    let run_id = writer.write_low_labeled("hook_start", move |archive| {
+    let Some(run_id) = writer.write_low_labeled("hook_start", move |archive| {
         archive.start_ai_hook_run(&job_clone, &runner_id, &secret_for_start)
-    })?;
+    })?
+    else {
+        return Ok("skipped".into());
+    };
 
     let allowed = allowed_tool_names(job.hook.profile, job.hook.mail_scope);
     let excerpt: String = detail.text.chars().take(12_000).collect();

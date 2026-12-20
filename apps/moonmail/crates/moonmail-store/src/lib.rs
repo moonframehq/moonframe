@@ -15,6 +15,7 @@ mod external_blobs;
 mod folder_operations;
 mod gmail;
 mod hooks;
+mod hooks_runs;
 mod identities;
 mod jmap;
 mod jmap_deletions;

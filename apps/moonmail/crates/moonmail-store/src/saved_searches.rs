@@ -133,6 +133,15 @@ impl Archive {
                 "Choose a different SpamSieve mailbox before deleting this smart mailbox",
             ));
         }
+        if self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM ai_hooks WHERE smart_mailbox_id=?1)",
+            [id],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Err(Error::Invalid(
+                "Choose a different mailbox for the AI hooks using this smart mailbox before deleting it",
+            ));
+        }
         let used: bool = self.connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM search_sources WHERE source_id=?1)",
             [id],

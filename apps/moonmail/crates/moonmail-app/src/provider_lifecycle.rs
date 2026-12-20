@@ -191,12 +191,20 @@ impl Native for Mail {
             && matches!(action_name.as_str(), "queue" | "queue_only");
         if let Err(error) = self.publish(host) {
             host.fail(format!("{error:#}"));
-        } else if self.error.is_empty()
-            && !defer_close
-            && let Some(event) = window
-            && let Err(error) = self.composer_event(host, event, window_id.as_deref())
-        {
-            host.fail(error.to_string());
+        } else {
+            if let Some(saved) = self.hooks.last_saved.take() {
+                host.send(
+                    from,
+                    Data::map([("hook_saved", outside::data_from_json(saved))]),
+                );
+            }
+            if self.error.is_empty()
+                && !defer_close
+                && let Some(event) = window
+                && let Err(error) = self.composer_event(host, event, window_id.as_deref())
+            {
+                host.fail(error.to_string());
+            }
         }
     }
 

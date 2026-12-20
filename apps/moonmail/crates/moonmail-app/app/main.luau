@@ -710,7 +710,9 @@ return mod {
 		elseif msg == "tags" then state.pane = "tags"
 		elseif msg == "customize-toolbar" then state.pane = "toolbar"
 		elseif msg == "rules" then state.pane = "rules"
-		elseif msg == "hooks" then state.pane = "hooks"
+		elseif msg == "hooks" then
+			state.pane = "hooks"
+			return state, { { to = "provider:mail", msg = { action = "hook_open" } } }
 		elseif msg == "stop-sync" then
 			state.sync_hovered = false
 			return state, { { to = "provider:mail", msg = { action = "cancel_sync" } } }
@@ -846,6 +848,7 @@ return mod {
 			elseif msg.rule_field and state.rule_edit then state.rule_edit[msg.rule_field] = msg.value
 			elseif msg.rule_toggle and state.rule_edit then state.rule_edit[msg.rule_toggle] = not state.rule_edit[msg.rule_toggle]
 			elseif msg.hook_edit then state.hook_edit = table.clone(msg.hook_edit)
+			elseif msg.hook_saved then state.hook_edit = table.clone(msg.hook_saved)
 			elseif msg.hook_field and state.hook_edit then state.hook_edit[msg.hook_field] = msg.value
 			elseif msg.hook_choice and state.hook_edit then state.hook_edit[msg.hook_choice] = msg.value
 			elseif msg.hook_toggle and state.hook_edit then state.hook_edit[msg.hook_toggle] = not state.hook_edit[msg.hook_toggle]
