@@ -9,7 +9,10 @@ use {
             ALL_MAIL_ID, COST_MUTATION, COST_RAW, Client, DraftResource, GmailError, GmailLabel,
             Lane, MessageResource, Result, SendMessageResponse,
             client::{encode_segment, json_body},
-            labels::{LABEL_INBOX, LABEL_STARRED, LABEL_TRASH, LABEL_UNREAD, is_system_label},
+            labels::{
+                LABEL_INBOX, LABEL_STARRED, LABEL_TRASH, LABEL_UNREAD, is_system_label,
+                translate_gmail_keyword,
+            },
             types::encode_raw,
         },
         store::SyncStore,
@@ -375,17 +378,25 @@ impl Client {
                     continue;
                 }
                 let remote_id = store.reader().gmail_rest_remote(account, op.uid)?;
-                let label_id = labels
-                    .iter()
-                    .find(|(remote, _, path)| remote == &op.keyword || path == &op.keyword)
-                    .map(|(remote, ..)| remote.as_str());
+                let label_id = translate_gmail_keyword(&op.keyword).or_else(|| {
+                    labels
+                        .iter()
+                        .find(|(remote, _, path)| remote == &op.keyword || path == &op.keyword)
+                        .map(|(remote, ..)| remote.as_str())
+                });
                 let Some(label_id) = label_id else {
                     store.write_low("reject_keyword", move |archive| {
                         archive.reject_keyword(op_id, "Gmail label does not exist")
                     })?;
                     continue;
                 };
-                let result = if op.value {
+                let result = if label_id == LABEL_TRASH {
+                    if op.value {
+                        self.trash_message(access, &remote_id, Lane::Now)
+                    } else {
+                        self.untrash_message(access, &remote_id, Lane::Now)
+                    }
+                } else if op.value {
                     self.modify_message(access, &remote_id, &[label_id], &[], Lane::Now)
                 } else {
                     self.modify_message(access, &remote_id, &[], &[label_id], Lane::Now)
@@ -574,45 +585,52 @@ impl Client {
             if page.is_empty() {
                 return Ok(());
             }
-            let claims = {
-                let owned = page.clone();
-                store.write_low("claim_gmail_rest_deletions", move |archive| {
-                    archive.claim_gmail_rest_deletions(&owned)
-                })?
-            };
-            for (op, won) in page.into_iter().zip(claims) {
-                if !won {
-                    continue;
-                }
+            for op in page {
                 boundary()?;
                 let op_id = op.id;
                 let role = moonmail_core::MailboxRole::parse(&op.role);
                 let mapped = role.and_then(|r| store.reader().role_mailbox(account, r).ok());
                 if mapped.is_none() || mapped != op.mailbox {
-                    store.write_low("finish_expunge", move |archive| {
-                        archive.finish_expunge(op_id, "stale")
-                    })?;
+                    if store
+                        .write_low("claim_expunge", move |archive| archive.claim_expunge(op_id))?
+                    {
+                        store.write_low("finish_expunge", move |archive| {
+                            archive.finish_expunge(op_id, "stale")
+                        })?;
+                    }
                     continue;
                 }
                 // Confirm the message still carries the confirmed Trash/Spam label on
-                // Gmail before issuing irreversible `users.messages.delete`. A message
-                // restored remotely since local queuing must NOT be deleted.
+                // Gmail before claiming and issuing irreversible `users.messages.delete`.
+                // Keeping untouched rows `queued` ensures a cancel or transient failure
+                // never strands remaining operations in `unknown`.
                 match self.get_message_metadata(&op.remote_id, Lane::Now, stop) {
                     Ok(remote_msg) => {
                         if !remote_msg.label_ids.iter().any(|l| l == &op.label) {
-                            store.write_low("finish_expunge", move |archive| {
-                                archive.finish_expunge(op_id, "stale")
-                            })?;
+                            if store.write_low("claim_expunge", move |archive| {
+                                archive.claim_expunge(op_id)
+                            })? {
+                                store.write_low("finish_expunge", move |archive| {
+                                    archive.finish_expunge(op_id, "stale")
+                                })?;
+                            }
                             continue;
                         }
                     },
                     Err(GmailError::NotFound) => {
-                        store.write_low("finish_expunge", move |archive| {
-                            archive.finish_expunge(op_id, "done")
-                        })?;
+                        if store.write_low("claim_expunge", move |archive| {
+                            archive.claim_expunge(op_id)
+                        })? {
+                            store.write_low("finish_expunge", move |archive| {
+                                archive.finish_expunge(op_id, "done")
+                            })?;
+                        }
                         continue;
                     },
                     Err(error) => return Err(error.into()),
+                }
+                if !store.write_low("claim_expunge", move |archive| archive.claim_expunge(op_id))? {
+                    continue;
                 }
                 match self.delete_message(access, &op.remote_id, Lane::Now) {
                     Ok(()) | Err(GmailError::NotFound) => {

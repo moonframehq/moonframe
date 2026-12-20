@@ -325,16 +325,33 @@ impl Archive {
                 "UPDATE gmail_rest_messages SET thread_id=?3 WHERE account=?1 AND remote=?2",
             )?
             .execute(params![account, item.remote_id, item.thread_id])?;
-            let existing: Option<i64> = tx
-                .prepare_cached("SELECT id FROM messages WHERE account=?1 AND origin=?2")?
-                .query_row(params![account, origin], |r| r.get(0))
+            let existing: Option<(i64, bool)> = tx
+                .prepare_cached("SELECT id, blob<>'' FROM messages WHERE account=?1 AND origin=?2")?
+                .query_row(params![account, origin], |r| Ok((r.get(0)?, r.get(1)?)))
                 .optional()?;
-            let id = if let Some(id) = existing {
+            let existing = match (existing, gm_msgid) {
+                (Some(found), _) => Some(found),
+                (None, Some(msgid)) => tx
+                    .prepare_cached(
+                        "SELECT id, blob<>'' FROM messages WHERE account=?1 AND gm_msgid=?2",
+                    )?
+                    .query_row(params![account, msgid], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .optional()?,
+                (None, None) => None,
+            };
+            let id = if let Some((id, has_blob)) = existing {
                 tx.prepare_cached(
-                    "UPDATE messages SET gm_msgid=COALESCE(?2, gm_msgid),
-                     gm_thrid=COALESCE(?3, gm_thrid), gmail_labels=?4 WHERE id=?1",
+                    "UPDATE messages SET origin=?2, gm_msgid=COALESCE(?3, gm_msgid),
+                     gm_thrid=COALESCE(?4, gm_thrid), gmail_labels=?5 WHERE id=?1",
                 )?
-                .execute(params![id, gm_msgid, gm_thrid, labels_json])?;
+                .execute(params![id, origin, gm_msgid, gm_thrid, labels_json])?;
+                if has_blob {
+                    tx.prepare_cached(
+                        "UPDATE gmail_rest_messages SET body_fetched=1
+                         WHERE account=?1 AND remote=?2",
+                    )?
+                    .execute(params![account, item.remote_id])?;
+                }
                 id
             } else {
                 let thread_key = item
@@ -396,7 +413,7 @@ impl Archive {
             let folders_json = serde_json::to_string(&item.folders)?;
             tx.prepare_cached(
                 "DELETE FROM occurrences WHERE message_id=?1
-                 AND mailbox_id NOT IN (SELECT value FROM json_each(?2))",
+                 AND (epoch<>0 OR mailbox_id NOT IN (SELECT value FROM json_each(?2)))",
             )?
             .execute(params![id, folders_json])?;
             for folder in &item.folders {

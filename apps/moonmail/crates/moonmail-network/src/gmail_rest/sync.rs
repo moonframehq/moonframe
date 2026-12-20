@@ -9,7 +9,7 @@ use {
         Error, Result,
         gmail_rest::{
             Client, GmailError, Lane,
-            labels::{LABEL_INBOX, to_store_labels},
+            labels::{LABEL_INBOX, is_non_mailbox_label, to_store_labels},
             types::to_store_metadata,
         },
         store::SyncStore,
@@ -18,7 +18,7 @@ use {
     moonmail_mime::StalwartParser,
     moonmail_store::{Archive, ArchiveWriterHandle, FileBlobs, StoredMime},
     std::{
-        collections::{BTreeSet, HashMap},
+        collections::{BTreeSet, HashMap, HashSet},
         path::Path,
     },
 };
@@ -347,8 +347,8 @@ impl<F: Fn() -> bool> SyncRunner<'_, '_, F> {
         // Phase 2: list all remaining messages in the window (including Spam & Trash).
         self.collect_list_ids(query.as_deref(), None, true, &mut ordered_ids, &mut dedup)?;
 
-        let folder_map = self.folder_map()?;
-        self.sync_metadata_ids(&ordered_ids, &folder_map, refresh_existing)?;
+        let mut folder_map = self.folder_map()?;
+        self.sync_metadata_ids(&ordered_ids, &mut folder_map, refresh_existing)?;
 
         // Commit historyId + windowed sweep atomically only after full completion.
         let account = self.account.to_owned();
@@ -397,8 +397,8 @@ impl<F: Fn() -> bool> SyncRunner<'_, '_, F> {
         let mut ordered_ids: Vec<String> = Vec::new();
         let mut dedup: BTreeSet<String> = BTreeSet::new();
         self.collect_list_ids(Some(&query), None, true, &mut ordered_ids, &mut dedup)?;
-        let folder_map = self.folder_map()?;
-        self.sync_metadata_ids(&ordered_ids, &folder_map, false)?;
+        let mut folder_map = self.folder_map()?;
+        self.sync_metadata_ids(&ordered_ids, &mut folder_map, false)?;
         let account = self.account.to_owned();
         self.store
             .write_low("update_gmail_rest_window", move |archive| {
@@ -481,9 +481,9 @@ impl<F: Fn() -> bool> SyncRunner<'_, '_, F> {
             }
         }
 
-        let folder_map = self.folder_map()?;
+        let mut folder_map = self.folder_map()?;
         let ids: Vec<String> = changed_ids.into_iter().collect();
-        let missing_during_fetch = self.sync_metadata_ids(&ids, &folder_map, true)?;
+        let missing_during_fetch = self.sync_metadata_ids(&ids, &mut folder_map, true)?;
         deleted_ids.extend(missing_during_fetch);
 
         let deleted: Vec<String> = deleted_ids.into_iter().collect();
@@ -511,10 +511,11 @@ impl<F: Fn() -> bool> SyncRunner<'_, '_, F> {
     fn sync_metadata_ids(
         &mut self,
         ids: &[String],
-        folder_map: &HashMap<String, i64>,
+        folder_map: &mut HashMap<String, i64>,
         refresh_existing: bool,
     ) -> Result<Vec<String>> {
         let mut not_found = Vec::new();
+        let mut attempted_unknown: HashSet<String> = HashSet::new();
         for chunk in ids.chunks(METADATA_BATCH_COMMIT) {
             check_stop(self.stop)?;
             let handles = {
@@ -536,6 +537,26 @@ impl<F: Fn() -> bool> SyncRunner<'_, '_, F> {
                     .get_message_metadata(remote_id, Lane::Background, self.stop)
                 {
                     Ok(resource) => {
+                        let unknown: Vec<String> = resource
+                            .label_ids
+                            .iter()
+                            .filter(|id| {
+                                !folder_map.contains_key(id.as_str())
+                                    && !is_non_mailbox_label(id)
+                                    && !attempted_unknown.contains(id.as_str())
+                            })
+                            .cloned()
+                            .collect();
+                        if !unknown.is_empty() {
+                            attempted_unknown.extend(unknown);
+                            self.client.refresh_labels(
+                                self.account,
+                                self.store,
+                                Lane::Background,
+                                self.stop,
+                            )?;
+                            *folder_map = self.folder_map()?;
+                        }
                         batch.push(to_store_metadata(&resource, handle.uid, folder_map));
                     },
                     Err(GmailError::NotFound) => {

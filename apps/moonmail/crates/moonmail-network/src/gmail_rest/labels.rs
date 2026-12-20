@@ -100,6 +100,27 @@ pub(crate) fn is_system_label(label_id: &str) -> bool {
     ) || label_id.starts_with("CATEGORY_")
 }
 
+/// Whether `label_id` intentionally does not map to a local mailbox folder
+/// (flags and ignored internal categories).
+pub(crate) fn is_non_mailbox_label(label_id: &str) -> bool {
+    matches!(label_id, LABEL_UNREAD | ALL_MAIL_ID | "CHAT") || label_id.starts_with("CATEGORY_")
+}
+
+/// Translate Moonmail's IMAP/X-GM-LABELS system label names (such as `\\Inbox`
+/// queued by Archive) to Gmail REST v1 system label IDs.
+pub(crate) fn translate_gmail_keyword(keyword: &str) -> Option<&'static str> {
+    match keyword.to_ascii_lowercase().as_str() {
+        "\\inbox" | "inbox" => Some(LABEL_INBOX),
+        "\\sent" => Some(LABEL_SENT),
+        "\\draft" | "\\drafts" => Some(LABEL_DRAFT),
+        "\\junk" | "\\spam" => Some(LABEL_SPAM),
+        "\\trash" => Some(LABEL_TRASH),
+        "\\starred" | "\\flagged" => Some(LABEL_STARRED),
+        "\\important" => Some(LABEL_IMPORTANT),
+        _ => None,
+    }
+}
+
 /// Convert `users.labels.list` output into Moonmail's stored folder rows,
 /// always including the synthetic `All Mail` (`MailboxRole::Archive`) folder.
 pub(crate) fn to_store_labels(labels: &[GmailLabel]) -> Vec<GmailRestLabel> {
@@ -229,7 +250,7 @@ mod tests {
         assert!(!flagged_archived);
         assert_eq!(archived, vec![5]);
 
-        let (trashed, _, _) = resolve_message_labels(&["TRASH".into()], &map);
+        let (trashed, ..) = resolve_message_labels(&["TRASH".into()], &map);
         assert_eq!(trashed, vec![4]);
     }
 }

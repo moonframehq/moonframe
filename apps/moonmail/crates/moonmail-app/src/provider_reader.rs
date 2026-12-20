@@ -23,10 +23,17 @@ pub(super) struct BodyFetchState {
     pub(super) test_client: Option<TestGmailClientFactory>,
 }
 
+enum BodyFetchOutcome {
+    Hydrated(MessageId),
+    Offline,
+    NotApplicable,
+    Failed(String),
+}
+
 struct BodyFetchJob {
     message: MessageId,
     cancelled: Arc<AtomicBool>,
-    result: Receiver<std::result::Result<MessageId, String>>,
+    result: Receiver<BodyFetchOutcome>,
 }
 
 impl Drop for BodyFetchJob {
@@ -373,8 +380,9 @@ impl Mail {
     }
 
     /// Start an on-demand `Lane::Now` Gmail REST raw body download when opening
-    /// a headers-only message (`detail.blob.is_empty()`). Never blocks the UI
-    /// thread; `poll_body_fetch` reloads the reader once hydrated.
+    /// a headers-only message (`detail.blob.is_empty()`). Performs zero file or
+    /// SQLite I/O on the UI thread: all archive/account lookups and network I/O
+    /// run on the background worker, which wakes the window when complete.
     pub(super) fn request_gmail_rest_body(&mut self, id: MessageId) -> bool {
         if self.demo {
             return false;
@@ -388,29 +396,7 @@ impl Mail {
             self.view.set_notice("Loading message body…");
             return true;
         }
-        let Ok(archive) = self.archive() else {
-            return false;
-        };
-        let Ok(account_email) = archive.message_account(id) else {
-            return false;
-        };
-        let Ok(Some((remote_id, false))) =
-            archive.gmail_rest_remote_for_message(&account_email, id)
-        else {
-            return false;
-        };
-        let Ok(Some(account)) = Account::load_for(&self.root, &account_email) else {
-            return false;
-        };
-        if account.transport != moonmail_network::Transport::GmailRest {
-            return false;
-        }
         self.body_fetch.cancel();
-        if account.offline {
-            self.view
-                .set_notice("Account is offline; take it online to download message body");
-            return true;
-        }
         let (send, result) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&cancelled);
@@ -422,27 +408,62 @@ impl Mail {
         let spawned = std::thread::Builder::new()
             .name("moonmail-body-fetch".into())
             .spawn(move || {
-                let outcome = (|| -> std::result::Result<MessageId, String> {
+                let outcome = (|| -> BodyFetchOutcome {
+                    if stop.load(Ordering::Acquire) {
+                        return BodyFetchOutcome::NotApplicable;
+                    }
+                    let Ok(archive) = Archive::open_read_only(&root) else {
+                        return BodyFetchOutcome::NotApplicable;
+                    };
+                    let Ok(account_email) = archive.message_account(id) else {
+                        return BodyFetchOutcome::NotApplicable;
+                    };
+                    let Ok(Some((remote_id, false))) =
+                        archive.gmail_rest_remote_for_message(&account_email, id)
+                    else {
+                        return BodyFetchOutcome::NotApplicable;
+                    };
+                    let Ok(Some(account)) = Account::load_for(&root, &account_email) else {
+                        return BodyFetchOutcome::NotApplicable;
+                    };
+                    if account.transport != moonmail_network::Transport::GmailRest {
+                        return BodyFetchOutcome::NotApplicable;
+                    }
+                    if account.offline {
+                        return BodyFetchOutcome::Offline;
+                    }
                     #[cfg(test)]
                     let client = match test_client {
-                        Some(make) => make(&account).map_err(|error| format!("{error:#}"))?,
-                        None => moonmail_network::gmail_rest::Client::connect_live(&account)
-                            .map_err(|error| format!("{error:#}"))?,
+                        Some(make) => match make(&account) {
+                            Ok(client) => client,
+                            Err(error) => return BodyFetchOutcome::Failed(format!("{error:#}")),
+                        },
+                        None => {
+                            match moonmail_network::gmail_rest::Client::connect_live(&account) {
+                                Ok(client) => client,
+                                Err(error) => {
+                                    return BodyFetchOutcome::Failed(format!("{error:#}"));
+                                },
+                            }
+                        },
                     };
                     #[cfg(not(test))]
-                    let client = moonmail_network::gmail_rest::Client::connect_live(&account)
-                        .map_err(|error| format!("{error:#}"))?;
-                    client
-                        .fetch_raw_message_with_writer(
-                            &root,
-                            &account.email,
-                            &remote_id,
-                            moonmail_network::gmail_rest::Lane::Now,
-                            writer,
-                            &|| stop.load(Ordering::Acquire),
-                        )
-                        .map(|(hydrated_id, _)| hydrated_id)
-                        .map_err(|error| format!("{error:#}"))
+                    let client = match moonmail_network::gmail_rest::Client::connect_live(&account)
+                    {
+                        Ok(client) => client,
+                        Err(error) => return BodyFetchOutcome::Failed(format!("{error:#}")),
+                    };
+                    match client.fetch_raw_message_with_writer(
+                        &root,
+                        &account.email,
+                        &remote_id,
+                        moonmail_network::gmail_rest::Lane::Now,
+                        writer,
+                        &|| stop.load(Ordering::Acquire),
+                    ) {
+                        Ok((hydrated_id, _)) => BodyFetchOutcome::Hydrated(hydrated_id),
+                        Err(error) => BodyFetchOutcome::Failed(format!("{error:#}")),
+                    }
                 })();
                 let _ = send.send(outcome);
                 wake();
@@ -479,7 +500,7 @@ impl Mail {
                 .is_some_and(|detail| detail.summary.id == job.message);
         self.body_fetch.job = None;
         match outcome {
-            Some(Ok(fetched_id)) => {
+            Some(BodyFetchOutcome::Hydrated(fetched_id)) => {
                 self.reader_cache.invalidate_message(fetched_id);
                 self.wake_background_workers();
                 if still_selected {
@@ -488,7 +509,16 @@ impl Mail {
                 }
                 Ok(false)
             },
-            Some(Err(error)) if still_selected => {
+            Some(BodyFetchOutcome::Offline) if still_selected => {
+                self.view
+                    .set_notice("Account is offline; take it online to download message body");
+                Ok(true)
+            },
+            Some(BodyFetchOutcome::NotApplicable) if still_selected => {
+                self.view.set_notice("Message body is not downloaded yet");
+                Ok(true)
+            },
+            Some(BodyFetchOutcome::Failed(error)) if still_selected => {
                 self.view
                     .set_notice(format!("Could not download message body: {error}"));
                 Ok(true)
