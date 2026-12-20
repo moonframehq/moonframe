@@ -358,10 +358,13 @@ fn queued_label_rename_and_delete_work_for_gmail_rest_and_local_edits_rejected()
         .map(|(_, id, _)| id)
         .expect("work mailbox");
     archive
-        .queue_folder_edit(EMAIL, FolderEdit::Rename {
-            id: work_id,
-            name: "Projects".into(),
-        })
+        .queue_folder_edit(
+            EMAIL,
+            FolderEdit::Rename {
+                id: work_id,
+                name: "Projects".into(),
+            },
+        )
         .expect("queue rename must succeed for synced Gmail REST label");
     client
         .sync(EMAIL, &mut archive, &blobs, |_| {}, || false)
@@ -404,18 +407,21 @@ fn queued_label_rename_and_delete_work_for_gmail_rest_and_local_edits_rejected()
 fn draft_sync_uploads_updates_deletes_and_imports_respecting_read_only() {
     let server = FakeGmailServer::start(EMAIL, "tok");
     server.with_state(|st| {
-        st.drafts.insert("remote_d1".into(), FakeDraft {
-            id: "remote_d1".into(),
-            message_id: "remote_dm1".into(),
-            thread_id: "thread_remote".into(),
-            raw: rfc5322(
-                EMAIL,
-                "friend@example.com",
-                "From Webmail",
-                "webdraft@example.com",
-                "Draft written on Gmail web",
-            ),
-        });
+        st.drafts.insert(
+            "remote_d1".into(),
+            FakeDraft {
+                id: "remote_d1".into(),
+                message_id: "remote_dm1".into(),
+                thread_id: "thread_remote".into(),
+                raw: rfc5322(
+                    EMAIL,
+                    "friend@example.com",
+                    "From Webmail",
+                    "webdraft@example.com",
+                    "Draft written on Gmail web",
+                ),
+            },
+        );
     });
 
     let dir = tempfile::tempdir().expect("tempdir");
@@ -760,18 +766,21 @@ fn interrupted_draft_create_reconciles_by_message_id_without_duplicating() {
 
     // Simulate Gmail having saved the draft before the HTTP response was lost.
     server.with_state(|st| {
-        st.drafts.insert("remote_lost_ack".into(), FakeDraft {
-            id: "remote_lost_ack".into(),
-            message_id: "remote_lost_ack_msg".into(),
-            thread_id: "th_draft".into(),
-            raw: rfc5322(
-                EMAIL,
-                "bob@example.com",
-                "Interrupted Draft",
-                claimed_mid,
-                "Created on server before response dropped",
-            ),
-        });
+        st.drafts.insert(
+            "remote_lost_ack".into(),
+            FakeDraft {
+                id: "remote_lost_ack".into(),
+                message_id: "remote_lost_ack_msg".into(),
+                thread_id: "th_draft".into(),
+                raw: rfc5322(
+                    EMAIL,
+                    "bob@example.com",
+                    "Interrupted Draft",
+                    claimed_mid,
+                    "Created on server before response dropped",
+                ),
+            },
+        );
     });
 
     // Next sync must reconcile the remote copy to `draft-interrupted` instead of

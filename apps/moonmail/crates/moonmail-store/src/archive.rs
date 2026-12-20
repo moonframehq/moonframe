@@ -759,11 +759,10 @@ impl Archive {
                 params![incoming.account,incoming.origin,hash,parsed.subject.as_deref().unwrap_or("(No subject)"),sender,address,recipients,parsed.date.unwrap_or(incoming.received_at),snippet,parsed.message_id,thread_key,serde_json::to_string(&parsed.references)?,parsed.in_reply_to,serde_json::to_string(&ReplyAddresses::from(&parsed))?,parsed.date,if incoming.uid.is_some() || incoming.received_at !=0 {Some(incoming.received_at)} else {None},attachments],
             )?;
             let id = transaction.last_insert_rowid();
-            transaction.execute("INSERT INTO bodies VALUES (?1,?2,?3)", params![
-                id,
-                text,
-                parsed.html_body
-            ])?;
+            transaction.execute(
+                "INSERT INTO bodies VALUES (?1,?2,?3)",
+                params![id, text, parsed.html_body],
+            )?;
             for (role, addresses) in [
                 ("from", &parsed.from),
                 ("to", &parsed.to),

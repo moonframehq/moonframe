@@ -202,19 +202,22 @@ impl<C: CredentialStore> Auth<C> {
         provider: &str,
     ) -> Result<(), AuthError<C::Error>> {
         let _lock = self.store.lock(email).map_err(AuthError::Credentials)?;
-        self.save(email, &Record {
-            password,
-            provider: provider.into(),
-            resource: String::new(),
-            client_secret: empty_secret(),
-            client_id: String::new(),
-            access_token: empty_secret(),
-            refresh_token: empty_secret(),
-            expires_at: 0,
-            refreshing: false,
-            graph_access_token: empty_secret(),
-            graph_expires_at: 0,
-        })
+        self.save(
+            email,
+            &Record {
+                password,
+                provider: provider.into(),
+                resource: String::new(),
+                client_secret: empty_secret(),
+                client_id: String::new(),
+                access_token: empty_secret(),
+                refresh_token: empty_secret(),
+                expires_at: 0,
+                refreshing: false,
+                graph_access_token: empty_secret(),
+                graph_expires_at: 0,
+            },
+        )
     }
 
     pub fn authorize(&self, email: &str) -> Result<(), AuthError<C::Error>> {
@@ -346,19 +349,22 @@ impl<C: CredentialStore> Auth<C> {
         let expires_at = time::OffsetDateTime::now_utc()
             .unix_timestamp()
             .saturating_add(tokens.expires_in.min(i64::MAX as u64) as i64);
-        self.save(email, &Record {
-            password: empty_secret(),
-            client_id,
-            access_token: tokens.access_token.clone(),
-            refresh_token: tokens.refresh_token.clone(),
-            expires_at,
-            refreshing: false,
-            provider: String::new(),
-            resource: String::new(),
-            client_secret: empty_secret(),
-            graph_access_token: empty_secret(),
-            graph_expires_at: 0,
-        })
+        self.save(
+            email,
+            &Record {
+                password: empty_secret(),
+                client_id,
+                access_token: tokens.access_token.clone(),
+                refresh_token: tokens.refresh_token.clone(),
+                expires_at,
+                refreshing: false,
+                provider: String::new(),
+                resource: String::new(),
+                client_secret: empty_secret(),
+                graph_access_token: empty_secret(),
+                graph_expires_at: 0,
+            },
+        )
     }
 
     pub fn credentials(&self, email: &str) -> Result<LoginSecret, AuthError<C::Error>> {

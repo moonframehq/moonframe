@@ -37,11 +37,7 @@ impl Mail {
         let related_loading =
             related.is_none() && self.anchor.is_some() && !keeping_previous_related;
         let related_more = related.as_ref().is_some_and(|page| page.next.is_some());
-        let related_payload = if include_rows {
-            related
-        } else {
-            None
-        };
+        let related_payload = if include_rows { related } else { None };
         let reader_detail = self.loaded_selected.as_ref().or(self.selected.as_ref());
         let (more, previous) = if self.is_date_ascending() {
             (self.query.before.is_some(), self.page.next.is_some())

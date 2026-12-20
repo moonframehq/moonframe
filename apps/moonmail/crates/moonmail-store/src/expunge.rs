@@ -161,14 +161,10 @@ impl Archive {
                  mailbox=excluded.mailbox,confirmed_role=excluded.confirmed_role
                  WHERE state IN ('done','dismissed','stale')"
             };
-            let count = tx.execute(insert_sql, params![
-                account,
-                name,
-                folder,
-                role.as_str(),
-                mailbox,
-                message
-            ])?;
+            let count = tx.execute(
+                insert_sql,
+                params![account, name, folder, role.as_str(), mailbox, message],
+            )?;
             tx.commit()?;
             return Ok(count);
         }

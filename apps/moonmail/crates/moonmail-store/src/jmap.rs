@@ -87,15 +87,17 @@ impl Archive {
                 )
                 .optional()?;
             let id = if let Some(id) = existing {
-                tx.execute("UPDATE mailboxes SET name=?2 WHERE id=?1", params![
-                    id, f.path
-                ])?;
+                tx.execute(
+                    "UPDATE mailboxes SET name=?2 WHERE id=?1",
+                    params![id, f.path],
+                )?;
                 id
             } else {
                 let id=tx.query_row("INSERT INTO mailboxes(account,name) VALUES(?1,?2) ON CONFLICT(account,name) DO UPDATE SET active=1 RETURNING id",params![account,f.path],|r|r.get::<_,i64>(0))?;
-                tx.execute("INSERT INTO jmap_folders VALUES(?1,?2,?3)", params![
-                    id, account, f.remote
-                ])?;
+                tx.execute(
+                    "INSERT INTO jmap_folders VALUES(?1,?2,?3)",
+                    params![id, account, f.remote],
+                )?;
                 id
             };
             tx.execute("UPDATE mailboxes SET active=1,selectable=1,epoch=0,delimiter='/',server_role=?2 WHERE id=?1",params![id,f.role.map(MailboxRole::as_str)])?;
