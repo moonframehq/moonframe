@@ -6,7 +6,7 @@ import platform
 import subprocess
 import sys
 
-from plan import MAC, MAIN, PRODUCTS, ROOT, TYPED
+from plan import MAC, PRODUCTS, ROOT, TYPED
 
 
 def run(*args):
@@ -24,7 +24,7 @@ def package():
         targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
         run("rustup", "target", "add", *targets)
         for target in targets:
-            run("cargo", "build", "--release", "--locked", "-p", MAIN[app], "--target", target)
+            run("cargo", "build", "--release", "--locked", "-p", PRODUCTS[app].main, "--target", target)
         run("bash", "scripts/release/package-macos.sh", "dist",
             *(f"../../target/{t}/release/{binary}" for t in targets))
     else:
@@ -36,7 +36,7 @@ def package():
         bash = "bash"
         if win:
             bash = subprocess.check_output(["cygpath", "-w", "/usr/bin/bash.exe"], text=True).strip()
-        run("cargo", "build", "--release", "--locked", "-p", MAIN[app], "--target", target)
+        run("cargo", "build", "--release", "--locked", "-p", PRODUCTS[app].main, "--target", target)
         run(bash, "scripts/release/package-archive.sh", target,
             f"../../target/{target}/release/{binary}" + (".exe" if win else ""), "dist")
 
@@ -49,7 +49,7 @@ def execute():
             parser.error("unsupported platform for this product")
         print(json.dumps(rows))
     elif task == "build":
-        run("cargo", "build", "--release", "--locked", "-p", MAIN[app])
+        run("cargo", "build", "--release", "--locked", "-p", PRODUCTS[app].main)
     elif task == "package":
         package()
     elif task in ("test", "ui"):
@@ -79,7 +79,7 @@ def execute():
             os.environ["MSGVAULT_DEMO"] = "1"
         # Only the shared UI job overrides the workspace's graphics optimizations.
         config = ["--config", 'profile.dev.package."*".opt-level=0'] if task == "ui" else []
-        run("cargo", *config, "run", "--locked", "-p", MAIN[app], "--", "--check", "--no-user")
+        run("cargo", *config, "run", "--locked", "-p", PRODUCTS[app].main, "--", "--check", "--no-user")
     else:
         run("just", task, *args.extra)
 
@@ -94,7 +94,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     app, task = args.app, args.task
     directory = ROOT / "apps" / app
-    runners = PRODUCTS[app]
+    runners = PRODUCTS[app].runners
     if app == "moonmail" and args.mode == "package":
         runners = (MAC,)
     try:

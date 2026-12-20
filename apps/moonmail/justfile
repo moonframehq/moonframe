@@ -77,7 +77,7 @@ screenshots:
     #!/usr/bin/env bash
     set -euo pipefail
     cargo build --locked -p moonmail-app --features capture
-    mkdir -p docs/screenshots
+    mkdir -p docs/screenshots target
     for view in mail search-results compose settings gmail-setup operations outbox; do
         python3 scripts/capture.py "docs/screenshots/$view.png" "$view"
     done

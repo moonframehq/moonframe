@@ -6,7 +6,8 @@ import sys
 import tomllib
 import unittest
 
-from plan import MAC, MAIN, PACKAGE, PRODUCTS, ROOT, TYPED, consumers, plan, required_jobs
+from framework import command
+from plan import MAC, PACKAGE, PRODUCTS, ROOT, TYPED, consumers, plan, required_jobs
 
 
 def selected(*paths):
@@ -45,11 +46,11 @@ class Selection(unittest.TestCase):
         self.assertTrue(plan(["scripts/luau-types.py"])["types"])
 
     def test_product_platforms(self):
-        for app, runners in PRODUCTS.items():
+        for app, product in PRODUCTS.items():
             jobs = plan([f"apps/{app}/src/main.rs"])
             self.assertFalse(jobs["build"] or jobs["rune"] or jobs["features"])
             self.assertEqual(jobs["products"], [
-                {"app": app, "runner": runner, "task": "test"} for runner in runners])
+                {"app": app, "runner": runner, "task": "test"} for runner in product.runners])
 
     def test_mixed_changes_are_additive_and_order_independent(self):
         files = ["apps/moonmap/main.luau", "apps/moonmap/src/lib.rs", "apps/moonmux/app/main.luau"]
@@ -146,17 +147,18 @@ class Selection(unittest.TestCase):
                     self.assertIn(app, consumers()[tomllib.loads(path.read_text())["package"]["name"]])
 
     def test_main_crates(self):
-        self.assertEqual(set(MAIN), set(PRODUCTS))
-        for app, package in MAIN.items():
-            self.assertEqual(consumers()[package], {app})
+        for app, product in PRODUCTS.items():
+            self.assertEqual(consumers()[product.main], {app})
 
     def test_framework_checks_leave_out_the_apps(self):
+        args = command("test", "--all-features")
+        for app in PRODUCTS:
+            self.assertIn(f"{app}*", args)
+        # Both callers go through framework.py rather than list the apps.
         for file in ("justfile", ".github/workflows/ci.yml"):
-            lines = [line for line in (ROOT / file).read_text().splitlines() if "--workspace" in line]
-            self.assertTrue(lines)
-            for app in PRODUCTS:
-                for line in lines:
-                    self.assertIn(f"--exclude '{app}*'", line, file)
+            text = (ROOT / file).read_text()
+            self.assertIn("scripts/ci/framework.py", text)
+            self.assertNotIn("--workspace", text)
 
     def test_workflow_outputs_and_gate(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()

@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import tomllib
+from typing import NamedTuple
 
 from workspace import builds
 
@@ -14,24 +15,21 @@ ROOT = Path(__file__).resolve().parents[2]
 MAC = "macos-15"
 LINUX = "ubuntu-24.04"
 DESKTOP = (MAC, LINUX, "ubuntu-24.04-arm", "windows-2025")
+
+
+class Product(NamedTuple):
+    main: str  # the crate with the app's executable
+    runners: tuple[str, ...]
+
+
 # The same registry drives local commands, CI and release packaging.
 PRODUCTS = {
     # keep-sorted start
-    "moonbase": DESKTOP,
-    "moonmail": (MAC, LINUX),
-    "moonmap": DESKTOP,
-    "moonmux": DESKTOP,
-    "msgvault": DESKTOP,
-    # keep-sorted end
-}
-# The crate with each app's executable.
-MAIN = {
-    # keep-sorted start
-    "moonbase": "moonbase-app",
-    "moonmail": "moonmail-app",
-    "moonmap": "moonmap-app",
-    "moonmux": "moonmux",
-    "msgvault": "msgvault-moonframe",
+    "moonbase": Product("moonbase-app", DESKTOP),
+    "moonmail": Product("moonmail-app", (MAC, LINUX)),
+    "moonmap": Product("moonmap-app", DESKTOP),
+    "moonmux": Product("moonmux", DESKTOP),
+    "msgvault": Product("msgvault-moonframe", DESKTOP),
     # keep-sorted end
 }
 TYPED = {"moonbase", "moonmux"}
@@ -69,7 +67,7 @@ def plan(files=None, *, nightly=False):
 
     def package(names, platforms=PACKAGE):
         for app in names:
-            for runner in PRODUCTS[app]:
+            for runner in PRODUCTS[app].runners:
                 if app == "moonmail" and runner != MAC:
                     continue
                 family = "macos" if runner == MAC else "windows" if runner.startswith("windows") else "linux"
@@ -278,7 +276,7 @@ def plan(files=None, *, nightly=False):
         flags.add("lint")
     smoke = sorted(app for app, mode in apps.items() if mode == "ui")
     rows = [{"app": app, "task": "test", "runner": runner}
-            for app, mode in sorted(apps.items()) if mode == "test" for runner in PRODUCTS[app]]
+            for app, mode in sorted(apps.items()) if mode == "test" for runner in PRODUCTS[app].runners]
     rows.extend({"app": app, "task": "package", "runner": runner}
                 for app, runner in sorted(packaging))
     return {"smoke": smoke, "provider_dirs": sorted(provider_dirs), **{flag: flag in flags for flag in sorted(FLAGS)}, "products": rows,

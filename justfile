@@ -363,8 +363,9 @@ variants *args:
     cd {{quote(invocation_directory())}}
     exec "$bin" variants {{args}}
 
-# The workspace without the apps in apps/, which `just product NAME test` checks.
-framework := "--workspace --exclude 'moonbase*' --exclude 'moonmail*' --exclude 'moonmap*' --exclude 'moonmux*' --exclude 'msgvault*'"
+# Cargo over the workspace without the apps in apps/, which
+# `just product NAME test` checks.
+framework := "python3 -B scripts/ci/framework.py"
 
 # Format Rust (nightly rustfmt) and TOML (taplo).
 format:
@@ -411,13 +412,13 @@ lockfile-check:
     cargo fetch --locked
 
 lint: lockfile-check
-    cargo clippy --locked {{framework}} --all-targets --all-features -- -D warnings
+    {{framework}} clippy --all-targets --all-features -- -D warnings
     cargo clippy --locked -p moonframe-providers -p moonframe --no-default-features --features moonframe/alacritty --all-targets -- -D warnings
     cargo clippy --locked -p moonframe-app --no-default-features --features moonframe/sealed --all-targets -- -D warnings
 
 test:
-    cargo test --locked {{framework}}
-    cargo test --locked {{framework}} --all-features
+    {{framework}} test
+    {{framework}} test --all-features
     cargo test --locked -p moonframe --no-default-features --features sealed --lib
 
 # Play conformance/, the cases MoonSwift draws too (docs/moonswift-compat.md);

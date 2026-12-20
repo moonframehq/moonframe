@@ -13,6 +13,8 @@ root=$(pwd)
 # The repository's workspace builds into its own target/.
 target=$(cd ../.. && pwd)/target/debug
 binary=$target/moonmail
+# The log may be in this folder's own target/, which no build creates.
+[ -z "${MOONMAIL_RUN_LOG-}" ] || mkdir -p "$(dirname "$MOONMAIL_RUN_LOG")"
 
 if [ "$(uname)" != Darwin ] || [ "$(launchctl managername)" = Aqua ]; then
     # Under a terminal multiplexer (Herdr, tmux) or SSH on Linux, the shell can
