@@ -143,14 +143,14 @@ pub fn authorize_and_prepare(
 
     let referenced = referenced_message_ids(tool_name, &prepared)?;
     if !referenced.is_empty() && grant.mail_scope != HookMailScope::Archive {
-        // Prevent pivoting: `thread` and `correspondence` may only expand from
-        // the original trigger message, never from a secondary message that
-        // could pull in unrelated threads or third-party correspondents.
-        if matches!(tool_name, "thread" | "correspondence") {
+        // Prevent pivoting: `thread`, `correspondence`, and `mark_thread` may
+        // only anchor on the original trigger message, never on a secondary
+        // message that could pull in unrelated threads or correspondents.
+        if matches!(tool_name, "thread" | "correspondence" | "mark_thread") {
             for id in &referenced {
                 if *id != grant.message_id {
                     bail!(
-                        "Tool `{tool_name}` may only query the triggering message ({}) under scope `{}`",
+                        "Tool `{tool_name}` may only anchor on the triggering message ({}) under scope `{}`",
                         grant.message_id.0,
                         grant.mail_scope.as_str(),
                     );
@@ -168,24 +168,28 @@ pub fn authorize_and_prepare(
                 );
             }
         }
-        if tool_name == "mark_thread" {
-            let archive = Archive::open_read_only(root)?;
-            for id in &referenced {
-                for member in archive.thread(*id, 200)? {
-                    if !permitted.contains(&member.id) {
-                        bail!(
-                            "Thread member {} is outside hook `{}` mail scope `{}`",
-                            member.id.0,
-                            grant.hook_name,
-                            grant.mail_scope.as_str(),
-                        );
-                    }
-                }
-            }
-        }
     }
 
     Ok(prepared)
+}
+
+/// Return the exact verified thread member IDs inside `grant`'s permitted set
+/// so scoped `mark_thread` writes ONLY to verified messages and never touches
+/// unchecked members beyond the verification cap.
+pub fn verified_thread_ids(root: &Path, grant: &HookTokenGrant) -> Result<Vec<MessageId>> {
+    let permitted = permitted_message_ids(root, grant)?;
+    let archive = Archive::open_read_only(root)?;
+    let mut ids = Vec::new();
+    let mut seen = HashSet::new();
+    if permitted.contains(&grant.message_id) && seen.insert(grant.message_id) {
+        ids.push(grant.message_id);
+    }
+    for row in archive.thread(grant.message_id, 200)? {
+        if permitted.contains(&row.id) && seen.insert(row.id) {
+            ids.push(row.id);
+        }
+    }
+    Ok(ids)
 }
 
 /// Filter expanded read results (`thread`, `correspondence`) against the grant's

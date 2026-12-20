@@ -8,6 +8,7 @@ use super::*;
 pub(super) struct HooksState {
     pub(super) worker: Option<crate::hooks::Worker>,
     pub(super) preview: Option<serde_json::Value>,
+    pub(super) preview_job: Option<Receiver<Result<serde_json::Value>>>,
     pub(super) error: Option<String>,
     /// Cached executable probe results; refreshed asynchronously off the UI thread.
     pub(super) runners: Vec<crate::hooks::runners::RunnerInfo>,
@@ -32,6 +33,7 @@ impl Mail {
     pub(super) fn stop_hooks(&mut self) {
         self.hooks.worker = None;
         self.hooks.runner_probe = None;
+        self.hooks.preview_job = None;
     }
 
     /// Spawn a background PATH probe for available runners (never scans the
@@ -63,6 +65,24 @@ impl Mail {
                 },
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.hooks.runner_probe = None;
+                },
+                Err(mpsc::TryRecvError::Empty) => {},
+            }
+        }
+        if let Some(rx) = &self.hooks.preview_job {
+            match rx.try_recv() {
+                Ok(Ok(preview)) => {
+                    self.hooks.preview = Some(preview);
+                    self.hooks.preview_job = None;
+                    changed = true;
+                },
+                Ok(Err(error)) => {
+                    self.error = format!("{error:#}");
+                    self.hooks.preview_job = None;
+                    changed = true;
+                },
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.hooks.preview_job = None;
                 },
                 Err(mpsc::TryRecvError::Empty) => {},
             }
@@ -127,11 +147,11 @@ impl Mail {
             },
             "hook_preview" => {
                 self.hooks.preview = None;
-                let source = text("source");
+                let source = text("source").to_owned();
                 let predicate = if source.trim().is_empty() {
                     None
                 } else {
-                    Some(moonmail_search::parse_query(source)?)
+                    Some(moonmail_search::parse_query(&source)?)
                 };
                 let mailbox = message
                     .get("mailbox")
@@ -145,20 +165,22 @@ impl Mail {
                     .get("unread_only")
                     .and_then(Data::as_bool)
                     .unwrap_or(true);
-                let (subjects, more) = self.preview_hook_matches(
-                    mailbox,
-                    smart_mailbox,
-                    predicate.as_ref(),
-                    unread_only,
-                )?;
-                self.hooks.preview = Some(json!({
-                    "mailbox": mailbox.unwrap_or(0),
-                    "smart_mailbox": smart_mailbox.unwrap_or(0),
-                    "source": source,
-                    "unread_only": unread_only,
-                    "subjects": subjects,
-                    "more": more,
-                }));
+                let root = self.root.clone();
+                let (tx, rx) = mpsc::channel();
+                std::thread::Builder::new()
+                    .name("moonmail-hook-preview".into())
+                    .spawn(move || {
+                        let result = compute_hook_preview(
+                            &root,
+                            mailbox,
+                            smart_mailbox,
+                            &source,
+                            predicate.as_ref(),
+                            unread_only,
+                        );
+                        let _ = tx.send(result);
+                    })?;
+                self.hooks.preview_job = Some(rx);
             },
             "hook_save" => {
                 let source = text("source");
@@ -287,79 +309,89 @@ impl Mail {
         }
         Ok(())
     }
+}
 
-    /// Preview up to 10 current messages using the exact same folder, smart
-    /// mailbox, predicate, and unread filters that automatic hooks apply.
-    fn preview_hook_matches(
-        &mut self,
-        mailbox: Option<i64>,
-        smart_mailbox: Option<i64>,
-        predicate: Option<&moonmail_core::MailPredicate>,
-        unread_only: bool,
-    ) -> Result<(Vec<String>, bool)> {
-        let mut matches: Vec<moonmail_core::MailSummary> = Vec::new();
-        let mut more = false;
-        if let Some(smart_id) = smart_mailbox {
-            let mut archive = Archive::open_read_only_searchable(&self.root)?;
-            let (_, smart_pred) = archive.resolve_search(smart_id)?;
-            let combined = match predicate {
-                Some(extra) => moonmail_core::MailPredicate::All(vec![smart_pred, extra.clone()]),
-                None => smart_pred,
-            };
-            let index = SqliteIndex::open_read_only(self.root.join("search.sqlite3"))
-                .context("Search index is not ready yet")?;
-            archive.prepare_predicate(&index, &combined)?;
-            let query = MailQuery {
-                search_matches: true,
-                filter: if unread_only {
-                    ViewFilter::Unread
-                } else {
-                    ViewFilter::All
-                },
-                ..MailQuery::default()
-            };
-            let page = archive.page(&query, 11)?;
-            more = page.rows.len() > 10 || page.next.is_some();
-            matches.extend(page.rows.into_iter().take(10));
-        } else {
-            let archive = self.archive()?;
-            let mailboxes: Vec<i64> = if let Some(id) = mailbox {
-                vec![id]
+/// Preview up to 10 current messages off the main/provider thread using the
+/// exact same folder, smart mailbox, predicate, and unread filters that
+/// automatic hooks apply.
+fn compute_hook_preview(
+    root: &std::path::Path,
+    mailbox: Option<i64>,
+    smart_mailbox: Option<i64>,
+    source: &str,
+    predicate: Option<&moonmail_core::MailPredicate>,
+    unread_only: bool,
+) -> Result<serde_json::Value> {
+    let mut matches: Vec<moonmail_core::MailSummary> = Vec::new();
+    let mut more = false;
+    if let Some(smart_id) = smart_mailbox {
+        let mut archive = Archive::open_read_only_searchable(root)?;
+        let (_, smart_pred) = archive.resolve_search(smart_id)?;
+        let combined = match predicate {
+            Some(extra) => moonmail_core::MailPredicate::All(vec![smart_pred, extra.clone()]),
+            None => smart_pred,
+        };
+        let index = SqliteIndex::open_read_only(root.join("search.sqlite3"))
+            .context("Search index is not ready yet")?;
+        archive.prepare_predicate(&index, &combined)?;
+        let query = MailQuery {
+            search_matches: true,
+            filter: if unread_only {
+                ViewFilter::Unread
             } else {
-                archive
-                    .mailboxes()?
-                    .into_iter()
-                    .filter(|b| b.selectable && b.role == Some(MailboxRole::Inbox))
-                    .map(|b| b.id)
-                    .collect()
-            };
-            anyhow::ensure!(
-                !mailboxes.is_empty(),
-                "No Inbox folder available to preview"
-            );
-            let mut seen_ids = HashSet::new();
-            for folder_id in mailboxes {
-                let (rows, folder_more) = archive.preview_entry_rule(folder_id, predicate, 100)?;
-                if folder_more {
-                    more = true;
-                }
-                for row in rows {
-                    if unread_only && !row.unread {
-                        continue;
-                    }
-                    if seen_ids.insert(row.id) {
-                        matches.push(row);
-                    }
-                }
-            }
-            matches.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| b.id.cmp(&a.id)));
-            if matches.len() > 10 {
+                ViewFilter::All
+            },
+            ..MailQuery::default()
+        };
+        let page = archive.page(&query, 11)?;
+        more = page.rows.len() > 10 || page.next.is_some();
+        matches.extend(page.rows.into_iter().take(10));
+    } else {
+        let archive = Archive::open_read_only(root)?;
+        let mailboxes: Vec<i64> = if let Some(id) = mailbox {
+            vec![id]
+        } else {
+            archive
+                .mailboxes()?
+                .into_iter()
+                .filter(|b| b.selectable && b.role == Some(MailboxRole::Inbox))
+                .map(|b| b.id)
+                .collect()
+        };
+        anyhow::ensure!(
+            !mailboxes.is_empty(),
+            "No Inbox folder available to preview"
+        );
+        let mut seen_ids = HashSet::new();
+        for folder_id in mailboxes {
+            let (rows, folder_more) = archive.preview_entry_rule(folder_id, predicate, 100)?;
+            if folder_more {
                 more = true;
-                matches.truncate(10);
+            }
+            for row in rows {
+                if unread_only && !row.unread {
+                    continue;
+                }
+                if seen_ids.insert(row.id) {
+                    matches.push(row);
+                }
             }
         }
-        Ok((matches.into_iter().map(|r| r.subject).collect(), more))
+        matches.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| b.id.cmp(&a.id)));
+        if matches.len() > 10 {
+            more = true;
+            matches.truncate(10);
+        }
     }
+    let subjects: Vec<String> = matches.into_iter().map(|r| r.subject).collect();
+    Ok(json!({
+        "mailbox": mailbox.unwrap_or(0),
+        "smart_mailbox": smart_mailbox.unwrap_or(0),
+        "source": source,
+        "unread_only": unread_only,
+        "subjects": subjects,
+        "more": more,
+    }))
 }
 
 #[cfg(test)]
@@ -414,7 +446,7 @@ mod tests {
         let mut mail = Mail::new(dir.path().to_owned(), true);
         mail.initialize()?;
 
-        // Preview respects unread_only across All Inboxes.
+        // Preview runs off the provider thread and lands via poll_hooks().
         mail.handle(data(json!({
             "action": "hook_preview",
             "mailbox": 0,
@@ -422,6 +454,11 @@ mod tests {
             "source": "",
             "unread_only": true,
         })))?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while mail.hooks.preview.is_none() && std::time::Instant::now() < deadline {
+            mail.poll_hooks()?;
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         assert!(mail.hooks.preview.is_some());
 
         mail.handle(data(json!({
