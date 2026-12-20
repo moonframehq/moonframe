@@ -99,8 +99,10 @@ impl Preferences {
     pub fn load(root: &Path) -> Result<Self> {
         match std::fs::read(root.join("preferences.json")) {
             Ok(bytes) => {
-                let settings: Self = serde_json::from_slice(&bytes)?;
+                let mut settings: Self = serde_json::from_slice(&bytes)?;
                 settings.validate()?;
+                // Settings saved elsewhere, or before Linux had a reader.
+                settings.reader_renderer = settings.reader_renderer.available();
                 Ok(settings)
             },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
@@ -164,8 +166,8 @@ impl Preferences {
         };
         // A lexical wrapper changes only fonts. Preserve the user's entire
         // existing stylesheet verbatim below the managed block.
-        let interface = serde_json::to_string(&self.interface_family)?;
-        let list = serde_json::to_string(&self.list_family)?;
+        let interface = serde_json::to_string(family(&self.interface_family))?;
+        let list = serde_json::to_string(family(&self.list_family))?;
         let size = self.font_size;
         let text = format!(
             "{BEGIN}local moonmail_style = style\nlocal function style(sheet)\n    sheet.font_family = {interface}\n    sheet.font_size = {size}\n    sheet.mono = sheet.mono or {{}}\n    sheet.mono.family = {list}\n    sheet.mono.size = {size}\n    return moonmail_style(sheet)\nend\n{END}{original}"
@@ -208,7 +210,37 @@ pub fn path(demo: bool) -> PathBuf {
         .join("style.luau")
 }
 
-/// Query Core Text on the provider worker, once per settings session.
+/// The saved name of the system's own interface font, on every platform.
+const SYSTEM: &str = ".AppleSystemUIFont";
+
+/// The name GPUI knows `name` by: only macOS has a font called [`SYSTEM`].
+pub fn family(name: &str) -> &str {
+    if name == SYSTEM && !cfg!(target_os = "macos") {
+        ".SystemUIFont"
+    } else {
+        name
+    }
+}
+
+/// The families fontconfig lists, each by its first name; none without it.
+#[cfg(not(target_os = "macos"))]
+fn fontconfig() -> Vec<String> {
+    std::process::Command::new("fc-list")
+        .args(["--format", "%{family[0]}\\n"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| {
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .filter(|name| !name.is_empty() && !name.starts_with('.') && name.len() <= 100)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Query the system's fonts on the provider worker, once per settings session.
 pub fn installed() -> Vec<String> {
     #[cfg(target_os = "macos")]
     let mut families: Vec<String> = core_text::font_collection::get_family_names()
@@ -217,19 +249,24 @@ pub fn installed() -> Vec<String> {
         .filter(|name| !name.starts_with('.') && name.len() <= 100)
         .collect();
     #[cfg(not(target_os = "macos"))]
-    let mut families: Vec<String> = vec!["Helvetica".into(), "Menlo".into()];
+    let mut families = fontconfig();
     families.sort_by_key(|name| name.to_lowercase());
     families.dedup();
-    families.insert(0, ".AppleSystemUIFont".into());
+    families.insert(0, SYSTEM.into());
     families
 }
 
+const PREVIEW: &str = "<p>The quick brown fox jumps over the lazy dog.</p><p>ABCDEFGHIJKLMNOPQRSTUVWXYZ<br>abcdefghijklmnopqrstuvwxyz<br>0123456789 &amp; @ # % + − =</p><hr><p>Clara Chen<br>A quieter place to work</p><p>Hi Alex,<br><br>Here are my notes for Thursday. A little more space, a little less noise.<br><br>See you soon,<br>Clara</p>";
+
 pub fn preview(font: &ReaderFont) -> Result<String> {
     font.validate()?;
-    Ok(crate::page::html_with_font(
-        "<p>The quick brown fox jumps over the lazy dog.</p><p>ABCDEFGHIJKLMNOPQRSTUVWXYZ<br>abcdefghijklmnopqrstuvwxyz<br>0123456789 &amp; @ # % + − =</p><hr><p>Clara Chen<br>A quieter place to work</p><p>Hi Alex,<br><br>Here are my notes for Thursday. A little more space, a little less noise.<br><br>See you soon,<br>Clara</p>",
-        font,
-    ))
+    Ok(crate::page::html_with_font(PREVIEW, font))
+}
+
+/// The same preview for the native reader.
+pub fn native_preview(font: &ReaderFont) -> Result<crate::native_reader::NativeDocument> {
+    font.validate()?;
+    Ok(crate::native_reader::NativeDocument::parse(PREVIEW, font))
 }
 
 #[cfg(test)]

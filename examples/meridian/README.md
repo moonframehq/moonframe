@@ -30,7 +30,96 @@ Use a desktop-sized viewport, ideally 1180 × 780 or larger. Small viewports
 clip the composition. `MERIDIAN_START=studio` or `MERIDIAN_START=split`
 starts in the corresponding live layout.
 
-## Carry a recording
+## M07 · Make a sleeve without opening a menu
+
+![Carrying Gulls with Press notes focused](../../docs/screenshots/meridian/carry.png)
+
+Use Cmd on macOS and Ctrl elsewhere.
+
+1. Press **Cmd+3**, type in Press notes and press **Cmd+K**. The focused
+   note moves into the visible slice while Split is open. Click Gulls in
+   Clips or press **Cmd+Shift+C** to cycle the selected recording.
+2. Drag the yellow **Drag Gulls.wav** handle across the divider. Hover
+   over **Play**, press **Escape**, then release. The targets disappear.
+   The note, split, shelf and deck stay as they were. Releasing outside
+   both targets also cancels.
+3. Drag again and release on **Play**. Artwork loads Gulls and pins the
+   recorder. Playback starts once. **Pin paused** instead loads at zero
+   without playing. Continue typing, then close Split to return the note
+   to its original position. Moving the note yourself replaces that position.
+4. Repeat by keyboard in Split. **Cmd+Shift+D** picks up the selection.
+   Escape cancels. Pick it up again, then use **Cmd+Shift+I** to pin
+   paused or **Cmd+Shift+P** to pin and play. These actions also work
+   from the note field. The two targets accept a click after keyboard pickup.
+5. Choose a print, move a panel, edit both notes, then quit during playback.
+   Reopen to find the print, zoom, clip selection, drafts, moved panels and
+   screen arrangement. The recorder waits at zero. Choose **Connect** to
+   bind the saved slot to the new Studio. Press Play separately.
+
+The keyed handle uses GPUI pointer capture. The worker computes the release
+from the initial Clips position and absolute travel. It publishes a move
+only when the highlighted target changes. A drop consumes the gesture
+before calling the runtime. A transient shelf item goes through the same
+checked WAV receiver as Load & pin and is removed even on import failure.
+Existing shelf entries stay untouched. Studio caches each immutable
+synthesized WAV on first resolution until replacement. Every import still
+requires a fresh one-use grant and a bounded decode.
+
+## Desktop 19 · Keyboard-only sleeve
+
+For a repeatable run, use a fresh private project folder and the default
+1180 × 780 window. Keep the same folder for the reopen check.
+
+```sh
+export MERIDIAN_DATA_DIR="$(mktemp -d)"
+export CARGO_BUILD_JOBS=3 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+cargo run --offline --locked -p moonframe-app --example meridian --no-default-features --features gpui,desktop -- --no-user
+```
+
+Use **Cmd** on macOS or **Ctrl** elsewhere. In the numbered steps **⇧F**
+means **Cmd+Shift+F** or **Ctrl+Shift+F**. Escape is always unmodified.
+Wait for each change to appear, especially the first WAV import.
+
+1. Press **Cmd+3**. Type a line in Press notes, press Return and commit
+   some text with your IME. Press **Cmd+7** twice for Lagoon, then **Cmd+8**
+   to toggle inspection. Type again at the same insertion point.
+2. Press **Cmd+K** to split. **Cmd+L** shows the windows and Recorder
+   shortcuts. Escape dismisses Launch. **⇧C** selects Gulls. **⇧D** picks it
+   up. Escape cancels the pickup, keeping both screens and the editor open.
+3. Press **⇧D**, **⇧I**. Artwork pins Gulls paused at zero. Press **⇧D**,
+   **⇧P** to load and play it once. Another **⇧P** does nothing.
+4. Press **⇧N** to pause in Studio. **⇧F** advances Artwork by one second,
+   **⇧G** advances Studio by one more. Both times should agree. **⇧B**
+   steps back in Artwork. **⇧H** hides the strip. **⇧J** now does nothing.
+   **⇧T** steps back in Studio. **⇧H** shows the updated time in Artwork.
+5. Add to the note. **⇧J** resumes in Artwork. **⇧R** restarts Studio.
+   Playback stops and the slot asks to Connect. **⇧J** cannot grant access.
+   **⇧M** explicitly reconnects Breakwater at zero, still silent. Type more.
+6. Press **⇧J**, then **⇧A** to stop and rewind. Close Split with **Cmd+K**.
+   Quit and repeat the launch command with the same environment. Verify the
+   proof and draft survived, the slot is disconnected and playback is silent.
+   Use **Cmd+3**, **⇧M** and **⇧J** to play again. **⇧O** removes the slot
+   without stopping Studio. **Cmd+4**, **⇧N** pauses it. **⇧M** from Studio
+   can also pin the current deck directly.
+
+The shell and both note editors share the shortcut definitions. Plain typing,
+arrows, Return, clipboard commands and undo stay with the editor. An idle
+field leaves Escape free. During Split, pickup, a menu or a notice it is also
+a Meridian cancellation key. Test native candidate dismissal, selection and
+caret position in the VM. The existing Cmd+K Split binding takes precedence
+over Moonframe’s Cmd+K Cmd+T theme chord in this example.
+
+The direct transfer needs no shelf menu. Shelf item loading/removal and
+free placement still use the pointer. The keyboard drop targets and enabled
+Recorder menu rows expose named click actions. Pointer-only surfaces such as
+the waveform have descriptive names in the tree but no native slider role.
+The in-process tests match the rendered input chords, use `Input::message`
+with the current draft or the shell key resolver, and dispatch through Luau
+and the native desk. They check requested focus, committed Unicode text,
+stale command rejection and fake audio starts. OS key delivery, live marked
+text, VoiceOver output and physical playback require a real window.
+
+## Carry a recording on the shelf
 
 Use Cmd on macOS and Ctrl elsewhere for these shortcuts.
 
@@ -52,7 +141,7 @@ Use Cmd on macOS and Ctrl elsewhere for these shortcuts.
    the latest state. The mount's × disconnects it and leaves Studio running.
 5. Quit with the controls pinned and reopen. **Connect** creates a fresh
    view of the newly started recorder. The shelf starts empty. To carry a
-   particular recording again, stage and load it again.
+   recording to Artwork again, use a fresh drag or shelf item.
 
 ## Restart Studio in place
 
@@ -125,12 +214,24 @@ away retire the button ticket immediately, even when paused. Showing an
 unchanged deck presents a fresh ticket with the last delivered audio state.
 Closing revokes the binding.
 
-Only an inert slot marker is written under `dev.moonframe.meridian` in
-the user's application data directory. Set `MERIDIAN_DATA_DIR` to an
-absolute private directory to isolate a run. If a private folder cannot
-be established, changes remain in memory. Drafts, shelf entries, playback
-state, mount IDs and permissions never enter the marker. Offscreen capture
-skips preference reads and writes.
+### Project storage
+
+Use an absolute private `MERIDIAN_DATA_DIR` to isolate a project. The default
+is `dev.moonframe.meridian` under the user's application data directory.
+The provider binds each live registration to its own `AppSessions` and
+revisioned `SessionFile`. Artwork also owns the front screen and Split
+choice. Moved panels are fitted to the logical viewport. The default layout
+remains responsive. Focus and stacking order start fresh.
+
+Each note change goes to that owner's separate private `FileDrafts` store
+(up to 64 KiB of UTF-8 per note). These local files are unencrypted. Use one
+running instance per directory. If private storage is unavailable, edits
+stay in memory. A damaged checkpoint leaves that owner in memory and
+does not prevent the other owner from restoring. The slot marker remains
+compatible with M06. No checkpoint includes draft text, playback commands,
+shelf entries, imported samples, mount bindings or grants. The restore host
+declines all document and provider requests. Only the bundled synthetic
+studies can be selected. Capture skips project reads and writes.
 
 ## Verification
 
@@ -150,7 +251,49 @@ The drag benchmark measures 300 warm pointer updates through core dispatch,
 layout, publication and Luau tree construction. The mounted progress benchmark
 advances a fake playhead for 300 warm ticks per case. It counts publications
 and includes shell tree construction when the worker requests a redraw.
-All three exclude scheduling, GPUI paint, GPU presentation and device latency.
+The carry benchmark alternates between the two targets for 300 warm
+moves. The release benchmark measures one first Play drop and 100 repeated
+drops of the same selection, including WAV import and fake output startup.
+These in-memory CPU measurements exclude scheduling, GPUI paint, GPU
+presentation, storage and device latency.
+
+### Desktop 19 CPU results
+
+Same Mac, offline debug test profile with debug symbols disabled, M07
+`f99b57826` → keyboard changes. Times are milliseconds. The baseline had
+large timing outliers, so differences in the tails are inconclusive.
+
+| Case | p50 | p95 | p99 | Over 8.33 ms |
+| --- | --- | --- | --- | --- |
+| Pull-down | 3.596 → 3.663 | 10.030 → 3.894 | 34.080 → 4.069 | 17 → 0 |
+| Visible progress | 2.171 → 2.026 | 2.884 → 2.244 | 18.938 → 2.373 | 8 → 0 |
+| Covered progress | 0.0023 → 0.0022 | 0.0024 → 0.0023 | 0.0025 → 0.0023 | 0 → 0 |
+| Change drop target | 3.881 → 4.117 | 21.058 → 4.480 | 45.663 → 4.591 | 32 → 0 |
+| Studio restart | 7.319 → 7.050 | 8.196 → 7.625 | 35.069 → 7.779 | 12 → 0 |
+| Play release | 29.673 → 29.233 | 37.417 → 29.985 | 43.223 → 30.432 | 100 → 100 |
+
+Covered ticks published zero updates in both runs. First Play took
+87.34 → 80.35 ms. WAV import runs on the provider worker.
+
+### M07 CPU results
+
+Offline debug builds on the same Mac, before M07 and after M07. Times
+are milliseconds. Misses count samples over 8.33 ms.
+
+| Case | p50 | p95 | p99 | Misses |
+| --- | --- | --- | --- | --- |
+| Pull-down | 3.505 → 3.625 | 3.894 → 4.224 | 4.126 → 7.014 | 0 → 2 |
+| Visible progress | 2.157 → 2.190 | 2.369 → 2.730 | 2.504 → 5.441 | 0 → 0 |
+| Studio restart | 6.938 → 7.200 | 7.734 → 7.959 | 8.171 → 11.117 | 1 → 5 |
+| Change drop target | 3.999 | 5.872 | 7.308 | 0 |
+| Play release, before → after WAV caching | 78.225 → 29.661 | 80.780 → 32.043 | 81.520 → 38.055 | 100 → 100 |
+
+Fully covered progress published zero updates in both builds. The first
+Play release took 85.56 ms after caching. Import still exceeds a frame
+budget on the worker. These numbers cannot establish actual presentation
+timing, hardware input latency or audible output.
+
+### Earlier measurements
 
 A paired debug run on the same Mac before and after the progress and
 occlusion fixes measured the following. Times are milliseconds.
@@ -176,7 +319,7 @@ support and keep both the absolute output path and the variant size argument.
 ```sh
 cargo build --locked -p moonframe-app --example meridian --no-default-features --features gpui,desktop,moonframe/capture
 dir="$(mktemp -d)"
-for mode in art split studio launcher shelf mounted restart; do
+for mode in art split studio launcher shelf mounted restart carry; do
   MERIDIAN_START="$mode" MOONFRAME_CAPTURE="$dir/$mode.png" \
     "${CARGO_TARGET_DIR:-target}/debug/examples/meridian" --no-user --background --variant-size 1180x780
 done
@@ -185,4 +328,4 @@ echo "$dir"
 
 The extra capture modes open Launch, stage Gulls in a split, load it
 into the Artwork strip or restart Studio after loading it with Press notes
-focused. They run only with `MOONFRAME_CAPTURE` set and never issue Play.
+focused. Carry shows keyboard pickup in Split. They run only with `MOONFRAME_CAPTURE` set and never issue Play.

@@ -71,9 +71,39 @@ pub fn prompt_password(email: &str) -> Result<moonmail_network::SecretString> {
     Ok(entered.into())
 }
 
+/// Off macOS the desktop's own dialog asks: zenity (GNOME and others) or
+/// kdialog (KDE). The password comes back over a pipe, never an argument.
 #[cfg(not(target_os = "macos"))]
-pub fn prompt_password(_email: &str) -> Result<moonmail_network::SecretString> {
-    anyhow::bail!("Native password entry currently requires macOS")
+pub fn prompt_password(email: &str) -> Result<moonmail_network::SecretString> {
+    use moonmail_network::ExposeSecret;
+    const TITLE: &str = "Connect to Moonmail";
+    let text = format!("Enter the account credential for {email}");
+    // Zenity reads `_` as the mark of a keyboard shortcut.
+    let label = format!("--text={}", text.replace('_', "__"));
+    let title = format!("--title={TITLE}");
+    let dialogs: [(&str, Vec<&str>); 2] = [
+        ("zenity", vec!["--entry", "--hide-text", &title, &label]),
+        ("kdialog", vec!["--title", TITLE, "--password", &text]),
+    ];
+    for (program, args) in dialogs {
+        let output = match std::process::Command::new(program).args(args).output() {
+            Ok(output) => output,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error).context("Could not ask for the password"),
+        };
+        let status = output.status;
+        let password = moonmail_network::SecretString::from(
+            String::from_utf8(output.stdout)
+                .map_err(|_| anyhow::anyhow!("Invalid credential encoding"))?,
+        );
+        // Both exit with 1 when the person cancels.
+        anyhow::ensure!(status.code() != Some(1), "Account connection cancelled");
+        anyhow::ensure!(status.success(), "{program} could not ask for the password");
+        let entered = password.expose_secret().trim_end_matches('\n');
+        anyhow::ensure!(!entered.is_empty(), "Enter an app password");
+        return Ok(entered.into());
+    }
+    anyhow::bail!("Install zenity or kdialog, which Moonmail uses to ask for passwords")
 }
 
 /// The macOS session this process runs in, for logs: only `Aqua`, the login

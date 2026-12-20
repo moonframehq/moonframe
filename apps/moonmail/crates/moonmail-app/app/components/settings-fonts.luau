@@ -56,7 +56,8 @@ return component {
 						},
 					},
 					ui.column { grow = true,
-						if mail.font_preview_url and mail.font_preview_url ~= "" then ui.browser { id = "font-preview", url = mail.font_preview_url } else ui.text { "Select a font to preview it.", tone = "muted" },
+						if mail.web_view == false and (mail.font_preview_revision or 0) > 0 then ui.view { name = "font-reader", id = "font-preview-native", props = { revision = mail.font_preview_revision } }
+						elseif mail.font_preview_url and mail.font_preview_url ~= "" then ui.browser { id = "font-preview", url = mail.font_preview_url } else ui.text { "Select a font to preview it.", tone = "muted" },
 					},
 				},
 			},

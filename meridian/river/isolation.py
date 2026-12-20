@@ -91,7 +91,10 @@ def exercise(nested, logs, root, start, finish, read, terminal, send, capture, p
     # A real click and key must work in the new process too. q closes it.
     click(900)
     event("focus id=3")
-    subprocess.run(["wtype", "-k", "q"], env=nested, check=True, timeout=3)
+    # Allow River to attach the new virtual keyboard and send its keymap
+    # before pressing q, just as for terminal input in smoke.py.
+    subprocess.run(["wtype", "-s", "150", "-k", "q", "-s", "100"],
+                   env=nested, check=True, timeout=3)
     event("closed id=3 mapped=true")
     event("studio stopped")
     send("Artwork", "restored")

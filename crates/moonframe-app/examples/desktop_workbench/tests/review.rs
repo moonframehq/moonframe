@@ -107,6 +107,21 @@ fn review_cabinet_while_typing_and_seeking() {
     assert_eq!(room.layout().get("height"), Some(&40_i64.into()));
     assert_eq!(room.driver.version(), 0);
     room.preview();
+    room.desk.send(Data::map([("find", "open".into())]));
+    room.desk.until(|state| {
+        state
+            .get("finder")
+            .is_some_and(|f| f.get("pending").is_none())
+    });
+    room.desk.send(Data::map([("action", "play".into())]));
+    room.desk.send(Data::map([("control", "toggle".into())]));
+    let covered = room.serial();
+    room.driver.old_click(&room.desk.ws, covered);
+    assert!(room.updates.try_recv().is_err());
+    room.desk.send(Data::map([("find", "close".into())]));
+    assert_eq!(room.layout().get("preview"), Some(&true.into()));
+    assert_eq!(room.driver.version(), 0);
+    assert_eq!(room.desk.controls(), mount);
     room.driver.old_click(&room.desk.ws, original);
     assert!(room.updates.try_recv().is_err());
     #[cfg(feature = "capture")]

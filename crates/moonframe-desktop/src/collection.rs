@@ -300,7 +300,46 @@ impl Drop for Session {
 #[derive(Clone)]
 pub struct CollectionClient(Arc<Session>);
 
+pub(crate) struct SearchCollection(Weak<Session>);
+
+impl SearchCollection {
+    pub(crate) fn client(&self) -> Result<CollectionClient, Error> {
+        self.0.upgrade().map(CollectionClient).ok_or(Error::Stale)
+    }
+
+    pub(crate) fn matches(&self, client: &CollectionClient) -> bool {
+        self.0.ptr_eq(&Arc::downgrade(&client.0))
+    }
+}
+
 impl CollectionClient {
+    pub(crate) fn search_scope(
+        &self,
+        handle: &CollectionHandle,
+    ) -> Result<(SearchCollection, CollectionScope), Error> {
+        let open = self.opened(handle)?;
+        let store = lock(&self.0.store);
+        if !store
+            .grants
+            .get(&open.grant)
+            .is_some_and(|grant| grant.access.search)
+        {
+            return Err(Error::Denied);
+        }
+        Ok((
+            SearchCollection(Arc::downgrade(&self.0)),
+            open.scope.clone(),
+        ))
+    }
+
+    pub(crate) fn check_revision(
+        &self,
+        handle: &CollectionHandle,
+        revision: u64,
+    ) -> Result<(), Error> {
+        self.opened(handle)?.at(revision).map(drop)
+    }
+
     pub fn open(&self, query: CollectionQuery) -> Result<CollectionState, Error> {
         query.validate()?;
         let handle = CollectionHandle::random();

@@ -71,6 +71,9 @@ impl Mail {
             "font_families":self.font_families,"font_preview_url":self.font_preview_url,
             "discovery":self.discovery,"discovering":self.discovery_job.is_some(),"discovery_error":self.discovery_error,
         });
+        snapshot["font_preview_revision"] = json!(self.font_preview_revision);
+        snapshot["platform"] = json!(std::env::consts::OS);
+        snapshot["web_view"] = json!(crate::reader_backend::WEB_VIEW);
         if !self.calendar_slot.has_provider() {
             self.calendar_slot.with(|cal| {
                 snapshot["calendar"] = json!(cal.view);
