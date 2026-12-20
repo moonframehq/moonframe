@@ -271,6 +271,9 @@ impl RawDoc {
         dark_mode: bool,
         mut host: Box<HostState>,
     ) -> Result<Self, RenderError> {
+        // Enforce structural byte, element-count, and nesting-depth bounds
+        // before handing untrusted email HTML to recursive gumbo/litehtml code.
+        crate::limits::check_html_limits(html)?;
         let callbacks = make_callbacks(host.as_mut());
         let viewport = MmViewport {
             width: viewport_width.max(1.0),

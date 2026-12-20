@@ -8,13 +8,14 @@ use {
     super::measure::gpui_font,
     moonframe::gpui_kit::{
         App, Background, BorderStyle as GpuiBorderStyle, Bounds, BoxShadow, ContentMask,
-        Corners as GpuiCorners, Edges, Hsla, PaintQuad, RenderImage, Rgba, SharedString,
-        StrikethroughStyle, TextAlign, TextRun as GpuiTextRun, UnderlineStyle, Window, fill,
-        linear_color_stop, linear_gradient, point, px, quad, size, transparent_black,
+        Corners as GpuiCorners, Edges, Hsla, PaintQuad, RenderImage, Rgba, ShapedLine,
+        SharedString, StrikethroughStyle, TextAlign, TextRun as GpuiTextRun, UnderlineStyle,
+        Window, WindowTextSystem, fill, linear_color_stop, linear_gradient, point, px, quad, size,
+        transparent_black,
     },
     moonmail_render::{
         BorderSide, BorderStyle, Borders, Color, Corners, DecodedImage, DisplayList, DrawCommand,
-        ImageId, Rect, TextRun,
+        ImageId, MAX_CLIP_DEPTH, Rect, TextRun,
     },
     std::{collections::HashMap, sync::Arc},
 };
@@ -30,20 +31,43 @@ pub(crate) struct SelectionRange {
 #[derive(Default)]
 pub(crate) struct ImageTextureCache {
     textures: HashMap<ImageId, Arc<RenderImage>>,
+    stale: Vec<Arc<RenderImage>>,
 }
 
 impl ImageTextureCache {
-    pub(crate) fn clear(&mut self, window: Option<&mut Window>, cx: &mut App) {
-        if let Some(window) = window {
-            for (_, image) in self.textures.drain() {
-                cx.drop_image(image, Some(window));
-            }
-        } else {
-            self.textures.clear();
+    /// Immediately detach all active textures so a newly loaded document (whose
+    /// `ImageId`s restart from 1) can never reuse a previous message's textures.
+    /// Detached textures are released on the next window paint via [`Self::flush_stale`].
+    pub(crate) fn invalidate(&mut self) {
+        self.stale
+            .extend(self.textures.drain().map(|(_, image)| image));
+    }
+
+    pub(crate) fn flush_stale(&mut self, window: &mut Window, cx: &mut App) {
+        for image in self.stale.drain(..) {
+            cx.drop_image(image, Some(window));
         }
     }
 
-    fn get_or_upload(&mut self, id: ImageId, decoded: &DecodedImage) -> Option<Arc<RenderImage>> {
+    #[cfg(test)]
+    pub(crate) fn active_len(&self) -> usize {
+        self.textures.len()
+    }
+
+    pub(crate) fn clear(&mut self, window: Option<&mut Window>, cx: &mut App) {
+        self.invalidate();
+        if let Some(window) = window {
+            self.flush_stale(window, cx);
+        } else {
+            self.stale.clear();
+        }
+    }
+
+    pub(crate) fn get_or_upload(
+        &mut self,
+        id: ImageId,
+        decoded: &DecodedImage,
+    ) -> Option<Arc<RenderImage>> {
         if let Some(existing) = self.textures.get(&id) {
             return Some(Arc::clone(existing));
         }
@@ -80,6 +104,8 @@ pub(crate) fn paint_display_list(
     let cull_min_y = scroll_y - 64.0;
     let cull_max_y = scroll_y + viewport_h + 64.0;
 
+    textures.flush_stale(window, cx);
+
     let mut ctx = PaintContext {
         display_list,
         origin_x,
@@ -98,7 +124,7 @@ pub(crate) fn paint_display_list(
         }),
         |window| {
             let mut idx = 0;
-            paint_slice(&mut ctx, &mut idx, viewport_bounds, window, cx);
+            paint_slice(&mut ctx, &mut idx, viewport_bounds, 0, window, cx);
         },
     );
 }
@@ -147,22 +173,32 @@ fn paint_slice(
     ctx: &mut PaintContext<'_>,
     idx: &mut usize,
     active_clip: Bounds<moonframe::gpui_kit::Pixels>,
+    clip_depth: usize,
     window: &mut Window,
     cx: &mut App,
 ) {
     let commands = &ctx.display_list.commands;
+    let mut skipped_clips = 0usize;
     while *idx < commands.len() {
         let cmd = &commands[*idx];
         *idx += 1;
         match cmd {
             DrawCommand::PushClip { bounds, .. } => {
-                let next_clip = intersect_bounds(active_clip, ctx.to_bounds(*bounds));
-                window.with_content_mask(Some(ContentMask { bounds: next_clip }), |window| {
-                    paint_slice(ctx, idx, next_clip, window, cx);
-                });
+                if clip_depth >= MAX_CLIP_DEPTH || skipped_clips > 0 {
+                    skipped_clips += 1;
+                } else {
+                    let next_clip = intersect_bounds(active_clip, ctx.to_bounds(*bounds));
+                    window.with_content_mask(Some(ContentMask { bounds: next_clip }), |window| {
+                        paint_slice(ctx, idx, next_clip, clip_depth + 1, window, cx);
+                    });
+                }
             },
             DrawCommand::PopClip => {
-                return;
+                if skipped_clips > 0 {
+                    skipped_clips -= 1;
+                } else {
+                    return;
+                }
             },
             DrawCommand::PushOpacity(alpha) => {
                 let next = (ctx.opacity() * *alpha).clamp(0.0, 1.0);
@@ -358,20 +394,12 @@ fn paint_borders(ctx: &PaintContext<'_>, rect: Rect, borders: Borders, window: &
     }
 }
 
-fn paint_text_run(ctx: &PaintContext<'_>, run: &TextRun, window: &mut Window, cx: &mut App) {
-    // Highlight text selection behind glyphs when this run intersects the active drag range.
-    if let Some(sel) = ctx.selection
-        && let Some(hl_rect) = selection_rect_for_run(run, sel)
-    {
-        window.paint_quad(fill(ctx.to_bounds(hl_rect), ctx.selection_color));
-    }
-
-    let color = ctx.color(run.color);
-    let deco_color = if run.font.decoration_color.is_transparent() {
-        color
-    } else {
-        ctx.color(run.font.decoration_color)
-    };
+fn shape_text_run(
+    run: &TextRun,
+    color: Hsla,
+    deco_color: Hsla,
+    text_system: &WindowTextSystem,
+) -> Option<ShapedLine> {
     let clean: String;
     let slice = if run.text.contains('\n') {
         clean = run.text.replace('\n', " ");
@@ -380,7 +408,7 @@ fn paint_text_run(ctx: &PaintContext<'_>, run: &TextRun, window: &mut Window, cx
         run.text.as_str()
     };
     if slice.is_empty() {
-        return;
+        return None;
     }
     let gpui_run = GpuiTextRun {
         len: slice.len(),
@@ -397,12 +425,33 @@ fn paint_text_run(ctx: &PaintContext<'_>, run: &TextRun, window: &mut Window, cx
             color: Some(deco_color),
         }),
     };
-    let shaped = window.text_system().shape_line(
+    Some(text_system.shape_line(
         SharedString::from(slice.to_owned()),
         px(run.font.size_px.max(1.0)),
         &[gpui_run],
         None,
-    );
+    ))
+}
+
+fn paint_text_run(ctx: &PaintContext<'_>, run: &TextRun, window: &mut Window, cx: &mut App) {
+    let color = ctx.color(run.color);
+    let deco_color = if run.font.decoration_color.is_transparent() {
+        color
+    } else {
+        ctx.color(run.font.decoration_color)
+    };
+    let Some(shaped) = shape_text_run(run, color, deco_color, window.text_system()) else {
+        return;
+    };
+
+    // Highlight text selection behind glyphs using the shaped line's exact character positions
+    // so highlighted glyphs match copied text for proportional and RTL runs alike.
+    if let Some(sel) = ctx.selection
+        && let Some((_, _, hl_rect)) = selected_run_span(run, &shaped, sel)
+    {
+        window.paint_quad(fill(ctx.to_bounds(hl_rect), ctx.selection_color));
+    }
+
     let origin = point(
         px(ctx.origin_x + run.bounds.x),
         px(ctx.origin_y + run.bounds.y),
@@ -411,36 +460,106 @@ fn paint_text_run(ctx: &PaintContext<'_>, run: &TextRun, window: &mut Window, cx
     let _ = shaped.paint(origin, line_height, TextAlign::Left, None, window, cx);
 }
 
-fn selection_rect_for_run(run: &TextRun, sel: SelectionRange) -> Option<Rect> {
-    let ((start_x, start_y), (end_x, end_y)) =
-        if sel.start.1 < sel.end.1 || (sel.start.1 == sel.end.1 && sel.start.0 <= sel.end.0) {
-            (sel.start, sel.end)
-        } else {
-            (sel.end, sel.start)
+/// Extract selected text using GPUI's shaped glyph positions (identical to selection painting).
+pub(crate) fn extract_selected_text(
+    display_list: &DisplayList,
+    sel: SelectionRange,
+    text_system: &WindowTextSystem,
+) -> String {
+    let ((_, start_y), (_, end_y)) = normalize_selection(sel);
+    let mut out = String::new();
+    let mut last_y: Option<f32> = None;
+    let dummy_color: Hsla = transparent_black();
+    for run in display_list.text_runs() {
+        if run.bounds.bottom() < start_y || run.bounds.y > end_y {
+            continue;
+        }
+        let Some(shaped) = shape_text_run(run, dummy_color, dummy_color, text_system) else {
+            continue;
         };
+        let Some((byte_start, byte_end, _)) = selected_run_span(run, &shaped, sel) else {
+            continue;
+        };
+        let Some(slice) = shaped.text.get(byte_start..byte_end) else {
+            continue;
+        };
+        if slice.is_empty() {
+            continue;
+        }
+        if let Some(prev_y) = last_y
+            && (run.bounds.y - prev_y).abs() > run.font.size_px * 0.45
+        {
+            out.push('\n');
+        }
+        out.push_str(slice);
+        last_y = Some(run.bounds.y);
+    }
+    out
+}
+
+fn normalize_selection(sel: SelectionRange) -> ((f32, f32), (f32, f32)) {
+    if sel.start.1 < sel.end.1 || (sel.start.1 == sel.end.1 && sel.start.0 <= sel.end.0) {
+        (sel.start, sel.end)
+    } else {
+        (sel.end, sel.start)
+    }
+}
+
+fn selected_run_span(
+    run: &TextRun,
+    shaped: &ShapedLine,
+    sel: SelectionRange,
+) -> Option<(usize, usize, Rect)> {
+    let ((start_x, start_y), (end_x, end_y)) = normalize_selection(sel);
     if run.bounds.bottom() < start_y || run.bounds.y > end_y {
         return None;
     }
     let same_start = start_y >= run.bounds.y && start_y <= run.bounds.bottom();
     let same_end = end_y >= run.bounds.y && end_y <= run.bounds.bottom();
-    let left = if same_start {
-        start_x.max(run.bounds.x)
+    let sel_left = if same_start {
+        start_x
     } else {
-        run.bounds.x
+        f32::NEG_INFINITY
     };
-    let right = if same_end {
-        end_x.min(run.bounds.right())
-    } else {
-        run.bounds.right()
-    };
-    if right <= left {
+    let sel_right = if same_end { end_x } else { f32::INFINITY };
+    let shaped_w = f32::from(shaped.width()).max(run.bounds.width).max(0.0);
+    if sel_right <= run.bounds.x || sel_left >= run.bounds.x + shaped_w {
         return None;
     }
-    Some(Rect::new(
-        left,
-        run.bounds.y,
-        right - left,
-        run.bounds.height,
+    if sel_left <= run.bounds.x && sel_right >= run.bounds.x + shaped_w {
+        return Some((
+            0,
+            shaped.text.len(),
+            Rect::new(run.bounds.x, run.bounds.y, shaped_w, run.bounds.height),
+        ));
+    }
+
+    let local_left = (sel_left - run.bounds.x).clamp(0.0, shaped_w);
+    let local_right = (sel_right - run.bounds.x).clamp(0.0, shaped_w);
+    let idx_a = shaped.closest_index_for_x(px(local_left));
+    let idx_b = shaped.closest_index_for_x(px(local_right));
+    let mut byte_start = idx_a.min(idx_b).min(shaped.text.len());
+    let mut byte_end = idx_a.max(idx_b).min(shaped.text.len());
+    while byte_start > 0 && !shaped.text.is_char_boundary(byte_start) {
+        byte_start -= 1;
+    }
+    while byte_end < shaped.text.len() && !shaped.text.is_char_boundary(byte_end) {
+        byte_end += 1;
+    }
+    if byte_start >= byte_end {
+        return None;
+    }
+    let xa = f32::from(shaped.x_for_index(byte_start));
+    let xb = f32::from(shaped.x_for_index(byte_end));
+    let hl_left = run.bounds.x + xa.min(xb);
+    let hl_right = run.bounds.x + xa.max(xb);
+    if hl_right <= hl_left {
+        return None;
+    }
+    Some((
+        byte_start,
+        byte_end,
+        Rect::new(hl_left, run.bounds.y, hl_right - hl_left, run.bounds.height),
     ))
 }
 

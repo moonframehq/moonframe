@@ -728,10 +728,20 @@ fn reader_source_zoom_and_inspection_warnings_survive_async_reader_completion() 
     let snap = mail.snapshot()?;
     assert_eq!(snap["reader_source"], "raw");
     assert_eq!(snap["reader_zoom"], 110);
-    let plain_path = url::Url::parse(&mail.plain_url)?
-        .to_file_path()
-        .map_err(|()| anyhow::anyhow!("WebKit plain_url invalid"))?;
-    let rendered = std::fs::read_to_string(plain_path)?;
+    let rendered = match mail.preferences.reader_renderer {
+        crate::reader_backend::Renderer::Webkit => {
+            let plain_path = url::Url::parse(&mail.plain_url)?
+                .to_file_path()
+                .map_err(|()| anyhow::anyhow!("WebKit plain_url invalid"))?;
+            std::fs::read_to_string(plain_path)?
+        },
+        crate::reader_backend::Renderer::Native => mail
+            .documents
+            .read(mail.reader_revision, false)
+            .context("missing native plain document")?
+            .html()
+            .to_owned(),
+    };
     assert!(
         rendered.contains("Message-ID: &lt;1@example.org&gt;")
             || rendered.contains("Message-ID: <1@example.org>"),

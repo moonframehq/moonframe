@@ -5,6 +5,8 @@ use std::{collections::HashMap, sync::Arc};
 /// Errors returned by the HTML layout engine.
 #[derive(Debug, thiserror::Error)]
 pub enum RenderError {
+    #[error("HTML document exceeded complexity limits: {0}")]
+    LimitExceeded(#[from] crate::limits::HtmlLimitError),
     #[error("litehtml failed to parse document")]
     ParseFailed,
     #[error("layout worker stopped before returning a result")]
@@ -350,8 +352,13 @@ fn slice_run_by_x(run: &TextRun, sel_left: f32, sel_right: f32) -> &str {
         return "";
     }
     let total = chars.len() as f32;
-    let start_frac = ((sel_left - run.bounds.x) / run.bounds.width).clamp(0.0, 1.0);
-    let end_frac = ((sel_right - run.bounds.x) / run.bounds.width).clamp(0.0, 1.0);
+    let left_frac = ((sel_left - run.bounds.x) / run.bounds.width).clamp(0.0, 1.0);
+    let right_frac = ((sel_right - run.bounds.x) / run.bounds.width).clamp(0.0, 1.0);
+    let (start_frac, end_frac) = if run.rtl {
+        (1.0 - right_frac, 1.0 - left_frac)
+    } else {
+        (left_frac, right_frac)
+    };
     let start_idx = (start_frac * total).floor() as usize;
     let end_idx = (end_frac * total).ceil() as usize;
     let start_idx = start_idx.min(chars.len());

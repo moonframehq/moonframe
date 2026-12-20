@@ -114,7 +114,36 @@ impl ImageStore {
         if bytes.len() > MAX_IMAGE_BYTES {
             return None;
         }
-        let img = image::load_from_memory(&bytes).ok()?;
+        // Inspect header dimensions and enforce strict decoder limits BEFORE decoding
+        // pixel buffers so a tiny decompression bomb (e.g., 11585x11585 solid PNG)
+        // cannot allocate ~512 MiB before being discarded.
+        let remaining_budget = MAX_TOTAL_DECODED_BYTES.checked_sub(self.total_decoded_bytes)?;
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(MAX_IMAGE_DIM);
+        limits.max_image_height = Some(MAX_IMAGE_DIM);
+        limits.max_alloc = Some(remaining_budget as u64);
+
+        let mut header_reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
+            .with_guessed_format()
+            .ok()?;
+        header_reader.limits(limits.clone());
+        let (header_w, header_h) = header_reader.into_dimensions().ok()?;
+        if header_w == 0 || header_h == 0 || header_w > MAX_IMAGE_DIM || header_h > MAX_IMAGE_DIM {
+            return None;
+        }
+        let header_rgba_bytes = usize::try_from(header_w)
+            .ok()?
+            .checked_mul(usize::try_from(header_h).ok()?)?
+            .checked_mul(4)?;
+        if header_rgba_bytes > remaining_budget {
+            return None;
+        }
+
+        let mut decoder = image::ImageReader::new(std::io::Cursor::new(&bytes))
+            .with_guessed_format()
+            .ok()?;
+        decoder.limits(limits);
+        let img = decoder.decode().ok()?;
         let (width, height) = (img.width(), img.height());
         if width == 0 || height == 0 || width > MAX_IMAGE_DIM || height > MAX_IMAGE_DIM {
             return None;
@@ -123,10 +152,13 @@ impl ImageStore {
             .ok()?
             .checked_mul(usize::try_from(height).ok()?)?
             .checked_mul(4)?;
-        if self.total_decoded_bytes.checked_add(rgba_bytes)? > MAX_TOTAL_DECODED_BYTES {
+        if rgba_bytes > remaining_budget {
             return None;
         }
         let rgba = img.to_rgba8().into_raw();
+        if rgba.len() > remaining_budget {
+            return None;
+        }
         Some(DecodedImage {
             width,
             height,

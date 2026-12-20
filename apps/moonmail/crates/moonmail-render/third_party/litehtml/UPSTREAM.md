@@ -23,3 +23,6 @@ Every local modification is marked with a `Moonmail:` comment:
 4. `include/litehtml/string_id.h`, `include/litehtml/types.h`,
    `src/media_query.cpp`: Support the `prefers-color-scheme: light | dark`
    media query feature so dark-mode email stylesheets evaluate accurately.
+5. `src/string_id.cpp`: Store interned strings in `std::deque<std::string>`
+   instead of `std::vector<std::string>` so references returned by `_s(id)`
+   stay valid when another layout thread appends via `_id(...)`.

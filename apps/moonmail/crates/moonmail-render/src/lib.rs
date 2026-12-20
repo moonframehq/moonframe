@@ -10,6 +10,7 @@
 mod engine;
 mod ffi;
 mod images;
+mod limits;
 mod measure;
 mod types;
 mod worker;
@@ -17,6 +18,10 @@ mod worker;
 
 pub use {
     engine::{LiteDocument, render_once},
+    limits::{
+        HtmlLimitError, MAX_CLIP_DEPTH, MAX_ELEMENT_COUNT, MAX_ELEMENT_DEPTH, MAX_HTML_BYTES,
+        check_html_limits, html_to_plain_text,
+    },
     measure::{FallbackMeasurer, ResolvedFontMetrics, TextMeasurer, primary_font_family},
     types::{
         BorderSide, BorderStyle, Borders, Color, Corners, DecodedImage, DisplayList, DrawCommand,
@@ -297,5 +302,98 @@ mod tests {
             Some(Color::rgba(0x20, 0x20, 0x20, 0xff))
         );
         Ok(())
+    }
+
+    #[test]
+    fn rejects_deeply_nested_html_and_element_bombs_without_crashing() {
+        // 100,000 nested <div>s must be rejected immediately without overflowing the stack.
+        let mut deep = String::with_capacity(1_200_000);
+        for _ in 0..100_000 {
+            deep.push_str("<div>");
+        }
+        deep.push_str("boom");
+        for _ in 0..100_000 {
+            deep.push_str("</div>");
+        }
+        let err = render_once(&input(&deep), Arc::new(FallbackMeasurer));
+        assert!(matches!(
+            err,
+            Err(RenderError::LimitExceeded(HtmlLimitError::Depth { .. }))
+        ));
+
+        // More than MAX_ELEMENT_COUNT flat elements must also be rejected.
+        let mut flat = String::from("<!doctype html><html><body>");
+        for _ in 0..(MAX_ELEMENT_COUNT + 50) {
+            flat.push_str("<span>x</span>");
+        }
+        flat.push_str("</body></html>");
+        let err = render_once(&input(&flat), Arc::new(FallbackMeasurer));
+        assert!(matches!(
+            err,
+            Err(RenderError::LimitExceeded(HtmlLimitError::Elements { .. }))
+        ));
+
+        // 200 unclosed <p> tags auto-close per HTML5 rules and should still render cleanly.
+        let mut unclosed_p = String::from("<!doctype html><html><body>");
+        for idx in 0..200 {
+            unclosed_p.push_str(&format!("<p>Paragraph {idx}"));
+        }
+        unclosed_p.push_str("</body></html>");
+        assert!(render_once(&input(&unclosed_p), Arc::new(FallbackMeasurer)).is_ok());
+    }
+
+    #[test]
+    fn rejects_oversized_png_header_before_decoding_pixel_buffer() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+        // Construct a minimal PNG header claiming 11585x11585 RGBA (~512 MiB if decoded).
+        let mut png = Vec::new();
+        png.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]); // PNG signature
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(&11_585u32.to_be_bytes());
+        ihdr.extend_from_slice(&11_585u32.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]); // 8-bit RGBA
+        png.extend_from_slice(&(ihdr.len() as u32).to_be_bytes());
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&ihdr);
+        // CRC is unchecked when dimension limits reject first, but write a valid placeholder.
+        png.extend_from_slice(&0u32.to_be_bytes());
+        png.extend_from_slice(&0u32.to_be_bytes());
+        png.extend_from_slice(b"IEND");
+        png.extend_from_slice(&[0xae, 0x42, 0x60, 0x82]);
+
+        let uri = format!("data:image/png;base64,{}", STANDARD.encode(&png));
+        let mut store = images::ImageStore::new(Arc::default());
+        assert!(store.resolve(&uri).is_none());
+    }
+
+    #[test]
+    fn concurrent_layout_threads_intern_string_ids_safely() {
+        let handles: Vec<_> = (0..4)
+            .map(|tid| {
+                std::thread::spawn(move || {
+                    for iter in 0..25 {
+                        let mut html = String::from("<!doctype html><html><head><style>");
+                        for k in 0..20 {
+                            let cls = format!("mm_t{tid}_i{iter}_k{k}");
+                            html.push_str(&format!(".{cls} {{ color: #112233; }}"));
+                        }
+                        html.push_str("</style></head><body>");
+                        for k in 0..20 {
+                            let cls = format!("mm_t{tid}_i{iter}_k{k}");
+                            html.push_str(&format!(
+                                r#"<div class="{cls}" id="id_{cls}">Item {k}</div>"#
+                            ));
+                        }
+                        html.push_str("</body></html>");
+                        let dl = render_once(&input(&html), Arc::new(FallbackMeasurer));
+                        assert!(dl.is_ok(), "concurrent render failed: {:?}", dl.err());
+                    }
+                })
+            })
+            .collect();
+        for handle in handles {
+            assert!(handle.join().is_ok());
+        }
     }
 }

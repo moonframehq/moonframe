@@ -1,6 +1,7 @@
 #include "html.h"
 #include "string_id.h"
 #include <cassert>
+#include <deque>
 #include <unordered_map>
 
 #ifndef LITEHTML_NO_THREADS
@@ -15,7 +16,10 @@ namespace litehtml
 {
 
     static std::unordered_map<std::string, string_id> map;
-    static std::vector<std::string>                   array;
+    // Moonmail: std::deque preserves element addresses across push_back so
+    // concurrent layout threads reading `_s(id)` never observe a reallocated
+    // buffer after `_id(...)` appends a new string.
+    static std::deque<std::string>                    array;
 
     static int init()
     {

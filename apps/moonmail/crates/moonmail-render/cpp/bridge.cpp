@@ -81,6 +81,8 @@ uint8_t to_decoration_flags(int line) {
     return flags;
 }
 
+constexpr size_t kMaxClipDepth = 64;
+
 class ClipGuard {
   public:
     ClipGuard(const MmHostCallbacks& cb, const litehtml::clipping* clip) : cb_(cb) {
@@ -88,7 +90,7 @@ class ClipGuard {
             return;
         }
         std::vector<const litehtml::clipping*> chain;
-        for (const auto* cur = clip; cur != nullptr; cur = cur->parent()) {
+        for (const auto* cur = clip; cur != nullptr && chain.size() < kMaxClipDepth; cur = cur->parent()) {
             chain.push_back(cur);
         }
         // Apply outermost clip first.
@@ -587,46 +589,59 @@ class MmContainer final : public litehtml::document_container {
 };
 
 void collect_links(
-    const std::shared_ptr<litehtml::render_item>& item,
+    const std::shared_ptr<litehtml::render_item>& root,
     const MmHostCallbacks& cb
 ) {
-    if (!item || !cb.emit_link) {
+    if (!root || !cb.emit_link) {
         return;
     }
-    const auto el = item->src_el();
-    if (el && el->tag() == litehtml::_a_) {
-        const char* href = el->get_attr("href");
-        if (href && *href) {
-            const size_t len = std::strlen(href);
-            bool emitted = false;
-            const auto parent = item->parent();
-            const litehtml::position parent_origin =
-                parent ? parent->get_placement() : litehtml::position{};
-            item->for_inline_boxes([&](const litehtml::position& box, bool /*first*/, bool /*last*/) {
-                if (box.width > litehtml::pixel_t(0.0f) && box.height > litehtml::pixel_t(0.0f)) {
-                    MmRect rect{
-                        parent_origin.x.value() + box.x.value(),
-                        parent_origin.y.value() + box.y.value(),
-                        box.width.value(),
-                        box.height.value(),
-                    };
-                    cb.emit_link(cb.user_data, rect, href, len);
-                    emitted = true;
-                }
-                return true;
-            });
-            if (!emitted) {
-                litehtml::position box = item->get_placement();
-                box += item->get_paddings();
-                box += item->get_borders();
-                if (box.width > litehtml::pixel_t(0.0f) && box.height > litehtml::pixel_t(0.0f)) {
-                    cb.emit_link(cb.user_data, to_mm_rect(box), href, len);
+    constexpr size_t kMaxVisitedNodes = 65536;
+    std::vector<std::shared_ptr<litehtml::render_item>> stack;
+    stack.push_back(root);
+    size_t visited = 0;
+    while (!stack.empty() && visited < kMaxVisitedNodes) {
+        auto item = std::move(stack.back());
+        stack.pop_back();
+        if (!item) {
+            continue;
+        }
+        ++visited;
+        const auto el = item->src_el();
+        if (el && el->tag() == litehtml::_a_) {
+            const char* href = el->get_attr("href");
+            if (href && *href) {
+                const size_t len = std::strlen(href);
+                bool emitted = false;
+                const auto parent = item->parent();
+                const litehtml::position parent_origin =
+                    parent ? parent->get_placement() : litehtml::position{};
+                item->for_inline_boxes([&](const litehtml::position& box, bool /*first*/, bool /*last*/) {
+                    if (box.width > litehtml::pixel_t(0.0f) && box.height > litehtml::pixel_t(0.0f)) {
+                        MmRect rect{
+                            parent_origin.x.value() + box.x.value(),
+                            parent_origin.y.value() + box.y.value(),
+                            box.width.value(),
+                            box.height.value(),
+                        };
+                        cb.emit_link(cb.user_data, rect, href, len);
+                        emitted = true;
+                    }
+                    return true;
+                });
+                if (!emitted) {
+                    litehtml::position box = item->get_placement();
+                    box += item->get_paddings();
+                    box += item->get_borders();
+                    if (box.width > litehtml::pixel_t(0.0f) && box.height > litehtml::pixel_t(0.0f)) {
+                        cb.emit_link(cb.user_data, to_mm_rect(box), href, len);
+                    }
                 }
             }
         }
-    }
-    for (const auto& child : item->children()) {
-        collect_links(child, cb);
+        const auto& children = item->children();
+        for (auto it = children.rbegin(); it != children.rend(); ++it) {
+            stack.push_back(*it);
+        }
     }
 }
 

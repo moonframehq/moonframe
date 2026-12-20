@@ -110,6 +110,30 @@ pub(crate) fn run(manifest_path: &Path, results_path: &Path) -> Result<()> {
         let raw_html = std::fs::read_to_string(&case.path)
             .with_context(|| format!("read template {}", case.path.display()))?;
         let clean = page::sanitize_images(&raw_html, Arc::clone(&embedded), Arc::clone(&remote));
+        let expects_gradient = raw_html.contains("linear-gradient(");
+        let expects_cid_image = raw_html.contains("cid:badge");
+        let expects_rtl = raw_html.contains("dir=\"rtl\"");
+        if expects_gradient {
+            anyhow::ensure!(
+                clean.contains("linear-gradient("),
+                "fidelity corpus {} lost linear-gradient during sanitization",
+                case.name
+            );
+        }
+        if expects_cid_image {
+            anyhow::ensure!(
+                clean.contains("data:image/png;base64,"),
+                "fidelity corpus {} lost cid:badge image during sanitization",
+                case.name
+            );
+        }
+        if expects_rtl {
+            anyhow::ensure!(
+                clean.contains("dir=\"rtl\""),
+                "fidelity corpus {} lost dir=\"rtl\" during sanitization",
+                case.name
+            );
+        }
         let full_doc = page::document(&clean, &font);
         std::fs::write(
             manifest.html_dir.join(format!("{}.html", case.name)),
@@ -161,6 +185,24 @@ pub(crate) fn run(manifest_path: &Path, results_path: &Path) -> Result<()> {
             window.refresh();
             window.draw(cx).clear(cx);
         })?;
+        if let Some((gradients, images)) =
+            cx.read_entity(&reader, |view, _| view.ready_feature_counts(revision))
+        {
+            if expects_gradient {
+                anyhow::ensure!(
+                    gradients > 0,
+                    "fidelity corpus {} produced 0 LinearGradient commands in GPUI",
+                    case.name
+                );
+            }
+            if expects_cid_image {
+                anyhow::ensure!(
+                    images > 0,
+                    "fidelity corpus {} produced 0 Image commands in GPUI",
+                    case.name
+                );
+            }
+        }
         let shot = cx.capture_screenshot(handle.into())?;
         let frame_us = begin.elapsed().as_micros() as u64;
         shot.save(manifest.gpui_dir.join(format!("{}.png", case.name)))?;

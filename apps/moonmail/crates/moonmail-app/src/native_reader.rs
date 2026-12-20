@@ -25,7 +25,7 @@ use {
         },
     },
     moonmail_render::{DisplayList, LayoutWorker, RenderInput},
-    paint::{ImageTextureCache, SelectionRange, paint_display_list},
+    paint::{ImageTextureCache, SelectionRange, extract_selected_text, paint_display_list},
     std::{
         cell::{Cell, RefCell},
         collections::{HashMap, hash_map::DefaultHasher},
@@ -59,14 +59,33 @@ impl NativeDocument {
         self.image_count
     }
 
+    #[cfg(test)]
+    pub(crate) fn html(&self) -> &str {
+        &self.html
+    }
+
     pub fn plain(source: &str, font: &ReaderFont) -> Self {
         Self::parse(&crate::page::plain_fragment(source), font)
     }
 
     pub fn parse(fragment: &str, font: &ReaderFont) -> Self {
+        let safe_fragment = if moonmail_render::check_html_limits(fragment).is_ok() {
+            None
+        } else {
+            let extracted = moonmail_render::html_to_plain_text(fragment, 200_000);
+            let fallback_text = if extracted.is_empty() {
+                "Simplified view: this message exceeded HTML nesting limits.".to_owned()
+            } else {
+                format!(
+                    "[Simplified view: this message exceeded HTML nesting limits.]\n\n{extracted}"
+                )
+            };
+            Some(crate::page::plain_fragment(&fallback_text))
+        };
+        let effective = safe_fragment.as_deref().unwrap_or(fragment);
         #[cfg(test)]
-        let image_count = count_in_memory_images(fragment);
-        let full_html = crate::page::document(fragment, font);
+        let image_count = count_in_memory_images(effective);
+        let full_html = crate::page::document(effective, font);
         let mut hasher = DefaultHasher::new();
         full_html.hash(&mut hasher);
         font.family.hash(&mut hasher);
@@ -224,6 +243,25 @@ impl ReaderView {
         Some((dl.stats, dl.content_width, dl.content_height))
     }
 
+    #[cfg(feature = "capture")]
+    pub(crate) fn ready_feature_counts(&self, revision: u64) -> Option<(usize, usize)> {
+        if self.ready_doc_revision != revision {
+            return None;
+        }
+        let dl = self.display_list.as_ref()?;
+        let gradients = dl
+            .commands
+            .iter()
+            .filter(|cmd| matches!(cmd, moonmail_render::DrawCommand::LinearGradient { .. }))
+            .count();
+        let images = dl
+            .commands
+            .iter()
+            .filter(|cmd| matches!(cmd, moonmail_render::DrawCommand::Image { .. }))
+            .count();
+        Some((gradients, images))
+    }
+
     fn read(&mut self, props: &Data) {
         let revision = props
             .get("revision")
@@ -237,6 +275,7 @@ impl ReaderView {
             self.rich = false;
             self.document = None;
             self.display_list = None;
+            self.textures.borrow_mut().invalidate();
             self.ready_doc_revision = 0;
             self.scroll_y = 0.0;
             self.hovered_link = None;
@@ -265,6 +304,7 @@ impl ReaderView {
                 self.hovered_link = None;
                 self.selection = None;
                 self.selecting = false;
+                self.textures.borrow_mut().invalidate();
                 self.pending.borrow_mut().key = None;
             }
             self.pending.borrow_mut().doc_revision = revision;
@@ -281,6 +321,9 @@ impl ReaderView {
         if result.revision <= self.ready_job_revision {
             return;
         }
+        // Invalidate cached GPU textures whenever a new display list is accepted
+        // because each parsed document restarts its ImageId sequence at 1.
+        self.textures.borrow_mut().invalidate();
         self.ready_job_revision = result.revision;
         self.ready_doc_revision = self.pending.borrow().in_flight_doc_revision;
         self.display_list = Some(result.display_list);
@@ -383,7 +426,12 @@ impl ReaderView {
         }
     }
 
-    fn handle_key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn handle_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mods = &event.keystroke.modifiers;
         let primary = if cfg!(target_os = "macos") {
             mods.platform
@@ -396,7 +444,7 @@ impl ReaderView {
         match event.keystroke.key.as_str() {
             "c" => {
                 if let (Some(dl), Some(sel)) = (&self.display_list, self.selection) {
-                    let text = dl.select_text(sel.start.0, sel.start.1, sel.end.0, sel.end.1);
+                    let text = extract_selected_text(dl, sel, window.text_system());
                     if !text.is_empty() {
                         cx.write_to_clipboard(ClipboardItem::new_string(text));
                     }
@@ -442,6 +490,8 @@ impl Render for ReaderView {
             self.ready_doc_revision = self.pending.borrow().in_flight_doc_revision;
             self.display_list = Some(result.display_list);
             self.clamp_scroll();
+        } else {
+            self.textures.borrow_mut().flush_stale(window, cx);
         }
 
         let theme = base::Theme::global(cx);
@@ -562,8 +612,8 @@ impl Render for ReaderView {
             .on_scroll(cx.listener(|this, event, _, cx| {
                 this.handle_scroll_wheel(event, cx);
             }))
-            .on_key_down(cx.listener(|this, event, _, cx| {
-                this.handle_key_down(event, cx);
+            .on_key_down(cx.listener(|this, event, window, cx| {
+                this.handle_key_down(event, window, cx);
             }))
             .child(surface);
 
@@ -668,6 +718,63 @@ mod tests {
         if let Ok(dl) = dl {
             assert_eq!(dl.links.len(), 1);
             assert_eq!(dl.links[0].href, "https://example.org/docs");
+        }
+    }
+
+    #[test]
+    fn deeply_nested_html_falls_back_to_readable_plain_text() {
+        let mut nested = String::with_capacity(600_000);
+        for _ in 0..50_000 {
+            nested.push_str("<div>");
+        }
+        nested.push_str("Important message text");
+        for _ in 0..50_000 {
+            nested.push_str("</div>");
+        }
+        let doc = NativeDocument::parse(&nested, &ReaderFont::default());
+        assert!(doc.html.contains("Simplified view"));
+        assert!(doc.html.contains("Important message text"));
+        let input = RenderInput {
+            html: Arc::clone(&doc.html),
+            user_css: Arc::from(""),
+            cid_images: Arc::default(),
+            default_font_family: doc.font.family.clone(),
+            default_font_size: f32::from(doc.font.size),
+            viewport_width: 640.0,
+            viewport_height: 480.0,
+            dark_mode: false,
+        };
+        let dl = render_once(&input, Arc::new(FallbackMeasurer));
+        assert!(dl.is_ok(), "fallback render failed: {:?}", dl.err());
+        if let Ok(dl) = dl {
+            let text = dl.plain_text();
+            assert!(text.contains("Simplified view"));
+            assert!(text.contains("Important message text"));
+        }
+    }
+
+    #[test]
+    fn texture_cache_invalidate_detaches_previous_document_images() {
+        let mut cache = super::ImageTextureCache::default();
+        let red = moonmail_render::DecodedImage {
+            width: 1,
+            height: 1,
+            rgba: Arc::from([255u8, 0, 0, 255].as_slice()),
+        };
+        let blue = moonmail_render::DecodedImage {
+            width: 1,
+            height: 1,
+            rgba: Arc::from([0u8, 0, 255, 255].as_slice()),
+        };
+        let first = cache.get_or_upload(moonmail_render::ImageId(1), &red);
+        assert!(first.is_some());
+        assert_eq!(cache.active_len(), 1);
+        cache.invalidate();
+        assert_eq!(cache.active_len(), 0);
+        let second = cache.get_or_upload(moonmail_render::ImageId(1), &blue);
+        assert!(second.is_some());
+        if let (Some(a), Some(b)) = (first, second) {
+            assert!(!Arc::ptr_eq(&a, &b));
         }
     }
 }

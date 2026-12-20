@@ -14,13 +14,23 @@ fn fixture() -> Result<Vec<u8>> {
     Ok(format!("From: \"Bob Fixture\" <bob@stal.test>\r\nTo: \"Alice Fixture\" <alice@stal.test>\r\nCc: carol@stal.test\r\nReply-To: list@stal.test\r\nBcc: secret@stal.test\r\nList-Unsubscribe: <mailto:leave@lists.example.org?subject=bye>, <https://lists.example.org/u/1>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\nSubject: Quarterly invoice\r\nContent-Type: multipart/mixed; boundary=outer\r\n\r\n--outer\r\nContent-Type: multipart/related; boundary=rel\r\n\r\n--rel\r\nContent-Type: text/html\r\n\r\n<p>Your invoice <img src=\"cid:logo@stal.test\"></p>\r\n--rel\r\nContent-Type: image/png\r\nContent-ID: <logo@stal.test>\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n--rel--\r\n--outer\r\nContent-Type: text/calendar; method=REQUEST\r\n\r\nBEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:fixture\r\nORGANIZER:mailto:host@example.com\r\nATTENDEE:mailto:you@example.com\r\nSUMMARY:Budget review\r\nDTSTART:20261201T090000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n--outer\r\nContent-Type: message/rfc822\r\n\r\nFrom: inner@stal.test\r\nSubject: Inner note\r\n\r\nInner invoice body\r\n--outer\r\nContent-Type: application/pdf; name=report.pdf\r\nContent-Disposition: attachment\r\n\r\n%PDF\r\n--outer--\r\n", png()?).into_bytes())
 }
 
-fn page(url: &str) -> Result<String> {
-    let mut url = url::Url::parse(url)?;
-    url.set_query(None);
-    Ok(std::fs::read_to_string(
-        url.to_file_path()
-            .map_err(|_| anyhow::anyhow!("invalid reader URL"))?,
-    )?)
+fn page(mail: &Mail) -> Result<String> {
+    match mail.preferences.reader_renderer {
+        crate::reader_backend::Renderer::Webkit => {
+            let mut url = url::Url::parse(&mail.html_url)?;
+            url.set_query(None);
+            Ok(std::fs::read_to_string(
+                url.to_file_path()
+                    .map_err(|_| anyhow::anyhow!("invalid reader URL"))?,
+            )?)
+        },
+        crate::reader_backend::Renderer::Native => Ok(mail
+            .documents
+            .read(mail.reader_revision, true)
+            .context("missing native reader document")?
+            .html()
+            .to_owned()),
+    }
 }
 
 #[test]
@@ -96,7 +106,7 @@ fn reader_shows_full_headers_files_cid_images_invites_and_attached_messages() ->
         json!(false),
         "demo is offline"
     );
-    let html = page(&mail.html_url)?;
+    let html = page(&mail)?;
     assert!(
         html.contains("src=\"data:image/png;base64,"),
         "CID image shown by default"
@@ -106,7 +116,7 @@ fn reader_shows_full_headers_files_cid_images_invites_and_attached_messages() ->
     assert!(html.contains("<mark>invoice</mark>"));
 
     mail.handle(data(json!({"action":"reader_source","value":"raw"})))?;
-    let raw_page = page(&mail.html_url)?;
+    let raw_page = page(&mail)?;
     assert!(
         raw_page.contains("List-Unsubscribe-Post") && raw_page.contains("&lt;p&gt;Your invoice")
     );
@@ -116,10 +126,10 @@ fn reader_shows_full_headers_files_cid_images_invites_and_attached_messages() ->
     ))?;
     assert_eq!(mail.snapshot()?["reader_source"], Value::Null);
 
-    let before = page(&mail.html_url)?;
+    let before = page(&mail)?;
     mail.handle(data(json!({"action":"reader_zoom","value":"in"})))?;
     assert_eq!(mail.snapshot()?["reader_zoom"], json!(110));
-    assert_ne!(page(&mail.html_url)?, before);
+    assert_ne!(page(&mail)?, before);
     mail.handle(data(json!({"action":"reader_zoom","value":"actual"})))?;
     assert_eq!(mail.snapshot()?["reader_zoom"], json!(100));
 
