@@ -18,7 +18,7 @@ mod view;
 // keep-sorted end
 
 use moonframe_core::Data;
-use moonframe_desktop::{TransportCommand, TransportSnapshot};
+use moonframe_desktop::{ObjectId, TransportCommand, TransportSnapshot};
 use serde_json::Value;
 use std::{io, path::Path, sync::mpsc, thread};
 use surface::{Event, Surface};
@@ -48,6 +48,8 @@ struct Session {
     studio: App,
     note: note::Note,
     checkpoint_revision: u64,
+    // The sleeve remembers a successful drop independently of live mounts.
+    recording: Option<ObjectId>,
     document_version: u64,
     edits: u64,
     player: player::Player,
@@ -58,11 +60,11 @@ struct Session {
 impl Session {
     fn new(root: &Path, dir: &Path, restored: bool) -> Result<Self> {
         let player = player::Player::new()?;
-        let (saved, checkpoint_revision) = if restored {
-            let (object, revision) = checkpoint::load(dir, player.recording())?;
-            (Some(object), revision)
+        let (saved, checkpoint_revision, recording) = if restored {
+            let state = checkpoint::load(dir, player.recording())?;
+            (Some(state.note), state.revision, state.recording)
         } else {
-            (None, 0)
+            (None, 0, None)
         };
         let mut session = Self {
             dir: dir.to_owned(),
@@ -70,6 +72,7 @@ impl Session {
             studio: App::open(root, "studio")?,
             note: note::Note::open(dir, saved)?,
             checkpoint_revision,
+            recording,
             document_version: 0,
             edits: 0,
             player,
@@ -83,9 +86,13 @@ impl Session {
             session.art.update(Data::map([
                 ("file", Data::from("restored")),
                 ("note", Data::String(session.note.text()?)),
-                ("title", Data::from(session.player.title())),
             ]));
-            session.input(true, "choose", "")?;
+            if session.recording.is_some() {
+                session
+                    .art
+                    .update(Data::map([("title", Data::from(session.player.title()))]));
+                session.input(true, "choose", "")?;
+            }
         }
         Ok(session)
     }
@@ -108,19 +115,17 @@ impl Session {
             },
             "copy" => {
                 self.note.keep_both()?;
-                if self.player.snapshot(true).is_some() || self.checkpoint_revision > 0 {
-                    match checkpoint::save(
-                        &self.dir,
-                        self.checkpoint_revision,
-                        self.note.reference()?,
-                        self.player.recording(),
-                    ) {
-                        Ok(revision) => self.checkpoint_revision = revision,
-                        Err(error) => {
-                            eprintln!("checkpoint failed: {error}");
-                            return Ok("copy only");
-                        },
-                    }
+                match checkpoint::save(
+                    &self.dir,
+                    self.checkpoint_revision,
+                    self.note.reference()?,
+                    self.recording.clone(),
+                ) {
+                    Ok(revision) => self.checkpoint_revision = revision,
+                    Err(error) => {
+                        eprintln!("checkpoint failed: {error}");
+                        return Ok("copy only");
+                    },
                 }
                 Ok("saved")
             },
@@ -135,6 +140,7 @@ impl Session {
                 return Ok(());
             }
             self.player.accept(value)?;
+            self.recording = Some(self.player.recording());
             self.art
                 .update(Data::map([("title", Data::from(self.player.title()))]));
             self.token = None;

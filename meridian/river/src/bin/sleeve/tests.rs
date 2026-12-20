@@ -106,6 +106,81 @@ fn external_updates_have_their_own_version() -> Result<()> {
 }
 
 #[test]
+fn keep_both_before_first_drop_restores_only_the_note() -> Result<()> {
+    let lab = Lab::new()?;
+    let mut s = lab.session(false)?;
+    s.input(false, "edit", "early draft")?;
+    fs::write(lab.0.join("original.txt"), "outside")?;
+    s.input(false, "check", "")?;
+    s.input(false, "copy", "")?;
+    assert_eq!(s.artwork_view()?["text"][4], "saved");
+    assert!(s.checkpoint_revision > 0);
+    let saved = checkpoint::load(&lab.0, s.player.recording())?;
+    assert_eq!(saved.revision, s.checkpoint_revision);
+    assert!(saved.recording.is_none());
+    assert_eq!(fs::read_to_string(lab.0.join("original.txt"))?, "outside");
+    drop(s);
+
+    let mut fresh = lab.session(true)?;
+    assert_eq!(fresh.artwork_view()?["note"], "early draft");
+    assert_eq!(fresh.artwork_view()?["text"][1], "Drop recording");
+    assert!(fresh.studio.view()?["buttons"]["choose"].is_string());
+    assert!(fresh.token.is_none());
+    fresh.input(false, "drop", "unissued")?;
+    assert!(fresh.player.snapshot(true).is_none());
+    assert!(fresh.player.snapshot(false).is_none());
+
+    // A real first drop still requires a new selection and matching ticket.
+    fresh.input(true, "choose", "")?;
+    let ticket = fresh.token.clone().ok_or("missing fresh ticket")?;
+    assert!(fresh.player.snapshot(true).is_none());
+    fresh.input(false, "drop", &ticket)?;
+    assert!(fresh.player.snapshot(false).is_some());
+    assert_eq!(fresh.artwork_view()?["note"], "early draft");
+    fresh.input(false, "edit", "linked draft")?;
+    fs::write(lab.0.join("copy.txt"), "second outside")?;
+    fresh.input(false, "check", "")?;
+    fresh.input(false, "copy", "")?;
+    assert!(fresh.checkpoint_revision > saved.revision);
+    drop(fresh);
+
+    let linked = lab.session(true)?;
+    assert_eq!(linked.artwork_view()?["note"], "linked draft");
+    assert_eq!(linked.artwork_view()?["text"][1], "Tidal Light");
+    assert!(linked.token.is_some());
+    assert_ne!(linked.token.as_deref(), Some(ticket.as_str()));
+    assert!(linked.player.snapshot(true).is_none());
+    Ok(())
+}
+
+#[test]
+fn pending_choice_is_not_a_link_and_unknown_recordings_are_rejected() -> Result<()> {
+    let lab = Lab::new()?;
+    let mut s = lab.session(false)?;
+    s.input(true, "choose", "")?;
+    let ticket = s.token.clone().ok_or("no pending choice")?;
+    s.input(false, "edit", "before drop")?;
+    fs::write(lab.0.join("original.txt"), "external")?;
+    s.input(false, "check", "")?;
+    s.input(false, "copy", "")?;
+    drop(s);
+
+    let mut restored = lab.session(true)?;
+    assert!(restored.token.is_none());
+    restored.input(false, "drop", &ticket)?;
+    assert!(restored.player.snapshot(true).is_none());
+    checkpoint::save(
+        &lab.0,
+        restored.checkpoint_revision,
+        restored.note.reference()?,
+        Some(ObjectId::new("unknown")?),
+    )?;
+    drop(restored);
+    assert!(lab.session(true).is_err());
+    Ok(())
+}
+
+#[test]
 fn consecutive_copies_restore_the_latest_note() -> Result<()> {
     let lab = Lab::new()?;
     let mut s = lab.session(false)?;
@@ -149,7 +224,7 @@ fn failed_save_is_retryable_without_overwriting_an_occupied_target() -> Result<(
     let token = s.token.clone().ok_or("no ticket")?;
     s.input(false, "drop", &token)?;
     // A concurrent checkpoint wins even after the draft itself was saved.
-    checkpoint::save(&lab.0, 0, s.note.reference()?, s.player.recording())?;
+    checkpoint::save(&lab.0, 0, s.note.reference()?, s.recording.clone())?;
     s.input(false, "edit", "still editing")?;
     s.input(false, "copy", "")?;
     assert_eq!(s.artwork_view()?["text"][4], "copy only");

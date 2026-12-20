@@ -345,6 +345,13 @@ leaves the draft and conflict choices available. Copy only means the file
 was saved but its session checkpoint could not be updated. Each successful
 checkpoint records the new copy and advances the expected session revision.
 
+**Keep both works before playback.** Before the first accepted drop the
+checkpoint contains the note reference and no recording selection. Restart
+reopens the saved draft with Choose in Studio and Drop recording in Artwork.
+There is no drag ticket or playback grant. Choose and drop a recording to
+link it. The next Keep both also saves that selection. Restoring a linked
+sleeve still requires a fresh drop to start playback.
+
 Studio has one restart whether the worker first sees a failed draw or the
 end of its input pipe. Each launch has a distinct ID so delayed messages
 and exits from the retired child cannot affect its replacement.

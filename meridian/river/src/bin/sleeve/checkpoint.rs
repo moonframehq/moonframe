@@ -1,4 +1,4 @@
-//! Only a note reference and a Cabinet selection survive the lab session.
+//! Only a note reference and an optional Cabinet selection survive the lab session.
 //! Never persist tickets, runtime targets, grants, commands or sample bytes.
 use super::Result;
 use moonframe_desktop::{
@@ -14,7 +14,7 @@ fn file(dir: &Path) -> Result<SessionFile> {
     Ok(SessionFile::new(dir.join("session.json"), policy))
 }
 
-fn capture(note: ObjectRef, recording: ObjectId) -> Result<Checkpoint> {
+fn capture(note: ObjectRef, recording: Option<ObjectId>) -> Result<Checkpoint> {
     let mut state = Checkpoint::new();
     let document = EntryId::new("note")?;
     state.add_document(document.clone(), note);
@@ -23,19 +23,30 @@ fn capture(note: ObjectRef, recording: ObjectId) -> Result<Checkpoint> {
         component: ComponentId::new("sleeve")?,
         version: 1,
         document: Some(document),
-        anchors: vec![recording.clone()],
-        selected: Some(recording),
+        anchors: recording.iter().cloned().collect(),
+        selected: recording,
         position: None,
         state: Default::default(),
     });
     Ok(state)
 }
 
-pub fn save(dir: &Path, revision: u64, note: ObjectRef, recording: ObjectId) -> Result<u64> {
+pub fn save(
+    dir: &Path,
+    revision: u64,
+    note: ObjectRef,
+    recording: Option<ObjectId>,
+) -> Result<u64> {
     Ok(file(dir)?.save(revision, capture(note, recording)?)?)
 }
 
-pub fn load(dir: &Path, recording: ObjectId) -> Result<(ObjectRef, u64)> {
+pub struct Saved {
+    pub note: ObjectRef,
+    pub recording: Option<ObjectId>,
+    pub revision: u64,
+}
+
+pub fn load(dir: &Path, available: ObjectId) -> Result<Saved> {
     let saved = file(dir)?.load()?.ok_or("missing checkpoint")?;
     let note = saved
         .documents
@@ -43,7 +54,14 @@ pub fn load(dir: &Path, recording: ObjectId) -> Result<(ObjectRef, u64)> {
         .ok_or("missing note")?
         .object
         .clone();
-    let expected = capture(note.clone(), recording)?;
+    // Reconstruct both allowed shapes from the host's Cabinet ID. An
+    // unknown selection or extra anchor must still fail validation.
+    let recording = saved
+        .views
+        .first()
+        .and_then(|view| view.selected.as_ref())
+        .map(|_| available);
+    let expected = capture(note.clone(), recording.clone())?;
     if saved.documents != expected.documents
         || saved.views != expected.views
         || saved.providers != expected.providers
@@ -51,5 +69,9 @@ pub fn load(dir: &Path, recording: ObjectId) -> Result<(ObjectRef, u64)> {
     {
         return Err("invalid sleeve checkpoint".into());
     }
-    Ok((note, saved.revision()))
+    Ok(Saved {
+        note,
+        recording,
+        revision: saved.revision(),
+    })
 }

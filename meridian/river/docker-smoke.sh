@@ -33,7 +33,7 @@ docker cp "./types/moonframe.d.luau" "$lab:/lab/types/"
 docker cp "./crates/moonframe-core" "$lab:/lab/crates/"
 docker cp "./crates/moonframe-desktop" "$lab:/lab/crates/"
 for file in Cargo.toml Cargo.lock src apps sleeve.py sleeve_smoke.py river-window-management-v1.xml smoke.py \
-    build-pointer.sh pointer.c motion.py client.py studio.py isolation.py; do
+    build-pointer.sh pointer.c motion.py test_motion.py client.py studio.py isolation.py; do
     docker cp "meridian/river/$file" "$lab:/lab/meridian/river/"
 done
 docker exec "$lab" chown -R lab /lab
@@ -41,6 +41,7 @@ docker exec -u lab -w /lab/meridian/river \
     -e CARGO_TARGET_DIR=/lab/target-river -e CARGO_BUILD_JOBS=4 \
     -e CARGO_PROFILE_DEV_DEBUG=0 -e CARGO_PROFILE_TEST_DEBUG=0 "$lab" sh -ec '
     echo "2e53b284c06b710e980eeed9d4ad77fbd1eb9ffdebb23ef5b8394933037d7739  river-window-management-v1.xml" | sha256sum -c -
+    python3 -B -m unittest test_motion
     cargo fmt --check
     cargo clippy --locked --all-targets -- -D warnings
     cargo test --locked
