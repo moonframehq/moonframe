@@ -54,6 +54,16 @@ impl Slot {
         versions: &Versions,
         window: Option<WindowState>,
     ) -> Option<ViewCause> {
+        self.check_inputs(style, versions, window, true)
+    }
+
+    pub(super) fn check_inputs(
+        &self,
+        style: u64,
+        versions: &Versions,
+        window: Option<WindowState>,
+        refine: bool,
+    ) -> Option<ViewCause> {
         if let Some(reason) = &self.dirty {
             return Some(reason.clone());
         }
@@ -77,6 +87,14 @@ impl Slot {
                 for (key, previous) in keys {
                     let revision = versions.keys.get(key).copied().unwrap_or(0);
                     if revision != *previous {
+                        if refine
+                            && !super::render::BUILT.contains(&key.as_str())
+                            && self.module.as_ref().is_some_and(|module| {
+                                module.fields_unchanged(key, revision, &versions.current)
+                            })
+                        {
+                            continue;
+                        }
                         return Some(ViewCause::App {
                             key: key.clone(),
                             revision,

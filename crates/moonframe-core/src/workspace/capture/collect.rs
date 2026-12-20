@@ -95,13 +95,13 @@ impl Workspace {
 
         // A sleeping pane can keep its revision even after an update, a
         // window change or a new provider publication. Use the draw cache's
-        // own invalidation check before reading the VM.
+        // whole-key check: an edit may start using a skipped sibling.
         let window = self
             .window_owner(owner)
             .and_then(|home| self.mod_windows.get(home))
             .copied();
         if slot
-            .invalidation(self.style_generation, &self.versions, window)
+            .check_inputs(self.style_generation, &self.versions, window, false)
             .is_some()
         {
             return Err(CaptureError::Stale);

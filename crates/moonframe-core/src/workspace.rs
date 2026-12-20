@@ -187,6 +187,8 @@ pub struct Workspace {
 /// raised when any does.
 #[derive(Default)]
 struct Versions {
+    /// Same snapshot as Workspace::app, for refining changed key stamps.
+    current: Rc<AppData>,
     // Native worker revision last installed for a host key. Kept separate
     // from cache invalidation, which compares actual data.
     sources: BTreeMap<String, crate::perf::ProviderInput>,
@@ -198,7 +200,8 @@ impl Versions {
     /// Raises the count of every key whose value differs from `old` to `new`.
     /// Short-circuits in O(1) via [`SharedData::ptr_eq`] for unchanged shared
     /// slices.
-    fn compare(&mut self, old: &AppData, new: &AppData) {
+    fn compare(&mut self, old: &AppData, new: &Rc<AppData>) {
+        self.current = new.clone();
         let gone = old.keys().filter(|key| !new.contains_key(*key));
         let changed = new
             .iter()

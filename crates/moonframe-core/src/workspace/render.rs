@@ -281,10 +281,9 @@ impl Workspace {
     }
 
     fn render_pass(&mut self, needed: &mut BTreeSet<String>) {
-        let app = self.app();
+        let app = Rc::new(self.app());
         self.versions.compare(&self.app, &app);
-        self.app = Rc::new(app);
-        let app = self.app.clone();
+        self.app = app.clone();
         let style = self.style_generation;
         self.shell.strict = self.strict;
         let mut ran =

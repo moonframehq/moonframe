@@ -1,7 +1,10 @@
 //! One loaded module: its own sealed Luau state, its definition, and its
 //! state between calls.
 
+// keep-sorted start
 mod list_rows;
+mod reads;
+// keep-sorted end
 
 pub(crate) use list_rows::{ListRefresh, find_list, find_list_mut, visit_lists_mut};
 
@@ -48,10 +51,13 @@ struct Lens {
     app: Rc<RefCell<Rc<AppData>>>,
     reads: Rc<RefCell<Reads>>,
     meta: Table,
+    fields: Rc<reads::FieldsRead>,
 }
 
 impl Lens {
-    fn new(lua: &Lua) -> mlua::Result<Self> {
+    fn new(lua: &Lua, source: Option<&str>) -> mlua::Result<Self> {
+        let fields = Rc::new(reads::FieldsRead::new(source));
+        let tracking = fields.clone();
         let app = Rc::new(RefCell::new(Rc::new(AppData::new())));
         let reads = Rc::new(RefCell::new(Reads::Keys(BTreeSet::new())));
         let meta = lua.create_table()?;
@@ -69,6 +75,7 @@ impl Lens {
                 Some(data) => crate::data::proxy::to_lua(&data, lua)?,
                 None => Value::Nil,
             };
+            tracking.observe(&name, &value);
             // Read once per view: the next read finds it in place.
             table.raw_set(key, value.clone())?;
             Ok(value)
@@ -88,12 +95,18 @@ impl Lens {
         meta.raw_set("__index", index)?;
         meta.raw_set("__iter", iter)?;
         meta.set_readonly(true);
-        Ok(Self { app, reads, meta })
+        Ok(Self {
+            app,
+            reads,
+            meta,
+            fields,
+        })
     }
 
     /// A fresh `app` table showing `app`, with no reads yet.
     fn open(&self, lua: &Lua, app: &Rc<AppData>) -> mlua::Result<Table> {
         *self.app.borrow_mut() = app.clone();
+        self.fields.reset();
         *self.reads.borrow_mut() = Reads::Keys(BTreeSet::new());
         let table = lua.create_table()?;
         table.set_metatable(Some(self.meta.clone()))?;
@@ -527,9 +540,9 @@ impl Module {
             _ => (previous, Vec::new()),
         };
         let mut module = Self {
+            lens: Lens::new(&lua, capture_source.as_deref())?,
             capture_source,
             pending,
-            lens: Lens::new(&lua)?,
             lua,
             meter,
             peaks,
@@ -732,6 +745,7 @@ impl Module {
         // A list's rows are built as it is read, and may read `app` too.
         let read = node::read_view(&tree, sheet, windows, strict, self.scratch, previous)
             .map_err(|error| error.context("view"))?;
+        self.lens.fields.finish(read.lists.is_empty());
         self.checked = read.checked;
         self.read_peaks();
         let problems = self
