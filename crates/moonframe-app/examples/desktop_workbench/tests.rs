@@ -1,5 +1,8 @@
 #![allow(clippy::unwrap_used)]
+// keep-sorted start
 mod review;
+mod search;
+// keep-sorted end
 use {
     super::{fixture, notes, player, profile, workbench::Host},
     moonframe_core::{Data, SHELL, Workspace},
