@@ -97,6 +97,13 @@ fn run() -> Result<ExitCode> {
         provider::reader_bench::run(output.as_ref(), helper.as_ref())?;
         return Ok(ExitCode::SUCCESS);
     }
+    #[cfg(feature = "capture")]
+    if let [command, manifest, results] = args.as_slice()
+        && command == "reader-fidelity"
+    {
+        provider::reader_fidelity::run(manifest.as_ref(), results.as_ref())?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let check = args.iter().any(|arg| arg == "--check")
         || matches!(args.first().map(String::as_str), Some("mockup" | "mockups"));
     let packaging = args.first().is_some_and(|arg| arg == "bundle");
@@ -309,14 +316,14 @@ fn run() -> Result<ExitCode> {
     });
     let (app, windows) = composer_windows::Windows::install(app)?;
     let code = app
-        .view("mail-reader", move |init, _, _| {
-            native_reader::ReaderView::new(view_documents.clone(), init.props())
+        .view("mail-reader", move |init, _, cx| {
+            native_reader::ReaderView::new(view_documents.clone(), init.props(), cx)
         })
-        .view("outbox-reader", move |init, _, _| {
-            native_reader::ReaderView::new(view_outbox.clone(), init.props())
+        .view("outbox-reader", move |init, _, cx| {
+            native_reader::ReaderView::new(view_outbox.clone(), init.props(), cx)
         })
-        .view("font-reader", move |init, _, _| {
-            native_reader::ReaderView::new(view_fonts.clone(), init.props())
+        .view("font-reader", move |init, _, cx| {
+            native_reader::ReaderView::new(view_fonts.clone(), init.props(), cx)
         })
         .native("sync", move || sync_slice::SyncProvider::new(sync.clone()))
         .native("calendar", move || {

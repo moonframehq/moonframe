@@ -601,16 +601,17 @@ fn scramble_masks_rendered_mail_and_restores_the_original_view() -> Result<()> {
     let toggle = || data(json!({"action":"toggle_scramble"}));
     for layout in ["mail", "mailmate", "moonmail"] {
         mail.handle(data(json!({"action":"layout","value":layout})))?;
+        mail.preferences.reader_renderer = if layout == "mailmate" {
+            crate::reader_backend::Renderer::Native
+        } else {
+            crate::reader_backend::Renderer::Webkit
+        };
+        mail.rebuild_reader()?;
         for enabled in [false, true, false] {
             if mail.scrambled != enabled {
                 mail.handle(toggle())?;
             }
             let mut snapshot = mail.snapshot()?;
-            snapshot["preferences"]["reader_renderer"] = json!(if layout == "mailmate" {
-                "native"
-            } else {
-                "webkit"
-            });
             snapshot["selected"]["summary"]["address"] = json!("private@hidden.test");
             snapshot["selected"]["summary"]["subject"] = json!("Private selected subject");
             snapshot["reader_selected"]["summary"]["address"] = json!("private@hidden.test");
@@ -691,17 +692,27 @@ fn outbox_browses_frozen_messages_without_touching_the_inbox_selection() -> Resu
     let snapshot = mail.snapshot()?;
     let preview = &snapshot["outbox_reader"];
     assert_eq!(preview["id"], ids[50]);
-    let url = url::Url::parse(preview["url"].as_str().context("Missing Outbox URL")?)?;
-    let path = url
-        .to_file_path()
-        .map_err(|_| anyhow::anyhow!("Invalid URL"))?;
-    assert!(std::fs::read_to_string(path)?.contains("Frozen review body"));
+    let rendered = match mail.preferences.reader_renderer {
+        crate::reader_backend::Renderer::Webkit => {
+            let url = url::Url::parse(preview["url"].as_str().context("Missing Outbox URL")?)?;
+            let path = url
+                .to_file_path()
+                .map_err(|_| anyhow::anyhow!("Invalid URL"))?;
+            std::fs::read_to_string(path)?
+        },
+        crate::reader_backend::Renderer::Native => mail
+            .outbox_reader
+            .document_html()
+            .context("Missing native Outbox document")?,
+    };
+    assert!(rendered.contains("Frozen review body"));
     assert!(!snapshot.to_string().contains("Frozen review body"));
     mail.handle(data(json!({"action":"outbox_select","id":ids[1]})))?;
     let stale = mail.snapshot()?;
     assert_eq!(stale["outbox_reader"]["id"], ids[1]);
     assert_eq!(stale["outbox_reader"]["unavailable"], true);
     assert_eq!(stale["outbox_reader"]["url"], "");
+    assert!(mail.outbox_reader.document_html().is_none());
 
     mail.handle(data(json!({"action":"outbox_move","value":"down"})))?;
     assert_eq!(mail.outbox_reader.id, Some(ids[0]));
