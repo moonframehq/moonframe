@@ -342,8 +342,7 @@ impl<'w> Painter<'w> {
         let look = self.look(Part::Input, &input.look, States::default(), place);
         let mut pen = place.ink.under(&look.base, self.palette);
         pen.mono |= input.mono;
-        let id = input.id.as_deref().unwrap_or(&place.path);
-        let key = format!("{}:{id}", place.owner);
+        let key = place.field_key(input.id.as_deref());
         // `app:edit` from its mod finds it in this window.
         if let Some(window) = &self.ui.shows {
             self.ui.shared.drew_field(&key, window);
