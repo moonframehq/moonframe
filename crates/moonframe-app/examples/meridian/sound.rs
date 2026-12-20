@@ -171,13 +171,23 @@ pub(super) mod tests {
         },
     };
 
-    #[derive(Default)]
-    struct Output(Arc<AtomicUsize>);
+    #[derive(Clone, Default)]
+    struct Output(Arc<AtomicUsize>, Arc<AtomicUsize>);
 
     pub(in super::super) fn fake_output(deck: &mut Deck) -> impl Fn(usize) + use<> {
+        let (advance, _) = tracked_output(deck);
+        advance
+    }
+
+    pub(in super::super) fn tracked_output(
+        deck: &mut Deck,
+    ) -> (impl Fn(usize) + use<>, impl Fn() -> usize + use<>) {
         let output = Output::default();
-        deck.backend = Some(Box::new(Output(output.0.clone())));
-        move |ms| output.0.store(ms * FRAMES_PER_MS, Ordering::Relaxed)
+        deck.backend = Some(Box::new(output.clone()));
+        (
+            move |ms| output.0.store(ms * FRAMES_PER_MS, Ordering::Relaxed),
+            move || output.1.load(Ordering::Relaxed),
+        )
     }
 
     impl AudioBackend for Output {
@@ -202,7 +212,7 @@ pub(super) mod tests {
             assert_eq!(channels[0].len(), end);
             assert!(channels[0].iter().any(|s| s.abs() > 0.1));
             self.0.store(start, Ordering::Relaxed);
-            Ok(Box::new(Self(self.0.clone())))
+            Ok(Box::new(self.clone()))
         }
     }
 
@@ -225,7 +235,9 @@ pub(super) mod tests {
             None
         }
 
-        fn stop(self: Box<Self>) {}
+        fn stop(self: Box<Self>) {
+            self.1.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     #[test]
@@ -259,7 +271,10 @@ pub(super) mod tests {
         );
         assert!(!desk.sound.playing());
         desk.sound.backend = Some(Box::new(Output::default()));
-        desk.event(&Data::map([("action", "pin".into())]));
+        desk.event(&Data::map([
+            ("action", "pin".into()),
+            ("studio", desk.studio().into()),
+        ]));
         let message = |desk: &Desk, op: &str| {
             let projection = desk.snapshot();
             let field = |name| {
@@ -271,6 +286,7 @@ pub(super) mod tests {
             };
             Data::map([
                 ("action", "transport".into()),
+                ("studio", desk.studio().into()),
                 ("op", op.into()),
                 ("mount", field("mount")),
                 ("version", field("version")),
@@ -292,8 +308,9 @@ pub(super) mod tests {
         use super::super::{Desk, Native, WindowId};
         let mut desk = Desk::new();
         let output = Output::default();
-        desk.sound.backend = Some(Box::new(Output(output.0.clone())));
-        let action = |name: &str| Data::map([("action", name.into())]);
+        desk.sound.backend = Some(Box::new(output.clone()));
+        let studio = Data::from(desk.studio());
+        let action = |name: &str| Data::map([("action", name.into()), ("studio", studio.clone())]);
         desk.event(&action("pin"));
         desk.layout.focus(WindowId(3));
         desk.sound.transport(TransportCommand::Resume);
@@ -323,7 +340,7 @@ pub(super) mod tests {
     fn pause_resume_seek_and_finish_without_a_device() {
         let output = Output::default();
         let mut deck = Deck::default();
-        deck.backend = Some(Box::new(Output(output.0.clone())));
+        deck.backend = Some(Box::new(output.clone()));
         let toggle = Data::map([("op", "toggle".into())]);
         deck.command(&toggle);
         assert!(deck.playing());
