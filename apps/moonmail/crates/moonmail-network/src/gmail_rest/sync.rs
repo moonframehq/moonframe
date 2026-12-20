@@ -16,8 +16,11 @@ use {
     },
     moonmail_core::MessageId,
     moonmail_mime::StalwartParser,
-    moonmail_store::{Archive, FileBlobs, StoredMime},
-    std::collections::{BTreeSet, HashMap},
+    moonmail_store::{Archive, ArchiveWriterHandle, FileBlobs, StoredMime},
+    std::{
+        collections::{BTreeSet, HashMap},
+        path::Path,
+    },
 };
 
 /// Default windowed sync horizon in days (configurable per account or `SyncConfig`).
@@ -128,10 +131,38 @@ impl Client {
         let stored = StoredMime::prepare(&StalwartParser::default(), blobs, &raw)?;
         let account = account.to_owned();
         let remote = remote_id.to_owned();
-        let id = store.write_low("hydrate_gmail_rest_raw", move |archive| {
-            archive.hydrate_gmail_rest_raw(&account, &remote, stored)
-        })?;
+        let id = match lane {
+            Lane::Now => store.write_high("hydrate_gmail_rest_raw", move |archive| {
+                archive.hydrate_gmail_rest_raw(&account, &remote, stored)
+            })?,
+            Lane::Background => store.write_low("hydrate_gmail_rest_raw", move |archive| {
+                archive.hydrate_gmail_rest_raw(&account, &remote, stored)
+            })?,
+        };
         Ok((id, raw))
+    }
+
+    /// Fetch a message's raw RFC 5322 body on demand, routing SQLite hydration
+    /// through an optional `ArchiveWriterHandle` (used by `moonmail-app` when
+    /// opening a headers-only message without blocking the UI thread).
+    pub fn fetch_raw_message_with_writer(
+        &self,
+        root: &Path,
+        account: &str,
+        remote_id: &str,
+        lane: Lane,
+        writer: Option<ArchiveWriterHandle>,
+        stop: &impl Fn() -> bool,
+    ) -> Result<(MessageId, Vec<u8>)> {
+        let mut store = SyncStore::open(root, writer)?;
+        self.fetch_raw_message_store(
+            account,
+            remote_id,
+            lane,
+            &mut store,
+            &FileBlobs::new(root),
+            stop,
+        )
     }
 
     /// Fetch a message's raw RFC 5322 body on demand given its local [`MessageId`].
@@ -170,7 +201,7 @@ impl Client {
         &self,
         account: &str,
         store: &mut SyncStore<'_>,
-        _blobs: &FileBlobs,
+        blobs: &FileBlobs,
         config: SyncConfig,
         mut progress: impl FnMut(String),
         stop: impl Fn() -> bool,
@@ -191,7 +222,8 @@ impl Client {
             },
         }
 
-        let (history_id, _window_since) = store.reader().gmail_rest_state(account)?;
+        let (history_id, saved_window_since) = store.reader().gmail_rest_state(account)?;
+        let requested_since = window_since_timestamp(config.window_days);
         let mut runner = SyncRunner {
             client: self,
             account,
@@ -200,6 +232,16 @@ impl Client {
             stop: &stop,
         };
         if let Some(cursor) = history_id {
+            if let Some(old_since) = saved_window_since {
+                let widened = match requested_since {
+                    None => true,
+                    Some(new_since) => new_since < old_since.saturating_sub(3_600),
+                };
+                if widened {
+                    progress("Backfilling older Gmail headers".into());
+                    runner.backfill_older(old_since, requested_since)?;
+                }
+            }
             progress("Checking Gmail changes".into());
             match runner.delta(&cursor) {
                 Ok(()) => {},
@@ -224,11 +266,22 @@ impl Client {
             runner.initial_windowed(false)?;
         }
 
+        self.sync_drafts(account, runner.store, blobs, &stop)?;
+
         let account_owned = account.to_owned();
         runner.store.write_low("reconcile_sent", move |archive| {
             archive.reconcile_sent(&account_owned)
         })?;
         Ok(())
+    }
+}
+
+fn window_since_timestamp(window_days: u32) -> Option<i64> {
+    if window_days > 0 {
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        Some(now.saturating_sub(i64::from(window_days) * 86_400))
+    } else {
+        None
     }
 }
 
@@ -252,23 +305,33 @@ impl<F: Fn() -> bool> SyncRunner<'_, '_, F> {
     }
 
     /// Headers-first initial/full windowed sync.
-    /// Commits `historyId` ONLY after every page completes so an interrupted
-    /// sync resumes cleanly without losing messages or advancing the cursor.
+    /// Persists the baseline `historyId` before listing so an interrupted sync
+    /// resumes against the original cursor, commits `historyId` only after
+    /// every page completes, and immediately replays a delta pass from the
+    /// baseline so remote changes made during or between attempts are never missed.
     fn initial_windowed(&mut self, refresh_existing: bool) -> Result<()> {
         check_stop(self.stop)?;
-        // Snapshot baseline historyId before listing so concurrent arrivals are
-        // captured on the next delta pass.
+        let pending = self
+            .store
+            .reader()
+            .gmail_rest_pending_history(self.account)?;
         let profile = self.client.profile()?;
-        let baseline_history = profile.history_id.clone();
         let email_address = profile.email_address.clone();
+        let baseline_history =
+            if !refresh_existing && let Some(saved) = pending.filter(|h| !h.is_empty()) {
+                saved
+            } else {
+                let account = self.account.to_owned();
+                let baseline = profile.history_id.clone();
+                self.store
+                    .write_low("set_gmail_rest_pending_history", move |archive| {
+                        archive.set_gmail_rest_pending_history(&account, &baseline)
+                    })?;
+                profile.history_id.clone()
+            };
 
-        let (window_since, query) = if self.config.window_days > 0 {
-            let now = time::OffsetDateTime::now_utc().unix_timestamp();
-            let since = now.saturating_sub(i64::from(self.config.window_days) * 86_400);
-            (Some(since), Some(format!("after:{since}")))
-        } else {
-            (None, None)
-        };
+        let window_since = window_since_timestamp(self.config.window_days);
+        let query = window_since.map(|since| format!("after:{since}"));
 
         let mut ordered_ids: Vec<String> = Vec::new();
         let mut dedup: BTreeSet<String> = BTreeSet::new();
@@ -290,16 +353,56 @@ impl<F: Fn() -> bool> SyncRunner<'_, '_, F> {
         // Commit historyId + windowed sweep atomically only after full completion.
         let account = self.account.to_owned();
         let seen_ids = ordered_ids;
+        let baseline_for_commit = baseline_history.clone();
         self.store
             .write_low("checkpoint_gmail_rest_initial", move |archive| {
                 archive.checkpoint_gmail_rest(
                     &account,
                     Some(&email_address),
-                    &baseline_history,
+                    &baseline_for_commit,
                     window_since,
                     &[],
                     Some(&seen_ids),
                 )
+            })?;
+
+        // Replay delta from baseline_history so edits made during an interrupted
+        // sync (or concurrently while listing) are applied right away.
+        match self.delta(&baseline_history) {
+            Ok(()) => Ok(()),
+            Err(Error::GmailRest(GmailError::HistoryExpired)) if !refresh_existing => {
+                let account_owned = self.account.to_owned();
+                self.store
+                    .write_low("invalidate_gmail_rest", move |archive| {
+                        archive.invalidate_gmail_rest(&account_owned)
+                    })?;
+                self.initial_windowed(true)
+            },
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Backfill older messages when the user expands `sync_window_days`
+    /// (including switching to `0` / all mail) while keeping the existing
+    /// `historyId` cursor intact.
+    fn backfill_older(&mut self, old_since: i64, requested_since: Option<i64>) -> Result<()> {
+        check_stop(self.stop)?;
+        // Overlap by 1 day on the upper bound so messages near the old cutoff
+        // are never missed due to clock skew.
+        let upper = old_since.saturating_add(86_400);
+        let query = match requested_since {
+            Some(new_since) => format!("after:{new_since} before:{upper}"),
+            None => format!("before:{upper}"),
+        };
+        let mut ordered_ids: Vec<String> = Vec::new();
+        let mut dedup: BTreeSet<String> = BTreeSet::new();
+        self.collect_list_ids(Some(&query), None, true, &mut ordered_ids, &mut dedup)?;
+        let folder_map = self.folder_map()?;
+        self.sync_metadata_ids(&ordered_ids, &folder_map, false)?;
+        let account = self.account.to_owned();
+        self.store
+            .write_low("update_gmail_rest_window", move |archive| {
+                archive.update_gmail_rest_window(&account, requested_since)
             })?;
         Ok(())
     }

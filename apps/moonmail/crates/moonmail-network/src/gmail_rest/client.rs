@@ -77,6 +77,7 @@ pub struct Client {
     /// and always `None` under `--features read-only`.
     pub(crate) write: Option<WriteAccess>,
     pub(crate) sync_window_days: Option<u32>,
+    pub(crate) account: Option<Account>,
 }
 
 impl Client {
@@ -91,10 +92,11 @@ impl Client {
         let mut client = Self::with_components(
             BASE_URL,
             Arc::new(SingleFlightToken::from_static(secret.value.clone())),
-            Arc::new(QuotaLimiter::gmail_default()),
+            QuotaLimiter::for_account(&account.email),
         )?;
         client.write = account.write_access().ok();
         client.sync_window_days = account.sync_window_days;
+        client.account = Some(account.clone());
         Ok(client)
     }
 
@@ -105,10 +107,35 @@ impl Client {
         let mut client = Self::with_components(
             BASE_URL,
             Arc::new(SingleFlightToken::new(provider)),
-            Arc::new(QuotaLimiter::gmail_default()),
+            QuotaLimiter::for_account(&account.email),
         )?;
         client.write = account.write_access().ok();
         client.sync_window_days = account.sync_window_days;
+        client.account = Some(account.clone());
+        Ok(client)
+    }
+
+    /// Connect a Google OAuth account seeded with an already-validated bearer
+    /// token while retaining automatic Keychain token refresh on HTTP 401.
+    pub fn connect_live_seeded(account: &Account, secret: &LoginSecret) -> crate::Result<Self> {
+        account.validate()?;
+        if !secret.bearer {
+            return Err(crate::Error::Invalid(
+                "Gmail REST requires Google OAuth bearer authentication",
+            ));
+        }
+        let provider: Arc<dyn TokenProvider> = Arc::new(AuthTokenProvider::new(account.clone()));
+        let mut client = Self::with_components(
+            BASE_URL,
+            Arc::new(SingleFlightToken::with_initial(
+                provider,
+                secret.value.clone(),
+            )),
+            QuotaLimiter::for_account(&account.email),
+        )?;
+        client.write = account.write_access().ok();
+        client.sync_window_days = account.sync_window_days;
+        client.account = Some(account.clone());
         Ok(client)
     }
 
@@ -137,6 +164,7 @@ impl Client {
             quota,
             write: None,
             sync_window_days: None,
+            account: None,
         })
     }
 

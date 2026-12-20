@@ -85,6 +85,25 @@ pub struct SingleFlightToken {
     wakeup: Condvar,
 }
 
+/// RAII guard ensuring `TokenState::refreshing` is always cleared if a
+/// `TokenProvider` call panics or unwinds.
+struct RefreshGuard<'a>(&'a SingleFlightToken, bool);
+
+impl Drop for RefreshGuard<'_> {
+    fn drop(&mut self) {
+        if self.1 {
+            let mut guard = self
+                .0
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.refreshing = false;
+            guard.last_refresh_failed = true;
+            self.0.wakeup.notify_all();
+        }
+    }
+}
+
 impl SingleFlightToken {
     pub fn new(provider: Arc<dyn TokenProvider>) -> Self {
         Self {
@@ -99,34 +118,76 @@ impl SingleFlightToken {
         }
     }
 
+    /// Create a single-flight coordinator pre-seeded with an already-loaded
+    /// access token while still using `provider` for 401 refreshes.
+    pub fn with_initial(provider: Arc<dyn TokenProvider>, initial: SecretString) -> Self {
+        Self {
+            provider,
+            state: Mutex::new(TokenState {
+                cached: Some(initial),
+                generation: 0,
+                refreshing: false,
+                last_refresh_failed: false,
+            }),
+            wakeup: Condvar::new(),
+        }
+    }
+
     pub fn from_static(token: SecretString) -> Self {
         Self::new(Arc::new(StaticToken::new(token)))
     }
 
-    /// Return `(token, generation)`. Uses cached token if present, otherwise fetches from provider.
+    /// Return `(token, generation)`. Uses cached token if present, otherwise
+    /// coordinates a single-flight initial load so concurrent cold callers
+    /// never race or overwrite a subsequently refreshed generation.
     pub fn acquire(&self) -> Result<(SecretString, u64)> {
-        {
-            let mut guard = self
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            while guard.refreshing {
-                guard = self
-                    .wakeup
-                    .wait(guard)
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-            }
-            if let Some(token) = &guard.cached {
-                return Ok((token.clone(), guard.generation));
-            }
-        }
-        let fresh = self.provider.current_token()?;
         let mut guard = self
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.cached = Some(fresh.clone());
-        Ok((fresh, guard.generation))
+        let mut waited = false;
+        loop {
+            if let Some(token) = &guard.cached {
+                return Ok((token.clone(), guard.generation));
+            }
+            if !guard.refreshing {
+                if waited && guard.last_refresh_failed {
+                    return Err(GmailError::Unauthorized);
+                }
+                guard.refreshing = true;
+                guard.last_refresh_failed = false;
+                break;
+            }
+            waited = true;
+            guard = self
+                .wakeup
+                .wait(guard)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        drop(guard);
+
+        let mut reset = RefreshGuard(self, true);
+        let loaded = self.provider.current_token();
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.refreshing = false;
+        reset.1 = false;
+        match loaded {
+            Ok(token) => {
+                guard.cached = Some(token.clone());
+                guard.last_refresh_failed = false;
+                let generation = guard.generation;
+                self.wakeup.notify_all();
+                Ok((token, generation))
+            },
+            Err(error) => {
+                guard.last_refresh_failed = true;
+                self.wakeup.notify_all();
+                Err(error)
+            },
+        }
     }
 
     /// Coordinate a single-flight refresh after an HTTP 401 using `failed_generation`.
@@ -167,22 +228,6 @@ impl SingleFlightToken {
         }
         drop(guard);
 
-        // Guard ensures `refreshing` is always cleared even if provider unwinds.
-        struct RefreshGuard<'a>(&'a SingleFlightToken, bool);
-        impl Drop for RefreshGuard<'_> {
-            fn drop(&mut self) {
-                if self.1 {
-                    let mut guard = self
-                        .0
-                        .state
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    guard.refreshing = false;
-                    guard.last_refresh_failed = true;
-                    self.0.wakeup.notify_all();
-                }
-            }
-        }
         let mut reset = RefreshGuard(self, true);
         let refreshed = self.provider.refresh_token(failed_token);
         let mut guard = self
@@ -222,12 +267,15 @@ mod tests {
     };
 
     struct CountingProvider {
+        loads: AtomicUsize,
         refreshes: AtomicUsize,
     }
 
     impl TokenProvider for CountingProvider {
         fn current_token(&self) -> Result<SecretString> {
-            Ok(SecretString::from("expired-token"))
+            std::thread::sleep(Duration::from_millis(30));
+            let n = self.loads.fetch_add(1, Ordering::AcqRel) + 1;
+            Ok(SecretString::from(format!("expired-token-{n}")))
         }
 
         fn refresh_token(&self, _failed: &SecretString) -> Result<SecretString> {
@@ -238,13 +286,44 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_cold_acquire_loads_once_and_does_not_clobber_refresh() -> Result<()> {
+        let provider = Arc::new(CountingProvider {
+            loads: AtomicUsize::new(0),
+            refreshes: AtomicUsize::new(0),
+        });
+        let single_flight = Arc::new(SingleFlightToken::new(provider.clone()));
+
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let sf = Arc::clone(&single_flight);
+            handles.push(std::thread::spawn(move || sf.acquire()));
+        }
+        for handle in handles {
+            let (token, generation) = handle.join().map_err(|_| GmailError::Protocol)??;
+            assert_eq!(token.expose_secret(), "expired-token-1");
+            assert_eq!(generation, 0);
+        }
+        assert_eq!(provider.loads.load(Ordering::Acquire), 1);
+
+        let (refreshed, gen1) =
+            single_flight.refresh_after_unauthorized(0, &SecretString::from("expired-token-1"))?;
+        assert_eq!(refreshed.expose_secret(), "fresh-token-1");
+        assert_eq!(gen1, 1);
+        let (cached, cached_gen) = single_flight.acquire()?;
+        assert_eq!(cached.expose_secret(), "fresh-token-1");
+        assert_eq!(cached_gen, 1);
+        Ok(())
+    }
+
+    #[test]
     fn concurrent_401_triggers_exactly_one_refresh() -> Result<()> {
         let provider = Arc::new(CountingProvider {
+            loads: AtomicUsize::new(0),
             refreshes: AtomicUsize::new(0),
         });
         let single_flight = Arc::new(SingleFlightToken::new(provider.clone()));
         let (initial, gen0) = single_flight.acquire()?;
-        assert_eq!(initial.expose_secret(), "expired-token");
+        assert_eq!(initial.expose_secret(), "expired-token-1");
 
         let mut handles = Vec::new();
         for _ in 0..4 {

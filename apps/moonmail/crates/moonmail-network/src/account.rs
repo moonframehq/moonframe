@@ -146,6 +146,12 @@ impl Account {
         Self::preset(Provider::Fastmail, email)
     }
 
+    pub fn gmail_rest(email: &str) -> Result<Self> {
+        let mut account = Self::preset(Provider::Google, email)?;
+        account.transport = Transport::GmailRest;
+        Ok(account)
+    }
+
     pub fn preset(provider: Provider, email: &str) -> Result<Self> {
         validate_address(email)?;
         let (imap, smtp, smtp_port, smtp_tls) = match provider {

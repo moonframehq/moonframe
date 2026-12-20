@@ -15,6 +15,7 @@ mod external_blobs;
 mod folder_operations;
 mod gmail;
 mod gmail_rest;
+mod gmail_rest_drafts;
 mod hooks;
 mod hooks_runs;
 mod identities;
@@ -80,6 +81,7 @@ pub use {
     gmail_rest::{
         GmailRestDeletion, GmailRestFlag, GmailRestLabel, GmailRestMessageHandle, GmailRestMetadata,
     },
+    gmail_rest_drafts::GmailRestDraftBinding,
     hooks::{AiHook, AiHookJob, AiHookRun, HookMailScope, HookProfile, HookTokenGrant, MailEvent},
     identities::Identity,
     jmap::{JmapFolder, JmapObservation},

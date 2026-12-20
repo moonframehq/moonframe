@@ -480,7 +480,9 @@ pub(crate) fn sync_folder_budgeted<I: IncomingMail>(
     'pages: loop {
         check_cancel(&cancelled)?;
         let messages = archive.missing_sync_messages(before)?;
-        let Some(last) = messages.last() else { break };
+        let Some(last) = messages.last() else {
+            break;
+        };
         if limit.is_some_and(|max| processed >= max) {
             has_more = true;
             break;
@@ -663,7 +665,7 @@ pub fn sync_account_cancellable(
     progress: impl FnMut(String),
     cancelled: impl Fn() -> bool,
 ) -> Result<()> {
-    sync_accounts_with(root, &Auth::new(Keychain), progress, cancelled)
+    sync_accounts_inner(root, &Auth::new(Keychain), true, progress, cancelled)
 }
 
 /// Sync every registered account with credentials from `auth`. The app uses
@@ -671,6 +673,20 @@ pub fn sync_account_cancellable(
 pub fn sync_accounts_with<C>(
     root: &Path,
     auth: &Auth<C>,
+    progress: impl FnMut(String),
+    cancelled: impl Fn() -> bool,
+) -> Result<()>
+where
+    C: crate::CredentialStore + Sync,
+    Error: From<crate::AuthError<C::Error>>,
+{
+    sync_accounts_inner(root, auth, false, progress, cancelled)
+}
+
+fn sync_accounts_inner<C>(
+    root: &Path,
+    auth: &Auth<C>,
+    keychain_refresh: bool,
     mut progress: impl FnMut(String),
     cancelled: impl Fn() -> bool,
 ) -> Result<()>
@@ -712,9 +728,14 @@ where
                     let report = |message| {
                         let _ = sender.send(Ok(format!("{} · {message}", account.email)));
                     };
-                    let result = sync_connected_account(root, auth, &account, report, || {
-                        stop.load(Ordering::Acquire)
-                    });
+                    let result = sync_connected_account(
+                        root,
+                        auth,
+                        keychain_refresh,
+                        &account,
+                        report,
+                        || stop.load(Ordering::Acquire),
+                    );
                     if let Err(source) = result {
                         let _ = sender.send(Err(Error::AccountSync {
                             account: account.email,
@@ -746,8 +767,9 @@ where
 fn sync_connected_account<C>(
     root: &Path,
     auth: &Auth<C>,
+    keychain_refresh: bool,
     account: &Account,
-    progress: impl FnMut(String),
+    mut progress: impl FnMut(String),
     cancelled: impl Fn() -> bool,
 ) -> Result<()>
 where
@@ -771,13 +793,39 @@ where
     }
     if account.transport == crate::Transport::GmailRest {
         archive.invalidate_jmap(&account.email)?;
-        return crate::gmail_rest::Client::connect(account, &secret)?.sync(
+        let blobs = FileBlobs::new(root);
+        if keychain_refresh {
+            return crate::gmail_rest::Client::connect_live_seeded(account, &secret)?.sync(
+                &account.email,
+                &mut archive,
+                &blobs,
+                progress,
+                cancelled,
+            );
+        }
+        let first = crate::gmail_rest::Client::connect(account, &secret)?.sync(
             &account.email,
             &mut archive,
-            &FileBlobs::new(root),
-            progress,
-            cancelled,
+            &blobs,
+            &mut progress,
+            &cancelled,
         );
+        if matches!(
+            first,
+            Err(Error::GmailRest(
+                crate::gmail_rest::GmailError::Unauthorized
+            ))
+        ) {
+            let refreshed = auth.refresh_for(account)?;
+            return crate::gmail_rest::Client::connect(account, &refreshed)?.sync(
+                &account.email,
+                &mut archive,
+                &blobs,
+                progress,
+                cancelled,
+            );
+        }
+        return first;
     }
     let mut incoming = RustImap::connect(account, &secret)?;
     archive.invalidate_jmap(&account.email)?;

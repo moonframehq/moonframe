@@ -294,8 +294,8 @@ impl Client {
         self.flush_flags(access, account, store, &boundary)?;
         self.flush_label_keywords(access, account, store, &boundary)?;
         self.flush_moves(access, account, store, &boundary)?;
-        self.flush_folder_edits(access, account, store, &boundary)?;
-        self.flush_deletions(access, account, store, &boundary)?;
+        self.flush_folder_edits(access, account, store, &boundary, stop)?;
+        self.flush_deletions(access, account, store, &boundary, stop)?;
         Ok(())
     }
 
@@ -378,7 +378,7 @@ impl Client {
                 let label_id = labels
                     .iter()
                     .find(|(remote, _, path)| remote == &op.keyword || path == &op.keyword)
-                    .map(|(remote, _, _)| remote.as_str());
+                    .map(|(remote, ..)| remote.as_str());
                 let Some(label_id) = label_id else {
                     store.write_low("reject_keyword", move |archive| {
                         archive.reject_keyword(op_id, "Gmail label does not exist")
@@ -430,7 +430,7 @@ impl Client {
                 labels
                     .iter()
                     .find(|(_, local, _)| *local == id)
-                    .map(|(remote, _, _)| remote.as_str())
+                    .map(|(remote, ..)| remote.as_str())
             };
             let (Some(source), Some(dest)) = (find(op.source_id), find(op.destination_id)) else {
                 store.write_low("fail_queued_move", move |archive| {
@@ -488,6 +488,7 @@ impl Client {
         account: &str,
         store: &mut SyncStore<'_>,
         boundary: &impl Fn() -> crate::Result<()>,
+        stop: &impl Fn() -> bool,
     ) -> crate::Result<()> {
         let Some(op) = store.reader().pending_folder_edit(account)? else {
             return Ok(());
@@ -498,7 +499,7 @@ impl Client {
             labels
                 .iter()
                 .find(|(_, _, p)| p == path)
-                .map(|(remote, _, _)| remote.as_str())
+                .map(|(remote, ..)| remote.as_str())
         };
         let op_id = op.id;
         if op
@@ -522,9 +523,27 @@ impl Client {
                 source,
                 destination,
             } => match by_path(source) {
-                Some(id) => self
-                    .rename_label(access, id, destination, Lane::Now)
-                    .map(|_| ()),
+                Some(root_id) => {
+                    let mut result = self
+                        .rename_label(access, root_id, destination, Lane::Now)
+                        .map(|_| ());
+                    if result.is_ok() {
+                        for child in op.members.iter().skip(1) {
+                            if let Some(suffix) = child.name.strip_prefix(source.as_str())
+                                && let Some(child_id) = by_path(&child.name)
+                            {
+                                let renamed = format!("{destination}{suffix}");
+                                result = self
+                                    .rename_label(access, child_id, &renamed, Lane::Now)
+                                    .map(|_| ());
+                                if result.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    result
+                },
                 None => Err(GmailError::NotFound),
             },
             FolderChange::Delete { name } => match by_path(name) {
@@ -537,6 +556,7 @@ impl Client {
             archive.finish_folder_edit(&op, state, detail)
         })?;
         outcome?;
+        self.refresh_labels(account, store, Lane::Now, stop)?;
         Ok(())
     }
 
@@ -546,6 +566,7 @@ impl Client {
         account: &str,
         store: &mut SyncStore<'_>,
         boundary: &impl Fn() -> crate::Result<()>,
+        stop: &impl Fn() -> bool,
     ) -> crate::Result<()> {
         loop {
             boundary()?;
@@ -572,6 +593,26 @@ impl Client {
                         archive.finish_expunge(op_id, "stale")
                     })?;
                     continue;
+                }
+                // Confirm the message still carries the confirmed Trash/Spam label on
+                // Gmail before issuing irreversible `users.messages.delete`. A message
+                // restored remotely since local queuing must NOT be deleted.
+                match self.get_message_metadata(&op.remote_id, Lane::Now, stop) {
+                    Ok(remote_msg) => {
+                        if !remote_msg.label_ids.iter().any(|l| l == &op.label) {
+                            store.write_low("finish_expunge", move |archive| {
+                                archive.finish_expunge(op_id, "stale")
+                            })?;
+                            continue;
+                        }
+                    },
+                    Err(GmailError::NotFound) => {
+                        store.write_low("finish_expunge", move |archive| {
+                            archive.finish_expunge(op_id, "done")
+                        })?;
+                        continue;
+                    },
+                    Err(error) => return Err(error.into()),
                 }
                 match self.delete_message(access, &op.remote_id, Lane::Now) {
                     Ok(()) | Err(GmailError::NotFound) => {

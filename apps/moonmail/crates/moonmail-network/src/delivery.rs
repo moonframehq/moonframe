@@ -55,13 +55,13 @@ pub fn transmit_queued<S: Submission, B: BlobStore>(
 }
 
 pub fn send_queued(root: &Path, id: i64) -> Result<()> {
-    send_queued_with(root, id, &Auth::new(Keychain))
+    send_queued_inner(root, id, &Auth::new(Keychain), true)
 }
 
 /// Send one queued message routing all outbox transitions through `writer` (`write_high`).
 pub fn send_queued_with_writer(root: &Path, id: i64, writer: ArchiveWriterHandle) -> Result<()> {
     let mut store = SyncStore::managed(root, writer)?;
-    send_queued_store(root, id, &Auth::new(Keychain), &mut store)
+    send_queued_store(root, id, &Auth::new(Keychain), true, &mut store)
 }
 
 fn transmit_queued_store<S: Submission, B: BlobStore>(
@@ -105,6 +105,7 @@ fn send_queued_store<C>(
     root: &Path,
     id: i64,
     auth: &Auth<C>,
+    keychain_refresh: bool,
     store: &mut SyncStore<'_>,
 ) -> Result<()>
 where
@@ -137,7 +138,11 @@ where
         return Ok(());
     }
     if account.transport == crate::Transport::GmailRest {
-        let client = crate::gmail_rest::Client::connect(&account, &secret)?;
+        let client = if keychain_refresh {
+            crate::gmail_rest::Client::connect_live_seeded(&account, &secret)?
+        } else {
+            crate::gmail_rest::Client::connect(&account, &secret)?
+        };
         let raw = blobs.get(&item.blob)?;
         let (in_reply_to, references) = crate::gmail_rest::reply_headers_from_raw(&raw);
         let thread_id = store.reader().gmail_rest_thread_for_reply(
@@ -183,6 +188,14 @@ where
     C: crate::CredentialStore,
     Error: From<crate::AuthError<C::Error>>,
 {
+    send_queued_inner(root, id, auth, false)
+}
+
+fn send_queued_inner<C>(root: &Path, id: i64, auth: &Auth<C>, keychain_refresh: bool) -> Result<()>
+where
+    C: crate::CredentialStore,
+    Error: From<crate::AuthError<C::Error>>,
+{
     let archive = Archive::open(root)?;
     let item = archive.outbox_item(id)?;
     let account = Account::load_for(root, &item.account)?
@@ -209,7 +222,11 @@ where
         return Ok(());
     }
     if account.transport == crate::Transport::GmailRest {
-        let client = crate::gmail_rest::Client::connect(&account, &secret)?;
+        let client = if keychain_refresh {
+            crate::gmail_rest::Client::connect_live_seeded(&account, &secret)?
+        } else {
+            crate::gmail_rest::Client::connect(&account, &secret)?
+        };
         let blobs = FileBlobs::new(root);
         let raw = blobs.get(&item.blob)?;
         let (in_reply_to, references) = crate::gmail_rest::reply_headers_from_raw(&raw);

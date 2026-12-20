@@ -13,6 +13,7 @@ impl Mail {
             });
         }
     }
+
     pub(super) fn archive(&self) -> Result<&Archive> {
         self.archive.as_ref().context("Archive is starting")
     }
@@ -456,6 +457,7 @@ impl Mail {
                         .is_none_or(|current| current.summary.id != id);
                     if switching {
                         self.image_state.reset();
+                        self.body_fetch.cancel();
                         if !self.reader_view_dirty {
                             self.reset_reader_view();
                         }
@@ -464,6 +466,11 @@ impl Mail {
                     // attachment, header, or embedded-image warning is preserved.
                     self.view.set_notice("");
                     self.apply_inspection(id, loaded.inspection);
+                    if loaded.detail.blob.is_empty() {
+                        let _ = self.request_gmail_rest_body(id);
+                    } else {
+                        self.body_fetch.cancel();
+                    }
                     // Re-read summary if `apply_inspection` recorded a legacy attachment flag.
                     if let Some(fresh_summary) = self.archive()?.live_summary(id)? {
                         loaded.detail.summary = fresh_summary;
@@ -657,6 +664,7 @@ impl Mail {
             .is_none_or(|current| current.summary.id != id)
         {
             self.image_state.reset();
+            self.body_fetch.cancel();
             self.reset_reader_view();
         }
         laps.lap("links");
@@ -664,6 +672,11 @@ impl Mail {
         laps.lap("read original");
         let original = raw.as_ref().ok().cloned();
         self.inspect_message(&detail, raw);
+        if detail.blob.is_empty() {
+            let _ = self.request_gmail_rest_body(id);
+        } else {
+            self.body_fetch.cancel();
+        }
         laps.lap("inspect");
         if self.security.view(&detail).is_none() {
             self.security.reset();
@@ -714,6 +727,7 @@ impl Mail {
         self.selected = None;
         self.loaded_selected = None;
         self.image_state.reset();
+        self.body_fetch.cancel();
         self.reset_reader_view();
         self.attachments.clear();
         self.attachment_message = None;

@@ -3,6 +3,7 @@
 //! single-flight OAuth refresh, and `&WriteAccess`-gated mutations/submission.
 // keep-sorted start
 mod client;
+mod drafts;
 mod labels;
 mod quota;
 mod submission;

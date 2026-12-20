@@ -9,6 +9,38 @@ use {
 
 type Resources = Arc<HashMap<String, String>>;
 
+#[cfg(test)]
+pub(super) type TestGmailClientFactory = Arc<
+    dyn Fn(&Account) -> moonmail_network::Result<moonmail_network::gmail_rest::Client>
+        + Send
+        + Sync,
+>;
+
+#[derive(Default)]
+pub(super) struct BodyFetchState {
+    job: Option<BodyFetchJob>,
+    #[cfg(test)]
+    pub(super) test_client: Option<TestGmailClientFactory>,
+}
+
+struct BodyFetchJob {
+    message: MessageId,
+    cancelled: Arc<AtomicBool>,
+    result: Receiver<std::result::Result<MessageId, String>>,
+}
+
+impl Drop for BodyFetchJob {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
+}
+
+impl BodyFetchState {
+    pub(super) fn cancel(&mut self) {
+        self.job = None;
+    }
+}
+
 #[derive(Default)]
 pub(super) struct ImageState {
     embedded: Resources,
@@ -259,7 +291,9 @@ impl Mail {
     }
 
     fn start_image_job(&mut self) {
-        let Some(detail) = &self.selected else { return };
+        let Some(detail) = &self.selected else {
+            return;
+        };
         if !self.image_state.requested
             || self.image_state.job.is_some()
             || self.image_state.skipped.is_some()
@@ -317,6 +351,128 @@ impl Mail {
             self.start_image_job();
         }
         Ok(true)
+    }
+
+    /// Start an on-demand `Lane::Now` Gmail REST raw body download when opening
+    /// a headers-only message (`detail.blob.is_empty()`). Never blocks the UI
+    /// thread; `poll_body_fetch` reloads the reader once hydrated.
+    pub(super) fn request_gmail_rest_body(&mut self, id: MessageId) -> bool {
+        if self.demo {
+            return false;
+        }
+        if self
+            .body_fetch
+            .job
+            .as_ref()
+            .is_some_and(|job| job.message == id)
+        {
+            self.view.set_notice("Loading message body…");
+            return true;
+        }
+        let Ok(archive) = self.archive() else {
+            return false;
+        };
+        let Ok(account_email) = archive.message_account(id) else {
+            return false;
+        };
+        let Ok(Some((remote_id, false))) =
+            archive.gmail_rest_remote_for_message(&account_email, id)
+        else {
+            return false;
+        };
+        let Ok(Some(account)) = Account::load_for(&self.root, &account_email) else {
+            return false;
+        };
+        if account.transport != moonmail_network::Transport::GmailRest {
+            return false;
+        }
+        self.body_fetch.cancel();
+        if account.offline {
+            self.view
+                .set_notice("Account is offline; take it online to download message body");
+            return true;
+        }
+        let (send, result) = mpsc::channel();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&cancelled);
+        let root = self.root.clone();
+        let writer = self.writer_handle.clone();
+        #[cfg(test)]
+        let test_client = self.body_fetch.test_client.clone();
+        let spawned = std::thread::Builder::new()
+            .name("moonmail-body-fetch".into())
+            .spawn(move || {
+                let outcome = (|| -> std::result::Result<MessageId, String> {
+                    #[cfg(test)]
+                    let client = match test_client {
+                        Some(make) => make(&account).map_err(|error| format!("{error:#}"))?,
+                        None => moonmail_network::gmail_rest::Client::connect_live(&account)
+                            .map_err(|error| format!("{error:#}"))?,
+                    };
+                    #[cfg(not(test))]
+                    let client = moonmail_network::gmail_rest::Client::connect_live(&account)
+                        .map_err(|error| format!("{error:#}"))?;
+                    client
+                        .fetch_raw_message_with_writer(
+                            &root,
+                            &account.email,
+                            &remote_id,
+                            moonmail_network::gmail_rest::Lane::Now,
+                            writer,
+                            &|| stop.load(Ordering::Acquire),
+                        )
+                        .map(|(hydrated_id, _)| hydrated_id)
+                        .map_err(|error| format!("{error:#}"))
+                })();
+                let _ = send.send(outcome);
+            });
+        if let Err(error) = spawned {
+            self.view
+                .set_notice(format!("Could not start message body download: {error}"));
+            return true;
+        }
+        self.body_fetch.job = Some(BodyFetchJob {
+            message: id,
+            cancelled,
+            result,
+        });
+        self.view.set_notice("Loading message body…");
+        true
+    }
+
+    /// Poll a finished on-demand Gmail REST raw body download and reload the
+    /// reader automatically when the hydrated message is still selected.
+    pub(crate) fn poll_body_fetch(&mut self) -> Result<bool> {
+        let Some(job) = &self.body_fetch.job else {
+            return Ok(false);
+        };
+        let outcome = match job.result.try_recv() {
+            Ok(outcome) => Some(outcome),
+            Err(mpsc::TryRecvError::Empty) => return Ok(false),
+            Err(mpsc::TryRecvError::Disconnected) => None,
+        };
+        let still_selected = !job.cancelled.load(Ordering::Acquire)
+            && self
+                .selected
+                .as_ref()
+                .is_some_and(|detail| detail.summary.id == job.message);
+        self.body_fetch.job = None;
+        match outcome {
+            Some(Ok(fetched_id)) => {
+                self.wake_background_workers();
+                if still_selected {
+                    self.select(fetched_id, false)?;
+                    return Ok(true);
+                }
+                Ok(false)
+            },
+            Some(Err(error)) if still_selected => {
+                self.view
+                    .set_notice(format!("Could not download message body: {error}"));
+                Ok(true)
+            },
+            _ => Ok(false),
+        }
     }
 
     pub(super) fn reader_link_target(&self, message: MessageId, index: usize) -> Result<String> {

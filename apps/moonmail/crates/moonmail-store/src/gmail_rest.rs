@@ -86,6 +86,34 @@ impl Archive {
             "UPDATE gmail_rest_accounts SET history_id=NULL, window_since=NULL WHERE account=?1",
             [account],
         )?;
+        self.connection
+            .execute("DELETE FROM gmail_rest_pending WHERE account=?1", [account])?;
+        Ok(())
+    }
+
+    pub fn gmail_rest_pending_history(&self, account: &str) -> Result<Option<String>> {
+        self.connection
+            .prepare_cached("SELECT history_id FROM gmail_rest_pending WHERE account=?1")?
+            .query_row([account], |r| r.get(0))
+            .optional()
+            .map_err(Into::into)
+    }
+
+    pub fn set_gmail_rest_pending_history(&self, account: &str, history_id: &str) -> Result<()> {
+        self.connection.execute(
+            "INSERT INTO gmail_rest_pending(account, history_id) VALUES(?1, ?2)
+             ON CONFLICT(account) DO UPDATE SET history_id=excluded.history_id",
+            params![account, history_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_gmail_rest_window(&self, account: &str, window_since: Option<i64>) -> Result<()> {
+        self.connection.execute(
+            "INSERT INTO gmail_rest_accounts(account, window_since) VALUES(?1, ?2)
+             ON CONFLICT(account) DO UPDATE SET window_since=excluded.window_since",
+            params![account, window_since],
+        )?;
         Ok(())
     }
 
@@ -112,10 +140,9 @@ impl Archive {
                 )
                 .optional()?;
             let id = if let Some(id) = existing {
-                tx.execute(
-                    "UPDATE mailboxes SET name=?2 WHERE id=?1",
-                    params![id, label.path],
-                )?;
+                tx.execute("UPDATE mailboxes SET name=?2 WHERE id=?1", params![
+                    id, label.path
+                ])?;
                 tx.execute(
                     "UPDATE gmail_rest_labels SET label_type=?2 WHERE mailbox=?1",
                     params![id, label.label_type],
@@ -505,15 +532,25 @@ impl Archive {
                 params![account, id],
             )?;
         }
+        let update_window = full_window_seen.is_some();
         tx.execute(
             "INSERT INTO gmail_rest_accounts(account, email_address, history_id, window_since)
              VALUES(?1, ?2, ?3, ?4)
              ON CONFLICT(account) DO UPDATE SET
                  email_address=COALESCE(excluded.email_address, email_address),
                  history_id=excluded.history_id,
-                 window_since=COALESCE(excluded.window_since, window_since)",
-            params![account, email_address, history_id, window_since],
+                 window_since=CASE WHEN ?5 THEN excluded.window_since ELSE window_since END",
+            params![
+                account,
+                email_address,
+                history_id,
+                window_since,
+                update_window
+            ],
         )?;
+        if update_window {
+            tx.execute("DELETE FROM gmail_rest_pending WHERE account=?1", [account])?;
+        }
         tx.commit()?;
         Ok(())
     }

@@ -220,6 +220,10 @@ impl Native for Mail {
                 true
             },
         };
+        other_changed |= self.poll_body_fetch().unwrap_or_else(|error| {
+            self.error = format!("{error:#}");
+            true
+        });
         laps.lap("images");
         calendar_changed |= self.poll_calendar_folder().unwrap_or_else(|e| {
             self.error = format!("{e:#}");

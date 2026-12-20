@@ -246,6 +246,11 @@ impl FakeGmailServer {
     pub fn lock(&self) -> std::sync::MutexGuard<'_, FakeState> {
         self.state.lock().unwrap()
     }
+
+    pub fn with_state<R>(&self, f: impl FnOnce(&mut FakeState) -> R) -> R {
+        let mut st = self.lock();
+        f(&mut st)
+    }
 }
 
 impl Drop for FakeGmailServer {
@@ -438,6 +443,11 @@ fn route(
                     .find_map(|tok| tok.strip_prefix("after:"))
                     .and_then(|v| v.parse::<i64>().ok())
             });
+            let before_ts: Option<i64> = param("q").and_then(|q| {
+                q.split_whitespace()
+                    .find_map(|tok| tok.strip_prefix("before:"))
+                    .and_then(|v| v.parse::<i64>().ok())
+            });
             let label_filter = param("labelIds");
             let include_spam_trash = param("includeSpamTrash") == Some("true");
             let mut matching: Vec<&FakeMessage> = st
@@ -457,6 +467,11 @@ fn route(
                     }
                     if let Some(after) = after_ts
                         && (m.internal_date_ms / 1000) < after
+                    {
+                        return false;
+                    }
+                    if let Some(before) = before_ts
+                        && (m.internal_date_ms / 1000) > before
                     {
                         return false;
                     }
@@ -664,15 +679,12 @@ fn route(
             let id = format!("draft_{}", st.next_draft_seq);
             let msg_id = format!("draft_msg_{}", st.next_draft_seq);
             st.next_draft_seq += 1;
-            st.drafts.insert(
-                id.clone(),
-                FakeDraft {
-                    id: id.clone(),
-                    message_id: msg_id.clone(),
-                    thread_id: tid.clone(),
-                    raw,
-                },
-            );
+            st.drafts.insert(id.clone(), FakeDraft {
+                id: id.clone(),
+                message_id: msg_id.clone(),
+                thread_id: tid.clone(),
+                raw,
+            });
             (
                 200,
                 None,
@@ -709,10 +721,13 @@ fn route(
             let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD
                 .decode(raw_b64.trim_end_matches('='))
                 .unwrap_or_default();
+            let next_msg_id = format!("draft_msg_{}", st.next_draft_seq);
+            st.next_draft_seq += 1;
             let Some(draft) = st.drafts.get_mut(id) else {
                 return (404, None, b"{}".to_vec());
             };
             draft.raw = raw;
+            draft.message_id = next_msg_id;
             if let Some(tid) = req["message"]["threadId"].as_str() {
                 draft.thread_id = tid.to_owned();
             }

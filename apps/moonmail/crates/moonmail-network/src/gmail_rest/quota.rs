@@ -4,7 +4,8 @@
 use {
     crate::gmail_rest::{GmailError, Result},
     std::{
-        sync::{Condvar, Mutex},
+        collections::HashMap,
+        sync::{Arc, Condvar, Mutex, OnceLock},
         time::{Duration, Instant},
     },
 };
@@ -81,6 +82,23 @@ pub struct QuotaLimiter {
 }
 
 impl QuotaLimiter {
+    /// Return the process-wide shared [`QuotaLimiter`] for `account` so sync,
+    /// on-demand body fetches, and outbox delivery share one 6,000 units/min
+    /// budget and HTTP 429/503 `Retry-After` backoff state.
+    pub fn for_account(account: &str) -> Arc<Self> {
+        static REGISTRY: OnceLock<Mutex<HashMap<String, Arc<QuotaLimiter>>>> = OnceLock::new();
+        let key = account.trim().to_ascii_lowercase();
+        let map = REGISTRY.get_or_init(|| Mutex::new(HashMap::new()));
+        let mut guard = map
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Arc::clone(
+            guard
+                .entry(key)
+                .or_insert_with(|| Arc::new(Self::gmail_default())),
+        )
+    }
+
     /// Standard Gmail REST v1 limiter: 6,000 quota units per minute (100/sec).
     pub fn gmail_default() -> Self {
         Self::with_rate(
@@ -274,5 +292,18 @@ mod tests {
     fn gmail_default_matches_6000_units_per_minute() {
         let limiter = QuotaLimiter::gmail_default();
         assert!((limiter.available_tokens() - 6000.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn for_account_shares_quota_and_backoff_case_insensitively() {
+        let a = QuotaLimiter::for_account("QuotaTestUser@Gmail.com");
+        let b = QuotaLimiter::for_account("  quotatestuser@gmail.com ");
+        assert!(Arc::ptr_eq(&a, &b));
+        a.record_backoff(Duration::from_secs(5));
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let result = b.acquire(Lane::Now, COST_RAW, &|| {
+            stop.swap(true, std::sync::atomic::Ordering::AcqRel)
+        });
+        assert!(matches!(result, Err(GmailError::Cancelled)));
     }
 }
