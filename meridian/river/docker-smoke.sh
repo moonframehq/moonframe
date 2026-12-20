@@ -6,7 +6,7 @@ test -f "./crates/meridian-layout/src/lib.rs"
 test -f meridian/river/Cargo.lock
 mkdir -m 700 "$out"
 
-lab=$(docker run -d --init --name "meridian-m04-$$" \
+lab=$(docker run -d --init --name "meridian-m06-$$" \
     alpine:edge@sha256:2dea97a48e36f00d50cb2bb9dda99384da355affd1e2041e85dcf20321d9cc83 \
     sleep infinity)
 cleanup() {
@@ -29,8 +29,9 @@ docker exec "$lab" sh -ec '
 docker cp rustfmt.toml "$lab:/lab/"
 docker cp "./Cargo.toml" "$lab:/lab/"
 docker cp "./crates/meridian-layout" "$lab:/lab/crates/"
+docker cp "./crates/moonframe-desktop" "$lab:/lab/crates/"
 for file in Cargo.toml Cargo.lock src river-window-management-v1.xml smoke.py \
-    build-pointer.sh pointer.c motion.py client.py; do
+    build-pointer.sh pointer.c motion.py client.py studio.py isolation.py; do
     docker cp "meridian/river/$file" "$lab:/lab/meridian/river/"
 done
 docker exec "$lab" chown -R lab /lab
@@ -47,6 +48,7 @@ docker exec -u lab -w /lab/meridian/river \
     sh build-pointer.sh
     python3 smoke.py "$binary" /lab/evidence/foot foot
     python3 smoke.py "$binary" /lab/evidence/gtk gtk
+    python3 smoke.py "$binary" /lab/evidence/isolation isolation
 '
 docker cp "$lab:/lab/evidence/." "$out/"
 echo "Evidence saved in $out"
