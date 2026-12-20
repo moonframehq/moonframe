@@ -76,10 +76,11 @@ impl Patterns {
                 r"(?i)\b(?P<scheme>https?|imaps?|smtps?|caldavs?|carddavs?|wss?|ftps?|jmap)://(?P<rest>[^\s<>()\[\]{}\x22',;]+)",
             ),
             // HTTP Cookie / Set-Cookie headers span semicolon-delimited pairs
-            // (including Expires dates with commas/spaces) without swallowing
-            // unrelated trailing structured log fields.
+            // (including RFC 6265 quoted values like `sid="abc"` and `Expires`
+            // dates) without swallowing unrelated trailing log fields or
+            // closing quotes of an enclosing JSON string.
             cookie_header: re(
-                r"(?i)(?P<key>\bset-cookie|\bcookie)(?P<sep>\s*:\s*)(?P<val>(?:[^;\r\n}\x22]+;\s*)*[^\s;\r\n}\x22]+)",
+                r#"(?i)(?P<key>\bset-cookie|\bcookie)(?P<sep>\s*:\s*)(?P<val>(?:(?:="[^"\r\n]*"|[^;\r\n}\x22])+;\s*)*(?:="[^"\r\n]*"|[^\s;\r\n}\x22])+|"[^"\r\n]*")"#,
             ),
             // Single-value HTTP auth headers (Authorization, Proxy-Authorization, X-Api-Key).
             auth_header: re(

@@ -14,7 +14,7 @@ use {
             mpsc::{self, SyncSender, TrySendError},
         },
         thread,
-        time::Duration,
+        time::{Duration, Instant},
     },
     tracing::{Event, Subscriber, field::Field},
     tracing_subscriber::{EnvFilter, Layer, layer::Context, registry::LookupSpan},
@@ -41,13 +41,28 @@ pub(crate) struct LogWriterGuard {
 }
 
 impl LogWriterGuard {
-    /// Block up to `timeout` until the background log writer has processed all
-    /// lines queued before this call. Must only be called off the UI/window
-    /// thread (e.g. during process teardown after `Moonframe::run` returns).
+    /// Block up to `timeout` total (covering both enqueueing the flush marker
+    /// and waiting for the worker's acknowledgement) so shutdown can never hang
+    /// even if the bounded queue is full on a stalled disk.
     pub(crate) fn flush(&self, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
         let (tx, rx) = mpsc::channel();
-        if self.sender.send(LogCommand::Flush(tx)).is_ok() {
-            let _ = rx.recv_timeout(timeout);
+        let mut command = LogCommand::Flush(tx);
+        loop {
+            match self.sender.try_send(command) {
+                Ok(()) => break,
+                Err(TrySendError::Disconnected(_)) => return,
+                Err(TrySendError::Full(returned)) => {
+                    let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                        return;
+                    };
+                    command = returned;
+                    thread::sleep(remaining.min(Duration::from_millis(5)));
+                },
+            }
+        }
+        if let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+            let _ = rx.recv_timeout(remaining);
         }
     }
 }
@@ -244,5 +259,21 @@ mod tests {
         assert!(!contents.contains("ya29.secret_oauth_token"), "{contents}");
         assert!(!contents.contains("/Users/alice"), "{contents}");
         Ok(())
+    }
+
+    #[test]
+    fn flush_respects_timeout_even_when_queue_is_full() {
+        // Channel of size 1 with no consumer reading it: simulates a stalled writer.
+        let (sender, _receiver) = mpsc::sync_channel::<LogCommand>(1);
+        let _ = sender.try_send(LogCommand::Line("filled".to_owned()));
+        let guard = LogWriterGuard { sender };
+
+        let started = Instant::now();
+        guard.flush(Duration::from_millis(40));
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_millis(250),
+            "flush blocked past timeout: {elapsed:?}"
+        );
     }
 }

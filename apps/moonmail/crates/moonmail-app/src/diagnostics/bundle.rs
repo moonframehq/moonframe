@@ -140,7 +140,7 @@ mod tests {
         fs::create_dir_all(&logs)?;
         fs::write(
             logs.join(DEFAULT_LOG_FILE),
-            "2026-12-19T20:00:00Z INFO sync: alice@example.com password=\"hunter'sword\" mail_password=pass'word123 Cookie: theme=dark; sid=shortSession42\n",
+            "2026-12-19T20:00:00Z INFO sync: alice@example.com password=\"hunter'sword\" mail_password=pass'word123 Cookie: sid=\"abc987\"; csrf=\"tok99\"\n",
         )?;
         fs::write(
             logs.join("crash-20261219-200001Z-1.txt"),
@@ -167,7 +167,8 @@ mod tests {
         assert!(!text.contains("alice@example.com"), "{text}");
         assert!(!text.contains("hunter'sword"), "{text}");
         assert!(!text.contains("word123"), "{text}");
-        assert!(!text.contains("shortSession42"), "{text}");
+        assert!(!text.contains("abc987"), "{text}");
+        assert!(!text.contains("tok99"), "{text}");
         assert!(!text.contains("hunter2"), "{text}");
         assert!(!text.contains("/Users/alice"), "{text}");
 

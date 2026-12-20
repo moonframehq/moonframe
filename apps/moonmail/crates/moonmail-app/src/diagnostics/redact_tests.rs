@@ -128,6 +128,12 @@ fn strips_bearer_tokens_passwords_mixed_quotes_and_prefixed_keys() {
         ("X-Api-Key: fmu1-12345678-deadbeef9999", "fmu1-12345678"),
         ("Cookie: session=abc987654; csrf=111", "abc987654"),
         ("Cookie: theme=dark; sid=shortSession42", "shortSession42"),
+        (r#"Cookie: sid="abc987"; csrf="tok99""#, "abc987"),
+        (r#"Cookie: sid="abc987"; csrf="tok99""#, "tok99"),
+        (
+            r#"Set-Cookie: sid="a;b"; Expires=Wed, 21 Oct 2026 07:28:00 GMT; csrf="tok 99""#,
+            "tok 99",
+        ),
         (
             "Set-Cookie: sid=s1; Expires=Wed, 21 Oct 2026 07:28:00 GMT; csrf=tok99",
             "tok99",
