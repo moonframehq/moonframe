@@ -197,8 +197,8 @@ impl AccessContext {
     }
 
     /// Accounts granted `cap` for this caller (`None` when unrestricted).
-    /// Expands wildcard `"*"` grants across every known account in the archive
-    /// while preserving explicit per-account overrides/denials.
+    /// Starts from explicit permission entries and only enumerates archive
+    /// accounts when a wildcard `"*"` grant needs expansion.
     pub fn allowed_accounts(
         &self,
         root: &Path,
@@ -208,7 +208,15 @@ impl AccessContext {
         let Some(agent) = &self.agent else {
             return Ok(None);
         };
-        let mut candidates: BTreeSet<String> = known_accounts(root, archive)?.into_iter().collect();
+        let has_wildcard = agent
+            .permissions
+            .get("*")
+            .is_some_and(|caps| caps.effective().has(cap));
+        let mut candidates: BTreeSet<String> = if has_wildcard {
+            known_accounts(root, archive)?.into_iter().collect()
+        } else {
+            BTreeSet::new()
+        };
         for key in agent.permissions.keys() {
             if key != "*" && !key.trim().is_empty() {
                 candidates.insert(key.clone());
@@ -513,6 +521,24 @@ mod tests {
         assert_eq!(search["messages"].as_array().map_or(0, Vec::len), 2);
         let drafts = call(dir.path(), &key, "drafts", json!({"limit": 10}))?;
         assert_eq!(drafts["drafts"].as_array().map_or(0, Vec::len), 2);
+
+        // Explicit-only grants return allowed accounts directly without wildcard expansion.
+        let (_, explicit_key) = Archive::open(dir.path())?.create_agent(
+            "ExplicitOnly",
+            AgentPreset::ReadOnly,
+            &["a@example.com".into()],
+        )?;
+        let explicit_ctx = AccessContext::resolve(dir.path(), &AgentAuth::Key(explicit_key))?;
+        let archive = Archive::open(dir.path())?;
+        assert_eq!(
+            explicit_ctx.allowed_accounts(dir.path(), &archive, Capability::Read)?,
+            Some(vec!["a@example.com".to_owned()])
+        );
+        assert_eq!(
+            explicit_ctx.allowed_accounts(dir.path(), &archive, Capability::Move)?,
+            Some(Vec::new())
+        );
+        drop(archive);
 
         // Events SQL filter skips the 6 denied B events before LIMIT=2 and returns A's 2 events!
         let evs = call(dir.path(), &key, "events", json!({"after": 0, "limit": 2}))?;

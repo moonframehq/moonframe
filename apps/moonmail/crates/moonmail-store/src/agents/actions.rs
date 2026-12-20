@@ -52,16 +52,15 @@ impl Archive {
         )
     }
 
-    /// All non-empty account identifiers present across mailboxes, messages,
-    /// drafts, outbox, and mail events (used to expand wildcard `*` grants).
+    /// All non-empty account identifiers present across indexed metadata tables
+    /// (`mailboxes`, `drafts`, `outbox`), used to expand wildcard `*` grants
+    /// without scanning the full `messages` or `mail_events` tables.
     pub fn distinct_accounts(&self) -> Result<Vec<String>> {
         let mut stmt = self.connection.prepare(
             "SELECT DISTINCT account FROM (
                 SELECT account FROM mailboxes
-                UNION SELECT account FROM messages
                 UNION SELECT account FROM drafts
                 UNION SELECT account FROM outbox
-                UNION SELECT account FROM mail_events
              ) WHERE TRIM(account) != '' ORDER BY account",
         )?;
         Ok(stmt
