@@ -1,13 +1,20 @@
 //! One GPUI window. The portable layout owns every hit, raise and drag.
+// keep-sorted start
+#[path = "meridian/mount.rs"]
+mod mount;
+#[path = "meridian/shelf.rs"]
+mod shelf;
 #[path = "meridian/sound.rs"]
 mod sound;
 #[cfg(test)]
 #[path = "meridian/tests.rs"]
 mod tests;
+// keep-sorted end
 
 use {
     meridian_layout::{Layout, Point, Rect, ScreenId, WindowId},
     moonframe::{Data, Handle, Moonframe, Native, moonframe_core::SHELL},
+    moonframe_desktop::{Error, ShelfItemId},
     std::{path::PathBuf, process::ExitCode},
 };
 
@@ -42,6 +49,13 @@ struct Desk {
     moving: Option<(WindowId, Point)>,
     pulling: bool,
     sound: sound::Deck,
+    tray: Option<shelf::Tray>,
+    controls: Option<mount::Controls>,
+    pinned: bool,
+    collapsed: bool,
+    storage: Option<PathBuf>,
+    menu: &'static str,
+    notice: &'static str,
 }
 
 fn number(m: &Data, key: &str) -> i32 {
@@ -66,6 +80,13 @@ impl Desk {
             moving: None,
             pulling: false,
             sound: sound::Deck::default(),
+            tray: shelf::Tray::new().ok(),
+            controls: None,
+            pinned: false,
+            collapsed: false,
+            storage: None,
+            menu: "",
+            notice: "",
         };
         desk.arrange();
         desk.layout.focus(WindowId(1));
@@ -175,17 +196,181 @@ impl Desk {
         self.layout.drag_to(self.layout.output().height * 47 / 100);
     }
 
+    fn restore(&mut self, storage: Option<PathBuf>) {
+        self.pinned = storage.as_deref().is_some_and(mount::restore);
+        self.storage = storage;
+    }
+
+    fn pin(&mut self, pinned: bool) -> Result<(), Error> {
+        if pinned && self.controls.is_none() {
+            self.controls = Some(mount::Controls::new(&self.sound)?);
+        } else if !pinned && let Some(view) = self.controls.take() {
+            view.close();
+        }
+        self.collapsed = false;
+        if self.pinned != pinned {
+            self.pinned = pinned;
+            if let Some(dir) = &self.storage
+                && mount::save(dir, pinned).is_err()
+            {
+                self.notice = "Layout could not be saved";
+            }
+        }
+        Ok(())
+    }
+
+    fn shelf_action(&mut self, action: &str, m: &Data) -> Result<(), Error> {
+        let tray = self.tray.as_ref().ok_or(Error::Unavailable)?;
+        if action == "stage" {
+            if !self
+                .layout
+                .visible_windows(SOUND)
+                .any(|w| w.id == WindowId(4))
+            {
+                return Err(Error::Denied);
+            }
+            tray.stage(self.sound.track())?;
+            self.menu = "shelf";
+            return Ok(());
+        }
+        let item = ShelfItemId::new(m.get("item").and_then(Data::as_str).ok_or(Error::Invalid)?)?;
+        if action == "remove" {
+            return tray.remove(&item);
+        }
+        if self.layout.front() != Some(ART) {
+            return Err(Error::Denied);
+        }
+        tray.load(&item, &mut self.sound)?;
+        self.menu = "";
+        self.pin(true)
+    }
+
+    fn launch(&mut self, id: WindowId) -> bool {
+        let Some((screen, ..)) = self.frames().into_iter().find(|(_, w, _)| *w == id) else {
+            return false;
+        };
+        self.cancel();
+        if self.layout.front() != Some(screen) {
+            self.layout.rotate_next();
+        }
+        // A moved tab can be reachable while all its content is off screen.
+        if let Some(rect) = self.layout.window_rect(id) {
+            let origin = Point::new(
+                rect.x,
+                rect.y
+                    .min((self.layout.output().height - rect.height).max(BAR)),
+            );
+            self.layout.move_window(id, origin);
+        }
+        self.layout.focus(id);
+        self.menu = "";
+        true
+    }
+
+    // Test the exposed part of the tool, excluding its tab and higher windows.
+    fn exposed(&self, screen: ScreenId, id: WindowId, height: i32) -> bool {
+        let mut windows = self.layout.visible_windows(screen);
+        let Some(w) = windows.find(|w| w.id == id) else {
+            return false;
+        };
+        let body = Rect::new(w.rect.x, w.rect.y + TAB, w.rect.width, height);
+        let Some(area) = w.clip.intersection(body) else {
+            return false;
+        };
+        !windows.any(|higher| higher.clip.intersection(area) == Some(area))
+    }
+
+    fn mounted_visible(&self) -> bool {
+        !self.collapsed && self.controls.is_some() && self.exposed(ART, WindowId(2), mount::HEIGHT)
+    }
+
+    fn poll(&mut self) -> bool {
+        self.sound.poll()
+            && (self.sync() || self.exposed(SOUND, WindowId(4), self.layout.output().height))
+    }
+
+    fn sync(&mut self) -> bool {
+        let visible = self.mounted_visible();
+        let Some(view) = &mut self.controls else {
+            return false;
+        };
+        match view.update(&self.sound, visible) {
+            Ok(changed) => changed,
+            Err(_) => {
+                self.controls = None;
+                self.notice = "Reconnect recorder";
+                visible
+            },
+        }
+    }
+
     fn event(&mut self, m: &Data) -> bool {
+        if !self.handle(m) {
+            return false;
+        }
+        self.sync();
+        true
+    }
+
+    fn handle(&mut self, m: &Data) -> bool {
         let action = m.get("action").and_then(Data::as_str);
         match action {
             Some("resize") => return self.resize(number(m, "width"), number(m, "height")),
-            Some("cycle") => self.cycle(),
+            Some("launcher" | "shelf") => {
+                let next = if action == Some("launcher") {
+                    "launcher"
+                } else {
+                    "shelf"
+                };
+                self.menu = if self.menu == next {
+                    ""
+                } else {
+                    next
+                };
+                self.notice = "";
+            },
+            Some("dismiss") | Some("cancel")
+                if !self.menu.is_empty() || !self.notice.is_empty() =>
+            {
+                self.menu = "";
+                self.notice = "";
+            },
+            Some("launch") => return self.launch(WindowId(number(m, "id") as u64)),
+            Some(op @ ("stage" | "load" | "remove")) => {
+                self.notice = "";
+                if self.shelf_action(op, m).is_err() {
+                    self.notice = "Recording unavailable";
+                }
+            },
+            Some(op @ ("pin" | "close")) => {
+                if self.pin(op == "pin").is_err() {
+                    self.notice = "Recorder unavailable";
+                }
+            },
+            Some("collapse") if self.controls.is_some() => self.collapsed = !self.collapsed,
+            Some("transport") => {
+                let Some(view) = &mut self.controls else {
+                    return false;
+                };
+                return view.dispatch(m, &mut self.sound).is_ok();
+            },
+            Some("cycle") => {
+                self.menu = "";
+                self.cycle();
+            },
             Some("arrange") => self.arrange(),
             Some("cancel") => self.cancel(),
             Some("peek") if self.layout.dragging() => self.cancel(),
             Some("peek") => self.peek(),
             Some("focus") => return self.layout.focus(WindowId(number(m, "id") as u64)),
             Some("sound") => {
+                if !self
+                    .layout
+                    .visible_windows(SOUND)
+                    .any(|w| w.id == WindowId(number(m, "id") as u64))
+                {
+                    return false;
+                }
                 self.layout.focus(WindowId(number(m, "id") as u64));
                 self.sound.command(m);
             },
@@ -271,6 +456,37 @@ impl Desk {
         }
     }
 
+    // Capture the same messages as a user, in an isolated in-memory session.
+    fn capture(&mut self) {
+        match std::env::var("MERIDIAN_START").as_deref() {
+            Ok("launcher") => self.menu = "launcher",
+            Ok(mode @ ("shelf" | "mounted")) => {
+                self.peek();
+                self.event(&Data::map([
+                    ("action", "sound".into()),
+                    ("id", int(5)),
+                    ("op", "track".into()),
+                    ("track", int(2)),
+                ]));
+                self.event(&Data::map([("action", "stage".into())]));
+                if mode == "mounted" {
+                    self.cancel();
+                    let items = self.tray.as_ref().map(shelf::Tray::snapshot);
+                    if let Some(Data::List(items)) = items
+                        && let Some(id) = items.first().and_then(|item| item.get("item"))
+                    {
+                        self.event(&Data::map([
+                            ("action", "load".into()),
+                            ("item", id.clone()),
+                        ]));
+                        self.event(&Data::map([("action", "focus".into()), ("id", int(3))]));
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+
     fn snapshot(&self) -> Data {
         let l = &self.layout;
         let screens = l
@@ -308,12 +524,39 @@ impl Desk {
             ("split", l.dragging().into()),
             ("pulling", self.pulling.into()),
             ("sound", self.sound.snapshot()),
+            (
+                "tracks",
+                Data::List(sound::NAMES.iter().map(|name| Data::from(*name)).collect()),
+            ),
+            ("menu", self.menu.into()),
+            ("notice", self.notice.into()),
+            (
+                "items",
+                self.tray
+                    .as_ref()
+                    .map_or_else(|| Data::List(vec![]), shelf::Tray::snapshot),
+            ),
+            ("pinned", self.pinned.into()),
+            ("connected", self.controls.is_some().into()),
+            ("toolHeight", int(mount::HEIGHT)),
+            (
+                "tool",
+                self.controls
+                    .as_ref()
+                    .filter(|_| self.mounted_visible())
+                    .map_or(Data::Nil, mount::Controls::snapshot),
+            ),
         ])
     }
 }
 
 impl Native for Desk {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
+        if std::env::var_os("MOONFRAME_CAPTURE").is_none() {
+            self.restore(mount::folder());
+        } else {
+            self.capture();
+        }
         host.publish(self.snapshot());
         Ok(())
     }
@@ -323,12 +566,7 @@ impl Native for Desk {
     }
 
     fn tick(&mut self, host: &Handle) {
-        self.sound.poll();
-        if self
-            .layout
-            .visible_windows(SOUND)
-            .any(|w| w.id == WindowId(4) && w.clip.height > TAB)
-        {
+        if self.poll() {
             host.publish(self.snapshot());
         }
     }

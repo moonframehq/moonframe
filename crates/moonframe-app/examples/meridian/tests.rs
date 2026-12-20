@@ -230,8 +230,129 @@ fn drag_latency() {
     }
     times.sort();
     println!(
-        "300 drag steps, core dispatch through Luau tree, p50 {:?} p95 {:?} max {:?}",
-        times[150], times[285], times[299]
+        "300 drag steps, core dispatch through Luau tree, p50 {:?} p95 {:?} p99 {:?} max {:?}, {} over 8.33 ms",
+        times[150],
+        times[285],
+        times[297],
+        times[299],
+        times.iter().filter(|t| t.as_micros() > 8330).count()
     );
     assert_eq!(scene.desk.layout.offset_y(), 179);
+}
+
+#[test]
+fn launch_from_a_note_by_key_and_pointer_then_dismiss_without_rotating() {
+    let mut scene = Scene::open();
+    scene.key("3");
+    assert!(scene.input("press").focus);
+    scene.edit("press", "Keep this draft");
+    scene.key("l");
+    assert_eq!(scene.desk.menu, "launcher");
+    scene.key("escape");
+    assert_eq!(scene.desk.layout.focused(), Some(WindowId(3)));
+    scene.click("action", "launcher".into());
+    let recorder = scene
+        .pointer(|_, m| m.get("action") == Some(&"launch".into()) && m.get("id") == Some(&int(4)));
+    scene.press(&recorder, PointerPhase::Down, 0., 0.);
+    assert_eq!(scene.desk.layout.front(), Some(SOUND));
+    assert_eq!(scene.desk.layout.focused(), Some(WindowId(4)));
+    scene.key("l");
+    scene.key("3");
+    assert_eq!(scene.desk.menu, "");
+    assert_eq!(
+        scene.input("press").value.as_deref(),
+        Some("Keep this draft")
+    );
+}
+
+#[test]
+fn stage_then_change_selection_load_original_once_and_remove() {
+    let mut scene = Scene::open();
+    scene.key("k");
+    scene.click("track", int(2));
+    scene.click("action", "stage".into());
+    let load = scene.pointer(|_, m| m.get("action") == Some(&"load".into()));
+    let reference = load.press.as_ref().unwrap().get("item").unwrap().clone();
+    scene.key("escape");
+    assert!(scene.desk.layout.dragging());
+    scene.click("track", int(3));
+    scene.key("3");
+    assert_eq!(scene.desk.sound.track(), 2);
+    assert!(!scene.desk.pinned);
+    scene.key("b");
+    scene.click("action", "load".into());
+    assert_eq!(scene.desk.sound.track(), 1);
+    assert_eq!(scene.desk.layout.focused(), Some(WindowId(3)));
+    assert!(!scene.desk.needs_tick());
+    assert!(scene.desk.mounted_visible());
+    scene.key("b");
+    scene.click("action", "remove".into());
+    assert_eq!(
+        scene.desk.snapshot().get("items"),
+        Some(&Data::List(vec![]))
+    );
+    scene.key("escape");
+    let seek =
+        scene.pointer(|_, m| m.get("op") == Some(&"seek".into()) && m.get("mount").is_some());
+    scene.press(&seek, PointerPhase::Down, 0., 0.);
+    assert_eq!(scene.desk.sound.snapshot().get("ms"), Some(&int(8000)));
+    assert_eq!(scene.desk.layout.focused(), Some(WindowId(3)));
+    scene.press(&seek, PointerPhase::Down, -25., 0.);
+    assert_eq!(scene.desk.sound.snapshot().get("ms"), Some(&int(8000)));
+    scene.send(
+        None,
+        Data::map([("action", "load".into()), ("item", reference)]),
+    );
+    assert_eq!(scene.desk.sound.snapshot().get("ms"), Some(&int(8000)));
+    assert_eq!(scene.desk.notice, "Recording unavailable");
+}
+
+#[test]
+fn mount_is_live_in_both_views_and_inert_after_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = moonframe_desktop::private_folder(&root.path().join("meridian")).unwrap();
+    let mut scene = Scene::open();
+    scene.desk.restore(Some(dir.clone()));
+    scene.key("k");
+    scene.click("action", "pin".into());
+    scene.click("seek", true.into());
+    let projection = scene.desk.snapshot();
+    let tool = projection.get("tool").unwrap();
+    assert_eq!(tool.get("sound"), projection.get("sound"));
+    let stale =
+        scene.pointer(|_, m| m.get("op") == Some(&"stop".into()) && m.get("mount").is_some());
+    scene.click("action", "collapse".into());
+    assert_eq!(scene.desk.snapshot().get("tool"), Some(&Data::Nil));
+    scene.press(&stale, PointerPhase::Down, 0., 0.);
+    assert_eq!(scene.desk.sound.snapshot().get("ms"), Some(&int(8000)));
+    scene.click("action", "collapse".into());
+    let stop =
+        scene.pointer(|_, m| m.get("op") == Some(&"stop".into()) && m.get("mount").is_some());
+    scene.press(&stop, PointerPhase::Down, 0., 0.);
+    assert_eq!(scene.desk.sound.snapshot().get("ms"), Some(&int(0)));
+    scene.click("action", "close".into());
+    assert!(!mount::restore(&dir));
+    scene.click("action", "pin".into());
+    let seek =
+        scene.pointer(|_, m| m.get("op") == Some(&"seek".into()) && m.get("mount").is_some());
+    let files = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| std::fs::read(entry.unwrap().path()).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(files, [vec![b'1']]);
+    drop(scene);
+    let mut fresh = Scene::open();
+    fresh.desk.restore(Some(dir));
+    fresh.publish();
+    assert!(fresh.desk.pinned);
+    assert!(fresh.desk.controls.is_none());
+    assert_eq!(
+        fresh.desk.snapshot().get("items"),
+        Some(&Data::List(vec![]))
+    );
+    assert_eq!(fresh.desk.layout.focused(), Some(WindowId(1)));
+    fresh.click("action", "pin".into());
+    fresh.press(&seek, PointerPhase::Down, 0., 0.);
+    assert_eq!(fresh.desk.sound.snapshot().get("ms"), Some(&int(0)));
+    assert!(!fresh.desk.needs_tick());
 }
