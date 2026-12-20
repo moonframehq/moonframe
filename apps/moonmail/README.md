@@ -7,8 +7,8 @@
 <h1 align="center">Moonmail</h1>
 
 <p align="center">
-  A local-first mail client for macOS, built around Correspondence.<br>
-  Your archive stays on your Mac.
+  A local-first mail client for macOS and Linux, built around Correspondence.<br>
+  Your archive stays on your computer.
 </p>
 
 <p align="center">
@@ -28,13 +28,15 @@ is not affiliated with MailMate.
 ## Install
 
 Moonmail has no release yet, so build it from source. You need
-[rustup](https://rustup.rs), Xcode Command Line Tools and
-[Just](https://just.systems). The first build compiles Moonframe and GPUI and
+[rustup](https://rustup.rs), [Just](https://just.systems) and, on macOS, Xcode
+Command Line Tools. [On Linux](docs/guide.md#linux) has its requirements and
+limits. The first build compiles Moonframe and GPUI and
 can take several minutes.
 
 ```sh
 just demo    # 72 synthetic messages; no network or credentials
 just run     # your own archive, in ~/Library/Application Support/moonmail
+             # (~/.local/share/moonmail on Linux)
 just debug   # the same, with account logs in target/moonmail-debug.log
 just ci
 ```
@@ -89,7 +91,8 @@ just ci
 ## What it does
 
 - **Accounts**: as many as you like, over IMAP and SMTP. Fastmail, Gmail, Microsoft,
-  iCloud, Yahoo, AOL and custom servers, with credentials in macOS Keychain.
+  iCloud, Yahoo, AOL and custom servers, with credentials in macOS Keychain
+  or the Linux desktop's keyring.
   Fastmail and other JMAP servers, such as Stalwart, also support native JMAP sync and submission. [JMAP servers](docs/guide.md#jmap-servers), [setup and interop tests](docs/fastmail-testing.md).
 - **Sync**: folders, flags and keywords, by hand or on a timer, with original
   messages kept byte for byte.
@@ -119,7 +122,8 @@ just ci
 
 - It has not been proven against real accounts: tests use synthetic mail and a
   local mail server, so expect rough edges with your provider.
-- It runs on macOS only, and there is no signed release.
+- There is no signed release. Some features need macOS:
+  [Linux limits](docs/guide.md#linux).
 - Google sign-in uses a packaged or imported desktop OAuth client. Microsoft uses an imported client. Gmail also supports app passwords.
 - INBOX supports IMAP IDLE. Folder reconciliation supports CONDSTORE and QRESYNC. Million-message account performance is unmeasured.
 - POP3, Exchange (EWS) and Microsoft Graph are unsupported. Gmail supports label edits and shared bodies across folders.

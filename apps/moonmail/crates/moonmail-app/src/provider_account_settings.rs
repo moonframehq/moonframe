@@ -73,7 +73,7 @@ impl Certificates {
             .context("Show the server's certificate again, then choose to trust it")?;
         anyhow::ensure!(
             !found.system_trusted,
-            "macOS already trusts this certificate; no exception is needed"
+            "Your system already trusts this certificate; no exception is needed"
         );
         let pin = CertificatePin {
             host: found.host.to_ascii_lowercase(),

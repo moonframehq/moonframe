@@ -17,7 +17,7 @@ local function build(props)
 	end
 	local items = {
 		ui.text { "Server certificate", weight = "semibold", size = "small" },
-		ui.text { "The secure connection failed, possibly because macOS does not trust the server’s certificate. Moonmail sent no password. You can look at the certificate before deciding.", tone = "muted", size = "small" },
+		ui.text { "The secure connection failed, possibly because your system does not trust the server’s certificate. Moonmail sent no password. You can look at the certificate before deciding.", tone = "muted", size = "small" },
 		ui.row { justify = "end", layout_button { layout = layout, compact = true, label = if #found > 0 then "Fetch Again" else "Show Certificate…", msg = { action = "certificate_probe", email = email, provider = "other", config = props.config }, to = "provider:mail", disabled = busy } },
 	}
 	for _, certificate in found do
@@ -29,10 +29,10 @@ local function build(props)
 			field("Names", if #certificate.names > 0 then table.concat(certificate.names, ", ") else "none"),
 			field("Valid", certificate.not_before .. " – " .. certificate.not_after .. (if certificate.current then "" else " · not valid now")),
 			field("SHA-256", certificate.sha256),
-			if certificate.system_trusted then ui.text { "macOS trusts this certificate; no exception is needed.", tone = "muted", size = "small" }
+			if certificate.system_trusted then ui.text { "Your system trusts this certificate; no exception is needed.", tone = "muted", size = "small" }
 			elseif trusted then ui.text { "Trusted for " .. email .. " on " .. certificate.host .. ". Connect again to finish.", tone = "accent", size = "small" }
 			else ui.column { gap = "small",
-				ui.text { "macOS does not trust it: " .. (if certificate.system_error ~= "" then certificate.system_error else "unknown reason") .. ". Trust it only if you know this server uses this exact certificate, such as a self-signed one on your own server. Moonmail will then refuse any other certificate from " .. certificate.host .. ", and still never connects without TLS.", tone = "danger", size = "small" },
+				ui.text { "Your system does not trust it: " .. (if certificate.system_error ~= "" then certificate.system_error else "unknown reason") .. ". Trust it only if you know this server uses this exact certificate, such as a self-signed one on your own server. Moonmail will then refuse any other certificate from " .. certificate.host .. ", and still never connects without TLS.", tone = "danger", size = "small" },
 				ui.row { justify = "end", layout_button { layout = layout, compact = true, variant = "warn", label = "Trust This Certificate for This Account", msg = { action = "certificate_trust", email = email, host = certificate.host, sha256 = certificate.sha256 }, to = "provider:mail", disabled = busy } },
 			},
 		})
