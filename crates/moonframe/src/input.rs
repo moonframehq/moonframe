@@ -543,6 +543,11 @@ impl Inputs {
             .map(|editor| editor.value(cx).to_string())
     }
 
+    #[cfg(all(test, unix, feature = "markdown", feature = "desktop"))]
+    pub(crate) fn test_field(&self, owner: &str, id: &str) -> Option<Editor> {
+        self.drawn(owner, id)
+    }
+
     /// The editor of the field `id` drawn by `owner`, while it is drawn.
     fn drawn(&self, owner: &str, id: &str) -> Option<Editor> {
         let registry = self.0.borrow();
