@@ -3552,6 +3552,17 @@ visible range with the list's own `revision`. Page only at the current revision.
 Keep a selection by item ID, read its row from each snapshot, and select nothing
 when it is lost. Only `CollectionAnchor` may be persisted, and it grants nothing.
 
+**Scoped desktop search.** On a worker, build one `DesktopSearch` per
+audience from the current `DesktopRuntime`. Explicitly include admitted
+apps, staged objects, commands the recipient already holds and bounded
+windows of search-enabled collections. For a host that already owns the
+visible rows, `search_projection` ranks just those rows. Its caller must
+remove revoked entries and revalidate targets. Keep identities in Rust.
+Send display text and short-lived selection keys to Luau. Drop outdated
+query replies, clear results on revocation and recheck the exact selection
+before activation. A result never grants permission. See
+[desktop search](../../../docs/desktop-search.md).
+
 **Cargo features: keep every default.** An app on the library (a Rust
 crate depending on `moonframe`) keeps Moonframe's default features: they
 are how its users change it, with Developer Mode (`studio`), Make it yours
