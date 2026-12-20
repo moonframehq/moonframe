@@ -397,7 +397,7 @@ return mod {
 				group(
 					row("Message list layout", "Left shows cards beside the reader; Top shows a MailMate-style table above the reader.", segmented(ui_layout, { { "left", "Left" }, { "top", "Top" }, { "automatic", "Preset" } }, list_position, nil, 62, "list_position")),
 					hairline(),
-					if mail.web_view == false then nil else row("Message renderer", "Native uses GPUI. WebKit preserves more of the sender’s layout.", layout_segmented {
+					if mail.web_view == false then nil else row("Message renderer", "Native draws HTML directly in GPUI via litehtml. WebKit uses the system web view.", layout_segmented {
 						layout = ui_layout, compact = true, selected = v.reader_renderer, item_width = 68,
 						options = {
 							{ id = "native", label = "Native", msg = { field = "reader_renderer", value = "native" } },
