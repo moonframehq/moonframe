@@ -120,18 +120,21 @@ impl Inventory {
                 "Incomplete Maildir at {}",
                 path.display()
             );
-            let relative = path
-                .strip_prefix(root)?
+            let relative_path = path.strip_prefix(root)?;
+            let relative = relative_path
                 .to_str()
                 .context("Maildir folder name must be UTF-8")?;
             let folder = if relative.is_empty() {
                 "INBOX".to_owned()
             } else {
-                relative
-                    .split(['/', '\\'])
-                    .map(|part| {
-                        part.strip_prefix('.')
-                            .map_or_else(|| part.to_owned(), |s| s.replace('.', "/"))
+                relative_path
+                    .components()
+                    .map(|component| {
+                        let part = component.as_os_str().to_string_lossy();
+                        match part.strip_prefix('.') {
+                            Some(s) => s.replace('.', "/"),
+                            None => part.into_owned(),
+                        }
                     })
                     .collect::<Vec<_>>()
                     .join("/")
