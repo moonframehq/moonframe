@@ -95,6 +95,7 @@ impl UndoPayload {
                         operation_id: entry.operation_id,
                         from_mailbox: entry.from_mailbox,
                         to_mailbox: entry.to_mailbox,
+                        destination_existed: false,
                     })
                     .collect(),
             },

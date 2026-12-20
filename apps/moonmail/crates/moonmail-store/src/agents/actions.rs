@@ -449,6 +449,7 @@ mod tests {
                             operation_id: Some(999),
                             from_mailbox: 1,
                             to_mailbox: 2,
+                            destination_existed: false,
                         }],
                     },
                 )

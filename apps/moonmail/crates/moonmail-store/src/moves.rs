@@ -55,6 +55,8 @@ pub struct MoveRecord {
     pub operation_id: Option<i64>,
     pub from_mailbox: i64,
     pub to_mailbox: i64,
+    /// True when a local move merged into an already-present destination copy.
+    pub destination_existed: bool,
 }
 
 impl Archive {
@@ -588,9 +590,9 @@ pub(crate) fn transfer_one_detailed(
             "Message already has a pending or uncertain move; inspect Mail operations",
         ));
     }
-    let operation_id = if let Some(uid) = uid {
+    let (operation_id, destination_existed) = if let Some(uid) = uid {
         transaction.execute("INSERT INTO move_operations(message_id,source_id,destination_id,epoch,uid,state,kind) VALUES (?1,?2,?3,?4,?5,'queued',?6)", params![id.0 as i64,source,destination,epoch,uid,if copy {"copy"}else{"move"}])?;
-        Some(transaction.last_insert_rowid())
+        (Some(transaction.last_insert_rowid()), false)
     } else {
         let present: bool = transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM occurrences WHERE mailbox_id=?1 AND message_id=?2)",
@@ -619,12 +621,13 @@ pub(crate) fn transfer_one_detailed(
         if !present {
             crate::rules::on_entry(transaction, destination, id)?;
         }
-        None
+        (None, present)
     };
     Ok(Some(MoveRecord {
         message_id: id,
         operation_id,
         from_mailbox: *source,
         to_mailbox: destination,
+        destination_existed,
     }))
 }

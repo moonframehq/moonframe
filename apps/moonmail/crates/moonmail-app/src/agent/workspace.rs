@@ -78,6 +78,10 @@ fn ensure_assistant_key(root: &Path) -> Result<Option<PathBuf>> {
             Ok(Some(path))
         },
         None => {
+            if archive.assistant_dismissed()? {
+                remove_assistant_key_file(root);
+                return Ok(None);
+            }
             let accounts = known_accounts(root, &archive)?;
             let (_, secret) =
                 archive.create_agent(BUILTIN_ASSISTANT_NAME, AgentPreset::ReadOnly, &accounts)?;

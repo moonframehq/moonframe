@@ -127,6 +127,9 @@ pub fn call(
             }
             let from_arg = args.integer("from")?;
             let (count, records) = archive.queue_moves_detailed(&ids, from_arg, move_target)?;
+            let merged_local_copy = records
+                .iter()
+                .any(|record| record.operation_id.is_none() && record.destination_existed);
             let move_undos: Vec<MoveUndoEntry> = records
                 .into_iter()
                 .map(|record| MoveUndoEntry {
@@ -136,10 +139,11 @@ pub fn call(
                     to_mailbox: record.to_mailbox,
                 })
                 .collect();
-            let undo = (!move_undos.is_empty()).then_some(UndoPayload::Move {
-                moves: move_undos,
-                was_trash: is_trash,
-            });
+            let undo =
+                (!move_undos.is_empty() && !merged_local_copy).then_some(UndoPayload::Move {
+                    moves: move_undos,
+                    was_trash: is_trash,
+                });
             WriteOutcome {
                 value: json!({ "moved": count, "note": "Moved locally; the server follows when the app syncs" }),
                 summary: format!("Moved {count} message(s) to {to}"),

@@ -539,4 +539,80 @@ mod tests {
         assert!(row.reversible);
         Ok(())
     }
+
+    #[test]
+    fn removed_assistant_stays_disabled_and_merged_local_move_is_not_reversible() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let blobs = FileBlobs::new(dir.path());
+        let parser = moonmail_mime::StalwartParser::default();
+        let mut archive = Archive::open(dir.path())?;
+        let folder_a = archive.mailbox("local", "FolderA")?;
+        let folder_b = archive.mailbox("local", "FolderB")?;
+        let msg = archive.ingest(
+            &parser,
+            &blobs,
+            IncomingMessage {
+                account: "local",
+                mailbox: folder_a,
+                origin: "local:copy-merge",
+                epoch: 0,
+                uid: None,
+                seen: false,
+                starred: false,
+                received_at: 1_700_000_000,
+                raw: b"Message-ID: <cm@local>\r\nFrom: a@local\r\nSubject: CopyMerge\r\n\r\nhi",
+            },
+        )?;
+        let (_, key) = archive.create_agent("LocalMover", AgentPreset::Full, &["local".into()])?;
+        drop(archive);
+
+        // 1. Provision Assistant, then delete it -> subsequent prepare() must NOT recreate it!
+        crate::agent::workspace::prepare(dir.path(), true)?;
+        assert!(
+            crate::agent::workspace::assistant_key_path(dir.path()).exists(),
+            "first launch provisions assistant"
+        );
+        Archive::open(dir.path())?.delete_agent(crate::agent::workspace::BUILTIN_ASSISTANT_NAME)?;
+        crate::agent::workspace::remove_assistant_key_file(dir.path());
+        crate::agent::workspace::prepare(dir.path(), true)?;
+        assert!(
+            !crate::agent::workspace::assistant_key_path(dir.path()).exists(),
+            "removed assistant must not be re-provisioned on next launch"
+        );
+        assert!(
+            Archive::open(dir.path())?
+                .agent_by_id_or_name(crate::agent::workspace::BUILTIN_ASSISTANT_NAME)?
+                .is_none()
+        );
+
+        // 2. Copy local msg A -> B, then move A -> B -> merges into existing B, so NOT reversible!
+        call(
+            dir.path(),
+            &key,
+            "copy",
+            json!({"ids": [msg.0], "from": folder_a, "to": folder_b}),
+        )?;
+        assert_eq!(
+            Archive::open(dir.path())?.message_mailbox_ids(msg)?,
+            vec![folder_a, folder_b]
+        );
+        let merged = call(
+            dir.path(),
+            &key,
+            "move",
+            json!({"ids": [msg.0], "from": folder_a, "to": folder_b}),
+        )?;
+        assert_eq!(
+            merged["reversible"], false,
+            "merging into an existing destination copy must not be marked reversible"
+        );
+        let action_id = merged["action_id"].as_str().context("action_id")?;
+        assert!(call(dir.path(), &key, "undo", json!({"action_id": action_id})).is_err());
+        assert_eq!(
+            Archive::open(dir.path())?.message_mailbox_ids(msg)?,
+            vec![folder_b],
+            "existing destination copy B remains intact"
+        );
+        Ok(())
+    }
 }

@@ -415,6 +415,31 @@ impl Archive {
         Ok(())
     }
 
+    /// True if the user explicitly removed the built-in `"Moonmail Assistant"`
+    /// agent so startup must never auto-provision it again.
+    pub fn assistant_dismissed(&self) -> Result<bool> {
+        let dismissed: i64 = self
+            .connection
+            .query_row(
+                "SELECT assistant_dismissed FROM agent_settings WHERE singleton=1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(0);
+        Ok(dismissed != 0)
+    }
+
+    /// Record whether auto-provisioning of the built-in Assistant is dismissed.
+    pub fn set_assistant_dismissed(&self, dismissed: bool) -> Result<()> {
+        self.connection.execute(
+            "INSERT INTO agent_settings(singleton, enabled, assistant_dismissed) VALUES (1, 1, ?1)
+             ON CONFLICT(singleton) DO UPDATE SET assistant_dismissed=excluded.assistant_dismissed",
+            [i64::from(dismissed)],
+        )?;
+        Ok(())
+    }
+
     /// Create a new agent with a random `mmk_*` key (returned once in `SecretString`)
     /// and seed `accounts` with `preset` (defaulting to read-only).
     pub fn create_agent(
@@ -456,6 +481,13 @@ impl Archive {
             tx.execute(
                 "INSERT OR REPLACE INTO agent_permissions(agent_id,account,capabilities) VALUES (?1,?2,?3)",
                 params![id, account, i64::from(caps.bits())],
+            )?;
+        }
+        if name == "Moonmail Assistant" {
+            tx.execute(
+                "INSERT INTO agent_settings(singleton, enabled, assistant_dismissed) VALUES (1, 1, 0)
+                 ON CONFLICT(singleton) DO UPDATE SET assistant_dismissed=0",
+                [],
             )?;
         }
         tx.commit()?;
@@ -502,12 +534,17 @@ impl Archive {
     }
 
     /// Permanently delete an agent key and its per-account permissions.
+    /// Deleting `"Moonmail Assistant"` persists a dismissal flag so startup
+    /// never silently re-provisions it.
     pub fn delete_agent(&self, id_or_name: &str) -> Result<()> {
         let existing = self
             .agent_by_id_or_name(id_or_name)?
             .ok_or(Error::Invalid("No agent with that ID or name"))?;
         self.connection
             .execute("DELETE FROM agent_keys WHERE id=?1", [&existing.id])?;
+        if existing.name == "Moonmail Assistant" {
+            self.set_assistant_dismissed(true)?;
+        }
         Ok(())
     }
 
