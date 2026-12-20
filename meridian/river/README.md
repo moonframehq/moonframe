@@ -1,7 +1,9 @@
 # Meridian on nested River
 
-This is a Linux test window manager with a single screen on the first logical
-output. The standalone Cargo workspace depends on `../../crates/meridian-layout`.
+This Linux test window manager uses the first logical output. By default it
+tiles one screen (M03). Pass `--screens` for two live screens (M04).
+See [pulling a screen](#pulling-a-screen) for controls and known limitations.
+The standalone Cargo workspace depends on `../../crates/meridian-layout`.
 All Wayland dependencies are Linux-only and local to this workspace. Moonframe
 does not start River or link this binary.
 
@@ -10,7 +12,7 @@ does not start River or link this binary.
 From the checkout root with Docker running and an unused destination path:
 
 ```sh
-sh meridian/river/docker-smoke.sh /tmp/meridian-m03-results
+sh meridian/river/docker-smoke.sh /tmp/meridian-m04-results
 ```
 
 The runner copies the root Cargo manifest, portable layout crate and River
@@ -23,7 +25,7 @@ access during setup. Edge rolls forward, so keep the generated `packages.txt`
 when comparing runs. If River 0.5.2-r0 ages out of edge, supply a mirror of
 the matching packages or revalidate the version and protocol before updating
 the recipe. The runner mounts no host paths, display sockets or devices.
-It uses a fresh `meridian-m03-<pid>` container and removes it on exit.
+It uses a fresh `meridian-m04-<pid>` container and removes it on exit.
 
 On Linux with those tools already installed, and Rust 1.100 or newer,
 run these commands from `meridian/river`.
@@ -33,7 +35,11 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --locked
-python3 smoke.py "${CARGO_TARGET_DIR:-target}/debug/meridian-river" /tmp/meridian-m03-session
+binary="${CARGO_TARGET_DIR:-target}/debug/meridian-river"
+python3 smoke.py "$binary" /tmp/meridian-m03-session
+sh build-pointer.sh
+python3 smoke.py "$binary" /tmp/meridian-m04-foot foot
+python3 smoke.py "$binary" /tmp/meridian-m04-gtk gtk
 ```
 
 Use a new evidence directory each time. The Python harness creates its own
@@ -74,7 +80,7 @@ River Classic has no compatible manager global.
   The harness terminates its own child groups and removes the private runtime
   on success, timeout, exception or handled termination.
 
-## Evidence
+## Single-screen evidence
 
 The Docker result has `packages.txt` and a `session/` directory. Start with
 `wm.log` and `pair.png`. The Python test checks the following independently:
@@ -117,7 +123,7 @@ This exercises a single output and shared focus across seats. It does not
 validate hardware presentation timing, hotplug, pointer gestures, independent
 multi-seat focus, popups, fullscreen, drag and drop or the pull-down shell.
 
-## Captured session
+## Single-screen captures
 
 These are the inner 1280 × 720 output from the Linux arm64 smoke run.
 Each client echoes what its keyboard received. The first terminal regains
@@ -125,3 +131,101 @@ focus and gets the whole output when the second exits.
 
 ![Two mapped clients](../../docs/screenshots/meridian-river/pair.png)
 ![Input returned to the first client](../../docs/screenshots/meridian-river/restored.png)
+
+## Pulling a screen
+
+Use the same isolated supervisor and pass `--screens` to the WM on its
+connected socket. The smoke uses a virtual pointer on headless Weston.
+For hands-on testing in a private nested session with a pointer and keyboard,
+open two clients. The first goes on Desk, the second behind it on Studio.
+Further windows tile on the less populated screen, with ties going to Desk.
+A new window behind a fully covered screen cannot take keyboard focus.
+Closing the last window on a screen removes that screen.
+
+- Hold the middle button anywhere and move down. Reverse to move back up.
+  River reports cumulative logical movement. M01 clamps it and snaps back
+  on release below half height, or rotates at half height and above.
+- To cancel even past halfway, release at least 96 logical pixels left of
+  where you pressed. To leave a partial opening, release at least 96 pixels
+  right of the press. Start near the middle to leave room on either side.
+- While parked, click either screen to focus it, type or drag between apps.
+  Middle-drag again to adjust the existing offset, cancel or complete the turn.
+  Middle paste is reserved only while both screens are populated.
+- River removes pointer focus during an operation. Parking ends that operation
+  and keeps M01's partial drag. A changed logical output rectangle, loss of
+  the operating seat or removal of a participating screen cancels motion.
+
+Only the WM negotiates the binding. The clients keep their original surfaces.
+During motion the adapter uses M01's back-to-front views and sends node
+positions and window-local clips together in the render sequence. It hides
+fully covered windows because a zero-size clip turns clipping off. Moving the
+seam does not renegotiate client dimensions. River routes actual surface hits
+and sends window interactions to the WM for focus. This preserves client input
+regions, cell rounding and surface-specific grabs.
+
+## Live evidence and limits
+
+The Docker command above runs all three sessions. Compare `foot/wm.log` with
+`foot/Artwork.log` and `foot/Studio.log`. The driver sends real
+`zwlr_virtual_pointer_v1` events. Keep a keyboard attached in headless tests.
+With only the virtual pointer after wtype exited, River 0.5.2 delivered the
+middle press to foot instead of matching the binding.
+
+**Terminals and subsurfaces.** Inspect `down.png`, `reverse.png` and
+`cancel.png`, then `pull.png`. At y=311 the exposed terminal is green.
+At y=312 the translated foot title bar starts and its blue content follows
+at y=338. The trace includes foot's synchronized subsurfaces. The test
+checks a real click and keyboard line in Studio, promotes it, then closes
+it mid-operation and verifies the surviving terminal receives input.
+This covers foot's decorations. Arbitrary out-of-bounds child trees remain
+untested.
+
+![Click and keyboard input on the exposed terminal](../../docs/screenshots/meridian-river/pull.png)
+
+**Scale and drag target.** The GTK run uses wlr-randr to set 2× on the
+1280 × 720 output. The WM receives 640 × 360 and parks at logical y=156.
+Click Studio first, then left-drag into Artwork. The two GTK processes
+exchange `Nightfall` via a Wayland data-device text offer. Physical
+(240, 490) lands at Artwork-local (120, 89). See `gtk/Artwork.log` for
+the drop and `gtk/Studio.log` for the source. This exercises text between
+clients at integer scale. File transfer, fractional scale, multiple outputs,
+independent seat focus and dragging during a WM grab remain outside this test.
+
+![GTK text drop at twice the logical resolution](../../docs/screenshots/meridian-river/drop.png)
+
+**First drag on an unfocused source.** In the GTK scenario remove the
+first left click and focus wait after `point(160, 120)`. On GTK 3.24.52
+the initial button press had serial 34, keyboard entry had serial 36,
+and GTK used 36 for `start_drag`. River cancelled that offer. Clicking to
+focus before the drag produced the matching press serial and a successful
+drop. Compare serials within one run, as they vary. The WM has no request
+to rewrite a client's drag serial.
+
+**Popups can escape.** Right-click Studio at physical (180, 260) while
+parked. The grabbed xdg-popup extends below y=312. Clicking (250, 342)
+activates Properties in Studio over the blue Artwork area. The test checks
+this limitation in both pixels and the client log. River 0.5.2 exposes no
+separate popup node or clip to this WM. The seam cannot serve as an input
+isolation boundary. Recheck this case when changing compositor versions.
+
+![Studio popup crossing into Artwork](../../docs/screenshots/meridian-river/popup.png)
+
+**Fullscreen.** Press F in the focused Artwork GTK fixture. The client trace
+shows `set_fullscreen`, the WM logs the declined request and the same client
+still moves and clips. The WM advertises no fullscreen capability and never
+grants the request. River's `fullscreen` ignores position and clipping, as
+specified in the vendored XML. Supporting true fullscreen would require a
+separate mode that suspends pulls.
+
+## Measuring the adapter
+
+Run `python3 smoke.py "$binary" /tmp/meridian-focus bench` after building
+the pointer helper. Use the same harness with each binary, fresh paths and
+the same machine. It alternates 100 real clicks between two tiled terminals
+in the original single-screen mode. The `foot` scenario measures 100 pointer
+deltas separately. Both report p50/p95/p99 and counts over 8.33 ms using
+wayland-client debug timestamps from the incoming interaction or delta to
+the outgoing render_finish request. This includes protocol sequencing and
+trace overhead. Samples are spaced to separate events. They measure neither
+input-to-display latency nor sustained frame rate. The nested pixman run
+provides no hardware presentation or idle power measurements.
