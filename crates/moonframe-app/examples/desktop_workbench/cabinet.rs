@@ -69,16 +69,34 @@ impl Catalog {
         self.rows.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn send_listing(&self, ui: &Handle) {
-        let message = self
-            .latest
+    pub fn revision(&self) -> i64 {
+        self.latest.lock().unwrap_or_else(PoisonError::into_inner).0
+    }
+
+    pub fn latest(&self) -> Option<Data> {
+        self.latest
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .1
-            .clone();
-        if let Some(message) = message {
+            .clone()
+    }
+
+    pub fn send_listing(&self, ui: &Handle) {
+        if let Some(message) = self.latest() {
             ui.send(SHELL, message);
         }
+    }
+
+    pub fn changed(&self, ui: &Handle, listing: Option<Data>) {
+        let revision = {
+            let mut latest = self.latest.lock().unwrap_or_else(PoisonError::into_inner);
+            latest.0 += 1;
+            if listing.is_some() {
+                latest.1 = listing;
+            }
+            latest.0
+        };
+        ui.publish(revision.into());
     }
 
     pub fn selected(&self, key: &str) -> Result<Row, Error> {
@@ -183,16 +201,7 @@ impl Catalog {
                     };
                     // A native start can precede the shell. Publish a retained
                     // revision only, then send the listing privately on request.
-                    let revision = {
-                        let mut latest = catalog
-                            .latest
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner);
-                        latest.0 += 1;
-                        latest.1 = Some(message);
-                        latest.0
-                    };
-                    ui.publish(revision.into());
+                    catalog.changed(&ui, Some(message));
                 }
             }),
         );

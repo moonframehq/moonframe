@@ -25,7 +25,7 @@ version      = "0.1.0"
 [workspace.dependencies]
 ammonia                  = "4"
 anyhow                   = "1"
-base64                   = "0.22"
+base64                   = "0.23"
 cc                       = "1"
 chrono                   = { default-features = false, features = ["clock", "std"], version = "0.4" }
 chrono-tz                = "0.10"
@@ -34,6 +34,7 @@ criterion                = "0.8"
 css-inline               = { default-features = false, version = "0.25" }
 flate2                   = "1"
 fs2                      = "0.4"
+herdr-credentials        = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-credentials", rev = "d68e0cc74f2d54a6e6db43b9f1f5640718e70942" }
 html2text                = "0.16"
 image                    = { default-features = false, features = ["gif", "jpeg", "png", "webp"], version = "0.25" }
 imap                     = "=3.0.0-alpha.15"
@@ -45,7 +46,7 @@ mail-builder             = "2"
 mail-parser              = { features = ["full_encoding"], version = "1.0.1" }
 mail-send                = { default-features = false, features = ["aws_lc_rs", "tls12"], version = "0.7" }
 mailparse                = "0.18"
-markdown                 = "1"
+markdown                 = "1.0"
 moonframe                = { default-features = false, features = ["acp", "browser", "chat", "dock", "markdown", "status-item", "studio"], path = "../../crates/moonframe" }
 moonmail-calendar        = { path = "crates/moonmail-calendar" }
 moonmail-core            = { path = "crates/moonmail-core" }
@@ -65,8 +66,8 @@ regex                    = "1"
 reqwest                  = { default-features = false, features = ["blocking", "json", "rustls-tls"], version = "0.12" }
 roxmltree                = "0.21"
 rpassword                = "7"
-rusqlite                 = { features = ["bundled"], version = "0.41.0" }
-rustix                   = { features = ["fs", "process"], version = "1" }
+rusqlite                 = { features = ["bundled"], version = "0.41" }
+rustix                   = { features = ["fs", "process"], version = "1.1" }
 rustls                   = { default-features = false, features = ["aws_lc_rs", "std", "tls12"], version = "0.23" }
 rustls-platform-verifier = "0.7"
 secrecy                  = { features = ["serde"], version = "0.10" }
@@ -79,11 +80,11 @@ smtp-proto               = "0.2.5"
 tempfile                 = "3"
 thiserror                = "2"
 time                     = { features = ["formatting", "parsing"], version = "0.3" }
-tokio                    = { features = ["net", "rt-multi-thread", "sync", "time"], version = "1" }
+tokio                    = { features = ["net", "rt-multi-thread", "sync", "time"], version = "1.54" }
 tokio-rustls             = { default-features = false, features = ["aws_lc_rs", "tls12"], version = "0.26" }
 toml                     = "1"
 tracing                  = "0.1"
-url                      = "2"
+url                      = "2.5"
 uuid                     = { features = ["v4"], version = "1" }
 x509-parser              = { default-features = false, version = "0.18" }
 

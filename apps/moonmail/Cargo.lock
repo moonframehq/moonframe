@@ -5866,7 +5866,7 @@ version = "0.1.0"
 dependencies = [
  "ammonia",
  "anyhow",
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "core-text",
  "css-inline",
@@ -5942,7 +5942,7 @@ dependencies = [
 name = "moonmail-crypto"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "mail-builder",
  "mailparse",
  "moonmail-core",
@@ -5970,7 +5970,7 @@ dependencies = [
 name = "moonmail-network"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "fs2",
  "imap",
@@ -5997,6 +5997,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "sheprd-credentials",
  "tempfile",
  "thiserror 2.0.21",
  "time",
@@ -6012,7 +6013,7 @@ dependencies = [
 name = "moonmail-render"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "cc",
  "image",
  "percent-encoding",
@@ -6055,7 +6056,7 @@ dependencies = [
 name = "moonmail-test-maild"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "imap-codec",
  "rcgen",
  "rustls",

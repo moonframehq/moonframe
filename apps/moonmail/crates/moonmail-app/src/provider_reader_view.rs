@@ -32,7 +32,6 @@ pub(super) struct ReaderView {
     unsubscribe_status: String,
     inspecting: Option<(MessageId, Receiver<Inspection>)>,
     safety_copied: bool,
-    safety_copy_error: String,
 }
 
 impl Default for ReaderView {
@@ -47,7 +46,6 @@ impl Default for ReaderView {
             unsubscribe_status: String::new(),
             inspecting: None,
             safety_copied: false,
-            safety_copy_error: String::new(),
         }
     }
 }
@@ -78,21 +76,8 @@ impl ReaderView {
         self.safety_copied
     }
 
-    pub(super) fn safety_copy_error(&self) -> &str {
-        &self.safety_copy_error
-    }
-
-    pub(super) fn set_safety_copy_result(&mut self, result: std::result::Result<(), String>) {
-        match result {
-            Ok(()) => {
-                self.safety_copied = true;
-                self.safety_copy_error.clear();
-            },
-            Err(error) => {
-                self.safety_copied = false;
-                self.safety_copy_error = error;
-            },
-        }
+    pub(super) fn set_safety_copied(&mut self) {
+        self.safety_copied = true;
     }
 }
 

@@ -111,7 +111,7 @@ impl NativeDocument {
             html: Arc::clone(&self.html),
             user_css: Arc::from(""),
             cid_images: Arc::new(HashMap::new()),
-            default_font_family: self.font.family.clone(),
+            default_font_family: crate::fonts::family(&self.font.family).to_owned(),
             default_font_size: f32::from(self.font.size),
             viewport_width: width.max(1.0),
             viewport_height: height.max(1.0),

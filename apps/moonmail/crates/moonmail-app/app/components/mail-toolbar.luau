@@ -3,6 +3,8 @@
 -- "separator" splits the items into groups: a divider in MailMate, a capsule
 -- in Mail.app, a square group in Moonmail.
 
+local hint = use "shortcut-hint"
+
 local function items(mail, ctx)
 	local selected, muted = mail.selected, mail.selected_muted == true
 	local sync = ctx.sync or mail
@@ -12,7 +14,7 @@ local function items(mail, ctx)
 	local sync_tip = if syncing and sync_active then "Syncing… · Click to Stop Sync"
 		elseif syncing then "Live sync active · Click to Stop Sync"
 		else "Sync · ⌘R"
-	return {
+	local catalog = {
 		back = { icon = "chevron-left", tip = "Back · ⌘[", msg = { action = "history_back" }, disabled = not mail.history_back, quiet = true },
 		forward = { icon = "chevron-right", tip = "Forward · ⌘]", msg = { action = "history_forward" }, disabled = not mail.history_forward, quiet = true },
 		previous = { icon = "chevron-up", tip = "Previous message · ⌘↑", msg = { action = "move", value = "up" }, local_msg = true, quiet = true },
@@ -45,6 +47,8 @@ local function items(mail, ctx)
 			sync_hovered = syncing and ctx.sync_hovered == true,
 		},
 	}
+	for _, item in catalog do item.tip = hint { item.tip, mail = mail } end
+	return catalog
 end
 
 local SIZES = {
@@ -105,20 +109,20 @@ local function button(layout, item)
 end
 
 -- Compose alone in a group keeps each layout's prominent compose button.
-local function compose_button(layout)
+local function compose_button(layout, tip)
 	if layout == "moonmail" then
-		return ui.row { height = 30, shrink = false, align = "center", class = "mail-compose-accent", tooltip = "Compose · ⌘N", msg = "compose",
+		return ui.row { height = 30, shrink = false, align = "center", class = "mail-compose-accent", tooltip = tip, msg = "compose",
 			ui.icon { name = "square-pen", style = { font_size = 14, color = "#ffffff" } },
 			ui.text { "Compose", style = { font_size = 12, weight = "semibold", color = "#ffffff" } },
 		}
 	end
-	return ui.row { width = 32, height = 32, shrink = false, align = "center", justify = "center", class = "mail-circle-btn", tooltip = "Compose · ⌘N", msg = "compose",
+	return ui.row { width = 32, height = 32, shrink = false, align = "center", justify = "center", class = "mail-circle-btn", tooltip = tip, msg = "compose",
 		ui.icon { name = "square-pen", style = { font_size = 15 } },
 	}
 end
 
 local function group(layout, ids, catalog)
-	if #ids == 1 and ids[1] == "compose" and layout ~= "mailmate" then return compose_button(layout) end
+	if #ids == 1 and ids[1] == "compose" and layout ~= "mailmate" then return compose_button(layout, catalog.compose.tip) end
 	local children = {}
 	for index, id in ids do
 		if layout == "mail" and index > 1 then table.insert(children, ui.row { width = 1, height = 14, shrink = false, class = "mail-capsule-sep" }) end

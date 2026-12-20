@@ -77,6 +77,7 @@ pub struct DesktopRuntime {
     installed: BTreeMap<AppId, Installed>,
     running: BTreeMap<InstanceId, AppLease>,
     owners: BTreeMap<(HostId, ProviderId), OwnerLease>,
+    search_session: uuid::Uuid,
     closed: bool,
 }
 
@@ -89,6 +90,7 @@ impl DesktopRuntime {
             installed: BTreeMap::new(),
             running: BTreeMap::new(),
             owners: BTreeMap::new(),
+            search_session: uuid::Uuid::new_v4(),
             closed: false,
         }
     }
@@ -105,7 +107,17 @@ impl DesktopRuntime {
         &self.shelf
     }
 
-    fn active(&self) -> Result<(), Error> {
+    pub(crate) fn search_session(&self) -> uuid::Uuid {
+        self.search_session
+    }
+
+    pub(crate) fn search_title(&self, app: &AppId) -> Result<&str, Error> {
+        let installed = self.installed.get(app).ok_or(Error::Denied)?;
+        installed.verify()?;
+        Ok(&installed.manifest.title)
+    }
+
+    pub(crate) fn active(&self) -> Result<(), Error> {
         if self.closed {
             return Err(Error::Unavailable);
         }
@@ -337,6 +349,7 @@ impl DesktopRuntime {
             resolved.source,
         )?;
         self.shelf.verify_unchanged(&token)?;
+        grant.bind_selection(token);
         Ok(grant)
     }
 

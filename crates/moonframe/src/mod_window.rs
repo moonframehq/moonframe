@@ -114,7 +114,7 @@ impl ModWindow {
             }),
             window_decorations: hidden.then_some(WindowDecorations::Client),
             app_owns_titlebar_drag: hidden,
-            app_id: Some(crate::APP_ID.into()),
+            app_id: Some(crate::app_id()),
             kind: if panel {
                 WindowKind::PopUp
             } else {

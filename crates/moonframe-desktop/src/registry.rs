@@ -328,6 +328,8 @@ impl Registry {
         let permission = Arc::new(Permission {
             revoked: Arc::new(AtomicBool::new(false)),
             used: AtomicBool::new(false),
+            selection: Default::default(),
+            search_id: Default::default(),
             source,
         });
         epoch
@@ -389,6 +391,8 @@ impl Drop for Registration {
 }
 
 struct Permission {
+    selection: std::sync::OnceLock<Box<crate::shelf::ResolveToken>>,
+    search_id: std::sync::OnceLock<Uuid>,
     source: Option<Arc<dyn ObjectSource>>,
     revoked: Arc<AtomicBool>,
     used: AtomicBool,
@@ -399,6 +403,38 @@ pub struct Grant {
     session: Weak<Session>,
     key: (CommandRef, Option<ObjectRef>),
     permission: Arc<Permission>,
+}
+
+impl Grant {
+    pub(crate) fn bind_selection(&self, token: crate::shelf::ResolveToken) {
+        self.permission.selection.get_or_init(|| Box::new(token));
+    }
+}
+
+// A weak reference to one exact grant. A later grant with the same key
+// cannot revive a command row. Do not keep a client or an input alive.
+pub(crate) struct SearchOffer {
+    session: Weak<Session>,
+    permission: Weak<Permission>,
+}
+
+impl SearchOffer {
+    pub(crate) fn check(&self, target: &CommandRef) -> Result<(), Error> {
+        let session = self.session.upgrade().ok_or(Error::Stale)?;
+        let permission = self.permission.upgrade().ok_or(Error::Stale)?;
+        let store = lock(&session.shared.store);
+        if permission.revoked.load(Ordering::Acquire) || permission.used.load(Ordering::Acquire) {
+            return Err(Error::Denied);
+        }
+        if !store
+            .handlers
+            .get(target)
+            .is_some_and(|handler| handler.enabled)
+        {
+            return Err(Error::Disabled);
+        }
+        Ok(())
+    }
 }
 
 impl Drop for Grant {
@@ -462,6 +498,33 @@ impl Drop for Session {
 pub struct Client(Arc<Session>);
 
 impl Client {
+    pub(crate) fn search_offer(
+        &self,
+        target: &CommandRef,
+        object: Option<&ObjectRef>,
+        selection: Option<&crate::shelf::ResolveToken>,
+    ) -> Result<(Uuid, Uuid, String, SearchOffer), Error> {
+        let store = lock(&self.0.shared.store);
+        let epoch = store.epochs.get(&self.0.id).ok_or(Error::Denied)?;
+        let key = (target.clone(), object.cloned());
+        let weak = epoch.grants.get(&key).ok_or(Error::Denied)?;
+        let permission = weak.upgrade().ok_or(Error::Denied)?;
+        if permission.selection.get().map(Box::as_ref) != selection {
+            return Err(Error::Stale);
+        }
+        let handler = store.handlers.get(target).ok_or(Error::Stale)?;
+        let offer = SearchOffer {
+            session: Arc::downgrade(&self.0),
+            permission: weak.clone(),
+        };
+        Ok((
+            self.0.id,
+            *permission.search_id.get_or_init(Uuid::new_v4),
+            handler.spec.title_key.clone(),
+            offer,
+        ))
+    }
+
     fn operation(&self, id: OperationId) -> Result<Arc<Operation>, Error> {
         let store = lock(&self.0.shared.store);
         let epoch = store.epochs.get(&self.0.id).ok_or(Error::Denied)?;

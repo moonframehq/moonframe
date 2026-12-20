@@ -5,6 +5,8 @@ local columns = use "settings-columns"
 local dropdown = use "dropdown"
 local layout_button = use "layout-button"
 local layout_segmented = use "layout-segmented"
+local hint = use "shortcut-hint"
+local window_close = use "window-close"
 
 local function microsoft_smtp(email)
 	local domain = string.lower(string.match(email or "", "@(.+)$") or "")
@@ -149,7 +151,7 @@ local function list_position_preview(kind, active)
 		sidebar, body,
 	}
 end
-local function list_layout_picker(position, layout)
+local function list_layout_picker(position, layout, mail)
 	local effective = if position == "left" or (position == "automatic" and (layout == "mail" or layout == "zen")) then "left" else "top"
 	local preset_name = LAYOUT_LABELS[layout] or "Mail.app"
 	local preset_pos = if layout == "mail" or layout == "zen" then "Left" else "Top"
@@ -165,7 +167,7 @@ local function list_layout_picker(position, layout)
 		ui.row { align = "center", shrink = false,
 			ui.column { grow = true, gap = "none",
 				ui.text { "Message list layout" },
-				ui.text { "Switch anytime from the toolbar or View menu (⇧⌘L).", tone = "muted", size = "small" },
+				ui.text { hint { "Switch anytime from the toolbar or View menu (⇧⌘L).", mail = mail }, tone = "muted", size = "small" },
 			},
 			if position == "automatic" then ui.text { "Following " .. preset_name .. " (" .. preset_pos .. ")", size = "small", tone = "muted" }
 			else layout_button { layout = layout, compact = true, label = "Use " .. preset_name .. " default (" .. preset_pos .. ")", msg = { list_position = "automatic" } },
@@ -343,6 +345,8 @@ return mod {
 	view = function(state, app)
 		local mail = app.mail or {}
 		local sync = app.sync or mail
+		-- The Dock, the menu bar and the Keychain of certificates are macOS's.
+		local mac = (mail.platform or "macos") == "macos"
 		local v = state.values
 		local badges = (mail.preferences or {}).badges or {}
 		local mode = (app.appearance or {}).mode or "system"
@@ -371,9 +375,9 @@ return mod {
 				group(
 					row("Color scheme", nil, segmented(ui_layout, { { "system", "Auto" }, { "light", "Light" }, { "dark", "Dark" } }, mode, "app:appearance")),
 					hairline(),
-					row("Window layout", "Shell style. Also in the View menu (⌘1–⌘4).", segmented(ui_layout, { { "mailmate", "MailMate" }, { "mail", "Mail.app" }, { "moonmail", "Moonmail" }, { "zen", "Zen" } }, v.layout, nil, 64)),
+					row("Window layout", hint { "Shell style. Also in the View menu (⌘1–⌘4).", mail = mail }, segmented(ui_layout, { { "mailmate", "MailMate" }, { "mail", "Mail.app" }, { "moonmail", "Moonmail" }, { "zen", "Zen" } }, v.layout, nil, 64)),
 					hairline(),
-					list_layout_picker(list_position, v.layout),
+					list_layout_picker(list_position, v.layout, mail),
 					hairline(),
 					row("Folder row height", nil, ui.row { align = "center", gap = "small",
 						layout_button { layout = ui_layout, compact = true, label = "−", tooltip = "Decrease folder row height", disabled = height <= 20, msg = { action = "folder_spacing", step = -2 }, to = "provider:mail" },
@@ -393,22 +397,22 @@ return mod {
 				group(
 					row("Message list layout", "Left shows cards beside the reader; Top shows a MailMate-style table above the reader.", segmented(ui_layout, { { "left", "Left" }, { "top", "Top" }, { "automatic", "Preset" } }, list_position, nil, 62, "list_position")),
 					hairline(),
-					row("Message renderer", "Native draws HTML directly in GPUI via litehtml. WebKit uses the system web view.", layout_segmented {
+					if mail.web_view == false then nil else row("Message renderer", "Native draws HTML directly in GPUI via litehtml. WebKit uses the system web view.", layout_segmented {
 						layout = ui_layout, compact = true, selected = v.reader_renderer, item_width = 68,
 						options = {
 							{ id = "native", label = "Native", msg = { field = "reader_renderer", value = "native" } },
 							{ id = "webkit", label = "WebKit", msg = { field = "reader_renderer", value = "webkit" } },
 						},
 					}),
-					hairline(),
+					if mail.web_view == false then nil else hairline(),
 					row("Automatically load remote images", "Senders can see when you read mail. Junk and Trash always block remote images.", switch(v.load_remote_images, { toggle = "load_remote_images" })),
 					hairline(),
 					row("Load images for Not Junk messages", "Includes mail marked Not Junk by the SpamSieve score threshold.", switch(v.trusted_remote_images, { toggle = "trusted_remote_images" })),
 					hairline(),
 					row("Show signed messages as signed", "Display a signed message from exactly the text its signature covers, in the native reader. Turn off to use your reader style; unsigned text could then appear beside a valid signature.", switch(v.verified_rendering, { toggle = "verified_rendering" })),
 					hairline(),
-					row("Collect S/MIME certificates", "Save a signer’s public certificate to Keychain after its signature, trust and sender address verify.", switch(v.collect_certificates, { toggle = "collect_certificates" })),
-					hairline(),
+					if not mac then nil else row("Collect S/MIME certificates", "Save a signer’s public certificate to Keychain after its signature, trust and sender address verify.", switch(v.collect_certificates, { toggle = "collect_certificates" })),
+					if not mac then nil else hairline(),
 					row("Look up OpenPGP keys", "Allow GnuPG to fetch missing recipient keys when sending. A signer’s key is fetched only when you choose Look up key, since the lookup can tell the sender you opened the message.", switch(v.lookup_keys, { toggle = "lookup_keys" })),
 					hairline(),
 					row("Encrypted message search", "Unlock the messages you included in search. Their decrypted text stays in memory until you quit.", ui.row { gap = "small", action(ui_layout, "Unlock search", "security_unlock_search", { compact = true }), action(ui_layout, "Clear list", "security_clear_search", { compact = true, variant = "ghost" }) }),
@@ -417,8 +421,8 @@ return mod {
 					hairline(),
 					row("Mark messages as read", "When you open a message in the reader.", switch(v.mark_read, { toggle = "mark_read" }))
 				),
-				ui.text { "Unread counts", class = "mm-section-title" },
-				group(
+				if not mac then nil else ui.text { "Unread counts", class = "mm-section-title" },
+				if not mac then nil else group(
 					row("Dock badge", "Unread messages in the Inbox of every account, on the Moonmail icon.", switch(badges.dock ~= false, { action = "unread_badges", dock = badges.dock == false }, "provider:mail")),
 					hairline(),
 					row("Menu bar counts", "Unread Inbox and flagged messages beside the clock, with Sync in its menu.", switch(badges.menu_bar == true, { action = "unread_badges", menu_bar = badges.menu_bar ~= true }, "provider:mail"))
@@ -488,7 +492,7 @@ return mod {
 		else
 			content = page(
 				group(row("Local archive", mail.root or "", action(ui_layout, "Rebuild Index", "reindex", { compact = true })), hairline(), row("Font overrides", mail.font_config or "", nil)),
-				caption("Your original messages stay on this Mac. Font changes preserve your other stylesheet customizations.")
+				caption("Your original messages stay on this computer. Font changes preserve your other stylesheet customizations.")
 			)
 		end
 		local window = ui.row { class = "mm-settings-window", grow = true, gap = "none",
@@ -498,7 +502,7 @@ return mod {
 				},
 				ui.pane { min = 540,
 					ui.column { grow = true, gap = "none",
-						ui.row { class = "mm-toolbar", height = 52, shrink = false, align = "center", drag = true, ui.text { title, class = "mm-page-title" } },
+						ui.row { class = "mm-toolbar", height = 52, shrink = false, align = "center", drag = true, ui.text { title, class = "mm-page-title" }, ui.spacer {}, window_close { window = app.window } },
 						content, if mail.error and mail.error ~= "" and not state.add_account then ui.text { mail.error, class = "error" } else nil },
 				},
 			},

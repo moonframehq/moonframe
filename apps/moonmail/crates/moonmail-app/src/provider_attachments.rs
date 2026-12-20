@@ -96,21 +96,8 @@ impl Mail {
                         .iter()
                         .find(|item| item.id == text("part"))
                         .context("Attachment disappeared")?;
-                    let directory = tempfile::tempdir()?;
-                    let path = directory
-                        .path()
-                        .join(moonmail_mime::attachment_name(&item.name));
-                    crate::file_export::save_new(&path, &bytes)?;
-                    let mut preview = std::process::Command::new("/usr/bin/qlmanage")
-                        .arg("-p")
-                        .arg(path)
-                        .spawn()
-                        .context("Could not open Quick Look")?;
-                    std::thread::spawn(move || {
-                        let _ = preview.wait();
-                        drop(directory);
-                    });
-                    return Ok(());
+                    let reader = self.reader_dir.as_ref().map(|dir| dir.path());
+                    return preview(reader, &moonmail_mime::attachment_name(&item.name), &bytes);
                 }
                 let path = PathBuf::from(text("path"));
                 anyhow::ensure!(
@@ -195,5 +182,70 @@ impl Mail {
             _ => {},
         }
         Ok(())
+    }
+}
+
+/// Shows a copy of an attachment in Quick Look.
+#[cfg(target_os = "macos")]
+fn preview(_reader: Option<&std::path::Path>, name: &str, bytes: &[u8]) -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join(name);
+    crate::file_export::save_new(&path, bytes)?;
+    let mut preview = std::process::Command::new("/usr/bin/qlmanage")
+        .arg("-p")
+        .arg(path)
+        .spawn()
+        .context("Could not open Quick Look")?;
+    std::thread::spawn(move || {
+        let _ = preview.wait();
+        drop(directory);
+    });
+    Ok(())
+}
+
+/// Opens a copy of an attachment in its usual app. Nothing says when that
+/// app is done with the file, so it stays in the reader's folder, which goes
+/// when Moonmail quits.
+#[cfg(not(target_os = "macos"))]
+fn preview(reader: Option<&std::path::Path>, name: &str, bytes: &[u8]) -> Result<()> {
+    anyhow::ensure!(
+        opens_safely(name),
+        "Only images, PDFs and plain text open directly. Save this file first"
+    );
+    let reader = reader.context("Preview directory is missing")?;
+    let path = tempfile::tempdir_in(reader)?.keep().join(name);
+    crate::file_export::save_new(&path, bytes)?;
+    open::that_detached(path).context("Could not open the attachment")
+}
+
+/// Kinds that only display. Unlike Quick Look, a usual app runs what it is
+/// given: a web page's scripts, a document's macros, a program.
+#[cfg(any(test, not(target_os = "macos")))]
+fn opens_safely(name: &str) -> bool {
+    std::path::Path::new(name)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            ["gif", "jpeg", "jpg", "pdf", "png", "txt", "webp"]
+                .contains(&extension.to_ascii_lowercase().as_str())
+        })
+}
+
+#[cfg(test)]
+mod preview_tests {
+    #[test]
+    fn only_files_that_display_open_without_saving() {
+        for name in ["photo.JPG", "invoice.pdf", "notes.txt"] {
+            assert!(super::opens_safely(name), "{name}");
+        }
+        for name in [
+            "page.html",
+            "run.desktop",
+            "invoice.pdf.sh",
+            "macro.docm",
+            "pdf",
+        ] {
+            assert!(!super::opens_safely(name), "{name}");
+        }
     }
 }

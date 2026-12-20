@@ -11,13 +11,28 @@ use {
     },
 };
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Whether Moonframe embeds a web view here. On Linux a `ui.browser` shows only
+/// its address, so messages there always use the native reader.
+pub const WEB_VIEW: bool = cfg!(any(target_os = "macos", windows));
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Renderer {
-    #[cfg_attr(not(target_os = "macos"), default)]
     Native,
-    #[cfg_attr(target_os = "macos", default)]
     Webkit,
+}
+
+impl Default for Renderer {
+    fn default() -> Self {
+        Self::Webkit.available()
+    }
+}
+
+impl Renderer {
+    /// The renderer this platform can show for a saved or requested choice.
+    pub fn available(self) -> Self {
+        if WEB_VIEW { self } else { Self::Native }
+    }
 }
 
 /// Prepare one alternative for display. Implementations consume the same safe

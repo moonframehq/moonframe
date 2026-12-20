@@ -14,6 +14,35 @@ Only this binary installs the native workbench and session providers. The launch
 4. On the shelf, **Add to note** checks the reference and appends the current recording name as plain text. **Remove** forgets the reference and leaves the file alone. Replacing a staged file invalidates the old item. Remove it and select the new version to use it.
 5. Quit and relaunch with the same data folder. The draft returns silently. Save writes **Listening notes.md**. **Check File** detects external edits. Resolve conflicts with the file version, your version or a copy at **Listening notes copy.md**. The shelf and audio operation end with the session.
 
+## Search this room
+
+Choose **Search** in Cabinet or press **Command F** on macOS or **Ctrl F**
+on Linux. Type a name or source. Use **↑ / ↓** and **Enter**, or click
+a result. **Esc** or a click outside closes search. Open it from the notes
+editor with the shortcut to return to the same draft and caret.
+
+1. Stage **Pacific.wav**, then search for **Pacific**. Select the Cabinet
+   result to reveal the file or the Shared shelf result to select its reference.
+2. Search **Player** to highlight the player panel. **Play with Player**
+   shows where to start a preview. Playback still requires a separate action.
+3. With search open, move a staged file out of Recordings. Its Cabinet
+   and shelf hits disappear when Cabinet publishes the change. The old
+   shelf card remains available for removal.
+
+The worker uses `DesktopSearch` for installed apps and active shelf objects.
+It combines those hits with Cabinet's authorized listing and the enabled
+Play button using `search_projection`. Cabinet supplies the same first 128
+entries visible in this room. Search skips blank labels, control characters
+and labels over 128 bytes. Up to 64 results appear for a single-line query
+of at most 256 bytes. Notes, file contents and paths stay out of search.
+
+Cabinet, directory and shelf changes invalidate the page. Only an open
+panel requests fresh results. Activation consumes the current page token,
+rechecks the original runtime hit, Cabinet revision and WAV stamp or
+enabled command generation as applicable, and returns a navigation target.
+Search issues no grants. It leaves playback and pending layout decisions
+alone.
+
 ## Take the controls with you
 
 During playback choose **Detach** beside Notes. The strip moves to its own
@@ -99,6 +128,7 @@ Use Command on macOS or Control on Linux as the modifier.
 
 | With modifier | Action |
 | --- | --- |
+| F | Search Listening Room |
 | Up / Down | Select previous / next Cabinet row |
 | D / Enter | Stage / play selection |
 | Shift E / Shift R | Explain Cabinet / preview compact rows or undo |
@@ -158,3 +188,14 @@ Run `progress_view_bench -- --ignored --nocapture` as the test filter and
 arguments to time 500 progress messages through Luau. Set `WORKBENCH_BASELINE`
 to a trusted earlier copy of this example's main.luau for a paired run.
 These timings exclude GPU presentation and audio.
+
+Run `search_round_trip_bench -- --ignored --nocapture` with the same test
+command to measure p50, p95 and p99 for query changes through the worker,
+Luau update and view. It adds 120 entries to a temporary Cabinet and
+alternates broad, narrow, application and empty-result queries. It runs
+headlessly and includes test harness dispatch, without GPU presentation.
+
+With the `capture` feature enabled, run
+`search_field_stays_put_as_the_page_shrinks -- --ignored --nocapture`
+to check the search input position and seven-row limit at 1040 × 656
+and 1440 × 1000. This uses the headless renderer and saves no images.

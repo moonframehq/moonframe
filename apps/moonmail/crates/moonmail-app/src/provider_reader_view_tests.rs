@@ -37,6 +37,7 @@ fn page(mail: &Mail) -> Result<String> {
 fn reader_shows_full_headers_files_cid_images_invites_and_attached_messages() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut mail = Mail::new(dir.path().to_owned(), true);
+    mail.preferences.reader_renderer = crate::reader_backend::Renderer::Webkit;
     let mut archive = Archive::open(dir.path())?;
     let inbox = archive.mailbox("you@example.com", "INBOX")?;
     let raw = fixture()?;

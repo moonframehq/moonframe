@@ -81,6 +81,8 @@ def run(binary, logs, root, processes, scenario):
                              capture_output=True, timeout=3)
     require(ambient.returncode != 0 and not ambient.stdout, "accepted ambient display")
     options = ["--screens"] if scenario in ("foot", "gtk") else []
+    if scenario == "sleeve":
+        options = ["--screens", "--sleeve"]
     if scenario == "isolation":
         options = ["--studio-smoke"]
         unbound = subprocess.run([binary, *options], env=nested, stdin=subprocess.DEVNULL,
@@ -136,7 +138,10 @@ def run(binary, logs, root, processes, scenario):
         print(f"input {line} -> {name}")
 
     if scenario:
-        if scenario == "isolation":
+        if scenario == "sleeve":
+            from sleeve_smoke import exercise
+            exercise(binary, nested, logs, root, start, finish, read, terminal, send, processes)
+        elif scenario == "isolation":
             from isolation import exercise
             exercise(nested, logs, root, start, finish, read, terminal, send, capture, processes)
         else:
@@ -198,7 +203,7 @@ def run(binary, logs, root, processes, scenario):
 def main():
     binary = Path(sys.argv[1]).resolve(strict=True)
     scenario = sys.argv[3] if len(sys.argv) > 3 else None
-    require(scenario in (None, "foot", "gtk", "bench", "isolation"), "unknown scenario")
+    require(scenario in (None, "foot", "gtk", "bench", "isolation", "sleeve"), "unknown scenario")
     logs = Path(sys.argv[2]).resolve()
     logs.mkdir(mode=0o700, parents=True, exist_ok=False)
 

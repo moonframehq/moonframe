@@ -94,6 +94,37 @@ impl Mail {
         self
     }
 
+    pub fn with_font_documents(mut self, documents: DocumentSlot) -> Self {
+        self.font_documents = documents;
+        self
+    }
+
+    /// Shows `font` in the font browser, as a page or the native reader.
+    pub(super) fn preview_font(&mut self, font: &crate::fonts::ReaderFont) -> Result<()> {
+        let revision = self.font_preview_revision.wrapping_add(1);
+        if crate::reader_backend::WEB_VIEW {
+            let path = self
+                .reader_dir
+                .as_ref()
+                .context("Preview directory is missing")?
+                .path()
+                .join(format!("font-{}.html", revision % 2));
+            std::fs::write(&path, crate::fonts::preview(font)?)?;
+            let url = url::Url::from_file_path(path)
+                .map_err(|_| anyhow::anyhow!("Invalid preview path"))?;
+            self.font_preview_url = format!("{url}?revision={revision}");
+        } else {
+            let document = crate::fonts::native_preview(font)?;
+            self.font_documents.replace(NativePages {
+                revision,
+                plain: Some(document.into()),
+                rich: None,
+            });
+        }
+        self.font_preview_revision = revision;
+        Ok(())
+    }
+
     pub(super) fn prepare_reader(&mut self, detail: &MailDetail) -> Result<()> {
         let revision = self.reader_revision.wrapping_add(1);
         // Opened (decrypted) content never goes to a WebKit reader file.
