@@ -82,6 +82,14 @@ pub(crate) struct TerminalView {
     pub(crate) selection: RefCell<Option<Selection>>,
     /// The left button went down on the grid and is still held.
     pub(crate) selecting: Cell<bool>,
+    /// The pointer is over a link: the cursor is a hand.
+    pub(crate) over_link: Cell<bool>,
+    /// Link under the initial single-click press, cleared on drag or release.
+    pub(crate) press_link: RefCell<Option<String>>,
+    /// Delayed plain-click link open waiting out the double-click window.
+    pub(crate) pending_link: RefCell<Option<Task<()>>>,
+    /// Monotonic token invalidating any queued delayed link open on cancel.
+    pub(crate) pending_link_seq: Cell<u64>,
     /// Where the grid was last painted: its first cell's corner and a
     /// cell's size, to find the cell under the pointer.
     pub(crate) grid: Cell<Option<(Point<Pixels>, Size<Pixels>)>>,
@@ -102,6 +110,10 @@ impl TerminalView {
             untracked: Cell::new(false),
             selection: RefCell::new(None),
             selecting: Cell::new(false),
+            over_link: Cell::new(false),
+            press_link: RefCell::new(None),
+            pending_link: RefCell::new(None),
+            pending_link_seq: Cell::new(0),
             grid: Cell::new(None),
         }
     }
@@ -154,10 +166,19 @@ impl TerminalView {
         Some(selection.text(&session.screen())).filter(|text| !text.is_empty())
     }
 
+    /// Cancels any delayed plain-click link open waiting for a double-click.
+    pub(crate) fn cancel_pending_link(&self) {
+        self.pending_link_seq
+            .set(self.pending_link_seq.get().wrapping_add(1));
+        self.pending_link.borrow_mut().take();
+    }
+
     /// Forgets the selection, as typing, pasting, scrolling or resizing
     /// moves the text under it. Returns whether there was one to redraw.
     pub(crate) fn clear_selection(&self) -> bool {
         self.selecting.set(false);
+        self.press_link.borrow_mut().take();
+        self.cancel_pending_link();
         self.selection.borrow_mut().take().is_some()
     }
 }
@@ -239,6 +260,28 @@ impl Terminals {
             typed: HashMap::new(),
             kept,
         }
+    }
+
+    /// Test helper: the backend that opened terminal `key`, its latest screen,
+    /// its painted grid origin and cell size, and whether the pointer is over
+    /// a link (hand cursor).
+    #[cfg(all(test, unix, feature = "markdown", feature = "alacritty"))]
+    pub(crate) fn inspect(
+        &self,
+        key: &str,
+    ) -> Option<(
+        &'static str,
+        Option<moonframe_terminal::Screen>,
+        Option<(Point<Pixels>, Size<Pixels>)>,
+        bool,
+    )> {
+        let view = self.views.get(key)?;
+        Some((
+            view.backend(),
+            view.session().map(Session::screen),
+            view.grid.get(),
+            view.over_link.get(),
+        ))
     }
 
     /// The shell integration's environment; empty when it cannot be
