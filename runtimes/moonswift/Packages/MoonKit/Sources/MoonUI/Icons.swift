@@ -18,6 +18,7 @@ enum Icons {
     }
 
     static let symbols: [String: String] = [
+        // keep-sorted start
         "a-large-small": "textformat.size",
         "activity": "waveform.path.ecg",
         "agent-amp": "bolt.fill",
@@ -273,5 +274,6 @@ enum Icons {
         "zap": "bolt",
         "zoom-in": "plus.magnifyingglass",
         "zoom-out": "minus.magnifyingglass",
+        // keep-sorted end
     ]
 }
