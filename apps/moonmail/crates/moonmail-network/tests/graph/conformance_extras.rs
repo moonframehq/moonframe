@@ -739,11 +739,16 @@ fn outlook_draft_edits_refresh_clean_draft_and_preserve_dirty_local_edits() -> T
     let d1 = archive.draft(&draft_id)?.ok_or("v1 draft missing")?;
     assert_eq!(d1.subject, "Draft v1");
     assert!(d1.body.contains("Version 1 body"));
+    let initial_work = archive.index_work(50)?;
+    if let Some(last) = initial_work.last() {
+        archive.acknowledge_index(last.sequence)?;
+    }
 
     // 1. User edits the draft in Outlook (same ImmutableId, new changeKey & MIME):
-    // clean local draft refreshes in place with new subject, recipient, and body.
+    // clean local draft, derived message metadata/addresses, and search journal
+    // all refresh in place.
     let v2_mime = format!(
-        "From: {ACCOUNT}\r\nTo: alice@example.test, bob@example.test\r\nSubject: Draft v2 from Outlook\r\nMessage-ID: <od-edit@contoso.test>\r\nDate: Fri, 04 Dec 2026 10:05:00 +0000\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nVersion 2 edited in Outlook\r\n"
+        "From: {ACCOUNT}\r\nTo: alice@example.test, bob@example.test\r\nCc: carol@example.test\r\nSubject: Draft v2 from Outlook\r\nMessage-ID: <od-edit@contoso.test>\r\nDate: Fri, 04 Dec 2026 10:05:00 +0000\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nVersion 2 edited in Outlook\r\n"
     )
     .into_bytes();
     server.edit_draft_server_side("imm-od-edit", v2_mime);
@@ -752,8 +757,22 @@ fn outlook_draft_edits_refresh_clean_draft_and_preserve_dirty_local_edits() -> T
     let mut d2 = archive.draft(&draft_id)?.ok_or("v2 draft missing")?;
     assert_eq!(d2.subject, "Draft v2 from Outlook");
     assert!(d2.recipients.contains("bob@example.test"));
+    assert!(d2.cc.contains("carol@example.test"));
     assert!(d2.body.contains("Version 2 edited in Outlook"));
     assert!(archive.dirty_draft(ACCOUNT, 0)?.is_none());
+
+    // Verify derived metadata (To/Cc/subject/body) and search `changes` journal updated.
+    let refreshed_work = archive.index_work(50)?;
+    assert_eq!(refreshed_work.len(), 1);
+    assert_eq!(refreshed_work[0].document.subject, "Draft v2 from Outlook");
+    assert!(refreshed_work[0].document.to.contains("bob@example.test"));
+    assert!(refreshed_work[0].document.cc.contains("carol@example.test"));
+    assert!(
+        refreshed_work[0]
+            .document
+            .body
+            .contains("Version 2 edited in Outlook")
+    );
 
     // 2. Local dirty edit is preserved even if Outlook also changed remotely
     // (tested in read-only mode so flush_drafts does not upload first).

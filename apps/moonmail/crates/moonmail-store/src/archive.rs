@@ -48,7 +48,7 @@ pub struct StoredMime {
     pub(crate) hash: String,
     /// None when the structure could not be inspected (unknown, not "no files").
     pub(crate) attachments: Option<bool>,
-    list: Option<crate::lists::ListId>,
+    pub(crate) list: Option<crate::lists::ListId>,
 }
 
 impl StoredMime {

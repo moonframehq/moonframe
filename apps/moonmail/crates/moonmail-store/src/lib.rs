@@ -15,6 +15,7 @@ mod external_blobs;
 mod folder_operations;
 mod gmail;
 mod graph;
+mod graph_drafts;
 mod hooks;
 mod hooks_runs;
 mod identities;
