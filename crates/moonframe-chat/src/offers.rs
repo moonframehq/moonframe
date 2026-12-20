@@ -225,7 +225,8 @@ impl Chats {
                 if state.agents == agents && state.offers == offers {
                     return;
                 }
-                state.controls = controls(&offers);
+                state.controls =
+                    moonframe_providers::from_json(&controls(&offers)).unwrap_or_default();
                 state.agents = agents;
                 state.offers = offers;
                 state.dirty = true;
@@ -233,6 +234,9 @@ impl Chats {
     }
 }
 
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod bench;
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests;

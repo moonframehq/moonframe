@@ -151,9 +151,10 @@ pub(crate) struct State {
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) pending: HashMap<CommandId, Pending>,
     pub(crate) agents: Vec<String>,
-    /// What each agent offers a new chat, and that as `app.chat.controls`.
+    /// What each agent offers a new chat, and that as `app.chat.controls`,
+    /// converted once as it changes rather than at every publish.
     pub(crate) offers: Vec<offers::Offer>,
-    pub(crate) controls: Value,
+    pub(crate) controls: Data,
     pub(crate) focus: Option<String>,
     /// Something changed since the last publish.
     pub(crate) dirty: bool,
@@ -750,7 +751,6 @@ impl Chats {
             "available": program.is_some(),
             "program": program,
             "agents": state.agents,
-            "controls": state.controls,
             "default": self.default_agent,
             "cwd": self.cwd.display().to_string(),
             "chats": chats,
@@ -769,8 +769,16 @@ impl Chats {
                 missing.display()
             ));
         }
+        let controls = state.controls.clone();
         drop(state);
-        host.publish_json(&published);
+        match moonframe_providers::from_json(&published) {
+            Ok(Data::Map(mut fields)) => {
+                fields.insert("controls".to_owned(), controls);
+                host.publish(Data::Map(fields));
+            },
+            Ok(data) => host.publish(data),
+            Err(problem) => host.fail(problem.to_string()),
+        }
     }
 
     fn save(&self, state: &State) {
