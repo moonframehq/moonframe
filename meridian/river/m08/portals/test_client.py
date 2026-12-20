@@ -1,10 +1,10 @@
 """No session, display or settings access."""
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, call, patch
 
 from gi.repository import GLib
 
-from client import APPEARANCE, DESKTOP, KEY, REQUEST, ROOT, Portal, Scope, Ticket
+from client import APPEARANCE, CHOOSER, DESKTOP, KEY, REQUEST, ROOT, Portal, Scope, Ticket
 
 
 class ScopeTests(unittest.TestCase):
@@ -82,6 +82,20 @@ class PortalTests(unittest.TestCase):
         reply(0)
         self.assertEqual(self.portal.scope.result, (1, False))
         self.assertFalse(self.portal.cancel(ticket))
+
+    def test_open_failure_clears_pending_and_preserves_original_error(self):
+        for cleanup in (GLib.Error("Close failed"), ()):
+            with self.subTest(close_failed=isinstance(cleanup, GLib.Error)):
+                original = GLib.Error("OpenFile failed")
+                with patch("client.call", side_effect=[original, cleanup]) as method:
+                    with self.assertRaises(GLib.Error) as raised:
+                        self.portal.open()
+                self.assertIs(raised.exception, original)
+                self.assertIsNone(self.portal.scope.pending)
+                self.assertEqual(method.call_args_list, [
+                    call(self.bus, self.owner, ROOT, CHOOSER, "OpenFile", ANY, "(o)"),
+                    call(self.bus, self.owner, self.path, REQUEST, "Close", None, "()"),
+                ])
 
     def test_close_pins_unique_destination_and_disarms_before_call(self):
         with patch("client.call", return_value=(self.path,)):
