@@ -50,6 +50,9 @@ case $target in
     python=$(command -v python3 || command -v python)
     (cd "$work" && "$python" -c 'import shutil, sys; shutil.make_archive(sys.argv[1], "zip", ".", sys.argv[2])' "$out/$name" "$name")
     echo "$out/$name.zip"
+    ../../scripts/release/build-windows-installer.sh \
+        "$root" "Moonbase" "$version" "$exe" "dev.moonbase.app" \
+        "$out" "$name-setup" "https://github.com/moonframehq/moonbase"
     ;;
 *)
     tar -C "$work" -czf "$out/$name.tar.gz" "$name"

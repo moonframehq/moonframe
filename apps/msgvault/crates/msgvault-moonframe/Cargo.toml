@@ -14,7 +14,7 @@ workspace = true
 [dependencies]
 ammonia.workspace       = true
 chrono                  = { features = ["std"], workspace = true }
-moonframe               = { default-features = false, features = ["acp", "alacritty", "tokio"], path = "../../../../crates/moonframe" }
+moonframe               = { default-features = false, features = ["acp", "alacritty", "tokio", "updates"], path = "../../../../crates/moonframe" }
 msgvault-core.workspace = true
 regex.workspace         = true
 serde_json.workspace    = true

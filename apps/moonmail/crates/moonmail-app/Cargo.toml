@@ -22,7 +22,7 @@ fs2.workspace                = true
 image                        = { features = ["gif", "jpeg", "png", "webp"], workspace = true }
 kuchikiki.workspace          = true
 linkify.workspace            = true
-moonframe                    = { default-features = false, features = ["acp", "browser", "chat", "dock", "markdown", "status-item", "studio"], path = "../../../../crates/moonframe" }
+moonframe                    = { default-features = false, features = ["acp", "browser", "chat", "dock", "markdown", "status-item", "studio", "updates"], path = "../../../../crates/moonframe" }
 moonmail-calendar.workspace  = true
 moonmail-core.workspace      = true
 moonmail-crypto.workspace    = true

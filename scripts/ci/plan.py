@@ -68,8 +68,6 @@ def plan(files=None, *, nightly=False):
     def package(names, platforms=PACKAGE):
         for app in names:
             for runner in PRODUCTS[app].runners:
-                if app == "moonmail" and runner != MAC:
-                    continue
                 family = "macos" if runner == MAC else "windows" if runner.startswith("windows") else "linux"
                 if family in platforms:
                     packaging.add((app, runner))

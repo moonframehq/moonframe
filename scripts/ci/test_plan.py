@@ -203,6 +203,9 @@ class Selection(unittest.TestCase):
     def test_manual_selection(self):
         command = [sys.executable, "-B", "scripts/ci/product.py", "moonmail", "matrix", "--mode", "package"]
         rows = json.loads(subprocess.check_output(command, cwd=ROOT))
-        self.assertEqual(rows, [{"app": "moonmail", "runner": MAC, "task": "package"}])
-        result = subprocess.run([*command, "--runner", "windows-2025"], cwd=ROOT, capture_output=True)
+        self.assertEqual(
+            rows,
+            [{"app": "moonmail", "runner": r, "task": "package"} for r in PRODUCTS["moonmail"].runners],
+        )
+        result = subprocess.run([*command, "--runner", "bogus-runner"], cwd=ROOT, capture_output=True)
         self.assertNotEqual(result.returncode, 0)

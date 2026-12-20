@@ -114,7 +114,9 @@ def installation(app, verify):
             raise SystemExit(f"No release asset for {url}")
         return url
 
-    mac = download("universal-apple-darwin." + ("zip" if bundle else "dmg"))
+    mac = download("universal-apple-darwin.dmg")
+    win_exe = download("x86_64-pc-windows-msvc-setup.exe")
+    win_zip = download("x86_64-pc-windows-msvc.zip")
     brew = ""
     if bundle:
         brew = f'\n      <p>Or use Homebrew</p><code>brew install moonframehq/tap/{app["cask"]}</code>'
@@ -128,18 +130,19 @@ def installation(app, verify):
   <div class="systems">
     <section>
       <h3>macOS{' 13+' if bundle else ''}</h3>
-      <a href="{mac}">Download for Mac ↓</a>
-      <p>{'Unzip the archive' if bundle else 'Open the disk image'} and drag {app['title']} to Applications.</p>{brew}
+      <a href="{mac}">Download .dmg ↓</a>
+      <p>Open the disk image and drag {app['title']} to Applications. Checks for updates automatically.</p>{brew}
     </section>
     <section>
       <h3>Windows</h3>
-      <a href="{download('x86_64-pc-windows-msvc.zip')}">Download for x64 ↓</a>
-      <p>Extract the whole folder and open <code>{name if bundle else app['id']}.exe</code> inside it.</p>
+      <span><a href="{win_exe}">Installer (.exe) ↓</a> ·
+      <a href="{win_zip}">Portable .zip ↓</a></span>
+      <p>Run the installer (no admin required), or extract the zip and open <code>{name if bundle else app['id']}.exe</code>.</p>
     </section>
     <section>
       <h3>Linux</h3>
-      <span><a href="{download('x86_64-unknown-linux-gnu.tar.gz')}">x86-64 ↓</a> ·
-      <a href="{download('aarch64-unknown-linux-gnu.tar.gz')}">ARM64 ↓</a></span>
+      <span><a href="{download('x86_64-unknown-linux-gnu.tar.gz')}">x86-64 (.tar.gz) ↓</a> ·
+      <a href="{download('aarch64-unknown-linux-gnu.tar.gz')}">ARM64 (.tar.gz) ↓</a></span>
       <p>Unpack the archive and run <code>bin/{app.get('cask', app['id'])}</code> inside it.</p>
     </section>
   </div>
@@ -208,6 +211,14 @@ def build(verify):
     for position, app in enumerate(entries, 1):
         slug = app["id"]
         path = SITE / slug / "index.html"
+        if app.get("custom_page"):
+            thumb = SITE / f"img/{slug}.webp"
+            if not path.is_file() or not thumb.is_file() or not thumb.stat().st_size:
+                raise SystemExit(f"Missing custom page or thumbnail for: {slug}")
+            app["title"] = escape(app["title"])
+            app["label"] = f'Nº {position:02} &nbsp; / &nbsp; {escape(app["category"])}'
+            app["intro"] = escape(app["intro"])
+            continue
         if (not re.fullmatch("[a-z][a-z0-9-]*", slug) or slug == "apps" or path in pages
                 or (path.exists() and MARK not in path.read_text())):
             raise SystemExit(f"Invalid, reserved or repeated app path: {slug}")

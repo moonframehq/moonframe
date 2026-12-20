@@ -2,11 +2,11 @@
 # Packages each app scripts/release/apps.py names in OUT_DIR, from the
 # release's executable (a bundle is that executable and the app's files, so
 # nothing is compiled per app but its Wasm providers): on macOS a universal
-# Title-VERSION-universal-apple-darwin.zip each and apps.tar for the signing
+# Title-VERSION-universal-apple-darwin.dmg each and apps.tar for the signing
 # job, on Linux a Title-VERSION-TARGET.tar.gz each, on Windows (the Bash of
-# Git for Windows) a Title-VERSION-x86_64-pc-windows-msvc.zip each. Each is
-# checked headlessly against its own app. Developer ID signing happens
-# later, in sign-apps.sh, and Authenticode signing in the release's
+# Git for Windows) Title-VERSION-x86_64-pc-windows-msvc.zip and -setup.exe
+# each. Each is checked headlessly against its own app. Developer ID signing
+# happens later, in sign-apps.sh, and Authenticode signing in the release's
 # sign-apps-windows job.
 set -euo pipefail
 [[ $# -ge 2 ]] || { echo "usage: package-apps.sh OUT_DIR BINARY..." >&2; exit 2; }

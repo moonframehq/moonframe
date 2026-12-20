@@ -6,7 +6,7 @@ import platform
 import subprocess
 import sys
 
-from plan import MAC, PRODUCTS, ROOT, TYPED
+from plan import PRODUCTS, ROOT, TYPED
 
 
 def run(*args):
@@ -14,11 +14,6 @@ def run(*args):
 
 
 def package():
-    if app == "moonmail":
-        run("just", "bundle")
-        (directory / "dist").mkdir(exist_ok=True)
-        run("ditto", "-c", "-k", "--keepParent", "target/bundle/Moonmail.app", "dist/Moonmail-macos-arm64.zip")
-        return
     binary = "msgvault-moonframe" if app == "msgvault" else app
     if sys.platform == "darwin":
         targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
@@ -95,8 +90,6 @@ if __name__ == "__main__":
     app, task = args.app, args.task
     directory = ROOT / "apps" / app
     runners = PRODUCTS[app].runners
-    if app == "moonmail" and args.mode == "package":
-        runners = (MAC,)
     try:
         execute()
     except subprocess.CalledProcessError as error:

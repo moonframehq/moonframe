@@ -75,7 +75,7 @@ jobs:
         run: scripts/install-linux-deps.sh
       - if: runner.os == 'Linux' && matrix.app == 'moonmail'
         run: sudo apt-get install -y cmake libssl-dev gnupg
-      - if: runner.os == 'macOS' && matrix.app != 'moonmail' && matrix.task == 'package'
+      - if: runner.os == 'macOS' && matrix.task == 'package'
         run: arch -x86_64 /usr/bin/true || sudo softwareupdate --install-rosetta --agree-to-license
       - if: runner.os == 'Linux' && matrix.app == 'moonmux' && matrix.task == 'test'
         run: sudo apt-get install -y tmux
@@ -90,7 +90,7 @@ jobs:
           rustup toolchain install "$nightly" --profile minimal --component rustfmt
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         if: >-
-          (runner.os == 'macOS' && (matrix.task == 'test' || (matrix.app == 'moonmail' && matrix.task == 'package'))) ||
+          (runner.os == 'macOS' && matrix.task == 'test') ||
           (runner.os == 'Linux' && matrix.app == 'moonmux' && matrix.task == 'test')
         with:
           tool: ${{ runner.os == 'macOS' && matrix.task == 'test' && 'just@1.58.0,taplo@0.10.0' || 'just@1.58.0' }}

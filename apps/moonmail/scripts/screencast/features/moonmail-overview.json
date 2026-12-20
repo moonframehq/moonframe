@@ -1,0 +1,96 @@
+{
+  "id": "moonmail-overview",
+  "variants": ["default"],
+  "setup": [
+    ["wait", 0.5]
+  ],
+  "segments": [
+    {
+      "actions": [
+        ["wait", 1.2],
+        ["click", 148, 1525],
+        ["wait", 1.0],
+        ["click", 2108, 396],
+        ["wait", 1.0],
+        ["click", 2418, 396],
+        ["wait", 1.0],
+        ["click", 2260, 396],
+        ["wait", 0.5],
+        ["click", 2020, 680],
+        ["wait", 0.5]
+      ]
+    },
+    {
+      "actions": [
+        ["click", 830, 740],
+        ["wait", 1.2],
+        ["click", 2242, 302],
+        ["wait", 4.5],
+        ["click", 670, 160],
+        ["wait", 0.5]
+      ]
+    },
+    {
+      "actions": [
+        ["wait", 0.6],
+        ["click", 760, 1192],
+        ["wait", 1.8],
+        ["click", 2680, 112],
+        ["slowtype", "from:clara", 0.08],
+        ["key", "return"],
+        ["wait", 0.5]
+      ]
+    },
+    {
+      "actions": [
+        ["wait", 0.5],
+        ["click", 148, 285],
+        ["wait", 1.6],
+        ["click", 3032, 112],
+        ["wait", 3.2],
+        ["click", 148, 198],
+        ["wait", 0.5]
+      ]
+    },
+    {
+      "actions": [
+        ["wait", 1.0],
+        ["click", 2575, 272],
+        ["wait", 0.5]
+      ]
+    },
+    {
+      "actions": [
+        ["click", 2455, 272],
+        ["wait", 0.5],
+        ["exec", "~/moonmail-demo/agent/moonmail agent show_search --query 'from:clara is:unread' >/dev/null"],
+        ["wait", 1.2],
+        ["exec", "~/moonmail-demo/agent/moonmail agent set_flag --ids 33 --flag flagged --value true >/dev/null && ~/moonmail-demo/agent/moonmail agent set_keyword --ids 33 --keyword followup >/dev/null"],
+        ["wait", 1.2],
+        ["exec", "body=$(printf 'Hi Clara,\\n\\nThursday afternoon works well for me. Looking forward to catching up on your notes from the coast.\\n\\nBest,\\nYou') && out=$(~/moonmail-demo/agent/moonmail agent create_draft --reply-to 33 --body \"$body\") && printf '%s' \"$out\" | python3 -c \"import sys,json; print(json.load(sys.stdin)['id'])\" > /tmp/moonmail-demo-draft-id"],
+        ["wait", 0.5]
+      ]
+    },
+    {
+      "actions": [
+        ["exec", "nohup ~/moonmail-demo/agent/moonmail agent send_draft --id \"$(cat /tmp/moonmail-demo-draft-id)\" --wait 60 >/tmp/send-draft.out 2>&1 &"],
+        ["wait", 1.2],
+        ["click", 2155, 1485],
+        ["wait", 3.2],
+        ["click", 2898, 932],
+        ["wait", 0.5]
+      ]
+    },
+    {
+      "actions": [
+        ["wait", 0.6],
+        ["click", 2678, 272],
+        ["wait", 1.0]
+      ]
+    }
+  ],
+  "teardown": [
+    ["exec", "rm -f /tmp/moonmail-demo-draft-id /tmp/send-draft.out"]
+  ],
+  "click_offset": -0.85
+}
