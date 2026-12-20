@@ -595,6 +595,8 @@ fn scramble_masks_rendered_mail_and_restores_the_original_view() -> Result<()> {
     moonmail_store::seed_demo(&mut Archive::open(dir.path())?, &FileBlobs::new(dir.path()))?;
     let mut mail = Mail::new(dir.path().to_owned(), true);
     mail.initialize()?;
+    mail.preferences.reader_renderer = crate::reader_backend::Renderer::Webkit;
+    mail.rebuild_reader()?;
     let mut workspace = ui_workspace()?;
     let toggle = || data(json!({"action":"toggle_scramble"}));
     for layout in ["mail", "mailmate", "moonmail"] {
@@ -683,6 +685,8 @@ fn outbox_browses_frozen_messages_without_touching_the_inbox_selection() -> Resu
             )
         })?);
     }
+    mail.preferences.reader_renderer = crate::reader_backend::Renderer::Webkit;
+    mail.rebuild_reader()?;
     mail.handle(data(json!({"action":"outbox_open"})))?;
     let snapshot = mail.snapshot()?;
     let preview = &snapshot["outbox_reader"];

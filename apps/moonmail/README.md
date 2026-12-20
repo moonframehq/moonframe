@@ -8,7 +8,7 @@
 
 <p align="center">
   A local-first mail client for macOS, Linux, and Windows, built around Correspondence.<br>
-  Your archive stays on your machine.
+  Your archive stays on your computer.
 </p>
 
 <p align="center">
@@ -28,15 +28,15 @@ is not affiliated with MailMate.
 ## Install
 
 Moonmail has no release yet, so build it from source. You need
-[rustup](https://rustup.rs), [Just](https://just.systems), and platform build tools
-(Xcode Command Line Tools on macOS; `cmake`, `libssl-dev`, and GPUI desktop libraries via
-`scripts/install-linux-deps.sh` on Linux; Visual Studio C++ Build Tools, `cmake`, and either
-`nasm` or `AWS_LC_SYS_PREBUILT_NASM=1` on Windows).
-The first build compiles Moonframe and GPUI and can take several minutes.
+[rustup](https://rustup.rs), [Just](https://just.systems) and, on macOS, Xcode
+Command Line Tools. See [Linux](docs/guide.md#linux) and
+[Windows](docs/guide.md#windows) for platform requirements and limits. The
+first build compiles Moonframe and GPUI and can take several minutes.
 
 ```sh
 just demo    # 72 synthetic messages; no network or credentials
-just run     # your own archive (macOS: ~/Library/Application Support/moonmail, Linux: $XDG_DATA_HOME/moonmail or ~/.local/share/moonmail, Windows: %LOCALAPPDATA%\moonmail)
+just run     # your own archive, in ~/Library/Application Support/moonmail
+             # (~/.local/share/moonmail on Linux, %LOCALAPPDATA%\moonmail on Windows)
 just debug   # the same, with account logs in target/moonmail-debug.log
 just ci
 ```
@@ -91,9 +91,8 @@ just ci
 ## What it does
 
 - **Accounts**: as many as you like, over IMAP and SMTP. Fastmail, Gmail, Microsoft,
-  iCloud, Yahoo, AOL and custom servers, with credentials stored in the system
-  credential store (macOS Keychain, Linux Secret Service via D-Bus / portal,
-  or Windows Credential Manager).
+  iCloud, Yahoo, AOL and custom servers, with credentials in macOS Keychain,
+  the Linux desktop's keyring, or Windows Credential Manager.
   Fastmail and other JMAP servers, such as Stalwart, also support native JMAP sync and submission. [JMAP servers](docs/guide.md#jmap-servers), [setup and interop tests](docs/fastmail-testing.md).
 - **Sync**: folders, flags and keywords, by hand or on a timer, with original
   messages kept byte for byte.
@@ -123,12 +122,8 @@ just ci
 
 - It has not been proven against real accounts: tests use synthetic mail and a
   local mail server, so expect rough edges with your provider.
-- It runs on macOS, Linux, and Windows, though there is no signed release yet.
-  Platform-specific caveats: S/MIME (Security framework), SpamSieve (AppleScript),
-  Quick Look previews, and the WebKit reader backend require macOS. Linux and Windows
-  default to the native GPUI message reader, use the OS default file viewer for
-  attachment previews, keep OpenPGP (`gpg --batch`) working cross-platform, and on
-  Windows app-password entry uses the `moonmail password` CLI.
+- There is no signed release. Some features need macOS:
+  see [Linux](docs/guide.md#linux) and [Windows](docs/guide.md#windows).
 - Google sign-in uses a packaged or imported desktop OAuth client. Microsoft uses an imported client. Gmail also supports app passwords.
 - INBOX supports IMAP IDLE. Folder reconciliation supports CONDSTORE and QRESYNC. Million-message account performance is unmeasured.
 - POP3, Exchange (EWS) and Microsoft Graph are unsupported. Gmail supports label edits and shared bodies across folders.

@@ -50,6 +50,7 @@ local search_partitions = use "search-partitions"
 local mailbox_views = use "mailbox-views"
 local toolbar_editor = use "toolbar-editor"
 local security_notice = use "security-notice"
+local hint = use "shortcut-hint"
 local mail_operations = use "mail-operations"
 local dry_run = use "dry-run"
 
@@ -168,7 +169,10 @@ local function reader_fields(mail, selected)
 	return fields
 end
 
-local function reader_strip(mail, layout, preview_label)
+-- Elsewhere than macOS, which has Quick Look, the file opens in its usual app.
+local function preview_label(mail) return if (mail.platform or "macos") ~= "macos" then "Open" else "Quick Look" end
+
+local function reader_strip(mail, layout)
 	local files = mail.reader_attachments or {}
 	if #files == 0 then return nil end
 	local chips = {}
@@ -181,7 +185,7 @@ local function reader_strip(mail, layout, preview_label)
 			ui.icon { name = "paperclip", size = "small" },
 			ui.text { item.name, truncate = true, size = "small", weight = "semibold" },
 			ui.text { file_size(item.bytes), size = "small", tone = "muted" },
-			lbtn(layout, { label = preview_label, variant = "ghost", msg = { action = "attachment_preview", message = mail.attachment_message, part = item.id }, to = "provider:mail" }),
+			lbtn(layout, { label = preview_label(mail), variant = "ghost", msg = { action = "attachment_preview", message = mail.attachment_message, part = item.id }, to = "provider:mail" }),
 			lbtn(layout, { label = "Save…", variant = "ghost", msg = { save_attachment = item.id, message = mail.attachment_message, name = item.name } }),
 		})
 	end
@@ -518,7 +522,7 @@ return component {
 			for _, item in mail.attachments or {} do
 				table.insert(items, ui.row { padding = "normal", align = "center", shrink = false,
 					ui.column { grow = true, gap = "small", ui.text { item.name, weight = "semibold", truncate = true }, ui.text { item.media_type .. " · " .. file_size(item.bytes) .. (if item.inline then " · inline" else ""), tone = "muted", truncate = true } },
-					lbtn(layout, { label = if app.window and app.window.platform == "macos" then "Quick Look" else "Preview", msg = { action = "attachment_preview", message = mail.attachment_message, part = item.id }, to = "provider:mail" }),
+					lbtn(layout, { label = preview_label(mail), msg = { action = "attachment_preview", message = mail.attachment_message, part = item.id }, to = "provider:mail" }),
 					lbtn(layout, { label = "Save As…", msg = { save_attachment = item.id, message = mail.attachment_message, name = item.name } }),
 				})
 			end
@@ -577,14 +581,14 @@ return component {
 					if mail.received_date and mail.received_date ~= "" then header_field("Received", mail.received_date) else nil,
 					table.unpack(reader_fields(mail, reader_msg)),
 				},
-				reader_strip(mail, layout, if app.window and app.window.platform == "macos" then "Quick Look" else "Preview"),
+				reader_strip(mail, layout),
 				if mail.selected_hook_runs and #mail.selected_hook_runs > 0 then ai_hook_banner { runs = mail.selected_hook_runs, layout = layout } else nil,
 				ui.row { class = "reader-notice", height = 32, shrink = false, align = "center",
 					if mail.safety and mail.safety.message == reader_msg.summary.id then
 						ui.row {
 							class = "safety-pill safety-pill-" .. (mail.safety.verdict or "neutral"),
 							shrink = false, align = "center",
-							tooltip = (mail.safety.title or "Message Safety") .. " — Click to inspect DMARC, DKIM, SPF & route gates (⇧⌘I)",
+							tooltip = (mail.safety.title or "Message Safety") .. hint { " — Click to inspect DMARC, DKIM, SPF & route gates (⇧⌘I)", mail = mail },
 							msg = "open", to = "message-safety",
 							ui.icon { name = "shield", size = "small", style = { color = "safety-" .. (mail.safety.verdict or "neutral") } },
 							ui.text { mail.safety.badge or "Safety", size = "small", style = { color = "safety-" .. (mail.safety.verdict or "neutral"), weight = "semibold" } },
@@ -757,7 +761,7 @@ return component {
 			related_selected = related_selected, related_list_key = related_list_key,
 			effective_position = effective_position, alerts = alerts, status_bar = status_bar,
 			first_sync = first_sync_prompt(mail, sync, layout), dry_run_visible = dry_run_visible(mail),
-			reader_attachments_strip = if reader_msg then reader_strip(mail, layout, if app.window and app.window.platform == "macos" then "Quick Look" else "Preview") else nil,
+			reader_attachments_strip = if reader_msg then reader_strip(mail, layout) else nil,
 			reader_unsubscribe_row = if reader_msg then unsubscribe_row(state, mail, reader_msg, layout) else nil,
 			reader_security_notice = if reader_msg and security_notice_visible(mail, reader_msg) then security_notice { mail = mail, selected = reader_msg, layout = layout } else nil,
 		}

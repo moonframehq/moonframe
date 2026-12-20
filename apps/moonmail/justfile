@@ -9,7 +9,7 @@ run *args:
 
 # A read-only build for prototyping: it syncs, but never sends, flags, moves,
 # deletes or uploads anything, never changes calendars, and keeps its own
-# archive in ~/Library/Application Support/moonmail-read-only (seeded once with
+# archive, moonmail-read-only, in the user data folder (seeded once with
 # your account settings, never mail). See "Read-only builds" in docs/guide.md.
 run-read-only *args:
     MOONMAIL_FEATURES=read-only scripts/run-gui.sh {{args}}

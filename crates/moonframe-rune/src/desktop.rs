@@ -81,6 +81,8 @@ mod wasm_tests;
 #[cfg(all(test, unix))]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    mod desktop_input;
+
     use {
         super::*,
         moonframe_core::{Data, SHELL},

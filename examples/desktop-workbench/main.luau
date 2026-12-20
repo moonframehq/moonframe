@@ -3,6 +3,7 @@ local transport = use "player-transport"
 
 type Document = { status: string?, state: string?, edit: number, gone: boolean, code: string? }
 type State = {
+	finder: any?, search_serial: number, focus_note: boolean?, reveal: string?,
 	epoch: string?, ready: boolean, problem: string?, note: Document, text: string,
 	request: number, note_request: number, loaded: boolean, retry: boolean,
 	files: {any}, unavailable: boolean?, total: number, selected: string?, shelf: {any}, pinned: string?, receiver: string?,
@@ -129,6 +130,7 @@ local function editor(state: State): Child
 		},
 		if why then ui.text { why, tone = "warning", size = "small" } else nil,
 		if note.state and state.loaded then ui.input {
+			focus = state.focus_note == true, keys = { ["secondary-f"] = { find = "notes" } },
 			id = "note", value = state.text, change = { typed = true }, submit = { note = "save" },
 			multiline = true, rows = 9, placeholder = "Write something…",
 		} else nil,
@@ -162,6 +164,149 @@ end
 
 local function send(msg: any): {any}
 	return { { to = "provider:workbench", msg = msg } }
+end
+
+-- Each page owns its clicks. A result arriving after an edit, refresh or
+-- dismissal must never select the new row occupying the same position.
+local RESULT_HEIGHT, VISIBLE_RESULTS = 46, 7
+
+local function search(state: State, notice: string?): {any}
+	local f = state.finder
+	-- Keep the space, but invalidate the actual hits immediately.
+	if f.pending ~= "search" then
+		f.wait_rows = if f.rows and #f.rows > 0 then math.min(#f.rows, VISIBLE_RESULTS) else 3
+	end
+	state.search_serial += 1
+	f.request = tostring(state.search_serial)
+	f.rows, f.index, f.pending, f.notice = {}, 1, "search", notice
+	return send({ action = "search", request = f.request, text = f.text })
+end
+
+local function dismiss(state: State): {any}
+	state.focus_note = state.finder.notes
+	state.finder = nil
+	return send({ action = "dismiss_search" })
+end
+
+local function find(state: State, msg: any): {any}?
+	local f = state.finder
+	if not f then
+		if msg.find == "open" or msg.find == "notes" then
+			state.finder = { text = "", notes = msg.find == "notes" }
+			state.focus_note, state.reveal = false, nil
+			return search(state, nil)
+		end
+	elseif msg.find == "close" then
+		return dismiss(state)
+	elseif msg.find == "type" and type(msg.value) == "string" then
+		f.text = msg.value
+		return search(state, nil)
+	elseif msg.find == "move" and #f.rows > 0 and not f.pending then
+		f.index = (f.index - 1 + msg.by) % #f.rows + 1
+	elseif msg.find == "choose" and not f.pending then
+		for _, row in f.rows do
+			if row.token == msg.token then
+				f.pending = "reveal"
+				return send({ action = "reveal", token = row.token, request = f.request })
+			end
+		end
+	elseif msg.search_reply == f.request and f.pending then
+		if f.pending == "search" then
+			f.rows, f.pending = msg.results or {}, nil
+			if not msg.results then f.notice = "Try a shorter, single-line search." end
+		else
+			local target = msg.destination
+			if target then
+				if target.kind == "file" then
+					for _, file in state.files do
+						if file.key == target.key then
+							state.selected = file.key
+							return dismiss(state)
+						end
+					end
+				elseif target.kind == "shelf" then
+					for _, item in state.shelf do
+						if item.id == target.key then
+							state.pinned = item.id
+							return dismiss(state)
+						end
+					end
+				elseif target.kind == "app" or (target.kind == "command" and state.receiver) then
+					state.reveal = target.kind
+					return dismiss(state)
+				end
+			end
+			return search(state, "That result changed. Choose again.")
+		end
+	end
+	return nil
+end
+
+local icons: { [string]: IconName } = { file = "folder-open", shelf = "layers", app = "headphones", command = "play" }
+local hints: { [string]: string } = { file = "Select file", shelf = "Select reference", app = "Show Player", command = "Show Play button" }
+
+local function finder(f: any): Child
+	local current = f.rows[f.index]
+	local close = { find = "close" }
+	local keys = {
+		up = { find = "move", by = -1 }, down = { find = "move", by = 1 },
+		enter = { find = "choose", token = if current then current.token else nil },
+		escape = close, ["secondary-f"] = close,
+	}
+	local rows: {Child} = {}
+	for index, row in f.rows do
+		local picked = index == f.index
+		table.insert(rows, ui.row {
+			key = row.token, class = "result", height = RESULT_HEIGHT, align = "center", shrink = false,
+			cursor = "pointer", msg = { find = "choose", token = row.token },
+			style = { radius = 8, padding = { 0, 14 }, gap = 12, background = if picked then "accent/15" else nil },
+			ui.icon { icons[row.kind], tone = "accent", size = 18 },
+			ui.row { grow = true, ui.text { row.label, truncate = true, weight = if picked then "semibold" else "normal" } },
+			ui.text { row.source, size = "small", tone = "muted", wrap = false },
+			ui.row { width = 20, shrink = false, if picked then ui.text { "↵", tone = "accent", size = 17 } else nil },
+		})
+	end
+	local count = #rows
+	-- Anchor below the room header. Only the lower edge follows the result count.
+	return ui.overlay {
+		open = true, place = "top", backdrop = true, width = 624, dismiss = close,
+		keys = keys, once = { "enter", "secondary-f" },
+		style = { margin = { top = 76 }, padding = 0, radius = 16 },
+		content = ui.column { gap = "none",
+			ui.row { key = "search-header", height = 64, shrink = false, align = "center",
+				style = { gap = 12, padding = { 0, 18 }, border = "bottom" },
+				ui.icon { "search", size = 21, tone = "accent" },
+				ui.input { id = "room-search", value = f.text, grow = true, focus = true,
+					placeholder = "Search recordings, shelf, apps and commands", change = { find = "type" }, keys = keys },
+				ui.button { "Esc", variant = "ghost", small = true, msg = close, tooltip = "Close search" },
+			},
+			ui.row { align = "center", style = { padding = { 12, 22, 4, 22 } },
+				ui.text { f.notice or "Listening Room", weight = "semibold", size = "small", tone = if f.notice then "warning" else "muted" },
+				ui.spacer(), ui.text {
+					if f.pending == "reveal" then "Checking access…"
+					elseif f.pending then "Searching…"
+					elseif count == 64 then "Top 64"
+					elseif count == 1 then "1 result" else `{count} results`, size = "small", tone = "muted" },
+			},
+			ui.column { style = { padding = { 6, 10, 12, 10 } },
+				if count > 0 then ui.column {
+					key = "results", height = math.min(count, VISIBLE_RESULTS) * RESULT_HEIGHT, scroll = "y", gap = "none",
+					scroll_to = current.token, table.unpack(rows),
+				} else ui.column { height = (if f.pending then f.wait_rows else 3) * RESULT_HEIGHT,
+					align = "center", justify = "center", gap = "small",
+					ui.icon { "search", size = 24, tone = "muted" },
+					ui.text { if f.pending then "Searching this room…" else "No matches in this room", weight = "semibold" },
+					if not f.pending then ui.text { "Try a recording name, Player or Shared shelf.", tone = "muted" } else nil,
+				},
+			},
+			ui.row { key = "search-footer", align = "center", style = { border = "top", padding = { 12, 22 }, gap = 16 },
+				ui.text { "↑  ↓   Navigate", size = "small", tone = "muted" },
+				ui.text { "Esc   Close", size = "small", tone = "muted" },
+				ui.spacer(),
+				if current then ui.text { "Enter   " .. hints[current.kind], size = "small", weight = "semibold", tone = "accent" } else nil,
+			},
+		},
+	}
 end
 
 local function active(t: any): boolean
@@ -209,12 +354,22 @@ local function action(state: State, msg: any): {any}?
 	return nil
 end
 
-local function cabinet(state: State): Child
+-- The list, draft and transport keep their full height throughout review.
+local function layout_info(layout: any): Child
+	if not layout or layout.summary or layout.title == "" then return ui.spacer() end
+	return ui.column {
+		grow = true, gap = "none", style = { padding = { 0, 12 } },
+		ui.text { `Cabinet   /   {layout.title}`, weight = "semibold", size = "small", style = { color = "#ffca58" } },
+		ui.text { layout.detail, size = "small", style = { color = "#b9e3db" } },
+	}
+end
+
+local function cabinet(state: State, layout: any): Child
 	local rows: {Child} = {}
 	for _, file in state.files do
 		local picked = file.key == state.selected
 		table.insert(rows, ui.row {
-			key = file.key, class = "recording", height = 40, shrink = false, align = "center", cursor = "pointer", msg = { select = file.key },
+			key = file.key, class = "recording", height = if layout then layout.height else 40, shrink = false, align = "center", cursor = "pointer", msg = { select = file.key },
 			style = { gap = 10, padding = { 0, 10 }, radius = 7, background = if picked then "accent/15" else nil },
 			ui.icon { if file.wav then "audio-lines" else "file", tone = if file.wav then "accent" else "muted" },
 			ui.text { file.name, truncate = true, weight = if picked then "semibold" else "normal" },
@@ -227,17 +382,22 @@ local function cabinet(state: State): Child
 		grow = true, style = { padding = 14, gap = 8, radius = 12, background = "background" },
 		ui.row { align = "center", gap = "small",
 			ui.icon { "folder-open", tone = "accent" }, ui.text { "Cabinet", weight = "semibold", size = 16 },
-			ui.spacer(), ui.text { `Recordings  /  {state.total}`, tone = "muted", size = "small" },
+			if layout and layout.summary then ui.badge { layout.title, tone = "accent" } else nil,
+			ui.spacer(), if not layout or not layout.summary then ui.text { `Recordings  /  {state.total}`, tone = "muted", size = "small" } else nil,
+			ui.button { if layout and layout.mac then "Search  ⌘F" else "Search  Ctrl F", icon = "search",
+				variant = "outline", small = true, msg = { find = "open" }, tooltip = "Search Listening Room" },
 		},
-		ui.column { grow = true, scroll = "y", scroll_to = if row then row.key else nil, gap = "none", table.unpack(rows) },
+		ui.column { key = "cabinet-list", grow = true, scroll = "y", scroll_to = if row then row.key else nil, gap = "none", table.unpack(rows) },
 		ui.text {
-			if state.unavailable then "Can’t read Recordings. Check the folder and its permissions."
+			if state.reveal == "command" and active(state.sound) then "Stop the current preview before playing another WAV."
+			elseif state.reveal == "command" then "Choose a WAV and press Play to start a preview."
+			elseif state.unavailable then "Can’t read Recordings. Check the folder and its permissions."
 			elseif state.total > #rows then "Showing the first 128 entries"
 			elseif row and not playable then "Only regular WAV files can be previewed."
 			elseif not row then "Select a recording to stage or play."
 			else "Play adds a reference to the shelf.", tone = "muted", size = "small",
 		},
-		ui.row { align = "center", gap = "small",
+		ui.row { align = "center", gap = "small", style = { radius = 8, background = if state.reveal == "command" then "accent/15" else nil },
 			ui.button { "Stage", icon = "plus", variant = "outline", disabled = not playable,
 				msg = { action = "stage", key = state.selected }, tooltip = "Add to shared shelf" },
 			ui.button { if state.receiver then "Play with " .. state.receiver else "No player", icon = "play",
@@ -249,9 +409,11 @@ end
 local function player(state: State): Child
 	local t = state.sound
 	return ui.column {
-		height = 168, shrink = false, style = { padding = 12, gap = 7, radius = 12, background = "background" },
+		height = 168, shrink = false, style = { padding = 12, gap = 7, radius = 12, background = "background",
+			border = state.reveal == "app", border_color = "accent" },
 		ui.row { align = "center", gap = "small",
 			ui.icon { "headphones", tone = "accent" }, ui.text { "Player", weight = "semibold", size = 16 },
+			if state.reveal == "app" then ui.badge { "Application", tone = "accent" } else nil,
 			ui.spacer(), ui.badge { if state.silent then "Silent sink" else "System output" },
 		},
 		if t.state == "opening" then ui.button { "Cancel preview", msg = { control = "stop", op = t.op } }
@@ -282,7 +444,7 @@ local function shelf(state: State): Child
 		})
 	end
 	return ui.column {
-		height = 150, shrink = false, style = { padding = 14, radius = 12, background = "background", gap = 6 },
+		height = 126, shrink = false, style = { padding = { 10, 14 }, radius = 12, background = "background", gap = 6 },
 		ui.row { align = "center", gap = "small",
 			ui.icon { "layers", tone = "accent" }, ui.text { "Shared shelf", weight = "semibold", size = 16 },
 			ui.badge { tostring(#rows) }, ui.spacer(),
@@ -328,6 +490,7 @@ return mod<<State>> {
 	window = { size = { width = 1040, height = 760 } },
 	subscribe = { "provider/desktop_session", "provider/workbench" },
 	keys = {
+		["secondary-f"] = { find = "open" },
 		["secondary-shift-d"] = { action = "desktop.detach" },
 		["secondary-up"] = { move = -1 }, ["secondary-down"] = { move = 1 },
 		["secondary-enter"] = { action = "play" }, ["secondary-d"] = { action = "stage" },
@@ -339,11 +502,13 @@ return mod<<State>> {
 	},
 	init = function(previous: State?, _, restored: boolean): State
 		local state: State = {
+			search_serial = 0,
 			ready = false, note = { edit = 1, gone = false }, text = "", request = 0, note_request = 0,
 			loaded = false, retry = false, files = {}, total = 0, shelf = {}, ticket = 0, detached = false, sound = {}, silent = false, online = false,
 		}
 		-- A hot reload keeps the running player and its window close callback.
 		if previous and not restored then
+			state.search_serial = previous.search_serial or 0
 			state.ticket, state.detached = previous.ticket, previous.detached
 			state.sound, state.title, state.silent = previous.sound, previous.title, previous.silent
 		end
@@ -351,7 +516,12 @@ return mod<<State>> {
 	end,
 	update = function(state: State, msg: any): ...any
 		if type(msg) ~= "table" then return end
-		if msg.action == "desktop.detach" then
+		if msg.find or msg.search_reply then
+			return state, find(state, msg)
+		elseif state.finder and (msg.action or msg.control or msg.note or msg.authorize or msg.retry
+			or msg.move or msg.select or msg.pin or msg.cycle) then
+			return
+		elseif msg.action == "desktop.detach" then
 			if state.detached then
 				return state, { { to = "app:window", msg = { close = "controls" } } }
 			end
@@ -371,7 +541,12 @@ return mod<<State>> {
 				{ to = "provider:workbench", msg = { action = "unmount", op = msg.op, ticket = msg.closed } },
 			}
 		elseif msg.topic == "provider/workbench" then
-			return state, send({ action = "sync" })
+			state.reveal = nil
+			local sends = send({ action = "sync" })
+			if state.finder then
+				for _, request in search(state, nil) do table.insert(sends, request) end
+			end
+			return state, sends
 		elseif msg.topic == "provider/desktop_session" then
 			local host = msg.value
 			if type(host) ~= "table" or not host.epoch or host.epoch == state.epoch then return end
@@ -413,21 +588,30 @@ return mod<<State>> {
 		elseif msg.problem then
 			state.error = msg.problem
 		else
+			state.reveal = nil
 			state.error = nil
 			return state, action(state, msg)
 		end
 	end,
-	view = function(state: State)
+	view = function(state: State, app: any)
+		local layout = app.room_layout
 		return ui.column {
 			grow = true, style = { background = "#073947", padding = 16, gap = 12 },
-			ui.row { align = "center", gap = "small",
+			ui.row { align = "center", gap = "small", height = 40, shrink = false,
 				ui.icon { "audio-waveform", size = 24, style = { color = "#ffca58" } },
-				ui.text { "Listening Room", style = { color = "#fffefa" }, size = 21, weight = "semibold" }, ui.spacer(),
-				ui.text { if state.online then "Local session" else "Waiting for workbench host", style = { color = "#b9e3db" }, size = "small" },
+				ui.text { "Listening Room", style = { color = "#fffefa" }, size = 21, weight = "semibold" },
+				layout_info(layout),
+				if layout then ui.column {
+					width = if layout.mac then 300 else 390, height = 32, shrink = false,
+					ui.view { name = "room_layout", id = "room_layout", props = if state.finder then "search" else tostring(layout.serial) },
+				} else nil,
+				if not layout or layout.summary or layout.title == "" then ui.text {
+					if state.online then "Local session" else "Waiting for workbench host", style = { color = "#b9e3db" }, size = "small",
+				} else nil,
 			},
 			if state.error then ui.text { failures[state.error] or state.error, style = { color = "#ffca58" } } else nil,
 			ui.row { grow = true, style = { gap = 12 },
-				ui.column { width = 430, style = { gap = 12 }, cabinet(state), player(state) },
+				ui.column { width = 430, style = { gap = 12 }, cabinet(state, layout), player(state) },
 				ui.column { grow = true, style = { padding = 16, radius = 12, gap = 12, background = "background" },
 					ui.row { align = "center", gap = "small", ui.icon { "notebook-pen", tone = "accent" },
 						ui.text { "Notes", size = 16, weight = "semibold" } },
@@ -437,6 +621,7 @@ return mod<<State>> {
 				},
 			},
 			shelf(state),
+			if state.finder then finder(state.finder) else nil,
 		}
 	end,
 }

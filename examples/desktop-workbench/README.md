@@ -14,6 +14,35 @@ Only this binary installs the native workbench and session providers. The launch
 4. On the shelf, **Add to note** checks the reference and appends the current recording name as plain text. **Remove** forgets the reference and leaves the file alone. Replacing a staged file invalidates the old item. Remove it and select the new version to use it.
 5. Quit and relaunch with the same data folder. The draft returns silently. Save writes **Listening notes.md**. **Check File** detects external edits. Resolve conflicts with the file version, your version or a copy at **Listening notes copy.md**. The shelf and audio operation end with the session.
 
+## Search this room
+
+Choose **Search** in Cabinet or press **Command F** on macOS or **Ctrl F**
+on Linux. Type a name or source. Use **↑ / ↓** and **Enter**, or click
+a result. **Esc** or a click outside closes search. Open it from the notes
+editor with the shortcut to return to the same draft and caret.
+
+1. Stage **Pacific.wav**, then search for **Pacific**. Select the Cabinet
+   result to reveal the file or the Shared shelf result to select its reference.
+2. Search **Player** to highlight the player panel. **Play with Player**
+   shows where to start a preview. Playback still requires a separate action.
+3. With search open, move a staged file out of Recordings. Its Cabinet
+   and shelf hits disappear when Cabinet publishes the change. The old
+   shelf card remains available for removal.
+
+The worker uses `DesktopSearch` for installed apps and active shelf objects.
+It combines those hits with Cabinet's authorized listing and the enabled
+Play button using `search_projection`. Cabinet supplies the same first 128
+entries visible in this room. Search skips blank labels, control characters
+and labels over 128 bytes. Up to 64 results appear for a single-line query
+of at most 256 bytes. Notes, file contents and paths stay out of search.
+
+Cabinet, directory and shelf changes invalidate the page. Only an open
+panel requests fresh results. Activation consumes the current page token,
+rechecks the original runtime hit, Cabinet revision and WAV stamp or
+enabled command generation as applicable, and returns a navigation target.
+Search issues no grants. It leaves playback and pending layout decisions
+alone.
+
 ## Take the controls with you
 
 During playback choose **Detach** beside Notes. The strip moves to its own
@@ -53,14 +82,57 @@ Paused views get a snapshot immediately. Hidden views get only the information
 needed to request **Show**. Old messages cannot operate the replacement mount.
 Restoring saved state never initiates this handshake.
 
+## Review Cabinet while writing
+
+Start Pacific, detach its controls and pause. Click in Listening notes and
+type a line. Keep the insertion point there. In the main window use
+Command + Shift on macOS or Control + Shift on Linux with each letter below.
+The header also has buttons for each available step.
+
+1. **E** explains why Cabinet uses roomy 40 px rows. **R** previews 28 px
+   rows on the current recordings. **N** declines and returns to 40 px.
+2. Press **E**, **R**, then **Y** to apply. Wait for **Compact verified**.
+3. Seek five seconds in Player or the detached controls and type more.
+   With the main window active, **R** previews undo. **N** keeps compact
+   rows. **R** then **Y** restores the original spacing.
+4. Check **Undo verified**, the newer text, selection and Player position.
+   Resume in the same detached controls. The layout resets on relaunch.
+
+![Reviewing compact rows alongside an edited draft and paused track](../../docs/screenshots/desktop-workbench/17-review.png)
+
+### What approval changes
+
+Only Cabinet's row height in this running project. The Rust host owns the
+buttons, shortcuts, pending decision and one layout undo receipt. The
+`room_layout` provider publishes display data and ignores all messages.
+Preview draws the alternate height without changing the committed setting.
+The review accepts no paths, source, arbitrary sizes, URLs or remote
+commands. It has no disk publisher. The launcher's profile staging, Notes
+draft recovery and explicit Save remain separate. Use the bundled shell in
+one main window with a trusted local profile. This example does not defend
+against replacement of the host or deceptive overlays by local code.
+
+The host checks the staged shell path, loaded generation, current proposal,
+layout revision and the requested heights of all live rows. A decision is
+single-use. A reload during review requires a fresh preview. Cabinet needs
+at least one listed file to verify the layout. The post-change check reads
+the new Luau view tree after the host strip receives updated props. It
+cannot attest to OS presentation. If the provider restarts during the
+check, **Check rows** retries verification. If it fails after publication,
+check the rows before acting again. An applied change retains its undo.
+Only the Cabinet `UndoHistory` moves. No workspace snapshot is replayed.
+
 ## Keyboard
 
 Use Command on macOS or Control on Linux as the modifier.
 
 | With modifier | Action |
 | --- | --- |
+| F | Search Listening Room |
 | Up / Down | Select previous / next Cabinet row |
 | D / Enter | Stage / play selection |
+| Shift E / Shift R | Explain Cabinet / preview compact rows or undo |
+| Shift N / Shift Y | Close or decline / approve the displayed preview |
 | Shift D | Detach or reattach controls |
 | Shift H | Hide or show the detached transport |
 | Shift P | Pause or resume in either window |
@@ -101,7 +173,29 @@ an existing directory and run the capture command above with the filter
 under a capture-only initializer. It checks keyboard mappings, window
 requests and close callbacks in the workspace. It does not open OS windows.
 
+For the review image, set `REVIEW_SHOT` to an output PNG and use the
+`review_cabinet_while_typing_and_seeking` filter with the capture build.
+The test supplies live state and the current provider projection under
+the capture entry's own key. The headless entry omits shell metadata
+and the native header buttons, which `render_entry` cannot register.
+The header keeps the space for the native strip. The test checks all
+three rows, Player and the draft at 1040 × 656 and 1280 × 720 during
+explanation and preview. A separate GPUI
+test exercises a native shortcut and click with a focused handle. Verify physical
+keyboard, cursor, IME and pointer behavior in a normal window.
+
 Run `progress_view_bench -- --ignored --nocapture` as the test filter and
 arguments to time 500 progress messages through Luau. Set `WORKBENCH_BASELINE`
 to a trusted earlier copy of this example's main.luau for a paired run.
 These timings exclude GPU presentation and audio.
+
+Run `search_round_trip_bench -- --ignored --nocapture` with the same test
+command to measure p50, p95 and p99 for query changes through the worker,
+Luau update and view. It adds 120 entries to a temporary Cabinet and
+alternates broad, narrow, application and empty-result queries. It runs
+headlessly and includes test harness dispatch, without GPU presentation.
+
+With the `capture` feature enabled, run
+`search_field_stays_put_as_the_page_shrinks -- --ignored --nocapture`
+to check the search input position and seven-row limit at 1040 × 656
+and 1440 × 1000. This uses the headless renderer and saves no images.

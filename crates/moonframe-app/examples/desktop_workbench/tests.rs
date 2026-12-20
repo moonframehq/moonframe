@@ -1,4 +1,8 @@
 #![allow(clippy::unwrap_used)]
+// keep-sorted start
+mod review;
+mod search;
+// keep-sorted end
 use {
     super::{fixture, notes, player, profile, workbench::Host},
     moonframe_core::{Data, SHELL, Workspace},
@@ -582,6 +586,10 @@ fn progress_view_bench() {
     for (label, source) in variants {
         fs::write(&path, source).unwrap();
         let mut ws = Workspace::open(root.clone(), false);
+        ws.set_host(
+            super::review::NAME,
+            super::review::Driver::initial(path.clone()),
+        );
         ws.send(
             "workbench",
             SHELL,

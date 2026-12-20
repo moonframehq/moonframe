@@ -84,8 +84,12 @@ anstyle  = "1"
 block2   = "0.6"
 futures  = "0.3"
 # Pure-Rust git history per note in moonframe-notes (no libgit2 C dependency).
-gix      = { default-features = false, features = ["index", "sha1"], version = "0.91" }
-gpui-kit = "1.0"
+gix = { default-features = false, features = ["index", "sha1"], version = "0.91" }
+# GPUI itself, on the version gpui-kit uses, for capture and headless tests.
+gpui-apple-capture    = { package = "gpui_platform_apple", version = "=0.3.0" }
+gpui-capture          = { default-features = false, package = "gpui", version = "=0.3.0" }
+gpui-kit              = "1.0"
+gpui-platform-capture = { default-features = false, package = "gpui_platform", version = "=0.3.0" }
 # Vector maps drawn on the GPU, for `map-vector`. A fork of 0.8.1
 # on the official GPUI; back to a version once a release is on it.
 gpui-maps = { default-features = false, git = "https://github.com/moonframehq/gpui-maps", rev = "982bcbe5f8d2b02c39859460d3f10beab09bcbec" }
@@ -99,6 +103,8 @@ tokio      = { default-features = false, version = "1.54" }
 #   [patch."https://github.com/penso/herdr-gpui"]
 #   sheprd-core-client = { path = "../herdr-gpui/crates/sheprd-core-client" }
 core-graphics-types = "0.2"
+# Sound in and out (moonframe-audio, moonframe-speech).
+cpal = "0.18"
 # The bridge to libtorrent-rasterbar (moonframe-libtorrent).
 cxx       = "1"
 cxx-build = "1"
@@ -109,6 +115,7 @@ disktree-core    = { git = "https://github.com/tobi/disktree", rev = "8bc10da969
 disktree-scanner = { git = "https://github.com/tobi/disktree", rev = "8bc10da969955e42c5196f79d77853237c7fe22d" }
 # Session IDs for the Web API Riptide serves (moonframe-torrent).
 getrandom           = "0.4"
+hdrhistogram        = { default-features = false, version = "7" }
 herdr-chat-protocol = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-chat-protocol", rev = "d68e0cc74f2d54a6e6db43b9f1f5640718e70942" }
 herdr-core-client   = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-core-client", rev = "d68e0cc74f2d54a6e6db43b9f1f5640718e70942" }
 herdr-credentials   = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-credentials", rev = "d68e0cc74f2d54a6e6db43b9f1f5640718e70942" }
@@ -131,6 +138,7 @@ unic-langid     = "0.9"
 # What GPUI's `RenderImage` is built from, for a turned `ui.map`'s picture.
 image = { default-features = false, version = "0.25" }
 # `ui.image` zooms by the picture's own size, read from its header.
+ignore    = "0.4"
 imagesize = "0.15"
 libc      = "0.2"
 # Unreleased: the Ghostty it pins builds with Zig 0.17, which links on macOS 27.
@@ -190,6 +198,7 @@ objc2-application-services = { default-features = false, features = ["AXError", 
 objc2-core-foundation      = { default-features = false, features = ["CFArray", "CFBase", "CFData", "CFDictionary", "CFNumber", "CFString", "CFURL", "std"], version = "0.3" }
 objc2-core-graphics        = { default-features = false, features = ["CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation", "CGWindow", "libc", "std"], version = "0.3" }
 objc2-foundation           = { default-features = false, features = ["NSArray", "NSAttributedString", "NSBundle", "NSData", "NSDictionary", "NSProcessInfo", "NSString", "std"], version = "0.3" }
+objc2-speech               = { default-features = false, version = "0.3" }
 objc2-user-notifications   = { default-features = false, features = ["UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNUserNotificationCenter", "block2", "std"], version = "0.3" }
 objc2-vision               = { default-features = false, features = ["VNObservation", "VNRecognizeTextRequest", "VNRequest", "VNRequestHandler", "std"], version = "0.3" }
 objc2-web-kit              = { default-features = false, features = ["WKWebView", "objc2-app-kit", "std"], version = "0.3" }
@@ -198,6 +207,7 @@ portable-pty               = "0.9"
 # Checks the qr-code component's Luau encoder in tests (moonframe-core).
 qrcode            = { default-features = false, version = "0.15" }
 raw-window-handle = "0.6"
+regex             = "1"
 # Parses app folder SVGs so only safe shape elements and attributes pass (moonframe-core).
 roxmltree = "0.21"
 # Pre-release: Rune asks apps to pin a revision of `dev`, which is never rewritten.
@@ -210,20 +220,26 @@ rust-embed = { features = ["include-exclude"], version = "8.7" }
 # certificate roots ureq's requests use.
 rustls = { default-features = false, features = ["ring", "std", "tls12"], version = "0.23" }
 # Tokens kept redacted in memory (moonframe-forge), as herdr-credentials reads them.
-rustix             = { default-features = false, features = ["fs", "std"], version = "1.1" }
-secrecy            = "0.10"
-serde              = { features = ["derive"], version = "1" }
-serde_json         = "1"
-sha1               = "0.11"
-sha2               = "0.11"
-sysinfo            = { default-features = false, features = ["network", "system"], version = "0.40" }
-tempfile           = "3"
-thiserror          = "2"
+rustix     = { default-features = false, features = ["fs", "std"], version = "1.1" }
+secrecy    = "0.10"
+serde      = { features = ["derive"], version = "1" }
+serde_json = "1"
+sha1       = "0.11"
+sha1_smol  = "1"
+sha2       = "0.11"
+similar    = "3"
+sysinfo    = { default-features = false, features = ["network", "system"], version = "0.40" }
+tempfile   = "3"
+thiserror  = "2"
+# tokio for `map-vector`, named apart from the optional `tokio`.
+tokio-maps         = { package = "tokio", version = "1.54" }
 toml               = "1"
 tracing            = "0.1"
 tracing-subscriber = { default-features = false, features = ["ansi", "env-filter", "fmt", "std"], version = "0.3" }
 # Wasm providers' websockets (moonframe-providers' `http`); TLS is rustls's.
-tungstenite = { default-features = false, features = ["handshake"], version = "0.30" }
+tungstenite           = { default-features = false, features = ["handshake"], version = "0.30" }
+unicode-normalization = "0.1"
+unicode-properties    = { default-features = false, version = "0.1" }
 # Check for Updates: GitHub's releases API and the download (moonframe).
 # Without the default `gzip`: on anywhere in a build, ureq decodes every gzip
 # answer for every crate in it and drops its Content-Encoding, with no way to
@@ -233,6 +249,7 @@ ureq = { default-features = false, features = ["rustls"], version = "3.5" }
 url = "2.5"
 # The ids of pi threads, which pi takes as session ids (moonframe-pi).
 uuid          = { features = ["v4"], version = "1" }
+walkdir       = "2"
 wasmtime      = "51"
 wasmtime-wasi = "51"
 webpki-roots  = "1"
@@ -242,7 +259,8 @@ winapi-util = "0.1.11"
 windows-sys = { default-features = false, features = ["Win32_Foundation", "Win32_Storage_FileSystem"], version = "0.61.2" }
 # The native web views behind `ui.browser` (WebKit, WebView2): a fork of
 # wry that renders under GPUI.
-wry = { default-features = false, package = "lb-wry", version = "=0.53.3" }
+wry        = { default-features = false, package = "lb-wry", version = "=0.53.3" }
+yaml-rust2 = "0.13"
 
 [profile.dev.package."*"]
 # GPUI and Luau are unusably slow unoptimised; keep our own crates debuggable.

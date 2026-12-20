@@ -7,7 +7,7 @@ impl Mail {
         let archive = self.archive()?;
         snapshot["junk_report_folders"] = json!(archive.junk_report_folders()?);
         let selected = self.selected.as_ref().map(|detail| detail.summary.id);
-        if crate::platform::SUPPORTS_SPAMSIEVE {
+        if cfg!(target_os = "macos") {
             let settings = archive.spamsieve_settings()?;
             snapshot["spamsieve"] = json!(settings);
             snapshot["spamsieve_error"] = json!(self.spamsieve.error);

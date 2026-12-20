@@ -352,7 +352,7 @@ impl NativeDocument {
             .size_full()
             .bg(bg)
             .text_size(px(f32::from(self.font.size)))
-            .font_family(self.font.family.clone());
+            .font_family(crate::fonts::family(&self.font.family).to_owned());
         if let [Block::Text(text)] = self.blocks.as_slice() {
             // Let GPUI virtualize the visible lines of long text documents.
             return root

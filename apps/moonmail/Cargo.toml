@@ -24,7 +24,7 @@ version      = "0.1.0"
 [workspace.dependencies]
 ammonia                  = "4"
 anyhow                   = "1"
-base64                   = "0.22"
+base64                   = "0.23"
 chrono                   = { default-features = false, features = ["clock", "std"], version = "0.4" }
 chrono-tz                = "0.10"
 core-text                = "21"
@@ -33,20 +33,19 @@ css-inline               = { default-features = false, version = "0.25" }
 flate2                   = "1"
 fontdb                   = "0.24"
 fs2                      = "0.4"
-futures-lite             = "2"
+herdr-credentials        = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-credentials", rev = "d68e0cc74f2d54a6e6db43b9f1f5640718e70942" }
 html2text                = "0.16"
 image                    = { default-features = false, features = ["gif", "jpeg", "png", "webp"], version = "0.25" }
 imap                     = "=3.0.0-alpha.15"
 imap-codec               = { default-features = false, features = ["ext_condstore_qresync", "ext_id", "ext_namespace", "starttls"], version = "=2.0.0-alpha.10" }
 imap-proto               = "0.16.7"
-keyring                  = { default-features = false, features = ["windows-native"], version = "3" }
 kuchikiki                = "=0.8.8-speedreader"
 linkify                  = "0.10"
 mail-builder             = "2"
 mail-parser              = { features = ["full_encoding"], version = "1.0.1" }
 mail-send                = { default-features = false, features = ["aws_lc_rs", "tls12"], version = "0.7" }
 mailparse                = "0.18"
-markdown                 = "1"
+markdown                 = "1.0"
 moonframe                = { default-features = false, features = ["acp", "browser", "chat", "dock", "markdown", "status-item", "studio"], path = "../../crates/moonframe" }
 moonmail-calendar        = { path = "crates/moonmail-calendar" }
 moonmail-core            = { path = "crates/moonmail-core" }
@@ -58,7 +57,6 @@ moonmail-store           = { path = "crates/moonmail-store" }
 moonmail-test-maild      = { path = "crates/moonmail-test-maild" }
 native-tls               = "0.2"
 oauth2                   = { default-features = false, version = "5" }
-oo7                      = { default-features = false, features = ["async-std", "native_crypto"], version = "0.7" }
 open                     = "5"
 percent-encoding         = "2"
 rcgen                    = { default-features = false, features = ["aws_lc_rs", "pem"], version = "0.14.10" }
@@ -66,8 +64,8 @@ regex                    = "1"
 reqwest                  = { default-features = false, features = ["blocking", "json", "rustls-tls"], version = "0.12" }
 roxmltree                = "0.21"
 rpassword                = "7"
-rusqlite                 = { features = ["bundled"], version = "0.41.0" }
-rustix                   = { features = ["fs", "process"], version = "1" }
+rusqlite                 = { features = ["bundled"], version = "0.41" }
+rustix                   = { features = ["fs", "process"], version = "1.1" }
 rustls                   = { default-features = false, features = ["aws_lc_rs", "std", "tls12"], version = "0.23" }
 rustls-platform-verifier = "0.7"
 secrecy                  = { features = ["serde"], version = "0.10" }
@@ -80,11 +78,11 @@ smtp-proto               = "0.2.5"
 tempfile                 = "3"
 thiserror                = "2"
 time                     = { features = ["formatting", "parsing"], version = "0.3" }
-tokio                    = { features = ["net", "rt-multi-thread", "time"], version = "1" }
+tokio                    = { features = ["net", "rt-multi-thread", "time"], version = "1.54" }
 tokio-rustls             = { default-features = false, features = ["aws_lc_rs", "tls12"], version = "0.26" }
 toml                     = "1"
 tracing                  = "0.1"
-url                      = "2"
+url                      = "2.5"
 uuid                     = { features = ["v4"], version = "1" }
 winapi-util              = "0.1.11"
 x509-parser              = { default-features = false, version = "0.18" }

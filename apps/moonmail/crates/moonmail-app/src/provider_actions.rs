@@ -90,10 +90,7 @@ impl Mail {
             | "mailbox_style"
             | "unread_badges" => self.handle_mailbox(&action, &message)?,
             "spamsieve_evaluate" | "spamsieve_rescore" => {
-                anyhow::ensure!(
-                    crate::platform::SUPPORTS_SPAMSIEVE,
-                    "SpamSieve requires macOS"
-                );
+                anyhow::ensure!(cfg!(target_os = "macos"), "SpamSieve requires macOS");
                 let ids = self.move_selection();
                 let source = self.query.mailbox;
                 let score_only = action == "spamsieve_rescore";
@@ -349,21 +346,7 @@ impl Mail {
                     family: text("family"),
                     size: text("size").parse().context("Enter a font size")?,
                 };
-                let html = crate::fonts::preview(&font)?;
-                self.font_preview_revision = self.font_preview_revision.wrapping_add(1);
-                let path = self
-                    .reader_dir
-                    .as_ref()
-                    .context("Preview directory is missing")?
-                    .path()
-                    .join(format!("font-{}.html", self.font_preview_revision % 2));
-                std::fs::write(&path, html)?;
-                self.font_preview_url = format!(
-                    "{}?revision={}",
-                    url::Url::from_file_path(path)
-                        .map_err(|_| anyhow::anyhow!("Invalid preview path"))?,
-                    self.font_preview_revision
-                );
+                self.preview_font(&font)?;
             },
             "account_discover" => {
                 anyhow::ensure!(
@@ -687,9 +670,11 @@ impl Mail {
                     },
                     reader_renderer: match text("reader_renderer").as_str() {
                         "" => self.preferences.reader_renderer,
-                        "default" => crate::reader_backend::Renderer::default(),
-                        name => serde_json::from_value(json!(name))
-                            .context("Unknown reader renderer")?,
+                        name => {
+                            serde_json::from_value::<crate::reader_backend::Renderer>(json!(name))
+                                .context("Unknown reader renderer")?
+                                .available()
+                        },
                     },
                     trusted_remote_images: message
                         .get("trusted_remote_images")
@@ -836,7 +821,7 @@ impl Mail {
             "reader_zoom" | "reader_source" | "reader_unsubscribe" => {
                 self.handle_reader_view(&action, &message)?
             },
-            "copy_safety_report" => self.copy_safety_report()?,
+            "copy_safety_report" => self.safety_report_copied(),
             "security_unlock_search"
             | "security_clear_search"
             | "security_index"

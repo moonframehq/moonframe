@@ -5,6 +5,7 @@ use {
     moonmail_store::SpamSieveJob,
     std::{
         io::{Seek, Write},
+        process::Command,
         time::{Duration, Instant},
     },
 };
@@ -19,10 +20,7 @@ pub(super) struct Filter {
 
 impl Mail {
     pub(super) fn configure_spamsieve(&mut self, msg: &Data) -> Result<()> {
-        anyhow::ensure!(
-            crate::platform::SUPPORTS_SPAMSIEVE,
-            "SpamSieve requires macOS"
-        );
+        anyhow::ensure!(cfg!(target_os = "macos"), "SpamSieve requires macOS");
         let mut settings = self.archive()?.spamsieve_settings()?;
         if let Some(value) = msg.get("enabled").and_then(Data::as_bool) {
             settings.enabled = value;
@@ -51,7 +49,7 @@ impl Mail {
     }
 
     pub(super) fn poll_spamsieve(&mut self) -> Result<bool> {
-        if !crate::platform::SUPPORTS_SPAMSIEVE || self.demo {
+        if !cfg!(target_os = "macos") || self.demo {
             return Ok(false);
         }
         if let Some((id, rx)) = &self.spamsieve.reply {
@@ -153,8 +151,15 @@ fn run_script(blobs: &FileBlobs, job: &SpamSieveJob, script: &str) -> Result<Opt
         Some(true) => "spam",
         Some(false) => "good",
     };
-    let stdout = crate::platform::run_spamsieve_script(input, script, operation)?;
-    parse_reply(job.training, &stdout)
+    let output = Command::new("/usr/bin/osascript")
+        .args(["-e", script, operation])
+        .stdin(input)
+        .output()?;
+    anyhow::ensure!(
+        output.status.success(),
+        "Could not run the SpamSieve script"
+    );
+    parse_reply(job.training, &output.stdout)
 }
 
 fn parse_reply(training: Option<bool>, bytes: &[u8]) -> Result<Option<u8>> {

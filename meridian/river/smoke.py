@@ -80,9 +80,16 @@ def run(binary, logs, root, processes, scenario):
     ambient = subprocess.run([binary], env=nested, stdin=subprocess.DEVNULL,
                              capture_output=True, timeout=3)
     require(ambient.returncode != 0 and not ambient.stdout, "accepted ambient display")
+    options = ["--screens"] if scenario in ("foot", "gtk") else []
+    if scenario == "sleeve":
+        options = ["--screens", "--sleeve"]
+    if scenario == "isolation":
+        options = ["--studio-smoke"]
+        unbound = subprocess.run([binary, *options], env=nested, stdin=subprocess.DEVNULL,
+                                 capture_output=True, timeout=3)
+        require(unbound.returncode != 0 and not unbound.stdout, "Studio accepted ambient display")
     with socket.socket(socket.AF_UNIX) as sock:
         sock.connect(str(root / display))
-        options = ["--screens"] if scenario in ("foot", "gtk") else []
         env = dict(base, WAYLAND_DEBUG="client") if scenario else base
         start("wm", [binary, *options], env, sock)
     wait_for("first render", lambda: "output size=1280x720" in read("wm")
@@ -97,8 +104,8 @@ def run(binary, logs, root, processes, scenario):
         require(probe.returncode != 0 and b"already has a window manager" in probe.stderr,
                 "expected river_window_manager_v1.unavailable")
 
-    def terminal(name, color):
-        start(name, ["foot", "-S", "-d", "info", "-a", name, "-f", "monospace:size=18",
+    def terminal(name, color, app_id=None):
+        start(name, ["foot", "-S", "-d", "info", "-a", app_id or name, "-f", "monospace:size=18",
                      "-o", "pad=16x16", "-o", f"colors-dark.background={color}",
                      "sh", "-c", f"echo Meridian {name}; while read -r line; do "
                      f'echo "$line" >> {name}.input; test "$line" = quit && break; done'],
@@ -131,9 +138,18 @@ def run(binary, logs, root, processes, scenario):
         print(f"input {line} -> {name}")
 
     if scenario:
-        from motion import exercise
-        exercise(scenario, nested, logs, start, finish, read, terminal, send, processes)
+        if scenario == "sleeve":
+            from sleeve_smoke import exercise
+            exercise(binary, nested, logs, root, start, finish, read, terminal, send, processes)
+        elif scenario == "isolation":
+            from isolation import exercise
+            exercise(nested, logs, root, start, finish, read, terminal, send, capture, processes)
+        else:
+            from motion import exercise
+            exercise(scenario, nested, logs, start, finish, read, terminal, send, processes)
         require("finished" in read("wm").splitlines(), "missing stop handshake")
+        require("initializing river version 0.5.2" in read("river"), "expected River 0.5.2")
+        require("Creating wayland backend" in read("river"), "River did not nest")
         require("error" not in read("river").lower(), "River reported an error")
         return
 
@@ -187,7 +203,7 @@ def run(binary, logs, root, processes, scenario):
 def main():
     binary = Path(sys.argv[1]).resolve(strict=True)
     scenario = sys.argv[3] if len(sys.argv) > 3 else None
-    require(scenario in (None, "foot", "gtk", "bench"), "unknown scenario")
+    require(scenario in (None, "foot", "gtk", "bench", "isolation", "sleeve"), "unknown scenario")
     logs = Path(sys.argv[2]).resolve()
     logs.mkdir(mode=0o700, parents=True, exist_ok=False)
 

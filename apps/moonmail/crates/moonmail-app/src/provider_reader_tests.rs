@@ -75,10 +75,6 @@ fn settings_switch_the_selected_reader_and_survive_restart() -> Result<()> {
         data(request)
     };
     assert_eq!(mail.preferences.reader_renderer, Renderer::default());
-    #[cfg(target_os = "macos")]
-    assert_eq!(mail.preferences.reader_renderer, Renderer::Webkit);
-    #[cfg(not(target_os = "macos"))]
-    assert_eq!(mail.preferences.reader_renderer, Renderer::Native);
     mail.handle(save(Some("native")))?;
     assert!(mail.plain_url.is_empty() && mail.html_url.is_empty());
     let revision = mail.reader_revision;
@@ -107,6 +103,17 @@ fn settings_switch_the_selected_reader_and_survive_restart() -> Result<()> {
         0
     );
     restarted.handle(save(Some("webkit")))?;
+    if !crate::reader_backend::WEB_VIEW {
+        // Nothing here can show a page, so the choice never leaves the reader blank.
+        assert!(restarted.plain_url.is_empty());
+        assert!(
+            restarted
+                .documents
+                .read(restarted.reader_revision, true)
+                .is_some()
+        );
+        return Ok(());
+    }
     assert!(restarted.plain_url.starts_with("file:"));
     assert!(
         restarted

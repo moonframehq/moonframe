@@ -396,12 +396,9 @@ return mod {
 
 			-- Footer
 			ui.row { class = "ms-footer", shrink = false, align = "center", gap = "small",
-				layout_button { layout = layout, compact = true, label = if safety.copied then "Copied ✓" else "Copy safety report", variant = "default", msg = "copy-report" },
+				layout_button { layout = layout, compact = true, label = if safety.copied then "Copied ✓" else "Copy safety report", variant = "default", copy = safety.report, msg = "copy-report" },
 				if tab ~= "headers" then
 					layout_button { layout = layout, compact = true, label = "Inspect raw headers", variant = "ghost", msg = { tab = "headers" } }
-				else nil,
-				if safety.copy_error and safety.copy_error ~= "" then
-					ui.text { safety.copy_error, size = "small", tone = "danger", truncate = true }
 				else nil,
 				ui.spacer {},
 				layout_button { layout = layout, compact = true, label = "Done", variant = "primary", msg = "close" },

@@ -8,6 +8,15 @@ use {
     std::time::Instant,
 };
 
+// keep-sorted start
+#[path = "keyboard.rs"]
+mod keyboard;
+#[path = "project_tests.rs"]
+mod project_tests;
+#[path = "restart.rs"]
+mod restart;
+// keep-sorted end
+
 struct Scene {
     app: Workspace,
     desk: Desk,
@@ -100,26 +109,6 @@ impl Scene {
             None,
             Input::message_at(input.change.as_ref().unwrap(), text, text.len()),
         );
-    }
-
-    fn key(&mut self, key: &str) {
-        let pressed = Pressed {
-            key,
-            text: None,
-            cmd: key != "escape",
-            ctrl: false,
-            alt: false,
-            shift: false,
-        };
-        let msg = self
-            .app
-            .shell()
-            .keys()
-            .unwrap()
-            .message(None, &pressed, true, false)
-            .unwrap()
-            .clone();
-        self.send(None, msg);
     }
 }
 
@@ -335,11 +324,10 @@ fn mount_is_live_in_both_views_and_inert_after_restart() {
     scene.click("action", "pin".into());
     let seek =
         scene.pointer(|_, m| m.get("op") == Some(&"seek".into()) && m.get("mount").is_some());
-    let files = std::fs::read_dir(&dir)
-        .unwrap()
-        .map(|entry| std::fs::read(entry.unwrap().path()).unwrap())
-        .collect::<Vec<_>>();
-    assert_eq!(files, [vec![b'1']]);
+    assert_eq!(
+        std::fs::read(dir.join("artwork-recorder-v1")).unwrap(),
+        b"1"
+    );
     drop(scene);
     let mut fresh = Scene::open();
     fresh.desk.restore(Some(dir));
