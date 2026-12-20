@@ -19,6 +19,7 @@ pub(super) fn installed_fonts() -> Vec<String> {
 pub(super) fn preview_attachment(
     directory: tempfile::TempDir,
     path: PathBuf,
+    _media_type: &str,
 ) -> Result<Option<tempfile::TempDir>> {
     let mut preview = Command::new("/usr/bin/qlmanage")
         .arg("-p")

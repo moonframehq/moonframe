@@ -257,11 +257,15 @@ fn chunking_roundtrips_large_secrets_and_cleans_up_stale_chunks() -> Result {
     use std::{cell::RefCell, collections::BTreeMap};
 
     #[derive(Default)]
-    struct MemRaw(RefCell<BTreeMap<String, Vec<u8>>>);
+    struct MemRaw {
+        entries: RefCell<BTreeMap<String, Vec<u8>>>,
+        fail_write_on: RefCell<Option<String>>,
+        fail_remove_on: RefCell<Option<String>>,
+    }
 
     impl chunking::RawStore for MemRaw {
         fn read(&self, target: &str) -> std::result::Result<Option<Vec<u8>>, KeychainError> {
-            Ok(self.0.borrow().get(target).cloned())
+            Ok(self.entries.borrow().get(target).cloned())
         }
         fn write(&self, target: &str, bytes: &[u8]) -> std::result::Result<(), KeychainError> {
             assert!(
@@ -269,13 +273,19 @@ fn chunking_roundtrips_large_secrets_and_cleans_up_stale_chunks() -> Result {
                 "single blob exceeded safe limit: {}",
                 bytes.len()
             );
-            self.0
+            if self.fail_write_on.borrow().as_deref() == Some(target) {
+                return Err(KeychainError::Io(io::Error::other("injected write error")));
+            }
+            self.entries
                 .borrow_mut()
                 .insert(target.to_owned(), bytes.to_vec());
             Ok(())
         }
         fn remove(&self, target: &str) -> std::result::Result<(), KeychainError> {
-            self.0.borrow_mut().remove(target);
+            if self.fail_remove_on.borrow().as_deref() == Some(target) {
+                return Err(KeychainError::Io(io::Error::other("injected remove error")));
+            }
+            self.entries.borrow_mut().remove(target);
             Ok(())
         }
     }
@@ -287,7 +297,7 @@ fn chunking_roundtrips_large_secrets_and_cleans_up_stale_chunks() -> Result {
     // Small secret fits in one entry.
     let small = SecretString::from("app-password");
     chunking::save(&store, base, &small)?;
-    assert_eq!(store.0.borrow().len(), 1);
+    assert_eq!(store.entries.borrow().len(), 1);
     assert_eq!(
         chunking::load(&store, base)?
             .ok_or("missing small")?
@@ -299,7 +309,7 @@ fn chunking_roundtrips_large_secrets_and_cleans_up_stale_chunks() -> Result {
     let large_text = "x".repeat(chunking::MAX_CHUNK_BYTES * 2 + 137);
     let large = SecretString::from(large_text.clone());
     chunking::save(&store, base, &large)?;
-    assert_eq!(store.0.borrow().len(), 4);
+    assert_eq!(store.entries.borrow().len(), 4);
     assert_eq!(
         chunking::load(&store, base)?
             .ok_or("missing large")?
@@ -307,34 +317,99 @@ fn chunking_roundtrips_large_secrets_and_cleans_up_stale_chunks() -> Result {
         large_text
     );
 
-    // Replacing a large record with a small one removes stale chunks.
-    chunking::save(&store, base, &small)?;
-    assert_eq!(store.0.borrow().len(), 1);
+    // An interrupted replacement write leaves the previous saved login intact.
+    let replacement_text = "y".repeat(chunking::MAX_CHUNK_BYTES * 2 + 99);
+    let replacement = SecretString::from(replacement_text.clone());
+    *store.fail_write_on.borrow_mut() = Some(format!("{base}#g2#1"));
+    assert!(chunking::save(&store, base, &replacement).is_err());
+    *store.fail_write_on.borrow_mut() = None;
+    assert_eq!(
+        chunking::load(&store, base)?
+            .ok_or("previous login damaged")?
+            .expose_secret(),
+        large_text
+    );
+    assert_eq!(store.entries.borrow().len(), 4);
+
+    // A failed stale-chunk cleanup during shrink propagates the error and keeps
+    // cleanup metadata in the manifest until a later operation removes it.
+    *store.fail_remove_on.borrow_mut() = Some(format!("{base}#g1#1"));
+    assert!(chunking::save(&store, base, &small).is_err());
+    *store.fail_remove_on.borrow_mut() = None;
     assert_eq!(
         chunking::load(&store, base)?
             .ok_or("missing shrunk")?
             .expose_secret(),
         "app-password"
     );
+    assert!(store.entries.borrow().contains_key(&format!("{base}#g1#1")));
+    chunking::save(&store, base, &small)?;
+    assert!(!store.entries.borrow().contains_key(&format!("{base}#g1#1")));
+    assert_eq!(store.entries.borrow().len(), 2);
 
-    // Deleting a chunked record removes the manifest and every chunk.
-    chunking::save(&store, base, &large)?;
+    // A partial delete failure keeps the manifest so a retry finishes removing
+    // all secret fragments, while `load` already treats the record as deleted.
+    chunking::save(&store, base, &replacement)?;
+    let chunk_key = store
+        .entries
+        .borrow()
+        .keys()
+        .find(|key| key.contains("#g") && key.ends_with("#1"))
+        .cloned()
+        .ok_or("missing chunk 1")?;
+    *store.fail_remove_on.borrow_mut() = Some(chunk_key.clone());
+    assert!(chunking::delete(&store, base).is_err());
+    *store.fail_remove_on.borrow_mut() = None;
+    assert!(store.entries.borrow().contains_key(base));
+    assert!(store.entries.borrow().contains_key(&chunk_key));
+    assert!(chunking::load(&store, base)?.is_none());
     chunking::delete(&store, base)?;
-    assert!(store.0.borrow().is_empty());
+    assert!(store.entries.borrow().is_empty());
 
     // A secret that happens to start with the manifest prefix still round-trips.
-    let literal = SecretString::from("moonmail-chunks:v1:not-a-manifest");
+    let literal = SecretString::from("moonmail-chunks:v2:not-a-manifest");
     chunking::save(&store, base, &literal)?;
     assert_eq!(
         chunking::load(&store, base)?
             .ok_or("missing literal")?
             .expose_secret(),
-        "moonmail-chunks:v1:not-a-manifest"
+        "moonmail-chunks:v2:not-a-manifest"
     );
+    chunking::delete(&store, base)?;
+    assert!(store.entries.borrow().is_empty());
+
+    // Legacy v1 manifests can still be read and deleted cleanly.
+    store
+        .entries
+        .borrow_mut()
+        .insert(base.to_owned(), b"moonmail-chunks:v1:2".to_vec());
+    store
+        .entries
+        .borrow_mut()
+        .insert(format!("{base}#0"), b"hello ".to_vec());
+    store
+        .entries
+        .borrow_mut()
+        .insert(format!("{base}#1"), b"legacy".to_vec());
+    assert_eq!(
+        chunking::load(&store, base)?
+            .ok_or("missing legacy")?
+            .expose_secret(),
+        "hello legacy"
+    );
+    chunking::delete(&store, base)?;
+    assert!(store.entries.borrow().is_empty());
 
     // A missing chunk fails cleanly instead of returning truncated data.
     chunking::save(&store, base, &large)?;
-    store.0.borrow_mut().remove(&format!("{base}#1"));
+    let missing_key = store
+        .entries
+        .borrow()
+        .keys()
+        .find(|key| key.contains("#g") && key.ends_with("#1"))
+        .cloned()
+        .ok_or("missing chunk key")?;
+    store.entries.borrow_mut().remove(&missing_key);
     assert!(matches!(
         chunking::load(&store, base),
         Err(KeychainError::CorruptChunk)

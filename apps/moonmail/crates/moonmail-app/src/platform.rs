@@ -3,7 +3,11 @@
 //! platform feature availability.
 use {
     anyhow::{Context, Result},
-    std::{ffi::OsString, fs::File, path::PathBuf},
+    std::{
+        ffi::OsString,
+        fs::File,
+        path::{Path, PathBuf},
+    },
 };
 
 #[cfg(target_os = "linux")]
@@ -113,14 +117,98 @@ fn normalize_fonts(raw: Vec<String>) -> Vec<String> {
     families
 }
 
+const SAFE_EXTERNAL_PREVIEW_EXTENSIONS: &[&str] = &[
+    // keep-sorted start
+    "avif", "bmp", "csv", "flac", "gif", "heic", "jpeg", "jpg", "log", "m4a", "md", "mov", "mp3",
+    "mp4", "ogg", "pdf", "png", "tif", "tiff", "txt", "wav", "webm",
+    "webp",
+    // keep-sorted end
+];
+
+const UNSAFE_PREVIEW_MESSAGE: &str = "Preview is only available for images, PDFs, plain text, and audio/video on this platform; use Save As… instead";
+
+fn is_safe_external_media_type(media_type: &str) -> bool {
+    let base = media_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if base.is_empty() || base == "application/octet-stream" {
+        return true;
+    }
+    if base == "image/svg+xml" {
+        return false;
+    }
+    base == "application/pdf"
+        || matches!(base.as_str(), "text/plain" | "text/markdown" | "text/csv")
+        || base.starts_with("image/")
+        || base.starts_with("audio/")
+        || base.starts_with("video/")
+}
+
+fn has_executable_magic(bytes: &[u8]) -> bool {
+    // Reject PE/MZ, ELF, Mach-O, shebang scripts, and Windows Shell Link (.lnk).
+    bytes.starts_with(b"MZ")
+        || bytes.starts_with(b"\x7fELF")
+        || bytes.starts_with(b"#!")
+        || bytes.starts_with(b"L\x00\x00\x00\x01\x14\x02\x00")
+        || bytes.starts_with(b"\xfe\xed\xfa\xce")
+        || bytes.starts_with(b"\xfe\xed\xfa\xcf")
+        || bytes.starts_with(b"\xce\xfa\xed\xfe")
+        || bytes.starts_with(b"\xcf\xfa\xed\xfe")
+}
+
+/// Gate external-opener previews (`open::that_detached`) to known-safe
+/// non-executable document, image, plain-text, and media types.
+pub(crate) fn ensure_safe_external_preview(
+    path: &Path,
+    media_type: &str,
+    bytes: Option<&[u8]>,
+) -> Result<()> {
+    let ext = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| value.to_ascii_lowercase())
+        .unwrap_or_default();
+    anyhow::ensure!(
+        SAFE_EXTERNAL_PREVIEW_EXTENSIONS.contains(&ext.as_str())
+            && is_safe_external_media_type(media_type)
+            && bytes.is_none_or(|payload| !has_executable_magic(payload)),
+        "{UNSAFE_PREVIEW_MESSAGE}"
+    );
+    Ok(())
+}
+
+/// Validate an attachment before extracting it for preview on platforms that
+/// delegate previewing to the OS default opener instead of Quick Look.
+pub fn validate_preview(filename: &str, media_type: &str, bytes: &[u8]) -> Result<()> {
+    if cfg!(target_os = "macos") {
+        return Ok(());
+    }
+    ensure_safe_external_preview(Path::new(filename), media_type, Some(bytes))
+}
+
 /// Open an extracted attachment for preview. On macOS Quick Look owns the temp
-/// directory until the preview closes; elsewhere the caller retains the
-/// returned `TempDir` so the external viewer can read the file asynchronously.
+/// directory until the preview closes; elsewhere only safe non-executable types
+/// are opened and the caller retains the returned `TempDir` so the external
+/// viewer can read the file asynchronously.
 pub fn preview_attachment(
     directory: tempfile::TempDir,
     path: PathBuf,
+    media_type: &str,
 ) -> Result<Option<tempfile::TempDir>> {
-    imp::preview_attachment(directory, path)
+    imp::preview_attachment(directory, path, media_type)
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn encode_windows_clip_utf16le(text: &str) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(2 + text.len() * 2);
+    bytes.extend_from_slice(&[0xFF, 0xFE]);
+    for unit in text.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    bytes
 }
 
 pub fn copy_to_clipboard(text: &str) -> Result<()> {
@@ -285,5 +373,73 @@ example.org\tMX preference = 20, mail exchanger = in2-smtp.messagingengine.com\r
             normalized,
             vec![".AppleSystemUIFont", "Arial", "JetBrains Mono"]
         );
+    }
+
+    #[test]
+    fn external_preview_allows_only_safe_non_executable_types() {
+        for (name, mime, bytes) in [
+            ("photo.png", "image/png", b"\x89PNG\r\n\x1a\n".as_slice()),
+            ("report.PDF", "application/pdf", b"%PDF-1.7"),
+            ("notes.txt", "text/plain; charset=utf-8", b"hello"),
+            ("invoice.pdf", "application/octet-stream", b"%PDF-1.4"),
+            ("clip.mp4", "video/mp4", b"\x00\x00\x00\x18ftypmp42"),
+        ] {
+            assert!(
+                ensure_safe_external_preview(Path::new(name), mime, Some(bytes)).is_ok(),
+                "expected safe preview for {name} ({mime})"
+            );
+        }
+
+        for (name, mime, bytes) in [
+            (
+                "invoice.exe",
+                "application/octet-stream",
+                b"MZ\x90\x00".as_slice(),
+            ),
+            ("invoice.pdf.exe", "application/pdf", b"%PDF-1.7"),
+            ("run.bat", "text/plain", b"echo hi"),
+            ("run.cmd", "text/plain", b"echo hi"),
+            ("details.scr", "application/octet-stream", b"data"),
+            ("shortcut.lnk", "application/octet-stream", b"data"),
+            ("script.ps1", "text/plain", b"Write-Host hi"),
+            ("payload.msi", "application/octet-stream", b"data"),
+            ("launch.desktop", "text/plain", b"[Desktop Entry]"),
+            ("install.sh", "text/x-shellscript", b"#!/bin/sh"),
+            ("page.html", "text/html", b"<html></html>"),
+            ("vector.svg", "image/svg+xml", b"<svg/>"),
+            (
+                "macro.docm",
+                "application/vnd.ms-word.document.macroEnabled.12",
+                b"PK",
+            ),
+            ("README", "text/plain", b"no extension"),
+            ("notes.txt", "text/html", b"<html></html>"),
+            ("notes.txt", "image/svg+xml", b"<svg/>"),
+            ("notes.txt", "text/plain", b"MZ\x90\x00pe disguised as txt"),
+            ("notes.txt", "text/plain", b"\x7fELFelf disguised as txt"),
+            ("notes.txt", "text/plain", b"#!/bin/sh\necho hi"),
+            (
+                "notes.txt",
+                "text/plain",
+                b"L\x00\x00\x00\x01\x14\x02\x00lnk",
+            ),
+        ] {
+            assert!(
+                ensure_safe_external_preview(Path::new(name), mime, Some(bytes)).is_err(),
+                "expected preview rejection for {name} ({mime})"
+            );
+        }
+    }
+
+    #[test]
+    fn windows_clipboard_encodes_utf16le_with_bom() -> Result<()> {
+        let sample = "Safety report: Renée — 日本語 🌙\r\nOK";
+        let encoded = encode_windows_clip_utf16le(sample);
+        assert_eq!(&encoded[..2], &[0xFF, 0xFE]);
+        let (pairs, remainder) = encoded[2..].as_chunks::<2>();
+        assert!(remainder.is_empty());
+        let units: Vec<u16> = pairs.iter().map(|&pair| u16::from_le_bytes(pair)).collect();
+        assert_eq!(String::from_utf16(&units)?, sample);
+        Ok(())
     }
 }

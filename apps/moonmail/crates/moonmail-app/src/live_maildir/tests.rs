@@ -1,7 +1,7 @@
 use {
     super::*,
     moonmail_core::{MailQuery, MailRepository, MessageId},
-    std::path::PathBuf,
+    std::{fs, path::PathBuf},
     tempfile::{TempDir, tempdir},
 };
 
@@ -149,7 +149,7 @@ fn incomplete_inventory_and_rename_conflicts_preserve_files_and_intent() -> Resu
     assert_eq!(shared.files()?.len(), 2);
     fs::create_dir(shared.path(".Lists.Rust/cur"))?;
 
-    let device = identity(&fs::metadata(shared.source.path())?);
+    let device = identity_of(shared.source.path())?;
     let snapshot = Inventory::read(shared.source.path(), &device)?;
     let entry = &snapshot.entries[0];
     #[cfg(windows)]
@@ -279,5 +279,21 @@ fn unavailable_or_replaced_root_keeps_the_queued_edit_bound_to_the_original() ->
     shared.scan()?;
     assert!(shared.path("cur/a:2,F").is_file());
     assert_eq!(shared.files()?[0].id, original.id);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_maildir_allows_semicolon_in_unique_filename() -> Result<()> {
+    let shared = Shared::new()?;
+    fs::write(shared.path("new/id;host"), RAW)?;
+    assert!(shared.scan()?);
+    let files = shared.files()?;
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].location.stem, "id;host");
+    let id = MessageId(files[0].id as u64);
+    shared.archive()?.set_flag(id, "seen", true)?;
+    shared.scan()?;
+    assert!(shared.path("cur/id;host:2,S").is_file());
     Ok(())
 }

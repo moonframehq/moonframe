@@ -96,12 +96,14 @@ impl Mail {
                         .iter()
                         .find(|item| item.id == text("part"))
                         .context("Attachment disappeared")?;
+                    let filename = moonmail_mime::attachment_name(&item.name);
+                    crate::platform::validate_preview(&filename, &item.media_type, &bytes)?;
                     let directory = tempfile::tempdir()?;
-                    let path = directory
-                        .path()
-                        .join(moonmail_mime::attachment_name(&item.name));
+                    let path = directory.path().join(filename);
                     crate::file_export::save_new(&path, &bytes)?;
-                    if let Some(retained) = crate::platform::preview_attachment(directory, path)? {
+                    if let Some(retained) =
+                        crate::platform::preview_attachment(directory, path, &item.media_type)?
+                    {
                         if self.preview_dirs.len() >= 16 {
                             self.preview_dirs.pop_front();
                         }

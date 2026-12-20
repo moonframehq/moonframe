@@ -34,7 +34,9 @@ pub(super) fn installed_fonts() -> Vec<String> {
 pub(super) fn preview_attachment(
     directory: tempfile::TempDir,
     path: PathBuf,
+    media_type: &str,
 ) -> Result<Option<tempfile::TempDir>> {
+    super::ensure_safe_external_preview(&path, media_type, None)?;
     open::that_detached(&path).context("Could not open attachment with the default viewer")?;
     Ok(Some(directory))
 }
