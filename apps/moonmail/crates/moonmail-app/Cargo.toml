@@ -28,6 +28,7 @@ moonmail-core.workspace     = true
 moonmail-crypto.workspace   = true
 moonmail-mime.workspace     = true
 moonmail-network.workspace  = true
+moonmail-render.workspace   = true
 moonmail-search.workspace   = true
 moonmail-store.workspace    = true
 open.workspace              = true
