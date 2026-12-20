@@ -34,6 +34,7 @@ mod mute;
 mod operations;
 mod outbox;
 mod partitions;
+mod paths;
 mod predicates;
 mod queries;
 mod reader_metadata;
@@ -98,6 +99,7 @@ pub use {
     operations::{PendingFlag, ReadChange},
     outbox::{FrozenDelivery, OutboxItem, OutboxPage},
     partitions::{PartitionBucket, PartitionField, PartitionPage},
+    paths::data_dir,
     recipient_suggestions::{RecipientSuggestion, SUGGESTION_WINDOW},
     remote_drafts::RemoteDraftSource,
     requests::AgentRequest,

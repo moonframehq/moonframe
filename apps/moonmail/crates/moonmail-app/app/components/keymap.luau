@@ -49,6 +49,11 @@ local ACTIONS = {
 
 local function resolve_hint(id, mail, index)
 	local idx = index or 1
+	local entry = ACTIONS[id]
+	local non_mac = mail and mail.platform and string.lower(mail.platform) ~= "macos"
+	if non_mac and entry then
+		return entry.desktop[idx] or ""
+	end
 	local km = mail and mail.keymap
 	if km and km.all_hints and km.all_hints[id] then
 		return km.all_hints[id][idx] or ""
@@ -56,9 +61,8 @@ local function resolve_hint(id, mail, index)
 	if idx == 1 and km and km.hints and km.hints[id] then
 		return km.hints[id]
 	end
-	local entry = ACTIONS[id]
 	if not entry then return "" end
-	local list = if km and km.platform and km.platform ~= "macOS" then entry.desktop else entry.mac
+	local list = if km and km.platform and string.lower(km.platform) ~= "macos" then entry.desktop else entry.mac
 	return list[idx] or ""
 end
 

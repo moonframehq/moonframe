@@ -1,15 +1,14 @@
-#[cfg(any(target_os = "macos", test))]
 use {
     fs2::FileExt,
-    sha2::{Digest, Sha256},
-    std::{fs::OpenOptions, path::Path},
-};
-use {
     secrecy::SecretString,
-    std::{error::Error, fs::File},
+    sha2::{Digest, Sha256},
+    std::{
+        error::Error,
+        fs::{File, OpenOptions},
+        path::Path,
+    },
 };
 
-#[cfg(any(target_os = "macos", test))]
 const SERVICE: &str = "dev.moonmail.account";
 #[cfg(target_os = "macos")]
 const ITEM_NOT_FOUND: i32 = -25300;
@@ -29,6 +28,8 @@ pub trait CredentialStore {
     fn delete(&self, account: &str) -> Result<(), Self::Error>;
 }
 
+/// The system's own secret store: the macOS Keychain, the Linux Secret
+/// Service (GNOME Keyring, KWallet, KeePassXC) or Windows Credential Manager.
 #[derive(Clone, Copy, Default)]
 pub struct Keychain;
 
@@ -44,15 +45,21 @@ pub enum KeychainError {
         "macOS Keychain is unavailable from this background session; open Moonmail from Finder or a Terminal window, or with `just run`"
     )]
     NoLoginSession,
+    #[cfg(target_os = "macos")]
     #[error("stored credential is invalid UTF-8")]
     Utf8(#[from] std::string::FromUtf8Error),
-    #[error("persistent account credentials currently require macOS Keychain")]
-    Unsupported,
+    #[cfg(target_os = "linux")]
+    #[error(
+        "No desktop keyring is running. Start GNOME Keyring, KWallet or KeePassXC, then try again"
+    )]
+    NoKeyring,
+    #[cfg(not(target_os = "macos"))]
+    #[error("The system keyring could not be used. Unlock it and try again")]
+    Keyring(#[source] herdr_credentials::Error),
     #[error("credential lock file operation failed")]
     Io(#[from] std::io::Error),
 }
 
-#[cfg(any(target_os = "macos", test))]
 fn lock_record(root: &Path, account: &str) -> std::io::Result<File> {
     std::fs::create_dir_all(root)?;
     let mut digest = Sha256::new();
@@ -76,12 +83,17 @@ fn lock_record(root: &Path, account: &str) -> std::io::Result<File> {
     Ok(file)
 }
 
+/// One lock folder for every archive, whichever one a process opened.
+fn lock_shared(account: &str) -> Result<File, KeychainError> {
+    let root = moonmail_store::data_dir("moonmail")?.join("credential-locks");
+    Ok(lock_record(&root, account)?)
+}
+
 #[cfg(test)]
 #[path = "credential_tests.rs"]
 mod tests;
 
 /// What a log may say about a Keychain record: never an account's address.
-#[cfg(target_os = "macos")]
 fn record_kind(account: &str) -> &str {
     if account.starts_with("oauth-client:") {
         account
@@ -115,14 +127,7 @@ impl CredentialStore for Keychain {
     type Error = KeychainError;
     type Guard = File;
     fn lock(&self, account: &str) -> Result<Self::Guard, Self::Error> {
-        let home = std::env::var_os("HOME")
-            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "HOME is unset"))?;
-        lock_record(
-            &std::path::PathBuf::from(home)
-                .join("Library/Application Support/moonmail/credential-locks"),
-            account,
-        )
-        .map_err(Into::into)
+        lock_shared(account)
     }
     fn load(&self, account: &str) -> Result<Option<SecretString>, Self::Error> {
         match security_framework::passwords::get_generic_password(SERVICE, account) {
@@ -157,19 +162,41 @@ impl CredentialStore for Keychain {
 }
 
 #[cfg(not(target_os = "macos"))]
+fn keyring_failed(
+    operation: &'static str,
+    account: &str,
+    error: herdr_credentials::Error,
+) -> KeychainError {
+    tracing::warn!(
+        operation,
+        record = record_kind(account),
+        ?error,
+        "Keyring operation failed"
+    );
+    #[cfg(target_os = "linux")]
+    if matches!(error, herdr_credentials::Error::SecretServiceUnavailable) {
+        return KeychainError::NoKeyring;
+    }
+    KeychainError::Keyring(error)
+}
+
+#[cfg(not(target_os = "macos"))]
 impl CredentialStore for Keychain {
     type Error = KeychainError;
     type Guard = File;
-    fn lock(&self, _account: &str) -> Result<Self::Guard, Self::Error> {
-        Err(KeychainError::Unsupported)
+    fn lock(&self, account: &str) -> Result<Self::Guard, Self::Error> {
+        lock_shared(account)
     }
-    fn load(&self, _account: &str) -> Result<Option<SecretString>, Self::Error> {
-        Err(KeychainError::Unsupported)
+    fn load(&self, account: &str) -> Result<Option<SecretString>, Self::Error> {
+        herdr_credentials::keyring_read(SERVICE, account)
+            .map_err(|error| keyring_failed("load", account, error))
     }
-    fn save(&self, _account: &str, _secret: &SecretString) -> Result<(), Self::Error> {
-        Err(KeychainError::Unsupported)
+    fn save(&self, account: &str, secret: &SecretString) -> Result<(), Self::Error> {
+        herdr_credentials::keyring_save(SERVICE, "Moonmail account", Some(secret), account)
+            .map_err(|error| keyring_failed("save", account, error))
     }
-    fn delete(&self, _account: &str) -> Result<(), Self::Error> {
-        Err(KeychainError::Unsupported)
+    fn delete(&self, account: &str) -> Result<(), Self::Error> {
+        herdr_credentials::keyring_save(SERVICE, "Moonmail account", None, account)
+            .map_err(|error| keyring_failed("delete", account, error))
     }
 }

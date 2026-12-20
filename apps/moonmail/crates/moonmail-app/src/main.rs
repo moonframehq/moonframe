@@ -225,6 +225,8 @@ fn run() -> Result<ExitCode> {
     let view_documents = documents.clone();
     let outbox_documents = reader_backend::DocumentSlot::default();
     let view_outbox = outbox_documents.clone();
+    let font_documents = reader_backend::DocumentSlot::default();
+    let view_fonts = font_documents.clone();
     let sync = sync_slice::SyncSlice::default();
     let sync_for_mail = sync.clone();
     let calendar = provider::CalendarSlot::new(root.clone(), demo);
@@ -241,6 +243,9 @@ fn run() -> Result<ExitCode> {
         .view("outbox-reader", move |init, _, _| {
             native_reader::ReaderView::new(view_outbox.clone(), init.props())
         })
+        .view("font-reader", move |init, _, _| {
+            native_reader::ReaderView::new(view_fonts.clone(), init.props())
+        })
         .native("sync", move || sync_slice::SyncProvider::new(sync.clone()))
         .native("calendar", move || {
             provider::CalendarProvider::new(calendar.clone())
@@ -252,6 +257,7 @@ fn run() -> Result<ExitCode> {
                 .with_font_config(font_config.clone())
                 .with_documents(documents.clone())
                 .with_outbox_documents(outbox_documents.clone())
+                .with_font_documents(font_documents.clone())
                 .with_sync_slice(sync_for_mail.clone())
         })
         .run())

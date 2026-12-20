@@ -1,6 +1,9 @@
 local dialog = use "dialog"
 local servers = use "account-server-fields"
 local layout_button = use "layout-button"
+-- The tallest dialog body that fits the smallest Settings window, 640 high and
+-- 40 less on Linux, where the window's shadow is part of it. It scrolls.
+local BODY_HEIGHT = 500
 local PROVIDERS = {
 	{ id = "fastmail", name = "Fastmail", icon = "mail", color = "#df643c", detail = "Browser sign-in or app password", oauth = true },
 	{ id = "google", name = "Google · Gmail", icon = "mail", color = "#4285f4", detail = "Gmail and Google Workspace", oauth = true, client = true },
@@ -121,15 +124,16 @@ return component {
 			})
 		end
 		local status = (props.sync and props.sync.status) or mail.status
+		local failure = if mail.error and mail.error ~= "" then ui.text { mail.error, tone = "danger", size = "small" } else nil
 		return ui.column { class = "mm-settings-content", grow = true, scroll = true,
 			ui.column { class = "mm-group", shrink = false,
 				if #accounts > 0 then ui.column { gap = "none", table.unpack(accounts) } else ui.column { class = "mm-account-empty", align = "center", badge("at-sign", "#3478f6"), ui.text { "Add your first account", weight = "semibold", size = "large" }, ui.text { "Keep your mail close. Your messages are stored locally.", tone = "muted" } },
 			},
 			ui.row { justify = "end", align = "center", btn { label = "Find msgvault Accounts", variant = "ghost", msg = { action = "msgvault_restore" }, to = "provider:mail", disabled = busy or mail.demo }, btn { label = "Add Account…", compact = false, msg = "add-account", to = "settings", disabled = busy or mail.demo } },
-			ui.text { "Choose a sending account in the composer’s From menu. Passwords and OAuth tokens stay in macOS Keychain.", class = "mm-caption" },
+			ui.text { "Choose a sending account in the composer’s From menu. Passwords and OAuth tokens stay in your system’s keychain.", class = "mm-caption" },
 			if calendar.writing then ui.text { "Updating calendar…", tone = "muted", size = "small" } elseif calendar.error and calendar.error ~= "" then ui.text { calendar.error, class = "error" } else nil,
 			if status and status ~= "" then ui.text { status, tone = "muted", size = "small" } else nil,
-			dialog { open = state.add_account, dismiss = "cancel-account", to = "settings", width = 620, height = if state.server_settings then 740 elseif state.provider_list then 640 elseif selected then 580 else 280, title = if state.editing_account then "Reconnect account" else "Add Account", hint = false, close = false,
+			dialog { open = state.add_account, dismiss = "cancel-account", to = "settings", width = 620, height = if state.server_settings or state.provider_list or selected then BODY_HEIGHT else 280, title = if state.editing_account then "Reconnect account" else "Add Account", hint = false, close = false,
 				buttons = { { label = if busy then "Close" else "Cancel", msg = "cancel-account" } },
 				ui.column { class = "mm-add-account", gap = "small",
 					ui.text { "Enter your email address", weight = "semibold" },
@@ -146,13 +150,15 @@ return component {
 						ui.row { align = "center", gap = "small", ui.row { width = 110, shrink = false, ui.text { "Description" } }, ui.input { id = "account-label", value = (state.server_config or {}).label or "", placeholder = selected.name, grow = true, change = { account_field = "label" }, to = "settings", disabled = busy } },
 						ui.row { align = "center", gap = "small", ui.row { width = 110, shrink = false, ui.text { "Address pattern" } }, ui.input { id = "account-address-pattern", value = (state.server_config or {}).address_pattern or "", placeholder = "e.g. *@example.com or .*@example\\.com", grow = true, change = { account_field = "address_pattern" }, to = "settings", disabled = busy } },
 						if selected.client and not (selected.id == "google" and mail.google_oauth_packaged) then ui.column { gap = "small",
-							ui.text { if selected.id == "google" then "Use Sign in with Google if your build includes a desktop client, or import your own." else "Import a registered desktop OAuth client once for this Mac.", tone = "muted", size = "small" },
+							ui.text { if selected.id == "google" then "Use Sign in with Google if your build includes a desktop client, or import your own." else "Import a registered desktop OAuth client once for this computer.", tone = "muted", size = "small" },
 							ui.row { btn { label = "Import OAuth client…", msg = "import-oauth-client", to = "settings", disabled = busy or mail.demo } },
 						} else nil,
 						ui.row { gap = "small", justify = "end",
 							if selected.id ~= "microsoft" then btn { label = if (state.server_config or {}).transport == "jmap" and not (selected.id == "other" and state.server_config.jmap_auth == "basic") then "Use API token…" elseif selected.id == "other" then "Connect with password…" else "Use app password…", compact = false, variant = if selected.oauth then "ghost" else "primary", msg = "connect-password", to = "settings", disabled = not can_connect } else nil,
 							if selected.oauth then btn { label = "Sign in with " .. (if selected.id == "google" then "Google" elseif selected.id == "microsoft" then "Microsoft" else "Fastmail"), compact = false, variant = "primary", msg = "connect-account", to = "settings", disabled = not can_connect } else nil,
 						},
+						-- Beside the button that failed: the end of the dialog can be out of view.
+						failure,
 						ui.row { btn { label = if state.server_settings then "Hide server settings" else "Server settings…", variant = "ghost", msg = "server-settings", to = "settings", disabled = busy } },
 						if state.server_settings and selected.id == "google" and mail.google_oauth_packaged then ui.row { align = "center", gap = "small",
 							ui.text { "Google desktop OAuth client is bundled with this app.", tone = "muted", size = "small" },
@@ -170,7 +176,7 @@ return component {
 					} else nil,
 					if mail.demo then ui.text { "You’re in the offline demo. Run Moonmail with just run to connect an account.", tone = "muted", size = "small" } else nil,
 					if not mail.demo and status and status ~= "" then ui.text { status, tone = "muted", size = "small" } else nil,
-					if mail.error and mail.error ~= "" then ui.text { mail.error, tone = "danger", size = "small" } else nil,
+					if not selected then failure else nil,
 				},
 			},
 		}

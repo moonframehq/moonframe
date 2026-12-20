@@ -111,8 +111,7 @@ local function button(layout, item)
 end
 
 -- Compose alone in a group keeps each layout's prominent compose button.
-local function compose_button(layout, mail)
-	local compose_tip = tip(mail, "Compose", "mail.compose")
+local function compose_button(layout, compose_tip)
 	if layout == "moonmail" then
 		return ui.row { height = 30, shrink = false, align = "center", class = "mail-compose-accent", tooltip = compose_tip, msg = "compose",
 			ui.icon { name = "square-pen", style = { font_size = 14, color = "#ffffff" } },
@@ -124,8 +123,8 @@ local function compose_button(layout, mail)
 	}
 end
 
-local function group(layout, ids, catalog, mail)
-	if #ids == 1 and ids[1] == "compose" and layout ~= "mailmate" then return compose_button(layout, mail) end
+local function group(layout, ids, catalog)
+	if #ids == 1 and ids[1] == "compose" and layout ~= "mailmate" then return compose_button(layout, catalog.compose.tip) end
 	local children = {}
 	for index, id in ids do
 		if layout == "mail" and index > 1 then table.insert(children, ui.row { width = 1, height = 14, shrink = false, class = "mail-capsule-sep" }) end
@@ -142,7 +141,7 @@ local function build(props)
 	local catalog = items(mail, props)
 	local children, current = {}, {}
 	local function flush()
-		if #current > 0 then table.insert(children, group(layout, current, catalog, mail)) end
+		if #current > 0 then table.insert(children, group(layout, current, catalog)) end
 		current = {}
 	end
 	for _, id in mail.toolbar_items or {} do

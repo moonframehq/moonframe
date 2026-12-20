@@ -32,6 +32,7 @@ criterion                = "0.8"
 css-inline               = { default-features = false, version = "0.25" }
 flate2                   = "1"
 fs2                      = "0.4"
+herdr-credentials        = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-credentials", rev = "d68e0cc74f2d54a6e6db43b9f1f5640718e70942" }
 html2text                = "0.16"
 image                    = { default-features = false, features = ["gif", "jpeg", "png", "webp"], version = "0.25" }
 imap                     = "=3.0.0-alpha.15"

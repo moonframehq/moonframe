@@ -170,6 +170,9 @@ local function reader_fields(mail, selected)
 	return fields
 end
 
+-- Elsewhere than macOS, which has Quick Look, the file opens in its usual app.
+local function preview_label(mail) return if (mail.platform or "macos") ~= "macos" then "Open" else "Quick Look" end
+
 local function reader_strip(mail, layout)
 	local files = mail.reader_attachments or {}
 	if #files == 0 then return nil end
@@ -183,7 +186,7 @@ local function reader_strip(mail, layout)
 			ui.icon { name = "paperclip", size = "small" },
 			ui.text { item.name, truncate = true, size = "small", weight = "semibold" },
 			ui.text { file_size(item.bytes), size = "small", tone = "muted" },
-			lbtn(layout, { label = "Quick Look", variant = "ghost", msg = { action = "attachment_preview", message = mail.attachment_message, part = item.id }, to = "provider:mail" }),
+			lbtn(layout, { label = preview_label(mail), variant = "ghost", msg = { action = "attachment_preview", message = mail.attachment_message, part = item.id }, to = "provider:mail" }),
 			lbtn(layout, { label = "Save…", variant = "ghost", msg = { save_attachment = item.id, message = mail.attachment_message, name = item.name } }),
 		})
 	end
@@ -520,7 +523,7 @@ return component {
 			for _, item in mail.attachments or {} do
 				table.insert(items, ui.row { padding = "normal", align = "center", shrink = false,
 					ui.column { grow = true, gap = "small", ui.text { item.name, weight = "semibold", truncate = true }, ui.text { item.media_type .. " · " .. file_size(item.bytes) .. (if item.inline then " · inline" else ""), tone = "muted", truncate = true } },
-					lbtn(layout, { label = "Quick Look", msg = { action = "attachment_preview", message = mail.attachment_message, part = item.id }, to = "provider:mail" }),
+					lbtn(layout, { label = preview_label(mail), msg = { action = "attachment_preview", message = mail.attachment_message, part = item.id }, to = "provider:mail" }),
 					lbtn(layout, { label = "Save As…", msg = { save_attachment = item.id, message = mail.attachment_message, name = item.name } }),
 				})
 			end

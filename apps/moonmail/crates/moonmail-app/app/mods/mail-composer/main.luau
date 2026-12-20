@@ -119,7 +119,7 @@ return mod {
 				mail.draft_protection = { sign = false, encrypt = false, busy = busy }
 			end
 		end
-		local window = composer { state = state, mail = mail }
+		local window = composer { state = state, mail = mail, window = app.window }
 		local content = scramble_view { tree = window, enabled = mail.scrambled }
 		if state.window_name then
 			return ui.column { grow = true, gap = "none", content,

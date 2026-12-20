@@ -3,12 +3,12 @@
 The full reference: every feature, its limits, and how to develop Moonmail.
 
 Moonmail is a runnable, local-first Rust mail client on [Moonframe](https://moonframe.dev), built around a separate
-MailMate-style **Correspondence** pane. The initial macOS base includes a synthetic
+MailMate-style **Correspondence** pane. It runs on macOS and [Linux](#linux), and includes a synthetic
 demo, persistent mail, search, multi-provider authentication, IMAP sync, and SMTP sending.
 
 ## Start here
 
-Install Rust through rustup, Xcode Command Line Tools, and [Just](https://just.systems).
+Install Rust through rustup, [Just](https://just.systems) and, on macOS, Xcode Command Line Tools.
 The repository pins Rust **1.99.0**. The first build compiles Moonframe/GPUI and can
 take several minutes.
 
@@ -24,6 +24,30 @@ When browser sign-in returns to Moonmail and setup stops, run `just debug` and r
 The Fastmail trace in `target/moonmail-debug.log` shows the callback, token exchange,
 IMAP and SMTP checks, and authentication rejection codes. These events omit account
 addresses, tokens, and raw server replies.
+
+### Linux
+
+Shortcuts written with **⌘** in this guide use **Ctrl**, and paths under
+`~/Library/Application Support/` are under `$XDG_DATA_HOME`, or
+`~/.local/share/` when it is unset. An archive an earlier build left in
+`~/Library/Application Support/` stays in use until the new folder exists.
+
+![Moonmail on Ubuntu, with its menus in the window and a message open](screenshots/linux.png)
+
+- **Libraries**: on Ubuntu, run `scripts/install-linux-deps.sh` from the
+  repository root, then `sudo apt-get install cmake libssl-dev`, before
+  building. A machine that only runs the result needs `libxkbcommon-x11-0`.
+  A binary needs the glibc it was built with or a newer one.
+- **Passwords** are kept in the desktop's keyring through the Secret Service:
+  GNOME Keyring, KWallet or KeePassXC. Without one, connecting an account fails
+  with a message saying so. The password prompt needs `zenity` or `kdialog`.
+- **Messages** are drawn by the native renderer, as there is no embedded web
+  view, so Settings does not offer WebKit.
+- **Attachments**: **Open** hands a copy of an image, PDF or plain text file to
+  your default app. Save any other type first.
+- **Fonts** come from fontconfig's `fc-list`.
+- **macOS only**: S/MIME, SpamSieve, the Dock badge, menu bar counts and
+  `just bundle`. OpenPGP works with GnuPG installed.
 
 ### Click latency and performance logs
 
@@ -225,8 +249,8 @@ still unverified.
 
 **⌘,** or the toolbar gear opens a separate **Settings** window, modeled after
 Moonmux, with macOS-style grouped settings: Appearance, Fonts, Reading & Lists,
-Internet Accounts, and Storage. The **Fonts** browser lists installed macOS
-families through Core Text, supports search, and previews the selected family and
+Internet Accounts, and Storage. The **Fonts** browser lists installed
+families through Core Text (fontconfig on Linux), supports search, and previews the selected family and
 size without saving it. Choose Interface, Message Lists, or Reader, then **Apply**.
 The defaults match the
 reference MailMate setup: **JetBrains Mono 12** for lists, **System 12** for the
@@ -981,7 +1005,7 @@ just run
 
 For a Fastmail app password, use `just password you@fastmail.com`; the password is
 entered at a hidden terminal prompt. Use an app password, not your login password.
-OAuth credentials and app passwords are stored in macOS Keychain. OAuth supports
+OAuth credentials and app passwords are stored in macOS Keychain, or the keyring on Linux. OAuth supports
 loopback callbacks, state/issuer validation, rotating refresh tokens, and revocation
 through **Disconnect** beside an account or `just run disconnect EMAIL` (omit
 EMAIL for the first connected account). An interrupted refresh
@@ -1517,7 +1541,7 @@ live views; original bytes remain in the archive.
   Redirect keeps the original From, so strict DMARC domains can be refused.
 - A menu shortcut changed while a `just run` build reloads its modules works at
   once, but the menu shows its old key until the app restarts.
-- macOS Keychain persistence only. Google browser sign-in uses a packaged or imported client. Microsoft uses an imported desktop client. No POP3/EWS support.
+- Credentials persist only in macOS Keychain or a Secret Service keyring. Google browser sign-in uses a packaged or imported client. Microsoft uses an imported desktop client. No POP3/EWS support.
 - Sync fixes the UID upper bound at SELECT. Full inventories use UID SEARCH and
   fetch metadata for up to 700 existing UIDs per command. With CONDSTORE, matching
   UIDVALIDITY, UIDNEXT and HIGHESTMODSEQ skip the inventory. Changed mailboxes use
