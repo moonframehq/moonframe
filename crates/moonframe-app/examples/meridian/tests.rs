@@ -482,3 +482,60 @@ fn mounted_progress_latency() {
         );
     }
 }
+
+#[test]
+fn paused_buttons_expire_on_hide_even_without_a_progress_tick() {
+    let mut scene = Scene::open();
+    scene.key("k");
+    scene.click("action", "pin".into());
+    scene.key("k");
+    let seek = |scene: &Scene| scene.pointer(|_, m| m.get("op") == Some(&"seek".into()));
+    let original = seek(&scene);
+    scene.click("action", "collapse".into());
+    scene.click("action", "collapse".into());
+    scene.press(&original, PointerPhase::Down, 0., 0.);
+    assert_eq!(scene.desk.sound.snapshot().get("ms"), Some(&int(0)));
+    let expanded = seek(&scene);
+    cover_strip(&mut scene.desk);
+    assert!(!scene.desk.mounted_visible());
+    scene.publish();
+    scene.click("action", "arrange".into());
+    assert!(scene.desk.mounted_visible());
+    scene.press(&expanded, PointerPhase::Down, 0., 0.);
+    assert_eq!(scene.desk.sound.snapshot().get("ms"), Some(&int(0)));
+    let fresh = seek(&scene);
+    scene.press(&fresh, PointerPhase::Down, 0., 0.);
+    scene.press(&fresh, PointerPhase::Down, -25., 0.);
+    assert_eq!(scene.desk.sound.snapshot().get("ms"), Some(&int(8000)));
+    assert!(!scene.desk.needs_tick());
+}
+
+#[test]
+fn overlapping_windows_match_per_pixel_hit_testing() {
+    let mut desk = Desk::new();
+    let tool = WindowId(2);
+    desk.layout
+        .set_window_rect(tool, Rect::new(4, 60, 8, TAB + 8));
+    desk.layout.raise(WindowId(1));
+    desk.layout.raise(WindowId(3));
+    // Sweep two 8×8 covers in from opposite corners. M01 hit testing is
+    // independent of the rectangle subtraction used to gate publication.
+    let top = 60 + TAB;
+    for a in 0..64 {
+        let left = Rect::new(4 - a % 8, top - a / 8, 8, 8);
+        desk.layout.set_window_rect(WindowId(1), left);
+        for b in 0..64 {
+            let right = Rect::new(4 + b % 8, top + b / 8, 8, 8);
+            desk.layout.set_window_rect(WindowId(3), right);
+            let expected = (top..top + 8).any(|y| {
+                (4..12)
+                    .any(|x| desk.layout.hit_test(Point::new(x, y)).unwrap().window == Some(tool))
+            });
+            assert_eq!(
+                desk.exposed(ART, tool, mount::HEIGHT),
+                expected,
+                "{left:?} {right:?}"
+            );
+        }
+    }
+}

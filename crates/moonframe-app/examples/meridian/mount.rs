@@ -17,7 +17,8 @@ pub(super) const HEIGHT: i32 = 68;
 pub(super) struct Controls {
     export: LocalComponent<TransportCommand>,
     id: MountId,
-    projection: Data,
+    sound: Data,
+    visible: bool,
     // One command per displayed transport state. The playhead may advance
     // through several component deliveries before that command arrives.
     button_seq: Sequence,
@@ -61,7 +62,8 @@ impl Controls {
         Ok(Self {
             export,
             id,
-            projection: Data::Nil,
+            sound: Data::Nil,
+            visible: false,
             button_seq: 0,
             delivered: 0,
         })
@@ -77,32 +79,37 @@ impl Controls {
         visible: bool,
         progress_only: bool,
     ) -> Result<bool, Error> {
+        // Hiding retires the button ticket immediately. With a paused deck,
+        // showing again can yield no component update at all.
+        let hiding = self.visible && !visible;
         self.export.set_visible(&self.id, visible)?;
+        self.visible = visible;
         self.export
             .publish(deck.projection().map(|(_, v)| v).collect())?;
-        let Some(update) = self.export.take_update(&self.id)? else {
+        let update = self.export.take_update(&self.id)?;
+        if hiding || (update.is_some() && (!progress_only || self.button_seq == 0)) {
+            self.button_seq = self.button_seq.checked_add(1).ok_or(Error::Unavailable)?;
+        }
+        let Some(update) = update else {
             return Ok(false);
         };
         self.delivered = update.seq;
-        if !progress_only || self.button_seq == 0 {
-            self.button_seq = update.seq;
-        }
         let fields = update
             .fields
             .iter()
             .zip(update.values)
             .map(|(key, value)| (key.as_str(), sound::scalar(value)));
-        self.projection = Data::map([
-            ("mount", self.id.as_str().into()),
-            ("version", i64::from(update.version).into()),
-            ("seq", self.button_seq.to_string().into()),
-            ("sound", Data::map(fields)),
-        ]);
+        self.sound = Data::map(fields);
         Ok(true)
     }
 
     pub(super) fn snapshot(&self) -> Data {
-        self.projection.clone()
+        Data::map([
+            ("mount", self.id.as_str().into()),
+            ("version", i64::from(self.export.spec().version).into()),
+            ("seq", self.button_seq.to_string().into()),
+            ("sound", self.sound.clone()),
+        ])
     }
 
     pub(super) fn dispatch(&mut self, m: &Data, deck: &mut Deck) -> Result<(), Error> {

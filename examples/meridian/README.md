@@ -88,7 +88,10 @@ while the buttons retain their one-use sequence. A click must match that
 exact button sequence. The worker dispatches it against the latest delivery
 and the component consumes that revision before applying the command.
 Transport changes, completion and failure refresh the buttons. A collapsed
-view skips intermediate updates. Closing revokes the binding.
+view skips intermediate updates. Collapse, full occlusion and switching
+away retire the button ticket immediately, even when paused. Showing an
+unchanged deck presents a fresh ticket with the last delivered audio state.
+Closing revokes the binding.
 
 Only an inert slot marker is written under `dev.moonframe.meridian` in
 the user's application data directory. Set `MERIDIAN_DATA_DIR` to an
@@ -123,6 +126,13 @@ occlusion fixes measured the following. Times are milliseconds.
 | Pull-down drag | uncounted | 3.537 → 3.587 | 3.918 → 3.946 | 4.056 → 4.149 |
 
 No measured step exceeded 8.33 ms in either run.
+
+A separate pair isolating ticket retirement on hide measured visible progress
+p95 at 2.134 → 2.385 ms and drag p95 at 3.745 → 4.021 ms. Fully covered
+progress stayed at zero publications and 2.417 µs p95. The paused regression
+delivers captured Seek clicks after collapse and after joint occlusion,
+without advancing audio. A separate 4,096-layout sweep checks strip exposure
+against M01 hit tests at individual pixels.
 
 To capture the native scene without showing a window, build with capture
 support and keep both the absolute output path and the variant size argument.
