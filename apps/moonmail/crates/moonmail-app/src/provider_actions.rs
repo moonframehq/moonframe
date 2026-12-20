@@ -634,10 +634,15 @@ impl Mail {
             },
             "layout" => {
                 let layout = crate::layout::Layout::parse(&text("value"))?;
+                let zen_changed = (self.preferences.layout == crate::layout::Layout::Zen)
+                    != (layout == crate::layout::Layout::Zen);
                 let mut settings = self.preferences.clone();
                 settings.layout = layout;
                 settings.save(&self.root)?;
                 self.preferences = settings;
+                if zen_changed {
+                    self.mark_list_dirty();
+                }
                 self.status = format!("{} layout", layout.label());
             },
             "settings_save" => {
@@ -733,11 +738,16 @@ impl Mail {
                 {
                     self.image_state.clear_remote();
                 }
+                let zen_changed = (self.preferences.layout == crate::layout::Layout::Zen)
+                    != (settings.layout == crate::layout::Layout::Zen);
                 self.query.threaded = settings.threaded;
                 self.query.before = None;
                 self.collapsed_branches.clear();
                 self.expanded.clear();
                 self.preferences = settings;
+                if zen_changed {
+                    self.mark_list_dirty();
+                }
                 self.configure_workers()?;
                 // Re-render without treating a preference change as reading mail.
                 if let Some(id) = self.selected.as_ref().map(|detail| detail.summary.id) {

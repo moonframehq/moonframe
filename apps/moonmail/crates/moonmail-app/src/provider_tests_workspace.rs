@@ -1,4 +1,5 @@
 use crate::provider::tests::*;
+use moonframe::ListSource;
 
 #[test]
 fn folder_spacing_updates_live_and_survives_other_settings_saves() -> Result<()> {
@@ -271,11 +272,130 @@ fn zen_layout_renders_tray_reader_correspondence_and_overlays() -> Result<()> {
     assert!(tree_of(&workspace)?.contains("zen-corr-drawer"));
     workspace.send("shell", "shell", "zen-back".into());
     assert!(tree_of(&workspace)?.contains("zen-dock"));
-    workspace.send("shell", "shell", "zen-folders".into());
+
+    // ⌥⌘S (toggle-sidebar) opens Folders in Zen; ⌘F (focus-search) opens the Command Palette.
+    workspace.send("shell", "shell", "toggle-sidebar".into());
     assert!(tree_of(&workspace)?.contains("zen-sheet"));
-    workspace.send("shell", "shell", "zen-palette".into());
-    assert!(tree_of(&workspace)?.contains("zen-palette"));
+    workspace.send("shell", "shell", "focus-search".into());
+    workspace.send(
+        "shell",
+        "shell",
+        data(json!({"msg": "query", "value": "quarterly"})),
+    );
+    let palette_view = format!("{:?}", workspace.shell().view().context("Missing shell")?);
+    assert!(palette_view.contains("zen-palette"));
+    assert!(
+        palette_view.contains("Search all messages for “quarterly”")
+            && palette_view.contains("\"value\": String(\"quarterly\")")
+            && palette_view.contains("\"scope\": String(\"all\")"),
+        "palette search row must preserve query value and all-message scope"
+    );
     workspace.send("shell", "shell", "zen-close-overlays".into());
+
+    // Unsubscribe action in Zen reader opens the confirmation notice.
+    let mut unsub_snap = mail.snapshot()?;
+    unsub_snap["unsubscribe"] = json!({"available": true, "web": true, "mail": false, "one_click": false, "host": "lists.example.org", "running": false, "status": ""});
+    workspace.set_host("mail", data(unsub_snap));
+    workspace.send(
+        "shell",
+        "shell",
+        data(json!({"zen_row_click": first_id, "phase": "down", "button": "left"})),
+    );
+    let reader_unsub = tree_of(&workspace)?;
+    assert!(
+        reader_unsub.contains("Unsubscribe…"),
+        "Zen reader missing Unsubscribe trigger"
+    );
+    workspace.send(
+        "shell",
+        "shell",
+        data(json!({"unsubscribe_prompt": first_id})),
+    );
+    assert!(
+        tree_of(&workspace)?.contains("Unsubscribe from this list"),
+        "Zen reader did not open unsubscribe confirmation row"
+    );
+    workspace.send("shell", "shell", "zen-back".into());
+
+    // Thread pager in Zen keeps both First (thread_first) and Next 100 (thread_next).
+    let mut pager_snap = mail.snapshot()?;
+    pager_snap["rows"] = json!([
+        {"id": 9001, "thread_pager": true, "thread_more": true, "thread_cursor": 42}
+    ]);
+    pager_snap["list_key"] = json!("zen-pager-test");
+    workspace.set_host("mail", data(pager_snap));
+    let pager_list = format!(
+        "{:?}",
+        workspace
+            .list("shell", "zen-rows-zen-pager-test")
+            .context("missing zen pager list")?
+            .rows
+    );
+    assert!(
+        pager_list.contains("thread_first") && pager_list.contains("thread_next"),
+        "Zen thread pager must offer both First and Next controls"
+    );
+
+    // Outbox in Zen: clicking an outgoing row transitions to the Outbox reader with actions.
+    let blobs = FileBlobs::new(dir.path());
+    let frozen = blobs.put(
+        b"From: you@example.com\r\nTo: peer@example.org\r\nSubject: Queued note\r\n\r\nQueued body",
+    )?;
+    let queued_id = mail.write_high("zen_outbox_test", move |archive| {
+        archive.queue(
+            &Draft {
+                id: "zen-outbox-1".into(),
+                subject: "Queued note".into(),
+                ..Default::default()
+            },
+            "you@example.com",
+            &frozen,
+            &["peer@example.org".into()],
+        )
+    })?;
+    mail.handle(data(json!({"action":"outbox_open"})))?;
+    workspace.set_host("mail", data(mail.snapshot()?));
+    workspace.send("shell", "shell", "outbox".into());
+    workspace.take_outbox();
+    workspace.send(
+        "shell",
+        "shell",
+        data(json!({"zen_outbox_click": queued_id, "phase": "down", "button": "left"})),
+    );
+    assert!(
+        workspace
+            .take_outbox()
+            .iter()
+            .any(|(_, _, msg)| msg.get("action").and_then(Data::as_str) == Some("outbox_select")),
+        "clicking a Zen outbox row must send outbox_select"
+    );
+    let outbox_reader = tree_of(&workspace)?;
+    assert!(
+        outbox_reader.contains("Send queued message") && outbox_reader.contains("Cancel"),
+        "Zen outbox reader must expose Outbox actions"
+    );
+    workspace.send("shell", "shell", "zen-back".into());
+    assert!(tree_of(&workspace)?.contains("zen-dock"));
+
+    // Command Palette also renders in Classic layouts, and non-Zen layouts skip snippet copies.
+    mail.handle(data(json!({"action":"layout","value":"mail"})))?;
+    mail.refresh_list_source()?;
+    assert!(
+        mail.list_source.field(0, "snippet").is_none(),
+        "non-Zen list source should not allocate snippet copies"
+    );
+    workspace.set_host("mail", data(mail.snapshot()?));
+    workspace.send("shell", "shell", "zen-palette".into());
+    assert!(
+        tree_of(&workspace)?.contains("zen-palette"),
+        "Command Palette must render outside Zen layout"
+    );
+    mail.handle(data(json!({"action":"layout","value":"zen"})))?;
+    mail.refresh_list_source()?;
+    assert!(
+        mail.list_source.field(0, "snippet").is_some(),
+        "switching to Zen must refresh list source with snippets"
+    );
     assert!(
         workspace.problems().is_empty(),
         "zen final problems: {:?}",

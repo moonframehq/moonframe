@@ -110,8 +110,9 @@ local function zen_rows(items, anchor, key, outgoing, scroll_to, follow_bottom, 
 			local item = list[i]
 			if item.thread_pager then
 				return ui.row { key = "zen-pager-" .. tostring(item.id), height = ZEN_ROW_HEIGHT, shrink = false, align = "center", padding = "normal", gap = "normal",
-					ui.text { "More replies", tone = "muted", size = "small" },
-					if item.thread_more then ui.row { msg = { action = "thread_next", id = item.id, cursor = item.thread_cursor }, to = "provider:mail", ui.text { "Load next 100", tone = "accent", size = "small" } } else nil,
+					ui.text { "Replies", tone = "muted", size = "small" },
+					ui.row { cursor = "pointer", msg = { action = "thread_first", id = item.id, cursor = item.thread_cursor }, to = "provider:mail", ui.text { "First", tone = "accent", size = "small" } },
+					if item.thread_more then ui.row { cursor = "pointer", msg = { action = "thread_next", id = item.id, cursor = item.thread_cursor }, to = "provider:mail", ui.text { "Next 100", tone = "accent", size = "small" } } else ui.text { "End of thread", tone = "muted", size = "small" },
 				}
 			end
 			local row_key = tostring(item.id)
@@ -143,8 +144,7 @@ local function zen_rows(items, anchor, key, outgoing, scroll_to, follow_bottom, 
 					class = "zen-row",
 					selected = is_selected,
 					cursor = "pointer",
-					msg = if outgoing then { action = "outbox_select", id = item.id } else nil,
-					pointer = if outgoing then nil else { zen_row_click = item.id },
+					pointer = if outgoing then { zen_outbox_click = item.id } else { zen_row_click = item.id },
 					-- Sparing unread dot: only accent on the row.
 					ui.row { width = 12, shrink = false, align = "center", justify = "center",
 						if unread then ui.row { width = 6, height = 6, shrink = false, style = { background = "zen-accent", radius = 999 } } else nil,
@@ -167,6 +167,7 @@ local function zen_rows(items, anchor, key, outgoing, scroll_to, follow_bottom, 
 					},
 					if item.attachments then ui.icon { name = "paperclip", style = { font_size = 12, color = "muted-foreground" } } else nil,
 					if starred then ui.icon { name = "app-flag", style = { font_size = 12, color = "flag" } } else nil,
+					if outgoing and item.delivery then ui.text { item.delivery, style = { font_size = 11.5, color = "muted-foreground" } } else nil,
 					ui.row { width = 68, shrink = false, justify = "end", align = "center",
 						ui.text { time_str, style = { font_size = 12, color = "muted-foreground" } },
 					},
@@ -206,13 +207,14 @@ local function zen_reader_view(ctx)
 			else nil,
 			if muted_thread then ui.text { "Muted", size = "small", tone = "muted" } else nil,
 			ui.spacer {},
+			if (mail.unsubscribe or {}).available then quiet_btn(nil, "Unsubscribe…", "Unsubscribe from this list", { unsubscribe_prompt = summary.id }, nil, state.unsubscribe_open == summary.id) else nil,
 			quiet_btn("reply", "Reply", "Reply", "reply"),
 			quiet_btn("archive", "Archive", "Archive · ⇧⌘A", { action = "archive_messages" }),
 			quiet_btn("trash-2", nil, "Move to Trash", { action = "trash_messages" }),
 			quiet_btn("flag", nil, "Toggle flag", { action = "star" }),
 			quiet_btn("mail-open", nil, "Mark unread · ⇧⌘U", { action = "unread" }),
 			quiet_btn("columns-2", "Correspondence · " .. tostring(related_count), "Toggle Correspondence drawer", "zen-correspondence", nil, state.zen_correspondence == true),
-			if reader_msg.html then quiet_btn(nil, if state.rich then "Plain" else "HTML", "Toggle HTML / Plain text", "rich") else nil,
+			if reader_msg.html then quiet_btn(nil, if state.rich then "Plain" else "HTML", "Toggle HTML / Plain text", "rich", nil, false, mail.reader_source ~= nil) else nil,
 		},
 		-- Editorial subject & sender header.
 		ui.column { shrink = false, class = "zen-reader-head",
@@ -294,6 +296,7 @@ end
 
 local function zen_folders_overlay(ctx)
 	local state, sync, mail = ctx.state, ctx.sync, ctx.mail
+	if state.zen_folders ~= true then return nil end
 	local sync_status = sync.status or mail.status or "Local archive · Idle"
 	return ui.overlay {
 		open = state.zen_folders == true,
@@ -313,75 +316,6 @@ local function zen_folders_overlay(ctx)
 				ui.row { width = 7, height = 7, shrink = false, style = { background = "live", radius = 999 } },
 				ui.column { grow = true, shrink = true, ui.text { sync_status, truncate = true, size = "small", tone = "muted" } },
 				quiet_btn("settings", nil, "Settings · ⌘,", "settings"),
-			},
-		},
-	}
-end
-
-local function zen_palette_overlay(ctx)
-	local state = ctx.state
-	local q = string.lower(state.query or "")
-	local commands = {
-		{ label = "Compose New Message", keys = { "⌘N" }, msg = "compose" },
-		{ label = "Go to Mailbox…", keys = { "⌘L" }, msg = "mailbox-chooser" },
-		{ label = "Toggle Folders Sheet", keys = { "⌥⌘S" }, msg = "zen-folders" },
-		{ label = "Toggle Correspondence Drawer", keys = { "C" }, msg = "zen-correspondence" },
-		{ label = "Toggle Assistant", keys = { "⌘J" }, msg = "toggle-agent" },
-		{ label = "Open Calendars", keys = {}, msg = "calendars" },
-		{ label = "Open Drafts", keys = {}, msg = "drafts" },
-		{ label = "Open People", keys = {}, msg = "people" },
-		{ label = "Open Settings…", keys = { "⌘," }, msg = "settings" },
-		{ label = "Switch Layout → MailMate", keys = { "⌘1" }, msg = { action = "layout", value = "mailmate" }, to = "provider:mail" },
-		{ label = "Switch Layout → Mail.app", keys = { "⌘2" }, msg = { action = "layout", value = "mail" }, to = "provider:mail" },
-		{ label = "Switch Layout → Moonmail", keys = { "⌘3" }, msg = { action = "layout", value = "moonmail" }, to = "provider:mail" },
-	}
-	local rows = {}
-	for _, cmd in commands do
-		if q == "" or string.find(string.lower(cmd.label), q, 1, true) then
-			local caps = {}
-			for _, cap in cmd.keys do table.insert(caps, kcap(cap)) end
-			table.insert(rows, ui.row {
-				height = 36, shrink = false, align = "center", class = "zen-palette-row", cursor = "pointer",
-				msg = cmd.msg, to = cmd.to,
-				ui.column { grow = true, ui.text { cmd.label, style = { font_size = 13 } } },
-				ui.row { shrink = false, align = "center", style = { gap = 4 }, table.unpack(caps) },
-			})
-		end
-	end
-	return ui.overlay {
-		open = state.zen_palette == true,
-		dismiss = "zen-close-overlays",
-		place = "top",
-		backdrop = true,
-		width = 560,
-		keys = { escape = "zen-close-overlays" },
-		content = ui.column { shrink = false, gap = "none", class = "zen-palette", style = { margin = { 72, 0, 0, 0 } },
-			ui.row { align = "center", shrink = false, class = "zen-palette-input-row",
-				ui.icon { name = "search", style = { font_size = 15, color = "muted-foreground" } },
-				ui.input {
-					id = "zen-palette-input-" .. tostring(state.zen_palette_gen or 0),
-					class = "zen-palette-input",
-					grow = true,
-					value = state.query,
-					placeholder = "Search mail or run a command…",
-					focus = true,
-					change = "query",
-					submit = { action = "search" },
-					keys = { escape = "zen-close-overlays" },
-				},
-				kcap("Esc"),
-			},
-			ui.column { scroll = true, style = { padding = 6, gap = 1, height = 300 },
-				if q ~= "" then
-					ui.row {
-						height = 36, shrink = false, align = "center", class = "zen-palette-row", selected = true, cursor = "pointer",
-						msg = { action = "search" },
-						ui.icon { name = "search", style = { font_size = 13, color = "accent" } },
-						ui.column { grow = true, ui.text { "Search all messages for “" .. state.query .. "”", style = { font_size = 13, weight = "medium" } } },
-						kcap("↩"),
-					}
-				else nil,
-				table.unpack(rows),
 			},
 		},
 	}
@@ -460,6 +394,14 @@ return component {
 				else nil,
 				ctx.reader,
 			}
+		elseif outgoing and reading then
+			tray_body = ui.column { grow = true, gap = "none",
+				ui.row { height = 44, shrink = false, align = "center", class = "zen-reader-bar",
+					quiet_btn("arrow-left", "Outbox", "Back to Outbox · Esc", "zen-back"),
+					ui.spacer {},
+				},
+				ctx.reader,
+			}
 		elseif reading then
 			tray_body = zen_reader_view(ctx)
 		else
@@ -468,11 +410,12 @@ return component {
 				(not outgoing and ctx.first_sync) or zen_rows(m.items, m.anchor, m.key, outgoing, m.list_scroll_to, not outgoing and m.date_asc, m.opt_mut),
 				if has_pages then
 					ui.row { height = 34, shrink = false, align = "center", class = "zen-list-footer",
-						ui.text { tostring(m.shown) .. " shown", size = "small", tone = "muted" },
+						if outgoing then layout_button { layout = "zen", compact = true, variant = "ghost", label = if mail.outbox_show_history then "Hide sent history" else "Show sent history", msg = { action = "outbox_history" }, to = "provider:mail" }
+						else ui.text { tostring(m.shown) .. " shown", size = "small", tone = "muted" },
 						ui.spacer {},
 						layout_button { layout = "zen", compact = true, variant = "ghost", label = "First", msg = { action = if outgoing then "outbox_first" else "first" }, to = "provider:mail" },
 						layout_button { layout = "zen", compact = true, variant = "ghost", label = "Previous", disabled = not (if outgoing then mail.outbox_previous else mail.previous), msg = { action = if outgoing then "outbox_previous" else "previous" }, to = "provider:mail" },
-						layout_button { layout = "zen", compact = true, variant = "ghost", label = "Next", disabled = not (if outgoing then mail.outbox_more else mail.more), msg = { action = if outgoing then "outbox_more" else "next" }, to = "provider:mail" },
+						layout_button { layout = "zen", compact = true, variant = "ghost", label = "Next", disabled = not (if outgoing then mail.outbox_more else mail.more), msg = { action = if outgoing then "outbox_next" else "next" }, to = "provider:mail" },
 					}
 				else nil,
 			}
@@ -525,7 +468,6 @@ return component {
 			top_band,
 			workspace_row,
 			zen_folders_overlay(ctx),
-			zen_palette_overlay(ctx),
 		}
 	end,
 }

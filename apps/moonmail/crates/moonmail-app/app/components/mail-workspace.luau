@@ -37,6 +37,7 @@ end
 
 local ROW = 22
 local calendars = use "calendars"
+local mail_command_palette = use "mail-command-palette"
 local layout_classic = use "layout-classic"
 local layout_zen = use "layout-zen"
 local mailbox_chooser = use "mailbox-chooser"
@@ -314,11 +315,14 @@ return component {
 		elseif state.pane == "drafts" then title = "Drafts"
 		elseif state.pane == "people" then title = "Contacts" end
 		local layout = (mail.preferences or {}).layout or "mail"
+		local is_zen = layout == "zen"
+		observed.layout = layout
 		local row_height = (mail.preferences or {}).folder_row_height or 20
 		local label_class = if layout == "mailmate" then "sidebar-label" else "sidebar-label-mail"
 		local showing_calendar = state.pane == "calendars"
 		local sidebar = {}
-		if not showing_calendar or layout == "moonmail" then
+		local need_sidebar = if is_zen then state.zen_folders == true else (not showing_calendar or layout == "moonmail")
+		if need_sidebar then
 			sidebar = {
 				ui.text { if layout == "mail" then "Favorites" else "Mailboxes", class = label_class },
 				mailbox_row(layout, row_height, "All Messages", "mails", "accent", "#5856d6", if mail.all_count then mail.all_count.unread else total_unread, not nav_mail.unified_inbox and not nav_mail.mailbox and not nav_mail.account and state.pane == "mail" and nav_mail.filter == "all", { action = "folder", id = 0 }),
@@ -558,7 +562,7 @@ return component {
 			}
 		elseif state.pane == "identities" then
 			reader = identities_view(state, mail, layout)
-		else
+		elseif not is_zen then
 			local reader_msg = mail.reader_selected or selected
 			reader = if reader_msg then ui.column { grow = true, gap = "none",
 				ui.column { class = "reader-head", gap = "none", shrink = false,
@@ -666,8 +670,8 @@ return component {
 				end
 			end
 			local list_font_size = (mail.preferences or {}).font_size or 12
-			local list_columns = columns(mail, false, state)
-			local list_header = table_header(false, state, mail)
+			local list_columns = if is_zen then nil else columns(mail, false, state)
+			local list_header = if is_zen then nil else table_header(false, state, mail)
 			if outgoing then
 				items = {}
 				for _, entry in mail.outbox or {} do
@@ -677,21 +681,25 @@ return component {
 				anchor = (mail.outbox_reader or {}).id
 				key = "outbox-" .. tostring(if items[1] then items[1].id else 0)
 				threaded = false
-				list_columns = { { field = "sender", width = 200 }, { field = "subject", width = 0 }, { field = "delivery", width = 145 }, { field = "date", width = 156 } }
-				list_header = ui.row { height = 25, shrink = false, gap = "none", class = "mail-table-heading",
-					cell("Recipients", 200, true), cell("Subject", nil, true), cell("Delivery", 145, true), cell("Queued", 156, true, nil, true) }
+				if not is_zen then
+					list_columns = { { field = "sender", width = 200 }, { field = "subject", width = 0 }, { field = "delivery", width = 145 }, { field = "date", width = 156 } }
+					list_header = ui.row { height = 25, shrink = false, gap = "none", class = "mail-table-heading",
+						cell("Recipients", 200, true), cell("Subject", nil, true), cell("Delivery", 145, true), cell("Queued", 156, true, nil, true) }
+				end
 			end
 			local shown = if outgoing then #items else mail.page_count or item_count
 			local has_pages = outgoing or mail.previous or mail.more
-			list_footer = ui.row { height = 30, class = "mail-table-footer", shrink = false, align = "center",
-				-- The Outbox footer trades the shown count for its history toggle.
-				if outgoing then action(layout, if mail.outbox_show_history then "Hide sent history" else "Show sent history", "outbox_history")
-				else ui.text { tostring(shown) .. (if threaded then " threads" elseif shown == 1 then " message" else " messages") .. " shown", class = "muted" },
-				ui.spacer {},
-				if has_pages then action(layout, if not outgoing and date_asc then "Latest" else "First", if outgoing then "outbox_first" else "first", nil, { variant = "ghost" }) else nil,
-				if has_pages then lbtn(layout, { label = if not outgoing and date_asc then "Older" else "Previous", variant = "ghost", disabled = not (if outgoing then mail.outbox_previous else mail.previous), msg = { action = if outgoing then "outbox_previous" else "previous" }, to = "provider:mail" }) else nil,
-				if has_pages then lbtn(layout, { label = if not outgoing and date_asc then "Newer" else "Next", variant = "ghost", disabled = not (if outgoing then mail.outbox_more else mail.more), msg = { action = if outgoing then "outbox_more" else "next" }, to = "provider:mail" }) else nil,
-			}
+			if not is_zen then
+				list_footer = ui.row { height = 30, class = "mail-table-footer", shrink = false, align = "center",
+					-- The Outbox footer trades the shown count for its history toggle.
+					if outgoing then action(layout, if mail.outbox_show_history then "Hide sent history" else "Show sent history", "outbox_history")
+					else ui.text { tostring(shown) .. (if threaded then " threads" elseif shown == 1 then " message" else " messages") .. " shown", class = "muted" },
+					ui.spacer {},
+					if has_pages then action(layout, if not outgoing and date_asc then "Latest" else "First", if outgoing then "outbox_first" else "first", nil, { variant = "ghost" }) else nil,
+					if has_pages then lbtn(layout, { label = if not outgoing and date_asc then "Older" else "Previous", variant = "ghost", disabled = not (if outgoing then mail.outbox_previous else mail.previous), msg = { action = if outgoing then "outbox_previous" else "previous" }, to = "provider:mail" }) else nil,
+					if has_pages then lbtn(layout, { label = if not outgoing and date_asc then "Newer" else "Next", variant = "ghost", disabled = not (if outgoing then mail.outbox_more else mail.more), msg = { action = if outgoing then "outbox_more" else "next" }, to = "provider:mail" }) else nil,
+				}
+			end
 			related_items = related
 			related_count = if mail.related_count ~= nil then mail.related_count else #related
 			related_loading = if mail.related_loading ~= nil then mail.related_loading == true else (mail.related == nil and mail.anchor ~= nil)
@@ -702,7 +710,7 @@ return component {
 			related_selected = if nav_active and opt.selected_id then opt.selected_id elseif selected then selected.summary.id else nil
 			local main_multi = not outgoing and not mail.related_focus and effective_checked_count > 0
 			local related_multi = mail.related_focus == true and effective_checked_count > 0
-			correspondence_pane = if outgoing then nil else ui.column { grow = true, gap = "none",
+			correspondence_pane = if outgoing or is_zen then nil else ui.column { grow = true, gap = "none",
 				ui.row { height = 30, class = "correspondence-title", shrink = false, align = "center",
 					ui.text { if mail.related_thread then "Reply Thread" else "Correspondence", weight = "medium" },
 					ui.spacer {}, ui.text { tostring(related_count) .. " · anchor pinned", class = "muted" },
@@ -729,9 +737,10 @@ return component {
 		}
 		local sync_status = sync.status or mail.status or "Opening local archive…"
 		local sync_schedule = sync.sync_schedule or mail.sync_schedule or ""
-		local status_bar = ui.row { class = "status", height = 22, shrink = false, align = "center", ui.text { sync_status }, ui.spacer {}, ui.text { sync_schedule, tone = "muted" } }
+		local status_bar = if is_zen then nil else ui.row { class = "status", height = 22, shrink = false, align = "center", ui.text { sync_status }, ui.spacer {}, ui.text { sync_schedule, tone = "muted" } }
 		local linux = app.window and app.window.platform == "linux"
-		local reader_msg = mail.reader_selected or selected
+		local zen_reading_mail = is_zen and state.pane == "mail" and state.zen_reading == true
+		local reader_msg = if zen_reading_mail then (mail.reader_selected or selected) else nil
 		local ctx = {
 			state = state, mail = mail, nav_mail = nav_mail, sync = sync, cal = cal, layout = layout,
 			linux = linux, outgoing = outgoing, showing_calendar = showing_calendar,
@@ -747,8 +756,9 @@ return component {
 			reader_unsubscribe_row = if reader_msg then unsubscribe_row(state, mail, reader_msg, layout) else nil,
 			reader_security_notice = if reader_msg and security_notice_visible(mail, reader_msg) then security_notice { mail = mail, selected = reader_msg, layout = layout } else nil,
 		}
-		local window = if layout == "zen" then layout_zen(ctx) else layout_classic(ctx)
-		local content = scramble_view { tree = window, enabled = mail.scrambled }
+		local window = if is_zen then layout_zen(ctx) else layout_classic(ctx)
+		local with_palette = if state.zen_palette == true then ui.column { grow = true, gap = "none", window, mail_command_palette(ctx) } else window
+		local content = scramble_view { tree = with_palette, enabled = mail.scrambled }
 		if not linux then return content end
 		return ui.column { grow = true, gap = "none", props.linux_menu_bar(app.window), content }
 	end,

@@ -63,6 +63,7 @@ impl Mail {
             .rev()
             .map(|m| (m, 1u8))
             .collect();
+        let include_snippet = self.preferences.layout == crate::layout::Layout::Zen;
         while let Some((item, depth)) = stack.pop() {
             let children = branches.remove(&Some(item.id)).unwrap_or_default();
             let open = !self.collapsed_branches.contains(&(group, item.id));
@@ -71,7 +72,11 @@ impl Mail {
                     id: item.id.0,
                     sender: item.sender.clone().into(),
                     subject: item.subject.clone().into(),
-                    snippet: item.snippet.clone().into(),
+                    snippet: if include_snippet && !item.snippet.is_empty() {
+                        Some(item.snippet.clone().into())
+                    } else {
+                        None
+                    },
                     recipients: item.recipients.clone().into(),
                     date: item.date,
                     unread: item.unread,
