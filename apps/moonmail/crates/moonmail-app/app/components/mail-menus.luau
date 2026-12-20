@@ -7,7 +7,13 @@ local function key(id, index) return keymap { key = id, index = index } end
 return component {
 	title = "Application menus",
 	example = {},
-	build = function()
+	build = function(props)
+		if not (props and props.build_menus) then
+			return ui.column { padding = "normal", gap = "small",
+				ui.text { "Moonmail Application Menus", weight = "semibold" },
+				ui.text { "Shortcuts sourced from moonmail-core/src/keymap.rs.", tone = "muted", size = "small" },
+			}
+		end
 		-- MailMate's order: File, Edit, View, Mailbox, Message, Window, Help.
 		-- Moonframe adds the standard Edit items and its View items; macOS lists
 		-- the open windows in Window.

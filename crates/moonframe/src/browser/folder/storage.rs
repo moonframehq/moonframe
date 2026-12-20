@@ -56,6 +56,35 @@ impl FlushHandle {
     pub(crate) fn flush(&self) {
         self.inner.flush();
     }
+
+    /// Reattaches a [`Keeper`] to this worker if it has not exited yet, keeping
+    /// the latest in-memory state without blocking on or racing its final save.
+    pub(crate) fn reopen(&self) -> Option<Arc<Keeper>> {
+        let mut state = self.inner.lock();
+        if state.exited {
+            return None;
+        }
+        state.holders += 1;
+        Some(Arc::new(Keeper {
+            inner: self.inner.clone(),
+        }))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn wait_exit(&self) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut state = self.inner.lock();
+        while !state.exited {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "folder storage worker did not exit");
+            let (next, _) = self
+                .inner
+                .woken
+                .wait_timeout(state, left)
+                .unwrap_or_else(PoisonError::into_inner);
+            state = next;
+        }
+    }
 }
 
 struct Inner {
@@ -79,8 +108,9 @@ struct State {
     done_data_gen: u64,
     /// Highest `report_gen` a caller asked to flush immediately.
     flush_gen: u64,
-    /// The page is gone: save what is left and stop.
-    closed: bool,
+    /// Live [`Keeper`] handles sharing this state: when zero, the worker saves
+    /// what is left and stops.
+    holders: usize,
     /// The save thread has finished (or none was started).
     exited: bool,
 }
@@ -93,6 +123,7 @@ impl Keeper {
         let inner = Arc::new(Inner {
             state: Mutex::new(State {
                 current,
+                holders: 1,
                 exited: file.is_none(),
                 ..State::default()
             }),
@@ -145,8 +176,11 @@ impl Keeper {
 
 impl Drop for Keeper {
     fn drop(&mut self) {
-        self.inner.lock().closed = true;
-        self.inner.woken.notify_all();
+        let mut state = self.inner.lock();
+        state.holders = state.holders.saturating_sub(1);
+        if state.holders == 0 {
+            self.inner.woken.notify_all();
+        }
     }
 }
 
@@ -182,19 +216,19 @@ impl Inner {
                 let mut state = self.lock();
                 while state.done_report_gen == state.report_gen
                     && state.done_data_gen == state.data_gen
-                    && !state.closed
+                    && state.holders > 0
                 {
                     state = self
                         .woken
                         .wait(state)
                         .unwrap_or_else(PoisonError::into_inner);
                 }
-                !state.closed && state.flush_gen <= state.done_report_gen
+                state.holders > 0 && state.flush_gen <= state.done_report_gen
             };
             if wait_settle {
                 let until = Instant::now() + SETTLE;
                 let mut state = self.lock();
-                while !state.closed && state.flush_gen <= state.done_report_gen {
+                while state.holders > 0 && state.flush_gen <= state.done_report_gen {
                     let Some(left) = until.checked_duration_since(Instant::now()) else {
                         break;
                     };
@@ -219,7 +253,7 @@ impl Inner {
             let mut state = self.lock();
             state.done_report_gen = snap_report_gen;
             state.done_data_gen = snap_data_gen;
-            let done = state.closed
+            let done = state.holders == 0
                 && state.done_report_gen == state.report_gen
                 && state.done_data_gen == state.data_gen;
             if done {

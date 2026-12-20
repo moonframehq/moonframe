@@ -101,13 +101,13 @@ pub trait ShelfOwner: Send + Sync {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ResolveToken {
     id: ShelfItemId,
     object: ObjectRef,
-    version: u64,
+    pub(crate) version: u64,
     owner_key: OwnerKey,
-    owner_generation: u64,
+    pub(crate) owner_generation: u64,
 }
 
 /// Binds a resolved [`ObjectSource`] to its shelf entry so revoking, relinking,
@@ -379,6 +379,25 @@ impl Shelf {
         let store = lock(&self.0.store);
         let entry = store.items.get(id).ok_or(Error::Stale)?;
         Ok(entry.snapshot(now, &store.owners))
+    }
+
+    // Capture the same lifetime as resolve_checked without calling an owner.
+    pub(crate) fn search_token(&self, shown: &ShelfItem) -> Result<ResolveToken, Error> {
+        let now = (self.0.now)();
+        let store = lock(&self.0.store);
+        let entry = store.items.get(&shown.id).ok_or(Error::Stale)?;
+        if shown.state != ShelfState::Active || entry.snapshot(now, &store.owners) != *shown {
+            return Err(Error::Stale);
+        }
+        let owner_key = (entry.object.origin.clone(), entry.object.provider.clone());
+        let owner = store.owners.get(&owner_key).ok_or(Error::Unavailable)?;
+        Ok(ResolveToken {
+            id: shown.id.clone(),
+            object: entry.object.clone(),
+            version: entry.version,
+            owner_key,
+            owner_generation: owner.generation,
+        })
     }
 
     /// Remove any staged item, including offline, expired or revoked entries.

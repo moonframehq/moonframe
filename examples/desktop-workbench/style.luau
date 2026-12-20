@@ -16,5 +16,6 @@ return style {
 	},
 	rules = {
 		[".recording:hover"] = { background = "accent/10" },
+		[".result:hover"] = { background = "accent/10" },
 	},
 }

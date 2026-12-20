@@ -27,6 +27,7 @@ mod keys;
 mod native;
 mod popups;
 mod presenter;
+mod room;
 pub(crate) mod sealed;
 // keep-sorted end
 
@@ -98,15 +99,12 @@ struct AppFolder {
     entered: Cell<bool>,
     /// The storage key, as the mod gave it: another one is another page.
     key: Option<String>,
+    /// File path backing `keeper`, when persistent storage is enabled.
+    path: Option<PathBuf>,
 }
 
 pub(crate) use native::SUPPORTED;
 
-/// Pages one mod can have, browsers and documents, and the whole app: each
-/// runs web content processes, so a mod drawing ids in a loop must not
-/// start them without end.
-const PER_MOD: usize = 4;
-const TOTAL: usize = 16;
 /// Reports kept between two drains; later ones are dropped.
 const BACKLOG: usize = 256;
 /// What a page with no address shows.
@@ -225,6 +223,8 @@ struct Report {
 pub(crate) struct Page {
     owner: String,
     generation: u64,
+    /// The frame an element last asked for it (see `Browsers::frame`).
+    asked: Cell<u64>,
     outbox: Outbox,
     native: RefCell<Option<native::Native>>,
     /// Whether the page shows a `file` address, which is what lets it go
@@ -592,6 +592,9 @@ pub(crate) struct Browsers {
     control_sender: Sender<(String, u64, Control)>,
     controls: Receiver<(String, u64, Control)>,
     next_generation: u64,
+    /// Per-frame page accounting, idle eviction, retry tracking and creation
+    /// rate limiting.
+    room: room::Room,
     wake: Arc<dyn Fn() + Send + Sync>,
     /// Where folder apps' storage is kept, by mod and key; none keeps it
     /// while each page is open only.
@@ -599,8 +602,9 @@ pub(crate) struct Browsers {
     /// Shared storage keepers by file path so two browser IDs with the same
     /// owner and storage key coordinate through one keeper and save thread.
     keepers: HashMap<PathBuf, Weak<folder::storage::Keeper>>,
-    /// Workers of recently-replaced folder pages so quit waits for their save.
-    closing: Vec<folder::storage::FlushHandle>,
+    /// Workers of recently-closed folder pages by storage path so quit waits
+    /// for their save and reopening the same path reuses their in-memory state.
+    closing: HashMap<PathBuf, folder::storage::FlushHandle>,
 }
 
 impl Browsers {
@@ -614,10 +618,11 @@ impl Browsers {
             control_sender,
             controls,
             next_generation: 0,
+            room: room::Room::default(),
             wake,
             storage: None,
             keepers: HashMap::new(),
-            closing: Vec::new(),
+            closing: HashMap::new(),
         }
     }
 
@@ -663,7 +668,7 @@ impl Browsers {
                 app.keeper.flush();
             }
         }
-        for handle in &self.closing {
+        for handle in self.closing.values() {
             handle.flush();
         }
         #[cfg(all(feature = "browser", target_os = "macos"))]
@@ -686,29 +691,34 @@ impl Browsers {
                     blocking::settle(page);
                 }
                 page.update(element);
+                page.asked.set(self.room.frame());
                 return Ok(page.clone());
             }
-            if let Some(removed) = self.pages.remove(&key)
-                && let Some(app) = &removed.folder
-            {
-                self.closing.retain(|handle| !handle.exited());
-                self.closing.push(app.keeper.flush_handle());
-            }
+            self.room.can_create(owner)?;
+            self.close(&key);
+        } else {
+            self.make_room(owner)?;
         }
-        self.room(owner)?;
         let folder = element.folder.as_ref().map(|root| {
             let keep = element.storage.as_ref().and_then(|key| {
                 let folder = self.storage.as_deref()?;
                 Some(folder::storage::storage_file(folder, owner, key))
             });
-            let keeper = match keep {
+            let keeper = match &keep {
                 Some(path) => {
                     self.keepers.retain(|_, keeper| keeper.strong_count() > 0);
-                    if let Some(existing) = self.keepers.get(&path).and_then(Weak::upgrade) {
+                    self.closing.retain(|_, handle| !handle.exited());
+                    if let Some(existing) = self.keepers.get(path).and_then(Weak::upgrade) {
+                        self.closing.remove(path);
                         existing
+                    } else if let Some(reopened) =
+                        self.closing.remove(path).and_then(|handle| handle.reopen())
+                    {
+                        self.keepers.insert(path.clone(), Arc::downgrade(&reopened));
+                        reopened
                     } else {
                         let keeper = folder::storage::Keeper::new(Some(path.clone()));
-                        self.keepers.insert(path, Arc::downgrade(&keeper));
+                        self.keepers.insert(path.clone(), Arc::downgrade(&keeper));
                         keeper
                     }
                 },
@@ -720,6 +730,7 @@ impl Browsers {
                 gate: Arc::new(folder::Gate::new()),
                 entered: Cell::new(false),
                 key: element.storage.clone(),
+                path: keep,
             }
         });
         let start = if folder.is_some() {
@@ -731,6 +742,7 @@ impl Browsers {
         let page = Rc::new(Page {
             owner: owner.to_owned(),
             generation,
+            asked: Cell::new(self.room.frame()),
             outbox: self.outbox(key.clone(), generation),
             native: RefCell::new(None),
             local: Arc::new(AtomicBool::new(false)),
@@ -751,29 +763,21 @@ impl Browsers {
             window: Cell::new(None),
             handoff: app_keys::Handoff::default(),
         });
+        self.room.record_create(owner);
         self.pages.insert(key, page.clone());
         Ok(page)
     }
 
-    /// Whether `owner` may have another page, and the app another.
-    fn room(&self, owner: &str) -> Result<(), String> {
-        let mine = self
-            .pages
-            .values()
-            .filter(|page| page.owner == owner)
-            .count();
-        if mine >= PER_MOD {
-            return Err(format!("`{owner}` already has {PER_MOD} pages"));
+    /// Lets go of the page `key`; a folder app's storage stays reachable until
+    /// its final save finishes.
+    pub(super) fn close(&mut self, key: &str) {
+        if let Some(removed) = self.pages.remove(key)
+            && let Some(app) = &removed.folder
+            && let Some(path) = &app.path
+        {
+            self.closing.retain(|_, handle| !handle.exited());
+            self.closing.insert(path.clone(), app.keeper.flush_handle());
         }
-        if self.pages.len() >= TOTAL {
-            return Err(format!("the app already has {TOTAL} pages"));
-        }
-        Ok(())
-    }
-
-    /// Every page, for [`presenter`].
-    pub(crate) fn pages(&self) -> Vec<Rc<Page>> {
-        self.pages.values().cloned().collect()
     }
 
     /// Runs `command` on the browser `id` of the mod `owner`, if it has one.

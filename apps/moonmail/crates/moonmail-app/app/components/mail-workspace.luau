@@ -52,6 +52,7 @@ local toolbar_editor = use "toolbar-editor"
 local security_notice = use "security-notice"
 local mail_operations = use "mail-operations"
 local dry_run = use "dry-run"
+local keymap = use "keymap"
 local shortcuts_sheet = use "shortcuts-sheet"
 
 -- The Dry Run screen appears while an account is read-only or its log has entries.

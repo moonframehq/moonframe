@@ -249,3 +249,28 @@ fn the_script_stands_a_storage_in_with_keys_as_properties() {
     assert!(script.contains("meta[name=\"moonframe-storage\"]"));
     assert!(script.contains("window.ipc.postMessage"));
 }
+
+#[test]
+fn reopen_reuses_closing_worker_without_racing_its_final_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = storage_file(dir.path(), "notes", "reopen");
+    save(&file, &Stored::from([("v".to_owned(), "old".to_owned())])).unwrap();
+    let keeper = Keeper::new(Some(file.clone()));
+    keeper.report(r#"{"storage":{"v":"new"}}"#.to_owned());
+    let handle = keeper.flush_handle();
+    // Hold the file lock so the closing worker cannot finish saving before
+    // reopen runs; reopen must still return immediately with the latest state.
+    let lock = file_lock(&file);
+    let guard = lock.lock().unwrap();
+    drop(keeper);
+    let reopened = handle.reopen().unwrap();
+    assert_eq!(reopened.current().get("v").map(String::as_str), Some("new"));
+    reopened.report(r#"{"storage":{"v":"after"}}"#.to_owned());
+    drop(guard);
+    drop(reopened);
+    handle.flush();
+    handle.wait_exit();
+    assert!(handle.exited());
+    assert!(handle.reopen().is_none());
+    assert_eq!(load(&file).get("v").map(String::as_str), Some("after"));
+}

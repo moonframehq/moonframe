@@ -116,7 +116,8 @@ impl Mail {
         // Outbox messages that still wait for an explicit Send.
         let mut held_back = serde_json::Map::new();
         let mut held_messages = serde_json::Map::new();
-        for account in Account::load_all(&self.root)? {
+        let accounts = Account::load_all(&self.root)?;
+        for account in &accounts {
             if account.read_only {
                 held_back.insert(
                     account.email.clone(),
@@ -155,7 +156,6 @@ impl Mail {
             }
         }
         if let Some(rows) = snapshot["outbox"].as_array_mut() {
-            let accounts = Account::load_all(&self.root)?;
             for row in rows {
                 row["can_verify"] = json!(
                     row["state"] == "sent"
@@ -197,9 +197,10 @@ impl Mail {
                 && let Some(role @ (MailboxRole::Trash | MailboxRole::Junk)) = folder.role
                 && archive.role_mailbox(&folder.account, role).ok() == Some(folder.id)
                 && (folder.epoch > 0
-                    || Account::load_for(&self.root, &folder.account)?
-                        .is_some_and(|a| a.transport == moonmail_network::Transport::Jmap)
-                        && archive.is_jmap_folder(folder.id)?)
+                    || accounts.iter().any(|a| {
+                        a.email == folder.account
+                            && a.transport == moonmail_network::Transport::Jmap
+                    }) && archive.is_jmap_folder(folder.id)?)
             {
                 let (upper, selected_uid) = archive.deletion_bounds(
                     folder.id,

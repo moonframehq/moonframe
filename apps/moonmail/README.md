@@ -88,7 +88,7 @@ just ci
 
 ## What it does
 
-- **Accounts**: up to 32, over IMAP and SMTP. Fastmail, Gmail, Microsoft,
+- **Accounts**: as many as you like, over IMAP and SMTP. Fastmail, Gmail, Microsoft,
   iCloud, Yahoo, AOL and custom servers, with credentials in macOS Keychain.
   Fastmail and other JMAP servers, such as Stalwart, also support native JMAP sync and submission. [JMAP servers](docs/guide.md#jmap-servers), [setup and interop tests](docs/fastmail-testing.md).
 - **Sync**: folders, flags and keywords, by hand or on a timer, with original

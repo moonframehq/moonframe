@@ -75,6 +75,9 @@ impl ControlledPlayback for SyntheticPlayer {
     }
 
     fn seek(&mut self, frame: u64) -> Result<TransportStatus, String> {
+        if self.mode == "reject_seek" && frame > TOTAL {
+            return Err("invalid".into());
+        }
         self.position = frame.min(TOTAL);
         if self.mode == "complete_at_end" && self.position >= TOTAL {
             // Mirrors PreviewPlayer::seek at EOF: drops stream (`playing = false`)
@@ -319,5 +322,35 @@ fn seek_past_end_while_paused_clamps_and_completes_without_hanging() -> io::Resu
     assert_eq!(clamped.position, TOTAL);
 
     assert_eq!(worker.join().unwrap()?, Outcome::Completed);
+    Ok(())
+}
+
+#[test]
+fn seek_acks_follow_successful_commands_in_socket_order() -> io::Result<()> {
+    let mut responses = Vec::new();
+    let outcome = launch("reject_seek")?.play_controlled_with_seek_acks(
+        "ctrl.ordered",
+        &wav_fixture(),
+        &AtomicBool::new(false),
+        |ctrl| {
+            // Queue everything before reading even the initial status.
+            ctrl.seek(72_000).unwrap();
+            ctrl.pause().unwrap();
+            ctrl.seek(72_000).unwrap();
+            ctrl.resume().unwrap();
+            ctrl.seek(75_000).unwrap();
+            ctrl.seek(TOTAL + 1).unwrap();
+        },
+        |s, ack| responses.push((s.position, s.playing, ack)),
+    )?;
+    assert_eq!(outcome, Outcome::Failed("invalid".into()));
+    assert_eq!(responses, [
+        (12_000, true, false),
+        (72_000, true, true),
+        (72_000, false, false),
+        (72_000, false, true),
+        (72_000, true, false),
+        (75_000, true, true),
+    ]);
     Ok(())
 }

@@ -22,6 +22,9 @@ use {
     uuid::Uuid,
 };
 
+mod local;
+pub use local::{LocalCommand, LocalComponent, LocalUpdate, LocalValue};
+
 identifiers!(ComponentId, ExportId, MountId);
 
 /// Schema version supported by the bundled v1 player transport presentation.
@@ -146,13 +149,13 @@ impl TransportCommand {
 /// Static descriptor for an exported connected component.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ComponentSpec {
+pub struct ComponentSpec<K = TransportCommandKind> {
     pub id: ComponentId,
     pub version: u16,
     pub title_key: String,
     pub size: SizeConstraints,
     pub state_schema: StateSchema,
-    pub commands: Vec<TransportCommandKind>,
+    pub commands: Vec<K>,
 }
 
 impl ComponentSpec {
@@ -189,7 +192,9 @@ impl ComponentSpec {
             ],
         }
     }
+}
 
+impl<K: Copy + Ord> ComponentSpec<K> {
     pub fn validate(&self) -> Result<(), Error> {
         if self.version == 0 || !valid(&self.title_key) || self.commands.len() > MAX_COMMANDS {
             return Err(Error::Invalid);
@@ -308,9 +313,9 @@ pub trait TransportController: Send + Sync {
 
 /// Host policy supplied when mounting a connected component into a viewer.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MountBinding {
+pub struct MountBinding<K = TransportCommandKind> {
     pub viewer: InstanceId,
-    pub allowed_commands: BTreeSet<TransportCommandKind>,
+    pub allowed_commands: BTreeSet<K>,
     pub supported_versions: RangeInclusive<u16>,
     pub visible: bool,
 }
@@ -324,11 +329,10 @@ impl MountBinding {
             visible: true,
         })
     }
+}
 
-    pub fn controlled(
-        viewer: &str,
-        commands: impl IntoIterator<Item = TransportCommandKind>,
-    ) -> Result<Self, Error> {
+impl<K: Ord> MountBinding<K> {
+    pub fn controlled(viewer: &str, commands: impl IntoIterator<Item = K>) -> Result<Self, Error> {
         Ok(Self {
             viewer: InstanceId::new(viewer)?,
             allowed_commands: commands.into_iter().collect(),

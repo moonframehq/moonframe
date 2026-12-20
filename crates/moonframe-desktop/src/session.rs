@@ -14,11 +14,17 @@ use {
     std::collections::{BTreeMap, BTreeSet},
 };
 
+// keep-sorted start
+mod apps;
 mod file;
+mod placement;
 mod restore;
+// keep-sorted end
 
 pub use {
+    apps::AppSessions,
     file::SessionFile,
+    placement::SessionDisplay,
     restore::{Availability, RestoreHost, RestoredSession},
 };
 

@@ -17,6 +17,7 @@ mod object;
 mod operation;
 mod registry;
 mod runtime;
+mod search;
 mod session;
 mod shelf;
 mod subscription;
@@ -43,10 +44,11 @@ pub use {
         InstanceId, Invocation, Offer, Scope,
     },
     component::{
-        ComponentExport, ComponentId, ComponentRegistry, ComponentSpec, ExportId, MountBinding,
-        MountId, MountedComponent, PLAYER_TRANSPORT_ID, PLAYER_TRANSPORT_VERSION, SizeConstraints,
-        StateSchema, TransportCommand, TransportCommandKind, TransportController,
-        TransportSnapshot, TransportState,
+        ComponentExport, ComponentId, ComponentRegistry, ComponentSpec, ExportId, LocalCommand,
+        LocalComponent, LocalUpdate, LocalValue, MountBinding, MountId, MountedComponent,
+        PLAYER_TRANSPORT_ID, PLAYER_TRANSPORT_VERSION, SizeConstraints, StateSchema,
+        TransportCommand, TransportCommandKind, TransportController, TransportSnapshot,
+        TransportState,
     },
     document::{
         ConflictChoice, Document, DocumentChange, DocumentHistory, DocumentSnapshot, DocumentState,
@@ -67,11 +69,15 @@ pub use {
     },
     registry::{Client, Grant, Registration, Registry},
     runtime::DesktopRuntime,
+    search::{
+        DesktopSearch, MAX_SEARCH_ENTRIES, MAX_SEARCH_RESULTS, SearchEntry, SearchId, SearchKind,
+        search_projection,
+    },
     session::{
-        Availability, Checkpoint, DocumentEntry, EntryId, FieldKind, Frame, MAIN_WINDOW_ID,
-        MAX_SESSION_ENTRIES, Placement, ProviderEntry, RestoreHost, RestoredSession,
-        SESSION_VERSION, SessionFile, SessionPolicy, ViewEntry, ViewSchema, ViewValue, WindowState,
-        migrate,
+        AppSessions, Availability, Checkpoint, DocumentEntry, EntryId, FieldKind, Frame,
+        MAIN_WINDOW_ID, MAX_SESSION_ENTRIES, Placement, ProviderEntry, RestoreHost,
+        RestoredSession, SESSION_VERSION, SessionDisplay, SessionFile, SessionPolicy, ViewEntry,
+        ViewSchema, ViewValue, WindowState, migrate,
     },
     shelf::{
         MAX_PAGE_SIZE, MAX_SHELF_ITEMS, OwnerLease, Resolution, ResolvedObject, Shelf, ShelfCursor,
@@ -190,8 +196,7 @@ fn valid(value: &str) -> bool {
 }
 
 fn valid_label(value: &str) -> bool {
-    let trimmed = value.trim();
-    !trimmed.is_empty() && value.len() <= 128 && !value.chars().any(char::is_control)
+    value.len() <= 128 && !value.trim().is_empty() && !value.chars().any(char::is_control)
 }
 
 fn valid_media_type(value: &str) -> bool {
