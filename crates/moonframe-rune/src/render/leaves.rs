@@ -240,8 +240,11 @@ impl<'w> Painter<'w> {
                 .preserve_focus_on_press(true)
                 .opacity(0.5)
         } else {
+            // Rune's focusable controls otherwise take focus on pointer down,
+            // even with preserve_focus_on_press. Keep Tab and Space independent.
             self.clicked(element, button.action.as_ref(), button.extras.held, place)
-                .preserve_focus_on_press(true)
+                .focusable(button.action.is_some())
+                .keeps_text_selection()
         };
         let element = self.named(element, button.accessible_name());
         self.extras(element, &button.extras, place)
@@ -366,8 +369,8 @@ impl<'w> Painter<'w> {
         if let Some(caret) = input.caret
             && (renewed || field.caret != input.caret)
         {
-            let at = caret.offset(&field.edit.text);
-            field.edit.set_caret(at);
+            let range = caret.range(&field.edit.text);
+            field.edit.set_selection(range.start, range.end);
         }
         field.caret = input.caret;
         if input.focus && !field.asked_focus {
@@ -422,6 +425,12 @@ impl<'w> Painter<'w> {
             element.secure()
         } else {
             element
+        };
+        // Rune exposes the placeholder separately from the AccessKit name.
+        // Name the field even after typing, without exposing its value or id.
+        let element = match input.placeholder.as_deref() {
+            Some(hint) if !hint.trim().is_empty() => element.label(hint),
+            _ => element,
         };
         let muted = self.palette.token(Token::MutedForeground);
         let element = element
