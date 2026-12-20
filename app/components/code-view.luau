@@ -37,6 +37,129 @@ local function language_of(path: string?): string?
 	return if extension then LANGUAGES[string.lower(extension)] else nil
 end
 
+-- Like conversation-list, keep two windows per builder per VM. Only wrap
+-- private, pure builders of small fresh trees. Never wrap a supplied row
+-- callback. Read the source each time and pass ALL dependencies as values.
+local function pure_rows<T...>(build: (T...) -> Element)
+	local WINDOW, MAX_BYTES = 64, 4096
+	type Entry = { args: { [number]: any, n: number }, tree: Element? }
+	type Window = { [string]: { [number]: Entry } }
+	local current: Window = {}
+	local previous: Window = {}
+	local calls = 0
+
+	local function seal(tree: unknown)
+		if type(tree) == "table" then
+			for _, child in tree do
+				seal(child)
+			end
+			table.freeze(tree)
+		end
+	end
+
+	local function release(list: string)
+		current[list], previous[list] = nil, nil
+	end
+
+	-- A hit compares directly against the private scalar pack. Count nil
+	-- arguments too, including any between syntax and the destination.
+	local function same(entry: Entry, ...: any): boolean
+		local args = entry.args
+		if args.n ~= select("#", ...) then
+			return false
+		end
+		for i = 1, args.n do
+			if args[i] ~= select(i, ...) then
+				return false
+			end
+		end
+		return true
+	end
+
+	local function snapshot(list: string, ...: any): Entry?
+		if select("#", ...) > 16 then
+			return nil
+		end
+		local args = table.pack(...)
+		local bytes = #list
+		for i = 1, args.n do
+			local value = args[i]
+			local kind = type(value)
+			if kind == "string" then
+				bytes += #(value :: string)
+			elseif kind ~= "nil" and kind ~= "number" and kind ~= "boolean" then
+				return nil
+			end
+		end
+		return if bytes <= MAX_BYTES then { args = args } else nil
+	end
+
+	local function draw(list: string, index: number, ...: T...): Element
+		if type(list) ~= "string" or #list > MAX_BYTES or type(index) ~= "number" or index ~= index then
+			return build(...)
+		end
+		if calls == WINDOW then
+			previous, current = current, previous
+			table.clear(current)
+			calls = 0
+		end
+		calls += 1
+		local rows = current[list]
+		if not rows then
+			rows = {}
+			current[list] = rows
+		end
+		local old = previous[list]
+		local entry = rows[index] or (old and old[index])
+		-- Churn pays only for snapshots. On the first repeat seal a new
+		-- tree, never the mutable one already returned to the caller.
+		if not entry or not same(entry, ...) then
+			rows[index] = snapshot(list, ...)
+			return build(...)
+		end
+		rows[index] = entry
+		if entry.tree then
+			return entry.tree
+		end
+		local tree = build(...)
+		-- A mod invoking the callback itself supplies a source location.
+		-- Never carry that caller's diagnostic line into a host draw.
+		if (tree :: Element & { __line: number? }).__line == nil then
+			seal(tree)
+			entry.tree = tree
+		end
+		return tree
+	end
+	return draw, release
+end
+
+local function line(
+	text: string, number: number, highlight: boolean?, digits: number, numbers: boolean,
+	syntax: string?, event: string?, to: string?, listed: boolean
+): Element
+	local classes = { "code-view-line" }
+	if highlight then
+		table.insert(classes, "code-view-highlight")
+	end
+	return ui.row {
+		class = classes,
+		shrink = false,
+		align = "center",
+		height = if listed then LINE_HEIGHT else nil,
+		msg = if event then { [event] = number } else nil,
+		to = to,
+		numbers and ui.row {
+			class = "code-view-gutter",
+			width = digits * 9 + 22,
+			justify = "end",
+			ui.text { tostring(number), class = "code-view-number" },
+		},
+		ui.text { if text == "" then " " else text, class = "code-view-text", wrap = false, syntax = syntax },
+	}
+end
+
+local listed_line, release_lines = pure_rows(line)
+
 return component {
 	title = "Code View",
 	category = "Data",
@@ -104,34 +227,25 @@ code_view {
 
 		local syntax = props.language or language_of(props.path)
 
+		local id = props.id or "code-view"
+		if not listed and type(id) == "string" then
+			release_lines(id)
+		end
 		local function draw(index: number)
 			local text = lines[index]
 			local number = start + index - 1
-			local classes = { "code-view-line" }
-			if highlighted[number] then
-				table.insert(classes, "code-view-highlight")
+			if listed then
+				return listed_line(id, index, text, number, highlighted[number], digits,
+					props.numbers ~= false, syntax, props.event, props.to, true)
 			end
-			return ui.row {
-				class = classes,
-				shrink = false,
-				align = "center",
-				height = if listed then LINE_HEIGHT else nil,
-				msg = if props.event then { [props.event] = number } else nil,
-				to = props.to,
-				props.numbers ~= false and ui.row {
-					class = "code-view-gutter",
-					width = digits * 9 + 22,
-					justify = "end",
-					ui.text { tostring(number), class = "code-view-number" },
-				},
-				ui.text { if text == "" then " " else text, class = "code-view-text", wrap = false, syntax = syntax },
-			}
+			return line(text, number, highlighted[number], digits, props.numbers ~= false,
+				syntax, props.event, props.to, false)
 		end
 
 		local body
 		if listed then
 			body = ui.list {
-				id = props.id or "code-view",
+				id = id,
 				class = "code-view-body",
 				height = props.height,
 				grow = props.grow,
