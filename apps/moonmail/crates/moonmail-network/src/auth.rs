@@ -216,6 +216,11 @@ impl<C: CredentialStore> Auth<C> {
             crate::Transport::Jmap => {
                 "urn:ietf:params:jmap:core urn:ietf:params:jmap:mail urn:ietf:params:jmap:submission offline_access"
             },
+            crate::Transport::GmailRest => {
+                return Err(AuthError::Protocol(
+                    "Gmail REST is available only for Google accounts",
+                ));
+            },
         };
         tracing::debug!(?transport, "starting Fastmail OAuth discovery");
         let _lock = self.store.lock(email).map_err(AuthError::Credentials)?;
@@ -337,19 +342,28 @@ impl<C: CredentialStore> Auth<C> {
     }
 
     pub fn credentials(&self, email: &str) -> Result<LoginSecret, AuthError<C::Error>> {
-        self.credentials_bound(email, None, false)
+        self.credentials_bound(email, None, false, false)
     }
 
     pub fn credentials_for(
         &self,
         account: &crate::Account,
     ) -> Result<LoginSecret, AuthError<C::Error>> {
-        self.credentials_bound(&account.email, Some(account), false)
+        self.credentials_bound(&account.email, Some(account), false, false)
+    }
+
+    /// Force an OAuth access-token refresh for `account` (for example after an
+    /// HTTP 401 when a token was revoked before its nominal expiry).
+    pub fn refresh_for(
+        &self,
+        account: &crate::Account,
+    ) -> Result<LoginSecret, AuthError<C::Error>> {
+        self.credentials_bound(&account.email, Some(account), false, true)
     }
 
     pub fn google_calendar_token(&self, email: &str) -> Result<SecretString, AuthError<C::Error>> {
         Ok(self
-            .credentials_bound(&calendar_key(Provider::Google, email), None, true)?
+            .credentials_bound(&calendar_key(Provider::Google, email), None, true, false)?
             .value)
     }
 
@@ -358,6 +372,7 @@ impl<C: CredentialStore> Auth<C> {
         email: &str,
         account: Option<&crate::Account>,
         calendar: bool,
+        force_refresh: bool,
     ) -> Result<LoginSecret, AuthError<C::Error>> {
         let _lock = self.store.lock(email).map_err(AuthError::Credentials)?;
         let json = self
@@ -380,6 +395,11 @@ impl<C: CredentialStore> Auth<C> {
             ));
         }
         if !record.password.expose_secret().is_empty() {
+            if account.is_some_and(|a| a.transport == crate::Transport::GmailRest) {
+                return Err(AuthError::Protocol(
+                    "Gmail REST requires Sign in with Google (OAuth)",
+                ));
+            }
             // A secret verified for one transport or server kind is never
             // presented to another.
             let expected = match account {
@@ -410,21 +430,29 @@ impl<C: CredentialStore> Auth<C> {
                 "microsoft" => Provider::Microsoft,
                 _ => Provider::Fastmail,
             };
-            let preset = crate::Account::preset(provider, email)
-                .map_err(|_| AuthError::Protocol("Invalid OAuth account address"))?;
-            if account.provider != provider
-                || account.imap_host != preset.imap_host
-                || account.smtp_host != preset.smtp_host
-                || account.imap_port != preset.imap_port
-                || account.smtp_port != preset.smtp_port
-                || account.imap_tls != preset.imap_tls
-                || account.smtp_tls != preset.smtp_tls
-                || account.imap_login() != email
-                || account.smtp_login() != email
-            {
-                return Err(AuthError::Protocol(
-                    "OAuth credentials require their original provider's server settings; reconnect this account",
-                ));
+            if account.transport == crate::Transport::GmailRest {
+                if account.provider != Provider::Google || provider != Provider::Google {
+                    return Err(AuthError::Protocol(
+                        "Gmail REST requires Google OAuth credentials; reconnect this account",
+                    ));
+                }
+            } else {
+                let preset = crate::Account::preset(provider, email)
+                    .map_err(|_| AuthError::Protocol("Invalid OAuth account address"))?;
+                if account.provider != provider
+                    || account.imap_host != preset.imap_host
+                    || account.smtp_host != preset.smtp_host
+                    || account.imap_port != preset.imap_port
+                    || account.smtp_port != preset.smtp_port
+                    || account.imap_tls != preset.imap_tls
+                    || account.smtp_tls != preset.smtp_tls
+                    || account.imap_login() != email
+                    || account.smtp_login() != email
+                {
+                    return Err(AuthError::Protocol(
+                        "OAuth credentials require their original provider's server settings; reconnect this account",
+                    ));
+                }
             }
         }
         if record.refreshing {
@@ -432,7 +460,9 @@ impl<C: CredentialStore> Auth<C> {
                 "A previous token refresh was interrupted. Reconnect to avoid reusing a rotated refresh token",
             ));
         }
-        if record.expires_at > time::OffsetDateTime::now_utc().unix_timestamp() + 90 {
+        if !force_refresh
+            && record.expires_at > time::OffsetDateTime::now_utc().unix_timestamp() + 90
+        {
             return Ok(LoginSecret {
                 bearer: true,
                 value: record.access_token.clone(),

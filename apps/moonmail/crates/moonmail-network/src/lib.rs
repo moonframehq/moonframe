@@ -15,6 +15,7 @@ mod error;
 mod folder_operations;
 mod folders;
 mod forwarding;
+pub mod gmail_rest;
 mod identities;
 mod idle;
 mod imap_copy;

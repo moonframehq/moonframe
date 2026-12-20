@@ -112,6 +112,21 @@ impl LiveAccount {
         })
     }
 
+    /// Start a live account worker driven by a caller-provided Gmail REST v1 client.
+    pub fn start_gmail_rest_with(
+        root: PathBuf,
+        email: String,
+        minutes: u16,
+        connect: impl Fn() -> Result<crate::gmail_rest::Client> + Send + 'static,
+    ) -> Result<Self> {
+        let manual = minutes == 0;
+        Self::spawn(minutes, manual, move |owner| {
+            owner.run_loop(manual, |failures| {
+                owner.connected_gmail_rest_with(&root, &email, None, &connect, failures)
+            });
+        })
+    }
+
     fn start_with_optional_writer(
         root: PathBuf,
         account: Account,
@@ -401,6 +416,68 @@ impl Control {
         }
     }
 
+    fn connected_gmail_rest_with(
+        &self,
+        root: &Path,
+        email: &str,
+        writer: Option<ArchiveWriterHandle>,
+        connect: &impl Fn() -> Result<crate::gmail_rest::Client>,
+        failures: &mut u32,
+    ) -> Result<()> {
+        if self
+            .command
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |c| {
+                (c < PAUSE).then_some(NONE)
+            })
+            .is_err()
+        {
+            return Ok(());
+        }
+        let client = connect()?;
+        let mut store = SyncStore::open(root, writer)?;
+        {
+            let account = email.to_owned();
+            store.write_low("invalidate_jmap", move |archive| {
+                archive.invalidate_jmap(&account)
+            })?;
+        }
+        let blobs = moonmail_store::FileBlobs::new(root);
+        loop {
+            if self
+                .command
+                .try_update(Ordering::AcqRel, Ordering::Acquire, |c| {
+                    (c < PAUSE).then_some(NONE)
+                })
+                .is_err()
+            {
+                return Ok(());
+            }
+            self.emit(LiveStatus::Syncing);
+            let result = client.sync_store(
+                email,
+                &mut store,
+                &blobs,
+                |_| {},
+                || self.command() >= PAUSE,
+            );
+            result?;
+            *failures = 0;
+            let minutes = self.minutes.load(Ordering::Acquire);
+            if minutes == 0 {
+                self.emit(LiveStatus::Manual);
+                while self.command() == NONE {
+                    thread::park();
+                }
+            } else {
+                self.emit(LiveStatus::Waiting);
+                let end = Instant::now() + Duration::from_secs(u64::from(minutes) * 60);
+                while self.command() == NONE && Instant::now() < end {
+                    thread::park_timeout(end.saturating_duration_since(Instant::now()));
+                }
+            }
+        }
+    }
+
     fn connected(
         &self,
         root: &Path,
@@ -435,13 +512,23 @@ impl Control {
                 failures,
             );
         }
+        if account.transport == crate::Transport::GmailRest {
+            return self.connected_gmail_rest_with(
+                root,
+                &account.email,
+                writer,
+                &|| crate::gmail_rest::Client::connect_live(account),
+                failures,
+            );
+        }
         let mut imap = connect(account)?;
         let idle = imap.has_capability("IDLE")?;
         let mut store = SyncStore::open(root, writer)?;
         {
             let email = account.email.clone();
             store.write_low("invalidate_jmap", move |archive| {
-                archive.invalidate_jmap(&email)
+                archive.invalidate_jmap(&email)?;
+                archive.invalidate_gmail_rest(&email)
             })?;
         }
         let mut inbox_to_watch = None;

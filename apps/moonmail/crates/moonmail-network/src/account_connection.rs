@@ -9,6 +9,10 @@ pub fn check_account(account: &Account, secret: &LoginSecret) -> Result<()> {
         crate::jmap::Client::connect(account, secret)?.check_identity(&account.email)?;
         return Ok(());
     }
+    if account.transport == crate::Transport::GmailRest {
+        crate::gmail_rest::Client::connect(account, secret)?.profile()?;
+        return Ok(());
+    }
     let incoming = RustImap::connect(account, secret)?;
     drop(incoming);
     tracing::debug!("IMAP check passed, checking SMTP connection");

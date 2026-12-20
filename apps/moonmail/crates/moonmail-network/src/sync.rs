@@ -760,7 +760,18 @@ where
     }
     let mut archive = Archive::open(root)?;
     if account.transport == crate::Transport::Jmap {
+        archive.invalidate_gmail_rest(&account.email)?;
         return crate::jmap::Client::connect(account, &secret)?.sync(
+            &account.email,
+            &mut archive,
+            &FileBlobs::new(root),
+            progress,
+            cancelled,
+        );
+    }
+    if account.transport == crate::Transport::GmailRest {
+        archive.invalidate_jmap(&account.email)?;
+        return crate::gmail_rest::Client::connect(account, &secret)?.sync(
             &account.email,
             &mut archive,
             &FileBlobs::new(root),
@@ -770,6 +781,7 @@ where
     }
     let mut incoming = RustImap::connect(account, &secret)?;
     archive.invalidate_jmap(&account.email)?;
+    archive.invalidate_gmail_rest(&account.email)?;
     let mut store = SyncStore::direct(&mut archive);
     sync_session(
         root,

@@ -4,6 +4,25 @@ local function build(props)
 	local config, email = props.config or {}, props.email or ""
 	local layout = props.layout or "mail"
 	local rows = {}
+	if props.provider == "google" then
+		local transport_seg = layout_segmented {
+			layout = layout,
+			compact = true,
+			selected = config.transport or "imap",
+			to = "settings",
+			options = {
+				{ id = "imap", label = "IMAP", msg = { account_field = "transport", value = "imap" } },
+				{ id = "gmail_rest", label = "Gmail REST", msg = { account_field = "transport", value = "gmail_rest" } },
+			},
+		}
+		if config.transport == "gmail_rest" then
+			return ui.column { gap = "small", shrink = false,
+				ui.row { gap = "small", transport_seg },
+				ui.text { "Sync headers first, fetch full message bodies on demand, and send through the Gmail REST API. Requires Sign in with Google; Gmail files Sent copies itself.", tone = "muted", size = "small", wrap = true },
+			}
+		end
+		table.insert(rows, ui.row { gap = "small", transport_seg })
+	end
 	if props.provider == "fastmail" or props.provider == "other" then
 		local transport_seg = layout_segmented {
 			layout = layout,

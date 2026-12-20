@@ -136,6 +136,22 @@ where
         transmit_queued_store(store, &access, &account.email, id, &blobs, &mut client)?;
         return Ok(());
     }
+    if account.transport == crate::Transport::GmailRest {
+        let client = crate::gmail_rest::Client::connect(&account, &secret)?;
+        let raw = blobs.get(&item.blob)?;
+        let (in_reply_to, references) = crate::gmail_rest::reply_headers_from_raw(&raw);
+        let thread_id = store.reader().gmail_rest_thread_for_reply(
+            &account.email,
+            in_reply_to.as_deref(),
+            &references,
+        )?;
+        let mut submission = crate::gmail_rest::GmailSubmission::new(&client, thread_id);
+        store.write_high("prepare_sent_copy", move |archive| {
+            archive.prepare_sent_copy(id, false)
+        })?;
+        transmit_queued_store(store, &access, &account.email, id, &blobs, &mut submission)?;
+        return Ok(());
+    }
     let mut smtp = SmtpSubmission {
         account: account.clone(),
         secret: secret.clone(),
@@ -189,6 +205,28 @@ where
             id,
             &FileBlobs::new(root),
             &mut client,
+        )?;
+        return Ok(());
+    }
+    if account.transport == crate::Transport::GmailRest {
+        let client = crate::gmail_rest::Client::connect(&account, &secret)?;
+        let blobs = FileBlobs::new(root);
+        let raw = blobs.get(&item.blob)?;
+        let (in_reply_to, references) = crate::gmail_rest::reply_headers_from_raw(&raw);
+        let thread_id = archive.gmail_rest_thread_for_reply(
+            &account.email,
+            in_reply_to.as_deref(),
+            &references,
+        )?;
+        let mut submission = crate::gmail_rest::GmailSubmission::new(&client, thread_id);
+        archive.prepare_sent_copy(id, false)?;
+        transmit_queued(
+            &archive,
+            &access,
+            &account.email,
+            id,
+            &blobs,
+            &mut submission,
         )?;
         return Ok(());
     }

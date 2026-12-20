@@ -44,11 +44,11 @@ pub struct IncomingMessage<'a, Body = &'a [u8]> {
 /// Parsed metadata and the immutable blob produced from the same bytes. A worker
 /// can prepare this before taking the SQLite writer, including on another thread.
 pub struct StoredMime {
-    parsed: ParsedMessage,
-    hash: String,
+    pub(crate) parsed: ParsedMessage,
+    pub(crate) hash: String,
     /// None when the structure could not be inspected (unknown, not "no files").
-    attachments: Option<bool>,
-    list: Option<crate::lists::ListId>,
+    pub(crate) attachments: Option<bool>,
+    pub(crate) list: Option<crate::lists::ListId>,
 }
 
 impl StoredMime {
@@ -402,6 +402,7 @@ impl Archive {
             transaction.execute_batch(include_str!("jmap_expunge.sql"))?;
         }
         // Additive tables without a schema version of their own.
+        transaction.execute_batch(include_str!("gmail_rest.sql"))?;
         transaction.execute_batch(include_str!("hooks.sql"))?;
         transaction.execute_batch(include_str!("mute.sql"))?;
         transaction.execute_batch(include_str!("spamsieve.sql"))?;

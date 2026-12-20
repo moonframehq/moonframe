@@ -14,6 +14,7 @@ mod expunge;
 mod external_blobs;
 mod folder_operations;
 mod gmail;
+mod gmail_rest;
 mod hooks;
 mod hooks_runs;
 mod identities;
@@ -76,6 +77,9 @@ pub use {
     expunge::{DeletionTarget, RemoteOperation},
     folder_operations::{FolderEdit, FolderMember, FolderOperation, FolderOperationSummary},
     gmail::valid_gmail_label,
+    gmail_rest::{
+        GmailRestDeletion, GmailRestFlag, GmailRestLabel, GmailRestMessageHandle, GmailRestMetadata,
+    },
     hooks::{AiHook, AiHookJob, AiHookRun, HookMailScope, HookProfile, HookTokenGrant, MailEvent},
     identities::Identity,
     jmap::{JmapFolder, JmapObservation},

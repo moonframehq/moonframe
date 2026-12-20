@@ -18,9 +18,10 @@ impl Mail {
         let epoch: u32 = number("epoch")?.try_into()?;
         anyhow::ensure!(
             !self.demo
-                && Account::load_for(&self.root, account)?.is_some_and(|a| (a.transport
-                    == moonmail_network::Transport::Jmap)
-                    == (epoch == 0))
+                && Account::load_for(&self.root, account)?.is_some_and(|a| matches!(
+                    a.transport,
+                    moonmail_network::Transport::Jmap | moonmail_network::Transport::GmailRest
+                ) == (epoch == 0))
                 && message.get("confirmed").and_then(Data::as_bool) == Some(true),
             "Confirm deletion for a connected account"
         );

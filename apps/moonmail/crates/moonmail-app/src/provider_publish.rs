@@ -197,10 +197,14 @@ impl Mail {
                 && let Some(role @ (MailboxRole::Trash | MailboxRole::Junk)) = folder.role
                 && archive.role_mailbox(&folder.account, role).ok() == Some(folder.id)
                 && (folder.epoch > 0
-                    || accounts.iter().any(|a| {
+                    || (accounts.iter().any(|a| {
                         a.email == folder.account
                             && a.transport == moonmail_network::Transport::Jmap
                     }) && archive.is_jmap_folder(folder.id)?)
+                    || (accounts.iter().any(|a| {
+                        a.email == folder.account
+                            && a.transport == moonmail_network::Transport::GmailRest
+                    }) && archive.is_gmail_rest_folder(folder.id)?))
             {
                 let (upper, selected_uid) = archive.deletion_bounds(
                     folder.id,
