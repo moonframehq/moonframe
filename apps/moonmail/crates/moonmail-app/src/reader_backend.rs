@@ -15,7 +15,7 @@ use {
 /// its address, so messages there always use the native reader.
 pub const WEB_VIEW: bool = cfg!(any(target_os = "macos", windows));
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Renderer {
     Native,
@@ -78,11 +78,30 @@ impl ReaderBackend for WebKit<'_> {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct NativePages {
     pub revision: u64,
     pub plain: Option<Arc<NativeDocument>>,
     pub rich: Option<Arc<NativeDocument>>,
+}
+
+impl NativePages {
+    /// Approximate memory retained by the owned native documents and images.
+    pub fn estimated_bytes(&self) -> usize {
+        let mut total = size_of::<Self>();
+        if let Some(plain) = &self.plain {
+            total = total.saturating_add(plain.estimated_bytes());
+        }
+        if let Some(rich) = &self.rich
+            && self
+                .plain
+                .as_ref()
+                .is_none_or(|plain| !Arc::ptr_eq(plain, rich))
+        {
+            total = total.saturating_add(rich.estimated_bytes());
+        }
+        total
+    }
 }
 
 #[derive(Clone, Default)]

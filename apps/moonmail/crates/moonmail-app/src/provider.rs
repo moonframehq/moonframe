@@ -264,6 +264,11 @@ pub struct Mail {
     font_config: PathBuf,
     reader_revision: u64,
     documents: crate::reader_backend::DocumentSlot,
+    web_documents: moonframe::WebDocumentSlot,
+    web_documents_attached: bool,
+    wake: Arc<dyn Fn() + Send + Sync>,
+    reader_cache: crate::reader_cache::ReaderCache,
+    outbox_active: bool,
     font_families: Vec<String>,
     font_preview_url: String,
     font_preview_revision: u64,
@@ -404,6 +409,11 @@ impl Mail {
             font_config: crate::fonts::path(demo),
             reader_revision: 0,
             documents: Default::default(),
+            web_documents: Default::default(),
+            web_documents_attached: false,
+            wake: Arc::new(|| {}),
+            reader_cache: Default::default(),
+            outbox_active: false,
             font_families: Vec::new(),
             font_preview_url: String::new(),
             font_preview_revision: 0,
@@ -481,6 +491,21 @@ impl Mail {
         self
     }
 
+    pub fn with_web_documents(mut self, slot: moonframe::WebDocumentSlot) -> Self {
+        self.web_documents = slot;
+        self.web_documents_attached = true;
+        self
+    }
+
+    pub(super) fn use_warm_webkit(&self) -> bool {
+        cfg!(target_os = "macos") && self.web_documents_attached && !cfg!(feature = "capture")
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_wake(mut self, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
+        self.wake = wake;
+        self
+    }
     #[cfg(test)]
     pub fn with_page_size(mut self, size: usize) -> Self {
         self.page_size = size.max(1);
@@ -501,6 +526,9 @@ mod account_setup_tests;
 #[cfg(test)]
 #[path = "provider_accounts_bench.rs"]
 mod accounts_bench;
+#[cfg(test)]
+#[path = "provider_click_latency_tests.rs"]
+mod click_latency_tests;
 #[cfg(test)]
 #[path = "provider_perf_tests.rs"]
 mod perf_tests;

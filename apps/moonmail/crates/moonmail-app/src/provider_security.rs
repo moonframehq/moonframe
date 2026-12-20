@@ -221,6 +221,7 @@ impl Mail {
         // user asks with Look up key, never on display.
         let collect = self.preferences.security.collect_certificates;
         let (send, result) = mpsc::channel();
+        let wake = Arc::clone(&self.wake);
         std::thread::Builder::new()
             .name("moonmail-security".into())
             .spawn(move || {
@@ -251,6 +252,7 @@ impl Mail {
                     }
                 });
                 let _ = send.send(checked);
+                wake();
             })?;
         self.security.job = Some((id, result));
         self.security.checking = !decrypt;
@@ -346,10 +348,12 @@ impl Mail {
             "Wait for the security operation"
         );
         let (tx, rx) = mpsc::channel();
+        let wake = Arc::clone(&self.wake);
         std::thread::Builder::new()
             .name("moonmail-security-action".into())
             .spawn(move || {
                 let _ = tx.send(action());
+                wake();
             })?;
         self.security.auxiliary = Some(rx);
         Ok(())

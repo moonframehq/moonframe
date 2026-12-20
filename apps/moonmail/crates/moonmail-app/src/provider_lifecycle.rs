@@ -178,6 +178,8 @@ impl Native for Mail {
                 "previous Moonmail run recorded a crash report"
             );
         }
+        let wake_host = host.clone();
+        self.wake = Arc::new(move || wake_host.wake());
         let result = self
             .initialize()
             .and_then(|()| self.publish(host))
@@ -483,6 +485,7 @@ impl Native for Mail {
             laps.lap("outside");
         }
         if maildir_changed {
+            self.reader_cache.invalidate_all();
             self.wake_background_workers();
         }
         if maildir_changed

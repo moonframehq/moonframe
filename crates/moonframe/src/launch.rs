@@ -43,6 +43,8 @@ pub struct Moonframe {
     pub(crate) errors: Vec<String>,
     /// One instance at a time (see `crate::instance`).
     pub(crate) single_instance: bool,
+    /// Only draw mods mounted in the shell, in open mod windows, or in regions.
+    pub(crate) visible_mods_only: bool,
     /// The app's own command-line options, and what runs with them.
     pub(crate) options: Vec<(String, OptionTakes)>,
     pub(crate) on_options: Option<options::OnOptions>,
@@ -159,6 +161,7 @@ impl Moonframe {
             windows,
             errors,
             single_instance: false,
+            visible_mods_only: false,
             options: Vec::new(),
             on_options: None,
             log: format!("error,moonframe=info,{}=info", name.replace('-', "_")),
@@ -185,6 +188,13 @@ impl Moonframe {
     /// command line carried (to `app/url`, as an opened link), and quits.
     pub fn single_instance(mut self) -> Self {
         self.single_instance = true;
+        self
+    }
+
+    /// Only render mods that are mounted in the shell, open in a mod window,
+    /// or placed in a region, keeping closed mods asleep across provider updates.
+    pub fn visible_mods_only(mut self, enabled: bool) -> Self {
+        self.visible_mods_only = enabled;
         self
     }
 
