@@ -70,19 +70,17 @@ fn fixture() -> Result<(tempfile::TempDir, Workspace)> {
         root.join("mods/inbox/main.luau"),
         include_str!("perf_replay/inbox.luau"),
     )?;
+    macro_rules! component {
+        ($name:literal) => {
+            ($name, include_str!(concat!("../../../app/components/", $name, ".luau")))
+        };
+    }
     for (name, source) in [
-        (
-            "avatar",
-            include_str!("../../../app/components/avatar.luau"),
-        ),
-        (
-            "conversation-list",
-            include_str!("../../../app/components/conversation-list.luau"),
-        ),
-        (
-            "count-bubble",
-            include_str!("../../../app/components/count-bubble.luau"),
-        ),
+        // keep-sorted start
+        component!("avatar"),
+        component!("conversation-list"),
+        component!("count-bubble"),
+        // keep-sorted end
     ] {
         fs::write(root.join(format!("components/{name}.luau")), source)?;
     }
