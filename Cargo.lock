@@ -7986,6 +7986,7 @@ dependencies = [
  "moonframe-providers",
  "serde",
  "serde_json",
+ "sheprd-chat-protocol",
  "tempfile",
  "tracing",
 ]

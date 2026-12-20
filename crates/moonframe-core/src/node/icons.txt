@@ -6,6 +6,7 @@ accessibility
 activity
 ad
 agent-amp
+agent-antigravity
 agent-claude
 agent-codex
 agent-copilot
@@ -13,8 +14,11 @@ agent-cursor
 agent-droid
 agent-gemini
 agent-grok
+agent-kimi
 agent-kiro
+agent-muse
 agent-opencode
+agent-pi
 agent-qwen
 air-vent
 airplay

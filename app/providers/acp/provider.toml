@@ -1,4 +1,5 @@
-# Coding agents (Claude, Codex, Gemini, OpenCode, Copilot) run for mods
+# Coding agents (Claude, Codex, Gemini, OpenCode, Copilot, Antigravity,
+# Kimi, Muse, Pi: every one Sheprd's sheprd-acp starts) run for mods
 # over the Agent Client Protocol, shared as `app.acp`: the agents found
 # here, and each run's status, the agent's latest message, its tool calls,
 # plan, how long each part took (`timing`), and a permission question

@@ -1,5 +1,5 @@
-//! The `acp` native provider: coding agents (Claude, Codex, Gemini,
-//! OpenCode, Copilot) run for mods over the Agent Client Protocol, with
+//! The `acp` native provider: coding agents (every one Sheprd starts: Claude,
+//! Codex, Gemini, OpenCode...) run for mods over the Agent Client Protocol, with
 //! what each run does shared as `app.acp`.
 //!
 //! A mod starts a run with a request; the provider starts the agent's ACP

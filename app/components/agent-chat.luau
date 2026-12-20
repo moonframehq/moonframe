@@ -54,14 +54,18 @@ local PAGE = 60
 local HISTORY = 100
 
 local AGENT_ICONS: { [string]: string } = {
+	amp = "agent-amp",
+	antigravity = "agent-antigravity",
 	claude = "agent-claude",
 	codex = "agent-codex",
-	opencode = "agent-opencode",
-	gemini = "agent-gemini",
 	copilot = "agent-copilot",
 	cursor = "agent-cursor",
+	gemini = "agent-gemini",
+	kimi = "agent-kimi",
+	muse = "agent-muse",
+	opencode = "agent-opencode",
+	pi = "agent-pi",
 	qwen = "agent-qwen",
-	amp = "agent-amp",
 }
 
 local chat_markdown = use "chat-markdown"

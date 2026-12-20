@@ -102,7 +102,7 @@ return mod {
 		if acp == nil then
 			note = "Starting…"
 		elseif #options == 0 then
-			note = "No coding agent is installed here. Install one with an ACP mode (claude-agent-acp, codex-acp, gemini, opencode or copilot), or Node for npx."
+			note = "No coding agent is installed here. Install one with an ACP mode (Antigravity, Claude, Codex, Copilot, Gemini, Kimi, Muse, OpenCode or Pi), or Node for npx."
 		else
 			local writable = acp.writable or acp.workdir
 			-- What it does without asking, as providers/acp's `allow` says.

@@ -64,11 +64,15 @@ local PLAN_STATUS = {
 }
 
 local AGENT_ICONS = {
+	antigravity = "agent-antigravity",
 	claude = "agent-claude",
 	codex = "agent-codex",
-	gemini = "agent-gemini",
 	copilot = "agent-copilot",
+	gemini = "agent-gemini",
+	kimi = "agent-kimi",
+	muse = "agent-muse",
 	opencode = "agent-opencode",
+	pi = "agent-pi",
 }
 
 -- "2 min", from the run's times.

@@ -106,8 +106,9 @@ just ci
   rules, with every remote change queued and visible.
 - **Make it yours**: restyle it in Settings, or ask a coding agent to change it
   while it runs.
-- **Assistant**: a chat panel (⌘J) running Claude, Codex, OpenCode, pi or
-  Gemini over ACP, through Sheprd's `herdr-acp`. It can do anything you can do in
+- **Assistant**: a chat panel (⌘J) running any agent Sheprd does
+  over ACP (Antigravity, Claude, Codex, Copilot, Gemini, Kimi, Muse, OpenCode,
+  Pi), through Sheprd's `sheprd-acp`. It can do anything you can do in
   Moonmail, asks before anything that writes, never sends without your click,
   and logs every step.
   [Assistant and agent tools](docs/guide.md#assistant-agent-cli-and-mcp).
