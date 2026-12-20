@@ -195,6 +195,96 @@ fn layout_switching_persists_validates_and_renders_all_three_modes() -> Result<(
 }
 
 #[test]
+fn zen_layout_renders_tray_reader_correspondence_and_overlays() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    moonmail_store::seed_demo(&mut Archive::open(dir.path())?, &FileBlobs::new(dir.path()))?;
+    let mut mail =
+        Mail::new(dir.path().to_owned(), true).with_font_config(dir.path().join("ui/style.luau"));
+    mail.initialize()?;
+    mail.handle(data(json!({"action":"layout","value":"zen"})))?;
+    assert_eq!(mail.preferences.layout, crate::layout::Layout::Zen);
+    assert_eq!(
+        crate::fonts::Preferences::load(dir.path())?.layout,
+        crate::layout::Layout::Zen
+    );
+
+    let mut workspace = bundled_workspace()?;
+    workspace.set_host("mail", data(mail.snapshot()?));
+    assert!(
+        workspace.problems().is_empty(),
+        "zen initial problems: {:?}",
+        workspace.problems()
+    );
+    let tree_of = |workspace: &Workspace| -> Result<String> {
+        Ok(format!(
+            "{:?}",
+            workspace
+                .shell()
+                .view()
+                .context("Missing shell")?
+                .snapshot()
+                .tree
+        ))
+    };
+
+    // Inbox view: single rounded tray, recessed Split well, floating bottom dock, no classic status bar.
+    let list_tree = tree_of(&workspace)?;
+    assert!(list_tree.contains("zen-window"), "missing zen-window");
+    assert!(list_tree.contains("zen-tray"), "missing zen-tray");
+    assert!(list_tree.contains("zen-well"), "missing zen-well");
+    assert!(list_tree.contains("zen-dock"), "missing zen-dock");
+    assert!(
+        !list_tree.contains("zen-reader-bar"),
+        "reader should not show before opening a message"
+    );
+
+    // Clicking a Zen row transitions in place to the editorial reader and hides the floating dock.
+    let first_id = mail
+        .page
+        .rows
+        .first()
+        .context("demo archive should have rows")?
+        .id
+        .0;
+    workspace.send(
+        "shell",
+        "shell",
+        data(json!({"zen_row_click": first_id, "phase": "down", "button": "left"})),
+    );
+    let reader_tree = tree_of(&workspace)?;
+    assert!(
+        workspace.problems().is_empty(),
+        "zen reader problems: {:?}",
+        workspace.problems()
+    );
+    assert!(
+        reader_tree.contains("zen-reader-bar"),
+        "missing zen-reader-bar after opening row"
+    );
+    assert!(
+        !reader_tree.contains("zen-dock"),
+        "floating dock should hide while reading"
+    );
+
+    // Toggle on-demand Correspondence drawer, then return to list and test Folders & ⌘K overlays.
+    workspace.send("shell", "shell", "zen-correspondence".into());
+    assert!(tree_of(&workspace)?.contains("zen-corr-drawer"));
+    workspace.send("shell", "shell", "zen-back".into());
+    assert!(tree_of(&workspace)?.contains("zen-dock"));
+    workspace.send("shell", "shell", "zen-folders".into());
+    assert!(tree_of(&workspace)?.contains("zen-sheet"));
+    workspace.send("shell", "shell", "zen-palette".into());
+    assert!(tree_of(&workspace)?.contains("zen-palette"));
+    workspace.send("shell", "shell", "zen-close-overlays".into());
+    assert!(
+        workspace.problems().is_empty(),
+        "zen final problems: {:?}",
+        workspace.problems()
+    );
+    Ok(())
+}
+
+#[test]
 fn connect_live_maildir_from_picker_and_resume_on_launch() -> Result<()> {
     let store = tempfile::tempdir()?;
     let tree = tempfile::tempdir()?;
@@ -304,7 +394,7 @@ fn unified_inbox_switches_between_accounts_and_files_each_messages_inbox_occurre
         workspace
             .take_outbox()
             .iter()
-            .all(|(target, _, _)| target != "mail")
+            .all(|(target, ..)| target != "mail")
     );
     workspace.send("shell", "shell", data(json!({"action":"inbox"})));
     assert!(

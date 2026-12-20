@@ -39,6 +39,8 @@ pub struct DateFormat {
     pub compact: String,
     /// 24-hour local clock time (`"08:44"`).
     pub time: String,
+    /// Section heading for day-grouped lists (`"Today"`, `"Yesterday"`, `"November 2026"`).
+    pub group: String,
 }
 
 /// Format a Unix timestamp (seconds) in the machine's local timezone relative to
@@ -99,6 +101,12 @@ pub fn format_at(dt: DateTime<FixedOffset>, now: DateTime<FixedOffset>) -> DateF
         ),
     };
 
+    let group = match days_ago {
+        0 => "Today".to_owned(),
+        1 => "Yesterday".to_owned(),
+        _ => format!("{full_month} {year}"),
+    };
+
     DateFormat {
         full,
         medium,
@@ -106,6 +114,7 @@ pub fn format_at(dt: DateTime<FixedOffset>, now: DateTime<FixedOffset>) -> DateF
         relative,
         compact,
         time,
+        group,
     }
 }
 

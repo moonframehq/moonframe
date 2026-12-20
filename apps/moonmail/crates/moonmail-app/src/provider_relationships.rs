@@ -71,6 +71,7 @@ impl Mail {
                     id: item.id.0,
                     sender: item.sender.clone().into(),
                     subject: item.subject.clone().into(),
+                    snippet: item.snippet.clone().into(),
                     recipients: item.recipients.clone().into(),
                     date: item.date,
                     unread: item.unread,

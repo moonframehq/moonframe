@@ -9,6 +9,7 @@ pub struct MailMessageRow {
     pub id: u64,
     pub sender: Arc<str>,
     pub subject: Arc<str>,
+    pub snippet: Arc<str>,
     pub recipients: Arc<str>,
     pub date: i64,
     pub unread: bool,
@@ -118,6 +119,7 @@ fn format_date_data(timestamp: i64, now: DateTime<FixedOffset>) -> Data {
     map.insert("short".to_owned(), Data::String(fmt.short));
     map.insert("compact".to_owned(), Data::String(fmt.compact));
     map.insert("time".to_owned(), Data::String(fmt.time));
+    map.insert("group".to_owned(), Data::String(fmt.group));
     if let Some(relative) = fmt.relative {
         map.insert("relative".to_owned(), Data::String(relative));
     }
@@ -143,6 +145,7 @@ impl ListSource for MailListSource {
                 "id" => Some(u64_to_data(row.id)),
                 "sender" => Some(Data::String(row.sender.as_ref().to_owned())),
                 "subject" => Some(Data::String(row.subject.as_ref().to_owned())),
+                "snippet" => Some(Data::String(row.snippet.as_ref().to_owned())),
                 "recipients" => Some(Data::String(row.recipients.as_ref().to_owned())),
                 "date" => Some(Data::Integer(row.date)),
                 "date_label" => Some(Data::String(format_date_label(row.date))),
@@ -190,6 +193,10 @@ impl ListSource for MailListSource {
                 map.insert(
                     "subject".to_owned(),
                     Data::String(row.subject.as_ref().to_owned()),
+                );
+                map.insert(
+                    "snippet".to_owned(),
+                    Data::String(row.snippet.as_ref().to_owned()),
                 );
                 map.insert(
                     "recipients".to_owned(),

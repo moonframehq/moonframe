@@ -573,6 +573,9 @@ return mod {
 			{ label = "MailMate Layout", msg = { action = "layout", value = "mailmate" }, to = "provider:mail", shortcut = "secondary-1" },
 			{ label = "Mail.app Layout", msg = { action = "layout", value = "mail" }, to = "provider:mail", shortcut = "secondary-2" },
 			{ label = "Moonmail Layout", msg = { action = "layout", value = "moonmail" }, to = "provider:mail", shortcut = "secondary-3" },
+			{ label = "Zen Layout", msg = { action = "layout", value = "zen" }, to = "provider:mail", shortcut = "secondary-4" },
+			"-",
+			{ label = "Command Palette…", msg = "zen-palette", shortcut = "secondary-k" },
 			"-",
 			{ label = "First Message Page", msg = { action = "first" } },
 			{ label = "Previous Message Page", msg = { action = "previous" } },
@@ -649,7 +652,7 @@ return mod {
 			{ label = "Report an Issue…", msg = "help-issue" },
 		} },
 	},
-	init = function(previous) return { query = "", email = "", pane = "mail", rich = true, thread = false, focus = false, sidebar_hidden = false, closed = if previous then previous.closed or {} else {}, related_sort = "date", related_ascending = false, related_date_width = if previous and type(previous.related_date_width) == "number" then previous.related_date_width else RELATED_DATE_DEFAULT, agent_open = if previous then previous.agent_open == true else false, optimistic = new_optimistic() } end,
+	init = function(previous) return { query = "", email = "", pane = "mail", rich = true, thread = false, focus = false, sidebar_hidden = false, zen_reading = false, zen_folders = false, zen_palette = false, zen_palette_gen = 0, zen_correspondence = false, closed = if previous then previous.closed or {} else {}, related_sort = "date", related_ascending = false, related_date_width = if previous and type(previous.related_date_width) == "number" then previous.related_date_width else RELATED_DATE_DEFAULT, agent_open = if previous then previous.agent_open == true else false, optimistic = new_optimistic() } end,
 	update = function(state, msg)
 		local old_pane, old_event, old_agent = state.pane, state.calendar_event, state.agent_open
 		local function apply(state, msg)
@@ -667,12 +670,17 @@ return mod {
 		if msg == "compose" or COMPOSE_FROM_MESSAGE[msg] then
 			return state, { { to = "provider:mail", msg = { action = msg } } }
 		elseif HELP_LINKS[msg] then return state, { { to = "app:open", msg = HELP_LINKS[msg] } }
-		elseif msg == "settings" then return state, { { to = "settings", msg = "open" } }
-		elseif msg == "connect-first-account" then return state, { { to = "settings", msg = "connect-first-account" } }
+		elseif msg == "settings" then state.zen_folders = false; state.zen_palette = false; return state, { { to = "settings", msg = "open" } }
+		elseif msg == "connect-first-account" then state.zen_folders = false; state.zen_palette = false; return state, { { to = "settings", msg = "connect-first-account" } }
 		elseif msg == "toggle-sidebar" then state.sidebar_hidden = not state.sidebar_hidden
-		elseif msg == "toggle-agent" then state.agent_open = not state.agent_open
+		elseif msg == "toggle-agent" then state.agent_open = not state.agent_open; state.zen_palette = false
+		elseif msg == "zen-back" then state.zen_reading = false
+		elseif msg == "zen-folders" then state.zen_folders = not state.zen_folders; state.zen_palette = false
+		elseif msg == "zen-palette" then state.zen_palette = not state.zen_palette; state.zen_folders = false; state.zen_palette_gen = (state.zen_palette_gen or 0) + 1
+		elseif msg == "zen-correspondence" then state.zen_correspondence = not state.zen_correspondence; state.zen_palette = false
+		elseif msg == "zen-close-overlays" then state.zen_folders = false; state.zen_palette = false
 		elseif msg == "calendars" then
-			state.pane = "calendars"
+			state.pane = "calendars"; state.zen_folders = false; state.zen_palette = false
 			return state, { { to = "provider:calendar", msg = { action = "calendar_open" } } }
 		elseif msg == "calendar-sources" then state.calendar_sources = not state.calendar_sources
 		elseif msg == "calendar-folder-picker" then
@@ -680,22 +688,23 @@ return mod {
 		elseif msg == "calendar-details-close" then state.calendar_event = nil
 		elseif msg == "calendar-compose" then state.calendar_compose = nil
 		elseif msg == "outbox" then
-			state.pane = "outbox"
+			state.pane = "outbox"; state.zen_reading = false; state.zen_folders = false; state.zen_palette = false
 			return state, { { to = "provider:mail", msg = { action = "outbox_open" } } }
 		elseif msg == "mail" or msg == "organize" or msg == "operations" or msg == "dry-run" or msg == "drafts" or msg == "links" or msg == "identities" or msg == "folders" then
-			state.pane = msg
+			state.pane = msg; state.zen_folders = false; state.zen_palette = false
 			return state, { { to = "provider:mail", msg = { action = "partition_close" } } }
 		elseif msg == "lists" then
-			state.pane = msg
+			state.pane = msg; state.zen_folders = false; state.zen_palette = false
 			return state, { { to = "provider:mail", msg = { action = "partition_close" } }, { to = "provider:mail", msg = { action = "mailing_lists" } } }
 		elseif msg == "mailbox-style" then state.pane = msg
 		elseif msg == "ops-clear-checked" then state.ops_checked = {}
 		elseif msg == "people" then
-			state.pane = msg
+			state.pane = msg; state.zen_folders = false; state.zen_palette = false
 			return state, { { to = "provider:mail", msg = { action = "partition_close" } }, { to = "provider:mail", msg = { action = "people" } } }
 		elseif msg == "rich" then state.rich = not state.rich
 		elseif msg == "focus-search" then state.focus = not state.focus
 		elseif msg == "mailbox-chooser" or msg == "move-chooser" or msg == "copy-chooser" then
+			state.zen_folders = false; state.zen_palette = false
 			if state.pane ~= "mailbox-chooser" and state.pane ~= "move-chooser" and state.pane ~= "copy-chooser" then
 				state.chooser_return = state.pane
 			end
@@ -714,6 +723,14 @@ return mod {
 			return state, { { to = "provider:mail", msg = { action = "cancel_sync" } } }
 		elseif type(msg) == "table" then
 			if msg.cancelled then return state
+			elseif msg.zen_row_click or msg.zen_related_click then
+				if msg.phase == "down" and (msg.button == nil or msg.button == "left") then
+					local action_msg = { action = if msg.zen_related_click then "related" else "select", id = msg.zen_related_click or msg.zen_row_click }
+					state.pane = "mail"; state.zen_reading = true; state.zen_folders = false; state.zen_palette = false
+					apply_optimistic_action(state, action_msg)
+					return state, { { to = "provider:mail", msg = action_msg } }
+				end
+				return state
 			elseif msg.row_click then
 				if msg.phase == "down" and (msg.button == nil or msg.button == "left") then
 					local action_msg = {
@@ -906,6 +923,9 @@ return mod {
 				if msg.action == "reader_unsubscribe" and msg.method ~= "one_click" then state.unsubscribe_open = nil end
 				if msg.action == "draft_discard" then state.pane = "drafts" end
 				if msg.action == "inbox" or msg.action == "folder" or msg.action == "account" then state.query = "" end
+				if msg.action == "inbox" or msg.action == "folder" or msg.action == "account" or msg.action == "filter" or msg.action == "search_open" or msg.action == "search" or msg.action == "archive_messages" or msg.action == "trash_messages" then
+					state.zen_reading = false; state.zen_folders = false; state.zen_palette = false
+				end
 				if msg.action == "search" and (msg.person or msg.scope) then state.query = msg.value end
 				-- Outbox, Drafts and the other non-list views have no mail
 				-- scope of their own: a search from one searches All Messages.
