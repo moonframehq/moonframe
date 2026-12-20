@@ -290,9 +290,9 @@ jobs:
           shared-key: checks
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.runner != 'ubuntu-24.04-arm' }}
       - name: Lint every target and feature
-        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --workspace --exclude 'moonbase*' --exclude 'moonmail*' --exclude 'moonmap*' --exclude 'moonmux*' --exclude 'msgvault*' --all-targets --all-features -- -D warnings
       - name: Test
-        run: cargo test --locked --workspace --all-features
+        run: cargo test --locked --workspace --exclude 'moonbase*' --exclude 'moonmail*' --exclude 'moonmap*' --exclude 'moonmux*' --exclude 'msgvault*' --all-features
       # Pilot's provider against a real pi and a mock model on a local port:
       # no key, no network past the download. Pinned by version and hash;
       # move both together (SHA256SUMS on pi's release has the hash).
@@ -403,7 +403,7 @@ jobs:
             done < <(jq -r '.[]' <<<"$EXAMPLES")
           fi
 
-  # A shared dependency can affect several separate Cargo workspaces.
+  # A shared dependency can affect several apps.
   # Build their actual binaries once on a single runner, reusing dependencies.
   smoke:
     name: Load affected products

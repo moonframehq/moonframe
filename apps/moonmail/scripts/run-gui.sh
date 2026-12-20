@@ -10,7 +10,9 @@ set -eu
 
 cargo build --locked -p moonmail-app ${MOONMAIL_FEATURES:+--features "$MOONMAIL_FEATURES"}
 root=$(pwd)
-binary=$root/target/debug/moonmail
+# The repository's workspace builds into its own target/.
+target=$(cd ../.. && pwd)/target/debug
+binary=$target/moonmail
 
 if [ "$(uname)" != Darwin ] || [ "$(launchctl managername)" = Aqua ]; then
     # Under a terminal multiplexer (Herdr, tmux) or SSH on Linux, the shell can
@@ -63,8 +65,8 @@ EOF
     exec "$binary" "$@"
 fi
 
-app=$root/target/debug/Moonmail-Launcher.app
-pid_file=$root/target/debug/moonmail-launcher.pid
+app=$target/Moonmail-Launcher.app
+pid_file=$target/moonmail-launcher.pid
 mkdir -p "$app/Contents/MacOS"
 cat >"$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

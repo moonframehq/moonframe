@@ -6,7 +6,7 @@ import sys
 import tomllib
 import unittest
 
-from plan import MAC, PACKAGE, PRODUCTS, ROOT, TYPED, consumers, plan, required_jobs
+from plan import MAC, MAIN, PACKAGE, PRODUCTS, ROOT, TYPED, consumers, plan, required_jobs
 
 
 def selected(*paths):
@@ -108,11 +108,11 @@ class Selection(unittest.TestCase):
 
     def test_audits_are_scoped(self):
         shared = plan(["deny.toml"])
-        self.assertEqual(set(shared["audits"]), {"framework", "providers", *PRODUCTS})
+        self.assertEqual(set(shared["audits"]), {"framework", "providers"})
         self.assertFalse(shared["products"] or shared["build"])
         self.assertEqual(plan(["Cargo.lock"])["audits"], ["framework"])
         self.assertEqual(plan(["app/providers/system/Cargo.lock"])["audits"], ["providers"])
-        self.assertEqual(plan(["apps/moonmap/Cargo.lock"])["audits"], ["moonmap"])
+        self.assertEqual(plan(["apps/moonmap/crates/moonmap-core/Cargo.toml"])["audits"], ["framework"])
         self.assertTrue(plan(["apps/moonmail/crates/moonmail-network/src/sync.rs"])["mail"])
         self.assertFalse(plan(["apps/moonmail/crates/moonmail-app/app/main.luau"])["mail"])
 
@@ -135,14 +135,28 @@ class Selection(unittest.TestCase):
         self.assertEqual({r["task"] for r in plan(None)["products"]}, {"test", "package"})
 
     def test_registry_and_locks(self):
-        self.assertEqual({p.parent.name for p in ROOT.glob("apps/*/Cargo.toml")}, set(PRODUCTS))
+        self.assertEqual({p.parent.name for p in ROOT.glob("apps/*/justfile")}, set(PRODUCTS))
         self.assertEqual(consumers()["moonframe"], set(PRODUCTS))
+        # One workspace, one lock: an app has neither of its own.
+        self.assertFalse([*ROOT.glob("apps/**/Cargo.lock")])
         for app in PRODUCTS:
-            root = ROOT / "apps" / app
-            manifest = tomllib.loads((root / "Cargo.toml").read_text())
-            deps = manifest["workspace"].get("dependencies", manifest.get("dependencies"))
-            self.assertEqual((root / deps["moonframe"]["path"]).resolve(), ROOT / "crates/moonframe")
-            self.assertNotIn("git", deps["moonframe"])
+            for path in (ROOT / "apps" / app).glob("**/Cargo.toml"):
+                if "target" not in path.parts:
+                    self.assertNotIn("workspace", tomllib.loads(path.read_text()), path)
+                    self.assertIn(app, consumers()[tomllib.loads(path.read_text())["package"]["name"]])
+
+    def test_main_crates(self):
+        self.assertEqual(set(MAIN), set(PRODUCTS))
+        for app, package in MAIN.items():
+            self.assertEqual(consumers()[package], {app})
+
+    def test_framework_checks_leave_out_the_apps(self):
+        for file in ("justfile", ".github/workflows/ci.yml"):
+            lines = [line for line in (ROOT / file).read_text().splitlines() if "--workspace" in line]
+            self.assertTrue(lines)
+            for app in PRODUCTS:
+                for line in lines:
+                    self.assertIn(f"--exclude '{app}*'", line, file)
 
     def test_workflow_outputs_and_gate(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()

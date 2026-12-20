@@ -363,6 +363,9 @@ variants *args:
     cd {{quote(invocation_directory())}}
     exec "$bin" variants {{args}}
 
+# The workspace without the apps in apps/, which `just product NAME test` checks.
+framework := "--workspace --exclude 'moonbase*' --exclude 'moonmail*' --exclude 'moonmap*' --exclude 'moonmux*' --exclude 'msgvault*'"
+
 # Format Rust (nightly rustfmt) and TOML (taplo).
 format:
     cargo +{{nightly_toolchain}} fmt --all
@@ -408,13 +411,13 @@ lockfile-check:
     cargo fetch --locked
 
 lint: lockfile-check
-    cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+    cargo clippy --locked {{framework}} --all-targets --all-features -- -D warnings
     cargo clippy --locked -p moonframe-providers -p moonframe --no-default-features --features moonframe/alacritty --all-targets -- -D warnings
     cargo clippy --locked -p moonframe-app --no-default-features --features moonframe/sealed --all-targets -- -D warnings
 
 test:
-    cargo test --locked --workspace
-    cargo test --locked --workspace --all-features
+    cargo test --locked {{framework}}
+    cargo test --locked {{framework}} --all-features
     cargo test --locked -p moonframe --no-default-features --features sealed --lib
 
 # Play conformance/, the cases MoonSwift draws too (docs/moonswift-compat.md);
@@ -456,12 +459,12 @@ release:
 
 ci: test-ci-plan format-check check-file-size check-sorted check-invariants test-ci-runners lint test test-t3 rune-check test-sealed-bundles component-types-check provider-types-check types providers providers-examples check-builtin components-check check-examples patterns-check wasm-guide-check
 
-# Run an independent product or a recipe in its own workspace.
+# Run a product, or a recipe of its own justfile.
 [positional-arguments]
 product name task="run" *args:
     python3 -B scripts/ci/product.py "$@"
 
-# Build just one product, with its own features and lockfile.
+# Build just one product, with its own features.
 build-app name:
     python3 -B scripts/ci/product.py {{quote(name)}} build
 
@@ -497,7 +500,7 @@ test-ci-plan:
 
 # Run each product's checks independently.
 check-apps:
-    for app in apps/*/Cargo.toml; do just product "$(basename "$(dirname "$app")")" test || exit; done
+    for app in apps/*/justfile; do just product "$(basename "$(dirname "$app")")" test || exit; done
 
 
 # Compare CI selections with completed checks on recent pull requests.

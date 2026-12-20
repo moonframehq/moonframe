@@ -121,8 +121,8 @@ format-check:
     taplo fmt --check
 
 ci: format-check
-    cargo clippy --locked --workspace --all-targets -- -D warnings
-    cargo test --locked --workspace
+    cargo clippy --locked -p 'moonmail*' --all-targets -- -D warnings
+    cargo test --locked -p 'moonmail*'
     cargo clippy --locked -p moonmail-app --all-targets --features read-only -- -D warnings
     cargo test --locked -p moonmail-network -p moonmail-calendar --lib --features read-only
 

@@ -1,7 +1,11 @@
 **
+!Cargo.lock
 !Cargo.toml
 !rust-toolchain.toml
+!apps/*/crates/**
+!apps/moonmux/Cargo.toml
+!apps/moonmux/src/**
 !crates/**
-!apps/moonmail/Cargo.*
-!apps/moonmail/crates/**
+!examples/host/**
+!examples/portable/**
 **/target/

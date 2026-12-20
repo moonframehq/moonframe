@@ -40,28 +40,22 @@ const fn program(
 
 /// The agents the "+" menu offers, in the order it shows them.
 pub(crate) const STARTABLE: &[Program] = &[
-    program(
+    program("claude", "Claude Code", "claude", &[
         "claude",
-        "Claude Code",
-        "claude",
-        &["claude", "claude-code"],
-    ),
+        "claude-code",
+    ]),
     program("codex", "Codex", "codex", &["codex"]),
     program("opencode", "OpenCode", "opencode", &["opencode"]),
-    program(
+    program("copilot", "Copilot", "copilot", &[
         "copilot",
-        "Copilot",
-        "copilot",
-        &["copilot", "github-copilot"],
-    ),
+        "github-copilot",
+    ]),
     program("gemini", "Gemini", "gemini", &["gemini"]),
     program("pi", "Pi", "pi", &["pi"]),
-    program(
+    program("cursor", "Cursor", "cursor-agent", &[
         "cursor",
-        "Cursor",
         "cursor-agent",
-        &["cursor", "cursor-agent"],
-    ),
+    ]),
 ];
 
 /// Agents shown by name and icon that the menu does not start.

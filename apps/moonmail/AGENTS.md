@@ -67,7 +67,7 @@ local archive, MIME/search adapters, Fastmail workers, and comparison harness.
 
 ## Rust and tooling
 
-- Centralize dependency versions and lints in the workspace; inherit in crates.
+- Centralize dependency versions and lints in the repository's root `Cargo.toml`; inherit in crates.
 - Keep `lib.rs` for module wiring and exports. Keep modules small and focused.
 - Use `thiserror` for typed errors. No production `unwrap`, `expect`, or unsafe.
 - Keep every secret in `secrecy::SecretString` from where it enters to where it
