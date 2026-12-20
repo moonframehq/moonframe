@@ -3244,7 +3244,9 @@ Sheprd.app; `[settings] program`) and attached over its chat protocol, so
 Sheprd's agents, memory, pull request tracking and handoffs come with it.
 A chat takes prompt after prompt and outlives the app: the next launch
 attaches again. Only `[settings] starters` drive chats, each obeying the
-mod that started it: `{ start = "<agent>", cwd?, load?, context? }`, `{
+mod that started it: `{ start = "<agent>", cwd?, load?, context?, mode?,
+settings? = { [id] = value }, auto_accept? }` (the model, effort and mode
+it opens with, ids from `controls`; the rest stays as last picked), `{
 prompt, chat, files?, context? }`, `{ cancel = chat }`, `{ answer = chat,
 permission, option }` (or `answers = { ... }`, option labels or the user's
 own words, for a permission carrying a `question`), `{ mode, chat }`, `{
@@ -3257,8 +3259,10 @@ none), `{ auto_accept, chat }`, `{ resume = chat }`, `{ close = chat }`,
 each answered `{ reply, action, ok, error? }`; anyone may send `{ focus =
 chat }`, the chat whose whole recent transcript is shared (the others
 share their last few rows). It publishes `{ available, reason?, warning?,
-program, agents, default, cwd, chats }`, a chat being `{ id, owner, agent,
-cwd, created, status ("starting" "live" "reconnecting" "ended" "failed"),
+program, agents, default, cwd, chats, controls }`, `controls[agent]` being
+the pickers of a chat not started yet, `{ name, mode?, model?, effort?,
+settings }` as in `view` (none before that agent first ran here), a chat
+being `{ id, owner, agent, cwd, created, status ("starting" "live" "reconnecting" "ended" "failed"),
 error?, session?, view? }`, `view` what a view draws (`ChatView` in
 crates/moonframe-chat-view: `rows` (`user`, `answer`, `thought`, `tools`,
 `image`, `notice`, `handoff`, `turn`), `permissions` (with `question` or
@@ -3267,7 +3271,8 @@ crates/moonframe-chat-view: `rows` (`user`, `answer`, `thought`, `tools`,
 `pull_requests`, `clients`, `continued`, `can_steer`, `title`, `last`).
 `[settings] raw = true` adds the protocol's own `transcript` beside it
 (see crates/moonframe-chat/src/project.rs). The `agent-chat` component
-draws a view whole; `examples/switchyard` is the whole example.
+draws a view whole, and `chat-controls` the pickers alone;
+`examples/switchyard` is the whole example.
 For native captures, the `chat-recording` test build accepts a Sheprd chat
 fixture in the provider settings and lists Mockup alongside installed agents. See `scripts/screencast/chat/README.md`.
 

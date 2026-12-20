@@ -6,9 +6,9 @@
 -- the prompts queued behind the running turn (steered in, sent now or
 -- taken back), Stop and Resume, the pull requests it worked on, pickers
 -- for the agent (switched mid-conversation), mode, model, effort and any
--- other setting, auto-accept, and a composer that grows with its lines,
--- sends on Enter, recalls earlier prompts with Up, completes `/` commands
--- and takes pasted or dropped files.
+-- other setting, auto-accept (all of them also before the first prompt),
+-- and a composer that grows with its lines, sends on Enter, recalls earlier
+-- prompts with Up, completes `/` commands and takes pasted or dropped files.
 --
 -- It draws one chat of `app.chat` from the view the provider prepares
 -- (moonframe-chat-view), so it parses nothing itself. Without `chat` it
@@ -34,6 +34,8 @@ type State = {
 	chat: string?,
 	-- The agent picked for a new chat.
 	agent: string?,
+	-- What was picked for a new chat, by agent: `chat-controls`' `picks`.
+	picks: { [string]: any }?,
 	draft: string,
 	files: { string },
 	sent: { string },
@@ -68,6 +70,7 @@ local AGENT_ICONS: { [string]: string } = {
 	qwen = "agent-qwen",
 }
 
+local chat_controls = use "chat-controls"
 local chat_markdown = use "chat-markdown"
 local chat_waiting = use "chat-waiting"
 local chat_working = use "chat-working"
@@ -125,6 +128,20 @@ local function completions(draft: string, view: any): { any }
 	return found
 end
 
+-- The agent a new chat starts; empty for the provider's default.
+local function new_agent(props: Props, state: State): string
+	return state.agent or props.agent or ""
+end
+
+-- What was picked for a new chat with it, to change.
+local function picks_of(props: Props, state: State): any
+	local all = state.picks or {}
+	local agent = new_agent(props, state)
+	all[agent] = all[agent] or {}
+	state.picks = all
+	return all[agent]
+end
+
 -- Sends the draft: to the chat, or a new chat first.
 local function send_prompt(props: Props, state: State, text: string): { any }
 	local prompt = string.gsub(text, "%s+$", "")
@@ -155,10 +172,13 @@ local function send_prompt(props: Props, state: State, text: string): { any }
 		}))
 	else
 		state.waiting = { prompt = prompt, files = files }
-		-- An empty agent is the provider's default.
+		local picks = picks_of(props, state)
 		table.insert(sends, tell(props, {
-			start = state.agent or props.agent or "",
+			start = new_agent(props, state),
 			cwd = props.cwd,
+			mode = picks.mode,
+			settings = picks.settings,
+			auto_accept = picks.auto_accept,
 			id = "agent-chat-start",
 		}))
 	end
@@ -168,19 +188,6 @@ local function send_prompt(props: Props, state: State, text: string): { any }
 	state.error = nil
 	state.seq += 1
 	return sends
-end
-
-local function picker_options(picker: any): { any }
-	local options: { any } = {}
-	local group: string? = nil
-	for _, choice in picker.choices or {} do
-		if choice.group and choice.group ~= group then
-			group = choice.group
-			table.insert(options, { heading = choice.group })
-		end
-		table.insert(options, { id = choice.id, label = choice.name, detail = choice.description })
-	end
-	return options
 end
 
 -- A picker's choice, `{ ["pick:<send>:<setting id>"] = choice }`: how it is
@@ -197,32 +204,15 @@ local function picked(msg: { [any]: any }): (string?, string?, any)
 	return nil, nil, nil
 end
 
--- A dropdown for the mode, model or effort; a toggle as a small button.
-local function picker(name: string, value: any, state: State): any
-	if value == nil then
-		return nil
+-- Keeps a choice for a new chat, as `start` takes it.
+local function pick(picks: any, send: string?, setting: string, choice: any)
+	if send == "mode" then
+		picks.mode = choice
+	else
+		local settings = picks.settings or {}
+		settings[setting] = choice
+		picks.settings = settings
 	end
-	if value.kind == "toggle" then
-		return ui.button {
-			value.name,
-			small = true,
-			variant = if value.current == "true" then "outline" else "ghost",
-			msg = { toggle_setting = value.id, on = value.current ~= "true" },
-		}
-	end
-	return dropdown {
-		value = value.current_name,
-		selected = value.current,
-		options = picker_options(value),
-		open = state.open == name,
-		toggle = { open = if state.open == name then "" else name },
-		dismiss = { open = "" },
-		-- The choice's message names how it is sent and the setting's id,
-		-- which `update` (with no `app`) could not look up.
-		event = `pick:{value.send}:{value.id}`,
-		side = "top",
-		width = 300,
-	}
 end
 
 -- The step the running turn is on: the live tool run's current call.
@@ -543,10 +533,14 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 	local agent_event = "pick_agent"
 	local agent_name: string? = nil
 	local choices = if service then service.agents or {} else {}
+	local offers = if service then service.controls or {} else {}
+	local offered = offers[agent]
 	if chat == nil and (#choices > 1 or (#choices == 1 and choices[1] ~= agent)) then
 		for _, name in choices do
-			table.insert(agents, { id = name, label = name, icon = agent_icon(name) })
+			local offer = offers[name]
+			table.insert(agents, { id = name, label = if offer then offer.name else name, icon = agent_icon(name) })
 		end
+		agent_name = offered and offered.name
 	elseif view and #(view.agents or {}) > 1 then
 		agent_event = "switch_agent"
 		for _, choice in view.agents do
@@ -556,29 +550,10 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 			end
 		end
 	end
-	-- The mode, model and effort, then every other setting.
-	local settings: { any } = {}
-	if view then
-		local function add(element: any)
-			if element then
-				table.insert(settings, element)
-			end
-		end
-		for _, name in { "mode", "model", "effort" } do
-			add(picker(name, view[name], state))
-		end
-		for _, setting in view.settings or {} do
-			add(picker(`setting-{setting.id}`, setting, state))
-		end
-		table.insert(settings, ui.button {
-			if view.auto_accept then "Auto-accepting" else "Asks first",
-			icon = if view.auto_accept then "zap" else "shield",
-			small = true,
-			variant = if view.auto_accept then "outline" else "ghost",
-			class = if view.auto_accept then "agent-chat-auto-accept" else nil,
-			msg = { auto_accept = not view.auto_accept },
-			tooltip = if view.auto_accept then "Allows every request without asking; click to ask first again" else "Asks before acting; click to allow every request",
-		})
+	-- Of the running chat, else of the one the first prompt starts.
+	local controls = view
+	if chat == nil and state.waiting == nil then
+		controls = offered
 	end
 	local field = ui.input {
 		id = "prompt",
@@ -629,7 +604,12 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 				disabled = agent_event == "switch_agent" and working,
 				side = "top",
 			},
-			ui.row { gap = "small", align = "center", wrap = true, table.unpack(settings) },
+			chat_controls {
+				controls = controls,
+				picks = if view then nil else (state.picks or {})[new_agent(props, state)],
+				agent = if view then nil else agent,
+				open = state.open,
+			},
 			ui.spacer(),
 			ui.row {
 				class = "agent-chat-actions",
@@ -693,7 +673,6 @@ return component {
 		[".agent-chat-handoff"] = { color = "muted-foreground", padding = { 4, 0 } },
 		[".agent-chat-handoff-line"] = { background = "border" },
 		[".agent-chat-guest"] = { background = "accent/10", color = "accent", radius = 6, padding = { 2, 8 } },
-		[".agent-chat-auto-accept"] = { color = "warning", border_color = "warning/50" },
 		[".agent-chat-working"] = { color = "muted-foreground", padding = { 0, 2 } },
 		[".agent-chat-ended"] = { color = "danger", background = "danger/10", radius = 8, padding = { 6, 10 } },
 		[".agent-chat-bottom"] = { padding = { 0, 16, 14, 16 }, gap = 8 },
@@ -742,6 +721,10 @@ end
 		if id and not props.view then
 			return state, { tell(props, { focus = id }) }
 		end
+		-- What the agents offer may have changed since another chat ran.
+		if not props.view and not props.to then
+			return state, { tell(props, { refresh = true }) }
+		end
 		return state
 	end,
 
@@ -755,6 +738,10 @@ end
 			end
 		end
 		local kind = if type(msg) == "table" then msg.msg else msg
+		-- What is picked for a new chat is for the agent shown then.
+		if type(msg) == "table" and msg.picks_for then
+			state.agent = msg.picks_for
+		end
 		if kind == "draft" then
 			state.draft = msg.value or ""
 			state.pick = 1
@@ -837,7 +824,11 @@ end
 		elseif type(msg) == "table" and msg.unqueue then
 			chat_msg({ unqueue = msg.unqueue })
 		elseif type(msg) == "table" and msg.auto_accept ~= nil then
-			chat_msg({ auto_accept = msg.auto_accept })
+			if id then
+				chat_msg({ auto_accept = msg.auto_accept })
+			else
+				picks_of(props, state).auto_accept = msg.auto_accept
+			end
 		elseif type(msg) == "table" and picked(msg) then
 			local send, setting, choice = picked(msg)
 			if send == "mode" then
@@ -845,9 +836,15 @@ end
 			else
 				chat_msg({ setting = setting, value = choice })
 			end
+			if not id and setting then
+				pick(picks_of(props, state), send, setting, choice)
+			end
 			state.open = ""
 		elseif type(msg) == "table" and msg.toggle_setting then
 			chat_msg({ setting = msg.toggle_setting, value = msg.on })
+			if not id then
+				pick(picks_of(props, state), "setting", msg.toggle_setting, msg.on)
+			end
 		elseif type(msg) == "table" and msg.pick_agent then
 			state.open = ""
 			state.agent = msg.pick_agent
@@ -871,6 +868,8 @@ end
 		elseif type(msg) == "table" and msg.reply == "agent-chat-start" then
 			if msg.ok and msg.chat then
 				state.chat = msg.chat
+				-- Its own controls show them from here on.
+				state.picks = nil
 				if props.started ~= nil then
 					local told = if type(props.started) == "table" then table.clone(props.started) else { msg = props.started }
 					told.chat = msg.chat

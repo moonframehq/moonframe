@@ -5865,6 +5865,12 @@ type UseChatComposerProps = {
 }
 type UseChatComposerFormatTool = any
 type UseChatComposerCandidate = any
+type UseChatControlsProps = {
+	read controls: any,
+	read picks: any,
+	read agent: string?,
+	read open: string?,
+}
 type UseChatMarkdownProps = {
 	read text: string?,
 	read cursor: boolean?,
@@ -6377,6 +6383,7 @@ type UseDropdownProps = {
 	read to: string?,
 	read chevron: string?,
 	read trigger_width: number?,
+	read max_height: number?,
 }
 type UseDropzoneProps = {
 	read title: string?,
@@ -8809,6 +8816,7 @@ type UseProps = {
 	["channel-header"]: UseChannelHeaderProps,
 	["channel-row"]: UseChannelRowProps,
 	["chat-composer"]: UseChatComposerProps,
+	["chat-controls"]: UseChatControlsProps,
 	["chat-markdown"]: UseChatMarkdownProps,
 	["chat-message"]: UseChatMessageProps,
 	["chat-question"]: UseChatQuestionProps,
