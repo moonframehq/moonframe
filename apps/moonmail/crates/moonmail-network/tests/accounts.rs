@@ -210,3 +210,36 @@ fn generic_jmap_accounts_need_a_session_url_and_round_trip_through_the_registry(
     assert!(imap.validate().is_err());
     Ok(())
 }
+
+#[test]
+fn graph_transport_validates_and_preserves_backward_compatible_serde() -> Result {
+    use moonmail_network::{Provider, SentCopy, Transport};
+    let dir = tempfile::tempdir()?;
+    // Legacy account JSON without a `transport` field continues to deserialize as IMAP.
+    let legacy: Account = serde_json::from_str(
+        r#"{"email":"legacy@outlook.com","provider":"microsoft","imap_host":"outlook.office365.com","imap_port":993,"smtp_host":"smtp-mail.outlook.com","smtp_port":587}"#,
+    )?;
+    assert_eq!(legacy.transport, Transport::Imap);
+    legacy.validate()?;
+
+    // Native Microsoft Graph account round-trips cleanly without needing IMAP/SMTP hosts.
+    let graph: Account = serde_json::from_str(
+        r#"{"email":"me@contoso.test","provider":"microsoft","transport":"graph"}"#,
+    )?;
+    assert_eq!(graph.transport, Transport::Graph);
+    graph.validate()?;
+    graph.save(dir.path())?;
+    let loaded = Account::load_for(dir.path(), "me@contoso.test")?.ok_or("missing graph")?;
+    assert_eq!(loaded.transport, Transport::Graph);
+
+    // Preset for Microsoft defaults to Graph + SentCopy::Server.
+    let preset = Account::preset(Provider::Microsoft, "me@outlook.com")?;
+    assert_eq!(preset.transport, Transport::Graph);
+    assert_eq!(preset.sent_copy, SentCopy::Server);
+
+    // Non-Microsoft providers reject Transport::Graph.
+    let mut fastmail = Account::fastmail("me@fastmail.com")?;
+    fastmail.transport = Transport::Graph;
+    assert!(fastmail.validate().is_err());
+    Ok(())
+}

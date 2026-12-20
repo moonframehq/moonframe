@@ -30,6 +30,15 @@ impl Archive {
         message: Option<MessageId>,
     ) -> Result<(u32, Option<u32>)> {
         if epoch == 0 {
+            if self.is_graph_folder(mailbox)? {
+                return Ok(self.connection.query_row(
+                    "SELECT coalesce((SELECT revision FROM graph_deletion_revisions WHERE mailbox=?1),0),
+                     (SELECT uid FROM occurrences WHERE mailbox_id=?1 AND epoch=0 AND message_id=?2)
+                     FROM graph_folders WHERE mailbox=?1",
+                    params![mailbox, message.map(|m| m.0 as i64)],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?);
+            }
             return Ok(self.connection.query_row(
                 "SELECT coalesce((SELECT revision FROM jmap_deletion_revisions WHERE mailbox=?1),0),
                  (SELECT uid FROM occurrences WHERE mailbox_id=?1 AND epoch=0 AND message_id=?2)
@@ -74,27 +83,57 @@ impl Archive {
             return Err(Error::Invalid("Folder changed; reopen confirmation"));
         }
         if epoch == 0 {
-            let (folder, revision): (String,u32) = tx.query_row(
-                "SELECT f.remote,coalesce(r.revision,0) FROM jmap_folders f
-                 LEFT JOIN jmap_deletion_revisions r ON r.mailbox=f.mailbox WHERE f.account=?1 AND f.mailbox=?2",
-                params![account,mailbox], |r|Ok((r.get(0)?,r.get(1)?))
+            let is_graph: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM graph_folders WHERE account=?1 AND mailbox=?2)",
+                params![account, mailbox],
+                |r| r.get(0),
             )?;
+            let (folder, revision): (String, u32) = if is_graph {
+                tx.query_row(
+                    "SELECT f.remote,coalesce(r.revision,0) FROM graph_folders f
+                     LEFT JOIN graph_deletion_revisions r ON r.mailbox=f.mailbox WHERE f.account=?1 AND f.mailbox=?2",
+                    params![account, mailbox],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?
+            } else {
+                tx.query_row(
+                    "SELECT f.remote,coalesce(r.revision,0) FROM jmap_folders f
+                     LEFT JOIN jmap_deletion_revisions r ON r.mailbox=f.mailbox WHERE f.account=?1 AND f.mailbox=?2",
+                    params![account, mailbox],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?
+            };
             let message = match target {
                 DeletionTarget::Through(expected) if expected == revision => None,
-                DeletionTarget::Message(message,uid) if tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM occurrences WHERE mailbox_id=?1 AND message_id=?2 AND epoch=0 AND uid=?3)",
-                    params![mailbox,message.0 as i64,uid], |r|r.get::<_,bool>(0)
-                )? => Some(message.0 as i64),
+                DeletionTarget::Message(message, uid)
+                    if tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM occurrences WHERE mailbox_id=?1 AND message_id=?2 AND epoch=0 AND uid=?3)",
+                        params![mailbox, message.0 as i64, uid],
+                        |r| r.get::<_, bool>(0),
+                    )? =>
+                {
+                    Some(message.0 as i64)
+                },
                 _ => return Err(Error::Invalid("Folder changed; reopen confirmation")),
             };
-            let count = tx.execute(
+            let insert_sql = if is_graph {
+                "INSERT INTO expunge_operations(account,mailbox,epoch,uid,remote_folder,confirmed_role)
+                 SELECT ?1,?2,0,o.uid,?3,?4 FROM occurrences o JOIN graph_emails e ON e.account=?1 AND e.uid=o.uid
+                 WHERE o.mailbox_id=?5 AND o.epoch=0 AND (?6 IS NULL OR o.message_id=?6)
+                 ON CONFLICT(account,remote_folder,uid) WHERE epoch=0 DO UPDATE SET state='queued',
+                 mailbox=excluded.mailbox,confirmed_role=excluded.confirmed_role
+                 WHERE state IN ('done','dismissed','stale')"
+            } else {
                 "INSERT INTO expunge_operations(account,mailbox,epoch,uid,remote_folder,confirmed_role)
                  SELECT ?1,?2,0,o.uid,?3,?4 FROM occurrences o JOIN jmap_emails e ON e.account=?1 AND e.uid=o.uid
                  WHERE o.mailbox_id=?5 AND o.epoch=0 AND (?6 IS NULL OR o.message_id=?6)
                  ON CONFLICT(account,remote_folder,uid) WHERE epoch=0 DO UPDATE SET state='queued',
                  mailbox=excluded.mailbox,confirmed_role=excluded.confirmed_role
-                 WHERE state IN ('done','dismissed','stale')",
-                params![account,name,folder,role.as_str(),mailbox,message],
+                 WHERE state IN ('done','dismissed','stale')"
+            };
+            let count = tx.execute(
+                insert_sql,
+                params![account, name, folder, role.as_str(), mailbox, message],
             )?;
             tx.commit()?;
             return Ok(count);

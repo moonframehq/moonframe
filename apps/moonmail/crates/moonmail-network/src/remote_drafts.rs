@@ -57,7 +57,7 @@ fn encode(draft: &Draft, message_id: &str, attachments: &FileBlobs) -> Result<Ve
     Ok(builder.write_to_vec()?)
 }
 
-fn decode(
+pub(crate) fn decode(
     raw: &[u8],
     account: &Account,
     pattern: Option<&AddressPattern>,

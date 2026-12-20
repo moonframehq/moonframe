@@ -14,6 +14,17 @@ impl Archive {
         self.prepare_copy_policy(id, "verify")
     }
 
+    /// Record that delivery fell back to a transport that files Sent server-side
+    /// (such as Microsoft Graph `/me/sendMail`), clearing pending IMAP APPEND intent.
+    pub fn server_saved_sent_copy(&self, id: i64) -> Result<()> {
+        self.connection.execute(
+            "UPDATE outbox SET sent_copy_state='server',sent_copy_detail='Saved in Sent Items by mail server',sent_copy_mailbox=''
+             WHERE id=?1 AND state='sent' AND sent_copy_state IN ('pending','verify','server')",
+            [id],
+        )?;
+        Ok(())
+    }
+
     fn prepare_copy_policy(&self, id: i64, state: &str) -> Result<()> {
         let changed = self.connection.execute(
             "UPDATE outbox SET sent_copy_state=?2,sent_copy_detail='',sent_copy_mailbox=''

@@ -13,6 +13,8 @@ use {
 pub enum SubmitError {
     #[error("Invalid SMTP account configuration")]
     Account(#[source] Box<Error>),
+    #[error(transparent)]
+    Blocked(#[from] crate::BlockedError),
     #[error("SMTP connection/authentication failed before submission")]
     Connect(#[source] mail_send::Error),
     #[error("Mail server rejected this message (SMTP {0}); return it to Drafts to edit it")]
@@ -23,6 +25,21 @@ pub enum SubmitError {
     Configuration(#[from] rustls::Error),
     #[error("SMTP runtime failed")]
     Runtime(#[from] std::io::Error),
+}
+
+fn map_auth_error(error: mail_send::Error) -> SubmitError {
+    let auth_off = match &error {
+        mail_send::Error::AuthenticationFailed(reply)
+        | mail_send::Error::UnexpectedReply(reply) => {
+            crate::blocked::is_smtp_auth_off(reply.code(), &reply.to_string())
+        },
+        _ => false,
+    };
+    if auth_off {
+        SubmitError::Blocked(crate::BlockedError::smtp_auth_off())
+    } else {
+        SubmitError::Connect(error)
+    }
 }
 
 /// Frozen bytes and envelope, one attempt only. An error after submission starts
@@ -42,6 +59,24 @@ pub trait Submission {
     /// can prove the server accepted no delivery, including partial delivery.
     fn failure(_error: &Self::Error) -> SubmissionFailure {
         SubmissionFailure::Unknown
+    }
+}
+
+impl<S: Submission + ?Sized> Submission for &mut S {
+    type Error = S::Error;
+
+    fn submit(
+        &mut self,
+        access: &WriteAccess,
+        sender: &str,
+        recipients: &[String],
+        raw: &[u8],
+    ) -> std::result::Result<(), Self::Error> {
+        (**self).submit(access, sender, recipients, raw)
+    }
+
+    fn failure(error: &Self::Error) -> SubmissionFailure {
+        S::failure(error)
     }
 }
 
@@ -99,10 +134,10 @@ impl SmtpSubmission {
             .enable_all()
             .build()?
             .block_on(async {
-                let mut client = builder.connect().await.map_err(SubmitError::Connect)?;
+                let mut client = builder.connect().await.map_err(map_auth_error)?;
                 self.authenticate_bearer(&mut client)
                     .await
-                    .map_err(SubmitError::Connect)?;
+                    .map_err(map_auth_error)?;
                 client
                     .send(mail_send::smtp::message::Message::new(
                         sender,
@@ -148,10 +183,10 @@ impl SmtpSubmission {
             .enable_all()
             .build()?
             .block_on(async {
-                let mut client = builder.connect().await.map_err(SubmitError::Connect)?;
+                let mut client = builder.connect().await.map_err(map_auth_error)?;
                 self.authenticate_bearer(&mut client)
                     .await
-                    .map_err(SubmitError::Connect)?;
+                    .map_err(map_auth_error)?;
                 Ok(())
             })
     }
@@ -326,6 +361,70 @@ mod oauth_tests {
                     });
                 assert_eq!(result.is_ok(), success);
                 server.join().map_err(|_| "fake SMTP server panicked")??;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn microsoft_smtp_535_5_7_139_maps_to_blocked_smtp_auth_off()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        for (reply_line, expect_blocked) in [
+            (
+                b"535 5.7.139 Authentication unsuccessful, SmtpClientAuthentication is disabled for the Tenant.\r\n"
+                    .as_slice(),
+                true,
+            ),
+            (
+                b"535 5.7.8 Authentication credentials invalid\r\n".as_slice(),
+                false,
+            ),
+        ] {
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+            let address = listener.local_addr()?;
+            let server = std::thread::spawn(move || -> std::io::Result<()> {
+                let (mut socket, _) = listener.accept()?;
+                socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+                let mut reader = BufReader::new(socket.try_clone()?);
+                let mut command = String::new();
+                reader.read_line(&mut command)?;
+                assert!(command.starts_with("AUTH XOAUTH2 "));
+                socket.write_all(reply_line)?;
+                Ok(())
+            });
+            let mut account = Account::preset(Provider::Microsoft, "me@contoso.test")?;
+            account.transport = crate::Transport::Imap;
+            let smtp = SmtpSubmission {
+                account,
+                secret: LoginSecret {
+                    bearer: true,
+                    value: "synthetic".into(),
+                },
+            };
+            let mapped = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?
+                .block_on(async {
+                    let mut client =
+                        mail_send::SmtpClient::connect(address, Duration::from_secs(5))
+                            .await
+                            .map_err(map_auth_error)?;
+                    smtp.authenticate_bearer(&mut client)
+                        .await
+                        .map_err(map_auth_error)
+                });
+            server.join().map_err(|_| "fake SMTP server panicked")??;
+            match (expect_blocked, mapped) {
+                (true, Err(SubmitError::Blocked(block))) => {
+                    assert_eq!(block.service, crate::Service::Submit);
+                    assert_eq!(block.reason, crate::BlockedReason::SmtpAuthOff);
+                    assert_eq!(
+                        SmtpSubmission::failure(&SubmitError::Blocked(block)),
+                        SubmissionFailure::NotSubmitted
+                    );
+                },
+                (false, Err(SubmitError::Connect(_))) => {},
+                other => return Err(format!("unexpected SMTP auth classification: {other:?}").into()),
             }
         }
         Ok(())

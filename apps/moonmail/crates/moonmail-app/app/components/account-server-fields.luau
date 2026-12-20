@@ -4,6 +4,25 @@ local function build(props)
 	local config, email = props.config or {}, props.email or ""
 	local layout = props.layout or "mail"
 	local rows = {}
+	if props.provider == "microsoft" then
+		local transport_seg = layout_segmented {
+			layout = layout,
+			compact = true,
+			selected = config.transport or "graph",
+			to = "settings",
+			options = {
+				{ id = "graph", label = "Graph", msg = { account_field = "transport", value = "graph" } },
+				{ id = "imap", label = "IMAP", msg = { account_field = "transport", value = "imap" } },
+			},
+		}
+		if (config.transport or "graph") == "graph" then
+			return ui.column { gap = "small", shrink = false,
+				ui.row { gap = "small", transport_seg },
+				ui.text { "Syncs mail, sends through Microsoft Graph, and connects Microsoft Calendar using one sign-in.", tone = "muted", size = "small" },
+			}
+		end
+		table.insert(rows, ui.row { gap = "small", transport_seg })
+	end
 	if props.provider == "fastmail" or props.provider == "other" then
 		local transport_seg = layout_segmented {
 			layout = layout,

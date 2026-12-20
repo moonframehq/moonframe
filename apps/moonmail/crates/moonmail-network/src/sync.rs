@@ -768,8 +768,18 @@ where
             cancelled,
         );
     }
+    if account.transport == crate::Transport::Graph {
+        return crate::graph::Client::connect(account, &secret)?.sync(
+            &account.email,
+            &mut archive,
+            &FileBlobs::new(root),
+            progress,
+            cancelled,
+        );
+    }
     let mut incoming = RustImap::connect(account, &secret)?;
     archive.invalidate_jmap(&account.email)?;
+    archive.invalidate_graph(&account.email)?;
     let mut store = SyncStore::direct(&mut archive);
     sync_session(
         root,
