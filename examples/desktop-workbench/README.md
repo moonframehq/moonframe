@@ -33,6 +33,19 @@ sequence to the local component. The mod never gets a path, shelf grant,
 device handle or child process control. Explicit Hide suppresses progress
 delivery. OS occlusion is separate. No placement or grant is saved.
 
+The workbench uses `Peer::play_controlled_with_seek_acks` with its bundled
+child. The child marks the result of each successful seek in socket order,
+including a seek to the current frame. Progress ticks, pause and resume
+never count as seek replies. A failed write releases only its reservation.
+A decoder or device error ends the operation and revokes its controls.
+Existing `play_controlled` callers keep their original wire format.
+
+While seeks are pending, the main slider can queue absolute targets. Both
+windows reject relative steps based on the old position. The main window
+tracks the number of acknowledged seeks with each position. The detached
+view receives fresh command authority only after the last reply. Playback
+ticks alone still let you click a displayed control once.
+
 Reloading the UI keeps the controls window attached to the same playback
 operation. The host verifies the open window ticket and next reload generation,
 revokes the old mount and issues a new ID under the same command policy.

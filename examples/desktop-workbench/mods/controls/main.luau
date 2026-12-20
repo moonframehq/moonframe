@@ -1,8 +1,9 @@
 -- A separate native window. Only the shell can request a new mount.
 type State = { generation: number, ticket: number?, op: string?, title: string?, sound: any, hidden: boolean }
 
-local function control(command: string, step: number?): any
-	return { action = "desktop.controls", command = command, step = step }
+local function control(command: string, step: number?, displayed: any?): any
+	return { action = "desktop.controls", command = command, step = step,
+		displayed_mount = displayed and displayed.mount, revision = displayed and displayed.revision }
 end
 
 local function time(frame: number, rate: number): string
@@ -66,7 +67,8 @@ return mod<<State>> {
 		elseif command == "toggle" then
 			command = if t.state == "playing" then "pause" else "resume"
 		elseif command == "seek" then
-			if msg.phase == "move" then return end
+			if msg.phase == "move" or (msg.displayed_mount and msg.displayed_mount ~= t.mount) then return end
+			request.revision = msg.revision or t.revision
 			local frame = if msg.step then t.position + msg.step * t.sample_rate else msg.value
 			if type(frame) ~= "number" then return end
 			request.frame = math.clamp(math.floor(frame + 0.5), 0, t.duration)
@@ -102,9 +104,9 @@ return mod<<State>> {
 					ui.text { time(t.duration, t.sample_rate), size = "small", tone = "muted" },
 				},
 				ui.row { align = "center", gap = "small",
-					ui.button { "−5s", small = true, variant = "outline", msg = control("seek", -5) },
+					ui.button { "−5s", small = true, variant = "outline", msg = control("seek", -5, t) },
 					ui.button { if playing then "Pause" else "Resume", small = true, msg = control("toggle") },
-					ui.button { "+5s", small = true, variant = "outline", msg = control("seek", 5) },
+					ui.button { "+5s", small = true, variant = "outline", msg = control("seek", 5, t) },
 					ui.spacer(), ui.button { "Reattach", small = true, variant = "ghost", msg = control("close") },
 				},
 			},

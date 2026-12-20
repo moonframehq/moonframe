@@ -198,7 +198,11 @@ local function action(state: State, msg: any): {any}?
 			if msg.phase == "move" or not t.duration then return nil end
 			local frame = if msg.step then t.position + msg.step * t.rate else msg.value
 			if type(frame) ~= "number" then return nil end
-			return send({ action = command, op = t.op, frame = math.clamp(math.floor(frame + 0.5), 0, t.duration) })
+			local target = math.clamp(math.floor(frame + 0.5), 0, t.duration)
+			if msg.step then
+				return send({ action = "step", op = t.op, frame = target, seek_epoch = msg.seek_epoch or t.seek_epoch })
+			end
+			return send({ action = command, op = t.op, frame = target })
 		end
 		return send({ action = command, op = t.op })
 	end
@@ -256,7 +260,7 @@ local function player(state: State): Child
 			sample_rate = t.rate, code = t.problem, commands = { pause = true, resume = true, seek = true, stop = true },
 			pause_msg = { control = "pause", op = t.op }, resume_msg = { control = "resume", op = t.op },
 			seek_msg = { control = "seek", op = t.op }, stop_msg = { control = "stop", op = t.op },
-			seek_back_msg = { control = "seek", step = -5, op = t.op }, seek_forward_msg = { control = "seek", step = 5, op = t.op },
+			seek_back_msg = { control = "seek", step = -5, op = t.op, seek_epoch = t.seek_epoch }, seek_forward_msg = { control = "seek", step = 5, op = t.op, seek_epoch = t.seek_epoch },
 		} else ui.column { grow = true, align = "center", justify = "center", gap = "small",
 			ui.icon { "audio-waveform", size = 32, tone = "muted" },
 			ui.text { "Play a WAV from Cabinet or the shelf.", tone = "muted" },
@@ -310,9 +314,9 @@ local function monitor(state: State): Child
 			ui.text { string.format("%d:%02d", math.floor(seconds / 60), seconds % 60), size = "small" },
 		},
 		ui.row { gap = "small",
-			ui.button { "−5s", variant = "outline", small = true, msg = { control = "seek", step = -5, op = t.op } },
+			ui.button { "−5s", variant = "outline", small = true, msg = { control = "seek", step = -5, op = t.op, seek_epoch = t.seek_epoch } },
 			ui.button { if t.state == "playing" then "Pause" else "Resume", small = true, msg = { control = "toggle", op = t.op } },
-			ui.button { "+5s", variant = "outline", small = true, msg = { control = "seek", step = 5, op = t.op } },
+			ui.button { "+5s", variant = "outline", small = true, msg = { control = "seek", step = 5, op = t.op, seek_epoch = t.seek_epoch } },
 			ui.spacer(), ui.button { "Detach", icon = "external-link", small = true, variant = "ghost",
 				msg = { action = "desktop.detach" }, tooltip = "Open controls in a separate window  ·  Shift + D with Command or Control" },
 		},

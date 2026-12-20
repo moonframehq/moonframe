@@ -595,6 +595,7 @@ fn progress_view_bench() {
                 ("duration", 480000_i64.into()),
                 ("rate", 24000_i64.into()),
                 ("position", (step * 480).into()),
+                ("seek_epoch", 0_i64.into()),
             ]);
             let start = Instant::now();
             ws.send("workbench", SHELL, msg);
@@ -722,4 +723,51 @@ fn reload_rotates_only_a_live_detached_mount() {
     desk.ws.restart("controls", Some(saved));
     assert!(desk.controls().get("sound").is_none());
     assert!(desk.ws.take_outbox().is_empty());
+}
+
+#[test]
+fn either_window_rejects_steps_from_before_the_other_windows_seek() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().canonicalize().unwrap();
+    let mut desk = Desk::new(&data);
+    desk.select("Pacific.wav");
+    desk.send(Data::map([("action", "play".into())]));
+    desk.sound("playing");
+    desk.send(Data::map([("control", "pause".into())]));
+    desk.sound("paused");
+    desk.detach();
+    let initial = desk
+        .state()
+        .get("sound")
+        .unwrap()
+        .get("position")
+        .unwrap()
+        .as_i64()
+        .unwrap();
+    for (index, (first, second)) in [(SHELL, "controls"), ("controls", SHELL)]
+        .into_iter()
+        .enumerate()
+    {
+        let target = initial + (index as i64 + 1) * 120_000;
+        // Keep both Luau views on the old snapshot until both commands
+        // have reached the provider, regardless of the reader's timing.
+        desk.key(first, "right", first == SHELL);
+        desk.key(second, "left", second == SHELL);
+        // An absolute no-op follows both on the same socket. Any accepted
+        // stale click would appear as an extra acknowledgement before it.
+        let epoch = (index as i64 + 1) * 2;
+        desk.send(Data::map([
+            ("control", "seek".into()),
+            ("value", target.into()),
+        ]));
+        desk.until(|s| s.get("sound").unwrap().get("seek_epoch") == Some(&epoch.into()));
+        for state in [desk.state(), desk.controls()] {
+            assert_eq!(
+                state.get("sound").unwrap().get("position"),
+                Some(&target.into())
+            );
+        }
+    }
+    desk.send(Data::map([("control", "stop".into())]));
+    desk.sound("cancelled");
 }

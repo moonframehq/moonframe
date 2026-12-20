@@ -16,6 +16,8 @@ pub(super) struct Controls {
     latest: Option<(String, TransportStatus)>,
     mounted: Option<Mounted>,
     last_ticket: i64,
+    pending_seeks: u64,
+    seek_epoch: i64,
 }
 
 struct Mounted {
@@ -123,16 +125,33 @@ fn number(msg: &Data, key: &str) -> Result<i64, Error> {
 }
 
 impl Controls {
-    pub fn progress(&mut self, op: &str, status: TransportStatus) -> Option<Delivery> {
+    pub fn seek_epoch(&self) -> i64 {
+        self.seek_epoch
+    }
+
+    pub fn progress(
+        &mut self,
+        op: &str,
+        status: TransportStatus,
+        seek_ack: bool,
+    ) -> Option<Delivery> {
         let mut position_only = false;
         if let Some((last, previous)) = &mut self.latest {
             if last != op {
                 self.mounted = None;
                 *last = op.into();
+                self.pending_seeks = 0;
+                self.seek_epoch = 0;
+            } else if seek_ack {
+                // The socket reader is the sole source of acknowledgements.
+                // Even an unchanged position closes the old click interval.
+                self.pending_seeks = self.pending_seeks.saturating_sub(1);
+                self.seek_epoch += 1;
             } else if *previous == status {
                 return None;
             }
-            position_only = previous.playing
+            position_only = !seek_ack
+                && previous.playing
                 && status.playing
                 && status.position > previous.position
                 && status.total == previous.total
@@ -141,14 +160,54 @@ impl Controls {
         } else {
             self.latest = Some((op.into(), status));
         }
+        if self.pending_seeks != 0 {
+            return None;
+        }
         self.mounted.as_mut()?.publish(op, status, position_only)
     }
 
-    // A seek from the main Player can look just like another progress tick.
-    // End the old click interval on admission, even for a no-op seek.
+    // The provider serializes writes. Reserve before releasing the lock so
+    // even an immediate reply cannot overtake admission. Absolute slider
+    // targets may queue, but a relative step needs a settled playhead.
+    pub fn owner_seek(&mut self, op: &str, basis: Option<i64>) -> Result<(), Error> {
+        if self
+            .latest
+            .as_ref()
+            .is_none_or(|(current, _)| current != op)
+            || basis.is_some_and(|epoch| epoch != self.seek_epoch || self.pending_seeks != 0)
+        {
+            return Err(Error::Stale);
+        }
+        self.pending_seeks = self
+            .pending_seeks
+            .checked_add(1)
+            .ok_or(Error::Unavailable)?;
+        Ok(())
+    }
+
+    // A failed write has no reply. Earlier complete writes still need theirs.
+    pub fn seek_write_failed(&mut self, op: &str) -> Option<Delivery> {
+        let (current, status) = self.latest.as_ref()?;
+        if current != op {
+            return None;
+        }
+        self.pending_seeks = self.pending_seeks.checked_sub(1)?;
+        if self.pending_seeks != 0 {
+            return None;
+        }
+        self.mounted.as_mut()?.publish(op, *status, false)
+    }
+
     pub fn owner_command(&mut self, action: &str) -> Option<Delivery> {
+        // Only the socket reader can publish a completed seek.
+        if matches!(action, "seek" | "step") {
+            return None;
+        }
         if action == "stop" {
             self.mounted = None;
+            return None;
+        }
+        if self.pending_seeks != 0 {
             return None;
         }
         let (op, status) = self.latest.as_ref()?;
@@ -264,6 +323,9 @@ impl Controls {
             // Show always starts a new interval, even if playback is paused.
             return Ok((None, view.publish(op, *status, false)));
         }
+        if self.pending_seeks != 0 {
+            return Err(Error::Stale);
+        }
         let cmd = match (action, msg.get("frame")) {
             ("pause", None) => TransportCommand::Pause,
             ("resume", None) => TransportCommand::Resume,
@@ -286,6 +348,12 @@ impl Controls {
         let admitted = view
             .component
             .dispatch(&view.id, sender, 1, view.delivered, cmd, Ok)?;
+        if matches!(admitted, TransportCommand::Seek { .. }) {
+            self.pending_seeks = 1;
+            // The next publication must describe the result, never the
+            // position we just asked the child to leave.
+            return Ok((Some(admitted), None));
+        }
         Ok((Some(admitted), view.drain()))
     }
 }
