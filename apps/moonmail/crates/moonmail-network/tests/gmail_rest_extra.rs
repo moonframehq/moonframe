@@ -660,3 +660,152 @@ fn connect_live_seeded_shares_quota_limiter_with_connect() {
     );
     assert!(err.is_err(), "second client must honor backoff from first");
 }
+
+#[test]
+fn protected_draft_claim_rejects_encrypted_or_edited_draft_before_upload() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut archive = Archive::open(dir.path()).expect("archive");
+
+    let mut draft = Draft {
+        id: "draft-protect".into(),
+        account: EMAIL.into(),
+        recipients: "bob@example.com".into(),
+        subject: "Secret plan".into(),
+        body: "Plaintext before toggle".into(),
+        ..Draft::default()
+    };
+    archive.save_draft(&draft).expect("save draft");
+
+    let (snapshot, revision) = archive
+        .dirty_draft(EMAIL, 0)
+        .expect("dirty_draft")
+        .expect("draft should be dirty");
+
+    // Simulate the user enabling encryption after `dirty_draft` read the snapshot
+    // (even within the same second so `updated` may still equal `revision`).
+    draft.protection = Some(moonmail_core::Protection {
+        protocol: Some(moonmail_core::Protocol::OpenPgp),
+        sign: false,
+        encrypt: true,
+    });
+    archive.save_draft(&draft).expect("save encrypted draft");
+
+    let claimed = archive
+        .claim_gmail_rest_draft_upload(&snapshot, revision, "claim-protected@gmail.com")
+        .expect("claim");
+    assert!(
+        !claimed,
+        "claim must reject a draft whose protection.encrypt was enabled before send"
+    );
+    assert!(
+        archive
+            .gmail_rest_pending_draft_uploads(EMAIL)
+            .expect("pending")
+            .is_empty(),
+        "rejected claim must not leave a pending upload record"
+    );
+
+    // Syncing with a writable client must also never upload an encrypted draft.
+    let server = FakeGmailServer::start(EMAIL, "tok");
+    let blobs = FileBlobs::new(dir.path());
+    let client = make_client(&server, "tok", true);
+    client
+        .sync(EMAIL, &mut archive, &blobs, |_| {}, || false)
+        .expect("sync");
+    server.with_state(|st| {
+        assert!(
+            st.mutations.is_empty() && st.drafts.is_empty(),
+            "encrypted draft must never be uploaded to Gmail"
+        );
+    });
+}
+
+#[test]
+fn interrupted_draft_create_reconciles_by_message_id_without_duplicating() {
+    let server = FakeGmailServer::start(EMAIL, "tok");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut archive = Archive::open(dir.path()).expect("archive");
+    let blobs = FileBlobs::new(dir.path());
+
+    let draft = Draft {
+        id: "draft-interrupted".into(),
+        account: EMAIL.into(),
+        recipients: "bob@example.com".into(),
+        subject: "Interrupted Draft".into(),
+        body: "Created on server before response dropped".into(),
+        ..Draft::default()
+    };
+    archive.save_draft(&draft).expect("save draft");
+
+    let (snapshot, revision) = archive
+        .dirty_draft(EMAIL, 0)
+        .expect("dirty")
+        .expect("dirty draft");
+    let claimed_mid = "interrupted-upload-id@gmail.com";
+    assert!(
+        archive
+            .claim_gmail_rest_draft_upload(&snapshot, revision, claimed_mid)
+            .expect("claim")
+    );
+
+    // Simulate Gmail having saved the draft before the HTTP response was lost.
+    server.with_state(|st| {
+        st.drafts.insert("remote_lost_ack".into(), FakeDraft {
+            id: "remote_lost_ack".into(),
+            message_id: "remote_lost_ack_msg".into(),
+            thread_id: "th_draft".into(),
+            raw: rfc5322(
+                EMAIL,
+                "bob@example.com",
+                "Interrupted Draft",
+                claimed_mid,
+                "Created on server before response dropped",
+            ),
+        });
+    });
+
+    // Next sync must reconcile the remote copy to `draft-interrupted` instead of
+    // importing a duplicate local draft or issuing a second POST /drafts.
+    let client = make_client(&server, "tok", true);
+    client
+        .sync(EMAIL, &mut archive, &blobs, |_| {}, || false)
+        .expect("reconcile sync");
+
+    let drafts = archive.drafts(None, 50).expect("drafts");
+    assert_eq!(
+        drafts.rows.len(),
+        1,
+        "interrupted draft must not duplicate locally"
+    );
+    assert_eq!(drafts.rows[0].id, "draft-interrupted");
+    assert_eq!(
+        archive
+            .gmail_rest_draft_binding(EMAIL, "draft-interrupted")
+            .expect("binding")
+            .as_deref(),
+        Some("remote_lost_ack")
+    );
+    assert!(
+        archive
+            .gmail_rest_pending_draft_uploads(EMAIL)
+            .expect("pending cleared")
+            .is_empty()
+    );
+    assert!(
+        archive.dirty_draft(EMAIL, 0).expect("clean").is_none(),
+        "reconciled draft should be marked clean"
+    );
+    server.with_state(|st| {
+        assert_eq!(
+            st.drafts.len(),
+            1,
+            "interrupted draft must not duplicate on Gmail"
+        );
+        assert!(
+            !st.mutations
+                .iter()
+                .any(|m| m.method == "POST" && m.path.ends_with("/drafts")),
+            "must not issue a duplicate POST /drafts"
+        );
+    });
+}

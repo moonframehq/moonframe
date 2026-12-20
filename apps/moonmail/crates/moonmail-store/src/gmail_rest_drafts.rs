@@ -46,19 +46,65 @@ impl Archive {
             .map_err(Into::into)
     }
 
-    /// Record a completed upload (`users.drafts.create` or `users.drafts.update`).
-    /// Keeps the draft dirty if a concurrent composer edit bumped `updated`
-    /// while the HTTP request was in flight, and queues a remote deletion if
+    /// Atomically re-verify draft eligibility (revision, dirty flag, no
+    /// redirect/quote, and encryption disabled) and persist an in-flight upload
+    /// record in `draft_uploads` BEFORE contacting Gmail. Returns `false` if the
+    /// user edited, encrypted, or discarded the draft while MIME was built.
+    pub fn claim_gmail_rest_draft_upload(
+        &self,
+        draft: &Draft,
+        revision: i64,
+        message_id: &str,
+    ) -> Result<bool> {
+        Ok(self.connection.execute(
+            "INSERT OR IGNORE INTO draft_uploads(draft_id, account, mailbox, revision, message_id, subject)
+             SELECT id, account, 'DRAFT', updated, ?3, subject
+             FROM drafts
+             WHERE id=?1
+               AND account=?4
+               AND updated=?2
+               AND dirty
+               AND redirect_json IS NULL
+               AND quote_blob IS NULL
+               AND COALESCE(json_extract(protection_json, '$.encrypt'), 0) = 0",
+            params![draft.id, revision, message_id, draft.account],
+        )? == 1)
+    }
+
+    pub fn gmail_rest_pending_draft_uploads(&self, account: &str) -> Result<Vec<(String, String)>> {
+        let mut q = self.connection.prepare_cached(
+            "SELECT draft_id, message_id FROM draft_uploads
+             WHERE account=?1 AND mailbox='DRAFT' AND state='unknown'",
+        )?;
+        q.query_map([account], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(Into::into)
+    }
+
+    /// Reconcile a claimed upload (either immediately after `create_draft` /
+    /// `update_draft` returns, or on the next sync when an interrupted upload is
+    /// matched by its RFC 5322 `Message-ID` on Gmail). Keeps the draft dirty if
+    /// a newer composer edit bumped `updated`, and queues a remote deletion if
     /// the local draft was discarded mid-upload.
-    pub fn record_gmail_rest_draft_sync(
+    pub fn accept_gmail_rest_draft_upload(
         &mut self,
         account: &str,
-        draft_id: &str,
-        revision: i64,
+        message_id: &str,
         remote_draft_id: &str,
         remote_message_id: &str,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let tx = self.connection.transaction()?;
+        let Some((draft_id, revision)): Option<(String, i64)> = tx
+            .query_row(
+                "SELECT draft_id, revision FROM draft_uploads
+                 WHERE account=?1 AND mailbox='DRAFT' AND message_id=?2",
+                params![account, message_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+        else {
+            return Ok(false);
+        };
         let updated = tx.execute(
             "UPDATE drafts
              SET dirty=(updated<>?3), remote_synced_at=unixepoch()
@@ -86,7 +132,32 @@ impl Archive {
                 params![account, draft_id, remote_draft_id, remote_message_id, revision],
             )?;
         }
+        tx.execute(
+            "DELETE FROM draft_uploads WHERE account=?1 AND mailbox='DRAFT' AND message_id=?2",
+            params![account, message_id],
+        )?;
         tx.commit()?;
+        Ok(true)
+    }
+
+    /// Clear `draft_uploads` records that were still absent after a complete
+    /// scan of Gmail's remote drafts, allowing interrupted pre-creation uploads
+    /// to retry cleanly on the next upload pass.
+    pub fn clear_unmatched_gmail_rest_draft_uploads(
+        &self,
+        account: &str,
+        message_ids: &[String],
+    ) -> Result<()> {
+        if message_ids.is_empty() {
+            return Ok(());
+        }
+        let ids_json = serde_json::to_string(message_ids)?;
+        self.connection.execute(
+            "DELETE FROM draft_uploads
+             WHERE account=?1 AND mailbox='DRAFT' AND state='unknown'
+               AND message_id IN (SELECT value FROM json_each(?2))",
+            params![account, ids_json],
+        )?;
         Ok(())
     }
 

@@ -1,8 +1,11 @@
 //! Bidirectional Gmail REST v1 draft synchronization (`users.drafts.*`).
 //!
 //! - Remote Gmail drafts are imported into Moonmail's local composer drafts
-//!   table even on read-only accounts (using GET endpoints only).
-//! - Dirty local composer drafts are uploaded via `users.drafts.create` /
+//!   table even on read-only accounts (using GET endpoints only), reconciling
+//!   any interrupted prior upload by RFC 5322 `Message-ID` so lost responses
+//!   never create duplicates.
+//! - Dirty local composer drafts are revision- and protection-claimed in
+//!   `draft_uploads` right before sending via `users.drafts.create` /
 //!   `users.drafts.update`, and discarded synced drafts are removed via
 //!   `users.drafts.delete`, strictly behind `&WriteAccess`.
 use {
@@ -26,6 +29,17 @@ fn check_stop(stop: &impl Fn() -> bool) -> Result<()> {
     } else {
         Ok(())
     }
+}
+
+fn definite_not_saved(error: &GmailError) -> bool {
+    matches!(
+        error,
+        GmailError::Rejected
+            | GmailError::Unauthorized
+            | GmailError::RateLimited { .. }
+            | GmailError::ReadOnly
+            | GmailError::Cancelled
+    )
 }
 
 impl Client {
@@ -55,6 +69,19 @@ impl Client {
         blobs: &FileBlobs,
         stop: &impl Fn() -> bool,
     ) -> Result<()> {
+        // Snapshot pending uploads before listing Gmail so a complete scan can
+        // both reconcile saved-but-unacknowledged uploads by Message-ID and
+        // release genuinely absent uploads for clean retry.
+        let pending_uploads = store.reader().gmail_rest_pending_draft_uploads(account)?;
+        let pending_by_draft: HashSet<String> = pending_uploads
+            .iter()
+            .map(|(draft_id, _)| draft_id.clone())
+            .collect();
+        let mut unmatched_uploads: HashSet<String> = pending_uploads
+            .iter()
+            .map(|(_, msg_id)| msg_id.clone())
+            .collect();
+
         let mut remote_entries: Vec<(String, String)> = Vec::new();
         let mut page_token: Option<String> = None;
         loop {
@@ -72,11 +99,16 @@ impl Client {
             }
         }
 
-        let bindings: HashMap<String, (String, bool)> = store
+        let bindings: HashMap<String, (String, String, bool)> = store
             .reader()
             .gmail_rest_draft_bindings(account)?
             .into_iter()
-            .map(|b| (b.remote_draft_id, (b.remote_message_id, b.dirty)))
+            .map(|b| {
+                (
+                    b.remote_draft_id,
+                    (b.draft_id, b.remote_message_id, b.dirty),
+                )
+            })
             .collect();
         let pending_deletes: HashSet<String> = store
             .reader()
@@ -101,10 +133,12 @@ impl Client {
             if pending_deletes.contains(remote_draft_id) {
                 continue;
             }
-            if let Some((bound_msg_id, dirty)) = bindings.get(remote_draft_id)
-                && (*dirty || (!listed_msg_id.is_empty() && bound_msg_id == listed_msg_id))
-            {
-                continue;
+            if let Some((local_draft_id, bound_msg_id, dirty)) = bindings.get(remote_draft_id) {
+                let unchanged = !listed_msg_id.is_empty() && bound_msg_id == listed_msg_id;
+                let awaiting_upload_ack = pending_by_draft.contains(local_draft_id);
+                if !awaiting_upload_ack && (unchanged || *dirty) {
+                    continue;
+                }
             }
             let (resource, raw) = match self.get_draft(remote_draft_id, Lane::Background, stop) {
                 Ok(found) => found,
@@ -124,6 +158,32 @@ impl Client {
                     continue;
                 },
             };
+            let rfc_id = parsed
+                .message_id
+                .as_deref()
+                .map(|id| id.trim().trim_matches(['<', '>']))
+                .filter(|id| !id.is_empty());
+            if let Some(rfc_id) = rfc_id
+                && unmatched_uploads.contains(rfc_id)
+            {
+                let account_owned = account.to_owned();
+                let rfc_owned = rfc_id.to_owned();
+                let remote_id_owned = remote_draft_id.clone();
+                let remote_msg_owned = remote_msg_id.clone();
+                let accepted =
+                    store.write_low("accept_gmail_rest_draft_upload", move |archive| {
+                        archive.accept_gmail_rest_draft_upload(
+                            &account_owned,
+                            &rfc_owned,
+                            &remote_id_owned,
+                            &remote_msg_owned,
+                        )
+                    })?;
+                if accepted {
+                    unmatched_uploads.remove(rfc_id);
+                    continue;
+                }
+            }
             let body = display_text(&mut parsed);
             let draft = match remote_drafts::decode(
                 &raw,
@@ -142,6 +202,17 @@ impl Client {
             let remote_id_owned = remote_draft_id.clone();
             store.write_low("import_gmail_rest_draft", move |archive| {
                 archive.import_gmail_rest_draft(&draft, &remote_id_owned, &remote_msg_id)
+            })?;
+        }
+
+        // Only release unmatched pending uploads when every remote draft was
+        // inspected without error, so a transient parse/read issue never causes
+        // a duplicate `users.drafts.create`.
+        if first_error.is_none() && !unmatched_uploads.is_empty() {
+            let account_owned = account.to_owned();
+            let absent: Vec<String> = unmatched_uploads.into_iter().collect();
+            store.write_low("clear_unmatched_gmail_rest_draft_uploads", move |archive| {
+                archive.clear_unmatched_gmail_rest_draft_uploads(&account_owned, &absent)
             })?;
         }
 
@@ -191,10 +262,22 @@ impl Client {
                 (!draft.reply_id.is_empty()).then_some(draft.reply_id.as_str()),
                 &draft.references,
             )?;
+            // Atomically re-check revision + encryption/redirect/quote flags
+            // and persist the upload attempt BEFORE touching Gmail.
+            let claimed = {
+                let draft = draft.clone();
+                let message_id = message_id.clone();
+                store.write_low("claim_gmail_rest_draft_upload", move |archive| {
+                    archive.claim_gmail_rest_draft_upload(&draft, revision, &message_id)
+                })?
+            };
+            if !claimed {
+                continue;
+            }
             let existing_remote = store
                 .reader()
                 .gmail_rest_draft_binding(account, &draft.id)?;
-            let uploaded = match existing_remote.as_deref() {
+            let upload_result = match existing_remote.as_deref() {
                 Some(remote_draft_id) => match self.update_draft(
                     access,
                     remote_draft_id,
@@ -202,23 +285,33 @@ impl Client {
                     thread_id.as_deref(),
                     Lane::Now,
                 ) {
-                    Ok(resource) => resource,
+                    Ok(resource) => Ok(resource),
                     Err(GmailError::NotFound) => {
-                        self.create_draft(access, &raw, thread_id.as_deref(), Lane::Now)?
+                        self.create_draft(access, &raw, thread_id.as_deref(), Lane::Now)
                     },
-                    Err(error) => return Err(error.into()),
+                    Err(error) => Err(error),
                 },
-                None => self.create_draft(access, &raw, thread_id.as_deref(), Lane::Now)?,
+                None => self.create_draft(access, &raw, thread_id.as_deref(), Lane::Now),
+            };
+            let uploaded = match upload_result {
+                Ok(resource) => resource,
+                Err(error) => {
+                    if definite_not_saved(&error) {
+                        let msg_id = message_id.clone();
+                        let _ = store.write_low("retry_draft_upload", move |archive| {
+                            archive.retry_draft_upload(&msg_id)
+                        });
+                    }
+                    return Err(error.into());
+                },
             };
             let remote_draft_id = uploaded.id;
             let remote_msg_id = uploaded.message.map(|m| m.id).unwrap_or_default();
             let account_owned = account.to_owned();
-            let draft_id = draft.id.clone();
-            store.write_low("record_gmail_rest_draft_sync", move |archive| {
-                archive.record_gmail_rest_draft_sync(
+            store.write_low("accept_gmail_rest_draft_upload", move |archive| {
+                archive.accept_gmail_rest_draft_upload(
                     &account_owned,
-                    &draft_id,
-                    revision,
+                    &message_id,
                     &remote_draft_id,
                     &remote_msg_id,
                 )
