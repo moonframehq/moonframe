@@ -7,20 +7,18 @@ import os
 import socket
 import sys
 
+from registry import APPS as CATALOG
+
 
 # Visual order is also tab order.
-APPS = {
-    "notes": ("Field Notes", "Write and edit notes", "N"),
-    "files": ("Files", "Browse Documents", "F"),
-    "tasks": ("Tasks", "Track your to-dos", "T"),
-    "convert": ("Convert", "Convert units", "C"),
-    "tally": ("Tally", "Keep count", "A"),
-}
+APPS = {item["id"]: item for item in CATALOG}
 MAX_APPS = 3
 FULL_HINT = "Close an app with Esc to open another."
-SHORTCUTS = {key.lower(): app for app, (_, _, key) in APPS.items()}
+SHORTCUTS = {item["key"].lower(): app for app, item in APPS.items()}
 SHORTCUTS["q"] = "shutdown"
 LIMIT = 1024
+ROW_HEIGHT = 62
+VISIBLE_ROWS = 6
 
 
 @dataclass(frozen=True)
@@ -297,6 +295,22 @@ def draw_icon(area, cr, name):
                 x = 13 + i * 7 + (9 if i >= split else 0)
                 rounded(cr, fill, x - 3, y - 4.5, 6, 9, 3)
                 disc(cr, "#fff7dc", x - .7, y - 1.8, .9)
+    elif name == "split":
+        # A scalloped receipt and a brass coin stamped with a division sign.
+        rounded(cr, INK, 4, 5, 37, 44, 4)
+        rounded(cr, TEAL, 4, 3, 37, 44, 4)
+        polygon(cr, "#fff7dc", (8, 8), (37, 8), (37, 44), (32, 41),
+                (27, 44), (22, 41), (17, 44), (12, 41), (8, 44))
+        rounded(cr, "#da6439", 12, 12, 19, 3, 1.5)
+        for y, width in ((20, 9), (25, 12), (30, 7)):
+            line(cr, INK, 2, (12, y), (12 + width, y))
+            line(cr, TEAL, 2, (28, y), (33, y))
+        disc(cr, "#b76830", 39, 40, 15)
+        disc(cr, "#ffdc96", 39, 38, 15)
+        disc(cr, AMBER, 39, 38, 12)
+        rounded(cr, INK, 31, 36.5, 16, 3, 1.5)
+        for y in (32, 44):
+            disc(cr, INK, 39, y, 2)
     elif name == "power":
         color(cr, INK)
         cr.set_line_width(2)
@@ -318,6 +332,7 @@ window, label, button {
     text-shadow: none;
 }
 window { background: #f7f5ef; }
+scrolledwindow, viewport { background: #f7f5ef; border: 0; }
 separator { background: #d4dcd5; min-height: 1px; }
 button {
     background: transparent;
@@ -396,12 +411,12 @@ def desktop(session):
             item.set_single_line_mode(True)
         return item
 
-    def icon(name, size):
+    def icon(name, size, *, artwork=False):
         area = Gtk.DrawingArea(valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER)
         area.set_size_request(size, size)
 
         def draw(widget, cr):
-            if name in APPS:
+            if artwork:
                 cr.scale(size / 56, size / 56)
             draw_icon(widget, cr, name)
 
@@ -415,7 +430,7 @@ def desktop(session):
     root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
     window.add(root)
     banner = pack(root, Gtk.DrawingArea(), True)
-    banner.set_size_request(-1, 150)
+    banner.set_size_request(-1, 100)
     cached = None
     ready = False
     failed = False
@@ -486,6 +501,15 @@ def desktop(session):
     heading.set_margin_bottom(10)
     pack(heading, label("APPLICATIONS", "heading"), True)
     count = pack(heading, label("", "detail"))
+    # Keep the footer outside the viewport. Only the rows scroll as
+    # the catalog grows or the available height shrinks.
+    scroll = pack(column, Gtk.ScrolledWindow())
+    scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    scroll.set_max_content_height(VISIBLE_ROWS * (ROW_HEIGHT + 1))
+    scroll.set_propagate_natural_height(True)
+    listing = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    scroll.add(listing)
+    listing.set_focus_vadjustment(scroll.get_vadjustment())
     buttons = {}
     indicators = {}
     rows = []
@@ -508,22 +532,23 @@ def desktop(session):
         buttons[target] = button
         return button
 
-    for app, (title, detail, shortcut) in APPS.items():
-        pack(column, Gtk.Separator())
-        button = button_for(app, column, title)
+    for app, item in APPS.items():
+        pack(listing, Gtk.Separator())
+        button = button_for(app, listing, item["title"])
+        button.set_tooltip_text(item["detail"])
         button.get_style_context().add_class("app")
-        button.set_size_request(-1, 68)
+        button.set_size_request(-1, ROW_HEIGHT)
         row = Gtk.Box(spacing=16)
         rows.append(row)
         button.add(row)
-        pack(row, icon(app, 48))
+        pack(row, icon(item["icon"], 48, artwork=True))
         copy = pack(row, Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                                  spacing=3, valign=Gtk.Align.CENTER), True)
-        pack(copy, label(title, "title", True))
-        pack(copy, label(detail, "detail", True))
+        pack(copy, label(item["title"], "title", True))
+        pack(copy, label(item["detail"], "detail", True))
         switch = pack(row, Gtk.Stack(valign=Gtk.Align.CENTER))
         available = Gtk.Box(spacing=14)
-        pack(available, label(shortcut, "key"))
+        pack(available, label(item["key"], "key"))
         pack(available, icon("arrow", 20))
         available.set_halign(Gtk.Align.END)
         switch.add_named(available, "available")
@@ -579,10 +604,10 @@ def desktop(session):
                     style.add_class("full")
                 else:
                     style.remove_class("full")
-                title, _, shortcut = APPS[target]
+                item = APPS[target]
                 status = {"running": "running", "full": FULL_HINT,
-                          "available": f"press {shortcut} to open"}[indicator]
-                button.get_accessible().set_name(f"{title}, {status}")
+                          "available": f"press {item['key']} to open"}[indicator]
+                button.get_accessible().set_name(f"{item['title']}, {status}")
         hint = "Esc closes each app." if state.running else ""
         message = FULL_HINT if state.full else " ".join(state.notice.splitlines()) or hint
         notice.set_text(message)
