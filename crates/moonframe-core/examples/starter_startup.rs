@@ -50,6 +50,9 @@ fn evidence(ws: &Workspace) -> Result<Value> {
     }
     Ok(json!({
         "catalogue": catalogue,
+        // Include the actual merged rules. Catalogue entries alone do not
+        // establish that their styles reached the running workspace.
+        "stylesheet": format!("{:?}", ws.stylesheet()),
         "mods": mods,
         "imports": imports,
         "locale": ws.locale(),
@@ -121,6 +124,30 @@ mod tests {
                 .iter()
                 .all(|item| ws.demo(&item.name).is_none())
         );
+        Ok(())
+    }
+
+    #[test]
+    fn evidence_includes_component_rules_merged_into_the_stylesheet() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        fs::write(
+            dir.path().join("main.luau"),
+            "return mod { view = function() return ui.text 'ok' end }",
+        )?;
+        let components = dir.path().join("components");
+        fs::create_dir(&components)?;
+        let before = evidence(&open(dir.path()))?;
+        fs::write(
+            components.join("chip.luau"),
+            r#"return component {
+            title = "Chip", when = "A label", props = {}, example = {},
+            styles = { [".chip"] = { padding = 6 } },
+            build = function() return ui.row { class = "chip" } end,
+        }"#,
+        )?;
+        let after = evidence(&open(dir.path()))?;
+        assert_eq!(before["nodes"], after["nodes"]);
+        assert_ne!(before["stylesheet"], after["stylesheet"]);
         Ok(())
     }
 

@@ -84,6 +84,8 @@ def work_signature(result):
     signature = {}
     for phase in ("cold", "warm"):
         work = result[phase]
+        if not isinstance(work.get("stylesheet"), str) or not work["stylesheet"]:
+            raise ValueError(f"{phase}: missing merged stylesheet")
         names = [entry[0] for entry in work["catalogue"]]
         if names != sorted(set(names)) or "tabbed" not in names:
             raise ValueError(f"{phase}: missing or unordered catalogue")

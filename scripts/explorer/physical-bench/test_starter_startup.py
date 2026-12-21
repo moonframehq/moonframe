@@ -76,6 +76,7 @@ class StarterStartupTests(unittest.TestCase):
             "owners": ["shell", "explorer"],
             "views": 2,
             "nodes": "Files",
+            "stylesheet": "merged rules",
         }
         original = {"cold": work, "warm": work}
         changed = copy.deepcopy(original)
@@ -84,6 +85,14 @@ class StarterStartupTests(unittest.TestCase):
             bench.work_signature(original),
             bench.work_signature(changed),
         )
+
+        changed["warm"] = {**work, "stylesheet": "missing component rules"}
+        self.assertNotEqual(
+            bench.work_signature(original), bench.work_signature(changed)
+        )
+        del changed["warm"]["stylesheet"]
+        with self.assertRaisesRegex(ValueError, "missing merged stylesheet"):
+            bench.work_signature(changed)
 
     def test_empty_and_nonfinite_samples_are_rejected(self):
         for values in ([], [float("nan")], [float("inf")]):
