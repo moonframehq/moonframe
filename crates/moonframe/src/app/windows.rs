@@ -346,6 +346,7 @@ impl MoonframeApp {
         self.focus_keys.insert(id, frame.focus_keys);
         self.request_list_rows(frame.list_requests, cx);
         self.make_views(window, cx);
+        self.workspace.luau_after_frame();
         frame.animating
     }
 

@@ -54,6 +54,7 @@ impl Node {
             Self::Document(_) => "document",
             Self::Video(_) => "video",
             Self::View(_) => "view",
+            Self::Luau(_) => "luau",
             Self::Input(_) => "input",
             Self::Markdown(_) => "markdown",
             Self::Divider => "divider",

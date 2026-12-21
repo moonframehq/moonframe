@@ -487,6 +487,16 @@ fn describe(node: &Node) -> String {
             quote(&view.name),
             quote(&view.id)
         ),
+        Node::Luau(luau) => format!(
+            "luau{} {} {}",
+            classes(&luau.look),
+            quote(&luau.id),
+            if luau.runs {
+                "trusted"
+            } else {
+                "untrusted"
+            }
+        ),
         Node::Input(input) => {
             let mut name = format!("input{}", classes(&input.look));
             if let Some(id) = &input.id {
@@ -549,6 +559,7 @@ fn line(node: &Node) -> Option<u32> {
         Node::Browser(browser) => browser.look.line,
         Node::Video(video) => video.look.line,
         Node::View(view) => view.look.line,
+        Node::Luau(luau) => luau.look.line,
         Node::Input(input) => input.look.line,
         Node::Markdown(markdown) => markdown.look.line,
         Node::Popover(popover) => popover.look.line,

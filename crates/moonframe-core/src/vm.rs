@@ -48,11 +48,22 @@ const REMOVED: &[&str] = &[
 struct OutOfInstructions;
 
 /// Counts interrupt checks; reset before each call so each gets the whole
-/// budget.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Meter(Rc<Cell<u64>>);
+/// budget, [`INTERRUPTS`] unless made [`limited`](Self::limited).
+#[derive(Clone, Debug)]
+pub(crate) struct Meter(Rc<Cell<u64>>, u64);
+
+impl Default for Meter {
+    fn default() -> Self {
+        Self::limited(INTERRUPTS)
+    }
+}
 
 impl Meter {
+    /// A meter that stops a call after `limit` checks.
+    pub(crate) fn limited(limit: u64) -> Self {
+        Self(Rc::default(), limit)
+    }
+
     pub(crate) fn reset(&self) {
         self.0.set(0);
     }
@@ -60,6 +71,11 @@ impl Meter {
     /// The checks used since the last [`reset`](Self::reset).
     pub(crate) fn used(&self) -> u64 {
         self.0.get()
+    }
+
+    /// The checks one call may use.
+    pub(crate) fn limit(&self) -> u64 {
+        self.1
     }
 }
 
@@ -96,11 +112,11 @@ pub(crate) fn open_with_log(
         globals.raw_set("warn", Value::Nil)?;
     }
     lua.set_memory_limit(memory)?;
-    let count = meter.0.clone();
+    let (count, limit) = (meter.0.clone(), meter.1);
     lua.set_interrupt(move |_| {
         let used = count.get().saturating_add(1);
         count.set(used);
-        if used > INTERRUPTS {
+        if used > limit {
             return Err(mlua::Error::external(OutOfInstructions));
         }
         Ok(VmState::Continue)

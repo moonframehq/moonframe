@@ -14,6 +14,7 @@ mod immutable;
 mod input;
 mod layout;
 mod list_scroll;
+mod luau_mount;
 mod map;
 mod pointer;
 mod reuse;
@@ -237,6 +238,7 @@ pub(crate) fn element_keys() -> Vec<(&'static str, &'static [&'static [&'static 
                 Element::Document => of::<Document>(),
                 Element::Video => of::<Video>(),
                 Element::View => of::<View>(),
+                Element::Luau => of::<LuauMount>(),
                 Element::Input => of::<Input>(),
                 Element::Markdown => of::<Markdown>(),
                 Element::Divider | Element::Spacer => of::<Bare>(),
@@ -313,6 +315,7 @@ impl Tree<'_> {
             Element::Document => Node::Document(self.build(kind, value, &cx)?),
             Element::Video => Node::Video(self.build(kind, value, &cx)?),
             Element::View => Node::View(self.build(kind, value, &cx)?),
+            Element::Luau => Node::Luau(self.build(kind, value, &cx)?),
             Element::Input => Node::Input(self.build(kind, value, &cx)?),
             Element::Markdown => Node::Markdown(self.build(kind, value, &cx)?),
             Element::Divider => self

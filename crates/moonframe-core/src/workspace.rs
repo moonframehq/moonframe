@@ -19,6 +19,7 @@ mod explain;
 mod history;
 mod incremental;
 mod load;
+mod luau_mount;
 mod messages;
 mod preview;
 mod render;
@@ -123,6 +124,8 @@ pub struct Workspace {
     /// Mod and component instances drawn in the last render, by key
     /// ([`Instance::key`]).
     instances: BTreeMap<String, Mounted>,
+    /// `ui.luau` components, run on their worker thread.
+    luau: crate::luau_mount::Mounts,
     capture_picker: Option<CapturePicker>,
     stylesheet: Rc<Stylesheet>,
     style_error: Option<Error>,
@@ -448,6 +451,7 @@ impl Workspace {
             activated: BTreeSet::new(),
             demos: BTreeMap::new(),
             instances: BTreeMap::new(),
+            luau: crate::luau_mount::Mounts::default(),
             capture_picker: None,
             stylesheet: Rc::default(),
             style_error: None,

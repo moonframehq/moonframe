@@ -64,6 +64,7 @@ pub(crate) mod links;
 mod listeners;
 mod live;
 mod live_settings;
+mod luau_mount;
 mod machine;
 mod main_window;
 mod measuring;
@@ -334,6 +335,7 @@ impl MoonframeApp {
         })
         .detach();
         let watcher = watching(&workspace, &folders, cx);
+        workspace.set_luau_waker(luau_mount::wake(cx));
         let messages = deliver_from_views(cx);
         crate::video::deliver_to(window.window_handle().window_id(), messages.clone());
         #[cfg(all(feature = "video", target_os = "macos"))]

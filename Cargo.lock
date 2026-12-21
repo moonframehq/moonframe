@@ -8485,6 +8485,7 @@ dependencies = [
  "qrcode",
  "roxmltree 0.21.2",
  "serde_json",
+ "sha2 0.11.1",
  "sys-locale",
  "tempfile",
  "thiserror 2.0.21",

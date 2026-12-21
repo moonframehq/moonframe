@@ -1,0 +1,205 @@
+//! Budgets and isolation of `ui.luau` components, run on a worker of their
+//! own so each test sees only its outcomes.
+
+use {
+    super::{
+        MAX_DATA, MAX_NODES,
+        worker::{Job, MAX_RUNNING, Outcome, Worker},
+    },
+    crate::{Data, Node, Stylesheet},
+    std::sync::mpsc::{self, Receiver},
+};
+
+const KEY: &str = "notes/luau:main";
+
+/// A worker with `source` loaded at [`KEY`], and what it said.
+fn load(source: &str) -> (Worker, Receiver<Outcome>) {
+    let mut worker = Worker::default();
+    let (reply, outcomes) = mpsc::channel();
+    worker.handle(Job::Load {
+        group: 0,
+        key: KEY.to_owned(),
+        run: 1,
+        source: source.into(),
+        sheet: Box::new(Stylesheet::default()),
+        reply,
+        waker: None,
+    });
+    (worker, outcomes)
+}
+
+fn click(worker: &mut Worker, msg: &str) {
+    worker.handle(Job::Message {
+        group: 0,
+        key: KEY.to_owned(),
+        msg: msg.into(),
+    });
+}
+
+/// The last view or problem it reported.
+fn drawn(outcomes: &Receiver<Outcome>) -> Result<Node, String> {
+    outcomes
+        .try_iter()
+        .filter_map(|outcome| match outcome {
+            Outcome::Drawn { tree, .. } => Some(tree.map(|tree| *tree)),
+            _ => None,
+        })
+        .last()
+        .expect("it drew")
+}
+
+fn text(node: &Node) -> &str {
+    match node {
+        Node::Text(text) => &text.text,
+        other => panic!("not a text: {other:?}"),
+    }
+}
+
+/// A component whose view is `body`, which may use `state` and `app`.
+fn viewing(body: &str) -> String {
+    format!("return mod {{ view = function(state, app) {body} end }}")
+}
+
+const COUNTER: &str = r#"
+return mod {
+  init = function() return { n = 0 } end,
+  update = function(state, msg)
+    if msg == "add" then state.n += 1 end
+    if msg == "share" then return state, { send "parent" { n = state.n } } end
+    if msg == "elsewhere" then return state, { send "shell" "hi", send "provider:git" "x" } end
+    if msg == "big" then return state, { send "parent" (string.rep("x", 9000)) } end
+    return state
+  end,
+  view = function(state) return ui.text(tostring(state.n)) end,
+}
+"#;
+
+#[test]
+fn a_component_draws_and_hears_its_controls() {
+    let (mut worker, outcomes) = load(COUNTER);
+    assert_eq!(text(&drawn(&outcomes).unwrap()), "0");
+    click(&mut worker, "add");
+    click(&mut worker, "add");
+    assert_eq!(text(&drawn(&outcomes).unwrap()), "2");
+}
+
+#[test]
+fn only_a_send_to_parent_leaves_and_only_one_per_click() {
+    let (mut worker, outcomes) = load(COUNTER);
+    let sent = |outcomes: &Receiver<Outcome>| -> Vec<Data> {
+        outcomes
+            .try_iter()
+            .filter_map(|outcome| match outcome {
+                Outcome::Sent { data, .. } => Some(data),
+                _ => None,
+            })
+            .collect()
+    };
+    click(&mut worker, "add");
+    click(&mut worker, "share");
+    assert_eq!(sent(&outcomes), [Data::map([("n", Data::Integer(1))])]);
+    click(&mut worker, "elsewhere");
+    assert!(
+        sent(&outcomes).is_empty(),
+        "no other mod or provider hears it"
+    );
+    click(&mut worker, "big");
+    assert!(
+        sent(&outcomes).is_empty(),
+        "over {MAX_DATA} bytes is dropped"
+    );
+}
+
+#[test]
+fn an_endless_loop_runs_out_of_its_smaller_budget() {
+    let (_, outcomes) = load(&viewing("while true do end"));
+    let error = drawn(&outcomes).unwrap_err();
+    assert!(error.contains("ran out of instructions"), "{error}");
+    // A loop a mod could run is too long here: 1,000,000 steps.
+    let (_, outcomes) = load(&viewing(
+        "local n = 0 for i = 1, 1000000 do n += i end return ui.text(tostring(n))",
+    ));
+    assert!(drawn(&outcomes).is_err());
+}
+
+#[test]
+fn memory_past_its_budget_fails_the_component() {
+    let (_, outcomes) = load(&viewing(
+        r#"local t = {} for i = 1, 64 do t[i] = string.rep("x", 65536) .. i end return ui.text("kept")"#,
+    ));
+    let error = drawn(&outcomes).unwrap_err();
+    assert!(error.contains("memory"), "{error}");
+}
+
+#[test]
+fn a_view_past_its_element_budget_is_refused() {
+    let (_, outcomes) = load(&viewing(&format!(
+        "local rows = {{}} for i = 1, {} do rows[i] = ui.text(tostring(i)) end return ui.column(rows)",
+        MAX_NODES + 1
+    )));
+    let error = drawn(&outcomes).unwrap_err();
+    assert!(error.contains(&format!("more than {MAX_NODES}")), "{error}");
+}
+
+#[test]
+fn it_sees_no_app_data_and_no_way_to_load_code() {
+    let (_, outcomes) = load(&viewing(
+        r#"return ui.text(table.concat({ tostring(next(app)), type(require), type(loadstring), type(os), type(io), type(getfenv) }, ","))"#,
+    ));
+    assert_eq!(text(&drawn(&outcomes).unwrap()), "nil,nil,nil,nil,nil,nil");
+}
+
+#[test]
+fn elements_that_reach_past_it_are_refused() {
+    for element in [
+        r#"ui.terminal { id = "sh" }"#,
+        r#"ui.browser { url = "https://example.com" }"#,
+        r#"ui.mount "shell""#,
+        r#"ui.view { name = "diagram" }"#,
+        r#"ui.luau { source = "return mod { view = function() end }" }"#,
+        r#"ui.image { src = "a.png" }"#,
+    ] {
+        let (_, outcomes) = load(&viewing(&format!("return ui.column {{ {element} }}")));
+        let error = drawn(&outcomes).unwrap_err();
+        assert!(error.contains("cannot draw"), "{element}: {error}");
+    }
+}
+
+#[test]
+fn a_failing_update_shows_its_error_and_stops_it() {
+    let (mut worker, outcomes) = load(
+        r#"return mod { update = function() error("boom") end, view = function() return ui.text("ok") end }"#,
+    );
+    assert!(drawn(&outcomes).is_ok());
+    click(&mut worker, "go");
+    assert!(drawn(&outcomes).unwrap_err().contains("boom"));
+    assert_eq!(worker.running(), 0);
+}
+
+#[test]
+fn loading_past_the_limit_pauses_the_oldest() {
+    let mut worker = Worker::default();
+    let (reply, outcomes) = mpsc::channel();
+    for n in 0..=MAX_RUNNING {
+        worker.handle(Job::Load {
+            group: 0,
+            key: format!("notes/luau:{n}"),
+            run: 1,
+            source: COUNTER.into(),
+            sheet: Box::new(Stylesheet::default()),
+            reply: reply.clone(),
+            waker: None,
+        });
+    }
+    assert_eq!(worker.running(), MAX_RUNNING);
+    let paused: Vec<String> = outcomes
+        .try_iter()
+        .filter_map(|outcome| match outcome {
+            Outcome::Paused { key, .. } => Some(key),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(paused, ["notes/luau:0"]);
+    worker.handle(Job::Forget { group: 0 });
+    assert_eq!(worker.running(), 0);
+}
