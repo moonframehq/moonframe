@@ -211,7 +211,7 @@ def launch(images, folder, accel, interactive, fd, restore=False, extra=None):
 
 
 def main(extra=None):
-    profile = "M11" if extra else "M10"
+    profile = getattr(extra, "profile", "M11") if extra else "M10"
     parser = argparse.ArgumentParser(description=extra.__doc__ if extra else __doc__, allow_abbrev=False)
     parser.add_argument("images", type=Path)
     parser.add_argument("evidence", type=Path)

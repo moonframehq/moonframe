@@ -38,7 +38,7 @@ Rust worker, which loads the [Luau app](../apps/tasks/main.luau) in
 a Moonframe Workspace. The worker reads the rendered panel and routes
 input to its current actions. Luau owns the checklist and its summary.
 The renderer translates this specific panel into Wayland controls.
-Other Luau apps still need their own adapters.
+For a shared renderer that handles two other Luau apps, see [M12](../m12/README.md).
 
 The [worker](../apps/tasks/README.md) accepts one command per revision,
 stores up to 24 single-line tasks and replies after syncing the file and

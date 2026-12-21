@@ -13,7 +13,11 @@ APPS = {
     "notes": ("Field Notes", "Write and edit notes", "N"),
     "files": ("Files", "Browse Documents", "F"),
     "tasks": ("Tasks", "Track your to-dos", "T"),
+    "convert": ("Convert", "Convert units", "C"),
+    "tally": ("Tally", "Keep count", "A"),
 }
+MAX_APPS = 3
+FULL_HINT = "Close an app with Esc to open another."
 SHORTCUTS = {key.lower(): app for app, (_, _, key) in APPS.items()}
 SHORTCUTS["q"] = "shutdown"
 LIMIT = 1024
@@ -37,6 +41,7 @@ class State:
             raise ValueError("invalid state")
         apps, notice = data["running"], data["notice"]
         if (not isinstance(apps, list)
+                or len(apps) > MAX_APPS
                 or not all(isinstance(app, str) and app in APPS for app in apps)
                 or len(set(apps)) != len(apps)
                 or not isinstance(notice, str) or "\0" in notice):
@@ -44,10 +49,19 @@ class State:
         notice.encode("utf-8")  # Reject escaped lone surrogates before GTK.
         return cls(frozenset(apps), notice)
 
+    @property
+    def full(self):
+        return len(self.running) >= MAX_APPS
+
     def allows(self, target):
         if target == "shutdown":
             return not self.running
-        return target in APPS and target not in self.running
+        return not self.full and target in APPS and target not in self.running
+
+    def indicator(self, app):
+        if app in self.running:
+            return "running"
+        return "full" if self.full else "available"
 
 
 class Session:
@@ -259,6 +273,30 @@ def draw_icon(area, cr, name):
                 rounded(cr, "#fff7dc", 16.5, y - 2.5, 5, 5, 1)
             else:
                 line(cr, TEAL, 2.5, (15, y), (18, y + 3), (23, y - 3))
+    elif name == "convert":
+        # Opposing arrows on a brass and enamel measuring rule.
+        rounded(cr, INK, 4, 7, 48, 44, 7)
+        rounded(cr, TEAL, 4, 5, 48, 44, 7)
+        rounded(cr, AMBER, 4, 5, 48, 13, 6)
+        polygon(cr, AMBER, (4, 12), (52, 12), (52, 18), (4, 18))
+        for i in range(9):
+            x = 12 + i * 4
+            line(cr, INK, 1.6, (x, 18), (x, 10 if i % 2 == 0 else 14))
+        line(cr, "#fff7dc", 3, (13, 27), (41, 27))
+        line(cr, "#fff7dc", 3, (35, 21), (42, 27), (35, 33))
+        line(cr, "#ffcd70", 3, (43, 39), (15, 39))
+        line(cr, "#ffcd70", 3, (21, 33), (14, 39), (21, 45))
+    elif name == "tally":
+        # A pocket abacus with three rows of sliding beads.
+        rounded(cr, INK, 3, 6, 50, 46, 7)
+        rounded(cr, "#b8663d", 3, 4, 50, 46, 7)
+        rounded(cr, "#fff7dc", 8, 9, 40, 36, 3)
+        for y, split, fill in ((16, 3, TEAL), (27, 1, AMBER), (38, 2, "#da6439")):
+            line(cr, INK, 2, (8, y), (48, y))
+            for i in range(4):
+                x = 13 + i * 7 + (9 if i >= split else 0)
+                rounded(cr, fill, x - 3, y - 4.5, 6, 9, 3)
+                disc(cr, "#fff7dc", x - .7, y - 1.8, .9)
     elif name == "power":
         color(cr, INK)
         cr.set_line_width(2)
@@ -285,7 +323,7 @@ button {
     background: transparent;
     border: 0;
     border-radius: 10px;
-    padding: 12px;
+    padding: 6px 12px;
     box-shadow: none;
     outline: none;
     transition: none;
@@ -301,7 +339,7 @@ button.power {
 }
 button.power:disabled { opacity: .53; }
 .heading { font-size: 13px; font-weight: bold; letter-spacing: 2px; color: #126c63; }
-.title { font-size: 21px; font-weight: bold; }
+.title { font-size: 19px; font-weight: bold; }
 .detail { color: #526963; }
 .key {
     font-size: 14px;
@@ -313,7 +351,8 @@ button.power:disabled { opacity: .53; }
     min-height: 25px;
 }
 .live { color: #126c63; font-weight: bold; }
-window.compact button.app { padding: 8px 4px; }
+button.full { opacity: .65; }
+window.compact button.app { padding: 6px 4px; }
 window.compact .title { font-size: 17px; }
 window.compact .detail, window.compact .live { font-size: 12px; }
 """
@@ -360,7 +399,13 @@ def desktop(session):
     def icon(name, size):
         area = Gtk.DrawingArea(valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER)
         area.set_size_request(size, size)
-        area.connect("draw", draw_icon, name)
+
+        def draw(widget, cr):
+            if name in APPS:
+                cr.scale(size / 56, size / 56)
+            draw_icon(widget, cr, name)
+
+        area.connect("draw", draw)
         return area
 
     def pack(box, child, expand=False):
@@ -435,10 +480,10 @@ def desktop(session):
                                halign=Gtk.Align.CENTER))
     column.set_margin_start(22)
     column.set_margin_end(22)
-    column.set_margin_top(32)
-    column.set_margin_bottom(28)
+    column.set_margin_top(18)
+    column.set_margin_bottom(16)
     heading = pack(column, Gtk.Box(spacing=12))
-    heading.set_margin_bottom(16)
+    heading.set_margin_bottom(10)
     pack(heading, label("APPLICATIONS", "heading"), True)
     count = pack(heading, label("", "detail"))
     buttons = {}
@@ -467,11 +512,11 @@ def desktop(session):
         pack(column, Gtk.Separator())
         button = button_for(app, column, title)
         button.get_style_context().add_class("app")
-        button.set_size_request(-1, 96)
+        button.set_size_request(-1, 68)
         row = Gtk.Box(spacing=16)
         rows.append(row)
         button.add(row)
-        pack(row, icon(app, 56))
+        pack(row, icon(app, 48))
         copy = pack(row, Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                                  spacing=3, valign=Gtk.Align.CENTER), True)
         pack(copy, label(title, "title", True))
@@ -486,11 +531,12 @@ def desktop(session):
         pack(running, icon("dot", 10))
         pack(running, label("Running", "live"))
         switch.add_named(running, "running")
+        switch.add_named(label("At limit", "detail"), "full")
         indicators[app] = switch
 
     pack(column, Gtk.Separator())
     footer = pack(column, Gtk.Box(spacing=12))
-    footer.set_margin_top(25)
+    footer.set_margin_top(12)
     notice = pack(footer, label("", "detail", True), True)
     power = button_for("shutdown", footer, "Power off")
     power.set_halign(Gtk.Align.END)
@@ -526,13 +572,19 @@ def desktop(session):
         for target, button in buttons.items():
             button.set_sensitive(not session.pending and state.allows(target))
             if target in APPS:
-                active = target in state.running
-                indicators[target].set_visible_child_name("running" if active else "available")
+                indicator = state.indicator(target)
+                indicators[target].set_visible_child_name(indicator)
+                style = button.get_style_context()
+                if indicator == "full":
+                    style.add_class("full")
+                else:
+                    style.remove_class("full")
                 title, _, shortcut = APPS[target]
-                status = "running" if active else f"press {shortcut} to open"
+                status = {"running": "running", "full": FULL_HINT,
+                          "available": f"press {shortcut} to open"}[indicator]
                 button.get_accessible().set_name(f"{title}, {status}")
         hint = "Esc closes each app." if state.running else ""
-        message = " ".join(state.notice.splitlines()) or hint
+        message = FULL_HINT if state.full else " ".join(state.notice.splitlines()) or hint
         notice.set_text(message)
         notice.set_tooltip_text(message or None)
         power.set_tooltip_text(hint or "Power off (Q)")

@@ -13,12 +13,16 @@ on launch failure too, since input waits for the next update after a request.
 The GLib watch exits the shell on socket loss or invalid state. The session
 remains responsible for enforcing single instances and safe shutdown.
 
-With the shell focused, **N** opens Field Notes, **F** opens Files and
-**T** opens Tasks. Clicking the checklist row sends the same
+With the shell focused, **N** opens Field Notes, **F** opens Files,
+**T** opens Tasks, **C** opens Convert and **A** opens Tally.
+Clicking the checklist row sends the same
 `{"action":"launch","app":"tasks"}` request as **T**.
-Running rows show status only. Click a visible app tile to use it and press
-**Esc** there to close it. **Q** and **Power off** work only with no running
-apps and no outstanding request.
+Running rows show status only. At three apps, including queued launches,
+the other rows read **At limit** and ignore clicks and shortcuts. This keeps
+each tile at least 320 px wide on the 1280 px output. Click a visible app
+tile to use it and press **Esc** there to close it. Once the supervisor
+releases that tile, choose any available row. **Q** and **Power off** work
+only with no running apps and no outstanding request.
 
 Run host tests from the repository root with
 `python3 -B -m unittest discover -s meridian/river/m10/shell`.
@@ -26,4 +30,5 @@ For guest verification, check the mapped marker, pointer and keyboard launches,
 blocked shutdown while any app is open, recovery on close and immediate exit
 on session disconnect. Check the launcher at 1280, 640, 426 and 320 px wide
 at 720 px tall. Below 420 px the footer stacks so the notice and power
-control each have their own line. Close a tile to check the wider layout returns.
+control each have their own line. Check that the landscape, five rows and
+footer stay visible together. Close a tile to check the wider layout returns.
