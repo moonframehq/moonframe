@@ -161,11 +161,25 @@ pub(super) fn act(vault: &VaultSession, message: &Value, today: &str) -> Result<
         )?
     } else if let Some(id) = message.get("finish").and_then(Value::as_str) {
         let abandon = message.get("abandon").and_then(Value::as_bool) == Some(true);
-        // The hold goes whatever happens: a failed finish must not keep the
-        // sweep off the wiki for good.
-        let finished = finish(vault, &mut runs, id, abandon, today);
+        if !runs
+            .iter()
+            .any(|run| run.id == id && run.status == "running")
+        {
+            return Err(Error::Invalid(format!("no wiki run {id} going")));
+        }
+        let finished = match finish(vault, &mut runs, id, abandon, today) {
+            Ok(finished) => finished,
+            // Fails closed: what the agent wrote is committed as the
+            // assistant's, for review; should that fail too, the hold stays,
+            // so the sweep never credits the agent's text to the person.
+            Err(error) => {
+                salvage(vault, &mut runs, id, &error.to_string())?;
+                save(&root, &mut runs)?;
+                vault.hold_wiki(false);
+                return Err(error);
+            },
+        };
         vault.hold_wiki(false);
-        let finished = finished?;
         let _ = vault.absorb_external();
         finished
     } else if let Some(back) = message.get("file_back") {
@@ -203,14 +217,23 @@ fn begin(
         return Err(Error::Invalid("a run needs a title".to_string()));
     }
     let now = now_ms();
-    for run in runs.iter_mut().filter(|run| run.status == "running") {
-        if now.saturating_sub(run.started_ms) < RUN_TIMEOUT_MS && vault.wiki_held() {
+    let going: Vec<String> = runs
+        .iter()
+        .filter(|run| run.status == "running")
+        .map(|run| run.id.clone())
+        .collect();
+    for id in going {
+        let run = runs.iter().find(|run| run.id == id);
+        if let Some(run) = run
+            && now.saturating_sub(run.started_ms) < RUN_TIMEOUT_MS
+            && vault.wiki_held()
+        {
             return Err(Error::Invalid(format!(
                 "the {} run \"{}\" is still going",
                 run.op, run.title
             )));
         }
-        run.status = "interrupted".to_string();
+        salvage(vault, runs, &id, "it never finished")?;
     }
     // What was changed elsewhere before the run is not the run's.
     vault.absorb_external()?;
@@ -337,6 +360,80 @@ fn finish(
     }
     .to_string();
     Ok(json!({ "record": summary(run) }))
+}
+
+/// Runs still marked going as the vault opens were cut short by the app
+/// quitting: what they wrote is the assistant's, kept for review.
+pub(super) fn recover(vault: &VaultSession) {
+    let root = vault.root().to_path_buf();
+    let mut runs = load(&root);
+    let going: Vec<String> = runs
+        .iter()
+        .filter(|run| run.status == "running")
+        .map(|run| run.id.clone())
+        .collect();
+    if going.is_empty() {
+        return;
+    }
+    let mut failed = false;
+    for id in going {
+        failed |= salvage(vault, &mut runs, &id, "the app quit").is_err();
+    }
+    // Until it is recorded, the sweep must not take it for the person's.
+    vault.hold_wiki(failed);
+    let _ = save(&root, &mut runs);
+}
+
+/// A run that did not finish: everything it may write that differs from
+/// the last commit, committed as the assistant's and left for review, with
+/// no log entry and no proposals.
+fn salvage(vault: &VaultSession, runs: &mut [Run], id: &str, why: &str) -> Result<(), Error> {
+    let Some(run) = runs.iter_mut().find(|run| run.id == id) else {
+        return Ok(());
+    };
+    let _ = fs::remove_dir_all(vault.root().join(PROPOSALS).join(id));
+    let history = history(vault)?;
+    let head = history.head_oid()?;
+    let mut pages = Vec::new();
+    for path in history.dirty_paths()? {
+        if !wiki::agent_writes(&path) || !crate::is_note(&path) {
+            continue;
+        }
+        let before = match &head {
+            Some(head) => history.read(head, &path)?.is_some(),
+            None => false,
+        };
+        let after = vault.root().join(&path).exists();
+        let change = match (before, after) {
+            (false, _) => "added",
+            (true, false) => "deleted",
+            (true, true) => "modified",
+        };
+        pages.push(Touched {
+            path,
+            change: change.to_string(),
+        });
+    }
+    let paths: Vec<&str> = pages.iter().map(|page| page.path.as_str()).collect();
+    let message = format!("{} (cut short)", wiki::commit_message(&run.op, &run.title));
+    run.commit = if paths.is_empty() {
+        None
+    } else {
+        vault.commit_run(&paths, Actor::Assistant, &message)?
+    };
+    run.parent = head;
+    run.status = if run.commit.is_some() {
+        "review"
+    } else {
+        "interrupted"
+    }
+    .to_string();
+    run.pages = pages;
+    run.proposals.clear();
+    run.warnings.push(format!(
+        "The run was cut short ({why}): what it wrote is kept as the assistant's, for you to review."
+    ));
+    Ok(())
 }
 
 /// The pages the agent proposed under the run's folder, each against the
@@ -556,7 +653,9 @@ fn take_back(
     for proposal in run.proposals.iter().filter(|proposal| proposal.applied) {
         revert(&proposal.path, &run.accepted, &run.accept_parent)?;
     }
-    if let Some(log) = read(vault, "log.md")? {
+    if run.entry.is_empty() {
+        // A run cut short left no entry.
+    } else if let Some(log) = read(vault, "log.md")? {
         match wiki::remove_log_entry(&log, &run.entry) {
             Some(without) => {
                 vault.write_unrecorded("log.md", &without, None)?;

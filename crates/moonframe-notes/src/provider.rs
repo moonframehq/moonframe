@@ -194,6 +194,8 @@ impl Provider {
         let opened = VaultSession::open(&root, &index_file);
         match opened {
             Ok(vault) => {
+                #[cfg(feature = "history")]
+                wiki::recover(&vault);
                 self.watch = Watch::start(vault.root()).ok();
                 self.vault = Some(vault);
                 self.reason = None;
@@ -521,7 +523,8 @@ impl Provider {
             let key = (from.to_string(), id.clone());
             // A diff shows text a person may since have removed: only their
             // own editors may read it.
-            if watch.get("kind").and_then(Value::as_str) == Some("diff") && self.automated(from) {
+            let kind = watch.get("kind").and_then(Value::as_str);
+            if matches!(kind, Some("diff" | "wiki-run")) && self.automated(from) {
                 send(
                     host,
                     from,

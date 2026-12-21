@@ -156,12 +156,14 @@ impl Allow {
 }
 
 /// Whether an [`Allow::Within`] run's `call` goes without asking: a look
-/// inside its folder (a search naming no path searches the folder), or an
-/// edit whose every file is one it may change.
+/// at paths it names inside its folder (one naming none, whose reach is
+/// unknown, is refused), or an edit whose every file is one it may change.
 fn within_covers(call: &Call<'_>, within: &crate::within::Within) -> bool {
     match call.kind {
         Some("think") => true,
-        Some("read" | "search") => call.paths.iter().all(|path| within.reads(path)),
+        Some("read" | "search") => {
+            !call.paths.is_empty() && call.paths.iter().all(|path| within.reads(path))
+        },
         Some("edit" | "delete") => call.targets.is_some_and(|named| {
             let mut paths = call.paths.iter().chain(named).peekable();
             paths.peek().is_some() && paths.all(|path| within.writes(path))
@@ -446,7 +448,7 @@ mod tests {
         assert!(allow.covers_call(&edit(&page), &scope));
         assert!(!allow.covers_call(&edit(&mine), &scope));
         assert!(allow.covers_call(&call("read", &mine, None), &scope));
-        assert!(allow.covers_call(&call("search", &none, None), &scope));
+        assert!(!allow.covers_call(&call("search", &none, None), &scope));
         assert!(!allow.covers_call(&call("read", &outside, None), &scope));
         assert!(!allow.covers_call(&call("execute", &none, Some("rm -rf wiki")), &scope));
         // A patch naming a person's note beside a wiki page is refused whole.

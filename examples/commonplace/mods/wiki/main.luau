@@ -299,7 +299,7 @@ local function review_dialog(state: State): Element
 	local run: any = state.views.review or {}
 	local body: { Element } = {}
 	for _, warning in run.warnings or {} do
-		table.insert(body, ui.row { gap = "small", ui.icon { "triangle-alert", tone = "warning", size = "small" }, ui.text { warning, size = "small", wrap = true } })
+		table.insert(body, ui.text { `⚠ {warning}`, tone = "warning", size = "small" })
 	end
 	for _, page in run.pages or {} do
 		table.insert(body, diff_view { path = page.path, status = CHANGE[page.change] or "M", hunks = hunks(page.diff or {}) })

@@ -336,4 +336,16 @@ fn only_a_persons_editor_runs_the_wiki() {
     );
     let answer = last(&seen, "agent", |msg| msg["reply"] == "a").unwrap();
     assert_eq!(answer["ok"], false);
+    // A run's diffs hold text a person may since have removed.
+    ask(
+        &mut provider,
+        &host,
+        "agent",
+        json!({ "watch": { "id": "run", "kind": "wiki-run", "run": "w1" } }),
+    );
+    let data = view(&seen, "agent", "run").unwrap();
+    assert!(
+        data["error"].as_str().unwrap().contains("editors"),
+        "{data}"
+    );
 }
