@@ -22,9 +22,9 @@ def matches_rows(first, second):
 
 
 def checklist(rgb, done):
-    # The fixed 1280 x 720 proof has three 54px rows. Require three inked
+    # The fixed 1280 x 720 proof has three 52px rows. Require three inked
     # labels and the correct teal fill in each checkbox before comparing.
-    for index, y in enumerate((273, 327, 381)):
+    for index, y in enumerate((273, 325, 377)):
         fills = strokes = 0
         for line in range(y - 9, y + 10):
             row = line * boot.STRIDE

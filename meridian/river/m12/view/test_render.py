@@ -367,6 +367,53 @@ class DurableSceneTests(unittest.TestCase):
         ack(editor, [task("Coffee")])
         self.assertFalse(editor.busy)
 
+    def test_last_slot_pauses_newer_edit_until_clear(self):
+        editor = loaded([task("Last"), button()])
+        editor.submit("field")
+        editor.next_packet()
+        editor.change("field", "N")
+        editor.change("field", "Next")
+        editor.click("action")
+        ack(editor, [task(disabled=True), button()])
+        self.assertEqual(editor.displayed_value("field"), "Next")
+        self.assertFalse(editor.submit("field"))
+        self.assertEqual(json.loads(editor.next_packet())["event"], "click")
+        ack(editor, [task(), button()])
+        self.assertEqual(json.loads(editor.next_packet()), {
+            "event": "change", "target": "field", "value": "Next", "revision": 2,
+        })
+        ack(editor, [task("Next"), button()])
+        self.assertTrue(editor.submit("field"))
+
+    def test_paused_invalid_paste_allows_clear_but_never_sends(self):
+        editor = loaded([task("Last"), button()])
+        editor.submit("field")
+        editor.next_packet()
+        draft = "é" * 150
+        self.assertFalse(editor.change("field", draft))
+        ack(editor, [task(disabled=True), button()])
+        self.assertEqual(editor.displayed_value("field"), draft)
+        self.assertTrue(editor.click("action"))
+        editor.next_packet()
+        ack(editor, [task(), button()])
+        self.assertEqual(editor.displayed_value("field"), draft)
+        self.assertIsNone(editor.next_packet())
+        self.assertFalse(editor.submit("field"))
+
+    def test_removed_input_forgets_paused_text(self):
+        editor = loaded([task("Last"), button()])
+        editor.submit("field")
+        editor.next_packet()
+        editor.change("field", "Next")
+        ack(editor, [task(disabled=True), button()])
+        self.assertIsNone(editor.next_packet())
+        for children in ([button()], [task(), button()]):
+            editor.click("action")
+            editor.next_packet()
+            ack(editor, children)
+        self.assertEqual(editor.displayed_value("field"), "")
+        self.assertIsNone(editor.next_packet())
+
     def test_invalid_later_paste_preserves_preceding_batch(self):
         editor = loaded([task()])
         editor.change("field", "Tea")

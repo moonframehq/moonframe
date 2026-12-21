@@ -39,6 +39,11 @@ by input. Clicks and submissions separate batches. Queued actions are
 rechecked against each reply. A rejected request cancels dependent
 activations, displays the error and keeps the latest draft editable.
 A failed submit restores the previous value unless newer edits exist.
+If an edit arrives while the last task is saving, the disabled input
+keeps the newer draft locally. Clearing completed tasks frees a slot
+and sends the edit to the worker. The user still has to submit it.
+Removing the input discards that draft.
+
 Escape and window-manager close wait for outstanding requests. A rejection
 during that wait cancels close. Closing never submits a draft by itself.
 

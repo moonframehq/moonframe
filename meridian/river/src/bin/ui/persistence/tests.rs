@@ -103,7 +103,7 @@ fn legacy_tasks_reopen_and_drafts_never_reach_disk() -> io::Result<()> {
     )?;
     assert!(stale["state"].is_null());
     assert_ne!(stale["error"], "");
-    let first = target(&added, "checkbox")?;
+    let first = target(&added["children"][3], "checkbox")?;
     let toggled = send(
         &mut host,
         json!({"event":"click","revision":2,"target":first}),
@@ -117,6 +117,33 @@ fn legacy_tasks_reopen_and_drafts_never_reach_disk() -> io::Result<()> {
     );
     let scene = frame(&home.open("tasks")?, true)?;
     assert_eq!(scene["children"], toggled["children"]);
+    Ok(())
+}
+
+#[test]
+fn queued_clear_survives_adding_a_row() -> io::Result<()> {
+    let home = Home::new()?;
+    home.seed(br#"[["First",true]]"#)?;
+    let mut host = home.open("tasks")?;
+    let before = edit(&mut host, "Next")?;
+    let clear = before["children"]
+        .as_array()
+        .and_then(|children| {
+            children
+                .iter()
+                .find(|item| item["label"] == "Clear completed")
+        })
+        .ok_or(io::ErrorKind::InvalidData)?;
+    assert_eq!(clear["disabled"], false);
+    let after = submit(&mut host)?;
+    let cleared = send(
+        &mut host,
+        json!({
+            "event": "click", "target": clear["target"], "revision": after["revision"],
+        }),
+    )?;
+    assert_eq!(cleared["state"], "saved");
+    assert_eq!(fs::read(home.file())?, br#"[["Next",false]]"#);
     Ok(())
 }
 

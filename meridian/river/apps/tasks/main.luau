@@ -90,13 +90,16 @@ return mod {
             },
             ui.button { "Add", class = "primary", msg = { action = "add" }, disabled = full or not valid },
         }
+        -- Keep Clear at one scene path while an Add is in flight.
+        local rows = {}
         for i, row in ipairs(s.rows) do
-            table.insert(panel, ui.button {
+            table.insert(rows, ui.button {
                 row.label,
                 class = "check",
                 msg = { action = "toggle:" .. i, done = row.done, id = row.id },
             })
         end
+        table.insert(panel, ui.column(rows))
         table.insert(panel, ui.button {
             "Clear completed",
             class = "danger",

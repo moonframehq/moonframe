@@ -234,6 +234,7 @@ class Editor:
         self.pending = None
         self.queue = []
         self.drafts = {}
+        self.paused = {}
         self.ready = False
         self.warning = ""
 
@@ -364,14 +365,27 @@ class Editor:
             for item in self.queue
         ):
             self.cancel_actions("Input unavailable. Submission cancelled.")
+        # A submit can fill the last slot while the next edit is already
+        # visible. Keep that text local until the same input is enabled.
+        # Unlike an invalid active draft, it must not block Clear.
+        for item in self.queue:
+            if item.event == "change" and not item.allowed(scene):
+                self.paused[item.target] = item.value
         self.queue = [item for item in self.queue if item.allowed(scene)]
-        self.drafts = {
-            target: value for target, value in self.drafts.items()
-            if Action(target, "change").allowed(scene)
-        }
+        for target in list(self.drafts):
+            if not Action(target, "change").allowed(scene):
+                self.paused[target] = self.drafts.pop(target)
+        for target in list(self.paused):
+            node = scene.targets.get(target)
+            if not node or node["kind"] != "input":
+                del self.paused[target]
+            elif not node["disabled"]:
+                self.change(target, self.paused.pop(target))
         return not first and not scene.error
 
     def displayed_value(self, target):
+        if target in self.paused:
+            return self.paused[target]
         if target in self.drafts:
             return self.drafts[target]
         for item in reversed(self.queue):
