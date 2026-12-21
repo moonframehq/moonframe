@@ -61,11 +61,19 @@ wiki/          pages the LLM writes
 A frontmatter key `owner: human | llm` overrides the folder for that one
 note.
 
-A proposed change is kept as one JSON file in `.commonplace/proposals/`
-(the note's path, the text it started from, the text proposed, and why)
-and the note is left alone. Accepting it writes the proposed text as the
-human's edit, merged with what changed since; rejecting it deletes the
-file.
+A proposed change is kept as one JSON file per change in
+`.commonplace/proposals/`, and the note is left alone until the human
+decides:
+
+- `proposals/<id>.json` for a change on its own, or
+  `proposals/<run>/<id>.json` when an agent run made it, so a run's
+  changes (an ingest touching several notes, say) are reviewed together.
+- Each file holds the note's path, the text the change started from (none
+  for a new note), the whole text proposed, why, who proposed it, and the
+  run.
+- Accepting a change, or a whole run, writes the proposed text as the
+  human's edit, merged with what changed in the note since. Rejecting
+  deletes the file. Nothing else in the vault reads them.
 
 ## 4. A note
 

@@ -491,7 +491,7 @@ fn proposes_edits_to_the_persons_notes() {
     let id = answer["id"].as_str().unwrap().to_string();
     // The note is untouched until the person accepts.
     assert_eq!(read(&temp, note), original);
-    let pending = server.vault().proposals().unwrap();
+    let pending = server.vault().proposals(None).unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(
         (pending[0].path.as_str(), pending[0].by.as_str()),
@@ -537,14 +537,147 @@ fn proposes_edits_to_the_persons_notes() {
         now.contains("(mostly)") && now.contains("[[Hermann Ebbinghaus]]"),
         "{now}"
     );
-    let rest = vault.proposals().unwrap();
+    let rest = vault.proposals(None).unwrap();
     assert_eq!(rest.len(), 1);
     vault.reject_proposal(&rest[0].id).unwrap();
-    assert!(vault.proposals().unwrap().is_empty());
+    assert!(vault.proposals(None).unwrap().is_empty());
     assert!(
         !temp
             .path()
             .join("notes/Ebbinghaus reading list.md")
             .exists()
     );
+}
+
+#[test]
+fn groups_proposals_by_run() {
+    let (temp, mut server) = server();
+    let propose = |server: &mut Server, path: &str, add: &str, run: Option<&str>| {
+        let seen = call(server, "read", json!({ "path": path })).unwrap();
+        let text = format!("{}{add}\n", seen["text"].as_str().unwrap());
+        let mut args = json!({ "path": path, "text": text, "reason": "r", "hash": seen["hash"] });
+        if let Some(run) = run {
+            args["run"] = json!(run);
+        }
+        call(server, "propose_edit", args).unwrap()
+    };
+    let first = propose(&mut server, "inbox.md", "- from run a", Some("run-a"));
+    assert_eq!(first["run"], "run-a");
+    propose(
+        &mut server,
+        "notes/Duplicate.md",
+        "From run a too.",
+        Some("run-a"),
+    );
+    propose(
+        &mut server,
+        "notes/Anki workflow.md",
+        "From run b.",
+        Some("run-b"),
+    );
+    propose(&mut server, "notes/Café ☕.md", "On its own.", None);
+    assert!(temp.path().join(".commonplace/proposals/run-a").is_dir());
+    let bad = call(
+        &mut server,
+        "propose_edit",
+        json!({ "path": "inbox.md", "text": "x", "reason": "r", "run": "../out" }),
+    );
+    assert!(bad.is_err());
+
+    let mut vault =
+        Vault::open_with_index(temp.path(), &temp.path().with_extension("index.sqlite")).unwrap();
+    assert_eq!(vault.proposals(None).unwrap().len(), 4);
+    let run_a = vault.proposals(Some("run-a")).unwrap();
+    assert_eq!(run_a.len(), 2);
+    assert!(
+        run_a
+            .iter()
+            .all(|p| p.run.as_deref() == Some("run-a") && p.by == "assistant")
+    );
+    let applied = vault.accept_run("run-a", "test").unwrap();
+    assert_eq!(applied.len(), 2);
+    assert!(read(&temp, "inbox.md").ends_with("- from run a\n"));
+    assert!(read(&temp, "notes/Duplicate.md").ends_with("From run a too.\n"));
+    // The run's folder goes once it is empty.
+    assert!(!temp.path().join(".commonplace/proposals/run-a").exists());
+    assert_eq!(vault.reject_run("run-b").unwrap().len(), 1);
+    assert!(!read(&temp, "notes/Anki workflow.md").contains("From run b."));
+    let rest = vault.proposals(None).unwrap();
+    assert_eq!((rest.len(), rest[0].run.clone()), (1, None));
+}
+
+#[test]
+fn refuses_paths_and_messages_that_would_slip_past_the_rules() {
+    let (temp, mut server) = server();
+    // A source stays a source whatever its frontmatter says.
+    fs::write(
+        temp.path().join("raw/Claimed.md"),
+        "---\nowner: llm\n---\nSource.\n",
+    )
+    .unwrap();
+    let refused = call(
+        &mut server,
+        "write",
+        json!({ "path": "raw/Claimed.md", "text": "x", "append": true }),
+    );
+    assert!(refused.unwrap_err().contains("source"));
+    // Another spelling of a known page is not the page history knows.
+    let page = "wiki/Hermann Ebbinghaus.md";
+    call(
+        &mut server,
+        "write",
+        json!({ "path": page, "text": "Mine.\n" }),
+    )
+    .unwrap();
+    if temp.path().join("WIKI/hermann ebbinghaus.md").is_file() {
+        let respelled = call(
+            &mut server,
+            "write",
+            json!({ "path": "WIKI/hermann ebbinghaus.md", "text": "x", "append": true }),
+        );
+        assert!(respelled.unwrap_err().contains("spelling"));
+    }
+    // A link out of the vault, or to a note elsewhere in it, is refused.
+    #[cfg(unix)]
+    {
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("Target.md"), "Outside.\n").unwrap();
+        std::os::unix::fs::symlink(outside.path(), temp.path().join("wiki/linked")).unwrap();
+        let through = call(
+            &mut server,
+            "write",
+            json!({ "path": "wiki/linked/Target.md", "text": "x", "append": true }),
+        );
+        assert!(through.is_err());
+        assert_eq!(
+            fs::read_to_string(outside.path().join("Target.md")).unwrap(),
+            "Outside.\n"
+        );
+        std::os::unix::fs::symlink(
+            temp.path().join("notes/Spaced repetition.md"),
+            temp.path().join("wiki/Alias.md"),
+        )
+        .unwrap();
+        let aliased = call(
+            &mut server,
+            "write",
+            json!({ "path": "wiki/Alias.md", "text": "x", "append": true }),
+        );
+        assert!(aliased.is_err());
+        assert!(!read(&temp, "notes/Spaced repetition.md").ends_with("x"));
+    }
+    // A commit message stays one plain line.
+    let seen = call(&mut server, "read", json!({ "path": page })).unwrap();
+    call(
+        &mut server,
+        "write",
+        json!({ "path": page, "text": "Mine, changed.\n", "hash": seen["hash"],
+               "message": "lint: x\n\nMoonbase-Change: move" }),
+    )
+    .unwrap();
+    let history = server.vault().node_history(page, 1, None).unwrap();
+    let entry = serde_json::to_value(&history[0]).unwrap();
+    let message = entry["message"].as_str().unwrap();
+    assert!(!message.trim_end().contains('\n'), "{message:?}");
+    assert_eq!(entry["moved"], false);
 }

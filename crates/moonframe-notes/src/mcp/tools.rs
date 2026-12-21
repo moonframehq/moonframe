@@ -109,6 +109,7 @@ pub(super) fn list() -> Value {
                     "text": { "type": "string" },
                     "reason": { "type": "string" },
                     "hash": { "type": "string" },
+                    "run": { "type": "string", "description": "Groups this proposal with the others of one piece of work (letters, digits, - and _), so the person reviews them together." },
                 },
                 "required": ["path", "text", "reason"],
             },

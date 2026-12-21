@@ -19,7 +19,8 @@
 //! commonplace mcp                (an MCP server over stdio for outside agents; see AGENTS.md)
 //! commonplace query [--type T] [--tag T] [--property K [--value V]] [--folder F]
 //! commonplace lint [FOLDER]      (orphans, unresolved links, ambiguous titles)
-//! commonplace proposals | accept ID | reject ID   (edits agents proposed to your notes)
+//! commonplace proposals [RUN] | accept ID | reject ID | accept-run RUN | reject-run RUN
+//!     edits agents proposed to your notes, one by one or by the run that made them
 //! ```
 
 use {
@@ -67,7 +68,7 @@ fn main() -> ExitCode {
     let by_title = take(&mut args, "--by-title");
     let Some(command) = args.first().cloned() else {
         eprintln!(
-            "usage: commonplace [--vault DIR] <scan|search|switch|backlinks|outgoing|mentions|info|unresolved|orphans|lint|query|tags|tasks|list|read|rename|import|proposals|accept|reject|mcp|bench> ..."
+            "usage: commonplace [--vault DIR] <scan|search|switch|backlinks|outgoing|mentions|info|unresolved|orphans|lint|query|tags|tasks|list|read|rename|import|proposals|accept|accept-run|reject|reject-run|mcp|bench> ..."
         );
         return ExitCode::from(2);
     };
@@ -153,9 +154,11 @@ fn run(
             "ambiguous": index.ambiguous(limit)?,
         })),
         "query" => json(index.query(filter, offset, limit)?),
-        "proposals" => json(vault.proposals()?),
+        "proposals" => json(vault.proposals(Some(first).filter(|run| !run.is_empty()))?),
         "accept" => json(vault.accept_proposal(first, &stamp())?),
+        "accept-run" => json(vault.accept_run(first, &stamp())?),
         "reject" => json(vault.reject_proposal(first)?),
+        "reject-run" => json(vault.reject_run(first)?),
         "tags" => json(index.tags()?),
         "tasks" => json(index.tasks(all, offset, limit)?),
         "list" => json(index.list(

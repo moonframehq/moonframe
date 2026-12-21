@@ -3,7 +3,7 @@
 
 use {
     super::{Args, Server},
-    crate::{Actor, Owner, Saved, digest, parse, stem, vault_file},
+    crate::{Actor, MAX_FILE, Owner, Saved, digest, parse, stem, vault_file},
     serde_json::{Value, json},
 };
 
@@ -18,16 +18,55 @@ pub(super) fn may_write(owner: Owner, exists: bool) -> bool {
 
 impl Server {
     /// The note at `path` on disk, if any, and who owns it: its folder's
-    /// owner, or its frontmatter's `owner:`.
+    /// owner, or its frontmatter's `owner:`, except that a source stays a
+    /// source whatever it says. Refused when `path` leads through a link,
+    /// or names a note the index does not know by that spelling (another
+    /// case on a case-insensitive disk, or one too large to index), whose
+    /// history and locks could not be found.
     fn owned(&self, path: &str) -> Result<(Option<String>, Owner), String> {
-        vault_file(self.vault.root(), path).map_err(|e| e.to_string())?;
+        let root = self.vault.root();
+        vault_file(root, path).map_err(|e| e.to_string())?;
+        crate::attachments::plain_path(root, path).map_err(|e| e.to_string())?;
+        let by_folder = Owner::of_path(path);
         match self.vault.read(path) {
             Ok(text) => {
-                let owner = parse(path, &text).owner;
+                let known = self.vault.index().info(path).map_err(|e| e.to_string())?;
+                if known.is_none() {
+                    return Err(format!(
+                        "{path} is not a note the vault knows by that spelling: search for it and use its path"
+                    ));
+                }
+                let owner = match by_folder {
+                    Owner::Source => Owner::Source,
+                    _ => parse(path, &text).owner,
+                };
                 Ok((Some(text), owner))
             },
-            Err(crate::Error::NotFound(_)) => Ok((None, Owner::of_path(path))),
+            Err(crate::Error::NotFound(_)) => Ok((None, by_folder)),
             Err(e) => Err(e.to_string()),
+        }
+    }
+
+    /// Refuses to judge an edit of `path` when history does not hold it as
+    /// it is on disk (`current`): its locks would then miss what the person
+    /// wrote.
+    fn recorded(&self, path: &str, current: &str) -> Result<(), String> {
+        let Some(history) = self.vault.history() else {
+            return Ok(());
+        };
+        let fail = |e: crate::Error| e.to_string();
+        let recorded = match history.head_oid().map_err(fail)? {
+            Some(head) if !history.log_path(path, 1, None).map_err(fail)?.is_empty() => {
+                history.read(&head, path).map_err(fail)?
+            },
+            _ => None,
+        };
+        if recorded.as_deref() == Some(current) {
+            Ok(())
+        } else {
+            Err(format!(
+                "{path} is not in history as it is on disk, so whose text it is cannot be judged"
+            ))
         }
     }
 
@@ -65,6 +104,9 @@ impl Server {
                 ),
             });
         }
+        if text.len() as u64 > MAX_FILE {
+            return Err(format!("too large: a note holds at most {MAX_FILE} bytes"));
+        }
         let Some(current) = current else {
             let created = self
                 .vault
@@ -92,12 +134,18 @@ impl Server {
             .then(|| crate::merge(&base, &after, &current))
             .flatten();
         let landing = merged.as_deref().unwrap_or(&after);
+        if landing.len() as u64 > MAX_FILE {
+            return Err(format!("too large: a note holds at most {MAX_FILE} bytes"));
+        }
+        self.recorded(path, &current)?;
         let locks = self.vault.node_locks(path).map_err(|e| e.to_string())?;
         locks
             .check_edit(path, &current, landing)
             .map_err(|e| format!("{e}: the person wrote that; propose_edit to change it"))?;
         let message = args
             .optional("message")
+            .map(|message| one_line(&message))
+            .filter(|message| !message.is_empty())
             .unwrap_or_else(|| format!("Edit {}", stem(path)));
         let stamp = chrono::Local::now().format("%Y-%m-%d %H%M").to_string();
         let saved = self
@@ -144,12 +192,38 @@ impl Server {
         }
         let proposal = self
             .vault
-            .propose(path, text, base.as_deref(), reason, Actor::Assistant.key())
+            .propose(
+                path,
+                text,
+                base.as_deref(),
+                reason,
+                Actor::Assistant.key(),
+                args.optional("run").as_deref(),
+            )
             .map_err(|e| e.to_string())?;
         Ok(json!({
             "id": proposal.id,
+            "run": proposal.run,
             "path": proposal.path,
             "status": "proposed: the note is unchanged until the person accepts it",
         }))
     }
+}
+
+/// An agent's commit message as one plain line of at most 120 characters,
+/// so it cannot add trailers (such as the one marking a move) or forge
+/// another commit's look.
+fn one_line(message: &str) -> String {
+    let flat: String = message
+        .chars()
+        .map(|c| {
+            if c.is_control() {
+                ' '
+            } else {
+                c
+            }
+        })
+        .take(120)
+        .collect();
+    flat.split_whitespace().collect::<Vec<_>>().join(" ")
 }

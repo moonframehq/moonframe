@@ -34,7 +34,7 @@ Then use its tools instead of reading and writing the files yourself:
 - **Find** with `search` (words, "phrases", `tag:` `type:` `path:` `owner:` filters), `query` (notes by `type`, `tag`, `property` and `value`; with no filter it lists the types and tags there are), `backlinks` (who links to a note, and who mentions it without a link) and `tasks`.
 - **Read** with `read`: a path, or a title as a `[[link]]` writes it. It tells you the note's `owner`, whether you may write it, and its `hash`.
 - **Write** your own notes (`wiki/`, `index.md`, `log.md`, and new files in `raw/`) with `write`. Pass the `hash` from `read` when you change a note: edits made since are merged, never lost. Add a `log.md` entry with `append`. Give each write a `message` such as `ingest: Make It Stick`; it becomes the history's commit message.
-- **Propose** a change to anything else with `propose_edit`: the whole new text and a one-line reason. The note stays as it is until the person accepts it (`commonplace proposals`, `commonplace accept ID`, `commonplace reject ID`).
+- **Propose** a change to anything else with `propose_edit`: the whole new text and a one-line reason, and a `run` name to group the proposals of one piece of work. The note stays as it is until the person accepts it (`commonplace proposals [RUN]`, `commonplace accept ID` or `accept-run RUN`, `commonplace reject ID` or `reject-run RUN`).
 - **Lint** with `lint`: orphan wiki pages, links to pages that don't exist yet, and titles several notes share. Judge contradictions and stale claims yourself.
 
 A write is refused when it would rewrite or drop what the person wrote, even in `wiki/`: text that was there before the vault's history began counts as theirs. Add beside it, or propose the change.
