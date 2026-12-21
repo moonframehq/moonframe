@@ -8959,6 +8959,7 @@ dependencies = [
 name = "moonframe-torrent"
 version = "1.10.0"
 dependencies = [
+ "chrono",
  "getrandom 0.4.3",
  "memchr",
  "moonframe-core",

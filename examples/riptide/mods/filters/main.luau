@@ -1,7 +1,13 @@
 -- The filters: status, categories, tags and trackers, each with its count.
--- A click sends the filter to the torrent provider, which keeps it.
+-- A click sends the filter to the torrent provider, which keeps it. Rows
+-- dragged from the list onto a category or tag set it; a right-click
+-- starts, stops or removes everything in a filter (removing through the
+-- toolbar's dialog, with its seeding warning).
 
+local context_menu = use "context-menu"
 local sidebar = use "sidebar"
+
+local PROVIDER = "provider:torrent"
 
 type State = { folded: { [string]: boolean } }
 
@@ -37,6 +43,12 @@ return mod<<State>> {
 	update = function(state, msg)
 		if type(msg) == "table" and msg.toggle then
 			state.folded[msg.toggle] = not state.folded[msg.toggle]
+		elseif type(msg) == "table" and msg.remove_all then
+			-- Check what the filter lists, then the toolbar's dialog asks.
+			return state, {
+				{ to = PROVIDER, msg = { check_filter = msg.remove_all, menu = false } },
+				{ to = "toolbar", msg = "remove" },
+			}
 		end
 		return state
 	end,
@@ -63,14 +75,34 @@ return mod<<State>> {
 					continue
 				end
 				local selected = chosen.kind == group.kind and chosen.id == item.id
-				table.insert(section, ui.item {
+				local filter = { kind = group.kind, id = item.id }
+				local menu_id = `filter:{group.kind}:{item.id}`
+				local row = ui.item {
 					item.label,
 					detail = detail(group.kind, item),
 					badge = tostring(item.count),
 					selected = selected,
-					msg = { filter = { kind = group.kind, id = item.id } },
-					to = "provider:torrent",
-				})
+					msg = { filter = filter },
+					to = PROVIDER,
+				}
+				row = context_menu {
+					open = torrent.list and torrent.list.menu == menu_id,
+					context = { menu = menu_id },
+					dismiss = { menu = false },
+					to = PROVIDER,
+					items = {
+						{ id = "start", label = `Start all in {item.label}`, icon = "play", msg = { start = { filter = filter } } },
+						{ id = "stop", label = `Stop all in {item.label}`, icon = "pause", msg = { stop = { filter = filter } } },
+						"separator",
+						{ id = "remove", label = "Remove all…", icon = "trash-2", danger = true, msg = { remove_all = filter }, to = "filters" },
+					},
+					row,
+				}
+				-- Torrents dragged here take the category or the tag.
+				if group.kind == "category" or (group.kind == "tag" and item.id ~= "") then
+					row = ui.column { gap = "none", accept = { drop_on = filter }, to = PROVIDER, row }
+				end
+				table.insert(section, row)
 			end
 			-- Status always shows; the others only once they hold something.
 			if group.kind == "status" or #section > 0 then

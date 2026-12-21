@@ -56,7 +56,7 @@ fn torrent(index: usize, tick: usize) -> Value {
 }
 
 /// A full answer with `count` torrents.
-fn full(count: usize) -> Value {
+pub(crate) fn full(count: usize) -> Value {
     let torrents: Map<String, Value> = (0..count)
         .map(|index| (format!("{index:040x}"), torrent(index, 0)))
         .collect();
@@ -72,7 +72,7 @@ fn full(count: usize) -> Value {
 
 /// A delta as qBittorrent sends one a second: the speeds of the torrents
 /// moving, here one in ten.
-fn delta(count: usize, tick: usize) -> Value {
+pub(crate) fn delta(count: usize, tick: usize) -> Value {
     let torrents: Map<String, Value> = (0..count)
         .filter(|index| index % 10 == tick % 10)
         .map(|index| {

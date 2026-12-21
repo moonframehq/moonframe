@@ -25,6 +25,7 @@ local icon_button = use "icon-button"
 local riptide_create = use "riptide-create"
 local manage = use "riptide-manage"
 local search = use "search-field"
+local search_help = use "riptide-search-help"
 
 type State = {
 	query: string,
@@ -606,6 +607,7 @@ return mod<<State>> {
 				change = "query",
 				cancel = "clear",
 			},
+			search_help {},
 			icon_button {
 				icon = "rotate-ccw",
 				tooltip = "Reconnect to qBittorrent",

@@ -6,6 +6,7 @@ use {
     crate::{
         format,
         model::{STATUSES, Torrent},
+        search::Search,
         sync::Maindata,
     },
     serde_json::{Map, Value, json},
@@ -136,42 +137,59 @@ fn trackers(data: &Maindata, all: &[Torrent]) -> Vec<Value> {
     out
 }
 
-/// Whether `torrent` passes the filter and the search.
-pub(crate) fn shown(data: &Maindata, choice: &Choice, torrent: &Torrent) -> bool {
-    let passes = match choice.filter_kind.as_str() {
-        "category" => torrent.category == choice.filter_id,
-        "tag" if choice.filter_id.is_empty() => torrent.tags.is_empty(),
-        "tag" => torrent.tags.contains(&choice.filter_id),
+/// The filter and the search, read once for a pass over the list.
+pub(crate) struct Filter<'a> {
+    data: &'a Maindata,
+    choice: &'a Choice,
+    search: Search,
+}
+
+impl<'a> Filter<'a> {
+    pub(crate) fn new(data: &'a Maindata, choice: &'a Choice) -> Self {
+        Self {
+            data,
+            choice,
+            search: Search::new(&choice.query, data, crate::now()),
+        }
+    }
+
+    /// Whether `torrent` passes the filter and the search.
+    pub(crate) fn shows(&self, torrent: &Torrent) -> bool {
+        in_filter(
+            self.data,
+            &self.choice.filter_kind,
+            &self.choice.filter_id,
+            torrent,
+        ) && (self.search.is_empty() || self.search.matches(torrent))
+    }
+}
+
+/// Whether `torrent` is in the sidebar's filter `kind` `id`.
+pub(crate) fn in_filter(data: &Maindata, kind: &str, id: &str, torrent: &Torrent) -> bool {
+    match kind {
+        "category" => torrent.category == id,
+        "tag" if id.is_empty() => torrent.tags.is_empty(),
+        "tag" => torrent.tags.iter().any(|tag| tag == id),
         "tracker" => {
             let mut urls = data
                 .trackers
                 .iter()
                 .filter(|(_, hashes)| hashes.contains(&torrent.hash))
                 .map(|(url, _)| url);
-            if choice.filter_id.is_empty() {
+            if id.is_empty() {
                 urls.next().is_none()
             } else {
-                urls.any(|url| format::tracker_name(url) == choice.filter_id)
+                urls.any(|url| format::tracker_name(url) == id)
             }
         },
-        _ => torrent.in_status(&choice.filter_id),
-    };
-    passes && matches_query(&choice.query, &torrent.name)
-}
-
-/// Every word of the query is somewhere in the name, case aside.
-fn matches_query(query: &str, name: &str) -> bool {
-    if query.trim().is_empty() {
-        return true;
+        _ => torrent.in_status(id),
     }
-    let name = name.to_lowercase();
-    query
-        .split_whitespace()
-        .all(|word| name.contains(&word.to_lowercase()))
 }
 
 fn compare(a: &Torrent, b: &Torrent, key: &str) -> Ordering {
     match key {
+        "name" => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+        "tracker" => format::tracker_name(&a.tracker).cmp(&format::tracker_name(&b.tracker)),
         "size" => a.size.cmp(&b.size),
         "progress" => a.progress.total_cmp(&b.progress),
         "status" => a.look().0.cmp(b.look().0),
@@ -182,18 +200,39 @@ fn compare(a: &Torrent, b: &Torrent, key: &str) -> Ordering {
         "ratio" => a.ratio.total_cmp(&b.ratio),
         "eta" => a.eta.cmp(&b.eta),
         "added" => a.added.cmp(&b.added),
+        "completed" => a.completed.cmp(&b.completed),
+        "seeded" => a.seeding_time.cmp(&b.seeding_time),
+        "category" => a.category.cmp(&b.category),
+        "tags" => a.tags.cmp(&b.tags),
+        "save_path" => a.save_path.cmp(&b.save_path),
+        // Queued first, in their places; the rest after.
+        "queue" => (a.queue == 0, a.queue).cmp(&(b.queue == 0, b.queue)),
+        "availability" => a.availability.total_cmp(&b.availability),
+        "ratio_limit" => a.ratio_limit.total_cmp(&b.ratio_limit),
+        "uploaded" => a.uploaded.cmp(&b.uploaded),
+        "downloaded" => a.downloaded.cmp(&b.downloaded),
         _ => Ordering::Equal,
     }
 }
 
-pub(crate) fn same_order(a: &Torrent, b: &Torrent, key: &str) -> bool {
+/// A sort: the column and whether it runs the other way.
+pub(crate) type Sort<'a> = (&'a str, bool);
+
+/// Whether the change from `a` to `b` leaves it in the same place.
+pub(crate) fn same_order(a: &Torrent, b: &Torrent, keys: &[&str]) -> bool {
     a.name == b.name
-        && (key != "tracker" || a.tracker == b.tracker)
-        && compare(a, b, key) == Ordering::Equal
+        && keys.iter().all(|key| {
+            (*key != "tracker" || a.tracker == b.tracker) && compare(a, b, key) == Ordering::Equal
+        })
 }
 
-/// Sort indices once. A speed delta need not sort a library ordered by name.
-pub(crate) fn order(all: &[Torrent], key: &str, descending: bool) -> Vec<usize> {
+/// Sort indices once. A speed delta need not sort a library ordered by
+/// name. `then` breaks ties before the name does.
+pub(crate) fn order(
+    all: &[Torrent],
+    (key, descending): Sort<'_>,
+    then: Option<Sort<'_>>,
+) -> Vec<usize> {
     let keys: Vec<_> = all
         .iter()
         .map(|t| {
@@ -207,6 +246,13 @@ pub(crate) fn order(all: &[Torrent], key: &str, descending: bool) -> Vec<usize> 
             )
         })
         .collect();
+    let way = |order: Ordering, descending: bool| {
+        if descending {
+            order.reverse()
+        } else {
+            order
+        }
+    };
     let mut order: Vec<usize> = (0..all.len()).collect();
     order.sort_by(|&i, &j| {
         let primary = match key {
@@ -214,12 +260,13 @@ pub(crate) fn order(all: &[Torrent], key: &str, descending: bool) -> Vec<usize> 
             "tracker" => keys[i].1.cmp(&keys[j].1),
             _ => compare(&all[i], &all[j], key),
         };
-        (if descending {
-            primary.reverse()
-        } else {
-            primary
-        })
-        .then_with(|| keys[i].0.cmp(&keys[j].0))
+        way(primary, descending)
+            .then_with(|| {
+                then.map_or(Ordering::Equal, |(key, descending)| {
+                    way(compare(&all[i], &all[j], key), descending)
+                })
+            })
+            .then_with(|| keys[i].0.cmp(&keys[j].0))
     });
     order
 }
@@ -265,6 +312,39 @@ pub(crate) fn row(t: &Torrent) -> moonframe_core::Data {
         ("tags", t.tags.clone().into()),
         ("private", (t.private == Some(true)).into()),
         ("seeded", format::duration(t.seeding_time).into()),
+        ("added", format::date(t.added).into()),
+        ("completed", format::date(t.completed).into()),
+        ("save_path", t.save_path.clone().into()),
+        (
+            "queue",
+            if t.queue > 0 {
+                t.queue.to_string()
+            } else {
+                String::new()
+            }
+            .into(),
+        ),
+        (
+            "availability",
+            if t.availability < 0.0 {
+                String::new()
+            } else {
+                format!("{:.2}", t.availability)
+            }
+            .into(),
+        ),
+        (
+            "ratio_limit",
+            match t.ratio_limit {
+                limit if limit <= -3.0 => String::new(),
+                limit if limit <= -2.0 => "Global".to_owned(),
+                limit if limit < 0.0 => "None".to_owned(),
+                limit => format::ratio(limit),
+            }
+            .into(),
+        ),
+        ("uploaded", format::size(t.uploaded).into()),
+        ("downloaded", format::size(t.downloaded).into()),
     ])
 }
 

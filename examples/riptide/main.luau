@@ -34,6 +34,7 @@ local MENUS: { { title: string, items: { any } } } = {
 		"-",
 		{ label = "Show or Hide the Filters", msg = "toggle-left", shortcut = "secondary-s" },
 		{ label = "Show or Hide the Details", msg = "toggle-bottom", shortcut = "secondary-i" },
+		{ label = "Columns and Grouping…", msg = "list-options", to = "torrents" },
 		"-",
 		{ label = "VPN & Privacy…", msg = "vpn-open", to = "statusbar" },
 		{ label = "Run the Leak Check", msg = { leak_check = true }, to = "provider:torrent" },

@@ -33,6 +33,10 @@
 //!   label, value } }, trackers, files, peers }` (only the open tab's list
 //!   is fetched; tracker addresses have their passkeys hidden)
 //!
+//! - `list`, `menu`, `shown` and `summary`: the list's layout, the open
+//!   row menu, how many torrents the rows list and what several checked
+//!   ones come to (see `list.rs`; the query takes conditions, see
+//!   `search.rs`)
 //! - `notices`: what the last actions came to, newest last, each `{ id,
 //!   level (success, error), title, body }`; each goes after a few seconds
 //!
@@ -69,7 +73,9 @@ mod creator;
 mod dispatch;
 mod format;
 mod gate;
+mod group;
 mod library;
+mod list;
 mod metainfo;
 #[cfg(feature = "native")]
 mod migrate;
@@ -82,8 +88,10 @@ mod profiles;
 mod publication;
 mod qbit;
 mod rss;
+mod search;
 mod servers;
 mod storage;
+mod summary;
 mod sync;
 mod tools;
 mod view;
@@ -129,6 +137,7 @@ struct Provider {
     action_error: Option<String>,
     preferences: Value,
     policies: policies::Policies,
+    list: list::List,
     library: library::Library,
     version: String,
     api: actions::Api,
@@ -333,7 +342,7 @@ impl Provider {
             } else {
                 self.choice.sort = key.to_owned();
                 // Numbers read best biggest first; names from A.
-                self.choice.descending = !matches!(key, "name" | "status" | "tracker" | "eta");
+                self.choice.descending = !list::ascending(key);
             }
         }
         let mut fetch = false;
@@ -424,6 +433,12 @@ impl Native for Provider {
         }
         if message.get("rss_add_feed").is_some() {
             message["rss_add_feed"] = json!({"url":self.feed_url});
+        }
+        if let Some(publish) = self.receive_list(&mut message) {
+            if publish {
+                self.publish(host);
+            }
+            return;
         }
         if !self.expand_batch(&mut message) {
             self.notify(
