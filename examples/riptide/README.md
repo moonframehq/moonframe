@@ -56,14 +56,16 @@ a schedule** and **Run a program** are the engine's own settings
 (qBittorrent's `scheduler_*` and `autorun_*`): qBittorrent runs them itself,
 the native engine in Riptide. The native engine runs the program without a
 shell, each `%N`, `%F` and the like one argument, so a torrent's name is
-never read as a command. A program is confirmed in a dialog the first time,
-and the Web API for the *arr apps cannot set one.
+never read as a command. A command line is confirmed in a dialog the first
+time, and again whenever its arguments change; the Web API for the *arr apps cannot set one.
 
 **Quiet** in the status bar caps upload (both limits, never raising a lower
 one) for the time chosen, then puts the limits back. **Watch folders** add
 each `.torrent` put in them with the folder's save path, category and start
-choice, then rename it `.added` (or `.invalid`); the VPN guard holds what
-they add like any other add. Riptide must be running to watch them.
+choice, then rename it `.added` (or `.invalid` when it is no torrent); one the
+server refuses for now stays and is tried again a minute later. They add to
+the selected server, and the VPN guard holds what they add like any other
+add. Riptide must be running to watch them. Quiet mode is each server's own.
 
 Notifications post when a download completes, the VPN guard holds or
 releases torrents, a tracker starts failing or a rule stops a torrent; each

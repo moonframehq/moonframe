@@ -53,7 +53,7 @@ pub(crate) fn read(client: &mut Client) -> Result<Value, Failure> {
 }
 
 /// The preferences to send for `input`, checked. Returns them and the
-/// programs among them not yet confirmed.
+/// command lines among them not yet confirmed, arguments and all.
 pub(crate) fn changes(input: &Value, desktop: &Value) -> Result<(Value, Vec<String>), Failure> {
     let mut out = Map::new();
     for key in FLAGS {
@@ -92,7 +92,7 @@ pub(crate) fn changes(input: &Value, desktop: &Value) -> Result<(Value, Vec<Stri
                     return Err(invalid("Give the program's full path"));
                 }
                 if !settings::confirmed(desktop, line) {
-                    unconfirmed.push(program);
+                    unconfirmed.push(line.to_owned());
                 }
             }
             out.insert((*key).to_owned(), json!(line));
@@ -105,20 +105,23 @@ impl Provider {
     /// `engine_automation = { ...preferences, confirm }`: a program not run
     /// before needs `confirm = true`, the dialog's answer.
     pub(crate) fn engine_automation(&mut self, input: &Value) -> Result<String, Failure> {
-        let (changes, unconfirmed) = changes(input, &self.desktop.settings)?;
+        let (changes, unconfirmed) = changes(input, &self.desktop.shared().settings)?;
         if !unconfirmed.is_empty() {
             if input["confirm"] != true {
                 return Err(invalid("Confirm the program first"));
             }
-            let list = self.desktop.settings["confirmed"]
+            let mut shared = self.desktop.shared();
+            let list = shared.settings["confirmed"]
                 .as_array_mut()
                 .ok_or_else(|| invalid("Settings unreadable"))?;
-            for program in unconfirmed {
-                if !list.contains(&json!(program)) {
-                    list.push(json!(program));
-                }
+            for line in unconfirmed {
+                list.retain(|known| known != &json!(line));
+                list.push(json!(line));
             }
-            self.desktop.save()?;
+            // The latest few: an old line confirmed long ago asks again.
+            let excess = list.len().saturating_sub(32);
+            list.drain(..excess);
+            shared.save()?;
         }
         let client = self
             .client
@@ -151,8 +154,11 @@ mod tests {
                 "autorun_program": "/opt/hook \"%N\"",
             })
         );
-        assert_eq!(unconfirmed, ["/opt/hook"]);
+        assert_eq!(unconfirmed, ["/opt/hook \"%N\""]);
+        // A confirmed program with other arguments asks again.
         desktop["confirmed"] = json!(["/opt/hook"]);
+        assert_eq!(changes(&input, &desktop).unwrap().1.len(), 1);
+        desktop["confirmed"] = json!(["/opt/hook \"%N\""]);
         assert!(changes(&input, &desktop).unwrap().1.is_empty());
         for bad in [
             json!({"schedule_to_min": 60}),

@@ -70,14 +70,9 @@ local function clock(text: string): (number?, number?)
 	return nil, nil
 end
 
--- The program a command line runs: its first word, quotes taken off.
-local function program_of(line: string): string
-	local text = string.match(line, "^%s*(.-)%s*$") or ""
-	local quote = string.sub(text, 1, 1)
-	if quote == "'" or quote == '"' then
-		return string.match(text, "^" .. quote .. "(.-)" .. quote) or ""
-	end
-	return string.match(text, "^(%S+)") or ""
+-- A command line without the blanks around it.
+local function trimmed(line: string): string
+	return string.match(line, "^%s*(.-)%s*$") or ""
 end
 
 -- The draft's value for `key`, else what the engine says.
@@ -117,21 +112,36 @@ local function engine_changes(state: State, engine: any): (any, string?)
 	return out, nil
 end
 
--- The programs typed that were never confirmed.
+-- The command lines typed that were never confirmed, arguments and all:
+-- they decide what runs as much as the program does.
 local function unconfirmed(changes: any, settings: any): { string }
 	local out = {}
 	local known = {}
-	for _, program in (settings and settings.confirmed) or {} do
-		known[program] = true
+	for _, line in (settings and settings.confirmed) or {} do
+		known[line] = true
 	end
 	for _, spec in PROGRAMS do
-		local line = changes and changes[spec.key]
-		local program = line and program_of(line) or ""
-		if program ~= "" and not known[program] then
-			table.insert(out, program)
+		local line = changes and changes[spec.key] and trimmed(changes[spec.key]) or ""
+		if line ~= "" and not known[line] then
+			table.insert(out, line)
 		end
 	end
 	return out
+end
+
+-- Drop from the draft what the provider saved, and only that: a switch
+-- saved at once keeps what is still being typed.
+local function forget_saved(state: State, keys: { string })
+	for _, key in keys do
+		if string.match(key, "^schedule_from_") then
+			state.draft.from = nil
+		elseif string.match(key, "^schedule_to_") then
+			state.draft.to = nil
+		else
+			state.draft[key] = nil
+		end
+	end
+	state.confirming = false
 end
 
 local function heading(text: string, icon: string): any
@@ -314,8 +324,8 @@ return mod<<State>> {
 			return state
 		end
 		-- From the provider: passed on to the system as they are.
-		if msg.saved == "engine" then
-			return blank()
+		if type(msg.saved) == "table" then
+			forget_saved(state, msg.saved.engine or {})
 		elseif msg.saved == "watch" then
 			for _, key in { "watch_path", "watch_save", "watch_category", "watch_stopped" } do
 				state.draft[key] = nil
@@ -380,12 +390,12 @@ return mod<<State>> {
 			table.insert(rows, dialog {
 				open = state.confirming and #pending > 0,
 				dismiss = "confirm-close",
-				title = "Run this program?",
+				title = "Run this command?",
 				icon = "terminal",
 				width = 460,
-				ui.text { "Riptide will run it, with your permissions, each time the event happens:", wrap = true },
+				ui.text { "Riptide will run this command, with your permissions, each time the event happens. Changing its arguments asks again.", wrap = true },
 				ui.text { table.concat(pending, "\n"), wrap = true, weight = "semibold" },
-				ui.text { "Only confirm a program you trust.", tone = "muted" },
+				ui.text { "Only confirm a command you trust.", tone = "muted" },
 				actions = {
 					ui.button { "Cancel", variant = "ghost", msg = "confirm-close" },
 					ui.button { "Run it", variant = "primary", msg = { engine_automation = confirmed }, to = PROVIDER },

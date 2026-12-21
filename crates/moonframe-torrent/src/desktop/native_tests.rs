@@ -98,7 +98,7 @@ fn schedule_program_and_watch_folders_on_the_native_engine() {
     let mut confirmed = program.clone();
     confirmed["confirm"] = json!(true);
     p.engine_automation(&confirmed).unwrap();
-    assert_eq!(p.desktop.settings["confirmed"], json!(["/bin/sh"]));
+    assert_eq!(p.desktop.shared().settings["confirmed"], json!([line]));
 
     // A watch folder takes a settled .torrent, added stopped, and renames it.
     let watched = root.join("watched");
@@ -117,11 +117,13 @@ fn schedule_program_and_watch_folders_on_the_native_engine() {
             "path": watched.display().to_string(), "category": "tv", "start": false,
         }})
     ));
+    p.desktop_step();
     p.desktop_tick(&host);
     assert!(watched.join("show.torrent.added").exists());
     assert!(!file.exists());
     for _ in 0..50 {
         p.refresh();
+        p.desktop_step();
         p.desktop_tick(&host);
         if out.exists() {
             break;
@@ -134,6 +136,7 @@ fn schedule_program_and_watch_folders_on_the_native_engine() {
     assert_eq!(row["category"], "tv");
 
     // The mod hears the Dock and awake state once, not every tick.
+    p.desktop_step();
     p.desktop_tick(&host);
     let sent = sent.lock().unwrap();
     assert_eq!(sent.iter().filter(|m| m.get("awake").is_some()).count(), 1);

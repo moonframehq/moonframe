@@ -15,6 +15,8 @@ use {
 
 #[derive(Default)]
 pub(crate) struct Observer {
+    /// Whether a whole list came: before one, nothing is news.
+    ready: bool,
     known: BTreeSet<String>,
     /// Not complete yet: the Dock's progress is over these.
     pub(crate) incomplete: BTreeSet<String>,
@@ -22,9 +24,12 @@ pub(crate) struct Observer {
     downloading: BTreeSet<String>,
     pub(crate) seeding: BTreeSet<String>,
     failing: BTreeSet<String>,
+    halted: BTreeSet<String>,
     pub(crate) added: Vec<String>,
     pub(crate) completed: Vec<String>,
     pub(crate) started_failing: Vec<String>,
+    /// Those that became stopped.
+    pub(crate) stopped: Vec<String>,
 }
 
 /// The fields whose change can mean an event.
@@ -39,10 +44,13 @@ impl Observer {
     /// Take one answer in, `data` already updated with it.
     pub(crate) fn observe(&mut self, data: &Maindata, delta: &Value) {
         let full = delta["full_update"] == true;
-        if full {
+        if full || !self.ready {
             // A first answer, a reconnect or another server: what is there
             // now is where things start, not news.
-            *self = Self::default();
+            *self = Self {
+                ready: true,
+                ..Self::default()
+            };
             for (hash, fields) in &data.torrents {
                 self.see(hash, &Torrent::from_qbittorrent(hash, fields), false);
             }
@@ -74,6 +82,7 @@ impl Observer {
             &mut self.downloading,
             &mut self.seeding,
             &mut self.failing,
+            &mut self.halted,
         ] {
             set.remove(hash);
         }
@@ -110,6 +119,13 @@ impl Observer {
             // A recheck reaching 100% is not a download completing.
             self.downloading.remove(hash);
         }
+        if activity == Activity::Stopped {
+            if self.halted.insert(hash.to_owned()) && news {
+                self.stopped.push(hash.to_owned());
+            }
+        } else {
+            self.halted.remove(hash);
+        }
         if activity == Activity::Seeding {
             self.seeding.insert(hash.to_owned());
         } else {
@@ -125,12 +141,44 @@ impl Observer {
     }
 }
 
-/// The overall download progress (0 to 1) and how many torrents are
-/// downloading, over the incomplete ones only.
-pub(crate) fn downloads(observer: &Observer, data: &Maindata) -> (Option<f64>, usize) {
-    let mut size = 0.0;
-    let mut done = 0.0;
-    let mut active = 0;
+/// How one server's downloads stand, or several summed.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Downloads {
+    /// Bytes of the torrents downloading, and how many of them are there.
+    pub(crate) size: f64,
+    pub(crate) done: f64,
+    /// How many are downloading.
+    pub(crate) active: usize,
+    /// Whether any is seeding.
+    pub(crate) seeding: bool,
+}
+
+impl Downloads {
+    pub(crate) fn add(self, other: &Self) -> Self {
+        Self {
+            size: self.size + other.size,
+            done: self.done + other.done,
+            active: self.active + other.active,
+            seeding: self.seeding || other.seeding,
+        }
+    }
+
+    /// The overall progress, 0 to 1.
+    pub(crate) fn fraction(&self) -> f64 {
+        if self.size > 0.0 {
+            self.done / self.size
+        } else {
+            0.0
+        }
+    }
+}
+
+/// How the torrents download, over the incomplete ones only.
+pub(crate) fn downloads(observer: &Observer, data: &Maindata) -> Downloads {
+    let mut out = Downloads {
+        seeding: !observer.seeding.is_empty(),
+        ..Downloads::default()
+    };
     for hash in &observer.incomplete {
         let Some(fields) = data.torrents.get(hash) else {
             continue;
@@ -140,21 +188,14 @@ pub(crate) fn downloads(observer: &Observer, data: &Maindata) -> (Option<f64>, u
             t.activity(),
             Activity::Downloading | Activity::Stalled | Activity::Metadata
         ) {
-            active += 1;
+            out.active += 1;
             #[allow(clippy::cast_precision_loss)]
             let bytes = t.size.max(0) as f64;
-            size += bytes;
-            done += bytes * t.progress;
+            out.size += bytes;
+            out.done += bytes * t.progress;
         }
     }
-    let progress = (active > 0).then(|| {
-        if size > 0.0 {
-            done / size
-        } else {
-            0.0
-        }
-    });
-    (progress, active)
+    out
 }
 
 #[cfg(test)]
@@ -184,7 +225,10 @@ mod tests {
             }}),
         );
         assert!(o.added.is_empty() && o.completed.is_empty() && o.started_failing.is_empty());
-        assert_eq!(downloads(&o, &data), (Some(0.5), 1));
+        assert_eq!(
+            (downloads(&o, &data).fraction(), downloads(&o, &data).active),
+            (0.5, 1)
+        );
         assert_eq!(o.seeding.len(), 1);
         feed(
             &mut o,
@@ -197,7 +241,10 @@ mod tests {
         );
         assert_eq!(o.added, ["new"]);
         assert_eq!(o.completed, ["dl"]);
-        assert_eq!(downloads(&o, &data), (Some(0.0), 1));
+        assert_eq!(
+            (downloads(&o, &data).fraction(), downloads(&o, &data).active),
+            (0.0, 1)
+        );
         feed(
             &mut o,
             &mut data,
@@ -216,7 +263,7 @@ mod tests {
             &json!({"torrents":{"new":{"state":"stalledUP","progress":1.0}}}),
         );
         assert_eq!(o.completed, ["dl"]);
-        assert_eq!(downloads(&o, &data), (None, 0));
+        assert_eq!(downloads(&o, &data).active, 0);
         feed(&mut o, &mut data, &json!({"torrents_removed":["seed"]}));
         assert_eq!(o.seeding.len(), 2);
     }
@@ -254,9 +301,9 @@ mod tests {
             data.apply(&delta);
             let start = std::time::Instant::now();
             o.observe(&data, &delta);
-            let (progress, active) = downloads(&o, &data);
+            let sum = downloads(&o, &data);
             times.push(start.elapsed().as_secs_f64() * 1000.0);
-            assert!(progress.is_some() && active == 1000);
+            assert_eq!(sum.active, 1000);
         }
         times.sort_by(f64::total_cmp);
         println!(

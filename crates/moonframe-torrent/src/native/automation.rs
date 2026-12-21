@@ -103,10 +103,18 @@ impl Automation {
         }
         if touched {
             profiles::save(&self.file, &Value::Object(next.clone())).map_err(|e| invalid(&e))?;
+            // A new window (or the schedule turned on) applies at once; a
+            // program saved, or the same window again, leaves a switch by
+            // hand alone until the next edge.
+            let moved = defaults()
+                .keys()
+                .filter(|key| key.starts_with("schedule"))
+                .any(|key| next.get(key) != self.values.get(key));
             self.values = next;
-            // Look again at once: a new window applies now.
-            self.inside = None;
-            self.looked = None;
+            if moved {
+                self.inside = None;
+                self.looked = None;
+            }
         }
         Ok(touched)
     }

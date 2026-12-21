@@ -1,7 +1,8 @@
 //! What the desktop side keeps between launches, in `desktop.json` beside
 //! `servers.json`: which notifications post, when the computer stays
-//! awake, whether the Dock shows progress, Quiet mode's cap and what it
-//! took the place of, the watch folders and the programs confirmed to run.
+//! awake, whether the Dock shows progress, Quiet mode's cap and how long it
+//! lasts, the watch folders and the command lines confirmed to run. What
+//! Quiet mode replaced is each server's own (`quiet.rs`).
 
 use {
     crate::{
@@ -25,7 +26,7 @@ pub(crate) fn defaults() -> Value {
         "notify": { "completed": true, "guard": true, "rule": true, "tracker": true },
         "awake": "off",
         "dock": true,
-        "quiet": { "cap": 50, "minutes": 60, "saved": null, "until": 0 },
+        "quiet": { "cap": 50, "minutes": 60 },
         "watch": [],
         "confirmed": [],
     })
@@ -38,7 +39,10 @@ pub(crate) fn load(file: &Path) -> Result<Value, String> {
     for key in ["notify", "quiet"] {
         if let Some(fields) = saved.get(key).and_then(Value::as_object) {
             for (k, v) in fields {
-                out[key][k] = v.clone();
+                // Only the keys this version knows.
+                if out[key].get(k).is_some() {
+                    out[key][k] = v.clone();
+                }
             }
         }
     }
@@ -146,13 +150,14 @@ pub(crate) fn program(line: &str) -> Option<String> {
         .and_then(|words| words.into_iter().next())
 }
 
-/// Whether the program `line` runs was confirmed.
+/// Whether the command line `line` was confirmed, arguments and all: they
+/// decide what runs as much as the program does.
 pub(crate) fn confirmed(settings: &Value, line: &str) -> bool {
-    program(line).is_some_and(|program| {
-        settings["confirmed"]
+    let line = line.trim();
+    !line.is_empty()
+        && settings["confirmed"]
             .as_array()
-            .is_some_and(|list| list.iter().any(|p| p == &json!(program)))
-    })
+            .is_some_and(|list| list.iter().any(|p| p.as_str() == Some(line)))
 }
 
 #[cfg(test)]
@@ -212,9 +217,10 @@ mod tests {
     #[test]
     fn only_a_confirmed_program_runs() {
         let mut s = defaults();
-        s["confirmed"] = json!(["/usr/local/bin/notify me"]);
-        assert!(confirmed(&s, "'/usr/local/bin/notify me' %N"));
-        assert!(!confirmed(&s, "/usr/local/bin/notify %N"));
+        s["confirmed"] = json!(["'/usr/local/bin/notify me' %N"]);
+        assert!(confirmed(&s, " '/usr/local/bin/notify me' %N "));
+        assert!(!confirmed(&s, "'/usr/local/bin/notify me' %N; evil"));
+        assert!(!confirmed(&s, "'/usr/local/bin/notify me'"));
         assert!(!confirmed(&s, ""));
     }
 }

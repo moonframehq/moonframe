@@ -191,6 +191,7 @@ impl Provider {
         #[cfg(feature = "native")]
         self.import_step();
         self.automate();
+        self.desktop_step();
         #[cfg(feature = "native")]
         if let Some(Client::Native(engine)) = &mut self.client {
             let held = self.guard.as_ref().is_some_and(vpn::Guard::holds);

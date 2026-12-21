@@ -314,6 +314,7 @@ impl Provider {
         {
             return Err(invalid("Close a server session first"));
         }
+        let desktop = self.desktop.handle();
         let mut next = if current == url {
             Box::new(std::mem::take(self))
         } else if let Some(session) = self.servers.parked.remove(url) {
@@ -338,6 +339,7 @@ impl Provider {
             next.version = login.version;
             next.data.apply(&login.initial);
             next.automation.observe(&next.data, &login.initial);
+            next.desktop.observe(&next.data, &login.initial);
             next.choice = crate::Choice::default();
             next.checked.clear();
             next.details = None;
@@ -396,6 +398,7 @@ impl Provider {
             }
         }
         *self = *next;
+        self.desktop.select(desktop);
         self.password = None;
         self.last = None;
         Ok("Server selected".into())
