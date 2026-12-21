@@ -88,6 +88,7 @@ class Disks(unittest.TestCase):
             self.assertEqual(block["driver"], "raw")
             self.assertEqual(block["file"]["filename"], "/dev/fdset/1")
             flags = cmd[cmd.index("-append") + 1].split()
+            self.assertIn("quiet", flags)
             self.assertEqual("meridian.verify=1" in flags, not interactive)
 
 

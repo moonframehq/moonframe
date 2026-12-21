@@ -16,7 +16,8 @@ PyGObject. Neither app needs the shell control socket.
 
 Stdout carries flushed lines only. `RESTORED` follows a nonempty note load
 or preview and may precede `READY`. `READY` fires once after loading and
-keyboard focus, including editor focus for Notes. `SAVED` follows successful
+keyboard focus. Notes focuses the editor on success or Retry on a read error.
+Either releases the launch queue. Retry only attempts another read. `SAVED` follows successful
 file and directory sync. The supervisor owns the closed event.
 
 Document I/O runs on a worker. Both windows accept regular UTF-8 text up

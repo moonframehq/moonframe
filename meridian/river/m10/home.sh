@@ -5,8 +5,12 @@ case " $cmdline " in
 esac
 modprobe virtio_blk || finish "virtio block driver"
 modprobe ext4 || finish "ext4 driver"
-udevadm settle --timeout="$settle" || finish "disk discovery"
-[ -b /dev/vda ] || finish "missing home disk"
+remaining=100
+while [ ! -b /dev/vda ]; do
+    [ "$remaining" -gt 0 ] || finish "missing home disk"
+    remaining=$((remaining - 1))
+    sleep 0.1
+done
 [ "$(blkid -s LABEL -o value /dev/vda)" = MeridianHome ] || finish "unexpected home disk"
 home=/home/meridian
 mount -t ext4 -o nosuid,nodev,noexec /dev/vda "$home" || finish "mount home"

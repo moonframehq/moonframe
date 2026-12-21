@@ -1,11 +1,11 @@
-"""Storage tests for apps.py. Standard library only, no display or GTK."""
+"""Storage and readiness tests for apps.py. Standard library only, no display or GTK."""
 
 import os
 from pathlib import Path
 import stat
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import apps
 
@@ -179,6 +179,31 @@ class DocumentsTests(unittest.TestCase):
         self.assertEqual(apps.load_note(self.home), retry)
         apps.save_note(self.home, retry, "retried")
         self.assertEqual(self.note.read_bytes(), b"retried")
+
+
+class RetryTests(unittest.TestCase):
+    def test_retry_reports_ready_once_without_saving(self):
+        notes = apps.Notes.__new__(apps.Notes)
+        notes.window, notes.action, notes.view, notes.status = Mock(), Mock(), Mock(), Mock()
+        notes.window.get_focus.return_value = notes.action
+        notes.window.is_active.return_value = False
+        notes.closed = notes.ready = notes.loaded = notes.saving = False
+        notes.original = notes.pending = None
+        notes.run_job = Mock()
+        error = apps.Problem("Cannot read note")
+        with patch("builtins.print") as report:
+            notes.opened(None, error)
+            report.assert_not_called()
+            notes.action.grab_focus.assert_called_once()
+            notes.window.is_active.return_value = True
+            notes.check_ready()
+            self.assertTrue(notes.ready)
+            notes.activate()
+            notes.run_job.assert_called_once_with(apps.load_note, notes.opened)
+            notes.opened(None, error)
+            report.assert_called_once_with("READY", flush=True)
+            notes.view.set_editable.assert_not_called()
+            self.assertIsNone(notes.original)
 
 
 if __name__ == "__main__":

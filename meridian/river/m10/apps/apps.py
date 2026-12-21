@@ -383,6 +383,7 @@ class Notes(Window):
         self.revision = 0
         self.page("Documents   /   " + NOTE)
         self.view.connect("notify::has-focus", self.check_ready)
+        self.action.connect("notify::has-focus", self.check_ready)
         self.confirm = column(10, "confirm")
         self.confirm.add(label("Save changes before closing?", "warning"))
         actions = Gtk.Box(spacing=6)
@@ -399,6 +400,7 @@ class Notes(Window):
         self.load()
 
     def load(self):
+        self.loaded = False
         self.action.set_sensitive(False)
         self.status_text("Opening Documents…")
         self.run_job(load_note, self.opened)
@@ -406,8 +408,13 @@ class Notes(Window):
     def opened(self, doc, error):
         self.action.set_sensitive(True)
         if error:
+            # The retry screen is usable. Release the session's launch
+            # queue while keeping the editor read-only until a load succeeds.
             self.action.set_label("Retry")
             self.status_text(str(error), True)
+            self.loaded = True
+            self.action.grab_focus()
+            self.check_ready()
             return
         self.original = doc
         self.action.set_label("Save")
@@ -426,7 +433,7 @@ class Notes(Window):
         self.check_ready()
 
     def check_ready(self, *_):
-        if self.loaded and self.view.has_focus():
+        if self.loaded and (self.original is None or self.view.has_focus()):
             return super().check_ready()
         return False
 
@@ -451,7 +458,7 @@ class Notes(Window):
     def activate(self):
         if self.pending or self.saving:
             return
-        if not self.loaded:
+        if self.original is None:
             self.load()
             return
         self.close_after_save = self.confirm.get_visible()

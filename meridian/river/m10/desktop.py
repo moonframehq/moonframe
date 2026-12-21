@@ -68,7 +68,8 @@ def disk(images, folder):
 
 def command(images, address, accel, interactive, fd):
     args = boot.command(images.absolute(), address, accel, interactive)
-    args[args.index("-append") + 1] += " meridian.m10=1"
+    # Keep asynchronous ext4 mount notices out of the serial handshake.
+    args[args.index("-append") + 1] += " quiet meridian.m10=1"
     if not interactive:
         args[args.index("-append") + 1] += " meridian.verify=1"
     # Our flock spans both boots. QEMU byte-range locks on a passed fd
