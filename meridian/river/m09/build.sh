@@ -39,10 +39,16 @@ for file in Cargo.toml Cargo.lock src studio.py river-window-management-v1.xml; 
     docker cp "meridian/river/$file" "$lab:/lab/meridian/river/"
 done
 docker exec "$lab" chown -R build /lab
-docker exec -u build -w /lab/meridian/river "$lab" sh -ec '
+docker exec -e "PROFILE=$profile" -u build -w /lab/meridian/river "$lab" sh -ec '
     echo "2e53b284c06b710e980eeed9d4ad77fbd1eb9ffdebb23ef5b8394933037d7739  river-window-management-v1.xml" | sha256sum -c -
-    CARGO_PROFILE_RELEASE_OPT_LEVEL=1 cargo build -j 4 --release --locked --bin meridian-river
-    strip -o /lab/meridian-river target/release/meridian-river
+    set -- meridian-river
+    if [ "$PROFILE" = m10 ]; then
+        set -- "$@" meridian-tasks
+    fi
+    for bin do
+        CARGO_PROFILE_RELEASE_OPT_LEVEL=1 cargo build -j 4 --release --locked --bin "$bin"
+        strip -o "/lab/$bin" "target/release/$bin"
+    done
 '
 for file in image/build.sh boot/init session/session.py; do
     docker exec "$lab" mkdir -p "/lab/$src/${file%/*}"
@@ -54,6 +60,8 @@ if [ "$profile" = m10 ]; then
     for file in home.sh apps/apps.py shell/shell.py session/session.py; do
         docker cp "meridian/river/m10/$file" "$lab:/lab/meridian/river/m10/${file##*/}"
     done
+    docker cp meridian/river/apps/tasks/main.luau "$lab:/lab/tasks.luau"
+    docker cp meridian/river/m11/view/tasks.py "$lab:/lab/tasks.py"
     set -- "$@" home-template.raw
 fi
 docker exec "$lab" sh "/lab/$src/image/build.sh" "$profile"

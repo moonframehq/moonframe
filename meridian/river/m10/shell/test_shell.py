@@ -32,7 +32,8 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(self.session.state.notice, "")
 
     def test_no_duplicates_or_power_off_until_last_app_closes(self):
-        for running in (["notes"], ["files", "notes"], ["files"]):
+        for running in (["notes"], ["files", "notes"], ["notes", "files", "tasks"],
+                        ["files"], ["tasks"]):
             self.snapshot(running)
             for target in running + ["shutdown", "terminal"]:
                 self.session.request(target)
@@ -45,7 +46,7 @@ class DesktopTests(unittest.TestCase):
         self.channel.send.assert_called_once_with(packet)
 
     def test_launch_and_immediate_shutdown(self):
-        for key, app in (("n", "notes"), ("f", "files")):
+        for key, app in (("n", "notes"), ("f", "files"), ("t", "tasks")):
             with self.subTest(app=app):
                 self.snapshot()
                 self.channel.send.reset_mock()
@@ -58,6 +59,16 @@ class DesktopTests(unittest.TestCase):
                 self.channel.send.assert_called_once_with(packet)
                 self.snapshot(notice="Could not start")
                 self.assertIsNone(self.session.pending)
+
+    def test_tasks_reopens_after_crash_with_other_apps_running(self):
+        self.snapshot(["notes", "files", "tasks"])
+        self.session.request(shell.SHORTCUTS["t"])
+        self.channel.send.assert_not_called()
+        self.snapshot(["notes", "files"], "Tasks stopped unexpectedly")
+        self.channel.send.side_effect = len
+        self.session.request(shell.SHORTCUTS["t"])
+        self.channel.send.assert_called_once_with(b'{"action":"launch","app":"tasks"}')
+        self.assertEqual(self.session.pending, "tasks")
 
     def test_bad_state_never_becomes_an_empty_desktop(self):
         for packet in (

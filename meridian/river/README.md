@@ -11,7 +11,8 @@ All Wayland dependencies are Linux-only and local to this workspace. Moonframe
 does not start River or link this binary.
 
 For a standalone ARM64 guest, see the [M09 terminal lab](m09/README.md)
-or the [M10 desktop with a persistent home](m10/README.md).
+or the [M10 desktop with a persistent home](m10/README.md). The desktop
+also runs [M11 Tasks](m11/README.md), a bundled Moonframe Luau app.
 
 ## Run the test
 

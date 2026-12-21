@@ -20,8 +20,13 @@ import time
 from base_session import connect_river, environment, guest_mode, log
 
 
-APPS = ("notes", "files")
 PYTHON = ("/usr/bin/python3", "-Bu")
+# Snapshot order matches the launcher. No arguments come from the socket.
+APPS = {
+    "notes": [*PYTHON, "/opt/meridian/apps.py", "notes"],
+    "files": [*PYTHON, "/opt/meridian/apps.py", "files"],
+    "tasks": [*PYTHON, "/opt/meridian/tasks.py"],
+}
 READ = selectors.EVENT_READ
 WRITE = selectors.EVENT_WRITE
 
@@ -191,7 +196,7 @@ class Session:
         self.windows = Windows()
         self.control = None
         self.outgoing = None
-        self.queued = None
+        self.queued = []
         self.closing = False
         self.deadline = time.monotonic() + 60
 
@@ -262,28 +267,30 @@ class Session:
             # open until shutdown completes, without accepting more requests.
             self.events.unregister(self.control)
             send_signal(self.children["shell"].process, signal.SIGTERM)
-        elif action in self.children or action == self.queued:
+        elif action in self.children or action in self.queued:
             self.publish("Already open")
         else:
-            self.queued = action
+            self.queued.append(action)
             self.launch()
 
     def launch(self):
         # Serialize startup only. The WM trace has creation IDs but no app
-        # names. Once mapped, both apps can run and close independently.
+        # names. Once mapped, all apps can run and close independently.
         if not self.queued or any(name in APPS and not child.ready
                                   for name, child in self.children.items()):
             return
-        name, self.queued = self.queued, None
-        try:
-            child = self.start(name, [*PYTHON, "/opt/meridian/apps.py", name], self.gtk)
-        except OSError:
-            if name in self.children:
-                raise
-            self.publish("Could not start " + name.title())
+        while self.queued:
+            name = self.queued.pop(0)
+            try:
+                child = self.start(name, APPS[name], self.gtk)
+            except OSError:
+                if name in self.children:
+                    raise
+                self.publish("Could not start " + name.title())
+                continue
+            child.deadline = time.monotonic() + 60
+            self.publish()
             return
-        child.deadline = time.monotonic() + 60
-        self.publish()
 
     def trace(self, line):
         window = self.windows.trace(line)
@@ -308,7 +315,8 @@ class Session:
                 self.trace(line)
             elif line == b"READY":
                 child.drawn = True
-            elif (line == b"RESTORED" and name in APPS) or (line == b"SAVED" and name == "notes"):
+            elif ((line == b"RESTORED" and name in APPS)
+                  or (line == b"SAVED" and name in ("notes", "tasks"))):
                 print("M10", name.upper(), line.decode("ascii"), flush=True)
 
     def progress(self):

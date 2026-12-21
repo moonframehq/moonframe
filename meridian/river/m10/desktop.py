@@ -164,7 +164,7 @@ def capture(monitor, folder, name):
     path.unlink()
 
 
-def exercise(guest, address, folder, restore):
+def exercise(guest, address, folder, restore, extra=None):
     guest.wait()
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(5)
@@ -185,10 +185,12 @@ def exercise(guest, address, folder, restore):
                 guest.key(monitor, "s", "M10 NOTES SAVED", ctrl=True)
                 capture(monitor, folder, "saved")
             guest.key(monitor, "esc", "M10 NOTES CLOSED")
+            if extra:
+                extra(guest, monitor, folder, restore)
             guest.key(monitor, "q", "M10 VERIFIED", "M09 POWEROFF")
 
 
-def launch(images, folder, accel, interactive, fd, restore=False):
+def launch(images, folder, accel, interactive, fd, restore=False, extra=None):
     folder.mkdir(mode=0o700)
     with tempfile.TemporaryDirectory(prefix="m10-", dir="/tmp") as private:
         address = str(Path(private) / "qmp")
@@ -201,15 +203,16 @@ def launch(images, folder, accel, interactive, fd, restore=False):
                 deadline = None if interactive else time.monotonic() + (360 if accel == "tcg" else 120)
                 guest = Desktop(process, log, deadline)
                 if not interactive:
-                    exercise(guest, address, folder, restore)
+                    exercise(guest, address, folder, restore, extra)
                 while not guest.poll("shutdown"):
                     time.sleep(0.1)
             finally:
                 boot.stop(process)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+def main(extra=None):
+    profile = "M11" if extra else "M10"
+    parser = argparse.ArgumentParser(description=extra.__doc__ if extra else __doc__, allow_abbrev=False)
     parser.add_argument("images", type=Path)
     parser.add_argument("evidence", type=Path)
     parser.add_argument("--interactive", action="store_true")
@@ -221,15 +224,15 @@ def main():
     try:
         args.evidence.mkdir(mode=0o700)
         with disk(args.images, args.home or args.evidence / "disk") as fd:
-            launch(args.images, args.evidence / "first", args.accel, args.interactive, fd)
+            launch(args.images, args.evidence / "first", args.accel, args.interactive, fd, extra=extra)
             if not args.interactive:
-                launch(args.images, args.evidence / "second", args.accel, False, fd, restore=True)
+                launch(args.images, args.evidence / "second", args.accel, False, fd, restore=True, extra=extra)
     except (OSError, RuntimeError, ValueError) as error:
-        print(f"M10: {error} (see {args.evidence})", file=sys.stderr)
+        print(f"{profile}: {error} (see {args.evidence})", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         return 130
-    print("Desktop shut down." if args.interactive else "M10 verification passed.")
+    print("Desktop shut down." if args.interactive else f"{profile} verification passed.")
     return 0
 
 
