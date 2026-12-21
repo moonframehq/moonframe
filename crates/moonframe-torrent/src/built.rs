@@ -113,6 +113,9 @@ pub(crate) struct Built {
     /// Group headings as last built, by group key, so an unchanged one
     /// keeps its identity and the list its snapshot.
     headings: HashMap<String, Arc<Data>>,
+    /// Each torrent's group under the grouping named, kept until it
+    /// changes: a tick need not format 10,000 days again.
+    group_keys: (String, Vec<Option<Arc<str>>>),
     previous: Option<(Arc<Rows>, SharedList)>,
     checked: Option<(Arc<Checked>, SharedList)>,
     batch: u64,
@@ -142,6 +145,7 @@ impl Built {
                 .collect();
             self.sort = None;
             self.filters = None;
+            self.group_keys.1.clear();
             for hash in data.torrents.keys() {
                 let (t, v, cells) = old
                     .remove(hash)
@@ -193,11 +197,14 @@ impl Built {
             {
                 self.sort = None;
             }
-            let cells = view::row(&t);
+            let cells = view::row_after(&t, Some((&self.torrents[i], &self.cells[i])));
             if *self.cells[i] != cells {
                 self.cells[i] = Arc::new(cells);
             }
             self.versions[i] = version.fields;
+            if let Some(key) = self.group_keys.1.get_mut(i) {
+                *key = None;
+            }
             self.torrents[i] = t;
         }
     }
@@ -327,14 +334,16 @@ impl Built {
     /// group's rows in the sort's; a folded group's heading alone.
     fn grouped(&mut self, rows: Vec<Row>, listed: &[usize], list: &List) -> Vec<Row> {
         let by = list.group.as_str();
-        let mut groups: HashMap<String, Vec<(Row, usize)>> = HashMap::new();
-        for (row, &i) in rows.into_iter().zip(listed) {
-            groups
-                .entry(group::key(&self.torrents[i], by))
-                .or_default()
-                .push((row, i));
+        if self.group_keys.0 != by || self.group_keys.1.len() != self.torrents.len() {
+            self.group_keys = (by.to_owned(), vec![None; self.torrents.len()]);
         }
-        let mut keys: Vec<String> = groups.keys().cloned().collect();
+        let mut groups: HashMap<Arc<str>, Vec<(Row, usize)>> = HashMap::new();
+        for (row, &i) in rows.into_iter().zip(listed) {
+            let key = self.group_keys.1[i]
+                .get_or_insert_with(|| group::key(&self.torrents[i], by).into());
+            groups.entry(Arc::clone(key)).or_default().push((row, i));
+        }
+        let mut keys: Vec<Arc<str>> = groups.keys().cloned().collect();
         keys.sort_by(|a, b| group::before(by, a, b));
         let now = crate::now();
         let today = crate::format::day(now);
@@ -352,11 +361,11 @@ impl Built {
                 size,
                 collapsed,
             );
-            let cells = match self.headings.remove(&key) {
+            let cells = match self.headings.remove(&*key) {
                 Some(old) if *old == cells => old,
                 _ => Arc::new(cells),
             };
-            headings.insert(key, Arc::clone(&cells));
+            headings.insert(key.to_string(), Arc::clone(&cells));
             out.push(Row {
                 cells,
                 checked: members.iter().all(|(row, _)| row.checked),

@@ -60,6 +60,7 @@ return mod<<State>> {
 			return ui.column { grow = true }
 		end
 		local chosen = torrent.choice.filter
+		local list = torrent.list
 		local sections = {}
 		for _, group in GROUPS do
 			local section: { [any]: any } = {
@@ -77,28 +78,34 @@ return mod<<State>> {
 				local selected = chosen.kind == group.kind and chosen.id == item.id
 				local filter = { kind = group.kind, id = item.id }
 				local menu_id = `filter:{group.kind}:{item.id}`
+				-- The menu is built only while open: the sidebar redraws with
+				-- every change to the list.
+				local open = list ~= nil and list.menu == menu_id
 				local row = ui.item {
 					item.label,
 					detail = detail(group.kind, item),
 					badge = tostring(item.count),
 					selected = selected,
 					msg = { filter = filter },
+					context = if open then nil else { menu = menu_id },
 					to = PROVIDER,
 				}
-				row = context_menu {
-					open = torrent.list and torrent.list.menu == menu_id,
-					context = { menu = menu_id },
-					dismiss = { menu = false },
-					to = PROVIDER,
-					items = {
-						{ id = "start", label = `Start all in {item.label}`, icon = "play", msg = { start = { filter = filter } } },
-						{ id = "stop", label = `Stop all in {item.label}`, icon = "pause", msg = { stop = { filter = filter } } },
-						"separator",
-						{ id = "remove", label = "Remove all…", icon = "trash-2", danger = true, msg = { remove_all = filter }, to = "filters" },
-					},
-					row,
-				}
-				-- Torrents dragged here take the category or the tag.
+				if open then
+					row = context_menu {
+						open = true,
+						context = { menu = menu_id },
+						dismiss = { menu = false },
+						to = PROVIDER,
+						items = {
+							{ id = "start", label = `Start all in {item.label}`, icon = "play", msg = { start = { filter = filter } } },
+							{ id = "stop", label = `Stop all in {item.label}`, icon = "pause", msg = { stop = { filter = filter } } },
+							"separator",
+							{ id = "remove", label = "Remove all…", icon = "trash-2", danger = true, msg = { remove_all = filter }, to = "filters" },
+						},
+						row,
+					}
+				end
+				-- Torrents dragged onto a category or a tag take it.
 				if group.kind == "category" or (group.kind == "tag" and item.id ~= "") then
 					row = ui.column { gap = "none", accept = { drop_on = filter }, to = PROVIDER, row }
 				end

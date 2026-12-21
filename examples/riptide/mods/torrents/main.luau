@@ -142,11 +142,11 @@ local function heading(row: any): any
 	}
 end
 
-local function cells(torrent: any, row: any, index: number): any
+local function cells(torrent: any, row: any, index: number, menu: string?, keys: { string }): any
 	if row.group then
 		return heading(row)
 	end
-	local open = torrent.list and torrent.list.menu == row.id
+	local open = menu ~= nil and menu == row.id
 	local name = ui.row {
 		context = { menu = row.id },
 		to = PROVIDER,
@@ -159,7 +159,7 @@ local function cells(torrent: any, row: any, index: number): any
 		if row.hit_and_run then ui.icon { "clock", tone = "warning", tooltip = "Seeding requirement outstanding. Review Trackers before stopping or removing." }
 		elseif row.private then ui.icon { "lock", tone = "muted", tooltip = "Private torrent" } else nil,
 	}
-	return {
+	local out: { [string]: any } = {
 		id = row.id,
 		checked = row.checked,
 		name = if open then context_menu {
@@ -168,28 +168,23 @@ local function cells(torrent: any, row: any, index: number): any
 			items = menu_items(torrent, row, index),
 			name,
 		} else name,
-		size = row.size,
-		progress = progress { value = row.progress, detail = row.percent, width = 90, height = 4, tone = BAR[row.tone] or "accent" },
-		status = pill { label = row.status, tone = row.tone == "muted" and "neutral" or row.tone },
-		tracker = row.tracker,
-		seeds = row.seeds,
-		peers = row.peers,
-		down = row.down,
-		up = row.up,
-		ratio = row.ratio,
-		eta = row.eta,
-		added = row.added,
-		completed = row.completed,
-		seeded = row.seeded,
-		category = row.category,
-		tags = if type(row.tags) == "table" then table.concat(row.tags, ", ") else row.tags,
-		save_path = row.save_path,
-		queue = row.queue,
-		availability = row.availability,
-		ratio_limit = row.ratio_limit,
-		uploaded = row.uploaded,
-		downloaded = row.downloaded,
 	}
+	-- Only the shown columns: each field is read from the provider's list.
+	for _, key in keys do
+		if key == "name" then
+			continue
+		elseif key == "progress" then
+			out.progress = progress { value = row.progress, detail = row.percent, width = 90, height = 4, tone = BAR[row.tone] or "accent" }
+		elseif key == "status" then
+			out.status = pill { label = row.status, tone = row.tone == "muted" and "neutral" or row.tone }
+		elseif key == "tags" then
+			local tags = row.tags
+			out.tags = if type(tags) == "table" then table.concat(tags, ", ") else tags
+		else
+			out[key] = row[key]
+		end
+	end
+	return out
 end
 
 return mod {
@@ -250,7 +245,11 @@ return mod {
 		end
 		local choice = torrent.choice
 		local list = torrent.list
-		local shown = torrent.shown or #torrent.rows
+		-- Read once: each row asks.
+		local menu = list.menu
+		local keys = list.columns
+		local rows = torrent.rows
+		local shown = torrent.shown or #rows
 		local vpn = torrent.vpn
 		local warning: string? = if vpn then GUARD[vpn.state] else nil
 		return ui.column {
@@ -267,10 +266,10 @@ return mod {
 			table_view {
 				grow = true,
 				zebra = true,
-				columns = columns(list.columns),
+				columns = columns(keys),
 				count = #torrent.rows,
 				row = function(index: number)
-					return cells(torrent, torrent.rows[index], index)
+					return cells(torrent, rows[index], index, menu, keys)
 				end,
 				checkable = true,
 				-- Headings are rows too: the header's box counts torrents.
@@ -288,12 +287,13 @@ return mod {
 				empty = "No torrent matches this filter",
 				to = PROVIDER,
 			},
-			list_options {
-				open = state.options,
+			-- Built only while open: the list redraws on every tick.
+			state.options and list_options {
+				open = true,
 				dismiss = "close-options",
 				list = list,
 				titles = TITLES,
-			},
+			} or nil,
 		}
 	end,
 }

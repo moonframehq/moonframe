@@ -272,8 +272,24 @@ pub(crate) fn order(
 }
 
 /// The immutable, displayable part of a row. Never include announce URLs.
+#[cfg(test)]
 pub(crate) fn row(t: &Torrent) -> moonframe_core::Data {
+    row_after(t, None)
+}
+
+/// A row, reusing `before`'s dates (the torrent and cells it last had)
+/// when they did not change: a speed tick reformats no local time.
+pub(crate) fn row_after(
+    t: &Torrent,
+    before: Option<(&Torrent, &moonframe_core::Data)>,
+) -> moonframe_core::Data {
     use moonframe_core::Data;
+    let date = |key: &str, at: i64, was: Option<i64>| -> Data {
+        before
+            .filter(|_| was == Some(at))
+            .and_then(|(_, cells)| cells.get(key).cloned())
+            .unwrap_or_else(|| format::date(at).into())
+    };
     let (label, icon, tone) = t.look();
     Data::map([
         ("id", t.hash.clone().into()),
@@ -312,8 +328,14 @@ pub(crate) fn row(t: &Torrent) -> moonframe_core::Data {
         ("tags", t.tags.clone().into()),
         ("private", (t.private == Some(true)).into()),
         ("seeded", format::duration(t.seeding_time).into()),
-        ("added", format::date(t.added).into()),
-        ("completed", format::date(t.completed).into()),
+        (
+            "added",
+            date("added", t.added, before.map(|(b, _)| b.added)),
+        ),
+        (
+            "completed",
+            date("completed", t.completed, before.map(|(b, _)| b.completed)),
+        ),
         ("save_path", t.save_path.clone().into()),
         (
             "queue",
