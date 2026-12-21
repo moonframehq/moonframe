@@ -19,16 +19,46 @@ return mod {
 }"#;
 
 #[gpui_kit::test]
-fn dismiss_clears_the_live_agent_pick(cx: &mut TestAppContext) {
+fn dismiss_clears_the_live_agent_pick_only_in_its_own_window(cx: &mut TestAppContext) {
     use crate::launch::agent;
-    let mut window = open(cx, SHELL);
-    let app = window.app.clone();
+    let mut other = cx.new_app();
+    let mut older = open(cx, SHELL);
+    let mut newer = open(&mut other, SHELL);
     let (_agent, _bridge) = agent::connect_in_process_for_test();
-    app.update(window.cx, |app, cx| app.toggle_inspect(cx));
-    window.settle();
-    window.click("target");
+    let pick = |window: &mut Window<'_>| {
+        window
+            .app
+            .update(window.cx, |app, cx| app.toggle_inspect(cx));
+        window.settle();
+        window.click("target");
+        assert!(agent::has_pick_for_test());
+    };
+    pick(&mut older);
+    pick(&mut newer);
+    let file = crate::app::selection_file();
+    let saved = std::fs::read_to_string(&file).unwrap();
+    older.app.update(older.cx, |app, cx| app.dismiss(cx));
     assert!(agent::has_pick_for_test());
-    app.update(window.cx, |app, cx| app.dismiss(cx));
+    newer.app.read_with(newer.cx, |app, _| {
+        assert!(app.inspector.agent_pick.as_ref().unwrap().is_current());
+    });
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), saved);
+
+    pick(&mut older);
+    pick(&mut newer);
+    older.app.update(older.cx, |app, cx| {
+        app.deliver(
+            moonframe_core::SHELL,
+            Data::map([("bump", Data::Integer(3))]),
+            cx,
+        );
+        app.inspector.reported = None;
+        assert!(!app.refresh_selection());
+        assert!(app.inspector.superseded);
+        app.dismiss(cx);
+    });
+    assert!(agent::has_pick_for_test());
+    newer.app.update(newer.cx, |app, cx| app.dismiss(cx));
     assert!(!agent::has_pick_for_test());
     agent::clear_pick_for_test();
 }

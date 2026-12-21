@@ -204,6 +204,7 @@ pub(crate) struct Inspector {
     aim: aim::Aim,
     pub(crate) hovered: Option<Target>,
     pub(crate) selected: Option<Placed>,
+    pub(crate) agent_pick: Option<crate::launch::agent::LivePick>,
     /// The deepest node the selection's card offers in its trail: what
     /// was under the pointer, when ↑ picked a node around it.
     pub(crate) leaf: Option<Placed>,
