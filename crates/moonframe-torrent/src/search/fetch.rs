@@ -50,23 +50,32 @@ pub(crate) fn spawn(
     rx
 }
 
+/// Why a request was refused: a remote indexer's link led here.
+const LED_HERE: &str = "an indexer elsewhere pointed to this computer or its network";
+
 fn get(url: &str, exit: &Exit, local: bool) -> Result<Answer, String> {
-    let agent = ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder()
         .max_redirects(0)
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(20)))
-        .build()
-        .new_agent();
+        .build();
+    // The addresses checked are the ones connected to: a name cannot
+    // resolve to one address for the check and another for the request.
+    let agent = ureq::Agent::with_parts(
+        config,
+        ureq::unversioned::transport::DefaultConnector::default(),
+        Guarded { local },
+    );
     let mut url = url.to_owned();
     for _ in 0..=REDIRECTS {
         if !local && host_nearby(&url) {
-            return Err("an indexer elsewhere pointed to this computer or its network".to_owned());
+            return Err(LED_HERE.to_owned());
         }
         allowed(&url, exit)?;
-        let mut response = agent
-            .get(&url)
-            .call()
-            .map_err(|e| crate::format::mask_addresses(&e.to_string()))?;
+        let mut response = agent.get(&url).call().map_err(|e| match e {
+            ureq::Error::Io(io) if io.to_string() == LED_HERE => LED_HERE.to_owned(),
+            e => crate::format::mask_addresses(&e.to_string()),
+        })?;
         let status = response.status();
         if status.is_redirection() {
             let next = response
@@ -154,20 +163,71 @@ pub(crate) fn nearby(host: &str) -> bool {
     if host.eq_ignore_ascii_case("localhost") {
         return true;
     }
-    match host.parse::<IpAddr>() {
-        Ok(IpAddr::V4(ip)) => private_v4(ip),
-        Ok(IpAddr::V6(ip)) => private_v6(ip),
-        Err(_) => false,
+    host.parse::<IpAddr>().is_ok_and(nearby_ip)
+}
+
+/// An address on this computer or a network of its own: loopback, private,
+/// link-local, carrier-grade NAT, unspecified or broadcast, and IPv6's
+/// local ranges and IPv4 addresses inside IPv6.
+pub(crate) fn nearby_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => private_v4(ip),
+        IpAddr::V6(ip) => ip
+            .to_ipv4_mapped()
+            .map_or_else(|| private_v6(ip), private_v4),
     }
 }
 
 fn private_v4(ip: Ipv4Addr) -> bool {
-    ip.is_loopback() || ip.is_private() || ip.is_link_local()
+    let [a, b, ..] = ip.octets();
+    ip.is_loopback()
+        || ip.is_private()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        || ip.is_broadcast()
+        || a == 0
+        || (a == 100 && (64..128).contains(&b))
 }
 
 fn private_v6(ip: Ipv6Addr) -> bool {
     let first = ip.segments()[0];
-    ip.is_loopback() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+    // `::a.b.c.d`, the old IPv4-compatible form.
+    let compatible = ip.segments()[..6].iter().all(|s| *s == 0);
+    ip.is_loopback()
+        || ip.is_unspecified()
+        || (first & 0xfe00) == 0xfc00
+        || (first & 0xffc0) == 0xfe80
+        || (compatible && private_v4(Ipv4Addr::from_bits(ip.to_bits() as u32)))
+}
+
+/// The system's resolver, keeping only the addresses this request may
+/// reach: without `local`, none on this computer or its network.
+#[derive(Debug)]
+struct Guarded {
+    local: bool,
+}
+
+impl ureq::unversioned::resolver::Resolver for Guarded {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        use ureq::unversioned::resolver::DefaultResolver;
+        let found = DefaultResolver::default().resolve(uri, config, timeout)?;
+        if self.local {
+            return Ok(found);
+        }
+        let mut kept = self.empty();
+        for address in found.iter().filter(|a| !nearby_ip(a.ip())) {
+            kept.push(*address);
+        }
+        if kept.is_empty() {
+            return Err(ureq::Error::Io(std::io::Error::other(LED_HERE)));
+        }
+        Ok(kept)
+    }
 }
 
 #[cfg(test)]
@@ -181,7 +241,7 @@ mod tests {
         for host in ["localhost", "127.0.0.1", "192.168.1.4", "10.0.0.2", "[::1]"] {
             assert!(nearby(host), "{host}");
         }
-        for host in ["8.8.8.8", "prowlarr.example.com", "100.64.0.1", "nas.local"] {
+        for host in ["8.8.8.8", "prowlarr.example.com", "nas.local"] {
             assert!(!nearby(host), "{host}");
         }
     }
@@ -205,6 +265,23 @@ mod tests {
     fn only_a_local_indexer_may_lead_to_this_computer() {
         let refused = get("http://127.0.0.1:9/torrent", &None, false).unwrap_err();
         assert!(refused.contains("pointed to this computer"), "{refused}");
+        // A name that is not literal is checked where it resolves.
+        let refused = get("http://localhost.:9/torrent", &None, false).unwrap_err();
+        assert_eq!(refused, LED_HERE);
+        for ip in [
+            "0.0.0.0",
+            "::",
+            "::ffff:127.0.0.1",
+            "::ffff:10.1.2.3",
+            "::127.0.0.1",
+            "100.100.1.1",
+            "fd00::1",
+        ] {
+            assert!(nearby_ip(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in ["8.8.8.8", "2001:4860::8888", "::ffff:8.8.8.8"] {
+            assert!(!nearby_ip(ip.parse().unwrap()), "{ip}");
+        }
         assert!(host_nearby("http://192.168.1.2:9696/api"));
         assert!(!host_nearby("https://indexer.example.com/api"));
     }
