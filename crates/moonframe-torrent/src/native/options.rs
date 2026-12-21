@@ -183,10 +183,10 @@ pub(crate) struct Options {
     preferences: Map<String, Value>,
     globals: Globals,
     torrents: BTreeMap<String, Torrent>,
-    /// When each torrent last moved data (seconds since the epoch): not
-    /// kept across a restart, so an inactive limit never fires early.
+    /// When each torrent last moved data (seconds since the epoch), from
+    /// when it was first seen: not kept across a restart, so an inactive
+    /// limit never fires early, after a restart or on a new torrent.
     active: HashMap<String, i64>,
-    started: i64,
 }
 
 impl Options {
@@ -212,7 +212,6 @@ impl Options {
             preferences,
             torrents,
             active: HashMap::new(),
-            started: crate::now(),
         }
     }
 
@@ -247,17 +246,14 @@ impl Options {
         if self.preferences == before {
             return false;
         }
-        // New global limits: every torrent that follows them may fire again.
-        let share = |p: &Map<String, Value>| {
-            p.iter()
-                .filter(|(k, _)| k.starts_with("max_") && !k.starts_with("max_active"))
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect::<Vec<_>>()
-        };
-        self.globals = Globals::of(&self.preferences);
-        if share(&before) != share(&self.preferences) {
+        // New global limits: a torrent whose limits or action they change
+        // may fire again; one keeping its own stays as it was.
+        let old = std::mem::replace(&mut self.globals, Globals::of(&self.preferences));
+        if old != self.globals {
             for t in self.torrents.values_mut() {
-                t.fired = false;
+                if effective(t, old) != effective(t, self.globals) {
+                    t.fired = false;
+                }
             }
         }
         self.save();
@@ -288,6 +284,15 @@ impl Options {
         self.preferences["queueing_enabled"] == true
     }
 
+    /// The torrents with first and last pieces first.
+    pub(crate) fn first_last(&self) -> Vec<String> {
+        self.torrents
+            .iter()
+            .filter(|(_, t)| t.first_last)
+            .map(|(hash, _)| hash.clone())
+            .collect()
+    }
+
     pub(crate) fn torrent(&self, hash: &str) -> Torrent {
         self.torrents.get(hash).cloned().unwrap_or_default()
     }
@@ -316,37 +321,12 @@ impl Options {
                 *last
             },
             None => {
-                let last = if moving {
-                    now
-                } else {
-                    self.started
-                };
-                self.active.insert(hash.to_owned(), last);
-                last
+                self.active.insert(hash.to_owned(), now);
+                now
             },
         };
         let torrent = self.torrent(hash);
-        let globals = self.globals;
-        #[allow(clippy::cast_precision_loss)]
-        let ratio = match torrent.ratio {
-            r if r == GLOBAL as f64 => globals.ratio,
-            r if r < 0.0 => NONE as f64,
-            r => r,
-        };
-        let minutes = |own: i64, global: i64| match own {
-            GLOBAL => global,
-            n if n < 0 => NONE,
-            n => n,
-        };
-        let limits = (
-            ratio,
-            minutes(torrent.minutes, globals.minutes),
-            minutes(torrent.inactive, globals.inactive),
-        );
-        let action = match torrent.action {
-            "Default" => globals.action,
-            other => other,
-        };
+        let (limits, action) = effective(&torrent, self.globals);
         Shown {
             torrent,
             limits,
@@ -354,6 +334,31 @@ impl Options {
             last_activity,
         }
     }
+}
+
+/// The limits and action in force for `torrent` under `globals`.
+fn effective(torrent: &Torrent, globals: Globals) -> ((f64, i64, i64), &'static str) {
+    #[allow(clippy::cast_precision_loss)]
+    let ratio = match torrent.ratio {
+        r if r == GLOBAL as f64 => globals.ratio,
+        r if r < 0.0 => NONE as f64,
+        r => r,
+    };
+    let minutes = |own: i64, global: i64| match own {
+        GLOBAL => global,
+        n if n < 0 => NONE,
+        n => n,
+    };
+    let limits = (
+        ratio,
+        minutes(torrent.minutes, globals.minutes),
+        minutes(torrent.inactive, globals.inactive),
+    );
+    let action = match torrent.action {
+        "Default" => globals.action,
+        other => other,
+    };
+    (limits, action)
 }
 
 /// Copy the known keys of `given` into `into`, each checked: counts from
@@ -378,5 +383,43 @@ fn merge(into: &mut Map<String, Value>, given: &Map<String, Value>) {
         if let Some(checked) = checked {
             into.insert(key.clone(), checked);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use {super::*, std::env};
+
+    #[test]
+    fn new_global_limits_rearm_only_the_torrents_they_change() {
+        let folder = env::temp_dir().join(format!("riptide-native-options-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let mut options = Options::load(&folder);
+        let fire = |t: &mut Torrent| t.fired = true;
+        options.edit("follows", fire);
+        options.edit("own", |t| {
+            (t.ratio, t.minutes, t.inactive, t.action) = (2.0, NONE, NONE, "Stop");
+            t.fired = true;
+        });
+        options.edit("own ratio", |t| {
+            t.ratio = 2.0;
+            t.fired = true;
+        });
+        assert!(options.set_preferences(&json!({"max_ratio_enabled": true, "max_ratio": 1})));
+        assert!(!options.torrent("follows").fired, "its limit changed");
+        assert!(options.torrent("own").fired, "it keeps its own");
+        assert!(
+            options.torrent("own ratio").fired,
+            "its ratio and action stay"
+        );
+        assert!(options.set_preferences(&json!({"max_ratio_act": 2})));
+        assert!(!options.torrent("own ratio").fired, "its action changed");
+        assert!(options.torrent("own").fired);
+        // A torrent first seen now starts its idle clock now.
+        assert_eq!(options.shown("new", false, 1_000).last_activity, 1_000);
+        assert_eq!(options.shown("new", false, 5_000).last_activity, 1_000);
+        let _ = fs::remove_dir_all(&folder);
     }
 }

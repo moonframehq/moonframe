@@ -8,7 +8,7 @@ use {
         options::{self, GLOBAL, NONE},
         routes::Form,
     },
-    crate::qbit::Failure,
+    crate::{qbit::Failure, storage::relative},
     moonframe_libtorrent::{Move, Status, Toggle},
     std::collections::HashMap,
 };
@@ -118,14 +118,34 @@ pub(super) fn toggle_sequential(native: &mut Native, form: &Form) -> Result<Stri
 /// `torrents/toggleFirstLastPiecePrio`: each the other way, once its
 /// metadata has come.
 pub(super) fn toggle_first_last(native: &mut Native, form: &Form) -> Result<String, Failure> {
+    statuses(native, form)?;
     for hash in &form.hashes {
         let on = !native.options.torrent(hash).first_last;
-        if !native.engine.set_first_last(hash, on) {
-            return Err(refused("its metadata has not come yet"));
-        }
-        native.options.edit(hash, |t| t.first_last = on);
+        native.first_last(hash, on);
     }
     Ok(String::new())
+}
+
+impl Native {
+    /// First and last pieces first for `hash`, or not: kept, and applied
+    /// now or, when its metadata has not come yet, once it has.
+    pub(super) fn first_last(&mut self, hash: &str, on: bool) {
+        self.options.edit(hash, |t| t.first_last = on);
+        if !self.engine.set_first_last(hash, on) && on {
+            self.first_last_due.push(hash.to_owned());
+        }
+    }
+
+    /// Each sync: the torrents waiting for their metadata, once it comes.
+    /// Removed or switched off meanwhile, a torrent leaves the list.
+    pub(super) fn apply_first_last(&mut self) {
+        if self.first_last_due.is_empty() {
+            return;
+        }
+        let (engine, options) = (&mut self.engine, &self.options);
+        self.first_last_due
+            .retain(|hash| options.torrent(hash).first_last && !engine.set_first_last(hash, true));
+    }
 }
 
 /// `torrents/setSuperSeeding` and `torrents/setForceStart`: `value`.
@@ -157,16 +177,11 @@ pub(super) fn rename(native: &mut Native, form: &Form) -> Result<String, Failure
 pub(super) fn rename_folder(native: &mut Native, form: &Form) -> Result<String, Failure> {
     let hash = form.field("hash");
     let (old, new) = (form.field("oldPath"), form.field("newPath"));
-    let plain = |path: &str| {
-        !path.is_empty()
-            && !path.starts_with('/')
-            && path
-                .split('/')
-                .all(|part| !part.is_empty() && part != "." && part != "..")
-    };
-    if !plain(&old) || !plain(&new) {
+    if !relative(&old) || !relative(&new) {
         return Err(Failure::Refused(400, "not a folder path".to_owned()));
     }
+    // A folder shared with a cross-seed would move out from under it.
+    native.exclusive(std::slice::from_ref(&hash))?;
     let prefix = format!("{old}/");
     let moved: Vec<_> = native
         .engine
@@ -206,7 +221,27 @@ pub(super) fn queue(native: &mut Native, form: &Form, to: Move) -> Result<String
     if matches!(to, Move::Down | Move::Top) {
         queued.reverse();
     }
-    for (_, hash) in queued {
+    // A selected block already at the end it moves to stays: moved, each
+    // would swap with the selected one beside it.
+    let mut end = match to {
+        Move::Up => Some(0),
+        Move::Down => native
+            .engine
+            .statuses()
+            .iter()
+            .map(|s| s.options.queue_position)
+            .max(),
+        _ => None,
+    };
+    for (position, hash) in queued {
+        if end == Some(position) {
+            end = Some(if to == Move::Up {
+                position + 1
+            } else {
+                position - 1
+            });
+            continue;
+        }
         native.engine.queue_move(&hash, to);
     }
     Ok(String::new())

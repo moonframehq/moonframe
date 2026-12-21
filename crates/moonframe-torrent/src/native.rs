@@ -58,6 +58,9 @@ pub(crate) struct Native {
     problems: Vec<String>,
     /// Share limits the last sync found reached (`share.rs`).
     share_due: Vec<(String, &'static str)>,
+    /// Torrents to give first and last pieces priority once their metadata
+    /// comes (a magnet's, or any after a restart).
+    first_last_due: Vec<String>,
     dormant: bool,
 }
 
@@ -73,6 +76,7 @@ impl Native {
         let engine = Engine::start(&settings(&store, &options, &folder.join("resume")), dormant)?;
         Ok(Self {
             feeds: feeds::Feeds::open(folder.join("rss.json"))?,
+            first_last_due: options.first_last(),
             options,
             engine,
             store,
@@ -134,6 +138,7 @@ impl Native {
             self.engine.save_changed();
             self.saved_at = Instant::now();
         }
+        self.apply_first_last();
     }
 
     fn read_trackers(&mut self, statuses: &[Status]) {
@@ -224,10 +229,7 @@ impl Native {
         }
         if field("firstLastPiecePrio") == "true" {
             for hash in &added {
-                // Once its metadata is there: a magnet's comes later.
-                if self.engine.set_first_last(hash, true) {
-                    self.options.edit(hash, |t| t.first_last = true);
-                }
+                self.first_last(hash, true);
             }
         }
         if check_only {

@@ -10,6 +10,8 @@
 #include <fstream>
 #include <iterator>
 #include <sstream>
+#include <unordered_map>
+#include <utility>
 
 #include <libtorrent/add_torrent_params.hpp>
 #include <libtorrent/alert_types.hpp>
@@ -458,13 +460,20 @@ void Session::load_resume() {
     for (auto const& entry : fs::directory_iterator(state_dir_, ec)) {
         if (entry.path().extension() == ".fastresume") files.push_back(entry.path());
     }
-    // Added in the saved queue's order, they take their places again.
+    // Added in the saved queue's order, they take their places again; the
+    // rest after them. Each file's place is looked up once.
     auto order = read_queue();
-    auto place = [&](fs::path const& path) {
-        auto at = std::find(order.begin(), order.end(), path.stem().string());
-        return std::distance(order.begin(), at);
-    };
-    std::stable_sort(files.begin(), files.end(), [&](auto const& a, auto const& b) { return place(a) < place(b); });
+    std::unordered_map<std::string, std::size_t> places;
+    for (std::size_t i = 0; i < order.size(); ++i) places.emplace(order[i], i);
+    std::vector<std::pair<std::size_t, fs::path>> placed;
+    placed.reserve(files.size());
+    for (auto& path : files) {
+        auto at = places.find(path.stem().string());
+        placed.emplace_back(at == places.end() ? order.size() : at->second, std::move(path));
+    }
+    std::stable_sort(placed.begin(), placed.end(), [](auto const& a, auto const& b) { return a.first < b.first; });
+    files.clear();
+    for (auto& entry : placed) files.push_back(std::move(entry.second));
     for (auto const& path : files) {
         std::ifstream in(path, std::ios::binary);
         std::vector<char> buffer((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());

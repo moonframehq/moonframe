@@ -13,7 +13,7 @@ use {
         model::Torrent,
         policies::share::Limits,
         qbit::{Client, Failure},
-        storage::invalid,
+        storage::{invalid, relative},
         vpn,
     },
     serde_json::{Map, Value, json},
@@ -43,11 +43,12 @@ fn hashes(request: &Value) -> Result<Vec<String>, Failure> {
     Ok(ids)
 }
 
-/// KiB/s as typed (text or a number) to bytes a second; None when blank.
+/// KiB/s as typed (text or a number) to bytes a second: None when not
+/// given, 0 (unlimited) when cleared.
 fn rate(value: &Value) -> Result<Option<i64>, Failure> {
     let text = match value {
         Value::Null => return Ok(None),
-        Value::String(text) if text.trim().is_empty() => return Ok(None),
+        Value::String(text) if text.trim().is_empty() => return Ok(Some(0)),
         Value::String(text) => text.trim().to_owned(),
         other => other.to_string(),
     };
@@ -172,16 +173,13 @@ impl Provider {
         if let Some(folder) = request.get("folder") {
             let text = |k: &str| folder[k].as_str().unwrap_or("").trim().trim_matches('/');
             let (old, new) = (text("old"), text("new"));
-            let plain = |p: &str| {
-                !p.is_empty()
-                    && p.split('/')
-                        .all(|part| !part.is_empty() && part != "." && part != "..")
-            };
-            if ids.len() != 1 || !plain(old) || !plain(new) {
+            if ids.len() != 1 || !relative(old) || !relative(new) {
                 return Err(invalid(
                     "Enter the folder's path inside the torrent, and its new one",
                 ));
             }
+            // A folder shared with a cross-seed would move out from under it.
+            crate::storage::check_remote(self.client()?, ids)?;
             self.client()?.post_form("torrents/renameFolder", &[
                 ("hash", &ids[0]),
                 ("oldPath", old),
@@ -346,4 +344,23 @@ pub(crate) fn tab(fields: &Map<String, Value>) -> Value {
         "force_start": flag("force_start"),
         "queue": int("priority").max(0),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn a_cleared_rate_is_unlimited_and_folders_stay_inside() {
+        assert_eq!(rate(&Value::Null).unwrap(), None, "not given: unchanged");
+        assert_eq!(rate(&json!(" ")).unwrap(), Some(0), "cleared: unlimited");
+        assert_eq!(rate(&json!("512")).unwrap(), Some(512 * 1024));
+        assert!(rate(&json!("1.5")).is_err());
+        for bad in ["..\\..\\elsewhere", "a/../b", "/abs", "C:\\x", "a\\b", ""] {
+            assert!(!relative(bad), "{bad}");
+        }
+        assert!(relative("Season 1/Extras"));
+    }
 }
