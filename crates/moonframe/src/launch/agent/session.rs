@@ -8,7 +8,7 @@ use {
             discover, read_sources_off_thread, redact_private_causal, threshold_choices,
         },
     },
-    moonframe_core::{SemanticAction, Workspace},
+    moonframe_core::{CaptureError, SemanticAction, Workspace},
     moonframe_providers::{
         to_json,
         window_agent::review::{ReviewBridge, ReviewStage},
@@ -508,19 +508,21 @@ fn handle_outcome(ws: &Workspace, state: &mut HostState, fields: &Map<String, Va
             r.observe(ws, &mut state.weight)
         },
         Some(ActiveReview::Layout(r)) if r.proposal_id == proposal && r.revision == revision => {
-            if r.controller.stage() == ReviewStage::Written
-                && ws
-                    .component_revision(r.owner, r.grant)
-                    .is_ok_and(|rev| rev != r.revision)
-            {
-                let path = r.component_path.clone();
-                if let Ok(inverse) = r.controller.loaded(ws) {
-                    let name = path
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or_default()
-                        .to_owned();
-                    state.layout_inverse = inverse.map(|inv| (inv, path, name));
+            if r.controller.stage() == ReviewStage::Written {
+                match ws.component_revision(r.owner, r.grant) {
+                    Ok(rev) if rev != r.revision => {
+                        let path = r.component_path.clone();
+                        if let Ok(inverse) = r.controller.loaded(ws) {
+                            let name = path
+                                .file_stem()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or_default()
+                                .to_owned();
+                            state.layout_inverse = inverse.map(|inv| (inv, path, name));
+                        }
+                    },
+                    Ok(_) | Err(CaptureError::Stale) => {},
+                    Err(_) => r.controller.load_failed(),
                 }
             }
             let req = json!({"method": "outcome", "proposal": proposal, "revision": revision});
@@ -540,19 +542,28 @@ fn handle_outcome(ws: &Workspace, state: &mut HostState, fields: &Map<String, Va
             reply
         },
         Some(ActiveReview::Threshold(r)) if r.proposal_id == proposal && r.revision == revision => {
-            if r.controller.stage() == ReviewStage::Written
-                && let Ok(current_rev) = ws.component_revision(r.owner, r.grant)
-                && current_rev != r.revision
-                && let Ok(inverse) = r.controller.loaded(ws)
-            {
-                r.state = "loaded";
-                r.loaded_revision = Some(current_rev);
-                let feature = r
-                    .summary
-                    .as_ref()
-                    .map(|s| s.feature.clone())
-                    .unwrap_or_default();
-                state.threshold_inverse = inverse.map(|inv| (inv, r.module_path.clone(), feature));
+            if r.controller.stage() == ReviewStage::Written {
+                match ws.component_revision(r.owner, r.grant) {
+                    Ok(rev) if rev != r.revision => match r.controller.loaded(ws) {
+                        Ok(inverse) => {
+                            r.state = "loaded";
+                            r.loaded_revision = Some(rev);
+                            let feature = r
+                                .controller
+                                .summary()
+                                .map(|s| s.feature.clone())
+                                .unwrap_or_default();
+                            state.threshold_inverse =
+                                inverse.map(|inv| (inv, r.module_path.clone(), feature));
+                        },
+                        Err(_) => r.state = "load_failed",
+                    },
+                    Ok(_) | Err(CaptureError::Stale) => {},
+                    Err(_) => {
+                        r.controller.load_failed();
+                        r.state = "load_failed";
+                    },
+                }
             }
             let mut reply = json!({
                 "proposal": r.proposal_id, "revision": r.revision, "state": r.state,

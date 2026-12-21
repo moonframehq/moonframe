@@ -22,13 +22,13 @@ use {
                 threshold::{ThresholdGrant, ThresholdMode},
             },
             review::{
-                LayoutReviewAdapter, ReviewController, ReviewError, ReviewSummary,
+                LayoutReviewAdapter, ReviewController, ReviewError, ReviewStage, ReviewSummary,
                 ThresholdReviewAdapter, ThresholdReviewJob,
             },
         },
     },
     serde_json::{Value, json},
-    std::{fs, path::Path, sync::Arc, time::Duration},
+    std::{fs, path::Path, sync::Arc},
 };
 
 enum PreparedProposal {
@@ -126,7 +126,8 @@ impl SharedBridge {
         match cmd["review"].as_str() {
             Some("grant_label_weight") => inspector::grant(self, cmd),
             Some("summary") => self
-                .call_ws(|_, state| {
+                .call_ws(|ws, state| {
+                    inspector::refresh(ws, state);
                     let found = match &state.active {
                         Some(ActiveReview::Weight(r)) => r.summary(),
                         Some(ActiveReview::Layout(r)) => {
@@ -150,8 +151,21 @@ impl SharedBridge {
                 let token = cmd["token"].as_u64();
                 self.call_ws(move |_, state| match &mut state.active {
                     Some(ActiveReview::Weight(r)) => Ok(r.reject(token)),
+                    Some(ActiveReview::Layout(r))
+                        if r.controller.stage() != ReviewStage::Previewing
+                            || token.is_some_and(|t| t != r.review_token) =>
+                    {
+                        Ok(json!({"ok":false,"error":"stale"}))
+                    },
+                    Some(ActiveReview::Threshold(r))
+                        if r.controller.stage() != ReviewStage::Previewing
+                            || token.is_some_and(|t| t != r.review_token) =>
+                    {
+                        Ok(json!({"ok":false,"error":"stale"}))
+                    },
                     Some(ActiveReview::Layout(r)) => {
                         r.controller.reject();
+                        r.summary = None;
                         if let Some(inv) = r.undo_backup.take() {
                             state.layout_inverse = Some(inv);
                         }
@@ -159,6 +173,7 @@ impl SharedBridge {
                     },
                     Some(ActiveReview::Threshold(r)) => {
                         r.controller.reject();
+                        r.summary = None;
                         r.state = "denied";
                         if let Some(inv) = r.undo_backup.take() {
                             state.threshold_inverse = Some(inv);
@@ -174,6 +189,7 @@ impl SharedBridge {
             },
             Some("check_confirm_shell") => {
                 let info = self.call_ws(|ws, state| {
+                    inspector::refresh(ws, state);
                     let summary = match &state.active {
                         Some(ActiveReview::Weight(r)) => r.summary().map(|(_, s)| s.clone()),
                         Some(ActiveReview::Layout(r)) => r.summary.clone(),
@@ -227,23 +243,24 @@ impl SharedBridge {
         }
     }
 
-    fn restore_active_undo(&self, expected_token: u64) {
+    // Drop the consumed controller and return its saved inverse atomically.
+    // Only a definitive failure of this approval may release the reservation.
+    fn publication_failed(&self, expected_token: u64) {
         let _ = self.call_ws(move |_, state| {
-            match &mut state.active {
-                Some(ActiveReview::Weight(r)) if r.token == expected_token => {
-                    r.publication_failed();
+            let matches = match &state.active {
+                Some(ActiveReview::Weight(r)) => r.token == expected_token && r.approved(),
+                Some(ActiveReview::Layout(r)) => {
+                    r.review_token == expected_token
+                        && r.controller.stage() == ReviewStage::Approved
                 },
-                Some(ActiveReview::Layout(r)) if r.review_token == expected_token => {
-                    if let Some(inv) = r.undo_backup.take() {
-                        state.layout_inverse = Some(inv);
-                    }
+                Some(ActiveReview::Threshold(r)) => {
+                    r.review_token == expected_token
+                        && r.controller.stage() == ReviewStage::Approved
                 },
-                Some(ActiveReview::Threshold(r)) if r.review_token == expected_token => {
-                    if let Some(inv) = r.undo_backup.take() {
-                        state.threshold_inverse = Some(inv);
-                    }
-                },
-                _ => {},
+                None => false,
+            };
+            if matches {
+                state.archive_active("denied");
             }
             Ok(())
         });
@@ -261,14 +278,18 @@ impl SharedBridge {
                     }
                 },
                 Some(ActiveReview::Layout(r)) => {
-                    if requested_token.is_some_and(|t| t != r.review_token) {
+                    if r.controller.stage() != ReviewStage::Previewing
+                        || requested_token.is_some_and(|t| t != r.review_token)
+                    {
                         Err("stale".to_owned())
                     } else {
                         Ok((r.review_token, r.component_path.clone(), None))
                     }
                 },
                 Some(ActiveReview::Threshold(r)) => {
-                    if requested_token.is_some_and(|t| t != r.review_token) {
+                    if r.controller.stage() != ReviewStage::Previewing
+                        || requested_token.is_some_and(|t| t != r.review_token)
+                    {
                         Err("stale".to_owned())
                     } else {
                         Ok((r.review_token, r.module_path.clone(), None))
@@ -308,11 +329,15 @@ impl SharedBridge {
             Some(ActiveReview::Weight(r))
                 if r.token == expected_token && r.source.path() == expected_path =>
             {
-                Ok(r.approve(ws, &current))
+                Ok(r.approve(ws, &current)
+                    .map(|(approved, root)| (approved, root, true)))
             },
             Some(ActiveReview::Layout(r))
-                if r.review_token == expected_token && r.component_path == expected_path =>
+                if r.review_token == expected_token
+                    && r.component_path == expected_path
+                    && r.controller.stage() == ReviewStage::Previewing =>
             {
+                r.summary = None;
                 match r.controller.approve(ws, &current) {
                     Ok(approved) => Ok(Ok((
                         approved,
@@ -320,6 +345,7 @@ impl SharedBridge {
                             .parent()
                             .and_then(Path::parent)
                             .map(Path::to_path_buf),
+                        false,
                     ))),
                     Err(err) => {
                         if let Some(inv) = r.undo_backup.take() {
@@ -334,8 +360,11 @@ impl SharedBridge {
                 }
             },
             Some(ActiveReview::Threshold(r))
-                if r.review_token == expected_token && r.module_path == expected_path =>
+                if r.review_token == expected_token
+                    && r.module_path == expected_path
+                    && r.controller.stage() == ReviewStage::Previewing =>
             {
+                r.summary = None;
                 match r.controller.approve(ws, &current) {
                     Ok(approved) => Ok(Ok((
                         approved,
@@ -344,6 +373,7 @@ impl SharedBridge {
                             .and_then(Path::parent)
                             .and_then(Path::parent)
                             .map(Path::to_path_buf),
+                        false,
                     ))),
                     Err(err) => {
                         if let Some(inv) = r.undo_backup.take() {
@@ -369,36 +399,22 @@ impl SharedBridge {
             Some(_) => Ok(Err("stale".to_owned())),
             None => Ok(Err("no pending review".to_owned())),
         });
-        let (approved, root) = match step {
+        let (approved, root, weight) = match step {
             Ok(Ok(pair)) => pair,
             Ok(Err(code)) => return json!({"ok": false, "error": code}),
             Err(e) => return json!({"ok": false, "error": e}),
         };
-        // A weight publication cannot be superseded while its worker owns
-        // the approval. Keep waiting on this background thread if necessary.
-        let weight = self
-            .call_ws(move |_, state| {
-                Ok(matches!(
-                    &state.active,
-                    Some(ActiveReview::Weight(r)) if r.token == expected_token
-                ))
-            })
-            .unwrap_or(false);
         let Some(root) = root.and_then(|p| p.canonicalize().ok()) else {
-            self.restore_active_undo(expected_token);
+            self.publication_failed(expected_token);
             return json!({"ok": false, "error": "denied"});
         };
         let Ok(rx) = approved.commit(root, || {}) else {
-            self.restore_active_undo(expected_token);
+            self.publication_failed(expected_token);
             return json!({"ok": false, "error": "commit_failed"});
         };
-        let result = if weight {
-            rx.recv()
-                .map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected)
-        } else {
-            rx.recv_timeout(Duration::from_secs(5))
-        };
-        match result {
+        // Dropping a receiver does not cancel a conditional write. Wait only
+        // on the reviewer thread, leaving the UI and public bridge available.
+        match rx.recv() {
             Ok(Ok(())) => self
                 .call_ws(move |_, state| {
                     match &mut state.active {
@@ -422,17 +438,13 @@ impl SharedBridge {
                     Ok(json!({"ok": true, "state": "written"}))
                 })
                 .unwrap_or_else(|e| json!({"ok": false, "error": e})),
-            Ok(Err(err)) => {
-                self.restore_active_undo(expected_token);
-                if weight {
-                    json!({"ok": false, "error": "commit_failed"})
-                } else {
-                    json!({"ok": false, "error": format!("{err}")})
-                }
+            Ok(Err(err)) if !weight => {
+                self.publication_failed(expected_token);
+                json!({"ok":false,"error":format!("{err}")})
             },
-            Err(_) => {
-                self.restore_active_undo(expected_token);
-                json!({"ok": false, "error": "commit_timeout"})
+            Ok(Err(_)) | Err(_) => {
+                self.publication_failed(expected_token);
+                json!({"ok": false, "error": "commit_failed"})
             },
         }
     }
@@ -448,6 +460,7 @@ fn prepare_proposal(
     if !state.reviewer_attached {
         return PreparedProposal::Reply(error_json("unsupported"));
     }
+    inspector::refresh(ws, state);
     if inspector::publishing(state) {
         return PreparedProposal::Reply(error_json("stale"));
     }
@@ -767,7 +780,11 @@ fn verify_confirm_shell(confirm_path: &Path, dialog_path: &Path, summary: &Revie
 mod tests {
     use {
         super::{super::cli::connect_in_process, *},
-        std::{sync::mpsc, thread, time::Instant},
+        std::{
+            sync::mpsc,
+            thread,
+            time::{Duration, Instant},
+        },
     };
 
     #[test]

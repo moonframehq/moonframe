@@ -27,6 +27,7 @@ const SOURCE: &str = r#"return mod {
 }"#;
 
 fn record(ws: &Workspace) -> String {
+    clear_pick();
     let Node::Stack(stack) = ws.slot("card").unwrap().view().unwrap() else {
         panic!("expected column");
     };
@@ -197,6 +198,10 @@ fn inspector_weight_review_and_fresh_selective_undo() {
     let rev = record(&ws);
     let b = bridge.clone();
     let stale_token = run_on_worker(&mut ws, &mut agent, &rx, move || {
+        assert_eq!(
+            b.handle_review_command(&json!({"review":"grant_label_weight","revision":rev}))["ok"],
+            true
+        );
         assert_eq!(b.handle_wire(&proposal(&rev, false))["proposed"], true);
         b.handle_review_command(&json!({"review":"summary"}))["token"]
             .as_u64()
@@ -361,4 +366,96 @@ fn inspector_rejects_a_property_edit_that_changes_a_sibling() {
     });
     assert_eq!(fs::read_to_string(file).unwrap(), shared);
     LAST_PICK.with(|slot| *slot.borrow_mut() = None);
+}
+
+fn preview(b: &SharedBridge, rev: &str) -> (Value, Value) {
+    let grant = b.handle_review_command(&json!({"review":"grant_label_weight","revision":rev}));
+    assert_eq!(grant["ok"], true, "{grant}");
+    let ack = b.handle_wire(&proposal(rev, false));
+    assert_eq!(ack["proposed"], true, "{ack}");
+    let summary = b.handle_review_command(&json!({"review":"summary"}));
+    (ack, json!({"review":"approve","token":summary["token"]}))
+}
+
+#[test]
+fn cleared_pick_revokes_preview_even_after_same_revision_repick() {
+    let (_dir, mut ws, file) = fixture();
+    let (mut agent, bridge) = connect_in_process(None);
+    let (tx, rx) = mpsc::channel();
+    agent.install(
+        &mut ws,
+        Arc::new(move || {
+            let _ = tx.send(());
+        }),
+    );
+    for repick in [false, true] {
+        let rev = record(&ws);
+        let b = bridge.clone();
+        let (ack, approve) = run_on_worker(&mut ws, &mut agent, &rx, move || preview(&b, &rev));
+        clear_pick();
+        assert!(current_pick().is_none());
+        if repick {
+            assert_eq!(record(&ws), ack["revision"]);
+        }
+        let b = bridge.clone();
+        run_on_worker(&mut ws, &mut agent, &rx, move || {
+            assert!(
+                b.handle_wire(&json!({"method":"describe"}))
+                    .get("edit_site")
+                    .is_none()
+            );
+            assert_eq!(b.handle_review_command(&approve)["error"], "stale");
+            assert_eq!(b.handle_wire(&outcome(&ack))["state"], "denied");
+            if !repick {
+                let grant = json!({"review":"grant_label_weight","revision":ack["revision"]});
+                assert_eq!(b.handle_review_command(&grant)["ok"], false);
+            }
+        });
+        assert_eq!(fs::read_to_string(&file).unwrap(), SOURCE);
+    }
+    clear_pick();
+}
+
+#[test]
+fn failed_or_missing_module_after_write_releases_review() {
+    for remove in [false, true] {
+        let (_dir, mut ws, file) = fixture();
+        let (mut agent, bridge) = connect_in_process(None);
+        let (tx, rx) = mpsc::channel();
+        agent.install(
+            &mut ws,
+            Arc::new(move || {
+                let _ = tx.send(());
+            }),
+        );
+        let rev = record(&ws);
+        let b = bridge.clone();
+        let ack = run_on_worker(&mut ws, &mut agent, &rx, move || {
+            let (ack, approve) = preview(&b, &rev);
+            assert_eq!(b.handle_review_command(&approve)["state"], "written");
+            ack
+        });
+        if remove {
+            fs::remove_file(&file).unwrap();
+        } else {
+            fs::write(&file, "return mod {").unwrap();
+        }
+        ws.reload();
+        let b = bridge.clone();
+        run_on_worker(&mut ws, &mut agent, &rx, move || {
+            let receipt = b.handle_wire(&outcome(&ack));
+            assert_eq!(receipt["state"], "load_failed", "{receipt}");
+            assert_eq!(receipt["written"], true);
+            assert!(receipt.get("confirmation").is_none());
+            assert_eq!(b.handle_wire(&outcome(&ack)), receipt);
+            assert!(b.call_ws(|_, state| Ok(state.weight.is_none())).unwrap());
+        });
+        fs::write(&file, SOURCE).unwrap();
+        ws.reload();
+        let rev = record(&ws);
+        run_on_worker(&mut ws, &mut agent, &rx, move || {
+            preview(&bridge, &rev);
+        });
+        clear_pick();
+    }
 }

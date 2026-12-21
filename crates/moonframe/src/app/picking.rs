@@ -59,6 +59,7 @@ impl MoonframeApp {
         }
         if layout_only {
             // Leave an earlier agent selection on disk entirely alone.
+            crate::launch::agent::clear_pick();
             self.inspector.selected = None;
             self.inspector.leaf = None;
         } else {
@@ -112,6 +113,7 @@ impl MoonframeApp {
 
     /// Drops the current selection, on screen and where agents read it.
     fn forget_selection(&mut self) {
+        crate::launch::agent::clear_pick();
         self.inspector.leaf = None;
         if self.inspector.selected.take().is_some() {
             self.save_selection(None);
@@ -120,6 +122,9 @@ impl MoonframeApp {
 
     /// Selects `picked` (or nothing) and saves it where agents read it.
     pub(crate) fn select(&mut self, picked: Option<Placed>, cx: &mut Context<Self>) {
+        if picked.is_none() {
+            crate::launch::agent::clear_pick();
+        }
         if self.inspector.layout_only {
             self.inspector.picking = false;
             self.inspector.unhover();
@@ -186,6 +191,7 @@ impl MoonframeApp {
     /// Hands the card's selection to the mod that asked for a pick, and
     /// closes the card.
     pub(crate) fn use_selection(&mut self, cx: &mut Context<Self>) {
+        crate::launch::agent::clear_pick();
         let picked = self.inspector.selected.take();
         self.inspector.leaf = None;
         self.answer_asker(picked.as_ref());
@@ -282,6 +288,7 @@ impl MoonframeApp {
         // Another window picked since: its pick is the one agents read.
         if self.inspector.saved.is_some() && !holds(self.inspector.saved.as_deref()) {
             self.inspector.superseded = true;
+            crate::launch::agent::clear_pick();
             self.inspector.saved = None;
             return false;
         }
@@ -309,6 +316,7 @@ impl MoonframeApp {
     /// file stays, so an agent told "here" still finds it.
     pub(crate) fn copy_selection(&mut self, cx: &mut Context<Self>) {
         if let Some(selected) = self.inspector.selected.take() {
+            crate::launch::agent::clear_pick();
             let report = inspect::report(&selected, &self.workspace);
             self.copy(report, cx);
         }

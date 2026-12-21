@@ -5,6 +5,7 @@
 use {
     super::{
         super::{
+            cli::pick_generation,
             current_pick,
             discover::{ActiveReview, Discovery, HostState, READ_SCOPE, SourceMap, discover},
             session::{SharedBridge, error_json},
@@ -27,6 +28,7 @@ const SITE: &str = "label_weight";
 const INTENT: &str = "Emphasize the picked label with semibold text";
 
 pub(in crate::launch::agent) struct Offer {
+    generation: u64,
     source: LabelSource,
     owner: &'static str,
     target: SemanticAction,
@@ -35,6 +37,7 @@ pub(in crate::launch::agent) struct Offer {
 }
 
 struct Pick {
+    generation: u64,
     source: LabelSource,
     grant: CaptureGrant<'static>,
     target: SemanticAction,
@@ -62,7 +65,8 @@ fn weight(ws: &Workspace, owner: &str, target: &SemanticAction) -> Option<Weight
     LabelSource::weight(ws.slot(owner)?.view()?, target)
 }
 
-fn pick(ws: &Workspace, state: &HostState, revision: &str) -> Option<Pick> {
+fn pick(ws: &Workspace, state: &mut HostState, revision: &str) -> Option<Pick> {
+    refresh(ws, state);
     if !state.reviewer_attached
         || publishing(state)
         || state.threshold_inverse.is_some()
@@ -93,6 +97,7 @@ fn pick(ws: &Workspace, state: &HostState, revision: &str) -> Option<Pick> {
         return None;
     }
     Some(Pick {
+        generation: pick_generation(),
         source: LabelSource::from_workspace(ws, grant.owner).ok()?,
         grant,
         target,
@@ -119,7 +124,8 @@ pub(super) fn grant(bridge: &SharedBridge, cmd: &Value) -> Value {
             let Some(live) = pick(ws, state, &original.revision) else {
                 return Ok(json!({"ok":false,"error":"stale"}));
             };
-            if live.source != original.source
+            if live.generation != original.generation
+                || live.source != original.source
                 || live.grant.owner != original.grant.owner
                 || live.target != original.target
                 || !baseline(ws, live.grant, &live.revision, &live.source, &patch)
@@ -127,6 +133,7 @@ pub(super) fn grant(bridge: &SharedBridge, cmd: &Value) -> Value {
                 return Ok(json!({"ok":false,"error":"stale"}));
             }
             state.weight = Some(Offer {
+                generation: live.generation,
                 owner: live.grant.owner,
                 source: live.source,
                 target: live.target,
@@ -162,7 +169,7 @@ impl Offer {
         self.owner == grant.owner
             && grant.inputs.is_empty()
             && self.target == *target
-            && (undo || self.revision == revision)
+            && (undo || (self.revision == revision && self.generation == pick_generation()))
             && fresh_pick(grant.owner, revision, target)
             && LabelSource::from_workspace(ws, grant.owner).is_ok_and(|s| s == self.source)
             && weight(ws, grant.owner, target)
@@ -200,13 +207,25 @@ pub(in crate::launch::agent) fn describe(
     })
 }
 
+// A disconnected client may never ask for its receipt. Settle the old
+// publication before deciding whether the next proposal can start.
+pub(super) fn refresh(ws: &Workspace, state: &mut HostState) {
+    if let Some(ActiveReview::Weight(r)) = &mut state.active {
+        if r.pending() && !r.still_picked() {
+            r.archive("denied");
+        } else if r.controller.stage() == ReviewStage::Written {
+            r.observe(ws, &mut state.weight);
+        }
+    }
+}
+
 pub(super) fn publishing(state: &HostState) -> bool {
     match &state.active {
         Some(ActiveReview::Weight(r)) => {
             matches!(
                 r.controller.stage(),
                 ReviewStage::Approved | ReviewStage::Written
-            ) && r.state != "denied"
+            )
         },
         Some(ActiveReview::Threshold(r)) => matches!(
             r.controller.stage(),
@@ -221,6 +240,7 @@ pub(super) fn publishing(state: &HostState) -> bool {
 }
 
 pub(in crate::launch::agent) struct Pending {
+    generation: u64,
     pub(super) token: u64,
     pub(super) source: LabelSource,
     grant: CaptureGrant<'static>,
@@ -279,6 +299,7 @@ pub(super) fn prepare(
     state.archive_active("superseded");
     let token = state.alloc_review_token();
     state.active = Some(ActiveReview::Weight(Box::new(Pending {
+        generation: pick_generation(),
         token,
         source,
         grant,
@@ -315,7 +336,7 @@ impl Work {
                 if r.token != token || r.controller.stage() != ReviewStage::Checking {
                     return Ok(error_json("stale"));
                 }
-                if !fresh_pick(r.grant.owner, &r.revision, &r.target) {
+                if !r.still_picked() {
                     r.archive("denied");
                     return Ok(error_json("stale"));
                 }
@@ -344,6 +365,11 @@ impl Work {
 }
 
 impl Pending {
+    fn still_picked(&self) -> bool {
+        self.generation == pick_generation()
+            && fresh_pick(self.grant.owner, &self.revision, &self.target)
+    }
+
     pub(in crate::launch::agent) fn pending(&self) -> bool {
         matches!(
             self.controller.stage(),
@@ -361,6 +387,9 @@ impl Pending {
         if self.pending() {
             self.controller.reject();
             self.state = state;
+        } else if self.approved() {
+            // The host drops this controller only after a failed publication.
+            self.state = state;
         }
     }
 
@@ -377,8 +406,10 @@ impl Pending {
         ws: &Workspace,
         current: &str,
     ) -> Result<(ApprovedReview, Option<PathBuf>), String> {
-        if self.summary().is_none()
-            || !fresh_pick(self.grant.owner, &self.revision, &self.target)
+        if self.summary().is_none() {
+            return Err("stale".into());
+        }
+        if !self.still_picked()
             || !LabelSource::from_workspace(ws, self.grant.owner)
                 .is_ok_and(|source| source == self.source)
         {
@@ -411,8 +442,8 @@ impl Pending {
         true
     }
 
-    pub(super) fn publication_failed(&mut self) {
-        self.state = "denied";
+    pub(super) fn approved(&self) -> bool {
+        self.controller.stage() == ReviewStage::Approved
     }
 
     pub(in crate::launch::agent) fn identifies(&self, proposal: &str, revision: &str) -> bool {
@@ -443,8 +474,16 @@ impl Pending {
         if self.controller.stage() != ReviewStage::Written {
             return self.receipt();
         }
-        let Ok(revision) = ws.component_revision(self.grant.owner, self.grant) else {
-            return self.receipt();
+        let revision = match ws.component_revision(self.grant.owner, self.grant) {
+            Ok(revision) => revision,
+            // A sleeping or dirty view can still settle on the next draw.
+            Err(moonframe_core::CaptureError::Stale) => return self.receipt(),
+            Err(_) => {
+                self.controller.load_failed();
+                self.state = "load_failed";
+                *offer = None;
+                return self.receipt();
+            },
         };
         if revision == self.revision {
             return self.receipt();
@@ -476,6 +515,7 @@ impl Pending {
                 self.state = "loaded";
                 self.loaded = Some(revision.clone());
                 *offer = inverse.map(|patch| Offer {
+                    generation: pick_generation(),
                     owner: self.grant.owner,
                     source: self.source.clone(),
                     target: self.target.clone(),

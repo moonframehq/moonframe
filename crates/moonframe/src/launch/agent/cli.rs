@@ -65,6 +65,7 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 // Native picking and ReviewBridge workspace callbacks run on the window
 // thread. Keep separate renderer/test threads from sharing inspection picks.
 thread_local! {
+    static PICK_GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static LAST_PICK: std::cell::RefCell<Option<RecordedPick>> = const {
         std::cell::RefCell::new(None)
     };
@@ -80,7 +81,17 @@ pub(crate) fn record_pick(pick: RecordedPick) {
     if !is_active() {
         return;
     }
+    clear_pick();
     LAST_PICK.with(|slot| *slot.borrow_mut() = Some(pick));
+}
+
+pub(crate) fn clear_pick() {
+    LAST_PICK.with(|slot| *slot.borrow_mut() = None);
+    PICK_GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
+}
+
+pub(super) fn pick_generation() -> u64 {
+    PICK_GENERATION.with(std::cell::Cell::get)
 }
 
 pub(super) fn current_pick() -> Option<RecordedPick> {
@@ -432,7 +443,7 @@ pub(crate) fn connect_in_process_for_test() -> (WindowAgent, Arc<SharedBridge>) 
 #[allow(dead_code)]
 pub(crate) fn clear_pick_for_test() {
     ACTIVE.store(false, Ordering::Relaxed);
-    LAST_PICK.with(|slot| *slot.borrow_mut() = None);
+    clear_pick();
 }
 
 #[cfg(test)]
@@ -451,6 +462,10 @@ mod tests {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     mod inspector {
         include!("inspector_tests.rs");
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    mod publication {
+        include!("publication_tests.rs");
     }
 
     use {

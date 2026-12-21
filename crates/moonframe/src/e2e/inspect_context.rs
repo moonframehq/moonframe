@@ -19,6 +19,21 @@ return mod {
 }"#;
 
 #[gpui_kit::test]
+fn dismiss_clears_the_live_agent_pick(cx: &mut TestAppContext) {
+    use crate::launch::agent;
+    let mut window = open(cx, SHELL);
+    let app = window.app.clone();
+    let (_agent, _bridge) = agent::connect_in_process_for_test();
+    app.update(window.cx, |app, cx| app.toggle_inspect(cx));
+    window.settle();
+    window.click("target");
+    assert!(agent::has_pick_for_test());
+    app.update(window.cx, |app, cx| app.dismiss(cx));
+    assert!(!agent::has_pick_for_test());
+    agent::clear_pick_for_test();
+}
+
+#[gpui_kit::test]
 fn a_pick_carries_the_live_state_and_what_a_click_sends(cx: &mut TestAppContext) {
     let mut window = open(cx, SHELL);
     let app = window.app.clone();
