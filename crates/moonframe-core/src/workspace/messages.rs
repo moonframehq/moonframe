@@ -77,6 +77,7 @@ impl Workspace {
         self.process_from(
             VecDeque::from([(from.to_owned(), to.to_owned(), msg)]),
             actor,
+            None,
         );
         let updated = started.elapsed();
         crate::perf::mark("updated", to);
@@ -106,12 +107,19 @@ impl Workspace {
 
     /// Delivers each message in `queue`, and what the modules send on.
     pub(super) fn process(&mut self, queue: VecDeque<(String, String, Data)>) {
-        self.process_from(queue, None);
+        self.process_from(queue, None, None);
     }
 
     // A local control or a checked view action enters with a real actor.
     // Initialization, provider updates, topics and host replies do not.
-    fn process_from(&mut self, mut queue: VecDeque<(String, String, Data)>, actor: Option<&str>) {
+    fn process_from(
+        &mut self,
+        mut queue: VecDeque<(String, String, Data)>,
+        actor: Option<&str>,
+        publication: Option<&str>,
+    ) {
+        let mut causes = (self.trace.strong_count() != 0)
+            .then(|| causal::Cascade::new(actor, publication, &self.versions, queue.len()));
         let mut menu_target = None;
         let (mut delivered, mut sent) = (0, 0);
         while let Some((from, to, msg)) = queue.pop_front() {
@@ -124,11 +132,20 @@ impl Workspace {
                 }
                 break;
             }
+            if let Some(c) = &mut causes {
+                c.advance();
+            }
             let to = self.resolve(&from, &to);
             if self.kept_in_preview(&from, &to) {
                 continue;
             }
             if let Some(provider) = to.strip_prefix(PROVIDER) {
+                if let Some(origin) = causes.as_ref().and_then(|c| c.current) {
+                    let index = self.outbox.len();
+                    if let Some(history) = self.slot_mut(&from).and_then(|s| s.history.as_mut()) {
+                        history.chain.request(index, provider, origin);
+                    }
+                }
                 self.outbox.push((provider.to_owned(), from.clone(), msg));
                 continue;
             }
@@ -159,6 +176,9 @@ impl Workspace {
                             ..
                         }) = &request
                         {
+                            if let Some(c) = &mut causes {
+                                c.forward(queue.len(), 1);
+                            }
                             queue.push_back((from.clone(), name.clone(), send.clone()));
                         }
                         self.requests.push((from, request));
@@ -175,7 +195,12 @@ impl Workspace {
                 // A scratch mod's news is heard, not kept.
                 let kept = !scratch(&from);
                 match self.publish(topic, msg, kept) {
-                    Ok(deliveries) => queue.extend(deliveries),
+                    Ok(deliveries) => {
+                        if let Some(c) = &mut causes {
+                            c.forward(queue.len(), deliveries.len());
+                        }
+                        queue.extend(deliveries);
+                    },
                     Err(error) => {
                         if let Some(slot) = self.slot_mut(&from) {
                             slot.update_error = Some(error);
@@ -273,6 +298,9 @@ impl Workspace {
                     // Count the triggering message only when it runs.
                     sent -= 1;
                     delivered -= 1;
+                    if let Some(c) = &mut causes {
+                        c.requeue(catch_up.len());
+                    }
                     queue.push_front((from, to, msg));
                     for delivery in catch_up.into_iter().rev() {
                         queue.push_front(delivery);
@@ -305,6 +333,10 @@ impl Workspace {
                 },
                 Ok(sends) => {
                     *update_error = None;
+                    if let (Some(history), Some(c)) = (history.as_mut(), causes.as_mut()) {
+                        let parent = history.chain.update(c.current, true);
+                        c.children(queue.len(), sends.len(), parent);
+                    }
                     queue.extend(
                         sends
                             .into_iter()
@@ -315,6 +347,11 @@ impl Workspace {
             }
             if let (Some(history), Some(started)) = (history, started) {
                 history.record(started, ViewWork::Update, update_error.is_none(), None);
+                if update_error.is_some() {
+                    history
+                        .chain
+                        .update(causes.as_ref().and_then(|c| c.current), false);
+                }
             }
         }
     }
@@ -357,7 +394,7 @@ impl Workspace {
             self.host_problems.remove(key);
         }
         if changed || !deliveries.is_empty() {
-            self.process(deliveries.into());
+            self.process_from(deliveries.into(), None, Some(key));
             self.settle();
         }
     }

@@ -37,7 +37,7 @@ pub use {
     cause::ViewCause,
     context::ViewContext,
     diagnose::ViewDiagnostics,
-    history::{ViewSample, ViewWork},
+    history::{ViewSample, ViewWork, causal},
     incremental::{PreparedCatalogue, PreparedShell, ShellLoader, ShellReload},
     preview::InertView,
 };
@@ -156,8 +156,8 @@ pub struct Workspace {
     host: BTreeMap<String, SharedData>,
     /// Why a source of shared data, such as a provider, has nothing to share.
     host_problems: BTreeMap<String, Error>,
-    /// Messages for providers (`to = "provider:<name>"`), for the app to
-    /// forward: providers run outside the workspace.
+    trace: std::rc::Weak<causal::Session>,
+    /// Messages for providers that the app forwards outside this workspace.
     outbox: Vec<(String, String, Data)>,
     /// What modules asked of the app itself (`to = "app:<what>"`), with
     /// who asked, for the app to carry out.
@@ -463,6 +463,7 @@ impl Workspace {
             capabilities,
             host: BTreeMap::new(),
             host_problems: BTreeMap::new(),
+            trace: Default::default(),
             outbox: Vec::new(),
             requests: Vec::new(),
             appearance: (Appearance::System, BTreeMap::new()),
@@ -706,6 +707,7 @@ impl Workspace {
     /// Messages mods sent to providers since the last call, as
     /// `(provider, sending module, message)`.
     pub fn take_outbox(&mut self) -> Vec<(String, String, Data)> {
+        causal::drained(&self.trace);
         std::mem::take(&mut self.outbox)
     }
 

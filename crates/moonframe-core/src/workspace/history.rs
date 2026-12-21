@@ -3,8 +3,13 @@
 //! values are stored. Reading or enabling it never schedules work or
 //! invalidates the view, and disabling it releases all buffers immediately.
 
-#[path = "history/state_diff.rs"]
+// keep-sorted start
+pub mod causal;
 mod state_diff;
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;
+// keep-sorted end
 
 use {
     crate::{
@@ -48,6 +53,7 @@ pub struct ViewSample {
 
 #[derive(Default)]
 pub(super) struct History {
+    pub(super) chain: causal::Chain,
     samples: VecDeque<ViewSample>,
     inputs: Vec<(String, ProviderInput)>,
     updates: u64,
@@ -80,13 +86,34 @@ impl History {
         self.pending_updates = 0;
     }
 
+    pub(super) fn reloaded(&mut self, state: Option<Data>) {
+        self.chain.reset();
+        self.pending_updates = 0;
+        if let Some(state) = state {
+            self.seed_state(&state);
+        } else {
+            self.state_diff.unseed();
+        }
+    }
+
+    pub(super) fn lost_state(&mut self) {
+        self.unknown_state_updates += std::mem::take(&mut self.pending_updates);
+        self.state_diff.unseed();
+    }
+
     pub(super) fn has_pending_updates(&self) -> bool {
         self.pending_updates > 0
     }
 
     pub(super) fn observe_state(&mut self, state: &Data) {
         let pending = std::mem::take(&mut self.pending_updates);
-        match self.state_diff.observe(state) {
+        let outcome = self.state_diff.observe(state);
+        self.chain.changed = match outcome {
+            state_diff::ObserveOutcome::Unknown => None,
+            _ if self.state_diff.is_incomplete() => None,
+            _ => Some(self.state_diff.last_changed_count()),
+        };
+        match outcome {
             state_diff::ObserveOutcome::Changed => {},
             state_diff::ObserveOutcome::Unchanged => {
                 self.unchanged_updates += pending;
@@ -109,6 +136,8 @@ impl History {
                 self.updates += 1;
                 if succeeded {
                     self.pending_updates += 1;
+                } else {
+                    self.lost_state();
                 }
             },
             ViewWork::Draw(cause) => {
@@ -210,16 +239,19 @@ impl Workspace {
     /// Start a fresh trace for one mounted instance, or release its buffer.
     /// Returns false for an unknown instance. Unmounting drops the trace.
     pub fn trace_view(&mut self, owner: &str, enabled: bool) -> bool {
+        let mut trace = enabled.then(Box::<History>::default);
+        if let Some(history) = &mut trace {
+            history.chain.attach(&mut self.trace);
+        }
         let Some(slot) = self.slot_mut(owner) else {
             return false;
         };
-        slot.history = enabled.then(|| {
-            let mut history = Box::new(History::default());
-            if let Some(Ok(state)) = slot.state() {
-                history.seed_state(&state);
-            }
-            history
-        });
+        if let Some(history) = &mut trace
+            && let Some(Ok(state)) = slot.state()
+        {
+            history.seed_state(&state);
+        }
+        slot.history = trace;
         true
     }
 }

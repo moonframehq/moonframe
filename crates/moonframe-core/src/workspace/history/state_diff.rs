@@ -80,6 +80,10 @@ impl Default for StateDiffTracker {
 }
 
 impl StateDiffTracker {
+    pub(super) fn unseed(&mut self) {
+        self.snapshot = StateSnapshot::Unseeded;
+    }
+
     /// Capture an initial baseline fingerprint without counting it as a diff.
     pub(super) fn seed(&mut self, state: &Data) {
         self.snapshot = capture_snapshot(state);
