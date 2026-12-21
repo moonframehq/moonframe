@@ -35,6 +35,7 @@ BOOT = (b"bound river_window_manager_v1 version=6\noutput size=1280x720\n"
         b"manage_finish windows=0\nrender_finish windows=0\n")
 NOTES = b'{"action":"launch","app":"notes"}'
 FILES = b'{"action":"launch","app":"files"}'
+TASKS = b'{"action":"launch","app":"tasks"}'
 QUIT = b'{"action":"shutdown"}'
 
 
@@ -48,11 +49,14 @@ class Contract(unittest.TestCase):
                 session.require_guest(*args)
 
     def test_allowlist(self):
-        for packet, result in [(NOTES, "notes"), (FILES, "files"), (QUIT, "shutdown")]:
+        for packet, result in [(NOTES, "notes"), (FILES, "files"), (TASKS, "tasks"),
+                               (QUIT, "shutdown")]:
             self.assertEqual(session.request(packet), result)
         for packet in [QUIT.ljust(1024), b"\xff", b"[]", b"null", NOTES + FILES,
                        b'{"action":"launch","app":"sh"}', b'{"action":"shutdown","app":null}',
                        b'{"action":"launch","app":"notes","args":[]}',
+                       b'{"action":"launch","app":"tasks","text":"private"}',
+                       b'{"action":"launch","app":"meridian-tasks"}',
                        b'{"action":"exec","action":"shutdown"}',
                        b'{"action":"launch","app":["notes"]}']:
             with self.subTest(packet=packet):
@@ -218,6 +222,96 @@ class Supervisor(unittest.TestCase):
         self.assertEqual(self.state()["running"], ["notes", "files"])
         self.assertFalse(self.s.closing)
         self.kill.assert_not_called()
+
+    def test_tasks_uses_private_renderer_and_only_exact_markers(self):
+        self.ready()
+        self.send(TASKS)
+        app = self.spawn.call_args
+        self.assertEqual(app.args[0], ["/usr/bin/python3", "-Bu", "/opt/meridian/tasks.py"])
+        self.assertEqual(app.kwargs["env"]["HOME"], "/home/meridian")
+        self.assertNotIn("MERIDIAN_FD", app.kwargs["env"])
+        self.assertEqual(app.kwargs["pass_fds"], ())
+        self.assertEqual(app.kwargs["stdin"], subprocess.DEVNULL)
+        self.assertEqual(app.kwargs["stdout"], subprocess.PIPE)
+        self.assertEqual(app.kwargs["stderr"], subprocess.DEVNULL)
+        self.assertTrue(app.kwargs["start_new_session"])
+        self.data("tasks", b'{"label":"private"}\nM10 TASKS CLOSED\nREST')
+        self.data("tasks", b"ORED\n")
+        self.mapped("tasks", 2, 2)
+        self.data("tasks", b"READY\nSAVED private\n" + b"x" * 257)
+        self.data("tasks", b"SAVED\nSAVED\nSAV")
+        self.data("tasks", b"ED\nCLOSED\n")
+        self.exit("tasks")
+        self.assertEqual(self.state(), {"running": ["tasks"], "notice": ""})
+        self.data("wm", b"closed id=2 mapped=true\nfocus id=1\nmanage_finish windows=1\n"
+                        b"render_finish windows=1\n")
+        self.assertEqual(self.state(), {"running": [], "notice": ""})
+        self.assertEqual(self.serial.getvalue(), "M10 READY\nM10 TASKS RESTORED\n"
+                         "M10 TASKS READY\nM10 TASKS SAVED\nM10 TASKS SAVED\nM10 TASKS CLOSED\n")
+        self.send(QUIT)
+        self.assertTrue(self.s.closing)
+
+    def test_four_tiles_preserve_launch_order_and_reap_crashed_tasks(self):
+        self.ready()
+        self.send(NOTES)
+        self.send(FILES)
+        self.send(TASKS)
+        self.send(TASKS)
+        self.assertNotIn("files", self.s.children)
+        self.assertNotIn("tasks", self.s.children)
+        self.mapped("notes", 2, 2)
+        self.assertNotIn("tasks", self.s.children)
+        self.mapped("files", 3, 3)
+        self.mapped("tasks", 4, 4)
+        tasks = self.s.children["tasks"]
+        self.send(TASKS)
+        self.assertIs(self.s.children["tasks"], tasks)
+        self.assertEqual(self.state()["running"], ["notes", "files", "tasks"])
+        self.data("wm", b"closed id=4 mapped=true\nfocus id=3\nmanage_finish windows=3\n"
+                        b"render_finish windows=3\n")
+        self.data("tasks", b"")
+        self.assertNotIn("CLOSED", self.serial.getvalue())
+        tasks.process.returncode = -signal.SIGSEGV
+        self.s.progress()
+        self.assertEqual(self.state(), {"running": ["notes", "files"],
+                                        "notice": "Tasks stopped unexpectedly"})
+        self.assertTrue(self.serial.getvalue().endswith("M10 TASKS CLOSED\n"))
+        self.send(TASKS)
+        self.mapped("tasks", 5, 4)
+        self.assertIsNot(self.s.children["tasks"], tasks)
+        self.assertEqual(self.s.children["tasks"].window, 5)
+        self.assertIsNone(self.s.timeout())
+
+    def test_tasks_alone_blocks_shutdown_until_reaped(self):
+        self.ready()
+        self.send(TASKS)
+        self.send(QUIT)
+        self.assertFalse(self.s.closing)
+        self.kill.assert_not_called()
+        self.exit("tasks", 1)
+        self.assertEqual(self.state()["running"], [])
+        self.assertEqual(self.serial.getvalue(), "M10 READY\nM10 TASKS CLOSED\n")
+        self.send(TASKS)
+        self.mapped("tasks", 2, 2)
+
+    def test_failed_spawn_does_not_strand_queued_tasks(self):
+        self.ready()
+        self.send(NOTES)
+        self.send(FILES)
+        self.send(TASKS)
+
+        def spawn(argv, **kwargs):
+            if argv[-1] == "files":
+                raise OSError("private diagnostic")
+            return self.process(argv, **kwargs)
+
+        self.spawn.side_effect = spawn
+        self.mapped("notes", 2, 2)
+        self.assertEqual(self.state(), {"running": ["notes", "tasks"], "notice": ""})
+        self.mapped("tasks", 3, 3)
+        self.assertIsNone(self.s.timeout())
+        self.assertNotIn("private diagnostic", self.serial.getvalue())
+        self.assertNotIn("private diagnostic", str(self.control.send.call_args_list))
 
     def test_slow_shell_gets_latest_state_without_blocking(self):
         self.ready()

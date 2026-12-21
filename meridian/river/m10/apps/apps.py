@@ -382,6 +382,7 @@ class Notes(Window):
         self.dirty = self.saving = self.close_after_save = False
         self.revision = 0
         self.page("Documents   /   " + NOTE)
+        self.window.connect("size-allocate", self.resize_caption)
         self.view.connect("notify::has-focus", self.check_ready)
         self.action.connect("notify::has-focus", self.check_ready)
         self.confirm = column(10, "confirm")
@@ -398,6 +399,12 @@ class Notes(Window):
         self.content.add(self.confirm)
         self.window.show_all()
         self.load()
+
+    def resize_caption(self, _, allocation):
+        # A fourth tile leaves room for the filename but not the full path.
+        caption = NOTE if allocation.width < 380 else "Documents   /   " + NOTE
+        if self.caption.get_text() != caption:
+            self.caption.set_text(caption)
 
     def load(self):
         self.loaded = False

@@ -60,6 +60,10 @@ if [ "$profile" = m10 ]; then
     for file in session.py shell.py apps.py home.sh; do
         install -m 0644 "$m10/$file" "$dest/$file"
     done
+    install -m 0755 "$lab/meridian-tasks" "$guest/usr/bin/meridian-tasks"
+    install -m 0644 "$lab/tasks.py" "$dest/tasks.py"
+    mkdir "$dest/tasks"
+    install -m 0644 "$lab/tasks.luau" "$dest/tasks/main.luau"
     # Create only a new, blank template inside Docker. Never format a user's disk.
     truncate -s 64M "$work/home.raw"
     mkfs.ext4 -q -L MeridianHome -E lazy_itable_init=0,lazy_journal_init=0 "$work/home.raw"

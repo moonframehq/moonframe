@@ -12,6 +12,7 @@ import sys
 APPS = {
     "notes": ("Field Notes", "Write and edit notes", "N"),
     "files": ("Files", "Browse Documents", "F"),
+    "tasks": ("Tasks", "Track your to-dos", "T"),
 }
 SHORTCUTS = {key.lower(): app for app, (_, _, key) in APPS.items()}
 SHORTCUTS["q"] = "shutdown"
@@ -242,6 +243,22 @@ def draw_icon(area, cr, name):
                 (51, 46), (5, 46))
         rounded(cr, AMBER, 3, 26, 51, 23, 4)
         rounded(cr, "#fff4ce", 10, 33, 14, 4, 2)
+    elif name == "tasks":
+        # Enamel clipboard, brass clip and a partially checked list.
+        rounded(cr, INK, 7, 6, 42, 48, 6)
+        rounded(cr, "#397879", 7, 5, 42, 47, 6)
+        rounded(cr, "#fff7dc", 11, 9, 34, 39, 2)
+        disc(cr, AMBER, 28, 6, 5)
+        disc(cr, INK, 28, 5, 2)
+        rounded(cr, "#b76830", 18, 7, 20, 7, 2)
+        rounded(cr, AMBER, 18, 6, 20, 6, 2)
+        for y, length in ((20, 16), (30, 12), (40, 15)):
+            rounded(cr, INK, 26, y - 1, length, 2, 1)
+            if y == 40:
+                rounded(cr, "#b8663d", 15, y - 4, 8, 8, 2)
+                rounded(cr, "#fff7dc", 16.5, y - 2.5, 5, 5, 1)
+            else:
+                line(cr, TEAL, 2.5, (15, y), (18, y + 3), (23, y - 3))
     elif name == "power":
         color(cr, INK)
         cr.set_line_width(2)
@@ -296,6 +313,9 @@ button.power:disabled { opacity: .53; }
     min-height: 25px;
 }
 .live { color: #126c63; font-weight: bold; }
+window.compact button.app { padding: 8px 4px; }
+window.compact .title { font-size: 17px; }
+window.compact .detail, window.compact .live { font-size: 12px; }
 """
 
 
@@ -311,7 +331,7 @@ def desktop(session):
     from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo
 
     class Column(Gtk.Box):
-        # GTK can give up the spare width when a third tile appears.
+        # Let GTK give up the spare width as River adds tiles.
         def do_get_preferred_width(self):
             minimum, _ = Gtk.Box.do_get_preferred_width(self)
             return minimum, max(minimum, 800)
@@ -423,6 +443,7 @@ def desktop(session):
     count = pack(heading, label("", "detail"))
     buttons = {}
     indicators = {}
+    rows = []
 
     def activate(target):
         if failed or session.pending:
@@ -445,8 +466,10 @@ def desktop(session):
     for app, (title, detail, shortcut) in APPS.items():
         pack(column, Gtk.Separator())
         button = button_for(app, column, title)
-        button.set_size_request(-1, 104)
+        button.get_style_context().add_class("app")
+        button.set_size_request(-1, 96)
         row = Gtk.Box(spacing=16)
+        rows.append(row)
         button.add(row)
         pack(row, icon(app, 56))
         copy = pack(row, Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
@@ -470,12 +493,32 @@ def desktop(session):
     footer.set_margin_top(25)
     notice = pack(footer, label("", "detail", True), True)
     power = button_for("shutdown", footer, "Power off")
+    power.set_halign(Gtk.Align.END)
     power.get_style_context().add_class("power")
     controls = Gtk.Box(spacing=10)
     power.add(controls)
     pack(controls, icon("power", 20))
     pack(controls, label("Power off"))
     pack(controls, label("Q", "key"))
+
+    def resize(widget, allocation):
+        # At four tiles (320 px), keep the status and shortcut visible and
+        # give the notice its own line above the power control.
+        compact = allocation.width < 420
+        style = widget.get_style_context()
+        if compact == style.has_class("compact"):
+            return
+        if compact:
+            style.add_class("compact")
+        else:
+            style.remove_class("compact")
+        column.set_margin_start(12 if compact else 22)
+        column.set_margin_end(12 if compact else 22)
+        for row in rows:
+            row.set_spacing(8 if compact else 16)
+        footer.set_orientation(Gtk.Orientation.VERTICAL if compact else Gtk.Orientation.HORIZONTAL)
+
+    window.connect("size-allocate", resize)
 
     def render():
         state = session.state

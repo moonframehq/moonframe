@@ -3,8 +3,7 @@
 Install only `shell.py` at `/opt/meridian/shell.py`. Run with Python 3 as
 the desktop user on River. The window uses GTK 3, PyGObject with the Cairo
 bridge, Pycairo, PangoCairo and DejaVu Sans. The illustration and icons are
-drawn locally. No image files, command launcher or filesystem access to
-notes are needed.
+drawn locally. The launcher needs no access to notes or task data.
 
 Pass a connected Unix `SOCK_SEQPACKET` descriptor in `MERIDIAN_FD`. Send
 `{"running":[],"notice":""}` with the actual initial state **before** waiting
@@ -14,7 +13,9 @@ on launch failure too, since input waits for the next update after a request.
 The GLib watch exits the shell on socket loss or invalid state. The session
 remains responsible for enforcing single instances and safe shutdown.
 
-With the shell focused, **N** opens Field Notes and **F** opens Files.
+With the shell focused, **N** opens Field Notes, **F** opens Files and
+**T** opens Tasks. Clicking the checklist row sends the same
+`{"action":"launch","app":"tasks"}` request as **T**.
 Running rows show status only. Click a visible app tile to use it and press
 **Esc** there to close it. **Q** and **Power off** work only with no running
 apps and no outstanding request.
@@ -22,5 +23,7 @@ apps and no outstanding request.
 Run host tests from the repository root with
 `python3 -B -m unittest discover -s meridian/river/m10/shell`.
 For guest verification, check the mapped marker, pointer and keyboard launches,
-the full, half and three-column layouts, blocked shutdown while either app is
-open, recovery on close and immediate exit on session disconnect.
+blocked shutdown while any app is open, recovery on close and immediate exit
+on session disconnect. Check the launcher at 1280, 640, 426 and 320 px wide
+at 720 px tall. Below 420 px the footer stacks so the notice and power
+control each have their own line. Close a tile to check the wider layout returns.

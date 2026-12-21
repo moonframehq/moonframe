@@ -1,7 +1,7 @@
 # Meridian M10 · A desktop that remembers a note
 
 Boot a small ARM64 workstation. Open Field Notes, write a note, save,
-power off and read it again in Files. The launcher and both GTK 3 apps
+power off and read it again in Files. The launcher, Field Notes and Files
 run in separate Wayland clients under the existing Meridian WM on River.
 
 ![Meridian with Field Notes and Files open](screenshots/both.png)
@@ -31,11 +31,11 @@ python3 -B meridian/river/m10/desktop.py "$work/image" "$work/run1" \
 ```
 
 - With the launcher focused, **N** opens Field Notes and **F** opens
-  Files. You can also click the rows to open both apps.
+  Files. **T** opens [Tasks](../m11/README.md) on current images.
 - **Ctrl+S** saves the single Field notes.txt document. **Ctrl+R** in Files
   refreshes the read-only Documents listing and preview.
 - Click a tile to focus it. **Esc** closes an app. Confirm changes in
-  Notes. With both apps closed, **Q** shuts down. Wait for QEMU to exit
+  Notes. With all apps closed, **Q** shuts down. Wait for QEMU to exit
   before relaunching. Closing QEMU directly risks data loss.
 
 ## What persists
@@ -49,7 +49,7 @@ shutdown. No host share or network adapter is attached. Keep the private
 directory on a local filesystem with advisory locks. Back it up only
 while stopped.
 
-This experiment uses the single-screen WM and a fixed pair of GTK apps.
+This experiment uses the single-screen WM and a fixed launcher with three apps.
 It does not yet include a Moonframe shell, package installation, multiple
 users, general file management or a production recovery system.
 See the [launcher](shell/README.md), [session](session/README.md) and
