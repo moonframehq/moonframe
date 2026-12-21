@@ -15,6 +15,7 @@ import zlib
 WIDTH, HEIGHT = 1280, 720
 STRIDE = WIDTH * 3
 BLUE, GREEN = bytes.fromhex("204080"), bytes.fromhex("207050")
+MARKERS = {b"M09 READY": "READY", b"M09 INPUT": "INPUT", b"M09 POWEROFF": "POWEROFF"}
 
 
 def command(images, qmp, accel, interactive):
@@ -67,20 +68,36 @@ def samples(rgb):
             yield rgb[offset:offset + 3]
 
 
+def _console_line(before, after, top, column, text):
+    # M09 foot uses 13x26 cells and 24px of left padding. Look for new
+    # light strokes on green in several scanlines per letter, allowing
+    # antialiasing to vary. Spaces must separate the words.
+    for col, char in enumerate(text, column):
+        left = WIDTH // 2 + 24 + col * 13
+        rows = 0
+        for y in range(top + 2, top + 24):
+            start = y * STRIDE + (left + 1) * 3
+            for i in range(start, start + 11 * 3, 3):
+                if min(after[i:i + 3]) >= 180:
+                    if char == " ":
+                        return False
+                    if before[i:i + 3] == GREEN:
+                        rows += 1
+                        break
+        if char != " " and rows < 6:
+            return False
+    return True
+
+
 def visible_change(before, after):
-    # Look for a line of changed text. A blinking caret or mouse pointer
-    # should not be sufficient evidence even when INPUT reached the UART.
-    for y in range(0, HEIGHT, 16):
-        for pane in (0, WIDTH // 2):
-            changed = 0
-            for x in range(pane, pane + WIDTH // 2, 16):
-                start = y * STRIDE + x * 3
-                if any(before[i:i + 48] != after[i:i + 48]
-                       for i in range(start, start + 16 * STRIDE, STRIDE)):
-                    changed += 1
-                    if changed >= 5:
-                        return True
-    return False
+    # The block cursor already covers the "m" of "› meridian" in ready.png.
+    return (_console_line(before, after, 310, 3, "eridian")
+            and _console_line(before, after, 336, 3, "Meridian received"))
+
+
+def _check_failure(line):
+    if line.split(maxsplit=2)[:2] == [b"M09", b"FAIL"]:
+        raise RuntimeError(line.decode("utf-8", "replace").strip())
 
 
 class Guest:
@@ -91,27 +108,34 @@ class Guest:
         self.log = log
         self.deadline = deadline
         self.pending = b""
+        self._pending_expected = None
         self.seen = set()
         self.expected = "READY"
 
     def poll(self, stage):
         status = self.process.poll()
         lines = (self.pending + self.log.read()).split(b"\n")
-        self.pending = lines.pop() if status is None else b""
-        for line in lines:
-            marker = line.strip().split(maxsplit=2)
-            if len(marker) < 2 or marker[0] != b"M09":
+        tail = lines.pop()
+        for index, line in enumerate(lines):
+            _check_failure(line)
+            name = MARKERS.get(line[:-1] if line.endswith(b"\r") else line)
+            if name is None:
                 continue
-            name = marker[1].decode("ascii", "replace")
-            if name == "FAIL":
-                raise RuntimeError(line.decode("utf-8", "replace").strip())
-            if name in ("READY", "INPUT", "POWEROFF"):
-                if self.deadline is not None and name != self.expected:
-                    raise RuntimeError(f"unexpected M09 {name} during {stage}")
-                self.seen.add(name)
-                self.expected = None
-                print(line.decode("utf-8", "replace").strip(), flush=True)
+            # A fragment read before Return cannot become a valid response
+            # just because its newline arrived after Return.
+            started = self._pending_expected if index == 0 and self.pending else self.expected
+            if self.deadline is not None and (
+                    name != started or name != self.expected or name in self.seen):
+                raise RuntimeError(f"unexpected M09 {name} during {stage}")
+            self.seen.add(name)
+            self.expected = None
+            print(f"M09 {name}", flush=True)
+        if lines or not self.pending:
+            self._pending_expected = self.expected
+        self.pending = tail
         if status is not None:
+            # A truncated diagnostic is still useful, but EOF cannot certify success.
+            _check_failure(tail)
             if status or (self.deadline is not None and "POWEROFF" not in self.seen):
                 raise RuntimeError(f"QEMU exited with status {status} during {stage}")
             return True
@@ -151,24 +175,26 @@ class Monitor:
                 return message
 
     def execute(self, name, **arguments):
+        self._execute(name, arguments)
+
+    def _execute(self, name, arguments, marker=None):
         self.guest.poll(name)
         request = {"execute": name, "arguments": arguments}
         self.stream.write(json.dumps(request).encode() + b"\r\n")
         self.stream.flush()
+        if marker is not None:
+            self.guest.expected = marker
         reply = self.receive()
         if "return" not in reply:
             raise RuntimeError(f"{name}: {reply}")
 
     def type_line(self, word, marker):
         for key in [*word, "ret"]:
-            self.guest.poll(f"typing {word}")
-            if key == "ret":
-                self.guest.expected = marker
             events = [
                 {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": key}}}
                 for down in (True, False)
             ]
-            self.execute("input-send-event", events=events)
+            self._execute("input-send-event", {"events": events}, marker if key == "ret" else None)
             time.sleep(0.06)
         self.guest.wait(marker)
 
