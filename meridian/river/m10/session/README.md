@@ -30,21 +30,72 @@ six string fields, each appearing once.
   A new panel needs a bundled transient Luau app. The catalog cannot specify
   commands, paths, arguments or storage permissions.
 
-## Session protocol
+## M15 desktop protocol
 
-The supervisor authenticates River's socket and passes it to the plain WM
-on stdin. It waits for binding, output and the empty render before starting
+The supervisor authenticates River's socket and passes it on stdin to
+`meridian-river --desktop`. A private Unix datagram socket occupies the WM's
+stderr descriptor. Its peer stays in the supervisor. The WM receives ASCII
+`view FOCUS HIDDEN...` datagrams without a newline. `FOCUS` is a positive
+creation ID and zero to three following IDs identify the inactive desk's
+windows. The shared launcher is always ID 1 and always visible. For example,
+`view 4 2 3` focuses window 4 and hides windows 2 and 3. The WM keeps its
+existing stdout traces. Window counts include hidden windows.
+
+The supervisor waits for binding, output and the empty render before starting
 the shell. Only the shell inherits `MERIDIAN_FD`, a private Unix seqpacket
-socket. Each packet is one UTF-8 JSON object under 1024 bytes. The only
-requests are `{"action":"launch","app":"notes"}` with any catalog ID in
-`app`, and `{"action":"shutdown"}`. Replies are full snapshots such as
-`{"running":["notes"],"notice":""}`.
+socket. Each packet is one UTF-8 JSON object under 1024 bytes. Requests use
+exact fields and reject duplicate keys, unknown IDs, extra fields, booleans
+and floats in integer positions.
+
+| Request | Effect |
+| --- | --- |
+| `{"action":"launch","app":"notes"}` | Reserve and launch a catalog app on the current desk |
+| `{"action":"focus","app":"tasks"}` | Switch to the app's desk and focus its window |
+| `{"action":"desk","desk":2}` | Select desk 1 or 2 and restore its last available app |
+| `{"action":"cycle","direction":1}` | Cycle through current apps in catalog order, with `-1` for reverse |
+| `{"action":"home"}` | Focus the shared launcher on the current desk |
+| `{"action":"shutdown"}` | End the session only when both desks are empty |
+
+Each request receives a full state snapshot, including rejected requests.
+The supervisor also publishes membership and confirmed focus changes.
+
+```json
+{"running":["tasks"],"other":["convert"],"desk":1,"focused":"tasks","notice":""}
+```
+
+`running` and `other` list reservations on the active and inactive desks in
+catalog order. `focused` is an active app ID or `null` for the launcher or
+unknown focus. A completed WM manage/render confirms keyboard focus,
+including pointer changes and fallback after a close. Focusing the launcher
+preserves the last app remembered for that desk. Switching to an empty desk
+focuses the launcher. Cycling from the launcher selects the first or last app
+according to direction and wraps within the current desk.
 
 Each GTK process owns one toplevel. The supervisor queues distinct launches
-in order until each app is ready and has a WM window ID. The session reserves
-up to three app tiles beside the launcher. A queued launch immediately appears
-in `running` and counts toward the limit, duplicate check and shutdown veto.
-Additional requests at capacity are rejected, never deferred to a later close.
+in order until each app is ready and has a WM window ID. Each desk reserves
+up to three app tiles beside the shared launcher. An app has one instance
+across both desks. A queued launch immediately appears in the snapshot and
+counts toward capacity, duplicate checks and the shutdown veto. The
+reservation lasts through process reap and WM cleanup. Additional requests
+at capacity are rejected. Navigation during serialized startup receives a
+notice and leaves reservations in place.
+
+Both channels use the existing selector. A busy WM retains one pending view,
+which newer navigation replaces. A retry rebuilds the datagram from current
+live IDs. The active desk changes after a successful send. A failed send
+reports a notice with the previous desk intact. Launches wait for a pending
+switch to clear via a rejection notice. A busy launcher receives the latest
+full snapshot when writable. The supervisor pauses request reads while that
+snapshot is pending and continues servicing WM and child events.
+
+Alt+1 and Alt+2 select a desk. Alt+Tab and Alt+Shift+Tab cycle forward and
+backward. Alt+Space focuses the launcher. The launcher sends socket requests.
+App renderers write exact `DESK 1`, `DESK 2`, `NEXT`, `PREV` or `HOME` lines
+on stdout. Only the focused, ready, live app can invoke those shortcuts.
+Navigation produces no new serial markers.
+
+## App lifecycle
+
 Wait for `M10 READY` before N, F, T, C, A or S.
 App markers are `M10 NOTES READY`,
 `M10 NOTES SAVED`, `M10 NOTES RESTORED` and `M10 NOTES CLOSED`. Files uses
@@ -76,9 +127,9 @@ only exact marker lines under the corresponding app name.
 After Esc, wait for `CLOSED`. The supervisor reaps the process and drains
 stdout. For a known window it also waits for its WM close, renewed focus
 and a completed render. With no other app open, focus is back on the shell.
-With other apps open, plain WM stacking determines focus. A crashed renderer
+With other apps open, the WM reports the new visible focus. A crashed renderer
 also produces `M10 TASKS CLOSED` after cleanup and can be launched again.
-Q requires no apps and terminates the shell. The supervisor waits for the
+Q requires both desks empty and terminates the shell. The supervisor waits for the
 WM's `finished` and clean exit before terminating and reaping River.
 
 Boot and app startup each allow 60 seconds. Idle sessions block on events.
@@ -90,5 +141,7 @@ fixture. For a Tasks-only run, omit that flag and use the Tasks markers.
 
 From `meridian/river`, run `python3 -B -m unittest discover -s m14` and
 `python3 -B -m unittest discover -s m10/session`. The tests validate the
-catalog and simulate process, socket and WM events.
-Keyboard delivery, actual GTK rendering and persistence require the guest.
+catalog and simulate process, socket and WM events, including workspace
+reservations, focus changes, command backpressure, startup and close races.
+Keyboard delivery, actual GTK rendering, window visibility and persistence
+require the guest.

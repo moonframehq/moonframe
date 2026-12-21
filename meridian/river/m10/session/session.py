@@ -30,6 +30,13 @@ class App:
 
 PYTHON = ("/usr/bin/python3", "-Bu")
 MAX_APPS = 3
+HOTKEYS = {
+    b"DESK 1": ("desk", 1),
+    b"DESK 2": ("desk", 2),
+    b"NEXT": ("cycle", 1),
+    b"PREV": ("cycle", -1),
+    b"HOME": ("home", None),
+}
 
 
 def launch_spec(entry):
@@ -76,9 +83,20 @@ def request(packet):
         return None
     if value == {"action": "shutdown"}:
         return "shutdown"
+    if value == {"action": "home"}:
+        return ("home", None)
+    if not isinstance(value, dict):
+        return None
+    for action, field, allowed in (("desk", "desk", (1, 2)), ("cycle", "direction", (-1, 1))):
+        arg = value.get(field)
+        # JSON true and 1.0 compare equal to 1 in Python.
+        if type(arg) is int and arg in allowed and value == {"action": action, field: arg}:
+            return (action, arg)
     for app in APPS:
         if value == {"action": "launch", "app": app}:
             return app
+        if value == {"action": "focus", "app": app}:
+            return ("focus", app)
     return None
 
 
@@ -167,7 +185,7 @@ class Child:
 
 
 class Windows:
-    """Plain mode assigns monotonically increasing IDs, one per toplevel."""
+    """Desktop traces count all toplevels, including hidden ones."""
 
     def __init__(self):
         self.bound = self.output = self.stable = False
@@ -219,16 +237,24 @@ class Session:
         self.windows = Windows()
         self.control = None
         self.outgoing = None
+        self.desktop = None
+        self.pending_view = None
+        self.desk = 1
+        self.members = {}
+        self.last = {1: None, 2: None}
+        self.focused = None
+        self.requested = None
         self.queued = []
         self.closing = False
         self.deadline = time.monotonic() + 60
 
-    def start(self, name, argv, env, stdin=subprocess.DEVNULL, pass_fds=()):
+    def start(self, name, argv, env, stdin=subprocess.DEVNULL, pass_fds=(),
+              stderr=subprocess.DEVNULL):
         log(f"starting {name}")
         process = subprocess.Popen(
             argv, env=env, cwd=self.root, stdin=stdin, pass_fds=pass_fds,
             stdout=subprocess.DEVNULL if name == "river" else subprocess.PIPE,
-            stderr=subprocess.DEVNULL, start_new_session=True,
+            stderr=stderr, start_new_session=True,
         )
         self.children[name] = child = Child(process)
         if process.stdout:
@@ -242,7 +268,11 @@ class Session:
                                 WLR_RENDERER="pixman"))
         display, stream = connect_river(self.root, river.process, self.deadline)
         with stream:
-            self.start("wm", ["/usr/bin/meridian-river"], base, stdin=stream)
+            self.desktop, peer = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+            with peer:
+                self.desktop.setblocking(False)
+                self.start("wm", ["/usr/bin/meridian-river", "--desktop"], base,
+                           stdin=stream, stderr=peer)
         self.gtk = dict(base, WAYLAND_DISPLAY=display, GDK_BACKEND="wayland",
                         NO_AT_BRIDGE="1", GSETTINGS_BACKEND="memory", PYTHONNOUSERSITE="1")
 
@@ -256,48 +286,170 @@ class Session:
                        dict(self.gtk, MERIDIAN_FD=str(fd)), pass_fds=(fd,))
         self.publish()
 
-    def occupied(self):
+    def occupied(self, desk):
         # Reserve a tile from admission through reap and WM cleanup.
-        return [name for name in APPS if name in self.children or name in self.queued]
+        return [name for name in APPS if self.members.get(name) == desk]
+
+    def available(self, name):
+        child = self.children.get(name)
+        return (child is not None and child.ready and not child.timed_out
+                and child.process.returncode is None and not child.process.stdout.closed
+                and child.window in self.windows.live and child.window in self.windows.mapped)
+
+    def starting(self):
+        return bool(self.queued) or any(
+            name in APPS and not child.ready for name, child in self.children.items())
+
+    def remember_focus(self):
+        # Only a completed manage/render establishes keyboard focus. Pointer
+        # focus and the WM's fallback after a close use the same trace.
+        self.requested = None
+        focused = next((name for name in self.occupied(self.desk)
+                        if self.available(name)
+                        and self.children[name].window == self.windows.focus), None)
+        if focused is not None:
+            self.last[self.desk] = focused
+        if focused != self.focused:
+            self.focused = focused
+            self.publish()
+
+    def cancel_view(self):
+        if self.pending_view is not None:
+            self.events.unregister(self.desktop)
+            self.pending_view = None
+
+    def send_view(self, desk, target):
+        # Rebuild from live IDs on every retry. A blocked datagram may outlive
+        # a window, and a relaunched app gets a different creation ID.
+        if target is not None and (
+                self.members.get(target) != desk or not self.available(target)):
+            target = None
+        focus = self.children[target].window if target is not None else 1
+        hidden = []
+        for name in self.occupied(3 - desk):
+            child = self.children.get(name)
+            if child and child.window in self.windows.live and child.window != 1:
+                hidden.append(child.window)
+        packet = " ".join(map(str, ("view", focus, *hidden))).encode("ascii")
+        try:
+            if self.desktop.send(packet) != len(packet):
+                raise OSError("short desktop datagram")
+        except BlockingIOError:
+            if self.pending_view is None:
+                self.events.register(self.desktop, WRITE, "desktop")
+            self.pending_view = (desk, target)
+            return ""
+        except OSError:
+            self.cancel_view()
+            return "Could not switch windows"
+
+        self.cancel_view()
+        # A successful datagram commits membership visibility. Never claim a
+        # requested app actually has focus until the WM confirms the render.
+        if desk != self.desk or target != self.focused:
+            self.focused = None
+        self.desk = desk
+        self.requested = (desk, target)
+        return ""
+
+    def retry_view(self):
+        if self.pending_view is None or self.closing:
+            return
+        notice = self.send_view(*self.pending_view)
+        if self.pending_view is None:
+            self.publish(notice)
+
+    def navigate(self, action, arg):
+        if self.starting():
+            self.publish("Wait for apps to finish opening")
+            return
+        # Compose rapid cycles against the last requested destination while
+        # retaining the last confirmed focus for authorizing child shortcuts.
+        intent = self.pending_view or self.requested
+        desk, target = intent if intent is not None else (self.desk, self.focused)
+        if action == "focus":
+            if arg not in self.members or not self.available(arg):
+                self.publish("App is not available")
+                return
+            desk, target = self.members[arg], arg
+        elif action == "desk":
+            desk = arg
+            apps = [name for name in self.occupied(desk) if self.available(name)]
+            target = self.last[desk]
+            if target not in apps:
+                target = apps[0] if apps else None
+        elif action == "cycle":
+            apps = [name for name in self.occupied(desk) if self.available(name)]
+            if not apps:
+                target = None
+            elif target in apps:
+                target = apps[(apps.index(target) + arg) % len(apps)]
+            else:
+                target = apps[0] if arg == 1 else apps[-1]
+        else:
+            target = None
+        self.publish(self.send_view(desk, target))
+
+    def shortcut(self, name, child, line):
+        if (self.closing or not self.windows.stable or self.focused != name
+                or self.members.get(name) != self.desk or not self.available(name)
+                or self.windows.focus != child.window or child.process.poll() is not None):
+            return
+        self.navigate(*HOTKEYS[line])
 
     def publish(self, notice=""):
-        self.outgoing = json.dumps(dict(running=self.occupied(), notice=notice),
-                                   separators=(",", ":")).encode()
+        if self.closing:
+            return
+        state = dict(running=self.occupied(self.desk), other=self.occupied(3 - self.desk),
+                     desk=self.desk, focused=self.focused, notice=notice)
+        self.outgoing = json.dumps(state, separators=(",", ":")).encode()
         self.flush()
 
     def flush(self):
-        # Keep only the newest full state if the shell is busy drawing.
+        # Keep one current snapshot. Backpressure incoming requests until
+        # the shell has room for the response, while WM and app reads continue.
+        if self.outgoing is None:
+            return
         try:
             if self.control.send(self.outgoing) != len(self.outgoing):
                 raise RuntimeError("short shell packet")
         except BlockingIOError:
-            self.events.modify(self.control, READ | WRITE, "control")
+            self.events.modify(self.control, WRITE, "control")
         else:
             self.outgoing = None
             self.events.modify(self.control, READ, "control")
 
     def receive(self):
+        if self.closing or self.outgoing is not None:
+            return
         packet = self.control.recv(1024)
         if not packet:
             raise RuntimeError("shell disconnected")
         action = request(packet)
         if not action or not self.children["shell"].ready:
             self.publish("Request rejected")
+        elif isinstance(action, tuple):
+            self.navigate(*action)
         elif action == "shutdown":
-            if self.occupied():
+            if self.members:
                 self.publish("Close open apps before shutting down")
                 return
+            self.cancel_view()
+            self.publish()
             self.closing = True
             self.deadline = time.monotonic() + 10
             # The shell treats a hangup as a session failure. Keep its peer
             # open until shutdown completes, without accepting more requests.
             self.events.unregister(self.control)
             send_signal(self.children["shell"].process, signal.SIGTERM)
-        elif action in self.children or action in self.queued:
+        elif action in self.members:
             self.publish("Already open")
-        elif len(self.occupied()) >= MAX_APPS:
+        elif self.pending_view is not None:
+            self.publish("Wait for the workspace switch")
+        elif len(self.occupied(self.desk)) >= MAX_APPS:
             self.publish("Close an app to open another")
         else:
+            self.members[action] = self.desk
             self.queued.append(action)
             if not self.launch():
                 self.publish()
@@ -316,6 +468,7 @@ class Session:
             except OSError:
                 if name in self.children:
                     raise
+                del self.members[name]
                 self.publish("Could not start " + APPS[name].title)
                 continue
             child.deadline = time.monotonic() + 60
@@ -324,6 +477,7 @@ class Session:
         return True
 
     def trace(self, line):
+        was_stable = self.windows.stable
         window = self.windows.trace(line)
         if window is not None:
             for name, child in self.children.items():
@@ -333,6 +487,9 @@ class Session:
         if self.windows.stable and not self.windows.live and "shell" not in self.children:
             if not self.closing:
                 self.shell()
+        elif (not was_stable and self.windows.stable and not self.closing
+              and "shell" in self.children):
+            self.remember_focus()
 
     def read(self, name, stream):
         child = self.children[name]
@@ -346,6 +503,8 @@ class Session:
                 self.trace(line)
             elif line == b"READY":
                 child.drawn = True
+            elif name in APPS and line in HOTKEYS:
+                self.shortcut(name, child, line)
             elif name in APPS and line in APPS[name].markers:
                 # The renderer and WM use independent pipes. An action can
                 # follow READY in this read before we see the WM render.
@@ -368,6 +527,9 @@ class Session:
             if status is not None or eof or gone:
                 if name in ("shell", "wm") and not self.closing:
                     raise RuntimeError(f"lost {name}")
+                if name in APPS and self.focused == name:
+                    self.focused = None
+                    self.publish()
                 if name in APPS and not child.timed_out:
                     child.deadline = min(child.deadline or float("inf"), time.monotonic() + 10)
                 if status is None or not eof:
@@ -385,6 +547,13 @@ class Session:
                     if not wm.stable or ((child.drawn or child.window is not None) and not gone):
                         continue
                     del self.children[name]
+                    desk = self.members.pop(name)
+                    if self.last[desk] == name:
+                        self.last[desk] = None
+                    if self.requested is not None and self.requested[1] == name:
+                        self.requested = None
+                    if self.pending_view is not None and self.pending_view[1] == name:
+                        self.pending_view = (self.pending_view[0], None)
                     notice = ""
                     if status or child.timed_out:
                         notice = APPS[name].title + " stopped unexpectedly"
@@ -404,6 +573,9 @@ class Session:
                     for _ in range(child.pending_updates):
                         print("M10", name.upper(), "UPDATED", flush=True)
                     child.pending_updates = 0
+                    # READY and the WM render arrive on independent pipes.
+                    if wm.focus == child.window and self.members[name] == self.desk:
+                        self.remember_focus()
         self.launch()
 
     def timeout(self):
@@ -427,11 +599,16 @@ class Session:
         try:
             self.boot()
             while not interrupted:
-                for key, mask in self.events.select(self.timeout()):
+                ready = self.events.select(self.timeout())
+                # Consume available WM focus/close traces before interpreting
+                # a shortcut from another ready descriptor in the same batch.
+                for key, mask in sorted(ready, key=lambda item: item[0].data != "wm"):
                     if key.data == "signals":
                         key.fileobj.recv(4096)
                         for child in self.children.values():
                             child.process.poll()
+                    elif key.fileobj is self.desktop:
+                        self.retry_view()
                     elif key.data == "control":
                         if mask & WRITE:
                             self.flush()
@@ -446,6 +623,8 @@ class Session:
         finally:
             if self.control is not None:
                 self.control.close()
+            if self.desktop is not None:
+                self.desktop.close()
             cleanup(self.children)
 
 
