@@ -325,9 +325,15 @@ fn live_fixes() {
         links: vec![format!("magnet:?xt=urn:btih:{hash}&dn=riptide-fixes")],
         ..Add::default()
     })));
-    for _ in 0..50 {
+    for _ in 0..100 {
         provider.refresh();
-        if provider.data.torrents.contains_key(&hash) {
+        // Queued first, then fetching metadata.
+        if provider
+            .data
+            .torrents
+            .get(&hash)
+            .is_some_and(|t| t["state"] == "metaDL")
+        {
             break;
         }
         std::thread::sleep(Duration::from_millis(200));
