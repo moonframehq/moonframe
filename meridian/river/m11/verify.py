@@ -12,7 +12,7 @@ from desktop import boot
 def rows(rgb):
     """The client occupies the right tile. Ignore the entry caret and footer."""
     return b"".join(rgb[y * boot.STRIDE + 664 * 3:y * boot.STRIDE + 1256 * 3]
-                    for y in range(166, 322))
+                    for y in range(249, 405))
 
 
 def matches_rows(first, second):
@@ -22,9 +22,9 @@ def matches_rows(first, second):
 
 
 def checklist(rgb, done):
-    # The fixed 1280 x 720 proof has three 49px rows. Require three inked
+    # The fixed 1280 x 720 proof has three 54px rows. Require three inked
     # labels and the correct teal fill in each checkbox before comparing.
-    for index, y in enumerate((190, 239, 288)):
+    for index, y in enumerate((273, 327, 381)):
         fills = strokes = 0
         for line in range(y - 9, y + 10):
             row = line * boot.STRIDE

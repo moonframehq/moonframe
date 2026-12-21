@@ -32,13 +32,10 @@ disk. The disk is unencrypted. Keep personal data out of the lab.
 
 ## How it works
 
-The [session](../m10/session/README.md) launches a fixed
-[GTK 3 renderer](view/README.md). Its background thread starts the
-Rust worker, which loads the [Luau app](../apps/tasks/main.luau) in
-a Moonframe Workspace. The worker reads the rendered panel and routes
-input to its current actions. Luau owns the checklist and its summary.
-The renderer translates this specific panel into Wayland controls.
-For a shared renderer that handles two other Luau apps, see [M12](../m12/README.md).
+The [session](../m10/session/README.md) now launches the
+[M13 shared client](../m13/README.md) for the [Luau app](../apps/tasks/main.luau).
+The original M11 adapter and worker remain available for compatibility tests.
+The screen captures here show the original M11 layout.
 
 The [worker](../apps/tasks/README.md) accepts one command per revision,
 stores up to 24 single-line tasks and replies after syncing the file and

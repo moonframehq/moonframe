@@ -1,4 +1,6 @@
 // keep-sorted start
+#[path = "../ui/storage/disk.rs"]
+mod disk;
 mod store;
 #[cfg(test)]
 mod tests;

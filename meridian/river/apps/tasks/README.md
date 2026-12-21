@@ -1,4 +1,8 @@
-# M11 Tasks
+# M11 Tasks compatibility
+
+Current images use the [M13 shared renderer](../../m13/README.md). The
+original worker remains a standalone compatibility test for the checkpoint
+format. Its private M11 protocol is described below.
 
 Install `main.luau` at `/opt/meridian/tasks/main.luau`. The GTK adapter
 starts `/usr/bin/meridian-tasks` without arguments under the guest user with

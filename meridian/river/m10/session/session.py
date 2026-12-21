@@ -32,9 +32,9 @@ MAX_APPS = 3
 APPS = {
     "notes": App([*PYTHON, "/opt/meridian/apps.py", "notes"], (b"RESTORED", b"SAVED")),
     "files": App([*PYTHON, "/opt/meridian/apps.py", "files"], (b"RESTORED",)),
-    "tasks": App([*PYTHON, "/opt/meridian/tasks.py"], (b"RESTORED", b"SAVED")),
+    "tasks": App([*PYTHON, "/opt/meridian/render.py", "tasks"], (b"RESTORED", b"SAVED")),
     "convert": App([*PYTHON, "/opt/meridian/render.py", "convert"], (b"UPDATED",)),
-    "tally": App([*PYTHON, "/opt/meridian/render.py", "tally"], (b"UPDATED",)),
+    "tally": App([*PYTHON, "/opt/meridian/render.py", "tally"], (b"RESTORED", b"SAVED")),
 }
 READ = selectors.EVENT_READ
 WRITE = selectors.EVENT_WRITE

@@ -119,7 +119,10 @@ impl App {
             rows,
             title: title.clone(),
             summary: summary.text.clone(),
-            add: add && !input.disabled,
+            // M11 sends the label with Add and keeps the draft in GTK.
+            // An empty controlled entry only disables the M13 button.
+            // apply() rechecks the rendered action after setting the label.
+            add: !input.disabled && (add || input.value.as_deref() == Some("")),
             clear,
         })
     }

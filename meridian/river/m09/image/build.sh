@@ -60,18 +60,23 @@ if [ "$profile" = m10 ]; then
     for file in session.py shell.py apps.py home.sh; do
         install -m 0644 "$m10/$file" "$dest/$file"
     done
-    install -m 0755 "$lab/meridian-tasks" "$guest/usr/bin/meridian-tasks"
-    install -m 0644 "$lab/tasks.py" "$dest/tasks.py"
-    mkdir "$dest/tasks"
-    install -m 0644 "$lab/tasks.luau" "$dest/tasks/main.luau"
     install -m 0755 "$lab/meridian-ui" "$guest/usr/bin/meridian-ui"
-    install -m 0644 "$lab/render.py" "$dest/render.py"
-    for app in convert tally; do
+    for module in controls render; do
+        install -m 0644 "$lab/$module.py" "$dest/$module.py"
+    done
+    for app in convert tally tasks; do
         mkdir -p "$dest/apps/$app"
         install -m 0644 "$lab/$app.luau" "$dest/apps/$app/main.luau"
     done
-    # Exercise the installed binary and both panels as the guest desktop user.
+    # Run against an empty throwaway home, before creating the real disk.
+    mv "$guest/home/meridian" "$work/empty-home"
+    mkdir -m 0700 "$guest/home/meridian"
+    chown 1000:1000 "$guest/home/meridian"
+    touch "$guest/run/meridian-build-check"
     timeout 30 chroot "$guest" /sbin/su-exec meridian /usr/bin/python3 -IB - < "$lab/check_apps.py"
+    unlink "$guest/run/meridian-build-check"
+    mv "$guest/home/meridian" "$work/test-home"
+    mv "$work/empty-home" "$guest/home/meridian"
     # Create only a new, blank template inside Docker. Never format a user's disk.
     truncate -s 64M "$work/home.raw"
     mkfs.ext4 -q -L MeridianHome -E lazy_itable_init=0,lazy_journal_init=0 "$work/home.raw"
