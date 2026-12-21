@@ -380,7 +380,11 @@ fn finish(
     let mut pages = settle(vault, id, &head, &mut warnings)?;
     // A run cut short leaves its drafts unproposed.
     if !abandon {
-        propose_drafts(vault, id, &run.start, &mut warnings)?;
+        let reason = format!(
+            "Drafted by the run {}",
+            wiki::commit_message(&run.op, &run.title)
+        );
+        propose_drafts(vault, id, &run.start, &reason, &mut warnings)?;
     }
     forget_drafts(vault, id);
     let proposals = pending(vault, id)?;
@@ -493,6 +497,7 @@ fn propose_drafts(
     vault: &VaultSession,
     id: &str,
     start: &Option<String>,
+    reason: &str,
     warnings: &mut Vec<String>,
 ) -> Result<(), Error> {
     let folder = vault.root().join(drafts_folder(id));
@@ -532,7 +537,7 @@ fn propose_drafts(
             &path,
             &text,
             base.as_deref(),
-            "Proposed by the wiki run",
+            reason,
             BY,
             Some(id),
         )?;
@@ -566,11 +571,12 @@ fn file_back(
     }
     let page = wiki::answer_page(question, answer, today);
     vault.write_unrecorded(&path, &page, None)?;
-    let first_line = answer
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty() && !line.starts_with('#'))
-        .unwrap_or(question);
+    let plain = wiki::summary_of(answer);
+    let first_line = if plain.is_empty() {
+        question
+    } else {
+        plain.as_str()
+    };
     let index = read(vault, "index.md")?;
     let listed = wiki::index_with(
         index.as_deref().unwrap_or(""),
@@ -713,35 +719,46 @@ fn take_back(
     let run = find(runs, id, from)?;
     let history = history(vault)?;
     let mut warnings = Vec::new();
-    let mut touched: Vec<String> = Vec::new();
-    let mut revert =
-        |path: &str, commit: &Option<String>, parent: &Option<String>| -> Result<(), Error> {
-            let Some(commit) = commit else {
-                return Ok(());
-            };
-            if history.read(commit, path)? != read(vault, path)? {
-                warnings.push(format!("{path} changed since, left as it is"));
-                return Ok(());
-            }
-            match parent
-                .as_ref()
-                .map(|parent| history.read(parent, path))
-                .transpose()?
-                .flatten()
-            {
-                Some(before) => {
-                    vault.write_unrecorded(path, &before, None)?;
-                },
-                None => fs::remove_file(crate::vault_file(vault.root(), path)?)?,
-            }
-            touched.push(path.to_string());
-            Ok(())
+    let mut revert = |touched: &mut Vec<String>,
+                      path: &str,
+                      commit: &Option<String>,
+                      parent: &Option<String>|
+     -> Result<(), Error> {
+        let Some(commit) = commit else {
+            return Ok(());
         };
-    for page in run.pages.iter().filter(|page| page.path != "log.md") {
-        revert(&page.path, &run.commit, &run.parent)?;
-    }
+        if history.read(commit, path)? != read(vault, path)? {
+            warnings.push(format!("{path} changed since, left as it is"));
+            return Ok(());
+        }
+        match parent
+            .as_ref()
+            .map(|parent| history.read(parent, path))
+            .transpose()?
+            .flatten()
+        {
+            Some(before) => {
+                vault.write_unrecorded(path, &before, None)?;
+            },
+            None => fs::remove_file(crate::vault_file(vault.root(), path)?)?,
+        }
+        touched.push(path.to_string());
+        Ok(())
+    };
+    // The person's pages first, as they were before the proposals they
+    // accepted; then the run's own pages, as they were before it.
+    let mut theirs: Vec<String> = Vec::new();
     for proposal in run.proposals.iter().filter(|proposal| proposal.applied) {
-        revert(&proposal.path, &run.accepted, &run.accept_parent)?;
+        revert(
+            &mut theirs,
+            &proposal.path,
+            &run.accepted,
+            &run.accept_parent,
+        )?;
+    }
+    let mut touched: Vec<String> = Vec::new();
+    for page in run.pages.iter().filter(|page| page.path != "log.md") {
+        revert(&mut touched, &page.path, &run.commit, &run.parent)?;
     }
     // What still waits is dropped with the run.
     for (file, _) in proposals::proposal_files(vault.root(), Some(id))? {
@@ -764,8 +781,14 @@ fn take_back(
         "Undo"
     };
     let message = format!("{verb} {}", wiki::commit_message(&run.op, &run.title));
-    let paths: Vec<&str> = touched.iter().map(String::as_str).collect();
+    // Each change is credited to whose text it puts back, since authorship
+    // decides what the agent may edit later: the person's own pages are
+    // theirs, and the run's pages go back to text the assistant was free to
+    // write, which a commit of the person's would lock it out of.
+    let paths: Vec<&str> = theirs.iter().map(String::as_str).collect();
     vault.commit_run(&paths, Actor::You, &message)?;
+    let paths: Vec<&str> = touched.iter().map(String::as_str).collect();
+    vault.commit_run(&paths, Actor::Assistant, &message)?;
     run.status = to.to_string();
     run.warnings.extend(warnings.iter().cloned());
     Ok(json!({ "record": summary(run), "warnings": warnings }))

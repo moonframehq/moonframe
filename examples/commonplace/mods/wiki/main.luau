@@ -24,6 +24,9 @@ type State = {
 	picking: boolean,
 	-- The run going, from `begin` to `finish`.
 	run: Run?,
+	-- Set as the mod loads: the next list of runs says whether `run` is
+	-- still going.
+	checking: boolean?,
 	-- A question's answer, to read and file back.
 	answer: { question: string, text: string }?,
 	-- The run shown in the review dialog.
@@ -60,7 +63,7 @@ This run ingests the source `source` (in the context): read it, write a page sum
 local ASK = [==[
 
 
-This run answers the user's question, which follows. Read index.md first, then the wiki pages it points to, then the raw/ sources to check them. Write nothing: this run only answers. Cite each claim with a [[wiki page]] or a [[raw/source]] link. The user may file the answer back into the wiki.]==]
+This run answers the user's question, which follows. Read index.md first, then the wiki pages it points to, then the raw/ sources to check them. Write nothing: this run only answers. Cite each claim with a [[wiki page]] or a [[raw/source]] link. Reply with the answer alone, written for the user to keep: no notes on what you read, changed or did not change, since the user may file it back into the wiki as a page.]==]
 
 local LINT = [==[
 
@@ -98,6 +101,24 @@ local function find_run(app: any, id: string?): any
 		end
 	end
 	return nil
+end
+
+-- The running agent in one line: what it does now and how far it got.
+-- Cheaper than the whole `agent-run` card, which this view would draw again
+-- on every update the acp provider publishes; that card shows only when
+-- the run asks something.
+local function run_line(run: any): Element
+	local count = run.tool_count or 0
+	local tools = run.tools or {}
+	local last = tools[#tools]
+	local doing = if last then last.title elseif run.status == "starting" then "Starting…" else "Thinking…"
+	return ui.row {
+		gap = "small",
+		align = "center",
+		ui.icon { name = "loader-circle", spin = true, size = "small", class = "muted" },
+		ui.row { grow = true, gap = "none", ui.text { doing, class = "muted small", truncate = true } },
+		count > 0 and ui.text { `{count} {if count == 1 then "step" else "steps"}`, class = "muted small" },
+	}
 end
 
 -- `[[Page]]` links as links the layout opens, as the chat draws them.
@@ -285,7 +306,9 @@ local function answer_card(state: State): Element?
 	return ui.column {
 		class = "wiki-answer",
 		ui.text { answer.question, weight = "semibold", size = "small", wrap = true },
-		chat_markdown { text = wikify(answer.text), link = "link" },
+		-- The question heads the card: a title the answer gives itself is
+		-- a section of it.
+		chat_markdown { text = wikify((string.gsub(answer.text, "^%s*# ", "### ", 1))), link = "link" },
 		ui.row {
 			gap = "small",
 			ui.spacer(),
@@ -314,14 +337,14 @@ local function review_dialog(state: State): Element
 		table.insert(body, ui.text { `⚠ {warning}`, tone = "warning", size = "small" })
 	end
 	for _, page in run.pages or {} do
-		table.insert(body, diff_view { path = page.path, status = CHANGE[page.change] or "M", hunks = hunks(page.diff or {}) })
+		table.insert(body, diff_view { path = page.path, status = CHANGE[page.change] or "M", hunks = page.hunks or {} })
 	end
 	if #(run.proposals or {}) > 0 then
 		table.insert(body, ui.text { "Proposed changes to your pages", class = "section-label" })
 		for _, proposal in run.proposals do
 			local status = if proposal.applied then "applied" elseif run.status == "review" then "waiting for you" else "not applied"
 			table.insert(body, ui.text { `{proposal.path} · {status}`, size = "small", tone = "muted" })
-			table.insert(body, diff_view { path = proposal.path, status = if proposal.new then "A" else "M", hunks = hunks(proposal.diff or {}) })
+			table.insert(body, diff_view { path = proposal.path, status = if proposal.new then "A" else "M", hunks = proposal.hunks or {} })
 		end
 	end
 	if run.missing then
@@ -375,9 +398,14 @@ return mod {
 		if type(state.question) ~= "string" then
 			state.question = ""
 		end
-		-- A run the app quit during is over: the provider marks it so at
-		-- the next begin, and what it wrote is reviewed as made elsewhere.
-		state.run = nil
+		-- A run survives the mod reloading (the agent goes on in the acp
+		-- provider), so its end is still recorded; one the app quit during
+		-- was cut short, and the provider kept it for review as the vault
+		-- opened. The first list of runs tells which.
+		if state.run and state.run.wiki == "" then
+			state.run = nil
+		end
+		state.checking = state.run ~= nil
 		return state, watches(state, true)
 	end,
 
@@ -407,7 +435,31 @@ return mod {
 			return
 		end
 		if msg.view then
+			if msg.view == "review" and type(msg.data) == "table" then
+				-- Turned into the diff view's hunks once, as the run arrives,
+				-- not each time the dialog draws.
+				for _, list in { msg.data.pages or {}, msg.data.proposals or {} } do
+					for _, item in list do
+						item.hunks = hunks(item.diff or {})
+						item.diff = nil
+					end
+				end
+			end
 			state.views[msg.view] = msg.data
+			if msg.view == "log" then
+				-- Parsed as it arrives, not on every draw.
+				state.views.entries = log_entries((msg.data or {}).text or "")
+			end
+			if msg.view == "runs" and state.checking then
+				state.checking = nil
+				local going = false
+				for _, row in (msg.data or {}).rows or {} do
+					going = going or (state.run ~= nil and row.id == state.run.wiki and row.status == "running")
+				end
+				if not going then
+					state.run = nil
+				end
+			end
 			return
 		elseif msg.topic == "provider/notes" then
 			local notes = msg.value or {}
@@ -495,7 +547,7 @@ return mod {
 	view = function(state: State, app: any)
 		local lint: any = state.views.lint or {}
 		local acp_run = state.run and find_run(app, state.run.acp)
-		local log = log_entries((state.views.log or {}).text or "")
+		local log = state.views.entries or {}
 		local entries: { Element } = {}
 		for index, entry in log do
 			if index > 6 then
@@ -548,7 +600,7 @@ return mod {
 						ui.spacer(),
 						state.run.acp and icon_button { icon = "square", tooltip = "Stop the agent", size = "small", msg = "stop" },
 					},
-					acp_run and agent_run { run = acp_run, lines = 0, tools = 4 },
+					acp_run and (if acp_run.question then agent_run { run = acp_run, lines = 0, tools = 4 } else run_line(acp_run)),
 				},
 				answer_card(state),
 				section("Runs", "The agent has not run yet.", runs_list(state)),

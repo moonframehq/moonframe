@@ -20,8 +20,9 @@ const MAX_DIFF_LINES: usize = 400;
 /// Unchanged lines kept around each change in a diff.
 const CONTEXT: usize = 2;
 
-/// Longest page title made from a question.
-const MAX_TITLE: usize = 80;
+/// The longest page title, in bytes: whole questions fit, and with `.md`
+/// and a number it stays within a file name's 255 bytes.
+const MAX_TITLE: usize = 200;
 
 /// Whether an agent may write `path` itself (VAULT.md section 3): the wiki,
 /// its index and its log. Everything else it proposes.
@@ -191,6 +192,61 @@ fn one_line(text: &str) -> String {
     }
 }
 
+/// "N unchanged lines", for a diff's skipped stretch.
+fn unchanged(count: usize) -> String {
+    if count == 1 {
+        "1 unchanged line".to_string()
+    } else {
+        format!("{count} unchanged lines")
+    }
+}
+
+/// An index line's summary of `answer`: its first sentence of prose, as
+/// plain text (no lead-in label or emphasis, links as their words,
+/// citations in brackets dropped).
+pub fn summary_of(answer: &str) -> String {
+    let prose = answer
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with('#') && line != &"---")
+        .unwrap_or("");
+    // A bold lead-in label (`**Numbering.** ...`) is no summary.
+    let prose = prose
+        .strip_prefix("**")
+        .and_then(|after| after.split_once("**"))
+        .filter(|(label, _)| label.ends_with(['.', ':']))
+        .map_or(prose, |(_, rest)| rest.trim_start());
+    let mut plain = String::new();
+    let mut rest = prose;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix("[[") {
+            let end = after.find("]]").unwrap_or(after.len());
+            let link = &after[..end];
+            plain.push_str(link.rsplit('|').next().unwrap_or(link));
+            rest = after.get(end + 2..).unwrap_or("");
+        } else if rest.starts_with("([[") {
+            // A citation such as `([[Page]], [[raw/Source]])`.
+            let end = rest.find("]])").map_or(rest.len(), |end| end + 3);
+            rest = &rest[end..];
+            if plain.ends_with(' ') {
+                plain.pop();
+            }
+        } else {
+            let mut chars = rest.chars();
+            let c = chars.next().unwrap_or(' ');
+            if !matches!(c, '*' | '_' | '`') {
+                plain.push(c);
+            }
+            rest = chars.as_str();
+        }
+    }
+    let sentence = match plain.find(". ") {
+        Some(end) => &plain[..=end],
+        None => plain.as_str(),
+    };
+    one_line(sentence)
+}
+
 /// `log` with `entry` added at the end, a blank line between them.
 pub fn append_log(log: &str, entry: &str) -> String {
     let log = if log.trim().is_empty() {
@@ -248,7 +304,7 @@ pub fn index_with(index: &str, section: &str, title: &str, summary: &str) -> Str
 }
 
 /// A page title from `question`: its words, without what a file name or a
-/// link cannot hold, at most [`MAX_TITLE`] characters.
+/// link cannot hold, at most [`MAX_TITLE`] bytes, cut between words.
 pub fn title_for(question: &str) -> String {
     let cleaned: String = question
         .chars()
@@ -262,7 +318,7 @@ pub fn title_for(question: &str) -> String {
     let words = words.trim_end_matches(['.', '!']).trim();
     let mut title = String::new();
     for word in words.split(' ') {
-        if !title.is_empty() && title.chars().count() + word.chars().count() + 1 > MAX_TITLE {
+        if !title.is_empty() && title.len() + word.len() + 1 > MAX_TITLE {
             break;
         }
         if !title.is_empty() {
@@ -270,11 +326,16 @@ pub fn title_for(question: &str) -> String {
         }
         title.push_str(word);
     }
-    let title: String = title.chars().take(MAX_TITLE).collect();
+    // One word longer than that is cut where a character ends.
+    let mut end = title.len().min(MAX_TITLE);
+    while !title.is_char_boundary(end) {
+        end -= 1;
+    }
+    let title = &title[..end];
     if title.trim_start_matches('.').is_empty() {
         "Answer".to_string()
     } else {
-        title
+        title.to_string()
     }
 }
 
@@ -293,11 +354,14 @@ pub fn answer_page(question: &str, answer: &str, day: &str) -> String {
             page.push_str(&format!("  - {}\n", quoted(&format!("[[{source}]]"))));
         }
     }
-    page.push_str(&format!(
-        "---\n\n# {}\n\n{}\n",
-        title_for(question),
-        answer.trim()
-    ));
+    // The question is the page's title: a title the answer gives itself
+    // becomes a section under it.
+    let answer = answer.trim();
+    let body = match answer.strip_prefix("# ") {
+        Some(rest) => format!("## {rest}"),
+        None => answer.to_string(),
+    };
+    page.push_str(&format!("---\n\n# {}\n\n{body}\n", title_for(question)));
     page
 }
 
@@ -347,7 +411,7 @@ pub fn diff(before: &str, after: &str) -> Vec<Line> {
         if skipped > 0 {
             out.push(Line {
                 tag: "skip",
-                line: format!("{skipped} unchanged lines"),
+                line: unchanged(skipped),
             });
             skipped = 0;
         }
@@ -364,7 +428,7 @@ pub fn diff(before: &str, after: &str) -> Vec<Line> {
     if skipped > 0 {
         out.push(Line {
             tag: "skip",
-            line: format!("{skipped} unchanged lines"),
+            line: unchanged(skipped),
         });
     }
     out
@@ -471,6 +535,11 @@ mod tests {
             "What is a TLR really now"
         );
         assert_eq!(title_for("???"), "Answer");
+        // A whole question stays whole.
+        let long =
+            "How is a Zettelkasten like retrieval-augmented generation, and how is it different?";
+        assert_eq!(title_for(long), long.trim_end_matches('?'));
+        assert!(title_for(&"é".repeat(300)).len() <= MAX_TITLE);
         let page = answer_page(
             "What is a \"TLR\"?",
             "Two lenses, see [[raw/Rollei history]].",
@@ -490,5 +559,29 @@ mod tests {
             "skip", "equal", "equal", "delete", "insert", "equal", "equal"
         ]);
         assert_eq!(lines[0].line, "2 unchanged lines");
+    }
+
+    #[test]
+    fn an_answer_is_summed_up_in_plain_words() {
+        let answer = "## Numbering\n\n**Numbering.** Luhmann gave every card a *unique* number ([[Niklas Luhmann]], [[raw/Zettelkasten (Wikipedia)]]). More follows.\n";
+        assert_eq!(
+            summary_of(answer),
+            "Luhmann gave every card a unique number."
+        );
+        assert_eq!(
+            summary_of("See [[Rollei|the maker]] for `more`"),
+            "See the maker for more"
+        );
+        assert_eq!(unchanged(1), "1 unchanged line");
+    }
+
+    #[test]
+    fn an_answer_with_its_own_title_keeps_one_title() {
+        let page = answer_page("Why?", "# Because\n\nIt is so.\n", "2026-12-21");
+        assert!(
+            page.contains("\n# Why\n\n## Because\n\nIt is so.\n"),
+            "{page}"
+        );
+        assert_eq!(page.matches("\n# ").count(), 1, "{page}");
     }
 }

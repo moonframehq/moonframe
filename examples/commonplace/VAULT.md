@@ -183,8 +183,10 @@ Obsidian.
   you and the agent refine it together.
 - **Commits**: each run is one git commit when the vault is a git
   repository, with the message `<op>: <title>`, authored by the assistant.
-  Rejecting it or undoing it is one more commit, the person's; accepting
-  its proposals is one commit of the person's for each.
+  Accepting its proposals is one commit of the person's for each.
+  Rejecting or undoing it puts its pages back in one commit credited to
+  the assistant, since the text it restores is the assistant's own, and
+  any proposals it had applied in one commit of the person's.
 - **Proposals**: what a run would change outside `wiki/` and `index.md`,
   or in a page there marked `owner: human` or holding text a person wrote,
   waits as a proposal of the run (section 3) until the person accepts or

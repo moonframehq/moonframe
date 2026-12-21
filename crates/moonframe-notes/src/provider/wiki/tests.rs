@@ -119,6 +119,10 @@ fn an_ingest_is_one_commit_and_one_log_entry_reviewed_whole() {
     assert_eq!(waiting.len(), 1);
     assert_eq!(waiting[0].1.path, "notes/Welcome.md");
     assert_eq!(waiting[0].1.base.as_deref(), Some(welcome.as_str()));
+    assert_eq!(
+        waiting[0].1.reason,
+        "Drafted by the run ingest: Rollei history"
+    );
     // The person's note is untouched until they accept.
     assert_eq!(
         fs::read_to_string(root.join("notes/Welcome.md")).unwrap(),
@@ -436,4 +440,60 @@ fn a_run_cut_short_is_checked_as_a_finished_one_and_kept_for_review() {
     let runs = view(&seen, "wiki", "runs").unwrap();
     assert_eq!(runs["rows"][0]["status"], "review", "{runs}");
     assert!(!provider.vault.as_ref().unwrap().wiki_held());
+}
+
+/// One lint run that writes `text` as `wiki/Rollei.md`: its id and record.
+fn lint_writing(
+    provider: &mut Provider,
+    host: &Handle,
+    seen: &Seen,
+    root: &Path,
+    text: &str,
+) -> (String, Value) {
+    let begun = wiki(
+        provider,
+        host,
+        seen,
+        json!({ "begin": { "op": "lint", "title": "wiki" } }),
+    );
+    let id = begun["run"].as_str().unwrap().to_string();
+    write(root, "wiki/Rollei.md", text);
+    let finished = wiki(provider, host, seen, json!({ "finish": id }));
+    (id, finished["record"].clone())
+}
+
+#[test]
+fn a_rejected_run_leaves_the_assistants_text_the_assistants() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (mut provider, host, seen) = start(&root);
+    lint_writing(&mut provider, &host, &seen, &root, PAGE);
+    let (second, record) = lint_writing(
+        &mut provider,
+        &host,
+        &seen,
+        &root,
+        &PAGE.replace("since 1929", "from 1929"),
+    );
+    assert_eq!(record["warnings"], json!([]), "{record}");
+    let rejected = wiki(&mut provider, &host, &seen, json!({ "reject": second }));
+    assert_eq!(rejected["record"]["status"], "rejected", "{rejected}");
+    assert_eq!(
+        fs::read_to_string(root.join("wiki/Rollei.md")).unwrap(),
+        PAGE
+    );
+    // The text put back is still the assistant's: a later run may change it.
+    let (_, record) = lint_writing(
+        &mut provider,
+        &host,
+        &seen,
+        &root,
+        &PAGE.replace("since 1929", "starting in 1929"),
+    );
+    assert_eq!(record["warnings"], json!([]), "{record}");
+    assert!(
+        fs::read_to_string(root.join("wiki/Rollei.md"))
+            .unwrap()
+            .contains("starting in 1929")
+    );
 }
