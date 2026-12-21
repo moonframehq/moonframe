@@ -25,16 +25,27 @@ READY = b"READY\n"
 UPDATED = b"UPDATED\n"
 
 STYLES = {
-    "", "accent", "card", "danger", "eyebrow", "muted", "primary", "result",
+    # keep-sorted start
+    "",
+    "accent",
+    "card",
+    "danger",
+    "eyebrow",
+    "muted",
+    "primary",
+    "result",
+    # keep-sorted end
 }
 
 FIELDS = {
+    # keep-sorted start
     "button": {"label", "disabled", "target"},
     "column": {"children"},
     "divider": set(),
     "input": {"value", "placeholder", "disabled", "focus", "target"},
     "row": {"children"},
     "text": {"text"},
+    # keep-sorted end
 }
 
 
