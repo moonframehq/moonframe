@@ -58,7 +58,7 @@ struct Tab {
     query: String,
     found: Vec<Found>,
     /// Indexers not answered yet.
-    waiting: Vec<(String, mpsc::Receiver<Result<Answer, String>>)>,
+    waiting: Vec<(String, bool, mpsc::Receiver<Result<Answer, String>>)>,
     errors: Vec<String>,
     view: View,
 }
@@ -96,7 +96,12 @@ impl Search {
             .filter(|i| i.enabled)
             .map(|i| {
                 let url = torznab::search_url(&i.url, &i.key, query);
-                (i.name.clone(), fetch::spawn(url, exit.clone()))
+                let local = fetch::host_nearby(&i.url);
+                (
+                    i.name.clone(),
+                    local,
+                    fetch::spawn(url, exit.clone(), local),
+                )
             })
             .collect();
         if waiting.is_empty() {
@@ -129,7 +134,7 @@ impl Search {
         for tab in &mut self.tabs {
             let mut index = 0;
             while index < tab.waiting.len() {
-                let answer = match tab.waiting[index].1.try_recv() {
+                let answer = match tab.waiting[index].2.try_recv() {
                     Ok(answer) => answer,
                     Err(mpsc::TryRecvError::Empty) => {
                         index += 1;
@@ -137,7 +142,7 @@ impl Search {
                     },
                     Err(mpsc::TryRecvError::Disconnected) => Err("no answer".to_owned()),
                 };
-                let (name, _) = tab.waiting.remove(index);
+                let (name, local, _) = tab.waiting.remove(index);
                 came = true;
                 let read = match answer {
                     Ok(Answer::Body(bytes)) => {
@@ -149,7 +154,8 @@ impl Search {
                 match read {
                     Ok(found) => {
                         let room = RESULTS.saturating_sub(tab.found.len());
-                        tab.found.extend(found.into_iter().take(room));
+                        tab.found
+                            .extend(found.into_iter().take(room).map(|f| Found { local, ..f }));
                     },
                     Err(problem) => tab.errors.push(format!("{name}: {problem}")),
                 }
@@ -308,7 +314,7 @@ impl Search {
                 "query": t.query,
                 "found": t.found.len(),
                 "shown": shown.len(),
-                "waiting": t.waiting.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+                "waiting": t.waiting.iter().map(|(name, ..)| name).collect::<Vec<_>>(),
                 "errors": t.errors,
                 "sort": v.sort,
                 "descending": v.descending,
@@ -436,9 +442,11 @@ impl Provider {
             return Ok(());
         }
         let exit = self.guard.as_ref().and_then(vpn::Guard::exit);
-        search
-            .adding
-            .push((owner, found.name, fetch::spawn(found.link, exit)));
+        search.adding.push((
+            owner,
+            found.name,
+            fetch::spawn(found.link, exit, found.local),
+        ));
         Ok(())
     }
 

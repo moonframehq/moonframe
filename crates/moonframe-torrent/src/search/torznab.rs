@@ -20,6 +20,9 @@ pub(crate) struct Found {
     /// Unix seconds, 0 when unknown.
     pub date: i64,
     pub category: &'static str,
+    /// Its indexer is on this computer or its network, so its link may be
+    /// too.
+    pub local: bool,
 }
 
 /// The address of a search for `query`. `base` is what the user typed:
@@ -151,6 +154,8 @@ pub(crate) fn parse(text: &str, indexer: &str) -> Result<Vec<Found>, String> {
             peers,
             date: field("pubDate").map_or(0, rfc2822),
             category,
+            // Set by the search, which knows the indexer.
+            local: false,
         });
     }
     Ok(found)

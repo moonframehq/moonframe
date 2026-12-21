@@ -30,13 +30,18 @@ pub(crate) enum Answer {
 
 /// Ask `url` on a thread; the answer comes on the receiver, as text safe
 /// to show when it fails (it never holds the address, which may hold a
-/// key).
-pub(crate) fn spawn(url: String, exit: Exit) -> mpsc::Receiver<Result<Answer, String>> {
+/// key). Only with `local` may it, or a redirect, reach this computer or
+/// its network: an indexer elsewhere must not steer Riptide there.
+pub(crate) fn spawn(
+    url: String,
+    exit: Exit,
+    local: bool,
+) -> mpsc::Receiver<Result<Answer, String>> {
     let (tx, rx) = mpsc::channel();
     let started = thread::Builder::new().name("riptide-search".into()).spawn({
         let tx = tx.clone();
         move || {
-            let _ = tx.send(get(&url, &exit));
+            let _ = tx.send(get(&url, &exit, local));
         }
     });
     if started.is_err() {
@@ -45,7 +50,7 @@ pub(crate) fn spawn(url: String, exit: Exit) -> mpsc::Receiver<Result<Answer, St
     rx
 }
 
-fn get(url: &str, exit: &Exit) -> Result<Answer, String> {
+fn get(url: &str, exit: &Exit, local: bool) -> Result<Answer, String> {
     let agent = ureq::Agent::config_builder()
         .max_redirects(0)
         .http_status_as_error(false)
@@ -54,6 +59,9 @@ fn get(url: &str, exit: &Exit) -> Result<Answer, String> {
         .new_agent();
     let mut url = url.to_owned();
     for _ in 0..=REDIRECTS {
+        if !local && host_nearby(&url) {
+            return Err("an indexer elsewhere pointed to this computer or its network".to_owned());
+        }
         allowed(&url, exit)?;
         let mut response = agent
             .get(&url)
@@ -130,11 +138,20 @@ pub(crate) fn allowed(url: &str, exit: &Exit) -> Result<(), String> {
     }
 }
 
+/// Whether `url`'s host is [`nearby`].
+pub(crate) fn host_nearby(url: &str) -> bool {
+    url.parse::<ureq::http::Uri>()
+        .ok()
+        .and_then(|uri| uri.host().map(nearby))
+        .unwrap_or(false)
+}
+
 /// A host on this computer or its own network, asked without the VPN:
-/// what it sees is no public address.
+/// what it sees is no public address. Only `localhost` and literal
+/// addresses count: a name such as `nas.local` could resolve anywhere.
 pub(crate) fn nearby(host: &str) -> bool {
     let host = host.trim_start_matches('[').trim_end_matches(']');
-    if host.eq_ignore_ascii_case("localhost") || host.to_ascii_lowercase().ends_with(".local") {
+    if host.eq_ignore_ascii_case("localhost") {
         return true;
     }
     match host.parse::<IpAddr>() {
@@ -155,21 +172,16 @@ fn private_v6(ip: Ipv6Addr) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
 
     #[test]
     fn nearby_hosts_are_this_computer_and_its_network() {
-        for host in [
-            "localhost",
-            "127.0.0.1",
-            "192.168.1.4",
-            "10.0.0.2",
-            "[::1]",
-            "nas.local",
-        ] {
+        for host in ["localhost", "127.0.0.1", "192.168.1.4", "10.0.0.2", "[::1]"] {
             assert!(nearby(host), "{host}");
         }
-        for host in ["8.8.8.8", "prowlarr.example.com", "100.64.0.1"] {
+        for host in ["8.8.8.8", "prowlarr.example.com", "100.64.0.1", "nas.local"] {
             assert!(!nearby(host), "{host}");
         }
     }
@@ -187,6 +199,14 @@ mod tests {
             .is_err()
         );
         assert!(allowed("ftp://localhost/api", &None).is_err());
+    }
+
+    #[test]
+    fn only_a_local_indexer_may_lead_to_this_computer() {
+        let refused = get("http://127.0.0.1:9/torrent", &None, false).unwrap_err();
+        assert!(refused.contains("pointed to this computer"), "{refused}");
+        assert!(host_nearby("http://192.168.1.2:9696/api"));
+        assert!(!host_nearby("https://indexer.example.com/api"));
     }
 
     #[test]
