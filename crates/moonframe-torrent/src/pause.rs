@@ -139,6 +139,16 @@ impl Provider {
             );
             return;
         }
+        // Only a server that answers tells which torrents were removed
+        // since: until then the list stays as it is.
+        if !self.connected || self.client.is_none() {
+            self.notify(
+                "error",
+                "Could not resume".to_owned(),
+                "Not connected: the paused torrents are kept until it is".to_owned(),
+            );
+            return;
+        }
         // A torrent removed since is not asked for.
         let hashes: Vec<String> = self
             .pause
@@ -250,24 +260,38 @@ mod tests {
     }
 
     #[test]
-    fn riptide_draws_the_palette_and_its_shortcuts() {
+    fn riptide_draws_the_palette_its_shortcuts_and_its_question() {
         let mut provider = Provider {
             data: data(&[("a", "uploading"), ("b", "stoppedUP")]),
             connected: true,
             ..Provider::default()
         };
         provider.pause.hold(&["b".to_owned()]);
-        crate::tests::draw_riptide("palette", &provider.published(), &[
-            json!("open"),
-            json!({ "run": "start" }),
-            json!("close"),
+        let published = provider.published();
+        crate::tests::draw_riptide("shell", &published, &[
+            json!("palette"),
+            json!({ "run": "tab-general" }),
+            json!("palette"),
+            json!({ "run": "stop" }),
+            json!("confirm-close"),
+            json!({ "run": "filter:status:" }),
+            json!({ "run": "torrent:a" }),
+            json!({ "run": "page-rss" }),
             json!("shortcuts"),
-            json!("close-keys"),
+            json!("keys-close"),
+            json!({ "run": "resume-all" }),
+            json!({ "topic": "provider/torrent", "value": { "notices": [{ "id": 3 }] } }),
         ]);
-        crate::tests::draw_riptide("toolbar", &provider.published(), &[
-            json!("find"),
-            json!("find"),
-        ]);
+        crate::tests::draw_riptide("toolbar", &published, &[json!("find"), json!("find")]);
+    }
+
+    #[test]
+    fn resuming_offline_keeps_the_paused_list() {
+        let mut provider = Provider::default();
+        provider.pause.hold(&["a".to_owned()]);
+        assert!(provider.pause_request(&json!({ "resume_all": true })));
+        assert_eq!(provider.pause.count(), 1);
+        assert_eq!(provider.notices.last().unwrap().title, "Could not resume");
     }
 
     #[test]

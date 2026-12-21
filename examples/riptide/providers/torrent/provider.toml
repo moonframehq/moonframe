@@ -34,7 +34,6 @@ writers = [
   "automation",
   "details",
   "library",
-  "palette",
   "rss",
   "servers",
   "shell",

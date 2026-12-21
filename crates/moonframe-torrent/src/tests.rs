@@ -748,11 +748,13 @@ pub(crate) fn draw_riptide(name: &str, torrent: &Value, messages: &[Value]) {
         messages: messages.iter().map(|msg| from_json(msg).unwrap()).collect(),
         ..CheckOptions::default()
     };
-    let problems = check_in(
-        &example.join("mods").join(name),
-        &RootPolicy::default(),
-        &options,
-    );
+    // "shell" is main.luau itself.
+    let folder = if name == "shell" {
+        example.clone()
+    } else {
+        example.join("mods").join(name)
+    };
+    let problems = check_in(&folder, &RootPolicy::default(), &options);
     assert!(problems.is_empty(), "{name}: {problems:?}");
 }
 

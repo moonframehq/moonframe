@@ -497,7 +497,6 @@ return mod<<State>> {
 			state.query = ""
 			return state, { torrent { query = "" } }
 		elseif msg == "find" then
-			-- A field that appears with `focus` takes it: swap between two.
 			state.finds += 1
 			if state.other_page then
 				return state, { { to = "shell", msg = { activity = "torrents" } } }
@@ -607,7 +606,8 @@ return mod<<State>> {
 			icon_button { icon = "settings", tooltip = "Settings", size = "small", msg = "settings" },
 			ui.spacer(),
 			search {
-				id = if state.finds % 2 == 1 then "riptide-search-find" else "riptide-search",
+				-- A new field each Find, which takes focus as it appears.
+				id = if state.finds > 0 then `riptide-search-{state.finds}` else "riptide-search",
 				focus = state.finds > 0,
 				value = state.query,
 				placeholder = "Filter torrents…",
