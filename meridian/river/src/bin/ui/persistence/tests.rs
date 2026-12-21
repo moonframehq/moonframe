@@ -28,6 +28,10 @@ impl Home {
         self.0.join(".meridian-tasks.json")
     }
 
+    fn tally(&self) -> PathBuf {
+        self.0.join(".meridian-tally/.meridian-tally.json")
+    }
+
     fn open(&self, id: &str) -> io::Result<Host> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("apps").join(id);
         Host::persistent(&root, &self.0, id)
@@ -179,5 +183,191 @@ fn storage_failure_never_publishes_candidate_or_acknowledges_save() -> io::Resul
     drop(tasks);
     assert_eq!(frame(&home.open("tasks")?, true)?["state"], "unavailable");
     assert_eq!(fs::read(home.file())?, b"unexpected");
+    Ok(())
+}
+
+fn click(host: &mut Host, target: &str, count: u64) -> io::Result<Value> {
+    let mut request = json!({"event":"click","revision":host.revision,"target":target});
+    if count != 1 {
+        request["repeat"] = json!(count);
+    }
+    send(host, request)
+}
+
+fn total(reply: &Value, expected: i64) {
+    assert_eq!(reply["error"], "");
+    assert_eq!(
+        reply["children"][0]["children"][1]["text"],
+        expected.to_string()
+    );
+}
+
+const ADD: &str = "button/1/0";
+const SUBTRACT: &str = "button/1/1";
+const UNDO: &str = "button/5/0";
+
+#[test]
+fn tally_bursts_keep_every_undo_step_and_restore_only_count_and_step() -> io::Result<()> {
+    let home = Home::new()?;
+    let mut host = home.open("tally")?;
+    assert_eq!(click(&mut host, "button/3/1", 1)?["state"], "saved");
+    let initial = frame(&host, true)?;
+    let buttons = &initial["children"][1]["children"];
+    assert_eq!(buttons[0]["repeatable"], true);
+    assert!(buttons[1].get("repeatable").is_none());
+    let added = click(&mut host, ADD, 32)?;
+    assert_eq!(added["children"][1]["children"][1]["repeatable"], true);
+    assert_eq!(added["revision"], 2);
+    assert_eq!(added["state"], "saved");
+    total(&added, 160);
+    let app = host.app.as_ref().ok_or(io::ErrorKind::InvalidData)?;
+    let Some(Data::List(history)) = app.shell().state_field("history") else {
+        return Err(io::ErrorKind::InvalidData.into());
+    };
+    let expected = (0..32).map(|i| Some(i * 5));
+    assert!(history.iter().map(Data::as_i64).eq(expected));
+    assert_eq!(fs::read(home.tally())?, br#"{"count":160,"step":5}"#);
+    let subtracted = click(&mut host, SUBTRACT, 2)?;
+    assert_eq!(subtracted["revision"], 3);
+    assert_eq!(subtracted["state"], "saved");
+    total(&subtracted, 150);
+    for expected in [155, 160, 155, 150] {
+        total(&click(&mut host, UNDO, 1)?, expected);
+    }
+    drop(host);
+    let mut reopened = home.open("tally")?;
+    let restored = frame(&reopened, true)?;
+    assert_eq!(restored["state"], "restored");
+    total(&restored, 150);
+    assert_ne!(click(&mut reopened, UNDO, 1)?["error"], "");
+    total(&click(&mut reopened, ADD, 2)?, 160);
+    Ok(())
+}
+
+#[test]
+fn tally_stops_at_both_limits_and_rejects_initially_disabled_buttons() -> io::Result<()> {
+    let cases = [(999_978, ADD, 999_998, 999_988), (23, SUBTRACT, 3, 13)];
+    for (start, target, end, previous) in cases {
+        let home = Home::new()?;
+        Storage::open(&home.0, "tally")?.save(&Checkpoint::Tally {
+            count: start,
+            step: 10,
+        })?;
+        let mut host = home.open("tally")?;
+        let saved = click(&mut host, target, 32)?;
+        total(&saved, end);
+        assert_eq!(saved["revision"], 1);
+        assert_eq!(saved["state"], "saved");
+        let rejected = click(&mut host, target, 2)?;
+        assert_eq!(rejected, frame(&host, false)?);
+        assert_eq!(rejected["revision"], 1);
+        assert!(rejected["state"].is_null());
+        total(&click(&mut host, UNDO, 1)?, previous);
+        total(&click(&mut host, UNDO, 1)?, start);
+        assert_ne!(click(&mut host, UNDO, 1)?["error"], "");
+    }
+    Ok(())
+}
+
+#[test]
+fn malformed_stale_and_unsupported_repeats_leave_tally_usable() -> io::Result<()> {
+    let home = Home::new()?;
+    let mut host = home.open("tally")?;
+    total(&click(&mut host, ADD, 1)?, 1);
+    let unchanged = frame(&host, false)?;
+    let counts = json!([null, false, -1, 0, 1, 2.0, "2", 33, [], {}]);
+    for count in counts.as_array().ok_or(io::ErrorKind::InvalidData)? {
+        let bad = json!({"event":"click","target":ADD,"revision":1,"repeat":count});
+        assert_eq!(send(&mut host, bad)?, unchanged);
+    }
+    for target in [UNDO, "button/5/1", "button/3/2", "add", "button/9"] {
+        assert_eq!(click(&mut host, target, 2)?, unchanged);
+    }
+    for request in [
+        r#"{"event":"click","target":"button/1/0","revision":0,"repeat":2}"#,
+        r#"{"event":"click","target":"button/1/0","revision":1,"repeat":2,"msg":"add"}"#,
+        r#"{"event":"click","target":"button/1/0","revision":1,"repeat":2,"repe\u0061t":3}"#,
+        r#"{"event":"click","target":"button/1/0","revision":1,"times":2}"#,
+    ] {
+        assert!(host.request(request.as_bytes()).is_none());
+        assert_eq!(frame(&host, false)?, unchanged);
+    }
+    assert_eq!(fs::read(home.tally())?, br#"{"count":1,"step":1}"#);
+    total(&click(&mut host, UNDO, 1)?, 0);
+    Ok(())
+}
+
+#[test]
+fn repeats_require_persistent_tally_and_local_string_actions() -> io::Result<()> {
+    let home = Home::new()?;
+    let tally = home.open("tally")?;
+    let mut locked = home.open("tally")?;
+    assert_eq!(frame(&locked, true)?["state"], "unavailable");
+    assert_ne!(click(&mut locked, ADD, 2)?["error"], "");
+    let persistence = tally
+        .persistence
+        .as_ref()
+        .ok_or(io::ErrorKind::InvalidData)?;
+    assert!(!persistence.repeatable(&Action::Send {
+        to: None,
+        msg: Data::map([("action", Data::String("add".into()))]),
+    }));
+    assert!(!home.tally().try_exists()?);
+
+    let mut transient = Host::open(&Path::new(env!("CARGO_MANIFEST_DIR")).join("apps/tally"))?;
+    let before = frame(&transient, false)?;
+    assert_eq!(click(&mut transient, ADD, 2)?, before);
+    total(&click(&mut transient, ADD, 1)?, 1);
+
+    let mut tasks = home.open("tasks")?;
+    edit(&mut tasks, "Keep")?;
+    let before = frame(&tasks, false)?;
+    assert_eq!(click(&mut tasks, "button/2", 2)?, before);
+    for event in ["change", "submit"] {
+        let request = json!({"event":event,"target":"input:task","revision":1,"repeat":2});
+        assert_eq!(send(&mut tasks, request)?, before);
+    }
+    assert!(!home.file().try_exists()?);
+    assert_eq!(submit(&mut tasks)?["state"], "saved");
+    Ok(())
+}
+
+#[test]
+fn failed_burst_save_retires_vm_without_publishing_a_prefix() -> io::Result<()> {
+    let home = Home::new()?;
+    let mut host = home.open("tally")?;
+    let before = frame(&host, false)?;
+    fs::write(home.tally(), b"unexpected")?;
+    assert_eq!(click(&mut host, ADD, 32)?, before);
+    assert!(host.app.is_none());
+    assert_eq!(fs::read(home.tally())?, b"unexpected");
+    Ok(())
+}
+
+#[test]
+fn changed_route_or_invalid_projection_aborts_before_any_save() -> io::Result<()> {
+    let changed = r#"ui.button { "Subtract", msg = "subtract" }"#;
+    for replacement in [changed, "ui.spacer()"] {
+        let home = Home::new()?;
+        let source = r#"
+            return mod {
+                init = function() return { count = 0, step = 1 } end,
+                update = function(s) s.count += 1 end,
+                view = function(s)
+                    return ui.panel {
+                        title = "Tally",
+                        if s.count == 0 then ui.button { "Add", msg = "add" } else REPLACEMENT,
+                    }
+                end,
+            }
+        "#;
+        let source = source.replace("REPLACEMENT", replacement);
+        fs::write(home.0.join("main.luau"), source)?;
+        let mut host = Host::persistent(&home.0, &home.0, "tally")?;
+        let before = frame(&host, false)?;
+        assert_eq!(click(&mut host, "button/0", 2)?, before);
+        assert!(host.app.is_none());
+        assert!(!home.tally().try_exists()?);
+    }
     Ok(())
 }

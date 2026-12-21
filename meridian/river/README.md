@@ -16,6 +16,7 @@ also runs [M11 Tasks](m11/README.md), a bundled Moonframe Luau app.
 [M12 Convert and Tally](m12/README.md) share a single GTK renderer for
 Moonframe panels, text, inputs and buttons. [M13](m13/README.md) moves
 Tasks onto that renderer and saves Tasks and Tally independently.
+[M14](m14/README.md) adds a bundled app catalog, Split and grouped Tally saves.
 
 ## Run the test
 

@@ -1,6 +1,8 @@
 # Meridian desktop
 
-Install only `shell.py` at `/opt/meridian/shell.py`. Run with Python 3 as
+Install `shell.py` alongside the root-owned `registry.py` and `apps.json`
+in `/opt/meridian`. The catalog sets row and tab order, text, shortcuts
+and artwork. Requests carry only an app ID. Run with Python 3 as
 the desktop user on River. The window uses GTK 3, PyGObject with the Cairo
 bridge, Pycairo, PangoCairo and DejaVu Sans. The illustration and icons are
 drawn locally. The launcher needs no access to notes or task data.
@@ -14,7 +16,7 @@ The GLib watch exits the shell on socket loss or invalid state. The session
 remains responsible for enforcing single instances and safe shutdown.
 
 With the shell focused, **N** opens Field Notes, **F** opens Files,
-**T** opens Tasks, **C** opens Convert and **A** opens Tally.
+**T** opens Tasks, **C** opens Convert, **A** opens Tally and **S** opens Split.
 Clicking the checklist row sends the same
 `{"action":"launch","app":"tasks"}` request as **T**.
 Running rows show status only. At three apps, including queued launches,
@@ -30,5 +32,12 @@ For guest verification, check the mapped marker, pointer and keyboard launches,
 blocked shutdown while any app is open, recovery on close and immediate exit
 on session disconnect. Check the launcher at 1280, 640, 426 and 320 px wide
 at 720 px tall. Below 420 px the footer stacks so the notice and power
-control each have their own line. Check that the landscape, five rows and
+control each have their own line. Check that the landscape, six rows and
 footer stay visible together. Close a tile to check the wider layout returns.
+With a longer catalog or a shorter output, Tab through the list and scroll
+with the pointer. The focused row should stay in view and the footer fixed.
+
+In Split, enter `12` to see `$6.00` per person, then try `12.01` to see
+one person pay the extra cent. Check `0.01` for three people, invalid
+precision such as `1.234`, and the $999,999.99 upper bound. The buttons
+stop at 1 and 99 people. Reopening starts with a blank bill for two.

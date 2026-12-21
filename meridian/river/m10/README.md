@@ -33,6 +33,7 @@ python3 -B meridian/river/m10/desktop.py "$work/image" "$work/run1" \
 - With the launcher focused, **N** opens Field Notes and **F** opens
   Files. **T** opens [Tasks](../m11/README.md) on current images.
   **C** and **A** open [Convert and Tally](../m13/README.md).
+  **S** opens [Split](../m14/README.md) to divide a bill.
   Up to three app windows fit alongside the launcher.
 - **Ctrl+S** saves the single Field notes.txt document. **Ctrl+R** in Files
   refreshes the read-only Documents listing and preview.
@@ -51,7 +52,7 @@ shutdown. No host share or network adapter is attached. Keep the private
 directory on a local filesystem with advisory locks. Back it up only
 while stopped.
 
-This experiment uses the single-screen WM and a fixed launcher with five apps.
+This experiment uses the single-screen WM and a catalog with six bundled apps.
 It does not yet include a Moonframe shell, package installation, multiple
 users, general file management or a production recovery system.
 See the [launcher](shell/README.md), [session](session/README.md) and

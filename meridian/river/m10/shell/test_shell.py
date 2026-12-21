@@ -1,11 +1,16 @@
 """Desktop protocol tests. No display, GI bindings or guest required."""
 
+import importlib.util
 import json
 from itertools import combinations
+from pathlib import Path
 import socket
+import sys
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "m14"))
+import registry
 import shell
 
 
@@ -48,7 +53,7 @@ class DesktopTests(unittest.TestCase):
 
     def test_launch_and_immediate_shutdown(self):
         for key, app in (("n", "notes"), ("f", "files"), ("t", "tasks"),
-                         ("c", "convert"), ("a", "tally")):
+                         ("c", "convert"), ("a", "tally"), ("s", "split")):
             with self.subTest(app=app):
                 self.snapshot()
                 self.channel.send.reset_mock()
@@ -62,17 +67,47 @@ class DesktopTests(unittest.TestCase):
                 self.snapshot(notice="Could not start")
                 self.assertIsNone(self.session.pending)
 
+    def test_catalog_artwork_draws_without_a_display(self):
+        for item in registry.APPS:
+            with self.subTest(icon=item["icon"]):
+                context = Mock()
+                shell.draw_icon(None, context, item["icon"])
+                context.fill.assert_called()
+
+    def test_added_panel_reuses_artwork_and_routes_by_id(self):
+        extra = dict(id="tracker", title="Tracker", detail="Track a goal",
+                     key="G", icon="split", kind="panel")
+        catalog = [*registry.APPS, extra]
+        # Exercise the installed import path without mutating the live shell.
+        spec = importlib.util.spec_from_file_location("extended_shell", shell.__file__)
+        extended = importlib.util.module_from_spec(spec)
+        with patch.object(registry, "APPS", catalog), patch.dict(sys.modules, {spec.name: extended}):
+            spec.loader.exec_module(extended)
+        self.assertEqual(list(extended.APPS.values()), catalog)
+        self.assertGreater(len(extended.APPS), extended.VISIBLE_ROWS)
+        self.assertEqual(extended.SHORTCUTS["g"], "tracker")
+        self.assertEqual(extended.SHORTCUTS["q"], "shutdown")
+        self.session = extended.Session(self.channel)
+        self.snapshot()
+        self.channel.send.side_effect = len
+        self.session.request(extended.SHORTCUTS["g"])
+        self.channel.send.assert_called_once_with(b'{"action":"launch","app":"tracker"}')
+        self.snapshot(["tracker"])
+        self.assertEqual(self.session.state.indicator("tracker"), "running")
+        self.assertTrue(self.session.state.allows("split"))
+        self.assertFalse(self.session.state.allows("shutdown"))
+
     def test_full_desktop_blocks_shortcuts_and_clicks_until_a_tile_closes(self):
         for running in combinations(shell.APPS, 3):
             with self.subTest(running=running):
                 self.snapshot(running)
                 self.channel.send.reset_mock()
                 self.channel.send.side_effect = len
-                for app, (_, _, shortcut) in shell.APPS.items():
+                for app, item in shell.APPS.items():
                     expected = "running" if app in running else "full"
                     self.assertEqual(self.session.state.indicator(app), expected)
                     self.session.request(app)
-                    self.session.request(shell.SHORTCUTS[shortcut.lower()])
+                    self.session.request(shell.SHORTCUTS[item["key"].lower()])
                 self.session.request("shutdown")
                 self.channel.send.assert_not_called()
                 replacement = next(app for app in shell.APPS if app not in running)

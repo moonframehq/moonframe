@@ -24,7 +24,8 @@ def load(name, path):
 
 
 base = load("base_session", HERE.parents[1] / "m09/session/session.py")
-with patch.dict(sys.modules, base_session=base):
+with patch.object(sys, "path", [str(HERE.parents[1] / "m14"), *sys.path]), \
+        patch.dict(sys.modules, base_session=base):
     session = load("m10_session", HERE / "session.py")
 
 
@@ -51,10 +52,15 @@ class Contract(unittest.TestCase):
                 session.require_guest(*args)
 
     def test_allowlist(self):
-        for packet, result in [(NOTES, "notes"), (FILES, "files"), (TASKS, "tasks"),
-                               (CONVERT, "convert"), (TALLY, "tally"), (QUIT, "shutdown")]:
-            self.assertEqual(session.request(packet), result)
+        self.assertEqual(list(session.APPS), [app["id"] for app in session.CATALOG])
+        for app in session.CATALOG:
+            packet = json.dumps(dict(action="launch", app=app["id"])).encode()
+            self.assertEqual(session.request(packet), app["id"])
+        self.assertEqual(session.request(QUIT), "shutdown")
         for packet in [QUIT.ljust(1024), b"\xff", b"[]", b"null", NOTES + FILES,
+                       b'{"action":"launch","app":"shutdown"}',
+                       b'{"action":"launch","app":"shell"}',
+                       b'{"action":"launch","app":"split","kind":"saved"}',
                        b'{"action":"launch","app":"sh"}', b'{"action":"shutdown","app":null}',
                        b'{"action":"launch","app":"notes","args":[]}',
                        b'{"action":"launch","app":"tasks","text":"private"}',
@@ -67,6 +73,17 @@ class Contract(unittest.TestCase):
                        b'{"action":"launch","app":["notes"]}']:
             with self.subTest(packet=packet):
                 self.assertIsNone(session.request(packet))
+
+    def test_future_panel_uses_only_its_id_as_an_argument(self):
+        entry = dict(id="timer-2", title="Tea Timer", detail="Count down",
+                     key="R", icon="notes", kind="panel")
+        with patch.dict(sys.modules, base_session=base, registry=Mock(APPS=[entry])):
+            future = load("future_session", HERE / "session.py")
+        self.assertIsNone(future.request(NOTES))
+        self.assertEqual(future.request(b'{"action":"launch","app":"timer-2"}'), "timer-2")
+        app = future.APPS["timer-2"]
+        self.assertEqual(app.argv, ["/usr/bin/python3", "-Bu", "/opt/meridian/render.py", "timer-2"])
+        self.assertEqual(app.markers, (b"UPDATED",))
 
     @patch.object(session.os, "killpg")
     def test_cleanup_skips_reaped_pid_and_bounds_stubborn_child(self, kill):
@@ -289,6 +306,38 @@ class Supervisor(unittest.TestCase):
                          "M10 TALLY RESTORED\nM10 TALLY READY\nM10 TALLY SAVED\n"
                          "M10 TASKS RESTORED\nM10 TASKS READY\nM10 TASKS SAVED\n"
                          "M10 TALLY SAVED\nM10 CONVERT UPDATED\n")
+
+    def test_panel_launches_and_markers_follow_catalog(self):
+        self.ready()
+        for entry in session.CATALOG:
+            if entry["kind"] != "panel":
+                continue
+            name = entry["id"]
+            before = self.serial.getvalue()
+            self.send(json.dumps(dict(action="launch", app=name)).encode())
+            self.assertEqual(self.spawn.call_args.args[0],
+                             ["/usr/bin/python3", "-Bu", "/opt/meridian/render.py", name])
+            self.assertEqual(self.state()["running"], [name])
+            self.data(name, b"UPDATED\nREADY\nUPDATED\nRESTORED\nSAVED\n")
+            self.assertEqual(self.serial.getvalue(), before)
+            window = self.spawn.call_count
+            self.mapped(name, window, 2)
+            self.data(name, b"RESTORED\nSAVED\nUPDATED\n")
+            self.exit(name)
+            self.data("wm", (f"closed id={window} mapped=true\nfocus id=1\n"
+                             "manage_finish windows=1\nrender_finish windows=1\n").encode())
+            prefix = f"M10 {name.upper()} "
+            self.assertEqual(self.serial.getvalue(), before + "".join(
+                prefix + marker + "\n" for marker in ("READY", "UPDATED", "UPDATED", "CLOSED")))
+
+    def test_split_reserved_in_catalog_order_before_mapping(self):
+        self.ready()
+        self.send(b'{"action":"launch","app":"split"}')
+        self.send(TALLY)
+        self.send(CONVERT)
+        self.send(QUIT)
+        self.assertEqual(self.state()["running"], ["convert", "tally", "split"])
+        self.assertFalse(self.s.closing)
 
     def test_queued_slots_duplicates_and_replacement_after_cleanup(self):
         self.ready()

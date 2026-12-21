@@ -34,6 +34,15 @@ impl Scene {
     }
 
     pub(super) fn with_state(app: &Workspace, revision: u64, state: Option<&str>) -> Option<Self> {
+        Self::build(app, revision, state, false)
+    }
+
+    pub(super) fn build(
+        app: &Workspace,
+        revision: u64,
+        state: Option<&str>,
+        tally: bool,
+    ) -> Option<Self> {
         if !matches!(state, None | Some("restored" | "saved" | "unavailable")) {
             return None;
         }
@@ -52,6 +61,7 @@ impl Scene {
         let mut builder = Builder {
             routes: HashMap::new(),
             read_only: state == Some("unavailable"),
+            tally,
             remaining: 128,
             bytes: OUTPUT.checked_sub(title.len())?,
         };
@@ -79,6 +89,10 @@ impl Scene {
         };
         out.write_all(bytes)?;
         out.flush()
+    }
+
+    pub(super) fn disabled(&self, target: &str) -> bool {
+        matches!(self.routes.get(target), Some(Route::Disabled))
     }
 
     pub(super) fn action(&self, target: &str, value: Option<&str>) -> Option<Action> {
@@ -122,6 +136,10 @@ fn style(look: &Look) -> Option<&str> {
     }
 }
 
+pub(super) fn tally_step(msg: &Data) -> bool {
+    matches!(msg, Data::String(name) if matches!(name.as_str(), "add" | "subtract"))
+}
+
 fn passive(extras: &Extras) -> bool {
     extras.context.is_none() && extras.copy.is_none() && !extras.held
 }
@@ -129,6 +147,7 @@ fn passive(extras: &Extras) -> bool {
 struct Builder {
     routes: HashMap<String, Route>,
     read_only: bool,
+    tally: bool,
     remaining: usize,
     bytes: usize,
 }
@@ -226,10 +245,14 @@ impl Builder {
         }
         let target = format!("button{path}");
         self.route(&target, disabled, Route::Click(msg.clone()))?;
-        Some(json!({
+        let mut node = json!({
             "kind":"button", "style":style(&button.look)?, "label":label,
             "disabled":disabled, "target":target,
-        }))
+        });
+        if self.tally && !disabled && tally_step(msg) {
+            node["repeatable"] = Value::Bool(true);
+        }
+        Some(node)
     }
 
     fn input(&mut self, input: &Input) -> Option<Value> {

@@ -40,7 +40,8 @@ python3 -B meridian/river/m10/desktop.py "$work/image" "$work/session" \
 
 ## Scope
 
-The [worker](../src/bin/ui/README.md) opens only the two bundled app IDs.
+The [worker](../src/bin/ui/README.md) accepts the Luau entries in the
+[M14 catalog](../m14/README.md).
 Each update produces a bounded JSON scene with a revision, labels, styles
 and opaque control targets. The [renderer](view/README.md) keeps native
 entry and button widgets across updates. Only the worker knows the Luau
@@ -52,7 +53,7 @@ controlled single-line inputs and message buttons. Keep layout and control
 identity stable across edits. The protocol projects named styles and
 does not attempt full Moonframe layout fidelity. [Tasks](../m13/README.md)
 now shares the renderer and adds checkbox and submission support. All apps are trusted and share
-one guest user. This is a fixed launcher without package installation.
+one guest user. The guest image supplies the bundled apps.
 
 ## Verification
 
@@ -75,5 +76,7 @@ The [worker benchmark](bench.py) changes Tally's count. Run it only
 in a disposable ARM64 builder with the apps and worker installed and the
 same private test home and build marker as the image checks. It measures 1,000 actions per
 app after 50 warmups, including Python request construction, pipe I/O,
-Luau dispatch, projection and JSON validation. GTK and display timing
+Luau dispatch, projection and JSON validation. A second pass measures
+120 groups of eight Add clicks after ten warmups. Use a fresh home with
+the default step and count so the run stays below the counter limit. GTK and display timing
 are outside this measurement.
