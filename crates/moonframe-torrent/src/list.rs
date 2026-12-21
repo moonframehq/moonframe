@@ -8,16 +8,15 @@
 //! "folder" | "added" | ""`; `fold = "group:<key>"`; `columns = { keys }`;
 //! `sort = key` with `shift = true` (the second sort; again, the other way);
 //! `check = "group:<key>"` (every row of the group, or none);
-//! `check_invert = true`; `check_filter = { kind, id }` (show the filter
-//! and check all it lists); `menu = id | false` (the row or filter whose
+//! `check_invert = true`; `check_filter = { kind, id, ticket }` (show the
+//! filter and check all it lists; `list.ticket` tells it is done); `menu = id | false` (the row or filter whose
 //! menu is open: a torrent's hash, or `filter:<kind>:<id>`).
 //!
 //! A writer's: `drop_on = { kind = "category" | "tag", id }` with the
 //! carried `{ hash }` (sets the category or adds the tag, to every checked
 //! torrent when the dragged one is checked); `start`, `stop`,
-//! `reannounce` or `recheck` `= { filter = { kind, id } }`, and `remove =
-//! { hashes = { filter = { kind, id } }, files }` (everything in that
-//! filter, the search and the checked rows aside).
+//! `reannounce` or `recheck` `= { filter = { kind, id } }` (everything in
+//! that filter, the search aside).
 
 use {
     crate::{Provider, gate, group, model::Torrent, profiles, storage, view},
@@ -68,6 +67,9 @@ pub(crate) struct List {
     pub then: Option<(String, bool)>,
     /// The row or filter whose menu is open.
     pub menu: Option<String>,
+    /// The last `check_filter`'s ticket, until an action: Remove all's
+    /// dialog waits for it, so it never asks about an older selection.
+    ticket: Option<i64>,
 }
 
 impl List {
@@ -94,6 +96,7 @@ impl List {
                 .filter(|key| COLUMNS.contains(&key.as_str()))
                 .map(|key| (key, saved["then_descending"] == true)),
             menu: None,
+            ticket: None,
         };
         list.set_columns(&words("columns"));
         list
@@ -153,6 +156,7 @@ impl List {
             "then_sort": self.then.as_ref().map(|(key, _)| key),
             "then_descending": self.then.as_ref().is_some_and(|(_, d)| *d),
             "menu": self.menu,
+            "ticket": self.ticket,
         })
     }
 }
@@ -177,6 +181,7 @@ impl Provider {
         if !gate::open(message) {
             // An action from a menu closes it.
             self.list.menu = None;
+            self.list.ticket = None;
             self.expand_filter(message);
             return None;
         }
@@ -264,6 +269,7 @@ impl Provider {
             self.choice.filter_id = filter["id"].as_str().unwrap_or("").to_owned();
             self.choice.query.clear();
             self.checked = self.visible_hashes(false);
+            self.list.ticket = filter["ticket"].as_i64();
             handled = true;
         }
         if save {
@@ -295,23 +301,11 @@ impl Provider {
         None
     }
 
-    /// `start = { filter = { kind, id } }` and the like, or `remove = {
-    /// hashes = { filter }, files }`: every torrent in the filter, whatever
-    /// the search or the checked rows.
+    /// `start = { filter = { kind, id } }` and the like: every torrent in
+    /// the filter, whatever the search.
     fn expand_filter(&self, message: &mut Value) {
-        for key in ["start", "stop", "reannounce", "recheck", "remove"] {
-            let Some(value) = message.get_mut(key) else {
-                continue;
-            };
-            let target = if key == "remove" {
-                value.get_mut("hashes")
-            } else {
-                Some(value)
-            };
-            let Some(target) = target else {
-                continue;
-            };
-            let Some(filter) = target.get("filter") else {
+        for key in ["start", "stop", "reannounce", "recheck"] {
+            let Some(filter) = message.get(key).and_then(|v| v.get("filter")) else {
                 continue;
             };
             let kind = filter["kind"].as_str().unwrap_or("status").to_owned();
@@ -324,7 +318,7 @@ impl Provider {
                 .filter(|t| view::in_filter(&self.data, &kind, &id, t))
                 .map(|t| t.hash.as_str())
                 .collect();
-            *target = json!(hashes);
+            message[key] = json!(hashes);
         }
     }
 

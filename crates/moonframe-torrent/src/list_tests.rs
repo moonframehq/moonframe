@@ -138,22 +138,26 @@ fn a_drop_sets_the_category_and_a_filter_action_takes_its_torrents() {
     assert_eq!(provider.receive_list(&mut start), None);
     assert_eq!(start["start"].as_array().unwrap().len(), 4);
     assert!(provider.list.menu.is_none(), "an action closes the menu");
+}
 
-    // Removing everything in a filter takes the filter's torrents, not
-    // whatever was checked before.
+#[test]
+fn checking_a_filter_answers_its_ticket_until_an_action() {
+    let mut provider = provider();
     provider.checked.insert(PRELINGER.to_owned());
-    let mut remove = json!({"remove": {"hashes": {"filter": {"kind": "category", "id": "Open movies"}}, "files": false}});
-    assert_eq!(provider.receive_list(&mut remove), None);
-    let hashes = remove["remove"]["hashes"].as_array().unwrap();
-    assert_eq!(hashes.len(), 4);
-    assert!(!hashes.contains(&json!(PRELINGER)));
-    let mut single = json!({"remove": SINTEL});
-    assert_eq!(provider.receive_list(&mut single), None);
+    send(&mut provider, json!({"query": "sintel"}));
+    let check = json!({"check_filter": {"kind": "category", "id": "Open movies", "ticket": 7}, "menu": false});
+    assert_eq!(send(&mut provider, check), Some(true));
     assert_eq!(
-        single,
-        json!({"remove": SINTEL}),
-        "a plain removal is left alone"
+        provider.checked.len(),
+        4,
+        "the filter's torrents, nothing older"
     );
+    assert!(!provider.checked.contains(PRELINGER));
+    assert_eq!(provider.choice.query, "");
+    assert_eq!(provider.list.json()["ticket"], 7);
+    let mut stop = json!({"stop": SINTEL});
+    provider.receive_list(&mut stop);
+    assert_eq!(provider.list.json()["ticket"], Value::Null);
 }
 
 #[test]

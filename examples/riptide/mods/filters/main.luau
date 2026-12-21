@@ -9,7 +9,7 @@ local sidebar = use "sidebar"
 
 local PROVIDER = "provider:torrent"
 
-type State = { folded: { [string]: boolean } }
+type State = { folded: { [string]: boolean }, ticket: number? }
 
 local GROUPS = {
 	{ key = "status", kind = "status", title = "Status" },
@@ -45,10 +45,12 @@ return mod<<State>> {
 			state.folded[msg.toggle] = not state.folded[msg.toggle]
 		elseif type(msg) == "table" and msg.remove_all then
 			-- Show and check what the filter lists, then the toolbar's dialog
-			-- asks, pinned to the filter rather than to the checked rows.
+			-- asks once the provider answers this ticket, never before.
+			state.ticket = (state.ticket or 0) + 1
+			local filter = { kind = msg.remove_all.kind, id = msg.remove_all.id, ticket = state.ticket }
 			return state, {
-				{ to = PROVIDER, msg = { check_filter = msg.remove_all, menu = false } },
-				{ to = "toolbar", msg = { panel = "remove", filter = msg.remove_all } },
+				{ to = PROVIDER, msg = { check_filter = filter, menu = false } },
+				{ to = "toolbar", msg = { panel = "remove", ticket = state.ticket } },
 			}
 		end
 		return state
