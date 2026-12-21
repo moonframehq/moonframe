@@ -2,8 +2,13 @@
 # Build a disposable ARM64 guest without sharing any host paths with Docker.
 set -eu
 src=meridian/river/m09
+profile=m09
+if [ "${1:-}" = --desktop ]; then
+    profile=m10
+    shift
+fi
 if [ "$#" -ne 1 ] || [ -z "$1" ] || ! test -f "$src/build.sh"; then
-    echo "usage from checkout root: sh $src/build.sh NEW_IMAGE_DIR" >&2
+    echo "usage from checkout root: sh $src/build.sh [--desktop] NEW_IMAGE_DIR" >&2
     exit 2
 fi
 case $1 in
@@ -43,8 +48,16 @@ for file in image/build.sh boot/init session/session.py; do
     docker exec "$lab" mkdir -p "/lab/$src/${file%/*}"
     docker cp "$src/$file" "$lab:/lab/$src/$file"
 done
-docker exec "$lab" sh "/lab/$src/image/build.sh"
-for file in Image initramfs.gz packages.txt modules.txt; do
+set -- Image initramfs.gz packages.txt modules.txt
+if [ "$profile" = m10 ]; then
+    docker exec "$lab" mkdir -p /lab/meridian/river/m10
+    for file in home.sh apps/apps.py shell/shell.py session/session.py; do
+        docker cp "meridian/river/m10/$file" "$lab:/lab/meridian/river/m10/${file##*/}"
+    done
+    set -- "$@" home-template.raw
+fi
+docker exec "$lab" sh "/lab/$src/image/build.sh" "$profile"
+for file do
     docker cp "$lab:/lab/out/$file" "$out/$file"
     test -s "$out/$file"
 done

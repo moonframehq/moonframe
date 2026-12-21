@@ -10,6 +10,9 @@ The standalone Cargo workspace uses `meridian-layout`, `moonframe-core` and
 All Wayland dependencies are Linux-only and local to this workspace. Moonframe
 does not start River or link this binary.
 
+For a standalone ARM64 guest, see the [M09 terminal lab](m09/README.md)
+or the [M10 desktop with a persistent home](m10/README.md).
+
 ## Run the test
 
 From the checkout root with Docker running and an unused destination path:

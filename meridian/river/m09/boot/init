@@ -11,6 +11,7 @@ case " $cmdline " in
     *) echo "M09 FAIL missing meridian.lab=1" >&2; exit 1 ;;
 esac
 
+home_mounted=no
 finish() {
     trap '' HUP INT TERM
     # The entire guest belongs to this session, including daemonized workers.
@@ -19,6 +20,9 @@ finish() {
     sleep 1
     kill -KILL -1 2>/dev/null || :
     sync
+    if [ "$home_mounted" = yes ]; then
+        umount /home/meridian || set -- "home unmount"
+    fi
     if [ "$#" = 0 ]; then
         echo "M09 POWEROFF"
     else
@@ -53,7 +57,16 @@ done
 udevd --daemon || finish udevd
 udevadm trigger --action=add --type=subsystems || finish "udev subsystems"
 udevadm trigger --action=add --type=devices || finish "udev devices"
-udevadm settle --timeout=10 || finish "udev settle"
+# Software emulation can take longer than ten seconds to probe the
+# extra disk. Keep the original deadline for the diskless M09 profile.
+settle=10
+case " $cmdline " in
+    *" meridian.m10=1 "*)
+        [ -f /opt/meridian/home.sh ] || finish "missing desktop profile"
+        settle=45
+        ;;
+esac
+udevadm settle --timeout="$settle" || finish "udev settle"
 echo "M09 BOOT udev settled"
 SEATD_VTBOUND=0 seatd -g meridian &
 seat=$!
@@ -85,6 +98,9 @@ done
 echo "M09 BOOT seatd $card $event"
 
 cd /opt/meridian || finish "session directory"
+if [ -f /opt/meridian/home.sh ]; then
+    . /opt/meridian/home.sh
+fi
 echo "M09 BOOT session"
 su-exec meridian:meridian env -i PATH="$PATH" HOME=/home/meridian \
     USER=meridian LOGNAME=meridian LANG=C.UTF-8 XDG_RUNTIME_DIR="$runtime" \
