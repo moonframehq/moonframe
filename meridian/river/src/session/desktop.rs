@@ -66,6 +66,9 @@ impl View {
 
 #[derive(Default)]
 pub(super) struct State {
+    // Both endpoints count valid, ordered datagrams, including views
+    // superseded before manage_start. Only applied views produce a trace.
+    received: u64,
     pending: Option<View>,
     hidden: Vec<WindowId>,
 }
@@ -90,6 +93,7 @@ impl State {
             match socket.recv(&mut packet) {
                 Ok(size) => {
                     if let Some(view) = View::parse(&packet[..size]) {
+                        self.received += 1;
                         self.pending = Some(view);
                     }
                 },
@@ -107,6 +111,7 @@ impl State {
         layout: Option<&mut Layout>,
     ) -> Option<WindowId> {
         let mut view = self.pending.take()?;
+        println!("view_applied count={}", self.received);
         let live = |id: WindowId| windows.binary_search_by_key(&id, |w| w.id).is_ok();
         view.hidden.retain(|&id| live(id));
         self.hidden = view.hidden;
@@ -297,6 +302,7 @@ mod tests {
         sender.send(b"view 1 2 3")?;
         assert!(!state.receive(&receiver)?);
         assert_eq!(state.pending, View::parse(b"view 1 2 3"));
+        assert_eq!(state.received, 3);
         assert!(!state.receive(&receiver)?);
         Ok(())
     }

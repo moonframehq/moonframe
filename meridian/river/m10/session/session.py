@@ -193,6 +193,7 @@ class Windows:
         self.mapped = set()
         self.focus = None
         self.managed = False
+        self.applied_views = 0
         self.finished = False
 
     def trace(self, line):
@@ -211,6 +212,9 @@ class Windows:
             self.live.discard(window)
             self.mapped.discard(window)
             self.focus = None
+            self.stable = self.managed = False
+        elif match := re.fullmatch(rb"view_applied count=(\d+)", line):
+            self.applied_views = int(match[1])
             self.stable = self.managed = False
         elif match := re.fullmatch(rb"focus id=(\d+)", line):
             self.focus = int(match[1])
@@ -237,6 +241,7 @@ class Session:
         self.windows = Windows()
         self.control = None
         self.outgoing = None
+        self.sent_views = 0
         self.desktop = None
         self.pending_view = None
         self.desk = 1
@@ -303,6 +308,10 @@ class Session:
     def remember_focus(self):
         # Only a completed manage/render establishes keyboard focus. Pointer
         # focus and the WM's fallback after a close use the same trace.
+        # An older render can complete after a newer command was sent.
+        # Keep its destination for rapid cycles until River catches up.
+        if self.windows.applied_views != self.sent_views:
+            return
         self.requested = None
         focused = next((name for name in self.occupied(self.desk)
                         if self.available(name)
@@ -349,6 +358,7 @@ class Session:
         if desk != self.desk or target != self.focused:
             self.focused = None
         self.desk = desk
+        self.sent_views += 1
         self.requested = (desk, target)
         return ""
 
@@ -456,6 +466,11 @@ class Session:
 
     def launch(self):
         """Return whether an attempted launch published a fresh snapshot."""
+        # A view applied in the same manage sequence as a new window
+        # would steal startup focus. Reserve the slot now but only spawn
+        # after the latest view has completed its manage/render sequence.
+        if self.sent_views != self.windows.applied_views or not self.windows.stable:
+            return False
         # Serialize startup only. The WM trace has creation IDs but no app
         # names. Once mapped, all apps can run and close independently.
         if not self.queued or any(name in APPS and not child.ready

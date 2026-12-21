@@ -24,13 +24,15 @@ DESKS = (1, 2)
 
 
 class Control(Enum):
+    # keep-sorted start
+    CLEAR = auto()
     DESK_1 = auto()
     DESK_2 = auto()
+    HOME = auto()
     NEXT = auto()
     PREVIOUS = auto()
-    HOME = auto()
     SEARCH = auto()
-    CLEAR = auto()
+    # keep-sorted end
 
 
 DESK_CONTROLS = {1: Control.DESK_1, 2: Control.DESK_2}

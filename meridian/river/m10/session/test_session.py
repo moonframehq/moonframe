@@ -200,7 +200,10 @@ class Supervisor(unittest.TestCase):
             self.assertIn(state["focused"], state["running"])
         return state
 
-    def rendered(self, window):
+    def rendered(self, window, applied=None):
+        if applied is None:
+            applied = self.s.sent_views
+        self.data("wm", f"view_applied count={applied}\n".encode())
         count = len(self.s.windows.live)
         self.data("wm", (f"focus id={window}\nmanage_finish windows={count}\n"
                          f"render_finish windows={count}\n").encode())
@@ -311,6 +314,35 @@ class Supervisor(unittest.TestCase):
         self.assertIs(self.s.children["tasks"], tasks)
         self.assertEqual(self.serial.getvalue(),
                          "M10 READY\nM10 TASKS READY\nM10 CONVERT READY\n")
+
+    def test_launch_waits_for_latest_view_to_finish_rendering(self):
+        self.ready()
+        self.send(DESK2)
+        self.send(TASKS)
+        self.assertEqual(self.state()["running"], ["tasks"])
+        self.assertNotIn("tasks", self.s.children)
+        self.rendered(1, applied=0)
+        self.assertNotIn("tasks", self.s.children)
+        self.data("wm", b"view_applied count=1\nfocus id=1\nmanage_finish windows=1\n")
+        self.assertNotIn("tasks", self.s.children)
+        self.data("wm", b"render_finish windows=1\n")
+        self.assertIn("tasks", self.s.children)
+        self.mapped("tasks", 2, 2)
+        self.assertEqual(self.state()["focused"], "tasks")
+
+    def test_old_frame_does_not_consume_a_newer_cycle(self):
+        self.ready()
+        for window, name in enumerate(("notes", "files", "tasks"), 2):
+            self.launch_app(name, window)
+        self.send(NEXT)
+        self.view(b"view 2")
+        self.send(NEXT)
+        self.view(b"view 3")
+        self.rendered(2, applied=1)
+        self.send(NEXT)
+        self.view(b"view 4")
+        self.rendered(4, applied=3)
+        self.assertEqual(self.state()["focused"], "tasks")
 
     def test_each_desk_has_three_reservations_and_shutdown_is_global(self):
         self.ready()

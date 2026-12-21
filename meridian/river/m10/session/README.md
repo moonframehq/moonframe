@@ -41,6 +41,13 @@ windows. The shared launcher is always ID 1 and always visible. For example,
 `view 4 2 3` focuses window 4 and hides windows 2 and 3. The WM keeps its
 existing stdout traces. Window counts include hidden windows.
 
+The private socket preserves datagram order. The supervisor counts successful
+sends and River counts valid views, including superseded requests. On applying
+the latest view River prints `view_applied count=N` before the corresponding
+focus, manage and render traces. The supervisor reserves new apps immediately
+but waits to spawn them until that render completes. Earlier renders cannot
+consume a newer cycle request.
+
 The supervisor waits for binding, output and the empty render before starting
 the shell. Only the shell inherits `MERIDIAN_FD`, a private Unix seqpacket
 socket. Each packet is one UTF-8 JSON object under 1024 bytes. Requests use
