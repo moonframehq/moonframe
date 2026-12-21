@@ -264,6 +264,293 @@ class EditorTests(unittest.TestCase):
         self.assertIsNone(editor.next_packet())
 
 
+def checkbox(target="row-1", **changes):
+    node = dict(
+        kind="checkbox", style="", target=target, label="Milk",
+        checked=False, disabled=False,
+    )
+    node.update(changes)
+    return node
+
+
+def task(value="", **changes):
+    return entry(value=value, submit=True, **changes)
+
+
+class DurableSceneTests(unittest.TestCase):
+    def test_strict_controls(self):
+        for node in [
+            checkbox(checked=1), checkbox(disabled="false"),
+            checkbox(label=None), checkbox(style="primary"),
+            checkbox(target=""), checkbox(action="toggle:1"),
+            checkbox(submit=True), entry(submit=1), entry(submit=False),
+            button(submit=True),
+        ]:
+            with self.subTest(node=node), self.assertRaises(ValueError):
+                render.Scene.decode(wire(children=[node]))
+        with self.assertRaises(ValueError):
+            render.Scene.decode(wire(children=[checkbox(), checkbox()]))
+
+    def test_persistence_state_is_scoped_to_reply(self):
+        before = render.Scene.decode(wire(state="restored"))
+        saved = render.Scene.decode(wire(1, state="saved"), before)
+        self.assertEqual(render.Scene.decode(wire(2), saved).state, "")
+        for state in ("", "saved", None, True, "unknown"):
+            with self.assertRaises(ValueError):
+                render.Scene.decode(wire(state=state))
+        for packet in [
+            wire(1, state="restored"), wire(1, state="unavailable"),
+            wire(error="No", state="saved"), wire(1, state=None),
+        ]:
+            with self.assertRaises(ValueError):
+                render.Scene.decode(packet, before)
+
+    def test_read_only_with_enabled_nodes(self):
+        editor = render.Editor()
+        editor.accept(render.Scene.decode(wire(
+            children=[task("Draft"), button(), checkbox()], state="unavailable",
+        )))
+        self.assertTrue(editor.focus(True, True, True))
+        self.assertIsNone(editor.scene.initial_focus())
+        self.assertIsNone(editor.first_checkbox())
+        self.assertFalse(editor.submit("field"))
+        self.assertFalse(editor.change("field", "edit"))
+        self.assertFalse(editor.click("action"))
+        self.assertFalse(editor.click("row-1"))
+        self.assertFalse(editor.busy)
+
+    def test_duplicate_labels_follow_stable_target_through_removal(self):
+        editor = loaded([checkbox(disabled=True), checkbox("b"), checkbox("c")])
+        self.assertEqual(editor.first_checkbox(), "b")
+        editor.click("b")
+        editor.next_packet()
+        editor.click("b")
+        editor.click("c")
+        ack(editor, [checkbox("c"), checkbox("d")])
+        self.assertEqual(editor.first_checkbox(), "c")
+        self.assertEqual(json.loads(editor.next_packet()), {
+            "revision": 1, "target": "c", "event": "click",
+        })
+        ack(editor, [checkbox("c", checked=True)])
+        self.assertFalse(editor.busy)
+
+    def test_submit_snapshots_are_ordered_and_never_sent_as_values(self):
+        editor = loaded([task()])
+        editor.change("field", "M")
+        editor.next_packet()
+        editor.change("field", "Mi")
+        editor.change("field", "Milk")
+        self.assertTrue(editor.submit("field"))
+        self.assertEqual(editor.displayed_value("field"), "")
+        self.assertFalse(editor.submit("field"))
+        editor.change("field", "Tea")
+        self.assertTrue(editor.submit("field"))
+        editor.change("field", "Coffee")
+
+        ack(editor, [task("M")])
+        for value in ("Milk", "Tea"):
+            self.assertEqual(json.loads(editor.next_packet())["value"], value)
+            ack(editor, [task(value)])
+            self.assertEqual(json.loads(editor.next_packet()), {
+                "target": "field", "event": "submit",
+                "revision": editor.scene.revision,
+            })
+            self.assertEqual(editor.displayed_value("field"), "Coffee")
+            ack(editor, [task()])
+        self.assertEqual(json.loads(editor.next_packet())["value"], "Coffee")
+        ack(editor, [task("Coffee")])
+        self.assertFalse(editor.busy)
+
+    def test_invalid_later_paste_preserves_preceding_batch(self):
+        editor = loaded([task()])
+        editor.change("field", "Tea")
+        editor.submit("field")
+        self.assertFalse(editor.change("field", "é" * 150))
+        self.assertFalse(editor.submit("field"))
+        self.assertEqual(json.loads(editor.next_packet())["value"], "Tea")
+        ack(editor, [task("Tea")])
+        self.assertEqual(json.loads(editor.next_packet())["event"], "submit")
+        ack(editor, [task()])
+        self.assertEqual(editor.displayed_value("field"), "é" * 150)
+        self.assertFalse(editor.busy)
+
+    def test_submit_requires_current_capability_and_exact_snapshot(self):
+        for node in [task(disabled=True), entry(value="x"), checkbox("field")]:
+            self.assertFalse(loaded([node]).submit("field"))
+        for replacement in [
+            [], [task("x", disabled=True)], [entry(value="x")], [task("y")],
+        ]:
+            editor = loaded([task()])
+            editor.change("field", "x")
+            editor.next_packet()
+            editor.submit("field")
+            ack(editor, replacement)
+            self.assertIsNone(editor.next_packet())
+            self.assertTrue(editor.warning)
+
+    def test_rejection_cancels_submissions_without_losing_latest_edit(self):
+        editor = loaded([task("Milk")])
+        editor.submit("field")
+        editor.next_packet()
+        editor.change("field", "Tea")
+        editor.submit("field")
+        editor.change("field", "Coffee")
+        editor.submit("field")
+        ack(editor, error="Save failed")
+        self.assertEqual(editor.displayed_value("field"), "Coffee")
+        self.assertEqual(json.loads(editor.next_packet())["value"], "Coffee")
+        ack(editor, [task("Coffee")])
+        self.assertEqual(editor.warning, "Save failed")
+        self.assertFalse(editor.busy)
+
+
+def renderer():
+    # Exercise GTK callbacks with synthetic controls and no display.
+    view = render.Renderer.__new__(render.Renderer)
+    view.editor = render.Editor()
+    view.window, view.content, view.title = Mock(), Mock(), Mock()
+    view.hint, view.error = Mock(), Mock()
+    view.widgets, view.props, view.controls = {}, {}, {}
+    view.applying = view.closed = view.failed = view.closing = False
+    view.send = Mock()
+
+    def widget(*_):
+        control = Mock()
+        control.get_text.return_value = ""
+        control.get_position.return_value = 0
+        control.get_selection_bounds.return_value = ()
+        return control
+
+    view.make = Mock(side_effect=widget)
+    return view
+
+
+class NativeControlTests(unittest.TestCase):
+    def test_native_toggle_rolls_back_on_rejection_without_echo(self):
+        view = renderer()
+        before = render.Scene.decode(wire(children=[checkbox()]))
+        view.receive(before)
+        row = view.controls["row-1"]
+        view.send.reset_mock()
+        row.get_active.return_value = True
+        view.clicked(row, "row-1")
+        view.send.assert_called_once_with(render.Action("row-1", "click").encode(0))
+        row.set_active.reset_mock()
+        row.set_active.side_effect = lambda _: view.clicked(row, "row-1")
+        view.send.reset_mock()
+        view.receive(render.Scene.decode(wire(
+            children=before.children, error="Save failed",
+        ), before))
+        row.set_active.assert_called_once_with(False)
+        view.send.assert_not_called()
+        self.assertFalse(view.editor.busy)
+
+    def test_reconcile_reuses_rows_without_dispatching_toggles(self):
+        view = renderer()
+        before = render.Scene.decode(wire(children=[checkbox(), checkbox("b")]))
+        view.receive(before)
+        row = view.controls["b"]
+        row.get_active.return_value = False
+        row.set_active.side_effect = lambda _: view.clicked(row, "b")
+        view.editor.click("row-1")
+        view.flush()
+        view.send.reset_mock()
+        view.receive(render.Scene.decode(
+            wire(1, [checkbox("b", checked=True)], state="saved"), before,
+        ))
+        self.assertIs(view.controls["b"], row)
+        row.get_accessible().set_name.assert_called_once_with("Milk")
+        row.set_active.assert_called_once_with(True)
+        view.send.assert_called_once_with(render.SAVED)
+        self.assertFalse(view.editor.busy)
+
+    def test_read_only_is_visible_and_insensitive(self):
+        view = renderer()
+        view.receive(render.Scene.decode(wire(
+            children=[checkbox()], state="unavailable",
+        )))
+        view.controls["row-1"].set_sensitive.assert_called_with(False)
+        self.assertIn("Read-only", view.error.set_text.call_args[0][0])
+        view.send.assert_called_once_with(render.READY)
+
+    def test_shortcut_activates_first_enabled_native_row(self):
+        view = renderer()
+        view.receive(render.Scene.decode(wire(children=[
+            checkbox(disabled=True), checkbox("b"),
+        ])))
+        with patch("render.Gtk", create=True) as gtk, \
+                patch("render.Gdk", create=True) as gdk:
+            gtk.accelerator_get_default_mod_mask.return_value = 7
+            gdk.ModifierType.CONTROL_MASK = 4
+            gdk.KEY_d = 100
+            self.assertTrue(view.key(None, Mock(keyval=100, state=4)))
+        view.controls["row-1"].clicked.assert_not_called()
+        view.controls["b"].clicked.assert_called_once_with()
+
+    def test_close_waits_for_last_save_and_markers(self):
+        view = renderer()
+        before = render.Scene.decode(wire(children=[task()], state="restored"))
+        view.receive(before)
+        view.check_ready()
+        self.assertEqual(view.send.call_args_list, [
+            call(render.RESTORED), call(render.READY),
+        ])
+        field = view.controls["field"]
+        field.get_text.return_value = "Tea"
+        field.get_position.return_value = 3
+        field.get_selection_bounds.return_value = ()
+        view.changed(field, "field")
+        view.submitted(field, "field")
+        field.set_text.assert_called_with("")
+        field.get_text.return_value = ""
+        self.assertTrue(view.request_close())
+        changed = render.Scene.decode(wire(1, [task("Tea")]), before)
+        view.receive(changed)
+        view.window.destroy.assert_not_called()
+        self.assertEqual(view.send.call_args_list[-2], call(render.UPDATED))
+        self.assertEqual(json.loads(view.send.call_args[0][0])["event"], "submit")
+        view.receive(render.Scene.decode(wire(2, [task()], state="saved"), changed))
+        self.assertEqual(view.send.call_args, call(render.SAVED))
+        view.window.destroy.assert_called_once_with()
+
+    def test_rejected_save_cancels_close_and_restores_input(self):
+        view = renderer()
+        before = render.Scene.decode(wire(children=[task("Tea")]))
+        field = Mock()
+        field.get_position.return_value = 0
+        field.get_selection_bounds.return_value = ()
+        field.get_text.return_value = ""
+        view.make.side_effect = None
+        view.make.return_value = field
+        view.receive(before)
+        view.submitted(field, "field")
+        view.request_close()
+        view.send.reset_mock()
+        view.receive(render.Scene.decode(wire(
+            children=before.children, error="Save failed",
+        ), before))
+        self.assertFalse(view.closing)
+        self.assertFalse(view.editor.busy)
+        view.error.set_text.assert_called_with("Save failed")
+        view.window.destroy.assert_not_called()
+        view.send.assert_not_called()
+        field.set_text.assert_called_with("Tea")
+
+    def test_disconnect_while_closing_stays_visible(self):
+        view = renderer()
+        view.receive(render.Scene.decode(wire(children=[checkbox()])))
+        view.editor.click("row-1")
+        view.flush()
+        view.request_close()
+        view.receive(None)
+        view.content.set_sensitive.assert_called_with(False)
+        self.assertTrue(view.failed)
+        self.assertFalse(view.closing)
+        view.window.destroy.assert_not_called()
+        view.request_close()
+        view.window.destroy.assert_called_once_with()
+
+
 class NativeEditingTests(unittest.TestCase):
     def test_unchanged_entry_does_not_touch_selection(self):
         widget = Mock()
@@ -331,12 +618,19 @@ class WorkerTests(unittest.TestCase):
         child.stdin.fileno.return_value = 4
         request = render.Action("action", "click").encode(0)
         channel.recv.side_effect = [
-            render.READY, request, request, render.UPDATED, b"",
+            render.RESTORED, render.READY, request, request, render.UPDATED,
+            request, render.SAVED, b"",
         ]
-        responses = [wire(), wire(error="Retry"), wire(1)]
+        responses = [
+            wire(state="restored"), wire(error="Retry"), wire(1),
+            wire(2, state="saved"),
+        ]
         reply = ([3], [], [])
         command = ([channel], [], [])
-        events = [reply, command, command, reply, command, reply, command, command]
+        events = [
+            reply, command, command, command, reply, command, reply, command,
+            command, reply, command, command,
+        ]
         with patch("render.os.set_blocking"), \
                 patch("render.write_packet") as write, \
                 patch("render.os.read", side_effect=responses), \
@@ -344,10 +638,11 @@ class WorkerTests(unittest.TestCase):
             render.exchange(channel, child, deliver)
 
         self.assertEqual(write.call_args_list, [
-            call(1, b"READY\n"), call(4, request), call(4, request),
-            call(1, b"UPDATED\n"),
+            call(1, b"RESTORED\n"), call(1, b"READY\n"),
+            call(4, request), call(4, request), call(1, b"UPDATED\n"),
+            call(4, request), call(1, b"SAVED\n"),
         ])
-        self.assertEqual(deliver.call_count, 3)
+        self.assertEqual(deliver.call_count, len(responses))
 
     def test_idle_worker_disconnect(self):
         child, channel = Mock(), Mock()

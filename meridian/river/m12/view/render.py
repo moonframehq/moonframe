@@ -1,8 +1,6 @@
 #!/usr/bin/python3
 """Shared GTK3 Wayland renderer for Meridian Moonframe scenes."""
 
-from dataclasses import dataclass
-import json
 import os
 import select
 import signal
@@ -13,309 +11,12 @@ import threading
 import time
 
 
-REQUEST = 4096
-REPLY = 65536
-MAX_VALUE = 256
-MAX_TARGET = 128
-MAX_NODES = 128
-MAX_DEPTH = 8
-MAX_CLICKS = 32
-
-READY = b"READY\n"
-UPDATED = b"UPDATED\n"
-
-STYLES = {
-    # keep-sorted start
-    "",
-    "accent",
-    "card",
-    "danger",
-    "eyebrow",
-    "muted",
-    "primary",
-    "result",
-    # keep-sorted end
-}
-
-FIELDS = {
-    # keep-sorted start
-    "button": {"label", "disabled", "target"},
-    "column": {"children"},
-    "divider": set(),
-    "input": {"value", "placeholder", "disabled", "focus", "target"},
-    "row": {"children"},
-    "text": {"text"},
-    # keep-sorted end
-}
-
-
-def unique(pairs):
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError("duplicate key")
-    return result
-
-
-def string(value, limit=REPLY, line=False):
-    return (
-        isinstance(value, str)
-        and "\0" not in value
-        and len(value.encode("utf-8")) <= limit
-        and (not line or ("\n" not in value and "\r" not in value))
+# The isolated -IBS worker cannot import siblings. It only runs launch_worker.
+if __name__ != "__main__" or len(sys.argv) == 2:
+    from controls import (
+        Action, Editor, MAX_CLICKS, MAX_VALUE, READY, REPLY, REQUEST,
+        RESTORED, SAVED, STYLES, Scene, UPDATED,
     )
-
-
-@dataclass(frozen=True)
-class Scene:
-    revision: int
-    title: str
-    children: list
-    error: str
-    targets: dict
-
-    @classmethod
-    def decode(cls, data, before=None):
-        if not data.endswith(b"\n") or len(data) > REPLY:
-            raise ValueError("invalid frame")
-
-        root = json.loads(data.decode("utf-8"), object_pairs_hook=unique)
-        if (
-            not isinstance(root, dict)
-            or root.keys() != {"revision", "title", "children", "error"}
-            or type(root["revision"]) is not int
-            or not string(root["title"], line=True)
-            or not string(root["error"], line=True)
-        ):
-            raise ValueError("invalid scene")
-
-        revision = root["revision"]
-        if before is None:
-            if revision != 0 or root["error"]:
-                raise ValueError("invalid initial scene")
-        elif root["error"]:
-            if (
-                revision != before.revision
-                or root["title"] != before.title
-                or root["children"] != before.children
-            ):
-                raise ValueError("invalid rejection")
-        elif revision != before.revision + 1:
-            raise ValueError("invalid revision")
-
-        targets = {}
-        count = 0
-
-        def visit(children, depth):
-            nonlocal count
-            if not isinstance(children, list):
-                raise ValueError("invalid children")
-
-            for node in children:
-                count += 1
-                if count > MAX_NODES or depth > MAX_DEPTH:
-                    raise ValueError("scene limit")
-
-                if not isinstance(node, dict):
-                    raise ValueError("invalid node")
-
-                kind = node.get("kind")
-                style = node.get("style")
-                if (
-                    not isinstance(kind, str)
-                    or kind not in FIELDS
-                    or not isinstance(style, str)
-                    or style not in STYLES
-                    or node.keys() != FIELDS[kind] | {"kind", "style"}
-                ):
-                    raise ValueError("invalid node fields")
-
-                if kind in ("row", "column"):
-                    visit(node["children"], depth + 1)
-                elif kind == "text":
-                    if not string(node["text"]):
-                        raise ValueError("invalid text")
-                elif kind in ("button", "input"):
-                    target = node["target"]
-                    if (
-                        not string(target, MAX_TARGET)
-                        or target in targets
-                        or type(node["disabled"]) is not bool
-                    ):
-                        raise ValueError("invalid target")
-
-                    targets[target] = node
-                    if kind == "button":
-                        if not string(node["label"]):
-                            raise ValueError("invalid label")
-                    elif (
-                        not string(node["value"], MAX_VALUE, line=True)
-                        or not string(node["placeholder"], line=True)
-                        or type(node["focus"]) is not bool
-                    ):
-                        raise ValueError("invalid input")
-
-        visit(root["children"], 1)
-        return cls(**root, targets=targets)
-
-    def initial_focus(self):
-        enabled = [
-            node for node in self.targets.values() if not node["disabled"]
-        ]
-        for node in enabled:
-            if node["kind"] == "input" and node["focus"]:
-                return node["target"]
-        for node in enabled:
-            if node["kind"] == "button":
-                return node["target"]
-        return enabled[0]["target"] if enabled else None
-
-
-@dataclass(frozen=True)
-class Action:
-    target: str
-    event: str
-    value: str = ""
-    label: str = ""
-    style: str = ""
-
-    def allowed(self, scene):
-        node = scene.targets.get(self.target)
-        if not node or node["disabled"]:
-            return False
-        if self.event == "change":
-            return node["kind"] == "input"
-        return (
-            self.event == "click"
-            and node["kind"] == "button"
-            and node["label"] == self.label
-            and node["style"] == self.style
-        )
-
-    def encode(self, revision):
-        request = dict(revision=revision, target=self.target, event=self.event)
-        if self.event == "change":
-            if not string(self.value, MAX_VALUE, line=True):
-                raise ValueError("invalid edit")
-            request["value"] = self.value
-        packet = json.dumps(
-            request, ensure_ascii=False, separators=(",", ":")
-        ).encode("utf-8") + b"\n"
-        if len(packet) > REQUEST:
-            raise ValueError("oversized request")
-        return packet
-
-
-class Editor:
-    """Owned exclusively by GTK. Worker replies advance the authoritative scene."""
-
-    def __init__(self):
-        self.scene = None
-        self.pending = None
-        self.queue = []
-        self.drafts = {}
-        self.ready = False
-
-    def focus(self, mapped, active, focused):
-        if self.ready or not self.scene or not (mapped and active and focused):
-            return False
-        self.ready = True
-        return True
-
-    def change(self, target, value):
-        if not self.ready:
-            return False
-        action = Action(target, "change", value)
-        if not action.allowed(self.scene):
-            return False
-
-        # A temporary over-limit paste stays editable. Never silently truncate
-        # it into a different valid request.
-        if not string(value, MAX_VALUE, line=True):
-            self.drafts[target] = value
-            self.queue = [
-                item for item in self.queue
-                if item.event != "click" and item.target != target
-            ]
-            return False
-
-        self.drafts.pop(target, None)
-
-        # Edits in a single uninterrupted batch are controlled snapshots.
-        # A click is an ordering boundary and must see preceding changes.
-        for index in range(len(self.queue) - 1, -1, -1):
-            item = self.queue[index]
-            if item.event == "click":
-                break
-            if item.target == target:
-                self.queue.pop(index)
-                break
-
-        self.queue.append(action)
-        return True
-
-    def click(self, target):
-        if not self.ready or self.drafts:
-            return False
-        node = self.scene.targets.get(target)
-        if not node or node["kind"] != "button" or node["disabled"]:
-            return False
-        if sum(item.event == "click" for item in self.queue) >= MAX_CLICKS:
-            return False
-
-        self.queue.append(Action(
-            target, "click", label=node["label"], style=node["style"],
-        ))
-        return True
-
-    def next_packet(self):
-        if self.pending or not self.ready:
-            return None
-        while self.queue:
-            action = self.queue.pop(0)
-            if not action.allowed(self.scene):
-                continue
-            packet = action.encode(self.scene.revision)
-            self.pending = action
-            return packet
-        return None
-
-    def accept(self, scene):
-        first = self.scene is None
-        if not first and self.pending is None:
-            raise ValueError("unsolicited reply")
-
-        previous = self.pending
-        self.pending = None
-        self.scene = scene
-
-        if scene.error:
-            # A rejected predecessor invalidates dependent clicks. Preserve
-            # later edits so a correcting keystroke can still be dispatched.
-            self.queue = [item for item in self.queue if item.event == "change"]
-            if previous and previous.event == "change":
-                if not any(item.target == previous.target for item in self.queue):
-                    self.drafts.setdefault(previous.target, previous.value)
-
-        self.queue = [item for item in self.queue if item.allowed(scene)]
-        self.drafts = {
-            target: value for target, value in self.drafts.items()
-            if Action(target, "change").allowed(scene)
-        }
-        return not first and not scene.error
-
-    def displayed_value(self, target):
-        if target in self.drafts:
-            return self.drafts[target]
-        for item in reversed(self.queue):
-            if item.event == "change" and item.target == target:
-                return item.value
-        if (
-            self.pending
-            and self.pending.event == "change"
-            and self.pending.target == target
-        ):
-            return self.pending.value
-        return self.scene.targets[target]["value"]
 
 
 def launch_worker(parent, app_id):
@@ -408,7 +109,7 @@ def exchange(channel, child, deliver):
         packet = channel.recv(REQUEST + 1)
         if not packet:
             return
-        if packet in (READY, UPDATED):
+        if packet in (READY, RESTORED, SAVED, UPDATED):
             write_packet(1, packet)
             continue
         if len(packet) > REQUEST:
@@ -553,11 +254,38 @@ button.accent {
     background: #f8e7c5;
     color: #714813;
 }
-button:focus {
+checkbutton {
+    color: #192e39;
+    background: #fffefa;
+    border-radius: 9px;
+    padding: 8px 10px;
+    min-height: 24px;
+}
+checkbutton:hover {
+    background: #e8f1eb;
+}
+checkbutton check {
+    min-width: 18px;
+    min-height: 18px;
+    margin-right: 9px;
+    border: 1px solid #769d93;
+    border-radius: 5px;
+    background: #fffefa;
+    box-shadow: none;
+}
+checkbutton check:checked {
+    background: #126c63;
+    border-color: #126c63;
+    color: white;
+}
+checkbutton:checked label {
+    color: #546769;
+}
+button:focus, checkbutton:focus {
     outline: 2px solid #edab49;
     outline-offset: -4px;
 }
-button:disabled, entry:disabled {
+button:disabled, entry:disabled, checkbutton:disabled {
     opacity: 0.50;
 }
 """
@@ -609,11 +337,13 @@ class Renderer:
         self.applying = False
         self.closed = False
         self.failed = False
+        self.closing = False
         self.margin = None
 
         self.window = Gtk.Window()
         self.window.set_decorated(False)
         self.window.set_default_size(540, 570)
+        self.window.connect("delete-event", self.request_close)
         self.window.connect("destroy", self.destroy)
         self.window.connect("key-press-event", self.key)
         self.window.connect("map", self.check_ready)
@@ -651,7 +381,8 @@ class Renderer:
         self.error.set_lines(3)
         self.error.set_ellipsize(Pango.EllipsizeMode.END)
         self.body.add(self.error)
-        self.body.add(label("Esc  Close", "hint"))
+        self.hint = label("Esc  Close", "hint")
+        self.body.add(self.hint)
 
     def resize(self, _, allocation):
         # Keep content readable in a full-width window without imposing a
@@ -680,17 +411,20 @@ class Renderer:
             return Gtk.Separator(orientation=orientation)
 
         target = node["target"]
-        if kind == "button":
-            widget = Gtk.Button()
+        if kind in ("button", "checkbox"):
+            checkbox = kind == "checkbox"
+            widget = Gtk.CheckButton() if checkbox else Gtk.Button()
             caption = label()
-            caption.set_xalign(.5)
+            if not checkbox:
+                caption.set_xalign(.5)
             widget.add(caption)
-            widget.connect("clicked", self.clicked, target)
+            widget.connect("toggled" if checkbox else "clicked", self.clicked, target)
         else:
             widget = Gtk.Entry()
             widget.set_width_chars(4)
             widget.set_max_length(MAX_VALUE + 1)
             widget.connect("changed", self.changed, target)
+            widget.connect("activate", self.submitted, target)
 
         widget.connect("notify::has-focus", self.check_ready)
         return widget
@@ -709,21 +443,33 @@ class Renderer:
         if kind == "text":
             if old is None or old["text"] != node["text"]:
                 widget.set_text(node["text"])
-        elif kind == "button":
+        elif kind in ("button", "checkbox"):
             if old is None or old["label"] != node["label"]:
                 widget.get_child().set_text(node["label"])
                 widget.get_accessible().set_name(node["label"])
+            if kind == "checkbox":
+                # GTK toggles before signaling. Reconcile even on rejection,
+                # when the scene props are unchanged but GTK has moved.
+                checked = node["checked"] ^ (node["target"] in self.toggles)
+                if widget.get_active() != checked:
+                    widget.set_active(checked)
         elif kind == "input":
             if old is None or old["placeholder"] != node["placeholder"]:
                 widget.set_placeholder_text(node["placeholder"])
                 widget.get_accessible().set_name(node["placeholder"] or "Input")
             update_entry(widget, self.editor.displayed_value(node["target"]))
 
-        if kind in ("button", "input"):
-            if old is None or old["disabled"] != node["disabled"]:
-                widget.set_sensitive(not node["disabled"])
+        if "target" in node:
+            enabled = not (self.editor.scene.read_only or node["disabled"])
+            if widget.get_sensitive() != enabled:
+                widget.set_sensitive(enabled)
 
     def reconcile(self, scene):
+        self.toggles = set()
+        for action in [self.editor.pending, *self.editor.queue]:
+            if action and action.kind == "checkbox":
+                self.toggles.symmetric_difference_update((action.target,))
+
         old_widgets = self.widgets
         old_props = self.props
         self.widgets = {}
@@ -778,7 +524,10 @@ class Renderer:
         self.content.show_all()
         if previous_focus is not None and previous_focus.get_sensitive():
             if self.window.get_focus() != previous_focus:
-                previous_focus.grab_focus()
+                if isinstance(previous_focus, Gtk.Entry):
+                    previous_focus.grab_focus_without_selecting()
+                else:
+                    previous_focus.grab_focus()
         elif not self.window.get_focus() or not self.window.get_focus().get_sensitive():
             self.initial_focus()
 
@@ -788,7 +537,7 @@ class Renderer:
             self.controls[target].grab_focus()
 
     def check_ready(self, *_):
-        if self.closed or self.applying or not self.editor.scene:
+        if self.closed or self.failed or self.applying or not self.editor.scene:
             return
         target = self.editor.scene.initial_focus()
         focused = (
@@ -798,15 +547,19 @@ class Renderer:
         if self.editor.focus(
             self.window.get_mapped(), self.window.is_active(), focused,
         ):
+            if self.editor.scene.state == "restored":
+                self.send(RESTORED)
             self.send(READY)
 
     def status(self, message):
+        if self.error.get_text() == message:
+            return
         self.error.set_text(message)
         self.error.set_tooltip_text(message or None)
         self.error.set_visible(bool(message))
 
     def send(self, packet):
-        if self.closed:
+        if self.closed or self.failed:
             return
         try:
             if self.channel.send(packet) == len(packet):
@@ -815,32 +568,71 @@ class Renderer:
             pass
         self.disconnect()
 
+    def refresh_status(self):
+        if self.failed:
+            self.status("Connection lost. Recent changes may not be saved. Esc to close.")
+        elif self.editor.scene.read_only:
+            self.status("Read-only. Saved data is unavailable. Editing is disabled.")
+        elif self.editor.drafts:
+            self.status(self.editor.warning or "Use one line of up to 256 UTF-8 bytes.")
+        else:
+            self.status(self.editor.warning)
+
+        if self.closing:
+            hint = "Waiting for changes before closing…"
+        elif self.editor.first_checkbox() and not self.failed:
+            hint = "Ctrl+D  Toggle first     Esc  Close"
+        else:
+            hint = "Esc  Close"
+        if self.hint.get_text() != hint:
+            self.hint.set_text(hint)
+
     def flush(self):
-        if self.closed:
-            return
         packet = self.editor.next_packet()
         if packet is not None:
             self.send(packet)
+        self.refresh_status()
+
+    def interactive(self, widget, target):
+        return (
+            not (self.applying or self.closed or self.failed or self.closing)
+            and self.controls.get(target) == widget
+        )
 
     def changed(self, widget, target):
-        if self.applying or self.closed or self.controls.get(target) != widget:
+        if self.interactive(widget, target):
+            self.editor.change(target, widget.get_text())
+            self.flush()
+
+    def submitted(self, widget, target):
+        if not self.interactive(widget, target):
             return
-        if not self.editor.change(target, widget.get_text()):
-            if target in self.editor.drafts:
-                self.status("Use one line of up to 256 UTF-8 bytes.")
-            return
-        if not self.editor.drafts:
-            self.status("")
+        if self.editor.submit(target):
+            # Type the next draft immediately, even while the last edit of
+            # this submission is still making its round trip.
+            self.applying = True
+            try:
+                update_entry(widget, "")
+            finally:
+                self.applying = False
         self.flush()
 
     def clicked(self, widget, target):
-        if self.applying or self.closed or self.controls.get(target) != widget:
+        if self.applying or self.controls.get(target) != widget:
             return
-        if self.editor.click(target):
-            self.flush()
+        if not self.interactive(widget, target) or not self.editor.click(target):
+            if self.editor.scene.targets[target]["kind"] == "checkbox":
+                self.applying = True
+                try:
+                    widget.set_active(not widget.get_active())
+                finally:
+                    self.applying = False
+            self.refresh_status()
+            return
+        self.flush()
 
     def receive(self, scene):
-        if self.closed:
+        if self.closed or self.failed:
             return False
         if scene is None:
             self.disconnect()
@@ -850,38 +642,65 @@ class Renderer:
         self.applying = True
         try:
             updated = self.editor.accept(scene)
-            self.window.set_title(scene.title)
-            self.title.set_text(scene.title)
+            # Check the next snapshot before projecting any optimistic state.
+            packet = self.editor.next_packet()
+            if self.closing and (scene.error or self.editor.warning):
+                self.closing = False
+                self.content.set_sensitive(True)
+            if self.title.get_text() != scene.title:
+                self.window.set_title(scene.title)
+                self.title.set_text(scene.title)
             self.reconcile(scene)
             if first:
                 self.window.show_all()
                 self.initial_focus()
-            if scene.error:
-                self.status(scene.error)
-            elif self.editor.drafts:
-                self.status("Check the highlighted input before continuing.")
-            else:
-                self.status("")
+            self.refresh_status()
         finally:
             self.applying = False
 
         self.check_ready()
         if updated:
-            self.send(UPDATED)
-        self.flush()
+            self.send(SAVED if scene.state == "saved" else UPDATED)
+        if packet is not None:
+            self.send(packet)
+        if self.closing and not self.editor.busy:
+            self.window.destroy()
         return False
+
+    def request_close(self, *_):
+        if not self.failed and self.editor.busy:
+            self.closing = True
+            self.content.set_sensitive(False)
+            self.refresh_status()
+        else:
+            self.window.destroy()
+        return True
 
     def key(self, _, event):
         if event.keyval == Gdk.KEY_Escape:
-            self.window.destroy()
-            return True
+            return self.request_close()
+        if (
+            event.keyval == Gdk.KEY_d
+            and event.state & Gtk.accelerator_get_default_mod_mask()
+            == Gdk.ModifierType.CONTROL_MASK
+            and not (self.closing or self.failed)
+        ):
+            target = self.editor.first_checkbox()
+            if target:
+                self.controls[target].clicked()
+                return True
         # GTK handles Space, Tab, editing, selection and pointer activation.
         return False
 
     def disconnect(self):
-        if not self.closed:
+        if not self.closed and not self.failed:
             self.failed = True
-            self.window.destroy()
+            self.closing = False
+            if self.editor.scene is None:
+                self.window.destroy()
+            else:
+                self.content.set_sensitive(False)
+                self.refresh_status()
 
     def destroy(self, *_):
         if not self.closed:
