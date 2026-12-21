@@ -2,6 +2,9 @@
 //! [ReviewController] and shared `confirm.luau` review dialog as Relay on
 //! both GPUI and Rune.
 
+#[path = "host_parity.rs"]
+pub mod parity;
+
 use {
     super::WAIT,
     moonframe_core::{CaptureGrant, Data, SemanticAction, Workspace},
@@ -119,7 +122,7 @@ fn copy() -> ReviewCopy {
     )
 }
 
-fn apply_mode() -> ThresholdMode {
+fn apply_mode(source: &str) -> ThresholdMode {
     let target = SemanticAction {
         action: "explorer.select".into(),
         id: "/sample/main.rs".into(),
@@ -127,7 +130,7 @@ fn apply_mode() -> ThresholdMode {
     ThresholdMode::Apply(
         ThresholdGrant::new(
             "explorer",
-            ORIGINAL,
+            source,
             target,
             "file_size",
             "SIZE_MIN_WIDTH",
@@ -154,7 +157,7 @@ pub fn run_reusable_review<H: ExplorerHost>(host: &mut H, root: &Path) {
         let (mode, choice) = if undo {
             (inverse.take().unwrap(), None)
         } else {
-            (apply_mode(), Some("size".to_owned()))
+            (apply_mode(ORIGINAL), Some("size".to_owned()))
         };
         let (mut controller, job) = host.read(|ws| {
             let rev = ws.component_revision(FILES.owner, FILES).unwrap();
