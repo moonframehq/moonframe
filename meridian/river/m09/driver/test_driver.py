@@ -1,4 +1,4 @@
-"""Host-only verification with synthetic serial, QMP and scanout data."""
+"""Host-only verification with synthetic serial and QMP plus M09 scanouts."""
 
 import io
 import json
@@ -19,11 +19,19 @@ PAIR = (BLUE * 640 + GREEN * 640) * 720
 HEADER = b"P6\n1280 720\n255\n"
 
 
-def painted(width):
-    rgb = bytearray(PAIR)
-    start = (80 * 1280 + 672) * 3
-    rgb[start:start + width * 3] = b"\xff" * (width * 3)
-    return bytes(rgb)
+def screenshot(name):
+    """Read the single IDAT, unfiltered RGB layout emitted by boot.png."""
+    path = Path(__file__).resolve().parents[1] / "screenshots" / f"{name}.png"
+    data = path.read_bytes()
+    rows = zlib.decompress(data[41:41 + int.from_bytes(data[33:37], "big")])
+    if len(rows) != 3841 * 720 or any(rows[::3841]):
+        raise ValueError(f"expected unfiltered 1280x720 RGB in {path}")
+    return b"".join(rows[i + 1:i + 3841] for i in range(0, len(rows), 3841))
+
+
+def through_row(before, after, end):
+    offset = end * 3840
+    return after[:offset] + before[offset:]
 
 
 class SerialTests(unittest.TestCase):
@@ -48,6 +56,79 @@ class SerialTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "unexpected M09 INPUT"):
             self.guest.wait("READY")
 
+    def test_only_exact_lf_or_crlf_lines_advance_each_stage(self):
+        for name in ("READY", "INPUT", "POWEROFF"):
+            self.guest.expected = name
+            line = f"M09 {name}".encode()
+            malformed = [b"prefix " + line, b" " + line, line + b" extra\r",
+                         line + b" ", line + b"\r\r", line.replace(b" ", b"\t")]
+            self.log.read.side_effect = [b"\n".join([*malformed, line + b"\r"]), b"\n"]
+            self.guest.poll(name)
+            self.assertNotIn(name, self.guest.seen)
+            self.guest.poll(name)
+            self.assertIn(name, self.guest.seen)
+
+    def test_unterminated_poweroff_is_not_success_at_eof(self):
+        self.log.read.side_effect = [b"M09 READY\n", b"M09 INPUT\n", b"M09 POWEROFF"]
+        self.guest.wait("READY")
+        self.guest.expected = "INPUT"
+        self.guest.wait("INPUT")
+        self.guest.expected = "POWEROFF"
+        self.process.poll.return_value = 0
+        with self.assertRaisesRegex(RuntimeError, "exited"):
+            self.guest.wait_exit()
+        self.assertNotIn("POWEROFF", self.guest.seen)
+
+    def test_repeated_or_out_of_order_markers(self):
+        for stages, unexpected in [
+            ([], "INPUT"), ([], "POWEROFF"),
+            (["READY"], "READY"), (["READY"], "POWEROFF"),
+            (["READY", "INPUT"], "INPUT"), (["READY", "INPUT"], "POWEROFF"),
+            (["READY", "INPUT", "POWEROFF"], "POWEROFF"),
+        ]:
+            with self.subTest(stages=stages, unexpected=unexpected):
+                guest = boot.Guest(self.process, self.log, float("inf"))
+                for name in stages:
+                    guest.expected = name
+                    self.log.read.return_value = f"M09 {name}\n".encode()
+                    guest.poll(name)
+                self.log.read.return_value = f"M09 {unexpected}\n".encode()
+                with self.assertRaisesRegex(RuntimeError, f"unexpected M09 {unexpected}"):
+                    guest.poll("between commands")
+
+    def test_early_fragment_cannot_cross_return(self):
+        self.log.read.side_effect = [b"M09 READY\nM09 I", b"N", b"", b"PUT\n"]
+        self.guest.wait("READY")
+        self.guest.poll("typing")
+        self.guest.poll("sending Return")
+        self.guest.expected = "INPUT"
+        with self.assertRaisesRegex(RuntimeError, "unexpected M09 INPUT"):
+            self.guest.poll("receiving reply")
+
+    def test_input_is_armed_only_after_return_is_sent(self):
+        self.log.read.return_value = b"M09 READY\n"
+        self.guest.wait("READY")
+        self.log.read.return_value = b""
+        stream = Mock()
+        stream.readline.side_effect = [b'{"QMP":{}}\n', b'{"return":{}}\n', b'{"return":{}}\n']
+        monitor = boot.Monitor(stream, self.guest)
+
+        def on_flush():
+            self.assertIsNone(self.guest.expected)
+            self.log.read.return_value = b"M09 INPUT\n"
+
+        stream.flush.side_effect = on_flush
+        with patch.object(boot.time, "sleep"):
+            monitor.type_line("", "INPUT")
+        self.assertIn("INPUT", self.guest.seen)
+
+    def test_interactive_allows_manual_sequence_but_reports_failures(self):
+        self.guest.deadline = None
+        self.log.read.side_effect = [b"M09 INPUT\nM09 INPUT\n", b"M09 FAIL session\r\n"]
+        self.guest.poll("manual")
+        with self.assertRaisesRegex(RuntimeError, "M09 FAIL session"):
+            self.guest.poll("manual")
+
     def test_clean_exit_still_requires_poweroff(self):
         self.process.poll.return_value = 0
         self.log.read.return_value = b""
@@ -55,11 +136,15 @@ class SerialTests(unittest.TestCase):
             self.guest.wait_exit()
 
     def test_nonzero_exit_after_poweroff(self):
+        self.log.read.side_effect = [b"M09 READY\n", b"M09 INPUT\n", b"M09 POWEROFF\n"]
+        self.guest.wait("READY")
+        self.guest.expected = "INPUT"
+        self.guest.wait("INPUT")
         self.process.poll.return_value = 1
         self.guest.expected = "POWEROFF"
-        self.log.read.return_value = b"M09 POWEROFF"
         with self.assertRaisesRegex(RuntimeError, "status 1"):
             self.guest.wait_exit()
+        self.assertIn("POWEROFF", self.guest.seen)
 
     def test_deadline(self):
         self.log.read.return_value = b""
@@ -69,9 +154,31 @@ class SerialTests(unittest.TestCase):
 
 
 class DisplayTests(unittest.TestCase):
-    def test_caret_alone_is_insufficient(self):
-        self.assertFalse(boot.visible_change(PAIR, painted(12)))
-        self.assertTrue(boot.visible_change(PAIR, painted(112)))
+    def test_console_requires_both_echo_and_separate_new_reply(self):
+        ready, response = screenshot("ready"), screenshot("input")
+        self.assertTrue(boot.visible_change(ready, response))
+        echo = through_row(ready, response, 336)
+        reply = through_row(response, ready, 336)
+        self.assertFalse(boot.visible_change(ready, echo))
+        self.assertFalse(boot.visible_change(ready, reply))
+        self.assertFalse(boot.visible_change(reply, response))
+        self.assertFalse(boot.visible_change(ready, through_row(ready, response, 342)))
+
+    def test_wrong_pane_caret_banner_and_solid_repaint_do_not_count(self):
+        ready, response = screenshot("ready"), screenshot("input")
+        workspace = bytearray(ready)
+        for y in range(310, 362):
+            start = y * 3840
+            workspace[start:start + 1920] = response[start + 1920:start + 3840]
+        self.assertFalse(boot.visible_change(ready, workspace))
+        for left, top, width, height in [(690, 310, 13, 26), (672, 80, 112, 1),
+                                         (664, 310, 280, 52)]:
+            with self.subTest(left=left, top=top):
+                frame = bytearray(ready)
+                for y in range(top, top + height):
+                    start = y * 3840 + left * 3
+                    frame[start:start + width * 3] = b"\xff" * (width * 3)
+                self.assertFalse(boot.visible_change(ready, frame))
 
     def test_reject_invalid_frames(self):
         for data in (b"P3\n", b"P6\n800 600\n", HEADER + PAIR[:-1], HEADER + PAIR + b"x"):
@@ -79,6 +186,16 @@ class DisplayTests(unittest.TestCase):
             path.open.return_value = io.BytesIO(data)
             with self.assertRaises(ValueError):
                 boot.read_frame(path)
+
+    def test_first_frame_rejects_a_one_channel_difference_at_each_sample(self):
+        for x in (320, 960):
+            for y in (360, 540):
+                frame = bytearray(PAIR)
+                frame[(1280 * y + x) * 3] ^= 1
+                with self.subTest(x=x, y=y), patch.object(boot, "read_frame", return_value=frame):
+                    with patch.object(boot.time, "monotonic", side_effect=[0, 21]):
+                        with self.assertRaisesRegex(TimeoutError, "unexpected colors"):
+                            boot.Monitor.capture(Mock(), Mock(), None)
 
     def test_unchanged_screen_times_out_and_preserves_last_dump(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -148,8 +265,10 @@ class DriverTests(unittest.TestCase):
         stream = sock.makefile.return_value.__enter__.return_value
         replies = iter([b'{"QMP":{}}\n', b'{"event":"RESUME"}\n'])
         stream.readline.side_effect = lambda: next(replies, b'{"return":{}}\n')
+        ready, response = screenshot("ready"), screenshot("input")
+        echo = through_row(ready, response, 336)
         frames = iter([b"P6\n800 600\n", HEADER + GREEN * (1280 * 720),
-                       HEADER + PAIR, HEADER + PAIR, HEADER + painted(112)])
+                       HEADER + ready, HEADER + ready, HEADER + echo, HEADER + response])
         requests = []
         keys = []
         markers = iter([b"M09 INPUT", b"M09 POWEROFF"])
@@ -183,7 +302,7 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(requests[0], "qmp_capabilities")
         self.assertEqual(keys, [*"meridian", "ret", *"quit", "ret"])
         self.process.terminate.assert_not_called()
-        for name, expected in [("ready", PAIR), ("input", painted(112))]:
+        for name, expected in [("ready", ready), ("input", response)]:
             data = (self.evidence / f"{name}.png").read_bytes()
             self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
             self.assertEqual(struct.unpack(">II", data[16:24]), (1280, 720))
