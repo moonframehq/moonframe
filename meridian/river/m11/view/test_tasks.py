@@ -240,7 +240,7 @@ class WindowFailureTests(unittest.TestCase):
         window.closed = window.closing = False
         window.rows = []
         for name in ("window", "controls", "listing", "status_text", "entry", "paper",
-                     "title", "summary", "progress", "send", "check_ready"):
+                     "title", "summary", "progress", "send", "hint", "check_ready"):
             setattr(window, name, Mock())
         return window
 
@@ -266,6 +266,9 @@ class WindowFailureTests(unittest.TestCase):
         window = self.window()
         window.receive(tasks.View.decode(wire(error="Damaged"), None))
         window.entry.set_editable.assert_called_with(False)
+        window.paper.set_visible_child_name.assert_called_with("unavailable")
+        window.summary.set_text.assert_called_with("")
+        window.hint.set_text.assert_called_with("Esc  Close")
         window.check_ready.assert_called_once()
         self.assertFalse(window.editor.allows("add"))
 

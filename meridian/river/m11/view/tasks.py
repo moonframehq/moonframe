@@ -322,15 +322,14 @@ def sunrise(area, cr):
         cr.stroke()
 
 
-def empty_page():
+def empty_page(title, hint):
     page = column(8)
     page.set_valign(Gtk.Align.CENTER)
     art = Gtk.DrawingArea()
     art.set_size_request(96, 96)
     art.connect("draw", sunrise)
     page.add(art)
-    for text, style in (("A clear day", "empty-title"),
-                        ("Type a task above and press Return.", "hint")):
+    for text, style in ((title, "empty-title"), (hint, "hint")):
         line = label(text, style)
         line.set_xalign(.5)
         page.add(line)
@@ -426,7 +425,8 @@ class Tasks:
         self.paper = Gtk.Stack()
         self.paper.set_name("paper")
         self.paper.add_named(label("Opening tasks…", "hint"), "loading")
-        self.paper.add_named(empty_page(), "empty")
+        self.paper.add_named(empty_page("A clear day", "Type a task above and press Return."), "empty")
+        self.paper.add_named(empty_page("Can’t open tasks", "Check storage and reopen Tasks."), "unavailable")
         self.listing = column(1)
         self.scroll = Gtk.ScrolledWindow()
         self.scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -443,7 +443,8 @@ class Tasks:
         self.clear.set_halign(Gtk.Align.START)
         self.clear.connect("clicked", lambda _: self.submit("clear"))
         footer.add(self.clear)
-        footer.add(label("Ctrl + D  Toggle first      Esc  Close", "hint"))
+        self.hint = label("Ctrl + D  Toggle first      Esc  Close", "hint")
+        footer.add(self.hint)
         body.add(footer)
         self.controls()
         self.window.show_all()
@@ -504,19 +505,27 @@ class Tasks:
         self.status_text("Saving…")
         self.send(packet)
 
+    def unavailable(self):
+        self.editor.failed = True
+        self.listing.set_sensitive(False)
+        self.entry.set_editable(False)
+        self.entry.set_placeholder_text("Read only")
+        self.hint.set_text("Esc  Close")
+        if not self.editor.view or not self.editor.view.rows:
+            self.paper.set_visible_child_name("unavailable")
+            self.summary.set_text("")
+
     def receive(self, view):
         if self.closed or self.editor.failed:
             return False
         if view is None:
-            self.editor.failed = True
+            self.unavailable()
             self.controls()
-            self.listing.set_sensitive(False)
             if not self.editor.ready:
                 # The marker channel is gone. Release the supervisor's
                 # startup queue immediately and report a failed launch.
                 self.window.destroy()
                 return False
-            self.entry.set_editable(False)
             self.closing = False
             self.status_text("Lost connection. Reopen Tasks to check saved changes.", True)
             return False
@@ -542,9 +551,9 @@ class Tasks:
             # Never dismiss a failed save, even if Esc arrived while saving.
             self.closing = False
             if first:
-                self.editor.failed = True
-                self.listing.set_sensitive(False)
-            self.entry.set_editable(not self.editor.failed)
+                self.unavailable()
+            else:
+                self.entry.set_editable(True)
             self.status_text(view.error, True)
         elif not view.allows("add"):
             self.status_text("List full. Clear completed tasks to add more.")
