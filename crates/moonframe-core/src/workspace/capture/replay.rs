@@ -1,5 +1,7 @@
 //! One owner, drawn from the captured inputs in a fresh Luau state.
 
+mod sequence;
+
 use {
     crate::{
         Data, Error, ListWindow, Node, Stylesheet,
@@ -70,9 +72,23 @@ impl Inputs<'_> {
         library: &Library,
         sheet: &Stylesheet,
     ) -> Result<(Node, Reads), CaptureError> {
-        let mut module = Module::replay(self.owner, program, self.state, self.props, library)
+        let mut module = self.open(program, library, sheet)?;
+        self.draw(&mut module, sheet)
+    }
+
+    fn open(
+        &self,
+        program: Program<'_>,
+        library: &Library,
+        sheet: &Stylesheet,
+    ) -> Result<Module, CaptureError> {
+        let module = Module::replay(self.owner, program, self.state, self.props, library)
             .map_err(|_| CaptureError::Replay)?;
         module.rules(sheet).map_err(|_| CaptureError::Replay)?;
+        Ok(module)
+    }
+
+    fn draw(&self, module: &mut Module, sheet: &Stylesheet) -> Result<(Node, Reads), CaptureError> {
         let (view, problems, reads) = module
             .render_view(self.app, sheet, self.lists, self.strict, None)
             .map_err(|_| CaptureError::Replay)?;
