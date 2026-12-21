@@ -6,6 +6,8 @@ export LC_ALL=C
 
 lab=/lab
 m09=$lab/meridian/river/m09
+profile=${1:-m09}
+m10=$lab/meridian/river/m10
 out=$lab/out
 guest=/guest
 
@@ -49,6 +51,20 @@ chroot "$guest" /bin/busybox addgroup -g 1000 meridian
 chroot "$guest" /bin/busybox adduser -D -u 1000 -G meridian -s /bin/sh meridian
 awk -F: '$1 == "meridian" && $2 ~ /^[!*]/ { locked = 1 } END { exit !locked }' \
     "$guest/etc/shadow" || fail "meridian password is not locked"
+
+if [ "$profile" = m10 ]; then
+    apk add --no-cache e2fsprogs
+    apk -p "$guest" --no-cache add gtk+3.0 py3-cairo py3-gobject3 adwaita-icon-theme
+    dest=$guest/opt/meridian
+    mv "$dest/session.py" "$dest/base_session.py"
+    for file in session.py shell.py apps.py home.sh; do
+        install -m 0644 "$m10/$file" "$dest/$file"
+    done
+    # Create only a new, blank template inside Docker. Never format a user's disk.
+    truncate -s 64M "$work/home.raw"
+    mkfs.ext4 -q -L MeridianHome -E lazy_itable_init=0,lazy_journal_init=0 "$work/home.raw"
+    mv "$work/home.raw" "$out/home-template.raw"
+fi
 
 # Keep kernel packaging hooks (including mkinitfs) out of the direct-boot guest.
 apk -p "$kernel" --initdb --no-cache --no-scripts add linux-virt
@@ -96,6 +112,9 @@ if [ -L "$kernel$tree/vmlinuz" ]; then
 fi
 depmod -b "$kernel" "$release"
 set -- virtio_gpu virtio_pci virtio_input evdev virtio_mmio
+if [ "$profile" = m10 ]; then
+    set -- "$@" virtio_blk ext4
+fi
 if grep -q '^CONFIG_HW_RANDOM_VIRTIO=[my]$' "$config"; then
     set -- "$@" virtio_rng
 fi
