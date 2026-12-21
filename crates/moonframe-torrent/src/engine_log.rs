@@ -330,6 +330,37 @@ mod tests {
         assert!(log.main.is_empty());
     }
 
+    /// Against a real qBittorrent, as `tests::live_qbittorrent`.
+    #[test]
+    #[ignore = "needs a running qBittorrent"]
+    fn live_log_reads_qbittorrent() {
+        let _live = crate::tests::LIVE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut provider = Provider {
+            client: Some(crate::qbit::Client::new(crate::account(&Value::Null))),
+            ..Provider::default()
+        };
+        provider.refresh();
+        assert!(provider.connected, "{:?}", provider.error);
+        provider.choice.page = "log".to_owned();
+        provider.log_tick();
+        let log = &provider.engine_log;
+        assert_eq!(log.error, None);
+        let first = log.main.front().expect("qBittorrent logs its start");
+        // Milliseconds, as the page's clock takes them.
+        assert!(first.time > 1_000_000_000_000, "{first:?}");
+        assert!(!first.text.is_empty());
+        let read = log.main.len();
+        provider.engine_log.read_at = None;
+        provider.log_tick();
+        assert!(provider.engine_log.main.len() >= read);
+        assert!(provider.engine_log.path().contains("last_known_id="));
+        provider.receive_log(&json!({ "log_view": { "kind": "peers" } }));
+        assert_eq!(provider.engine_log.error, None);
+        assert!(provider.engine_log.page().get("rows").is_some());
+    }
+
     #[test]
     fn only_the_last_lines_are_kept() {
         let mut log = Log::default();
