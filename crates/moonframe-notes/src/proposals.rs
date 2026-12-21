@@ -185,12 +185,22 @@ impl Vault {
         Ok(saved)
     }
 
-    /// Applies every proposal of run `run`, oldest first, as
-    /// [`Vault::accept_proposal`] does. Stops at the first that fails,
-    /// leaving it and the rest pending.
-    pub fn accept_run(&mut self, run: &str, stamp: &str) -> Result<Vec<(String, Saved)>, Error> {
+    /// Applies the proposals of run `run` whose ids are in `reviewed` (the
+    /// ones the person saw), oldest first, as [`Vault::accept_proposal`]
+    /// does. Any the run gained since stays pending, so nothing unseen is
+    /// accepted. Stops at the first that fails, leaving it and the rest
+    /// pending.
+    pub fn accept_run(
+        &mut self,
+        run: &str,
+        reviewed: &[&str],
+        stamp: &str,
+    ) -> Result<Vec<(String, Saved)>, Error> {
         let mut done = Vec::new();
         for (file, proposal) in self.proposal_files(Some(run))? {
+            if !reviewed.contains(&proposal.id.as_str()) {
+                continue;
+            }
             let saved = self.apply(&proposal, stamp)?;
             remove(&file)?;
             done.push((proposal.path, saved));

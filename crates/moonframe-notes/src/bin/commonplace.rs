@@ -19,8 +19,9 @@
 //! commonplace mcp                (an MCP server over stdio for outside agents; see AGENTS.md)
 //! commonplace query [--type T] [--tag T] [--property K [--value V]] [--folder F]
 //! commonplace lint [FOLDER]      (orphans, unresolved links, ambiguous titles)
-//! commonplace proposals [RUN] | accept ID | reject ID | accept-run RUN | reject-run RUN
-//!     edits agents proposed to your notes, one by one or by the run that made them
+//! commonplace proposals [RUN] | accept ID | reject ID | accept-run RUN ID... | reject-run RUN
+//!     edits agents proposed to your notes, one by one or by the run that made them;
+//!     accept-run takes the ids `proposals RUN` listed, so nothing added since is accepted
 //! ```
 
 use {
@@ -92,6 +93,7 @@ fn main() -> ExitCode {
             dry_run,
             export,
             &filter,
+            args.get(2..).unwrap_or_default(),
         )
     };
     match result {
@@ -130,6 +132,7 @@ fn run(
     dry_run: bool,
     export: Option<PathBuf>,
     filter: &moonframe_notes::Filter,
+    rest: &[String],
 ) -> Result<String, Error> {
     // An import may be the vault's first content: make its folder.
     if command == "import" {
@@ -156,7 +159,15 @@ fn run(
         "query" => json(index.query(filter, offset, limit)?),
         "proposals" => json(vault.proposals(Some(first).filter(|run| !run.is_empty()))?),
         "accept" => json(vault.accept_proposal(first, &stamp())?),
-        "accept-run" => json(vault.accept_run(first, &stamp())?),
+        "accept-run" => {
+            let reviewed: Vec<&str> = rest.iter().map(String::as_str).collect();
+            if reviewed.is_empty() {
+                return Err(Error::Invalid(
+                    "give the ids `proposals RUN` listed: accept-run RUN ID...".to_string(),
+                ));
+            }
+            json(vault.accept_run(first, &reviewed, &stamp())?)
+        },
         "reject" => json(vault.reject_proposal(first)?),
         "reject-run" => json(vault.reject_run(first)?),
         "tags" => json(index.tags()?),

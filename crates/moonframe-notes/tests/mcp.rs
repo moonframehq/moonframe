@@ -594,8 +594,21 @@ fn groups_proposals_by_run() {
             .iter()
             .all(|p| p.run.as_deref() == Some("run-a") && p.by == "assistant")
     );
-    let applied = vault.accept_run("run-a", "test").unwrap();
+    // Only what the person reviewed is accepted: a proposal the run gains
+    // after the review stays pending.
+    let reviewed: Vec<&str> = run_a.iter().map(|p| p.id.as_str()).collect();
+    let late = propose(
+        &mut server,
+        "notes/Duplicate.md",
+        "Added after the review.",
+        Some("run-a"),
+    );
+    let applied = vault.accept_run("run-a", &reviewed, "test").unwrap();
     assert_eq!(applied.len(), 2);
+    let pending = vault.proposals(Some("run-a")).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].id, late["id"].as_str().unwrap());
+    vault.reject_run("run-a").unwrap();
     assert!(read(&temp, "inbox.md").ends_with("- from run a\n"));
     assert!(read(&temp, "notes/Duplicate.md").ends_with("From run a too.\n"));
     // The run's folder goes once it is empty.
