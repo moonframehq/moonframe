@@ -44,6 +44,21 @@ local function close_diff(generation: number)
 	}
 end
 
+-- Git may retain an empty diff for a file that left the change list.
+-- Match the view's visibility check before retaining a close target.
+local function shows_diff(git: any, selected: string): boolean
+	if not git or not git.available or not git.repository or git.changed == 0
+		or not git.diff or git.diff.path ~= selected or not git.files then
+		return false
+	end
+	for _, file in git.files do
+		if file.path == selected then
+			return file.status ~= nil
+		end
+	end
+	return false
+end
+
 -- Asks git for `path`'s diff, or to stop sending one.
 local function ask(path: string?): { any }
 	return { { to = "provider:git", msg = { diff = if path then path else false } } }
@@ -93,9 +108,7 @@ return mod {
 		if msg.topic == "provider/git" then
 			-- Invalidate a queued close when the provider withdraws the
 			-- displayed diff, even if the selection itself is retained.
-			local git = msg.value
-			if state.selected and (not git or not git.available or not git.repository
-				or git.changed == 0 or not git.diff or git.diff.path ~= state.selected) then
+			if state.selected and not shows_diff(msg.value, state.selected) then
 				state.diff_generation += 1
 			end
 			if not state.looking then

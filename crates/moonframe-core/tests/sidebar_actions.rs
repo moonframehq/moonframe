@@ -142,8 +142,13 @@ fn check(
 }
 
 fn git(ws: &mut Workspace, diff: Option<&str>) {
-    let files = [FIRST, SECOND]
-        .into_iter()
+    publish_git(ws, diff, &[FIRST, SECOND]);
+}
+
+fn publish_git(ws: &mut Workspace, diff: Option<&str>, paths: &[&str]) {
+    let files = paths
+        .iter()
+        .copied()
         .map(|path| {
             Data::map([
                 ("path", path.into()),
@@ -162,7 +167,7 @@ fn git(ws: &mut Workspace, diff: Option<&str>) {
             ("available", true.into()),
             ("repository", true.into()),
             ("root", "/private-project".into()),
-            ("changed", Data::Integer(2)),
+            ("changed", Data::Integer(paths.len() as i64)),
             ("added", Data::Integer(2)),
             ("deleted", Data::Integer(0)),
             ("files", Data::List(files)),
@@ -245,6 +250,26 @@ fn refresh_shares_the_busy_guard_and_rearms_on_equal_publication() {
     check(&ws, CHANGES, &refresh, "Look again", true);
     ws.send(CHANGES, CHANGES, "refresh".into());
     one_git_request(&mut ws, Data::map([("refresh", true.into())]));
+}
+
+#[test]
+fn retained_diff_for_a_removed_file_does_not_reuse_a_close_target() {
+    let (_dir, mut ws) = open();
+    git(&mut ws, None);
+    pick(&mut ws, FIRST);
+    git(&mut ws, Some(FIRST));
+    let stale = named(&ws, CHANGES, "changes.close_diff");
+    publish_git(&mut ws, Some(FIRST), &[SECOND]);
+    assert_eq!(
+        ws.query_action(CHANGES, OPERATE, &stale),
+        Err(ActionError::Missing)
+    );
+    git(&mut ws, Some(FIRST));
+    let restored = named(&ws, CHANGES, "changes.close_diff");
+    assert_ne!(stale, restored);
+    ws.send(CHANGES, CHANGES, message(&stale));
+    assert!(!ws.has_outgoing());
+    check(&ws, CHANGES, &restored, "Close the diff", true);
 }
 
 #[test]
