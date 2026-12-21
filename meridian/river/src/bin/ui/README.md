@@ -32,6 +32,22 @@ Only successful replies may include a top-level `state` string.
 Ordinary edits and transient scenes omit `state`. An accepted transient
 update emits UPDATED. A rejection never repeats a previous marker.
 
+Only persistent Tally accepts an optional integer `repeat` from 2 through
+32 on clicks of its enabled Add and Subtract buttons. Omit the field for
+a single click. For example, with Add at the illustrated target,
+
+```json
+{"event":"click","revision":0,"target":"button/1/0","repeat":5}
+```
+
+Each click runs in Luau and records its own Undo step. The worker checks
+the current route before each click and stops when the button becomes
+disabled. It validates the final scene and saves one checkpoint before
+returning one ordinary `saved` reply with one revision increment. A stale
+revision, invalid count, extra field or unsupported control rejects the
+whole request before dispatch. A changed action, invalid view or failed
+save retires the VM and leaves the last published revision on screen.
+
 A titled panel supplies the envelope. Its children start at depth one,
 with at most eight levels and 128 nodes across the whole scene. Rows,
 columns, text, buttons and inputs accept one optional class from

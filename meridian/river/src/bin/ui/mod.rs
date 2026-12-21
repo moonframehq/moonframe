@@ -82,12 +82,21 @@ impl Host {
         }
         let target = request["target"].as_str()?;
         let event = request["event"].as_str()?;
-        let action = match (event, fields) {
-            ("click", 3) => self.scene.action(target, None)?,
-            ("submit", 3) => self.scene.submit(target)?,
+        let (action, repeat) = match (event, fields) {
+            ("click", 3) => (self.scene.action(target, None)?, 1),
+            #[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+            ("click", 4) => {
+                let action = self.scene.action(target, None)?;
+                let repeat = request["repeat"].as_u64()?;
+                if !(2..=32).contains(&repeat) || !self.persistence.as_ref()?.repeatable(&action) {
+                    return None;
+                }
+                (action, repeat)
+            },
+            ("submit", 3) => (self.scene.submit(target)?, 1),
             ("change", 4) => {
                 let value = request["value"].as_str().filter(|v| valid_value(v))?;
-                self.scene.action(target, Some(value))?
+                (self.scene.action(target, Some(value))?, 1)
             },
             _ => return None,
         };
@@ -96,6 +105,18 @@ impl Host {
         // published, retire this VM so old targets can never reach new state.
         let mut app = self.app.take()?;
         app.dispatch(SHELL, &action);
+        // Keep every Luau update (including Undo history) private until
+        // the final projection and checkpoint. Tally disables at its limits.
+        for _ in 1..repeat {
+            let scene = Scene::project(&app, next)?;
+            let Some(current) = scene.action(target, None) else {
+                break;
+            };
+            if current != action {
+                return None;
+            }
+            app.dispatch(SHELL, &current);
+        }
         self.scene = self.project(&app, next, event)?;
         self.app = Some(app);
         self.revision = next;

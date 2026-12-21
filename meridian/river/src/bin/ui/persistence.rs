@@ -5,7 +5,7 @@ use {
         Host, Scene,
         storage::{Checkpoint, Storage},
     },
-    moonframe_core::{Data, SHELL, Workspace},
+    moonframe_core::{Action, Data, SHELL, Workspace},
     std::{io, path::Path},
 };
 
@@ -105,6 +105,15 @@ impl Host {
 }
 
 impl Persistence {
+    pub(super) fn repeatable(&self, action: &Action) -> bool {
+        matches!(self.committed, Checkpoint::Tally { .. })
+            && matches!(
+                action,
+                Action::Send { to: None, msg: Data::String(name) }
+                    if matches!(name.as_str(), "add" | "subtract")
+            )
+    }
+
     pub(super) fn commit(&mut self, app: &Workspace, next: u64) -> Option<Scene> {
         let checkpoint = self.committed.snapshot(app)?;
         if self.committed == checkpoint {
