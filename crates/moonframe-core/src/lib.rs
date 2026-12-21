@@ -104,9 +104,9 @@ pub use {
     workspace::{
         CaptureError, CaptureGrant, CapturePicker, ComponentCapture, ComponentReplay, DEMO,
         DEVTOOLS, DEVTOOLS_ACTIVITY, EditPreview, EditUndo, FEEDBACK, FEEDBACK_WINDOW, InertView,
-        PROVIDER, PreparedCatalogue, PreparedShell, ReplayJob, ReplayResult, ReplayedEdit, SHELL,
-        ShellLoader, ShellReload, Slot, TOPIC, ViewCause, ViewContext, ViewDiagnostics, ViewSample,
-        ViewWork, Workspace,
+        InteractionPreview, InteractionReplay, PROVIDER, PreparedCatalogue, PreparedShell,
+        ReplayJob, ReplayResult, ReplayedEdit, SHELL, ShellLoader, ShellReload, Slot, TOPIC,
+        ViewCause, ViewContext, ViewDiagnostics, ViewSample, ViewWork, Workspace,
     },
 };
 

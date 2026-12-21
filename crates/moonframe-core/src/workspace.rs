@@ -32,7 +32,7 @@ pub(crate) use scope::read_style;
 pub use {
     capture::{
         CaptureError, CaptureGrant, CapturePicker, ComponentCapture, ComponentReplay, EditPreview,
-        EditUndo, ReplayJob, ReplayResult, ReplayedEdit,
+        EditUndo, InteractionPreview, InteractionReplay, ReplayJob, ReplayResult, ReplayedEdit,
     },
     cause::ViewCause,
     context::ViewContext,

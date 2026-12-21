@@ -2,6 +2,8 @@
 
 mod sequence;
 
+pub use sequence::{InteractionPreview, InteractionReplay};
+
 use {
     crate::{
         Data, Error, ListWindow, Node, Stylesheet,

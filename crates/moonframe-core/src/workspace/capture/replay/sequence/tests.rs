@@ -241,6 +241,48 @@ fn incompatible_baseline_never_reaches_update() {
 }
 
 #[test]
+fn retained_app_reads_are_checked_before_redraw_and_effect_reporting() {
+    let source = r#"
+        local saved
+        return mod {
+            init = function() return { n = 0 } end,
+            update = function(state)
+                state.n += 1
+                if state.n == 1 then
+                    assert(saved.dark == false)
+                else
+                    -- update-only read
+                    return state, { { to = "provider:private", msg = "private" } }
+                end
+            end,
+            view = function(state, app)
+                saved = saved or app
+                assert(app.dark == false)
+                return ui.button {
+                    tostring(state.n), msg = "next",
+                    semantic = { action = "private.step", id = "advance" },
+                }
+            end,
+        }
+    "#;
+    for read in [
+        "state.secret = saved.uncaptured or 'private-fallback'",
+        "for _ in saved do break end",
+    ] {
+        let (mut ws, _) = project(&source.replace("-- update-only read", read));
+        ws.set_host("uncaptured", Data::from("private-live-value"));
+        let rev = ws.component_revision(SHELL, GRANT).unwrap();
+        let cap = ws.capture_component(SHELL, &rev, GRANT).unwrap();
+        let result = run(&ws, &cap, &["advance", "advance", "advance"]);
+        assert_eq!(result.steps, [changed(&[]), Err(CaptureError::Unsupported)]);
+        assert!(!result.complete());
+        assert!(!format!("{:?}", result.summary()).contains("private"));
+        assert!(ws.take_outbox().is_empty());
+        assert!(cap.replay().unwrap().matches);
+    }
+}
+
+#[test]
 fn new_reads_broken_views_and_draw_mutation_fail_the_step() {
     for (body, error) in [
         ("local _ = app.uncaptured", CaptureError::Unsupported),

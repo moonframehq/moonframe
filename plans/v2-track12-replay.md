@@ -13,11 +13,13 @@ for a module or a stateful component. The original `replay`,
    &targets)`. Each target is a `SemanticAction` containing an action and ID.
    The first target must be a supported current click and must match any
    original action pick.
-3. Move the single-use job to a bounded worker. Call `job.run()` there.
+3. Move the single-use `moonframe_core::InteractionReplay` to a bounded
+   worker. Call `job.run()` there to obtain a `moonframe_core::InteractionPreview`.
    Never run it or wait for its completion on the window thread.
 4. On completion, call `preview.check_current(&capture, &ws, grant, scope)`
    with the current grants. Require `preview.complete()` before using the
-   result as evidence in a review.
+   result as evidence in a review. Keep the original capture alive until
+   this check. Recapturing the same draw cannot renew an expired preview.
 5. `preview.summary()` returns an ordered version-1 `Data` report. Successful
    entries contain `ok`, `state_changed`, `view_changed` and `effects`.
    A failure contains only `ok = false` and a stable capture error code.
@@ -46,7 +48,10 @@ processing, topic publication, persistence, provider execution or other
 workspace dispatch occurs, including self-sends. Effect classes describe
 requests and do not establish authorization, validity or completion.
 
-The next checked draw must preserve the captured read set and props.
+Replay checks the read set immediately after each update, before redraw
+resets it. This catches new keys and iteration through an `app` table
+retained by a Luau closure. The next checked draw must independently
+preserve the captured read set and props.
 Changing state during drawing, introducing an uncaptured input, broken
 views, failed updates and budget failures stop replay. The VM is dropped,
 including partial mutation from a throwing update.
@@ -93,6 +98,7 @@ export CARGO_BUILD_JOBS=2
 export CARGO_PROFILE_TEST_DEBUG=0
 export CARGO_PROFILE_DEV_DEBUG=0
 cargo test --locked -p moonframe-core --lib workspace::capture::replay::sequence::
+cargo test --locked -p moonframe-core --test interaction_replay
 cargo test --locked -p moonframe-core --lib workspace::capture::
 cargo clippy --locked -p moonframe-core --lib --tests -- -D warnings
 cargo +nightly fmt -p moonframe-core -- --check

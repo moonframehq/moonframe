@@ -281,6 +281,11 @@ impl Inputs<'_> {
         limits.bytes.data(message, 0)?;
         let before = module.state().map_err(|_| CaptureError::Unsupported)?;
         let sends = module.update(message).map_err(|_| CaptureError::Replay)?;
+        // An update can close over a previous view's app table. A new key
+        // would have received nil even if the live host supplied a value.
+        if !module.capture_reads_match(expected_reads) {
+            return Err(CaptureError::Unsupported);
+        }
         let effects = limits.intercept(sends)?;
         let after = module.state().map_err(|_| CaptureError::Unsupported)?;
         Budget(MAX_BYTES).data(&after, 0)?;
@@ -326,7 +331,10 @@ impl InteractionPreview {
         {
             return Err(CaptureError::Denied);
         }
-        if !self.original.ptr_eq(&Arc::downgrade(&capture.expected)) {
+        // Weak keeps the allocation reserved, but lets the private tree
+        // expire. Even a recapture at the same revision has a new tree.
+        let original = self.original.upgrade().ok_or(CaptureError::Stale)?;
+        if !Arc::ptr_eq(&original, &capture.expected) {
             return Err(CaptureError::Stale);
         }
         capture.review_slot(ws, grant)?;
