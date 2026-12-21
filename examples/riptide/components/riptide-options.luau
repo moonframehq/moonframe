@@ -147,13 +147,13 @@ return component {
 		local rows: { any } = {
 			{ label = "Download", control = { input(draft, "dl_limit", o.dl_limit, "Unlimited"), ui.text { "KiB/s", tone = "muted", size = "small" } } },
 			{ label = "Upload", control = { input(draft, "up_limit", o.up_limit, "Unlimited"), ui.text { "KiB/s", tone = "muted", size = "small" } } },
-			{ control = ui.button { "Save limits", small = true, variant = "outline", msg = limits, to = PROVIDER }, hint = "Empty or 0 is unlimited; the global limits still apply." },
+			{ control = { ui.button { "Save limits", small = true, variant = "outline", msg = limits, to = PROVIDER } }, hint = "Empty or 0 is unlimited; the global limits still apply." },
 			{ label = "Ratio", control = limit(draft, "ratio", o.ratio, "×") },
 			{ label = "Seed time", control = limit(draft, "minutes", o.minutes, "minutes") },
 			{ label = "Inactive", control = limit(draft, "inactive", o.inactive, "minutes") },
 			{ label = "Then", control = segmented { small = true, selected = draft.action or o.action, options = actions } },
 			{
-				control = ui.button { "Save share limits", small = true, variant = "outline", msg = share, to = PROVIDER },
+				control = { ui.button { "Save share limits", small = true, variant = "outline", msg = share, to = PROVIDER } },
 				hint = "A stop is refused while it could come before a tracker's seeding rule is met.",
 			},
 			{ label = "Order", control = ui.column {

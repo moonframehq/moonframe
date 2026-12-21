@@ -89,7 +89,7 @@ local function settings(draft: any, current: any)
 				{ id = "EnableSuperSeeding", label = "Super seed", msg = { edit = "max_ratio_act", value = "EnableSuperSeeding" } },
 			},
 		}, hint = "A stop is refused while it could come before a tracker's seeding rule is met. Riptide never removes torrents on its own." },
-		{ control = ui.button { "Save", small = true, variant = "primary", msg = { queueing = changes }, to = PROVIDER } },
+		{ control = { ui.button { "Save", small = true, variant = "primary", msg = { queueing = changes }, to = PROVIDER } } },
 	}
 	return form_grid { label_width = 96, rows = rows }
 end
