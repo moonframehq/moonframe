@@ -1,6 +1,6 @@
 //! Narrow, audited FFI boundary to vendored BSD-3-Clause `litehtml` via `cpp/bridge.h`.
 //!
-//! This is the only module in `moonmail-render` permitted to use `unsafe`. All
+//! This is the only module in `moonframe-html` permitted to use `unsafe`. All
 //! callers interact strictly through safe Rust structs in `engine.rs` and `worker.rs`.
 
 #![allow(unsafe_code)]
@@ -9,6 +9,7 @@ use {
     crate::{
         images::ImageStore,
         measure::{TextMeasurer, primary_font_family},
+        resources::{LoadPolicy, Resources},
         types::{
             BorderSide, BorderStyle, Borders, Color, Corners, DrawCommand, FontSpec, GradientStop,
             ImageId, LinkHitRect, Rect, RenderError, TextRun,
@@ -233,14 +234,15 @@ impl HostState {
     pub(crate) fn new(
         measurer: Arc<dyn TextMeasurer>,
         default_font_family: String,
-        cid_images: Arc<HashMap<String, String>>,
+        resources: Arc<Resources>,
+        policy: LoadPolicy,
     ) -> Box<Self> {
         Box::new(Self {
             measurer,
             default_font_family,
             fonts: HashMap::new(),
             next_font_id: 1,
-            images: ImageStore::new(cid_images),
+            images: ImageStore::new(resources, policy),
             commands: Vec::new(),
             links: Vec::new(),
             root_background: None,
@@ -272,7 +274,7 @@ impl RawDoc {
         mut host: Box<HostState>,
     ) -> Result<Self, RenderError> {
         // Enforce structural byte, element-count, and nesting-depth bounds
-        // before handing untrusted email HTML to recursive gumbo/litehtml code.
+        // before handing untrusted HTML to recursive gumbo/litehtml code.
         crate::limits::check_html_limits(html)?;
         let callbacks = make_callbacks(host.as_mut());
         let viewport = MmViewport {

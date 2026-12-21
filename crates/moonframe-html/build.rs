@@ -112,7 +112,7 @@ fn main() {
     println!("cargo:rerun-if-changed=third_party/litehtml/src");
 
     // 1. Build vendored litehtml (C++17) + narrow C++ FFI bridge first so
-    //    `libmoonmail_litehtml` precedes `libmoonmail_gumbo` on GNU ld link lines.
+    //    `libmoonframe_litehtml` precedes `libmoonframe_gumbo` on GNU ld link lines.
     let mut lh = cc::Build::new();
     lh.cpp(true)
         .include(&litehtml_inc)
@@ -133,7 +133,7 @@ fn main() {
         lh.file(litehtml_src.join(file));
     }
     lh.file(cpp_dir.join("bridge.cpp"));
-    lh.compile("moonmail_litehtml");
+    lh.compile("moonframe_litehtml");
 
     // 2. Build vendored gumbo (C99).
     let mut gumbo = cc::Build::new();
@@ -149,5 +149,5 @@ fn main() {
     for file in GUMBO_SOURCES {
         gumbo.file(gumbo_src.join(file));
     }
-    gumbo.compile("moonmail_gumbo");
+    gumbo.compile("moonframe_gumbo");
 }

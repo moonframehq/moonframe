@@ -29,7 +29,8 @@ impl LiteDocument {
         let host = HostState::new(
             measurer,
             input.default_font_family.clone(),
-            Arc::clone(&input.cid_images),
+            Arc::clone(&input.resources),
+            input.policy,
         );
         let raw = RawDoc::create(
             &input.html,
@@ -102,7 +103,11 @@ impl LiteDocument {
             stats: LayoutStats {
                 reused_parse,
                 uses_viewport_units,
-                parse_us: if reused_parse { 0 } else { self.parse_us },
+                parse_us: if reused_parse {
+                    0
+                } else {
+                    self.parse_us
+                },
                 layout_us,
                 draw_us,
             },

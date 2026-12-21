@@ -33,6 +33,10 @@ PRODUCTS = {
     # keep-sorted end
 }
 TYPED = {"moonbase", "moonmux"}
+# Framework crates whose behaviour their products' own tests pin, so a change
+# to one runs those products' full checks rather than a smoke launch
+# (Moonmail's reader and fidelity tests cover the HTML engine and its view).
+PRODUCT_TESTED = {"moonframe-html", "moonframe-html-view"}
 FLAGS = {"t3", "types", "workflows", "build", "features", "rune", "lint", "providers", "site", "guide",
          "kotlin", "aar", "swift", "planner", "ui", "mail", "catalogue", "repository", "pi"}
 PACKAGE = {"macos", "linux", "windows"}
@@ -237,7 +241,7 @@ def plan(files=None, *, nightly=False):
                 flags.add("rune")
                 continue
             flags.update(["build", "lint"])
-            select(consumers().get(name, ()), "ui")
+            select(consumers().get(name, ()), "test" if name in PRODUCT_TESTED else "ui")
             if name in dependencies("moonframe-rune") or name in {"moonframe", "moonframe-app"}:
                 flags.add("rune")
             if name in {"moonframe", "moonframe-app"} or base == "Cargo.toml":

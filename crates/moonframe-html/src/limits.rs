@@ -1,7 +1,7 @@
 //! Structural complexity guards enforced before HTML reaches `gumbo`/`litehtml`.
 //!
 //! Because `gumbo` (tree destruction) and `litehtml` (DOM construction, layout,
-//! and drawing) walk the element tree recursively, an attacker-supplied email
+//! and drawing) walk the element tree recursively, an attacker-supplied document
 //! with tens of thousands of nested `<div>` elements could overflow the layout
 //! worker's stack. This single-pass iterative scanner rejects documents that
 //! exceed safe byte, element-count, or nesting-depth bounds before any C/C++

@@ -1,6 +1,9 @@
 //! GPU-ready flat display primitives and rendering metadata.
 
-use std::{collections::HashMap, sync::Arc};
+use {
+    crate::resources::{LoadPolicy, Resources},
+    std::{collections::HashMap, sync::Arc},
+};
 
 /// Errors returned by the HTML layout engine.
 #[derive(Debug, thiserror::Error)]
@@ -320,7 +323,11 @@ impl DisplayList {
             } else {
                 f32::NEG_INFINITY
             };
-            let sel_right = if same_end { end_x } else { f32::INFINITY };
+            let sel_right = if same_end {
+                end_x
+            } else {
+                f32::INFINITY
+            };
             if run.bounds.right() < sel_left || run.bounds.x > sel_right {
                 continue;
             }
@@ -375,16 +382,41 @@ fn slice_run_by_x(run: &TextRun, sel_left: f32, sel_right: f32) -> &str {
     &run.text[byte_start..byte_end]
 }
 
-/// Complete immutable input describing one HTML email document to lay out.
+/// Complete immutable input describing one HTML document to lay out.
+///
+/// Start from [`RenderInput::new`] and set the fields that differ; new
+/// fields arrive with defaults, so code built this way keeps compiling.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct RenderInput {
     pub html: Arc<str>,
+    /// A stylesheet applied after the document's own (the host's look).
     pub user_css: Arc<str>,
-    /// In-memory `cid:` -> raw image bytes or `data:image/...;base64,...` URI map.
-    pub cid_images: Arc<HashMap<String, String>>,
+    /// Images the document may name by URL, decoded strictly in memory.
+    pub resources: Arc<Resources>,
+    /// Which in-memory image sources may decode.
+    pub policy: LoadPolicy,
     pub default_font_family: String,
     pub default_font_size: f32,
     pub viewport_width: f32,
     pub viewport_height: f32,
     pub dark_mode: bool,
+}
+
+impl RenderInput {
+    /// `html` with no user stylesheet, no resources, the default
+    /// [`LoadPolicy`], 16 px `sans-serif`, an 800 x 600 viewport, light mode.
+    pub fn new(html: impl Into<Arc<str>>) -> Self {
+        Self {
+            html: html.into(),
+            user_css: Arc::from(""),
+            resources: Arc::default(),
+            policy: LoadPolicy::default(),
+            default_font_family: "sans-serif".into(),
+            default_font_size: 16.0,
+            viewport_width: 800.0,
+            viewport_height: 600.0,
+            dark_mode: false,
+        }
+    }
 }

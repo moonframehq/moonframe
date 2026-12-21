@@ -1,10 +1,15 @@
-//! Native cross-platform HTML/CSS email layout engine powered by upstream
-//! BSD-3-Clause `litehtml`.
+//! Native cross-platform HTML/CSS layout engine powered by upstream
+//! BSD-3-Clause `litehtml`, with no GUI dependency.
 //!
 //! Produces flat GPU-ready [`DisplayList`] primitives on an off-UI-thread
-//! [`LayoutWorker`], with strict email security invariants: zero JavaScript,
-//! zero remote image fetches, zero external stylesheets, and bounded in-memory
-//! decoding for `cid:` and `data:` images.
+//! [`LayoutWorker`], with strict security invariants for untrusted HTML: zero
+//! JavaScript, zero network or filesystem access, zero external stylesheets,
+//! bounded document complexity ([`check_html_limits`]), and bounded in-memory
+//! decoding for inline `data:` images and caller-supplied [`Resources`].
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
 
 // keep-sorted start
 mod engine;
@@ -12,6 +17,7 @@ mod ffi;
 mod images;
 mod limits;
 mod measure;
+mod resources;
 mod types;
 mod worker;
 // keep-sorted end
@@ -23,6 +29,7 @@ pub use {
         check_html_limits, html_to_plain_text,
     },
     measure::{FallbackMeasurer, ResolvedFontMetrics, TextMeasurer, primary_font_family},
+    resources::{LoadPolicy, Resource, Resources},
     types::{
         BorderSide, BorderStyle, Borders, Color, Corners, DecodedImage, DisplayList, DrawCommand,
         FontSpec, GradientStop, ImageId, LayoutStats, LinkHitRect, Rect, RenderError, RenderInput,
@@ -35,22 +42,24 @@ pub use {
 mod tests {
     use {
         super::*,
-        std::{collections::HashMap, sync::Arc, time::Instant},
+        std::{sync::Arc, time::Instant},
     };
 
     const ONE_BY_ONE_PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
 
     fn input(html: &str) -> RenderInput {
-        RenderInput {
-            html: Arc::from(html),
-            user_css: Arc::from(""),
-            cid_images: Arc::default(),
-            default_font_family: "Helvetica".into(),
-            default_font_size: 14.0,
-            viewport_width: 680.0,
-            viewport_height: 480.0,
-            dark_mode: false,
-        }
+        let mut input = RenderInput::new(html);
+        input.default_font_family = "Helvetica".into();
+        input.default_font_size = 14.0;
+        input.viewport_width = 680.0;
+        input.viewport_height = 480.0;
+        input
+    }
+
+    fn one_by_one_png_bytes() -> Vec<u8> {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let payload = ONE_BY_ONE_PNG.split_once(',').map_or("", |(_, b64)| b64);
+        STANDARD.decode(payload).unwrap_or_default()
     }
 
     #[test]
@@ -193,10 +202,10 @@ mod tests {
     }
 
     #[test]
-    fn cid_images_decode_in_memory_and_missing_or_blocked_images_show_alt_text()
+    fn resource_images_decode_in_memory_and_missing_or_blocked_images_show_alt_text()
     -> Result<(), RenderError> {
-        let mut cid_images = HashMap::new();
-        cid_images.insert("logo".to_owned(), ONE_BY_ONE_PNG.to_owned());
+        let mut resources = Resources::new();
+        resources.insert("cid:logo", Resource::DataUri(Arc::from(ONE_BY_ONE_PNG)));
 
         let html = r#"<!doctype html><html><body>
             <img src="cid:logo" width="40" height="20" alt="Loaded Logo">
@@ -206,13 +215,13 @@ mod tests {
         </body></html>"#;
 
         let mut req = input(html);
-        req.cid_images = Arc::new(cid_images);
+        req.resources = Arc::new(resources);
         let dl = render_once(&req, Arc::new(FallbackMeasurer))?;
 
         assert_eq!(
             dl.images.len(),
             1,
-            "only cid:logo should decode into memory"
+            "only the cid:logo resource should decode into memory"
         );
         assert!(
             dl.commands
@@ -224,6 +233,35 @@ mod tests {
         assert!(text.contains("Missing CID Alt"));
         assert!(text.contains("Blocked Remote Alt"));
         assert!(text.contains("Blocked File Alt"));
+        Ok(())
+    }
+
+    #[test]
+    fn byte_resources_decode_and_the_policy_narrows_what_loads() -> Result<(), RenderError> {
+        let mut resources = Resources::new();
+        resources.insert(
+            "asset:dot.png",
+            Resource::Bytes(Arc::from(one_by_one_png_bytes())),
+        );
+        let html = format!(
+            r#"<img src="asset:dot.png" alt="Resource Alt"><img src="{ONE_BY_ONE_PNG}" alt="Inline Alt">"#
+        );
+        let mut req = input(&html);
+        req.resources = Arc::new(resources);
+        assert_eq!(
+            render_once(&req, Arc::new(FallbackMeasurer))?.images.len(),
+            2
+        );
+
+        req.policy.inline_images = false;
+        let dl = render_once(&req, Arc::new(FallbackMeasurer))?;
+        assert_eq!(dl.images.len(), 1);
+        assert!(dl.plain_text().contains("Inline Alt"));
+
+        req.policy = LoadPolicy::text_only();
+        let dl = render_once(&req, Arc::new(FallbackMeasurer))?;
+        assert!(dl.images.is_empty());
+        assert!(dl.plain_text().contains("Resource Alt"));
         Ok(())
     }
 
@@ -284,7 +322,7 @@ mod tests {
             @media (prefers-color-scheme: dark) {
                 body { background: #202020; color: #eeeeee; }
             }
-        </style></head><body><p>Themed mail</p></body></html>"#;
+        </style></head><body><p>Themed page</p></body></html>"#;
         let mut light = input(html);
         light.dark_mode = false;
         let dl_light = render_once(&light, Arc::new(FallbackMeasurer))?;
@@ -363,7 +401,7 @@ mod tests {
         png.extend_from_slice(&[0xae, 0x42, 0x60, 0x82]);
 
         let uri = format!("data:image/png;base64,{}", STANDARD.encode(&png));
-        let mut store = images::ImageStore::new(Arc::default());
+        let mut store = images::ImageStore::new(Arc::default(), LoadPolicy::default());
         assert!(store.resolve(&uri).is_none());
     }
 
