@@ -5,6 +5,7 @@
 -- (or "close"). Until then no provider work happens; nothing polls.
 
 local icon_button = use "icon-button"
+local python_missing = use "cabinet-python-missing"
 
 type State = {
 	path: string,
@@ -140,6 +141,11 @@ return mod {
 		local dev = app.developer
 		if not state.open then
 			return ui.column { height = 0 }
+		end
+		-- An optional provider: without Python 3 it ends, and its data goes.
+		local run = app.providers and app.providers.developer
+		if run and run.why ~= nil then
+			return python_missing { feature = "Developer", reason = run.reason }
 		end
 		if not dev or dev.path ~= state.path then
 			return ui.column {

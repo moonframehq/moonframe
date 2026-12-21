@@ -115,12 +115,14 @@ def published(repo, tag):
 
 
 TARGETS = {
+    # keep-sorted start
+    "arm": "aarch64-unknown-linux-gnu.tar.gz",
+    "exe": "x86_64-pc-windows-msvc-setup.exe",
+    "linux": "x86_64-unknown-linux-gnu.tar.gz",
     "mac": "universal-apple-darwin.dmg",
     "macz": "universal-apple-darwin.zip",
-    "exe": "x86_64-pc-windows-msvc-setup.exe",
     "zip": "x86_64-pc-windows-msvc.zip",
-    "linux": "x86_64-unknown-linux-gnu.tar.gz",
-    "arm": "aarch64-unknown-linux-gnu.tar.gz",
+    # keep-sorted end
 }
 # The one download each system gets at the top of a page and on its card:
 # the first of its assets the release has.
