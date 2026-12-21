@@ -2,10 +2,12 @@
 //! source, answers a question, or lints the wiki, and each run becomes one
 //! `log.md` entry and one git commit that a person reviews whole.
 //!
-//! The agent writes `wiki/`, `index.md` and `log.md` itself (the `acp`
-//! provider's `within` keeps it to them) and drafts what it would change in
-//! a person's page under the run's drafts folder. While a run goes, the
-//! external sweep leaves those paths alone; when it ends the provider takes
+//! The agent writes `wiki/` and `index.md` itself (the `acp` provider's
+//! `within` keeps it to them) and drafts what it would change in a person's
+//! page under the run's drafts folder. While a run goes, the external sweep
+//! leaves those paths alone (anything else, `log.md` included, is the
+//! person's and is swept as theirs before the run is recorded, taken back or
+//! salvaged); when it ends the provider takes
 //! back what the agent may not change (a page marked `owner: human`, text a
 //! person wrote), turns that and the drafts into the vault's proposals
 //! (`crate::proposals`, grouped by the run), adds the log entry, and commits
@@ -375,6 +377,9 @@ fn finish(
         .iter_mut()
         .find(|run| run.id == id && run.status == "running")
         .ok_or_else(|| Error::Invalid(format!("no wiki run {id} going")))?;
+    // What a person changed elsewhere meanwhile (log.md, their notes) is
+    // theirs, recorded before the run's commit can take it in.
+    vault.absorb_external()?;
     let head = history(vault)?.head_oid()?;
     let mut warnings = Vec::new();
     let mut pages = settle(vault, id, &head, &mut warnings)?;
@@ -464,6 +469,10 @@ fn salvage(vault: &VaultSession, runs: &mut [Run], id: &str, why: &str) -> Resul
         return Ok(());
     };
     forget_drafts(vault, id);
+    // Held while it works, so the sweep takes only the person's changes;
+    // released once the run is recorded, and kept should that fail.
+    vault.hold_wiki(true);
+    vault.absorb_external()?;
     let head = history(vault)?.head_oid()?;
     let mut warnings = Vec::new();
     let pages = settle(vault, id, &head, &mut warnings)?;
@@ -487,6 +496,7 @@ fn salvage(vault: &VaultSession, runs: &mut [Run], id: &str, why: &str) -> Resul
         "The run was cut short ({why}): what it wrote is kept as the assistant's, for you to review."
     ));
     run.warnings.extend(warnings);
+    vault.hold_wiki(false);
     Ok(())
 }
 
@@ -717,6 +727,14 @@ fn take_back(
     to: &str,
 ) -> Result<Value, Error> {
     let run = find(runs, id, from)?;
+    if vault.wiki_held() {
+        return Err(Error::Invalid(
+            "a wiki run is going; decide this one once it ends".to_string(),
+        ));
+    }
+    // What a person changed elsewhere is recorded as theirs first, so the
+    // take-back's commit holds only what it puts back.
+    vault.absorb_external()?;
     let history = history(vault)?;
     let mut warnings = Vec::new();
     let mut revert = |touched: &mut Vec<String>,

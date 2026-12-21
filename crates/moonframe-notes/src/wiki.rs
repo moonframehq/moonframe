@@ -24,10 +24,11 @@ const CONTEXT: usize = 2;
 /// and a number it stays within a file name's 255 bytes.
 const MAX_TITLE: usize = 200;
 
-/// Whether an agent may write `path` itself (VAULT.md section 3): the wiki,
-/// its index and its log. Everything else it proposes.
+/// Whether an agent may write `path` itself (VAULT.md section 3): the wiki
+/// and its index. The app writes the log; everything else the agent
+/// proposes.
 pub fn agent_writes(path: &str) -> bool {
-    matches!(path, "index.md" | "log.md")
+    path == "index.md"
         || path
             .strip_prefix("wiki/")
             .is_some_and(|rest| !rest.is_empty() && !rest.split('/').any(|part| part == ".."))
@@ -443,7 +444,7 @@ mod tests {
         assert!(agent_writes("wiki/Page.md"));
         assert!(agent_writes("wiki/people/Ada.md"));
         assert!(agent_writes("index.md"));
-        assert!(agent_writes("log.md"));
+        assert!(!agent_writes("log.md"));
         assert!(!agent_writes("wiki/"));
         assert!(!agent_writes("wiki/../notes/x.md"));
         assert!(!agent_writes("notes/Mine.md"));

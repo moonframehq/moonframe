@@ -497,3 +497,75 @@ fn a_rejected_run_leaves_the_assistants_text_the_assistants() {
             .contains("starting in 1929")
     );
 }
+
+/// Whether the agent is refused taking `line` out of `path`: it is a
+/// person's.
+fn persons_line(provider: &Provider, root: &Path, path: &str, line: &str) -> bool {
+    let history = provider.vault.as_ref().unwrap().history().unwrap();
+    let text = fs::read_to_string(root.join(path)).unwrap();
+    let without = text.replace(&format!("{line}\n"), "");
+    history
+        .locks(path)
+        .unwrap()
+        .check_edit(path, &text, &without)
+        .is_err()
+}
+
+#[test]
+fn a_persons_edit_to_the_log_stays_theirs_through_a_run_and_its_undo() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (mut provider, host, seen) = start(&root);
+    let begun = wiki(
+        &mut provider,
+        &host,
+        &seen,
+        json!({ "begin": { "op": "lint", "title": "wiki" } }),
+    );
+    let id = begun["run"].as_str().unwrap().to_string();
+    write(&root, "wiki/Rollei.md", PAGE);
+    // The person writes in the log while the run goes.
+    let log = fs::read_to_string(root.join("log.md")).unwrap();
+    write(
+        &root,
+        "log.md",
+        &format!("{log}\nMy note during the run.\n"),
+    );
+    let finished = wiki(&mut provider, &host, &seen, json!({ "finish": id }));
+    assert_eq!(finished["record"]["status"], "review", "{finished}");
+    assert!(persons_line(
+        &provider,
+        &root,
+        "log.md",
+        "My note during the run."
+    ));
+
+    let accepted = wiki(
+        &mut provider,
+        &host,
+        &seen,
+        json!({ "accept": id, "reviewed": [] }),
+    );
+    assert_eq!(accepted["record"]["status"], "accepted", "{accepted}");
+    // And again just before an undo, which the sweep has not seen yet.
+    let log = fs::read_to_string(root.join("log.md")).unwrap();
+    write(
+        &root,
+        "log.md",
+        &format!("{log}\nMy note before the undo.\n"),
+    );
+    let undone = wiki(&mut provider, &host, &seen, json!({ "undo": id }));
+    assert_eq!(undone["record"]["status"], "undone", "{undone}");
+    assert!(persons_line(
+        &provider,
+        &root,
+        "log.md",
+        "My note before the undo."
+    ));
+    assert!(persons_line(
+        &provider,
+        &root,
+        "log.md",
+        "My note during the run."
+    ));
+}
