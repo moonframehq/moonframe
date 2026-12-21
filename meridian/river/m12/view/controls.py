@@ -126,6 +126,10 @@ class Scene:
                 kind = node.get("kind")
                 style = node.get("style")
                 fields = node.keys()
+                if kind == "button" and "repeatable" in node:
+                    if node["repeatable"] is not True:
+                        raise ValueError("invalid repeat flag")
+                    fields = fields - {"repeatable"}
                 if kind == "input" and "submit" in node:
                     if node["submit"] is not True:
                         raise ValueError("invalid submit")
@@ -212,8 +216,10 @@ class Action:
             and node["style"] == self.style
         )
 
-    def encode(self, revision):
+    def encode(self, revision, repeat=1):
         request = dict(revision=revision, target=self.target, event=self.event)
+        if repeat > 1:
+            request["repeat"] = repeat
         if self.event == "change":
             if not string(self.value, MAX_VALUE, line=True):
                 raise ValueError("invalid edit")
@@ -325,7 +331,14 @@ class Editor:
             ):
                 self.cancel_actions("Input changed. Check your entry and submit again.")
                 continue
-            packet = action.encode(self.scene.revision)
+            # Never hold back the first click. Only combine adjacent, identical
+            # clicks already queued behind a reply, on a worker-approved route.
+            repeat = 1
+            if action.event == "click" and self.scene.targets[action.target].get("repeatable"):
+                while self.queue and self.queue[0] == action and repeat < MAX_CLICKS:
+                    self.queue.pop(0)
+                    repeat += 1
+            packet = action.encode(self.scene.revision, repeat)
             self.pending = action
             return packet
         return None

@@ -3,7 +3,7 @@
 Start one `/usr/bin/meridian-ui APPID` process per client. Only the binary
 entry point selects a trusted app directory under `/opt/meridian/apps`.
 Each process opens its own `main.luau` in a fresh Workspace. The host
-restores and saves checkpoints for Tasks and Tally. Convert stays transient.
+restores and saves checkpoints for Tasks and Tally. Convert and Split stay transient.
 The host writes only scene JSON to stdout. Keep trusted apps free of
 `log` calls and discard worker stderr in the adapter.
 
@@ -32,6 +32,7 @@ Only successful replies may include a top-level `state` string.
 Ordinary edits and transient scenes omit `state`. An accepted transient
 update emits UPDATED. A rejection never repeats a previous marker.
 
+An enabled button with `"repeatable":true` allows a queued group.
 Only persistent Tally accepts an optional integer `repeat` from 2 through
 32 on clicks of its enabled Add and Subtract buttons. Omit the field for
 a single click. For example, with Add at the illustrated target,

@@ -258,6 +258,53 @@ class EditorTests(unittest.TestCase):
         self.assertFalse(editor.click("missing"))
         self.assertIsNone(editor.next_packet())
 
+    def test_only_an_already_queued_run_shares_a_commit(self):
+        editor = loaded([button(repeatable=True), button("other")])
+        editor.click("action")
+        self.assertEqual(json.loads(editor.next_packet()), {
+            "event": "click", "target": "action", "revision": 0,
+        })
+        for target in ("action", "action", "other", "action"):
+            self.assertTrue(editor.click(target))
+        self.assertIsNone(editor.next_packet())
+        ack(editor)
+        self.assertEqual(json.loads(editor.next_packet()), {
+            "event": "click", "target": "action", "revision": 1, "repeat": 2,
+        })
+        ack(editor)
+        self.assertEqual(json.loads(editor.next_packet())["target"], "other")
+        ack(editor)
+        self.assertNotIn("repeat", json.loads(editor.next_packet()))
+        ack(editor)
+        self.assertFalse(editor.busy)
+
+    def test_repeat_requires_fresh_capability(self):
+        editor = loaded([button(repeatable=True)])
+        editor.click("action")
+        editor.next_packet()
+        editor.click("action")
+        editor.click("action")
+        ack(editor, [button()])
+        self.assertNotIn("repeat", json.loads(editor.next_packet()))
+        ack(editor, [button(disabled=True)])
+        self.assertFalse(editor.busy)
+        for invalid in (button(repeatable=1), button(repeatable=False),
+                        entry(repeatable=True), checkbox(repeatable=True)):
+            with self.assertRaises(ValueError):
+                render.Scene.decode(wire(children=[invalid]))
+
+    def test_rejected_burst_is_not_replayed(self):
+        editor = loaded([button(repeatable=True), button("later")])
+        for _ in range(render.MAX_CLICKS):
+            self.assertTrue(editor.click("action"))
+        self.assertFalse(editor.click("action"))
+        self.assertEqual(json.loads(editor.next_packet())["repeat"], render.MAX_CLICKS)
+        self.assertTrue(editor.click("later"))
+        ack(editor, error="Save failed")
+        self.assertEqual(editor.warning, "Save failed")
+        self.assertIsNone(editor.next_packet())
+        self.assertFalse(editor.busy)
+
     def test_repeated_clicks_are_bounded(self):
         editor = loaded([button()])
         for _ in range(render.MAX_CLICKS):

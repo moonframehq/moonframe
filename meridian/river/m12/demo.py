@@ -1,4 +1,4 @@
-"""Exercise three Moonframe panels with one GTK renderer across two boots."""
+"""Exercise four Moonframe panels with one GTK renderer across two boots."""
 
 from pathlib import Path
 import sys
@@ -57,16 +57,16 @@ def together(guest, monitor, folder, converted):
     # The restored checklist is already on disk. Reopen it beside both
     # panels and check that neither renderer needs to restart after a resize.
     time.sleep(0.5)
-    click(guest, monitor, 385, 538, "M10 CONVERT READY")
+    click(guest, monitor, 385, 488, "M10 CONVERT READY")
     for key in "12":
         guest.key(monitor, key, "M10 CONVERT UPDATED")
     capture(monitor, folder, "again", 278, reference=converted)
-    click(guest, monitor, 160, 610, "M10 TALLY RESTORED", "M10 TALLY READY")
+    click(guest, monitor, 160, 551, "M10 TALLY RESTORED", "M10 TALLY READY")
     time.sleep(0.5)
     click(guest, monitor, 1066, 346, "M10 TALLY SAVED")  # step 5
     for _ in range(2):
         click(guest, monitor, 949, 257, "M10 TALLY SAVED")  # add
-    click(guest, monitor, 160, 470, "M10 TASKS RESTORED", "M10 TASKS READY")
+    click(guest, monitor, 160, 425, "M10 TASKS RESTORED", "M10 TASKS READY")
     path = folder / "all.ppm"
     deadline = time.monotonic() + 15
     while True:
@@ -87,7 +87,7 @@ def together(guest, monitor, folder, converted):
     # Toggle the first checkbox by pointer, then restore it with Ctrl+D.
     click(guest, monitor, 1000, 260, "M10 TASKS SAVED")
     guest.key(monitor, "d", "M10 TASKS SAVED", ctrl=True)
-    click(guest, monitor, 120, 332)  # cannot launch a fourth client
+    click(guest, monitor, 120, 299)  # cannot launch a fourth client
     guest.key(monitor, "q")         # cannot shut down with open apps
     for x, name in ((1100, "TASKS"), (890, "TALLY")):
         click(guest, monitor, x, 460)
@@ -99,16 +99,17 @@ def together(guest, monitor, folder, converted):
 
 
 class Panels(verify.TasksProof):
-    """Exercise Notes, Files, Tasks, Convert and Tally in one desktop image."""
+    """Exercise Notes, Files, Tasks, Split, Convert and Tally in one desktop image."""
 
-    profile = "M13"
+    profile = "M14"
 
     def __init__(self):
         self.frames = {}
 
     def __call__(self, guest, monitor, folder, restore):
         super().__call__(guest, monitor, folder, restore)
-        for app, shortcut, keys, top in (("convert", "c", ("1", "2"), 278),
+        for app, shortcut, keys, top in (("split", "s", ("1", "2"), 288),
+                                         ("convert", "c", ("1", "2"), 278),
                                          ("tally", "a", ("spc",), 124)):
             prefix = "M10 " + app.upper()
             durable = app == "tally"
@@ -122,6 +123,13 @@ class Panels(verify.TasksProof):
                 guest.key(monitor, key, prefix + (" SAVED" if durable else " UPDATED"))
             self.frames[app] = capture(monitor, folder, app, top, before=self.frames[initial],
                                        reference=None if durable else self.frames.get(app))
+            if app == "split" and restore:
+                # Exercise a remainder and a pointer change to the party size.
+                for key in ("dot", "0", "1"):
+                    guest.key(monitor, key, prefix + " UPDATED")
+                odd = capture(monitor, folder, "uneven", top, before=self.frames[app])
+                click(guest, monitor, 1110, 245, prefix + " UPDATED")
+                capture(monitor, folder, "three", top, before=odd)
             guest.key(monitor, "esc", prefix + " CLOSED")
         if restore:
             together(guest, monitor, folder, self.frames["convert"])

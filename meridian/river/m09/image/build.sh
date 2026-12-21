@@ -64,10 +64,35 @@ if [ "$profile" = m10 ]; then
     for module in controls render; do
         install -m 0644 "$lab/$module.py" "$dest/$module.py"
     done
-    for app in convert tally tasks; do
-        mkdir -p "$dest/apps/$app"
-        install -m 0644 "$lab/$app.luau" "$dest/apps/$app/main.luau"
+    m14=$lab/meridian/river/m14
+    [ -d "$m14" ] && [ ! -L "$m14" ] || fail "invalid $m14"
+    for file in registry.py apps.json; do
+        [ -f "$m14/$file" ] && [ ! -L "$m14/$file" ] && [ -s "$m14/$file" ] ||
+            fail "invalid $m14/$file"
+        install -m 0644 "$m14/$file" "$dest/$file"
     done
+    # Load the installed catalog in isolation. Only validated IDs can be
+    # directory names. An invalid catalog must abort even before app checks.
+    python3 -IB - "$m14" "$dest" <<'PYTHON'
+from pathlib import Path
+import shutil
+import sys
+
+root, dest = map(Path, sys.argv[1:])
+sys.path.insert(0, str(dest))
+from registry import APPS
+
+for entry in APPS:
+    if entry["kind"] in ("panel", "saved"):
+        relative = Path("apps") / entry["id"] / "main.luau"
+        source = root / relative
+        if source.resolve(strict=True) != source or not source.is_file() or not source.stat().st_size:
+            raise SystemExit(f"unsafe or empty source: {source}")
+        target = dest / relative
+        target.parent.mkdir(parents=True)
+        shutil.copyfile(source, target)
+        target.chmod(0o644)
+PYTHON
     # Run against an empty throwaway home, before creating the real disk.
     mv "$guest/home/meridian" "$work/empty-home"
     mkdir -m 0700 "$guest/home/meridian"

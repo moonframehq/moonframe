@@ -211,7 +211,12 @@ fn tally_bursts_keep_every_undo_step_and_restore_only_count_and_step() -> io::Re
     let home = Home::new()?;
     let mut host = home.open("tally")?;
     assert_eq!(click(&mut host, "button/3/1", 1)?["state"], "saved");
+    let initial = frame(&host, true)?;
+    let buttons = &initial["children"][1]["children"];
+    assert_eq!(buttons[0]["repeatable"], true);
+    assert!(buttons[1].get("repeatable").is_none());
     let added = click(&mut host, ADD, 32)?;
+    assert_eq!(added["children"][1]["children"][1]["repeatable"], true);
     assert_eq!(added["revision"], 2);
     assert_eq!(added["state"], "saved");
     total(&added, 160);
@@ -299,7 +304,10 @@ fn repeats_require_persistent_tally_and_local_string_actions() -> io::Result<()>
     let mut locked = home.open("tally")?;
     assert_eq!(frame(&locked, true)?["state"], "unavailable");
     assert_ne!(click(&mut locked, ADD, 2)?["error"], "");
-    let persistence = tally.persistence.as_ref().ok_or(io::ErrorKind::InvalidData)?;
+    let persistence = tally
+        .persistence
+        .as_ref()
+        .ok_or(io::ErrorKind::InvalidData)?;
     assert!(!persistence.repeatable(&Action::Send {
         to: None,
         msg: Data::map([("action", Data::String("add".into()))]),

@@ -38,6 +38,9 @@ Only one request is in flight. Consecutive edits within a batch coalesce
 by input. Clicks and submissions separate batches. Queued actions are
 rechecked against each reply. A rejected request cancels dependent
 activations, displays the error and keeps the latest draft editable.
+When a button advertises `"repeatable":true`, adjacent identical clicks
+already in the queue share a request. The first click never waits for more.
+The client checks the latest scene again before sending a group.
 A failed submit restores the previous value unless newer edits exist.
 If an edit arrives while the last task is saving, the disabled input
 keeps the newer draft locally. Clearing completed tasks frees a slot

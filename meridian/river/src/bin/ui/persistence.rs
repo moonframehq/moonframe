@@ -94,7 +94,13 @@ impl Host {
         if committed.snapshot(&app).as_ref() != Some(&committed) {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        let scene = Scene::with_state(&app, 0, state).ok_or(io::ErrorKind::InvalidData)?;
+        let scene = Scene::build(
+            &app,
+            0,
+            state,
+            matches!(committed, Checkpoint::Tally { .. }),
+        )
+        .ok_or(io::ErrorKind::InvalidData)?;
         Ok(Self {
             app: Some(app),
             scene,
@@ -109,19 +115,19 @@ impl Persistence {
         matches!(self.committed, Checkpoint::Tally { .. })
             && matches!(
                 action,
-                Action::Send { to: None, msg: Data::String(name) }
-                    if matches!(name.as_str(), "add" | "subtract")
+                Action::Send { to: None, msg } if super::scene::tally_step(msg)
             )
     }
 
     pub(super) fn commit(&mut self, app: &Workspace, next: u64) -> Option<Scene> {
         let checkpoint = self.committed.snapshot(app)?;
+        let tally = matches!(checkpoint, Checkpoint::Tally { .. });
         if self.committed == checkpoint {
-            return Scene::project(app, next);
+            return Scene::build(app, next, None, tally);
         }
         // Prove the new view can be sent before writing. Publish only
         // after the replacement and its directory are both synced.
-        let scene = Scene::with_state(app, next, Some("saved"))?;
+        let scene = Scene::build(app, next, Some("saved"), tally)?;
         self.store.save(&checkpoint).ok()?;
         self.committed = checkpoint;
         Some(scene)

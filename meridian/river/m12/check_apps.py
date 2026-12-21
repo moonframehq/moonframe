@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 import unittest
 
 WORKER = "/usr/bin/meridian-ui"
@@ -24,12 +25,12 @@ class Apps(unittest.TestCase):
     def setUp(self):
         require_disposable_home()
 
-    def start(self, name):
+    def start(self, name, title=None):
         child = subprocess.Popen([WORKER, name], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.addCleanup(self.shutdown, child)
         self.child = child
         self.read(0)
-        self.assertEqual(self.scene["title"], name.capitalize())
+        self.assertEqual(self.scene["title"], title or name.capitalize())
 
     def shutdown(self, child):
         child.stdin.close()
@@ -129,11 +130,66 @@ class Apps(unittest.TestCase):
         self.send("Clear completed")
         self.assertFalse(any(n["kind"] == "checkbox" for n in self.nodes))
 
+    def test_installed_apps(self):
+        root = Path("/opt/meridian")
+        sys.path.insert(0, str(root))
+        try:
+            from registry import APPS
+        finally:
+            sys.path.pop(0)
+
+        installed = root / "apps"
+        panels = {a["id"]: a["title"] for a in APPS if a["kind"] in ("panel", "saved")}
+        self.assertEqual({p.name for p in installed.iterdir()}, set(panels))
+        for path in (root, root / "registry.py", root / "apps.json", installed,
+                     *installed.rglob("*")):
+            self.assertFalse(path.is_symlink(), path)
+            self.assertEqual(path.stat().st_uid, 0, path)
+            self.assertEqual(path.stat().st_mode & 0o022, 0, path)
+        for name, title in panels.items():
+            with self.subTest(name=name):
+                directory = installed / name
+                self.assertEqual(list(directory.iterdir()), [directory / "main.luau"])
+                self.start(name, title)
+                self.doCleanups()
+
+    def test_split(self):
+        self.start("split")
+        self.send(value="12")
+        self.result("$6.00")
+        self.assertNotIn("state", self.scene)
+        self.send(value="12.01")
+        self.result("$6.00")
+        self.assertIn("1 person pays $6.01", [n.get("text") for n in self.nodes])
+        self.send("+")
+        self.send(value=".01")
+        self.result("$0.00")
+        self.assertIn("1 person pays $0.01", [n.get("text") for n in self.nodes])
+        for bad in ("1.234", "-0.01", "NaN", "1000000"):
+            self.send(value=bad)
+            self.result("—")
+        self.send("−")
+        self.send("−")
+        self.send("−", rejected=True)
+        self.send(value="$999999.99")
+        self.result("$999999.99")
+        self.doCleanups()
+        self.start("split")
+        self.result("—")
+        self.send(value="12")
+        self.result("$6.00")
+
     def test_unknown_id(self):
-        for name in ("../convert", "../tasks", "/tmp", ""):
-            proc = subprocess.run([WORKER, name], capture_output=True, timeout=5)
-            self.assertNotEqual(proc.returncode, 0)
-            self.assertEqual(proc.stdout, b"")
+        unknown = "missing"
+        while (Path("/opt/meridian/apps") / unknown).exists():
+            unknown += "x"
+        for args in ([], ["notes"], ["files"], ["shell"], ["shutdown"], [unknown],
+                     ["../convert"], ["../tasks"], ["convert/."], ["/opt/meridian/apps/split"],
+                     [""], ["Split"], ["split "], ["a" * 25], ["split", "tasks"]):
+            with self.subTest(args=args):
+                proc = subprocess.run([WORKER, *args], input=b"", capture_output=True, timeout=5)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertEqual(proc.stdout, b"")
 
 
 if __name__ == "__main__":

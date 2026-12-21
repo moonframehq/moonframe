@@ -109,9 +109,10 @@ impl Host {
         // the final projection and checkpoint. Tally disables at its limits.
         for _ in 1..repeat {
             let scene = Scene::project(&app, next)?;
-            let Some(current) = scene.action(target, None) else {
+            if scene.disabled(target) {
                 break;
-            };
+            }
+            let current = scene.action(target, None)?;
             if current != action {
                 return None;
             }
