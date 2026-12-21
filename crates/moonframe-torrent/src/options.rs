@@ -234,16 +234,20 @@ impl Provider {
                 }
             }
         }
-        let mut fields = vec![
-            ("hashes", ids.join("|")),
-            ("ratioLimit", ratio.to_string()),
-            ("seedingTimeLimit", minutes.to_string()),
-            ("inactiveSeedingTimeLimit", inactive.to_string()),
+        // qBittorrent 5.2 requires `shareLimitAction`; older ones ignore it.
+        let (ratio, minutes, inactive, ids) = (
+            ratio.to_string(),
+            minutes.to_string(),
+            inactive.to_string(),
+            ids.join("|"),
+        );
+        let fields = [
+            ("hashes", ids.as_str()),
+            ("ratioLimit", ratio.as_str()),
+            ("seedingTimeLimit", minutes.as_str()),
+            ("inactiveSeedingTimeLimit", inactive.as_str()),
+            ("shareLimitAction", action),
         ];
-        if action != "Default" {
-            fields.push(("shareLimitAction", action.to_owned()));
-        }
-        let fields: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (*k, v.as_str())).collect();
         self.client()?
             .post_form("torrents/setShareLimits", &fields)?;
         Ok(())
