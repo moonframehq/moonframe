@@ -289,6 +289,40 @@ fn export(
     let window = Window::new(period, now, offset);
     let totals = report::totals(store, pending, period.tier, window.from, window.to);
     let points = report::points(&window, &totals);
-    std::fs::write(path, report::csv(&window, &points)).map_err(|e| e.to_string())?;
+    write_csv(path, &report::csv(&window, &points))?;
     Ok(path.display().to_string())
+}
+
+/// Write beside the target and rename over it: never through a symlink at
+/// the path, never into a folder that is not one, and never half a file.
+pub(crate) fn write_csv(path: &Path, text: &str) -> Result<String, String> {
+    if std::fs::symlink_metadata(path).is_ok_and(|m| !m.file_type().is_file()) {
+        return Err("Pick a regular .csv file to save to".to_owned());
+    }
+    let folder = path
+        .parent()
+        .and_then(|p| std::fs::canonicalize(p).ok())
+        .filter(|p| p.is_dir())
+        .ok_or_else(|| "Pick a folder that exists".to_owned())?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| "Pick a file name".to_owned())?;
+    let temporary = folder.join(format!(
+        ".{}.{}.tmp",
+        name.to_string_lossy(),
+        std::process::id()
+    ));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .map_err(|e| e.to_string())?;
+    let written = std::io::Write::write_all(&mut file, text.as_bytes())
+        .and_then(|()| file.sync_all())
+        .and_then(|()| std::fs::rename(&temporary, folder.join(name)));
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error.to_string());
+    }
+    Ok(String::new())
 }

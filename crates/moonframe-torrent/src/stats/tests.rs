@@ -400,3 +400,21 @@ fn riptide_draws_the_page_and_the_tab() {
         "the Speed tab draws its graph"
     );
 }
+
+#[test]
+fn export_refuses_what_is_not_a_plain_csv_file() {
+    let folder = std::env::temp_dir().join(format!("riptide-export-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let target = folder.join("target.txt");
+    std::fs::write(&target, "keep").unwrap();
+    let link = folder.join("link.csv");
+    let _ = std::fs::remove_file(&link);
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    assert!(worker::write_csv(&link, "a,b\n").is_err());
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
+    let plain = folder.join("out.csv");
+    worker::write_csv(&plain, "a,b\n").unwrap();
+    assert_eq!(std::fs::read_to_string(&plain).unwrap(), "a,b\n");
+    assert!(worker::write_csv(&folder.join("missing/out.csv"), "x").is_err());
+    std::fs::remove_dir_all(&folder).unwrap();
+}
