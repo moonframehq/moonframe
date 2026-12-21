@@ -6,7 +6,9 @@
 --
 -- A pick comes back from the palette under a key made at random when this
 -- mod starts, never published: another mod cannot send it, so only the
--- user's pick in the palette here can start, stop or pause torrents.
+-- user's pick in the palette here can start, stop or pause torrents. Each
+-- mod runs in a Luau VM of its own, seeded apart, so no other mod sees or
+-- reseeds the numbers it is made from.
 
 local command_palette = use "command-palette"
 local shortcuts = use "shortcuts"
