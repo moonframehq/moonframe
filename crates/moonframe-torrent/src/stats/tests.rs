@@ -394,8 +394,9 @@ fn the_page_publishes_only_while_it_shows() {
         provider.stats.span,
         Some((NOON + 3 * 3600, NOON + 8 * 3600))
     );
-    assert!(provider.receive_stats(&json!({ "stats_pin": false })));
-    assert_eq!(provider.stats.span, None);
+    // A point the graph does not have clears the span, and overflows nothing.
+    assert!(provider.receive_stats(&json!({ "stats_pin": i64::MAX })));
+    assert_eq!((provider.stats.pin, provider.stats.span), (None, None));
     assert!(!provider.receive_stats(&json!({ "page": "torrents" })));
     assert!(provider.stats_speed(A).is_null());
     assert!(crate::gate::open(&json!({ "stats_period": "day" })));

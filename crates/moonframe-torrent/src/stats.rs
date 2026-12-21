@@ -72,7 +72,13 @@ impl Stats {
     /// When the point `index` (from 1) of the graph last published starts.
     fn time_of(&self, index: i64) -> Option<i64> {
         let chart = &self.page["chart"];
-        Some(chart["from"].as_i64()? + (index - 1) * chart["step"].as_i64()?)
+        let count = i64::try_from(chart["titles"].as_array()?.len()).ok()?;
+        if !(1..=count).contains(&index) {
+            return None;
+        }
+        chart["from"]
+            .as_i64()?
+            .checked_add((index - 1).checked_mul(chart["step"].as_i64()?)?)
     }
 
     /// The point of the graph last published that starts at `at`, if shown.
