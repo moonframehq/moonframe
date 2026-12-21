@@ -80,6 +80,7 @@ impl Provider {
             "action_error": self.action_error,
             "preferences":self.preferences,
             "settings": self.settings_json(),
+            "add_stopped": self.adds_stopped(),
             "total": all.len(),
             "selected": selected,
             "notices": self.notices.iter().map(Notice::json).collect::<Vec<_>>(),

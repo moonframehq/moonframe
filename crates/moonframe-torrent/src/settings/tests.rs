@@ -54,6 +54,24 @@ fn the_window_publishes_only_while_open() {
 }
 
 #[test]
+fn a_server_switch_keeps_the_window_open_without_the_last_undo() {
+    let mut provider = open(every_default());
+    let next = std::mem::take(&mut provider.window).follow();
+    assert!(next.open);
+    assert!(next.undo.is_none() && next.saved.is_empty() && next.values.is_null());
+}
+
+#[test]
+fn undo_needs_the_server_it_was_made_on() {
+    let mut provider = open(every_default());
+    provider.settings_message(&json!({"settings":"undo"}));
+    assert!(
+        provider.window.error.is_some(),
+        "no client: nothing to undo here"
+    );
+}
+
+#[test]
 fn the_guard_locks_what_it_owns_and_refuses_changes_to_it() {
     let folder = env::temp_dir().join(format!("riptide-settings-locks-{}", std::process::id()));
     let mut provider = open(every_default());
@@ -181,8 +199,13 @@ fn live_settings_round_trip() {
         ])
         .unwrap();
     provider.settings_message(&json!({"settings":"read"}));
+    // A category edit leaves nothing for Undo to reverse.
+    provider.settings_message(&json!({"settings":{"set":{"max_connec":wanted}}}));
+    assert!(provider.window.undo.is_some());
     provider.settings_message(&json!({"settings":{"category":"riptide-settings-test"},"value":"/tmp/riptide-settings-test"}));
     assert_eq!(provider.window.error, None);
+    assert!(provider.window.undo.is_none());
+    provider.settings_message(&json!({"settings":{"set":{"max_connec":connections}}}));
     let folder = provider
         .window
         .categories
@@ -245,6 +268,18 @@ fn native_settings_round_trip_and_persist() {
         provider.published()["settings"]["defaults"]["alt_dl_limit"],
         1024
     );
+    // A blocklist that cannot be read is refused, not saved.
+    provider.settings_message(&json!({"settings":{"set":{
+        "ip_filter_enabled": true, "ip_filter_path": root.join("missing.p2p"),
+    }}}));
+    assert!(
+        provider
+            .window
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("missing.p2p"))
+    );
+    assert!(!provider.adds_stopped());
     provider.settings_message(&json!({"settings":{"set":{
         "max_connec": 40, "encryption": 1, "bittorrent_protocol": 1, "add_stopped_enabled": true,
         "ip_filter_enabled": true, "ip_filter_path": blocklist, "banned_IPs": ["198.51.100.4"],
@@ -256,6 +291,10 @@ fn native_settings_round_trip_and_persist() {
     assert_eq!(values["max_connec"], 40);
     assert_eq!(values["encryption"], 1);
     assert_eq!(values["add_stopped_enabled"], true);
+    assert!(
+        provider.adds_stopped(),
+        "the Add dialog's default follows it"
+    );
     assert_eq!(values["banned_IPs"], json!(["198.51.100.4"]));
     let _ = std::fs::remove_dir_all(root);
 }

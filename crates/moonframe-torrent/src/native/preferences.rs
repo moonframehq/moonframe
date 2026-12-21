@@ -11,6 +11,18 @@ use {
 pub(super) fn set(native: &mut Native, form: &Form) -> Result<String, Failure> {
     let preferences: Value =
         serde_json::from_str(&form.field("json")).map_err(|e| Failure::Body(e.to_string()))?;
+    // A blocklist turned on or moved must be readable, so the window says
+    // so instead of saving one that blocks every peer.
+    let before = &native.store.tuning;
+    let mut tuning = before.clone();
+    tuning.set(&preferences);
+    let moved = (tuning.ip_filter_enabled, &tuning.ip_filter_path)
+        != (before.ip_filter_enabled, &before.ip_filter_path);
+    if moved && tuning.ip_filter_enabled && !tuning.ip_filter_path.is_empty() {
+        tuning
+            .read_blocklist()
+            .map_err(|why| Failure::Refused(409, why))?;
+    }
     if preferences.get("rss_processing_enabled").is_some()
         || preferences.get("rss_auto_downloading_enabled").is_some()
     {

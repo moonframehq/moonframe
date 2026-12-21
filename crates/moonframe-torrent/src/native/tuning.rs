@@ -155,22 +155,41 @@ impl Tuning {
     }
 
     /// The address ranges to block: each banned peer, and the blocklist's
-    /// when it is on. Fails when the blocklist cannot be read.
-    pub(crate) fn blocked(&self) -> Result<Vec<(String, String)>, String> {
+    /// when it is on. A blocklist that cannot be read blocks every address
+    /// (failing closed, trackers too) and says why, until it can be.
+    pub(crate) fn blocked(&self) -> (Vec<(String, String)>, Option<String>) {
         let mut ranges: Vec<(String, String)> = self
             .banned
             .lines()
             .filter_map(address)
             .map(|ip| (ip.to_string(), ip.to_string()))
             .collect();
+        let mut problem = None;
         if self.ip_filter_enabled && !self.ip_filter_path.is_empty() {
-            let text = fs::read(&self.ip_filter_path)
-                .map_err(|e| format!("IP filter {}: {e}", self.ip_filter_path))?;
-            ranges.extend(blocklist(&String::from_utf8_lossy(&text)));
+            match self.read_blocklist() {
+                Ok(list) => ranges.extend(list),
+                Err(why) => {
+                    ranges.extend(EVERYTHING.map(|(a, b)| (a.to_owned(), b.to_owned())));
+                    problem = Some(format!("{why}: every peer is blocked until it can be read"));
+                },
+            }
         }
-        Ok(ranges)
+        (ranges, problem)
+    }
+
+    /// The blocklist's ranges, or why it cannot be read.
+    pub(crate) fn read_blocklist(&self) -> Result<Vec<(String, String)>, String> {
+        let text = fs::read(&self.ip_filter_path)
+            .map_err(|e| format!("IP filter {}: {e}", self.ip_filter_path))?;
+        Ok(blocklist(&String::from_utf8_lossy(&text)))
     }
 }
+
+/// Every IPv4 and IPv6 address.
+const EVERYTHING: [(&str, &str); 2] = [
+    ("0.0.0.0", "255.255.255.255"),
+    ("::", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"),
+];
 
 /// An address as blocklists write them, `001.002.003.004` too.
 fn address(text: &str) -> Option<IpAddr> {
@@ -252,11 +271,14 @@ mod tests {
         assert!(names.contains(&("out_enc_policy".to_owned(), 0)));
         assert!(names.contains(&("enable_outgoing_utp".to_owned(), 0)));
         assert!(names.contains(&("enable_outgoing_tcp".to_owned(), 1)));
-        assert_eq!(
-            tuning.blocked(),
-            Ok(vec![("10.0.0.1".to_owned(), "10.0.0.1".to_owned())])
-        );
+        let banned = ("10.0.0.1".to_owned(), "10.0.0.1".to_owned());
+        assert_eq!(tuning.blocked(), (vec![banned.clone()], None));
+        // An unreadable blocklist keeps the bans and blocks everyone else.
         tuning.set(&json!({"ip_filter_enabled": true, "ip_filter_path": "/no/such/blocklist.p2p"}));
-        assert!(tuning.blocked().is_err());
+        let (ranges, problem) = tuning.blocked();
+        assert!(problem.is_some());
+        assert!(ranges.contains(&banned));
+        assert!(ranges.contains(&("0.0.0.0".to_owned(), "255.255.255.255".to_owned())));
+        assert!(tuning.read_blocklist().is_err());
     }
 }

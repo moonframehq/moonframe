@@ -80,10 +80,9 @@ impl Native {
 
     /// Give libtorrent the banned peers and the blocklist.
     fn filter(&mut self) {
-        match self.store.tuning.blocked() {
-            Ok(ranges) => self.engine.set_ip_filter(&ranges),
-            Err(problem) => self.problems.push(problem),
-        }
+        let (ranges, problem) = self.store.tuning.blocked();
+        self.engine.set_ip_filter(&ranges);
+        self.problems.extend(problem);
     }
 
     pub(crate) fn version() -> String {

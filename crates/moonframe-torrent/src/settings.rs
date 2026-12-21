@@ -41,6 +41,28 @@ pub(crate) struct Window {
     undo: Option<Map<String, Value>>,
     saved: Vec<String>,
     error: Option<String>,
+    /// The engine's "Add torrents stopped", read once per server, for the
+    /// Add dialog's default.
+    add_stopped: Option<(String, bool)>,
+}
+
+impl Window {
+    /// The window after a server switch: open as it was, nothing of the
+    /// last server's values or undo.
+    pub(crate) fn follow(self) -> Self {
+        Self {
+            open: self.open,
+            ..Self::default()
+        }
+    }
+}
+
+/// The engine's "Add torrents stopped" in `preferences` (qBittorrent 5 and
+/// the built-in engine, or 4's name).
+fn add_stopped(preferences: &Value) -> bool {
+    ["add_stopped_enabled", "start_paused_enabled"]
+        .iter()
+        .any(|key| preferences[*key] == true)
 }
 
 impl Provider {
@@ -82,19 +104,41 @@ impl Provider {
 
     /// Read again when the engine changed or a while has passed.
     pub(crate) fn settings_step(&mut self) {
-        if !self.window.open || !self.connected {
+        let Some(client) = self.client.as_mut().filter(|_| self.connected) else {
+            return;
+        };
+        let url = client.url().to_owned();
+        if self
+            .window
+            .add_stopped
+            .as_ref()
+            .is_none_or(|(read, _)| *read != url)
+        {
+            // Once per server: a failed read counts as off, not retried.
+            let stopped = client
+                .get_json("app/preferences")
+                .is_ok_and(|preferences| add_stopped(&preferences));
+            self.window.add_stopped = Some((url.clone(), stopped));
+        }
+        if !self.window.open {
             return;
         }
-        let moved = self
-            .client
-            .as_ref()
-            .is_some_and(|c| c.url() != self.window.url);
+        if url != self.window.url {
+            // Another server: its values, never the last one's undo.
+            self.window.undo = None;
+            self.window.saved.clear();
+        }
         let due = self.window.read_at.is_none_or(|at| at.elapsed() >= REREAD);
-        if (moved || due)
+        if (url != self.window.url || due)
             && let Err(e) = self.read_settings()
         {
             self.window.error = Some(e.to_string());
         }
+    }
+
+    /// Whether the Add dialog starts torrents stopped by default.
+    pub(crate) fn adds_stopped(&self) -> bool {
+        self.window.add_stopped.as_ref().is_some_and(|(_, on)| *on)
     }
 
     fn read_settings(&mut self) -> Result<(), Failure> {
@@ -107,6 +151,7 @@ impl Provider {
         let categories = client.get_json("torrents/categories")?;
         self.window.url = client.url().to_owned();
         self.window.read_at = Some(Instant::now());
+        self.window.add_stopped = Some((self.window.url.clone(), add_stopped(&current)));
         let mut values = json!({});
         for (key, kind, _) in fields::FIELDS {
             if let Some(value) = current.get(*key) {
@@ -186,7 +231,20 @@ impl Provider {
             .undo
             .take()
             .ok_or_else(|| invalid("Nothing to undo"))?;
-        self.send_settings(undo)?;
+        let client = self
+            .client
+            .as_ref()
+            .filter(|c| self.connected && c.url() == self.window.url)
+            .ok_or_else(|| invalid("Nothing to undo on this server"))?;
+        // What the engine had is checked as if typed: bounds, folders.
+        let mut checked = Map::new();
+        for (key, value) in &undo {
+            let kind =
+                fields::find(key).ok_or_else(|| invalid("Riptide does not change that setting"))?;
+            let engine = fields::engine_value(client, key, kind, &fields::shown(kind, value))?;
+            checked.insert(key.clone(), engine);
+        }
+        self.send_settings(checked)?;
         // Undo once: what it replaced is not kept for another.
         self.window.undo = None;
         Ok(())
@@ -218,6 +276,8 @@ impl Provider {
             ("savePath", path),
         ])?;
         self.window.saved = vec![format!("category:{name}")];
+        // Undo is for settings: it must not reverse an earlier one now.
+        self.window.undo = None;
         self.read_settings()
     }
 

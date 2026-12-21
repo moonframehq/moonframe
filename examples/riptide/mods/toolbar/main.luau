@@ -35,7 +35,9 @@ type State = {
 	files: { string },
 	category: string,
 	tags: { string },
-	start: boolean,
+	-- nil: the engine's "Add torrents stopped" decides.
+	start: boolean?,
+	add_stopped: boolean?,
 	sequential: boolean,
 	skip_check: boolean,
 	category_open: boolean,
@@ -66,13 +68,22 @@ type State = {
 	},
 }
 
+-- Whether the Add dialog starts what it adds: the user's choice, else the
+-- engine's saved "Add torrents stopped".
+local function starts(state: State): boolean
+	if state.start == nil then
+		return not state.add_stopped
+	end
+	return state.start
+end
+
 local function fresh_add(state: State)
 	state.links = ""
 	state.destination = ""
 	state.retry = nil
 	state.files = {}
 	state.tags = {}
-	state.start = true
+	state.start = nil
 	state.sequential = false
 	state.skip_check = false
 	state.category_open = false
@@ -223,7 +234,7 @@ local function add_body(state: State, filters: any, inspected: any)
 					label = "Options",
 					control = ui.column {
 						gap = "small",
-						checkbox { label = "Start now", checked = state.start, msg = "toggle-start" },
+						checkbox { label = "Start now", checked = starts(state), msg = "toggle-start" },
 						checkbox { label = "Download in order (to play while it comes)", checked = state.sequential, msg = "toggle-sequential" },
 						checkbox {
 							label = "Skip hash check",
@@ -246,7 +257,7 @@ local function adds(state: State, review: boolean?): { any }
 		table.insert(list, {
 			links = link, files = if path then { path } else nil,
 			category = state.category, tags = state.tags, cross_from = from,
-			stopped = review or not state.start, skip_check = not review and state.skip_check, sequential = state.sequential,
+			stopped = review or not starts(state), skip_check = not review and state.skip_check, sequential = state.sequential,
 			destination = state.destination,
 		})
 	end
@@ -405,6 +416,7 @@ return mod<<State>> {
 				fresh_create(state)
 			end
 			state.server = url
+			state.add_stopped = msg.value and msg.value.add_stopped == true
 			local acted = msg.value and msg.value.acted
 			if msg.value and msg.value.choice and msg.value.choice.page == "torrents" and state.other_page then
 				state.query = msg.value.choice.query
@@ -506,7 +518,7 @@ return mod<<State>> {
 		elseif msg == "category-close" then
 			state.category_open = false
 		elseif msg == "toggle-start" then
-			state.start = not state.start
+			state.start = not starts(state)
 		elseif msg == "toggle-sequential" then
 			state.sequential = not state.sequential
 		elseif msg == "toggle-skip" then

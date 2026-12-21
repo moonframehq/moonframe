@@ -370,6 +370,7 @@ impl Provider {
             next.writers = self.writers.clone();
             next.policies = self.policies.clone();
             next.settings = self.settings.clone();
+            next.window = std::mem::take(&mut self.window).follow();
             next.acted = self.acted;
             next.next_notice = self.next_notice.max(next.next_notice);
             self.password = None;
