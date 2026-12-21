@@ -95,7 +95,12 @@ impl Provider {
                     continue;
                 }
                 let path = file.display().to_string();
-                let hashes = tools::hashes(std::slice::from_ref(&path));
+                // Never read whole what cannot be a .torrent.
+                let hashes = if watch::too_large(&file) {
+                    Vec::new()
+                } else {
+                    tools::hashes(std::slice::from_ref(&path))
+                };
                 let done = if hashes.is_empty() {
                     // Not a torrent: no retry makes it one.
                     Some(false)

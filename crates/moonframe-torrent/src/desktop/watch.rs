@@ -15,6 +15,13 @@ use {
 const SETTLED: Duration = Duration::from_secs(2);
 /// The most files taken from one folder in one look.
 const BATCH: usize = 20;
+/// The largest .torrent read, as for any add: real ones are kilobytes.
+const LIMIT: u64 = 16 * 1024 * 1024;
+
+/// Whether `file` is too large to be a .torrent, and is not read.
+pub(crate) fn too_large(file: &Path) -> bool {
+    fs::metadata(file).is_ok_and(|m| m.len() > LIMIT)
+}
 
 /// The `.torrent` files in `folder` ready to add.
 pub(crate) fn ready(folder: &Value) -> Vec<PathBuf> {
