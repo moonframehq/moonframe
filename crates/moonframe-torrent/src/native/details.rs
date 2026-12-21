@@ -161,6 +161,9 @@ pub(super) fn remove_web_seeds(native: &mut Native, form: &Form) -> Result<Strin
 /// `torrents/editWebSeed`, `hash`, `origUrl` and `newUrl`.
 pub(super) fn edit_web_seed(native: &mut Native, form: &Form) -> Result<String, Failure> {
     let hash = form.field("hash");
+    if native.private(&hash) {
+        return Err(invalid("a private torrent takes no web seeds"));
+    }
     let Some(new) = urls(&form.field("newUrl")).pop() else {
         return Err(Failure::Refused(400, "not a web seed address".to_owned()));
     };

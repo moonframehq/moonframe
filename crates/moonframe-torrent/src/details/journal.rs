@@ -11,11 +11,30 @@ use {
     },
     rusqlite::{Connection, params},
     serde_json::{Map, Value, json},
-    std::{collections::BTreeMap, path::Path},
+    std::{
+        collections::BTreeMap,
+        path::Path,
+        time::{Duration, Instant},
+    },
 };
 
-/// How many entries the Journal tab shows, newest first.
+/// How many entries the Journal tab shows, newest first, and how many are
+/// kept of each torrent.
 const SHOWN: i64 = 200;
+
+/// Entries older than this (seconds) are dropped, so a server whose
+/// torrents come and go does not grow the file forever.
+const KEPT_FOR: i64 = 180 * 24 * 60 * 60;
+
+/// How often (seconds) old entries are pruned while the journal writes.
+const PRUNE_EVERY: i64 = 60 * 60;
+
+/// How long a reason given for a stop holds: a stop that never comes
+/// (the request failed) must not explain a later, unrelated one.
+const REASON_HOLDS: Duration = Duration::from_secs(60);
+
+/// How long to wait before opening a statistics file that failed again.
+const RETRY_AFTER: Duration = Duration::from_secs(60);
 
 /// What a torrent was, last seen, to tell what changed.
 #[derive(Clone, Debug, PartialEq)]
@@ -79,12 +98,17 @@ pub(crate) struct Journal {
     /// The server whose file is open (or was tried), so a switch opens
     /// that server's own.
     server: String,
+    /// When opening the file failed, so it is tried again after a while.
+    failed: Option<Instant>,
+    /// When old entries were last pruned (Unix seconds); 0 before the first.
+    pruned: i64,
     seen: BTreeMap<String, Seen>,
     /// Whether the torrents there at the start were taken in, so they are
     /// not all logged as added.
     baseline: bool,
-    /// Why a torrent about to stop is stopped, said by what stops it.
-    reasons: BTreeMap<String, &'static str>,
+    /// Why a torrent about to stop is stopped, said by what stops it, and
+    /// when: a reason older than `REASON_HOLDS` is dropped.
+    reasons: BTreeMap<String, (&'static str, Instant)>,
     /// The sync's revision last taken in: nothing to look at until it
     /// moves.
     revision: u64,
@@ -96,22 +120,32 @@ pub(crate) struct Journal {
 
 impl Journal {
     /// Use the statistics file of the server at `url`, opened once; a
-    /// failure leaves the journal off and says so in the log.
+    /// failure leaves the journal off, says so in the log, and is tried
+    /// again after `RETRY_AFTER`.
     pub(crate) fn open(&mut self, url: &str) {
         if self.server == url {
-            return;
+            let retry = self.failed.is_some_and(|at| at.elapsed() >= RETRY_AFTER);
+            if !retry {
+                return;
+            }
+        } else {
+            self.server = url.to_owned();
+            self.seen.clear();
+            self.reasons.clear();
+            self.baseline = false;
+            self.newest = 0;
+            self.pruned = 0;
         }
-        self.server = url.to_owned();
-        self.seen.clear();
-        self.reasons.clear();
-        self.baseline = false;
-        self.newest = 0;
         let path = crate::vpn::file()
             .with_file_name(format!("stats-{}.sqlite3", crate::profiles::id(url)));
         self.db = match Self::connect(&path) {
-            Ok(db) => Some(db),
+            Ok(db) => {
+                self.failed = None;
+                Some(db)
+            },
             Err(e) => {
                 tracing::warn!("torrent journal: {e}");
+                self.failed = Some(Instant::now());
                 None
             },
         };
@@ -119,7 +153,7 @@ impl Journal {
 
     fn connect(path: &Path) -> rusqlite::Result<Connection> {
         let db = Connection::open(path)?;
-        db.busy_timeout(std::time::Duration::from_millis(500))?;
+        db.busy_timeout(Duration::from_millis(500))?;
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS journal (
                 hash TEXT NOT NULL, at INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL);
@@ -148,8 +182,9 @@ impl Journal {
     /// Say why these torrents are about to stop: the next stop of each is
     /// logged with it.
     pub(crate) fn because(&mut self, hashes: &[String], reason: &'static str) {
+        let now = Instant::now();
         for hash in hashes {
-            self.reasons.insert(hash.clone(), reason);
+            self.reasons.insert(hash.clone(), (reason, now));
         }
     }
 
@@ -160,6 +195,8 @@ impl Journal {
             return;
         }
         self.revision = data.revision;
+        self.reasons
+            .retain(|_, (_, at)| at.elapsed() < REASON_HOLDS);
         let mut events: Vec<(String, &'static str, String)> = Vec::new();
         let mut added = false;
         let newest = self.newest;
@@ -198,7 +235,7 @@ impl Journal {
                 },
                 None => {},
                 Some(was) => {
-                    let reason = self.reasons.get(hash).copied();
+                    let reason = self.reasons.get(hash).map(|(reason, _)| *reason);
                     changes(was, &now_seen, &torrent, held, reason, |kind, text| {
                         events.push((hash.clone(), kind, text));
                     });
@@ -233,6 +270,12 @@ impl Journal {
         let Some(db) = &mut self.db else {
             return;
         };
+        if now - self.pruned >= PRUNE_EVERY {
+            self.pruned = now;
+            if let Err(e) = prune(db, now) {
+                tracing::warn!("torrent journal: {e}");
+            }
+        }
         if events.is_empty() {
             return;
         }
@@ -285,6 +328,22 @@ impl Journal {
             Vec::new()
         }))
     }
+}
+
+/// Drop entries older than `KEPT_FOR`, and all but the newest `SHOWN` of
+/// each torrent, so the file stays bounded.
+fn prune(db: &Connection, now: i64) -> rusqlite::Result<()> {
+    db.execute("DELETE FROM journal WHERE at < ?1", params![now - KEPT_FOR])?;
+    db.execute(
+        "DELETE FROM journal WHERE rowid IN (
+            SELECT rowid FROM (
+                SELECT rowid, ROW_NUMBER() OVER (
+                    PARTITION BY hash ORDER BY at DESC, rowid DESC) AS n
+                FROM journal)
+            WHERE n > ?1)",
+        params![SHOWN],
+    )?;
+    Ok(())
 }
 
 /// What changed between two sightings of a torrent, as `(kind, text)`.
@@ -347,5 +406,53 @@ fn look(kind: &str) -> (&'static str, &'static str) {
         "tracker_ok" => ("radio-tower", "success"),
         "removed" => ("trash-2", "muted"),
         _ => ("dot", "muted"),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod prune_tests {
+    use super::*;
+
+    #[test]
+    fn prune_keeps_the_newest_of_each_torrent_and_drops_old_ones() {
+        let journal = Journal::in_memory("http://localhost:8080");
+        let db = journal.db.as_ref().unwrap();
+        let now = KEPT_FOR * 2;
+        for at in 0..(SHOWN + 50) {
+            db.execute(
+                "INSERT INTO journal VALUES ('a', ?1, 'started', 'Started')",
+                params![now - at],
+            )
+            .unwrap();
+        }
+        db.execute(
+            "INSERT INTO journal VALUES ('b', ?1, 'added', 'Added')",
+            params![now - KEPT_FOR - 1],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO journal VALUES ('c', ?1, 'added', 'Added')",
+            params![now],
+        )
+        .unwrap();
+        prune(db, now).unwrap();
+        let count = |hash: &str| -> i64 {
+            db.query_row(
+                "SELECT COUNT(*) FROM journal WHERE hash = ?1",
+                params![hash],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(count("a"), SHOWN);
+        assert_eq!(count("b"), 0);
+        assert_eq!(count("c"), 1);
+        let oldest: i64 = db
+            .query_row("SELECT MIN(at) FROM journal WHERE hash = 'a'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(oldest, now - SHOWN + 1);
     }
 }

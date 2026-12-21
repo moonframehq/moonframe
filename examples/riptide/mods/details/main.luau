@@ -38,6 +38,8 @@ type State = {
 	editing: { from: string, text: string }?,
 	-- The provider's last `acted.seq` seen.
 	acted: number?,
+	-- The torrent all of the above is about: picking another drops it.
+	hash: string?,
 }
 
 -- A click on a file's priority steps to the next: qBittorrent's numbers.
@@ -143,6 +145,18 @@ return mod {
 	-- Only what the view shows: nothing here reaches the provider.
 	update = function(state: State, msg: any)
 		if type(msg) == "table" and msg.topic == "provider/torrent" then
+			-- Another torrent picked: what was typed or open was about the
+			-- last one.
+			local selected = msg.value and msg.value.selected
+			local hash = selected and selected.id
+			if hash ~= state.hash then
+				state.hash = hash
+				state.menu = nil
+				state.ban = nil
+				state.peers = nil
+				state.source = nil
+				state.editing = nil
+			end
 			-- The provider took what was typed: clear what sent it.
 			local acted = msg.value and msg.value.acted
 			if acted and acted.seq ~= state.acted then
