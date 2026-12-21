@@ -2428,9 +2428,9 @@ dependencies = [
 
 [[package]]
 name = "css-inline"
-version = "0.25.0"
+version = "0.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d6e74c3b82760bba679830a24c099276d77873f55095e2dc047be13cf188546c"
+checksum = "03f7092d71dc934e6e6edfd704bd0a8942ba5e634b348bdb882f4dca09a23316"
 dependencies = [
  "cssparser 0.38.0",
  "hashbrown 0.17.1",
@@ -2490,7 +2490,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -15372,7 +15372,7 @@ dependencies = [
  "serde",
  "tempfile",
  "textwrap",
- "toml 0.8.23",
+ "toml 0.9.12+spec-1.1.0",
  "uniffi_internal_macros",
  "uniffi_meta",
  "uniffi_pipeline",
@@ -15428,7 +15428,7 @@ dependencies = [
  "quote",
  "serde",
  "syn 2.0.119",
- "toml 0.8.23",
+ "toml 0.9.12+spec-1.1.0",
  "uniffi_meta",
 ]
 
