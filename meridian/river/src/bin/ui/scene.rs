@@ -1,7 +1,10 @@
 //! Project the entire panel and its private routes together or reject both.
+#[cfg(test)]
+mod tests;
+
 use {
     super::{ERROR, OUTPUT, single_line, valid_value},
-    moonframe_core::{Action, Data, Direction, Extras, Input, Look, Node, Workspace},
+    moonframe_core::{Action, Button, Data, Direction, Extras, Input, Look, Node, Workspace},
     serde_json::{Value, json},
     std::{
         collections::HashMap,
@@ -9,11 +12,13 @@ use {
     },
 };
 
+const MAX_TARGET: usize = 128;
+
 enum Route {
     // keep-sorted start
-    Change(Data),
     Click(Data),
     Disabled,
+    Input { change: Data, submit: Option<Data> },
     // keep-sorted end
 }
 
@@ -25,6 +30,13 @@ pub(super) struct Scene {
 
 impl Scene {
     pub(super) fn project(app: &Workspace, revision: u64) -> Option<Self> {
+        Self::with_state(app, revision, None)
+    }
+
+    pub(super) fn with_state(app: &Workspace, revision: u64, state: Option<&str>) -> Option<Self> {
+        if !matches!(state, None | Some("restored" | "saved" | "unavailable")) {
+            return None;
+        }
         let shell = app.shell();
         if shell.error().is_some() || !shell.broken().is_empty() {
             return None;
@@ -39,15 +51,19 @@ impl Scene {
         style(&panel.look)?;
         let mut builder = Builder {
             routes: HashMap::new(),
+            read_only: state == Some("unavailable"),
             remaining: 128,
             bytes: OUTPUT.checked_sub(title.len())?,
         };
-        let mut frame = json!({"title":title, "revision":revision, "error":""});
+        let mut frame = json!({"title":title, "revision":revision, "error":ERROR});
         frame["children"] = builder.children(&panel.children, "", 1)?;
-        // Both forms must fit before the renderer can see this revision.
-        let success = encode(&frame)?;
-        frame["error"] = Value::from(ERROR);
+        // Replaying a rejection must never replay a save or restore marker.
         let rejected = encode(&frame)?;
+        frame["error"] = Value::from("");
+        if let Some(state) = state {
+            frame["state"] = Value::from(state);
+        }
+        let success = encode(&frame)?;
         Some(Self {
             routes: builder.routes,
             success,
@@ -68,10 +84,24 @@ impl Scene {
     pub(super) fn action(&self, target: &str, value: Option<&str>) -> Option<Action> {
         let msg = match (self.routes.get(target)?, value) {
             (Route::Click(msg), None) => msg.clone(),
-            (Route::Change(msg), Some(value)) => Input::message(msg, value),
+            (Route::Input { change, .. }, Some(value)) => Input::message(change, value),
             _ => return None,
         };
         Some(Action::Send { to: None, msg })
+    }
+
+    pub(super) fn submit(&self, target: &str) -> Option<Action> {
+        let Route::Input {
+            submit: Some(msg), ..
+        } = self.routes.get(target)?
+        else {
+            return None;
+        };
+        // Earlier change events already delivered the controlled draft.
+        Some(Action::Send {
+            to: None,
+            msg: msg.clone(),
+        })
     }
 }
 
@@ -98,6 +128,7 @@ fn passive(extras: &Extras) -> bool {
 
 struct Builder {
     routes: HashMap<String, Route>,
+    read_only: bool,
     remaining: usize,
     bytes: usize,
 }
@@ -129,7 +160,7 @@ impl Builder {
         } else {
             route
         };
-        if target.len() > 128 || self.routes.insert(target.to_owned(), route).is_some() {
+        if target.len() > MAX_TARGET || self.routes.insert(target.to_owned(), route).is_some() {
             return None;
         }
         Some(())
@@ -161,45 +192,59 @@ impl Builder {
                 "kind":"text", "style":style(&t.look)?, "text":self.text(&t.text)?,
             })),
             Node::Divider => Some(json!({"kind":"divider", "style":""})),
-            Node::Button(b) if b.icon.is_none() && passive(&b.extras) => {
-                let Action::Send {
-                    to: None,
-                    msg: msg @ Data::String(_),
-                } = b.action.as_ref()?
-                else {
-                    return None;
-                };
-                if b.label.trim().is_empty() {
-                    return None;
-                }
-                let target = format!("button{path}");
-                self.route(&target, b.disabled, Route::Click(msg.clone()))?;
-                Some(json!({
-                    "kind":"button", "style":style(&b.look)?, "label":self.text(&b.label)?,
-                    "disabled":b.disabled, "target":target,
-                }))
-            },
+            Node::Button(b) if b.icon.is_none() && passive(&b.extras) => self.button(b, path),
             Node::Input(input) => self.input(input),
             _ => None,
         }
     }
 
-    fn input(&mut self, input: &Input) -> Option<Value> {
-        let id = input.id.as_deref()?;
-        let value = input.value.as_deref()?;
-        let change @ Data::String(_) = input.change.as_ref()? else {
+    fn button(&mut self, button: &Button, path: &str) -> Option<Value> {
+        let Action::Send { to: None, msg } = button.action.as_ref()? else {
             return None;
         };
-        if id.len() > 128
-            || id.trim().is_empty()
-            || !single_line(id)
-            || !valid_value(value)
+        let label = self.text(&button.label)?;
+        if label.trim().is_empty() {
+            return None;
+        }
+        let disabled = button.disabled || self.read_only;
+        if matches!(button.look.class.as_slice(), [class] if class == "check") {
+            // The action can change when a previous row goes away. Only the
+            // stable ID identifies the widget across revisions.
+            action_fields(msg, 3)?;
+            let checked = msg.get("done")?.as_bool()?;
+            let target = target("check:", msg.get("id")?.as_str()?)?;
+            self.route(&target, disabled, Route::Click(msg.clone()))?;
+            return Some(json!({
+                "kind":"checkbox", "style":"", "label":label, "checked":checked,
+                "disabled":disabled, "target":target,
+            }));
+        }
+        if let Data::String(_) = msg {
+            message(msg)?;
+        } else {
+            action_fields(msg, 1)?;
+        }
+        let target = format!("button{path}");
+        self.route(&target, disabled, Route::Click(msg.clone()))?;
+        Some(json!({
+            "kind":"button", "style":style(&button.look)?, "label":label,
+            "disabled":disabled, "target":target,
+        }))
+    }
+
+    fn input(&mut self, input: &Input) -> Option<Value> {
+        let target = target("input:", input.id.as_deref()?)?;
+        let value = input.value.as_deref()?;
+        let change = message(input.change.as_ref()?)?;
+        if let Some(submit) = &input.submit {
+            message(submit)?;
+        }
+        if !valid_value(value)
             || input.to.is_some()
             || input.multiline
             || input.secret
             || input.browser.is_some()
             || input.capture.is_some()
-            || input.submit.is_some()
             || input.select.is_some()
             || input.blur.is_some()
             || input.paste.is_some()
@@ -211,13 +256,53 @@ impl Builder {
         {
             return None;
         }
-        let target = format!("input:{id}");
-        self.route(&target, input.disabled, Route::Change(change.clone()))?;
+        let disabled = input.disabled || self.read_only;
+        self.route(
+            &target,
+            disabled,
+            Route::Input {
+                change: change.clone(),
+                submit: input.submit.clone(),
+            },
+        )?;
         let placeholder = self.text(input.placeholder.as_deref().unwrap_or(""))?;
-        Some(json!({
+        let mut node = json!({
             "kind":"input", "style":style(&input.look)?, "value":self.text(value)?,
-            "placeholder":placeholder, "disabled":input.disabled, "focus":input.focus,
+            "placeholder":placeholder, "disabled":disabled, "focus":input.focus,
             "target":target,
-        }))
+        });
+        if !disabled && input.submit.is_some() {
+            node["submit"] = Value::Bool(true);
+        }
+        Some(node)
     }
+}
+
+fn target(prefix: &str, id: &str) -> Option<String> {
+    if id.len() > MAX_TARGET.checked_sub(prefix.len())?
+        || id.is_empty()
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        return None;
+    }
+    Some(format!("{prefix}{id}"))
+}
+
+fn message(msg: &Data) -> Option<&Data> {
+    let name = msg.as_str()?;
+    (name.len() <= 128 && !name.trim().is_empty() && single_line(name)).then_some(msg)
+}
+
+// Validate the exact flat shape before cloning any app-supplied data.
+fn action_fields(msg: &Data, count: usize) -> Option<()> {
+    let Data::Map(fields) = msg else {
+        return None;
+    };
+    if fields.len() != count {
+        return None;
+    }
+    message(fields.get("action")?)?;
+    Some(())
 }
