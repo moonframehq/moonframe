@@ -14,6 +14,7 @@ local progress = use "progress"
 local table_view = use "table"
 
 local COLUMNS = {
+	{ key = "queue", title = "#", width = 36, align = "right", mono = true, muted = true },
 	{ key = "name", title = "Name" },
 	{ key = "size", title = "Size", width = 76, align = "right", mono = true },
 	{ key = "progress", title = "Progress", width = 104 },
@@ -50,6 +51,7 @@ local function cells(row: any, menu: string?, index: number): any
 	return {
 		id = row.id,
 		checked = row.checked,
+		queue = row.queue,
 		name = if menu == row.id then context_menu {
 			open = true, dismiss = "dismiss", context = "dismiss",
 			items = {
@@ -57,6 +59,7 @@ local function cells(row: any, menu: string?, index: number): any
 				{ id = "category", label = "Change category…", icon = "folder" },
 				{ id = "tags", label = "Edit tags…", icon = "tag" },
 				{ id = "move", label = "Move storage…", icon = "folder-open" },
+				{ id = "queue", label = "Move in queue…", icon = "list-ordered" },
 				"separator",
 				{ id = "remove", label = "Remove…", icon = "trash-2", danger = true },
 			},

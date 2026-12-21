@@ -10,8 +10,11 @@
 mod delta;
 mod feeds;
 mod files;
+mod option_routes;
+mod options;
 mod preferences;
 mod routes;
+mod share;
 mod store;
 // keep-sorted end
 
@@ -29,6 +32,9 @@ use {
     store::Store,
 };
 
+#[cfg(test)]
+mod bench;
+
 /// Riptide's version, as trackers see it in the peer ID and User-Agent.
 const VERSION: &str = "0.1.0";
 /// The peer ID prefix: Riptide 0.1.0.0, Azureus style.
@@ -40,6 +46,7 @@ const RESUME: Duration = Duration::from_secs(60);
 
 pub(crate) struct Native {
     feeds: feeds::Feeds,
+    options: options::Options,
     engine: Engine,
     store: Store,
     file: PathBuf,
@@ -49,6 +56,8 @@ pub(crate) struct Native {
     trackers_at: Option<Instant>,
     saved_at: Instant,
     problems: Vec<String>,
+    /// Share limits the last sync found reached (`share.rs`).
+    share_due: Vec<(String, &'static str)>,
     dormant: bool,
 }
 
@@ -60,9 +69,11 @@ impl Native {
         let home = env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         let file = folder.join("native.json");
         let store = Store::load(&file, &home.join("Downloads").join("Riptide"));
-        let engine = Engine::start(&settings(&store, &folder.join("resume")), dormant)?;
+        let options = options::Options::load(folder);
+        let engine = Engine::start(&settings(&store, &options, &folder.join("resume")), dormant)?;
         Ok(Self {
             feeds: feeds::Feeds::open(folder.join("rss.json"))?,
+            options,
             engine,
             store,
             file,
@@ -71,6 +82,7 @@ impl Native {
             trackers_at: None,
             saved_at: Instant::now(),
             problems: Vec::new(),
+            share_due: Vec::new(),
             dormant,
         })
     }
@@ -90,14 +102,20 @@ impl Native {
         if self.dormant {
             self.activate();
         }
-        self.engine
-            .bound(&settings(&self.store, &self.file.with_file_name("resume")))
+        self.engine.bound(&settings(
+            &self.store,
+            &self.options,
+            &self.file.with_file_name("resume"),
+        ))
     }
 
     fn activate(&mut self) {
         self.dormant = false;
-        self.engine
-            .apply(&settings(&self.store, &self.file.with_file_name("resume")));
+        self.engine.apply(&settings(
+            &self.store,
+            &self.options,
+            &self.file.with_file_name("resume"),
+        ));
     }
 
     fn apply(&mut self) {
@@ -204,6 +222,14 @@ impl Native {
                 .map_err(|problem| Failure::Refused(415, problem))?;
             added.push(hash);
         }
+        if field("firstLastPiecePrio") == "true" {
+            for hash in &added {
+                // Once its metadata is there: a magnet's comes later.
+                if self.engine.set_first_last(hash, true) {
+                    self.options.edit(hash, |t| t.first_last = true);
+                }
+            }
+        }
         if check_only {
             for hash in &added {
                 self.engine.check_then_stop(hash);
@@ -307,7 +333,7 @@ impl Native {
 
 /// libtorrent's settings from the store: bound to the interface when one
 /// is set, for listening and for every outgoing connection.
-fn settings(store: &Store, resume: &Path) -> Settings {
+fn settings(store: &Store, options: &options::Options, resume: &Path) -> Settings {
     let port = store.listen_port;
     let (listen, outgoing) = if store.interface.is_empty() {
         (format!("0.0.0.0:{port},[::]:{port}"), String::new())
@@ -340,14 +366,25 @@ fn settings(store: &Store, resume: &Path) -> Settings {
         state_dir: resume.display().to_string(),
         proxy_host,
         proxy_port,
+        queue: options.queue(),
     }
 }
 
 /// qBittorrent's word for what a torrent is doing.
 fn state(s: &Status) -> &'static str {
     let done = s.progress >= 1.0;
+    // Started past the queue: libtorrent does not manage it.
+    let forced = !s.options.auto_managed;
     if !s.error.is_empty() {
         return "error";
+    }
+    // Stopped by the queue's limits, not by the user.
+    if s.paused && s.options.auto_managed {
+        return if done {
+            "queuedUP"
+        } else {
+            "queuedDL"
+        };
     }
     if s.paused {
         return if done {
@@ -364,7 +401,10 @@ fn state(s: &Status) -> &'static str {
                 "checkingDL"
             }
         },
+        2 if forced => "forcedMetaDL",
         2 => "metaDL",
+        4 | 5 if forced => "forcedUP",
+        3 if forced => "forcedDL",
         4 | 5 => {
             if s.upload_rate > 0 {
                 "uploading"

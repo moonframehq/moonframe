@@ -45,6 +45,7 @@ local function settings(draft: any, data: any)
 				save_path = draft.save_path, dl_limit = draft.dl_limit, up_limit = draft.up_limit,
 				alt_dl_limit = draft.alt_dl_limit, alt_up_limit = draft.alt_up_limit,
 			} }) })
+		table.insert(rows, { label = "Queue", control = ui.button { "Queue and share limits…", small = true, variant = "outline", msg = { panel = "queueing" } } })
 	end
 	return form_grid { label_width = 112, rows = rows }
 end

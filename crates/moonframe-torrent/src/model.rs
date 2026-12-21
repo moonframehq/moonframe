@@ -36,6 +36,11 @@ pub(crate) struct Torrent {
     pub uploaded: i64,
     pub downloaded: i64,
     pub save_path: String,
+    /// Its place in the download queue from 1; 0 when not queued.
+    pub queue: i64,
+    /// The share limits in force: ratio, seeding minutes, inactive
+    /// minutes; below 0 none.
+    pub limits: (f64, i64, i64),
 }
 
 impl Torrent {
@@ -88,6 +93,21 @@ impl Torrent {
             uploaded: int("uploaded"),
             downloaded: int("downloaded"),
             save_path: text("save_path"),
+            queue: int("priority").max(0),
+            limits: (
+                fields
+                    .get("max_ratio")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(-1.0),
+                fields
+                    .get("max_seeding_time")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(-1),
+                fields
+                    .get("max_inactive_seeding_time")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(-1),
+            ),
         }
     }
 
@@ -124,6 +144,7 @@ impl Torrent {
             },
             "completed" => self.progress >= 1.0,
             "stopped" => activity == Activity::Stopped,
+            "queued" => activity == Activity::Queued,
             "active" => self.down > 0 || self.up > 0,
             "stalled" => self.state == "stalledDL" || self.state == "stalledUP",
             "checking" => activity == Activity::Checking,
@@ -178,6 +199,7 @@ pub(crate) const STATUSES: &[(&str, &str, &str)] = &[
     ("seeding", "Seeding", "arrow-up"),
     ("completed", "Completed", "check"),
     ("stopped", "Stopped", "pause"),
+    ("queued", "Queued", "list-ordered"),
     ("active", "Active", "activity"),
     ("stalled", "Stalled", "clock"),
     ("checking", "Checking", "refresh-cw"),

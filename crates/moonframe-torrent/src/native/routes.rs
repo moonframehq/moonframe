@@ -3,9 +3,9 @@
 //! module.
 
 use {
-    super::{Native, category_name_ok, interfaces},
+    super::{Native, category_name_ok, interfaces, option_routes as options},
     crate::qbit::Failure,
-    moonframe_libtorrent::Engine,
+    moonframe_libtorrent::{Engine, Move, Toggle},
     serde_json::{Map, Value, json},
 };
 
@@ -47,9 +47,18 @@ const POST: &[(&str, Post)] = &[
     ("app/setPreferences", super::preferences::set),
     ("auth/login", |_, _| Ok("Ok.".to_owned())),
     ("torrents/addTags", |native, form| tag(native, form, true)),
+    ("torrents/bottomPrio", |native, form| {
+        options::queue(native, form, Move::Bottom)
+    }),
     ("torrents/createCategory", create_category),
+    ("torrents/decreasePrio", |native, form| {
+        options::queue(native, form, Move::Down)
+    }),
     ("torrents/delete", delete),
     ("torrents/filePrio", file_priority),
+    ("torrents/increasePrio", |native, form| {
+        options::queue(native, form, Move::Up)
+    }),
     ("torrents/pause", |native, form| {
         each(native, form, Engine::pause)
     }),
@@ -62,6 +71,7 @@ const POST: &[(&str, Post)] = &[
     ("torrents/removeTags", |native, form| {
         tag(native, form, false)
     }),
+    ("torrents/rename", options::rename),
     ("torrents/renameFile", |native, form| {
         native.rename(
             &form.field("hash"),
@@ -69,18 +79,41 @@ const POST: &[(&str, Post)] = &[
             &form.field("newPath"),
         )
     }),
+    ("torrents/renameFolder", options::rename_folder),
     ("torrents/resume", |native, form| {
         each(native, form, Engine::resume)
     }),
     ("torrents/setCategory", set_category),
+    ("torrents/setDownloadLimit", |native, form| {
+        options::limit(native, form, false)
+    }),
+    ("torrents/setForceStart", |native, form| {
+        options::switch(native, form, Toggle::ForceStart)
+    }),
     ("torrents/setLocation", |native, form| {
         native.relocate(&form.hashes, &form.field("location"))
+    }),
+    ("torrents/setShareLimits", options::share_limits),
+    ("torrents/setSuperSeeding", |native, form| {
+        options::switch(native, form, Toggle::SuperSeeding)
+    }),
+    ("torrents/setUploadLimit", |native, form| {
+        options::limit(native, form, true)
     }),
     ("torrents/start", |native, form| {
         each(native, form, Engine::resume)
     }),
     ("torrents/stop", |native, form| {
         each(native, form, Engine::pause)
+    }),
+    ("torrents/toggleFirstLastPiecePrio", |native, form| {
+        options::toggle_first_last(native, form)
+    }),
+    ("torrents/toggleSequentialDownload", |native, form| {
+        options::toggle_sequential(native, form)
+    }),
+    ("torrents/topPrio", |native, form| {
+        options::queue(native, form, Move::Top)
     }),
     ("transfer/toggleSpeedLimitsMode", |native, _| {
         native.store.alt_speeds = !native.store.alt_speeds;
@@ -283,6 +316,7 @@ fn delete(native: &mut Native, form: &Form) -> Result<String, Failure> {
             return Err(crate::storage::invalid("Torrent no longer exists"));
         }
         native.store.torrents.remove(hash);
+        native.options.forget(hash);
     }
     native.store.save(&native.file);
     Ok(String::new())
@@ -356,6 +390,10 @@ fn file_priority(native: &mut Native, form: &Form) -> Result<String, Failure> {
         .filter_map(|i| i.parse::<i32>().ok())
     {
         done &= native.engine.set_file_priority(&hash, id, priority);
+    }
+    // New file priorities reset the pieces': first and last again.
+    if native.options.torrent(&hash).first_last {
+        native.engine.set_first_last(&hash, true);
     }
     if done {
         Ok(String::new())

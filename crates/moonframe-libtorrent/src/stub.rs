@@ -1,5 +1,7 @@
 //! This build has no libtorrent: the engine says so.
 
+mod options;
+
 use crate::{FileInfo, PeerInfo, Settings, Status, TrackerInfo};
 
 const MISSING: &str =

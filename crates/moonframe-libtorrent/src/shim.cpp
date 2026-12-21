@@ -4,6 +4,7 @@
 #include "moonframe-libtorrent/include/shim.h"
 #include "moonframe-libtorrent/src/bridge.rs.h"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -45,10 +46,7 @@ lt::settings_pack pack(Settings const& s) {
     p.set_bool(lt::settings_pack::announce_to_all_tiers, true);
     p.set_bool(lt::settings_pack::announce_to_all_trackers, true);
     p.set_bool(lt::settings_pack::anonymous_mode, false);
-    // No queue: every torrent the user started runs.
-    p.set_int(lt::settings_pack::active_downloads, -1);
-    p.set_int(lt::settings_pack::active_seeds, -1);
-    p.set_int(lt::settings_pack::active_limit, -1);
+    queue_settings(p, s.queue);
     p.set_int(lt::settings_pack::download_rate_limit, s.download_limit);
     p.set_int(lt::settings_pack::upload_rate_limit, s.upload_limit);
     // A SOCKS5 proxy (a WireGuard tunnel in user space, a VPN's proxy):
@@ -332,6 +330,10 @@ rust::Vec<Status> Session::statuses() const {
         s.completed_time = int64_t(ts.completed_time);
         s.seeding_seconds = int64_t(std::chrono::duration_cast<std::chrono::seconds>(ts.seeding_duration).count());
         s.error = ts.errc ? ts.errc.message() : std::string();
+        s.options.queue_position = int32_t(static_cast<int>(ts.queue_position));
+        s.options.auto_managed = bool(ts.flags & lt::torrent_flags::auto_managed);
+        s.options.sequential = bool(ts.flags & lt::torrent_flags::sequential_download);
+        s.options.super_seeding = bool(ts.flags & lt::torrent_flags::super_seeding);
         out.push_back(std::move(s));
     }
     return out;
@@ -452,9 +454,19 @@ void Session::write_resume(lt::add_torrent_params const& params) {
 
 void Session::load_resume() {
     std::error_code ec;
+    std::vector<fs::path> files;
     for (auto const& entry : fs::directory_iterator(state_dir_, ec)) {
-        if (entry.path().extension() != ".fastresume") continue;
-        std::ifstream in(entry.path(), std::ios::binary);
+        if (entry.path().extension() == ".fastresume") files.push_back(entry.path());
+    }
+    // Added in the saved queue's order, they take their places again.
+    auto order = read_queue();
+    auto place = [&](fs::path const& path) {
+        auto at = std::find(order.begin(), order.end(), path.stem().string());
+        return std::distance(order.begin(), at);
+    };
+    std::stable_sort(files.begin(), files.end(), [&](auto const& a, auto const& b) { return place(a) < place(b); });
+    for (auto const& path : files) {
+        std::ifstream in(path, std::ios::binary);
         std::vector<char> buffer((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         lt::error_code parse_error;
         lt::add_torrent_params p = lt::read_resume_data(buffer, parse_error);
@@ -503,6 +515,7 @@ rust::Vec<rust::String> Session::poll() {
 }
 
 void Session::save_changed() {
+    write_queue();
     for (auto const& h : session_->get_torrents()) {
         if (h.need_save_resume_data()) h.save_resume_data(lt::torrent_handle::save_info_dict);
     }
@@ -510,6 +523,7 @@ void Session::save_changed() {
 
 void Session::save_all() {
     if (state_dir_.empty() || !session_) return;
+    write_queue();
     int outstanding = 0;
     for (auto const& h : session_->get_torrents()) {
         if (!h.is_valid()) continue;

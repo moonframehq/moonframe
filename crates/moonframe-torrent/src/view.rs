@@ -182,6 +182,17 @@ fn compare(a: &Torrent, b: &Torrent, key: &str) -> Ordering {
         "ratio" => a.ratio.total_cmp(&b.ratio),
         "eta" => a.eta.cmp(&b.eta),
         "added" => a.added.cmp(&b.added),
+        // Queued first, in queue order; the rest after.
+        "queue" => {
+            let place = |t: &Torrent| {
+                if t.queue > 0 {
+                    t.queue
+                } else {
+                    i64::MAX
+                }
+            };
+            place(a).cmp(&place(b))
+        },
         _ => Ordering::Equal,
     }
 }
@@ -265,6 +276,15 @@ pub(crate) fn row(t: &Torrent) -> moonframe_core::Data {
         ("tags", t.tags.clone().into()),
         ("private", (t.private == Some(true)).into()),
         ("seeded", format::duration(t.seeding_time).into()),
+        (
+            "queue",
+            if t.queue > 0 {
+                t.queue.to_string()
+            } else {
+                String::new()
+            }
+            .into(),
+        ),
     ])
 }
 

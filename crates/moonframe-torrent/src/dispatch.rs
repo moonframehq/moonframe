@@ -18,6 +18,8 @@ impl Provider {
             "set_category",
             "remove",
             "manage",
+            "options",
+            "queue",
         ] {
             let Some(value) = message.get_mut(key) else {
                 continue;

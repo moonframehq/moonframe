@@ -608,7 +608,11 @@ pub(crate) fn answer(
     if route.starts_with("rss/")
         || matches!(
             route,
-            "app/setPreferences" | "torrents/setLocation" | "torrents/renameFile"
+            "app/setPreferences"
+                | "torrents/setLocation"
+                | "torrents/renameFile"
+                | "torrents/renameFolder"
+                | "torrents/rename"
         )
     {
         return Answer::text(403, "Riptide's settings are changed in Riptide");
@@ -616,7 +620,11 @@ pub(crate) fn answer(
     if holds
         && matches!(
             route,
-            "torrents/start" | "torrents/resume" | "torrents/recheck" | "torrents/reannounce"
+            "torrents/start"
+                | "torrents/resume"
+                | "torrents/recheck"
+                | "torrents/reannounce"
+                | "torrents/setForceStart"
         )
     {
         return Answer::text(409, "The VPN is down: Riptide keeps torrents stopped");

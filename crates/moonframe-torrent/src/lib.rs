@@ -19,7 +19,8 @@
 //!   `errors`, grouped by host). An empty `id` is "Uncategorized",
 //!   "Untagged" or "Trackerless".
 //! - `choice`: `{ filter = { kind, id }, query, sort, descending, selected,
-//!   tab }`
+//!   tab }`; `queueing`: the queue and global share limits, once read
+//!   (`queueing = "read"`)
 //! - `rows`: virtual list of the filtered torrents in sort order: `{ id,
 //!   name, size, progress (0-1), percent, status, icon, tone, tracker, seeds,
 //!   peers, down, up, ratio, eta, category, tags, private, checked, hit_and_run }`
@@ -31,7 +32,8 @@
 //! - `total`: how many torrents there are in all
 //! - `selected`: the chosen torrent, or nil: `{ id, name, general = { {
 //!   label, value } }, trackers, files, peers }` (only the open tab's list
-//!   is fetched; tracker addresses have their passkeys hidden)
+//!   is fetched; tracker addresses have their passkeys hidden), and
+//!   `options` (its limits, share limits, switches and queue place)
 //!
 //! - `notices`: what the last actions came to, newest last, each `{ id,
 //!   level (success, error), title, body }`; each goes after a few seconds
@@ -53,7 +55,8 @@
 //! one: `start`, `stop`, `reannounce`, `recheck`; `remove = { hashes?,
 //! files = bool }`; `set_category = { hashes?, category }`; `tags = {
 //! hashes?, add, remove }`; `file_priority = { hash?, id (or ids), priority
-//! (0 skip, 1 normal, 6 high, 7 maximum) }`; `alt_speeds = true` (switch
+//! (0 skip, 1 normal, 6 high, 7 maximum) }`; `options` and `queue` (see
+//! options.rs); `alt_speeds = true` (switch
 //! the alternative speed limits); `add = { links (magnets and URLs, one a
 //! line), files (paths of .torrent files), category, tags, stopped,
 //! skip_check, sequential, cross_from }` (a cross-seed of `cross_from`, a
@@ -76,6 +79,7 @@ mod migrate;
 mod model;
 #[cfg(feature = "native")]
 mod native;
+mod options;
 mod policies;
 mod preferences;
 mod profiles;
@@ -83,6 +87,7 @@ mod publication;
 mod qbit;
 mod rss;
 mod servers;
+mod share;
 mod storage;
 mod sync;
 mod tools;
@@ -128,6 +133,8 @@ struct Provider {
     password: Option<(String, String)>,
     action_error: Option<String>,
     preferences: Value,
+    /// The queue and global share limits, read while Settings shows them.
+    queueing: Value,
     policies: policies::Policies,
     library: library::Library,
     version: String,
@@ -186,6 +193,8 @@ impl Provider {
         self.answer_api();
         #[cfg(feature = "native")]
         self.import_step();
+        #[cfg(feature = "native")]
+        self.enforce_share_limits();
         self.automate();
         #[cfg(feature = "native")]
         if let Some(Client::Native(engine)) = &mut self.client {
@@ -333,7 +342,8 @@ impl Provider {
             } else {
                 self.choice.sort = key.to_owned();
                 // Numbers read best biggest first; names from A.
-                self.choice.descending = !matches!(key, "name" | "status" | "tracker" | "eta");
+                self.choice.descending =
+                    !matches!(key, "name" | "status" | "tracker" | "eta" | "queue");
             }
         }
         let mut fetch = false;
@@ -937,6 +947,10 @@ fn now() -> i64 {
 mod bench;
 #[cfg(all(test, feature = "native"))]
 mod native_tests;
+#[cfg(test)]
+mod options_live;
+#[cfg(all(test, feature = "native"))]
+mod options_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

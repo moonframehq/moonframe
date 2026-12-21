@@ -16,6 +16,25 @@ pub(crate) mod ffi {
         state_dir: String,
         proxy_host: String,
         proxy_port: u16,
+        queue: Queue,
+    }
+
+    struct Queue {
+        enabled: bool,
+        downloads: i32,
+        seeds: i32,
+        total: i32,
+        ignore_slow: bool,
+        slow_down: i32,
+        slow_up: i32,
+        slow_seconds: i32,
+    }
+
+    struct Options {
+        queue_position: i32,
+        auto_managed: bool,
+        sequential: bool,
+        super_seeding: bool,
     }
 
     struct Status {
@@ -43,6 +62,7 @@ pub(crate) mod ffi {
         completed_time: i64,
         seeding_seconds: i64,
         error: String,
+        options: Options,
     }
 
     struct TrackerInfo {
@@ -118,6 +138,11 @@ pub(crate) mod ffi {
             priority: i32,
         ) -> bool;
         fn statuses(self: &Session) -> Vec<Status>;
+        // Per-torrent options and the queue (src/options.cpp).
+        fn set_limits(self: Pin<&mut Session>, hash: &str, up: i32, down: i32) -> bool;
+        fn set_option(self: Pin<&mut Session>, hash: &str, option: i32, on: bool) -> bool;
+        fn set_first_last(self: Pin<&mut Session>, hash: &str, on: bool) -> bool;
+        fn queue_move(self: Pin<&mut Session>, hash: &str, to: i32) -> bool;
         fn trackers(self: &Session, hash: &str) -> Vec<TrackerInfo>;
         fn files(self: &Session, hash: &str) -> Vec<FileInfo>;
         fn peers(self: &Session, hash: &str) -> Vec<PeerInfo>;

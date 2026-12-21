@@ -1,6 +1,8 @@
 -- The selected torrent's details, under the list: General, Trackers (their
--- passkeys hidden), Peers and Files. The torrent provider fetches only the
--- open tab's list, every two seconds while it shows.
+-- passkeys hidden), Peers, Files and Options (riptide-options: limits,
+-- share limits, download order, queue). The torrent provider fetches only
+-- the open tab's list, every two seconds while it shows. What is typed in
+-- Options is kept here until saved, per torrent.
 
 local checkbox = use "checkbox"
 local empty_state = use "empty-state"
@@ -8,6 +10,7 @@ local key_values = use "key-values"
 local loading = use "loading"
 local pill = use "pill"
 local progress = use "progress"
+local riptide_options = use "riptide-options"
 local table_view = use "table"
 local tabs = use "tabs"
 
@@ -16,6 +19,7 @@ local TABS = {
 	{ closable = false, id = "trackers", label = "Trackers", icon = "network" },
 	{ closable = false, id = "peers", label = "Peers", icon = "users" },
 	{ closable = false, id = "files", label = "Files", icon = "folder" },
+	{ closable = false, id = "options", label = "Options", icon = "sliders-horizontal" },
 }
 
 -- A click on a file's priority steps to the next: qBittorrent's numbers.
@@ -142,7 +146,23 @@ return mod {
 	region = "bottom",
 	title = "Details",
 
-	view = function(_state, app)
+	init = function()
+		return { draft = {}, draft_for = nil } :: any
+	end,
+
+	update = function(state, msg)
+		-- Typing in the Options tab: kept until saved, for that torrent.
+		if type(msg) == "table" and msg.edit then
+			if state.draft_for ~= msg.torrent then
+				state.draft = {}
+				state.draft_for = msg.torrent
+			end
+			state.draft[msg.edit] = msg.value
+		end
+		return state
+	end,
+
+	view = function(state, app)
 		local torrent = app.torrent
 		local selected = torrent and torrent.selected
 		if not selected then
@@ -156,6 +176,14 @@ return mod {
 		local body
 		if tab == "general" then
 			body = general(selected)
+		elseif tab == "options" then
+			body = if selected.options and torrent.selection then riptide_options {
+				options = selected.options,
+				draft = if state.draft_for == selected.id then state.draft else {},
+				target = torrent.selection,
+				name = selected.name,
+				torrent = selected.id,
+			} else loading { block = true }
 		elseif selected[tab] == nil then
 			body = loading { block = true }
 		elseif tab == "trackers" then
