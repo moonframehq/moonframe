@@ -83,7 +83,7 @@ impl App {
             Node::Text(summary),
             Node::Input(input),
             add,
-            buttons @ ..,
+            Node::Stack(buttons),
             clear,
         ] = panel.children.as_slice()
         else {
@@ -96,7 +96,7 @@ impl App {
             return None;
         };
         let mut rows = Vec::new();
-        for node in buttons {
+        for node in &buttons.children {
             let Node::Button(row) = node else {
                 return None;
             };
@@ -119,7 +119,10 @@ impl App {
             rows,
             title: title.clone(),
             summary: summary.text.clone(),
-            add: add && !input.disabled,
+            // M11 sends the label with Add and keeps the draft in GTK.
+            // An empty controlled entry only disables the M13 button.
+            // apply() rechecks the rendered action after setting the label.
+            add: !input.disabled && (add || input.value.as_deref() == Some("")),
             clear,
         })
     }
@@ -136,10 +139,18 @@ impl App {
             self.0.dispatch(SHELL, &edit);
         }
         // The input message can change the available buttons.
-        let action = self.panel()?.children.iter().find_map(|node| {
-            let (name, action, _, enabled) = button(node)?;
-            (enabled && name == key).then(|| action.clone())
-        })?;
+        let action = self
+            .panel()?
+            .children
+            .iter()
+            .flat_map(|node| match node {
+                Node::Stack(rows) => rows.children.as_slice(),
+                _ => std::slice::from_ref(node),
+            })
+            .find_map(|node| {
+                let (name, action, _, enabled) = button(node)?;
+                (enabled && name == key).then(|| action.clone())
+            })?;
         self.0.dispatch(SHELL, &action);
         self.view()
     }

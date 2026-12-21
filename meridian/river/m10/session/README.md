@@ -1,10 +1,10 @@
 # M10 guest session
 
 Install `session.py`, the unchanged M09 supervisor as `base_session.py`,
-`shell.py`, `apps.py` and `tasks.py` together in `/opt/meridian`. Tasks also
-needs `/usr/bin/meridian-tasks` and the trusted app in `/opt/meridian/tasks`.
-Convert and Tally share `/opt/meridian/render.py` and `/usr/bin/meridian-ui`.
-Install their trusted chunks at `/opt/meridian/apps/{convert,tally}/main.luau`.
+`shell.py`, `apps.py` and `render.py` together in `/opt/meridian`. M13 uses
+`/usr/bin/meridian-ui` for Tasks, Convert and Tally. Install their trusted
+chunks at `/opt/meridian/apps/{tasks,convert,tally}/main.luau`. Omit M11's
+standalone Tasks renderer and worker from the image.
 Run `python3 -Bu /opt/meridian/session.py` with M09's clean seatd environment,
 UID 1000, persistent `HOME=/home/meridian`, and both `meridian.lab=1` and
 `meridian.m10=1` on the kernel command line.
@@ -27,18 +27,25 @@ App markers are `M10 NOTES READY`,
 `M10 NOTES SAVED`, `M10 NOTES RESTORED` and `M10 NOTES CLOSED`. Files uses
 `FILES` and never emits `SAVED`. Restoration can precede readiness.
 
-T launches `/usr/bin/python3 -Bu /opt/meridian/tasks.py`. The renderer owns
-the Rust worker and its private pipes. On a nonempty list expect
-`M10 TASKS RESTORED` before `M10 TASKS READY`. Each durable change produces
-`M10 TASKS SAVED`. Only the supervisor writes serial markers. It discards
-diagnostics and never forwards task text to the shell or console.
+T, C and A launch separate instances of `/usr/bin/python3 -Bu /opt/meridian/render.py`
+with one fixed argument, respectively `tasks`, `convert` or `tally`. Each owns
+its worker and private pipes. Only the supervisor writes serial markers.
+It waits for the mapped window before announcing readiness and forwards
+only exact marker lines under the corresponding app name.
 
-C and A launch separate instances of `/usr/bin/python3 -Bu /opt/meridian/render.py`
-with one fixed argument, `convert` or `tally`. Each owns its worker and pipes.
-Only exact `READY` and `UPDATED` lines are recognized from these renderers.
-The supervisor waits for the mapped window before `M10 CONVERT READY` or
-`M10 TALLY READY`, then reports each `UPDATED` under that app's name.
-Closing either discards its state. Only the supervisor issues `CLOSED`.
+- Tasks and Tally report `RESTORED` before `READY` for an existing valid
+  checkpoint, even an empty task list or a zero count. A successful durable
+  change produces `M10 TASKS SAVED` or `M10 TALLY SAVED`. The supervisor
+  ignores `UPDATED` from both, so typing a draft or selecting the current
+  step leaves the serial console quiet. If storage is unavailable at startup,
+  the app shows a read-only warning.
+- In Tasks, press Return or click Add to save a nonblank single-line task
+  of up to 120 UTF-8 bytes. Duplicate labels are allowed. Ctrl+D toggles
+  the first enabled checkbox. Clear completed frees space at the 24-row
+  limit. Only labels and completion flags persist in the M11 format.
+- Tally restores the count and step size. Undo starts empty on each launch.
+- Convert stays transient and reports `M10 CONVERT UPDATED` after accepted
+  changes. Closing Convert discards its state.
 
 After Esc, wait for `CLOSED`. The supervisor reaps the process and drains
 stdout. For a known window it also waits for its WM close, renewed focus

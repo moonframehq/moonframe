@@ -6,7 +6,21 @@ return mod {
         return { count = 0, step = 1, history = {} }
     end,
     update = function(s, msg)
-        if steps[msg] then
+        if type(msg) == "table" then
+            local saved = msg.restore
+            if type(saved) ~= "table" or type(saved.count) ~= "number"
+                or saved.count % 1 ~= 0 or saved.count < 0 or saved.count > limit then
+                return
+            end
+            for _, size in pairs(steps) do
+                if saved.step == size then
+                    s.count = saved.count
+                    s.step = size
+                    s.history = {}
+                    return
+                end
+            end
+        elseif steps[msg] then
             s.step = steps[msg]
         elseif msg == "undo" then
             s.count = table.remove(s.history) or s.count

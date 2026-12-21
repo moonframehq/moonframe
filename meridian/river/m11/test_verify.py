@@ -13,7 +13,7 @@ def fixture(*selected, count=3):
         start = y * verify.boot.STRIDE + 3 * x
         image[start:start + width * 3] = color * width
 
-    for index, middle in enumerate((190, 239, 288)[:count]):
+    for index, middle in enumerate((273, 325, 377)[:count]):
         for y in range(middle - 7, middle + 8):
             paint(712, y, 96, b"\x19\x2e\x39")
             if index in selected:

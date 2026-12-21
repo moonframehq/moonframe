@@ -1,6 +1,10 @@
 //! One bounded request in, one complete, flushed scene out.
 // keep-sorted start
+#[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+mod persistence;
 mod scene;
+#[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+mod storage;
 #[cfg(test)]
 mod tests;
 // keep-sorted end
@@ -53,6 +57,8 @@ struct Host {
     app: Option<Workspace>,
     scene: Scene,
     revision: u64,
+    #[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+    persistence: Option<persistence::Persistence>,
 }
 
 impl Host {
@@ -63,6 +69,8 @@ impl Host {
             app: Some(app),
             scene,
             revision: 0,
+            #[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+            persistence: None,
         })
     }
 
@@ -73,30 +81,49 @@ impl Host {
             return None;
         }
         let target = request["target"].as_str()?;
-        let value = match (request["event"].as_str()?, fields) {
-            ("click", 3) => None,
-            ("change", 4) => Some(request["value"].as_str().filter(|v| valid_value(v))?),
+        let event = request["event"].as_str()?;
+        let action = match (event, fields) {
+            ("click", 3) => self.scene.action(target, None)?,
+            ("submit", 3) => self.scene.submit(target)?,
+            ("change", 4) => {
+                let value = request["value"].as_str().filter(|v| valid_value(v))?;
+                self.scene.action(target, Some(value))?
+            },
             _ => return None,
         };
-        let action = self.scene.action(target, value)?;
         let next = self.revision.checked_add(1)?;
         // An update can mutate arbitrary Luau state. If its view cannot be
         // published, retire this VM so old targets can never reach new state.
         let mut app = self.app.take()?;
         app.dispatch(SHELL, &action);
-        self.scene = Scene::project(&app, next)?;
+        self.scene = self.project(&app, next, event)?;
         self.app = Some(app);
         self.revision = next;
         Some(())
     }
+
+    fn project(&mut self, app: &Workspace, next: u64, _event: &str) -> Option<Scene> {
+        #[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+        if _event != "change"
+            && let Some(persistence) = &mut self.persistence
+        {
+            return persistence.commit(app, next);
+        }
+        Scene::project(app, next)
+    }
 }
 
-pub(super) fn serve(
-    root: &Path,
-    mut input: impl BufRead,
-    mut output: impl Write,
-) -> io::Result<()> {
-    let mut host = Host::open(root)?;
+pub(super) fn serve(root: &Path, input: impl BufRead, output: impl Write) -> io::Result<()> {
+    run(Host::open(root)?, input, output)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn persistent(root: &Path, id: &str) -> io::Result<()> {
+    let host = Host::persistent(root, Path::new("/home/meridian"), id)?;
+    run(host, io::stdin().lock(), io::stdout().lock())
+}
+
+fn run(mut host: Host, mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
     host.scene.reply(&mut output, true)?;
     let mut line = Vec::new();
     loop {

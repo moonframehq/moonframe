@@ -1,6 +1,7 @@
-"""Run against the installed worker and both bundled Luau apps, without GTK."""
+"""Run against the installed worker and the bundled Luau apps, without GTK."""
 
 import json
+from pathlib import Path
 import subprocess
 import unittest
 
@@ -14,7 +15,15 @@ def flatten(scene):
             yield from flatten(node)
 
 
+def require_disposable_home():
+    if not Path("/run/meridian-build-check").is_file():
+        raise RuntimeError("Run only inside the disposable desktop image build")
+
+
 class Apps(unittest.TestCase):
+    def setUp(self):
+        require_disposable_home()
+
     def start(self, name):
         child = subprocess.Popen([WORKER, name], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.addCleanup(self.shutdown, child)
@@ -45,11 +54,11 @@ class Apps(unittest.TestCase):
     def result(self, expected):
         self.assertEqual([n["text"] for n in self.nodes if n["style"] == "result"], [expected])
 
-    def send(self, label=None, *, value=None, rejected=False):
+    def send(self, label=None, *, value=None, submit=False, rejected=False):
         revision = self.scene["revision"]
         if label is None:
             [node] = [n for n in self.nodes if n["kind"] == "input"]
-            fields = dict(event="change", value=value)
+            fields = dict(event="submit") if submit else dict(event="change", value=value)
         else:
             [node] = [n for n in self.nodes if n.get("label") == label]
             fields = dict(event="click")
@@ -88,9 +97,40 @@ class Apps(unittest.TestCase):
                                 ("Undo", 6), ("Reset", 0), ("Undo", 6), ("10", 6), ("Add", 16)):
             self.send(label)
             self.result(str(expected))
+            self.assertEqual(self.scene.get("state"), "saved")
+        self.doCleanups()
+        self.start("tally")
+        self.assertEqual(self.scene.get("state"), "restored")
+        self.result("16")
+        self.send("Undo", rejected=True)
+        self.send("Add")
+        self.result("26")
+
+    def test_tasks(self):
+        self.start("tasks")
+        self.send("Add", rejected=True)
+        self.send(value="x" * 121)
+        self.send("Add", rejected=True)
+        self.send(value="Low tide")
+        self.assertNotIn("state", self.scene)
+        self.send(submit=True)
+        self.assertEqual(self.scene.get("state"), "saved")
+        self.send("Low tide")
+        self.assertEqual(self.scene.get("state"), "saved")
+        self.send(value="Unfinished draft")
+        self.doCleanups()
+        self.start("tasks")
+        self.assertEqual(self.scene.get("state"), "restored")
+        [row] = [n for n in self.nodes if n["kind"] == "checkbox"]
+        self.assertTrue(row["checked"])
+        self.assertEqual(row["label"], "Low tide")
+        [entry] = [n for n in self.nodes if n["kind"] == "input"]
+        self.assertEqual(entry["value"], "")
+        self.send("Clear completed")
+        self.assertFalse(any(n["kind"] == "checkbox" for n in self.nodes))
 
     def test_unknown_id(self):
-        for name in ("../convert", "tasks", "/tmp", ""):
+        for name in ("../convert", "../tasks", "/tmp", ""):
             proc = subprocess.run([WORKER, name], capture_output=True, timeout=5)
             self.assertNotEqual(proc.returncode, 0)
             self.assertEqual(proc.stdout, b"")

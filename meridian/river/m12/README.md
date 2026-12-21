@@ -33,8 +33,8 @@ python3 -B meridian/river/m10/desktop.py "$work/image" "$work/session" \
   Add has focus. Count by 1, 5 or 10. Undo restores up to 64 changes,
   including resets. Counts stay between zero and 999999.
 - Click a window to focus it. **Tab** moves between controls. **Esc**
-  closes a window and discards that panel's state. Notes and Tasks
-  retain their saved data. **Q** in the launcher exits after all apps close.
+  closes a window. Current images save Tally's count and step
+  alongside Notes and Tasks. Convert and undo history are temporary. **Q** in the launcher exits after all apps close.
 
 ![Both panels running independently](screenshots/pair.png)
 
@@ -50,8 +50,8 @@ Pipe reads, writes and process cleanup run off the GTK thread.
 Supported nodes are a titled panel with rows, columns, text, dividers,
 controlled single-line inputs and message buttons. Keep layout and control
 identity stable across edits. The protocol projects named styles and
-does not attempt full Moonframe layout fidelity. [Tasks](../m11/README.md)
-still has a dedicated adapter and storage. All apps are trusted and share
+does not attempt full Moonframe layout fidelity. [Tasks](../m13/README.md)
+now shares the renderer and adds checkbox and submission support. All apps are trusted and share
 one guest user. This is a fixed launcher without package installation.
 
 ## Verification
@@ -59,8 +59,8 @@ one guest user. This is a fixed launcher without package installation.
 The desktop build runs [worker checks](check_apps.py) as the guest user
 before packaging. They verify the conversions, invalid numbers, disabled
 actions, undo, step changes and app allowlist. The QEMU test retains M11's
-Notes, Files and Tasks checks and compares both panels' initial and
-updated result areas across two boots at 1280 × 720. On the second boot
+Notes, Files and Tasks checks and compares both panels' result areas across
+two boots, including Tally's restored count, at 1280 × 720. On the second boot
 it uses the virtual pointer to open both panels and Tasks, checks the
 three-window limit and shutdown veto, then closes two clients and reverses
 the conversion in the surviving window. Look in `second/all.png` and
@@ -71,9 +71,9 @@ cargo test --locked --manifest-path meridian/river/Cargo.toml --bin meridian-ui
 python3 -B -m unittest discover -s meridian/river/m12/view
 ```
 
-To measure request and reply latency on Linux with both apps and
-`/usr/bin/meridian-ui` installed as in the guest, run
-`python3 -B meridian/river/m12/bench.py`. It measures 1,000 actions per
+The [worker benchmark](bench.py) changes Tally's count. Run it only
+in a disposable ARM64 builder with the apps and worker installed and the
+same private test home and build marker as the image checks. It measures 1,000 actions per
 app after 50 warmups, including Python request construction, pipe I/O,
 Luau dispatch, projection and JSON validation. GTK and display timing
 are outside this measurement.

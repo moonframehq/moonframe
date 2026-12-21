@@ -229,21 +229,14 @@ class Supervisor(unittest.TestCase):
         self.assertFalse(self.s.closing)
         self.kill.assert_not_called()
 
-    def test_tasks_uses_private_renderer_and_only_exact_markers(self):
+    def test_tasks_only_forwards_exact_markers_and_waits_for_close(self):
         self.ready()
         self.send(TASKS)
-        app = self.spawn.call_args
-        self.assertEqual(app.args[0], ["/usr/bin/python3", "-Bu", "/opt/meridian/tasks.py"])
-        self.assertEqual(app.kwargs["env"]["HOME"], "/home/meridian")
-        self.assertNotIn("MERIDIAN_FD", app.kwargs["env"])
-        self.assertEqual(app.kwargs["pass_fds"], ())
-        self.assertEqual(app.kwargs["stdin"], subprocess.DEVNULL)
-        self.assertEqual(app.kwargs["stdout"], subprocess.PIPE)
-        self.assertEqual(app.kwargs["stderr"], subprocess.DEVNULL)
-        self.assertTrue(app.kwargs["start_new_session"])
         self.data("tasks", b'{"label":"private"}\nM10 TASKS CLOSED\nREST')
         self.data("tasks", b"ORED\n")
         self.mapped("tasks", 2, 2)
+        self.data("tasks", b"UPDATED\n" * 120)
+        self.assertEqual(self.serial.getvalue(), "M10 READY\nM10 TASKS RESTORED\nM10 TASKS READY\n")
         self.data("tasks", b"READY\nSAVED private\n" + b"x" * 257)
         self.data("tasks", b"SAVED\nSAVED\nSAV")
         self.data("tasks", b"ED\nCLOSED\n")
@@ -259,36 +252,43 @@ class Supervisor(unittest.TestCase):
 
     def test_shared_renderer_commands_and_markers_are_per_child(self):
         self.ready()
-        for name, packet, window in (("convert", CONVERT, 2), ("tally", TALLY, 3)):
+        for name, packet, window in (("convert", CONVERT, 2), ("tally", TALLY, 3),
+                                     ("tasks", TASKS, 4)):
             self.send(packet)
             client = self.spawn.call_args
             self.assertEqual(client.args[0], ["/usr/bin/python3", "-Bu",
                                               "/opt/meridian/render.py", name])
             self.assertEqual(client.kwargs["pass_fds"], ())
+            self.assertEqual(client.kwargs["env"]["HOME"], "/home/meridian")
             self.assertNotIn("MERIDIAN_FD", client.kwargs["env"])
             self.assertEqual(client.kwargs["stdin"], subprocess.DEVNULL)
             self.assertEqual(client.kwargs["stdout"], subprocess.PIPE)
             self.assertEqual(client.kwargs["stderr"], subprocess.DEVNULL)
             self.assertTrue(client.kwargs["start_new_session"])
             before = self.serial.getvalue()
-            self.data(name, b"UPDATED\nRESTORED\nSAVED\nREADY\nUPDATED\n")
+            if name == "convert":
+                self.data(name, b"UPDATED\nRESTORED\nSAVED\n")
+            else:
+                self.data(name, b"RESTORED\n")
+                before += f"M10 {name.upper()} RESTORED\n"
+            self.data(name, b"READY\nUPDATED\n")
             self.assertEqual(self.serial.getvalue(), before)
             self.mapped(name, window, window)
             self.data(name, b'{"value":"private"}\nM10 NOTES SAVED\nCLOSED\nREADY\n'
-                            b'RESTORED\nSAVED\nUPDATED private\nUPDATED\r\n' + b"x" * 257)
+                            b'SAVED\nUPDATED private\nUPDATED\r\n' + b"x" * 257)
             self.data(name, b"UPDATED\nUPD")
             self.data(name, b"ATED\n")
-        self.send(TASKS)
-        self.mapped("tasks", 4, 4)
-        self.data("tasks", b"UPDATED\n")
         self.data("shell", b"UPDATED\n")
         self.data("convert", b"UPD")
-        self.data("tally", b"ATED\nUPDATED\n")
+        self.data("tally", b"ATED\nUPDATED\nSAV")
+        self.data("tasks", b"ED\nUPDATED\n")
+        self.data("tally", b"ED\n")
         self.data("convert", b"ATED\n")
         self.assertEqual(self.serial.getvalue(),
                          "M10 READY\nM10 CONVERT READY\nM10 CONVERT UPDATED\nM10 CONVERT UPDATED\n"
-                         "M10 TALLY READY\nM10 TALLY UPDATED\nM10 TALLY UPDATED\n"
-                         "M10 TASKS READY\nM10 TALLY UPDATED\nM10 CONVERT UPDATED\n")
+                         "M10 TALLY RESTORED\nM10 TALLY READY\nM10 TALLY SAVED\n"
+                         "M10 TASKS RESTORED\nM10 TASKS READY\nM10 TASKS SAVED\n"
+                         "M10 TALLY SAVED\nM10 CONVERT UPDATED\n")
 
     def test_queued_slots_duplicates_and_replacement_after_cleanup(self):
         self.ready()

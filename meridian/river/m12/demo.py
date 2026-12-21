@@ -1,4 +1,4 @@
-"""Exercise two Moonframe panels with one GTK renderer across two boots."""
+"""Exercise three Moonframe panels with one GTK renderer across two boots."""
 
 from pathlib import Path
 import sys
@@ -61,11 +61,11 @@ def together(guest, monitor, folder, converted):
     for key in "12":
         guest.key(monitor, key, "M10 CONVERT UPDATED")
     capture(monitor, folder, "again", 278, reference=converted)
-    click(guest, monitor, 160, 610, "M10 TALLY READY")
+    click(guest, monitor, 160, 610, "M10 TALLY RESTORED", "M10 TALLY READY")
     time.sleep(0.5)
-    click(guest, monitor, 1066, 346, "M10 TALLY UPDATED")  # step 5
+    click(guest, monitor, 1066, 346, "M10 TALLY SAVED")  # step 5
     for _ in range(2):
-        click(guest, monitor, 949, 257, "M10 TALLY UPDATED")  # add
+        click(guest, monitor, 949, 257, "M10 TALLY SAVED")  # add
     click(guest, monitor, 160, 470, "M10 TASKS RESTORED", "M10 TASKS READY")
     path = folder / "all.ppm"
     deadline = time.monotonic() + 15
@@ -74,8 +74,8 @@ def together(guest, monitor, folder, converted):
         monitor.execute("screendump", filename=path.name, format="ppm")
         rgb = boot.read_frame(path)
         # At 320px per tile, check inside both white result cards and
-        # both teal primary buttons. The third client has a white task list.
-        samples = ((575, 300), (906, 155), (390, 395), (690, 242), (1220, 320))
+        # both teal primary buttons. The third client has a white checkbox row.
+        samples = ((575, 300), (906, 155), (390, 395), (690, 242), (1220, 259))
         offsets = (y * boot.STRIDE + x * 3 for x, y in samples)
         colors = [rgb[i:i + 3].hex() for i in offsets]
         if colors == ["fffefa", "fffefa", "126c63", "126c63", "fffefa"]:
@@ -84,6 +84,9 @@ def together(guest, monitor, folder, converted):
             raise TimeoutError(f"unexpected tiled desktop colors {colors}")
     path.with_suffix(".png").write_bytes(boot.png(rgb))
     path.unlink()
+    # Toggle the first checkbox by pointer, then restore it with Ctrl+D.
+    click(guest, monitor, 1000, 260, "M10 TASKS SAVED")
+    guest.key(monitor, "d", "M10 TASKS SAVED", ctrl=True)
     click(guest, monitor, 120, 332)  # cannot launch a fourth client
     guest.key(monitor, "q")         # cannot shut down with open apps
     for x, name in ((1100, "TASKS"), (890, "TALLY")):
@@ -98,7 +101,7 @@ def together(guest, monitor, folder, converted):
 class Panels(verify.TasksProof):
     """Exercise Notes, Files, Tasks, Convert and Tally in one desktop image."""
 
-    profile = "M12"
+    profile = "M13"
 
     def __init__(self):
         self.frames = {}
@@ -108,13 +111,17 @@ class Panels(verify.TasksProof):
         for app, shortcut, keys, top in (("convert", "c", ("1", "2"), 278),
                                          ("tally", "a", ("spc",), 124)):
             prefix = "M10 " + app.upper()
-            guest.key(monitor, shortcut, prefix + " READY")
-            empty = app + "-initial"
-            self.frames[empty] = capture(monitor, folder, empty, top, reference=self.frames.get(empty))
+            durable = app == "tally"
+            markers = [prefix + " RESTORED"] if durable and restore else []
+            guest.key(monitor, shortcut, *markers, prefix + " READY")
+            initial = app + "-initial"
+            # Tally must restore the previous final value. Convert starts empty.
+            previous = self.frames.get(app if durable else initial)
+            self.frames[initial] = capture(monitor, folder, initial, top, reference=previous)
             for key in keys:
-                guest.key(monitor, key, prefix + " UPDATED")
-            self.frames[app] = capture(monitor, folder, app, top, before=self.frames[empty],
-                                       reference=self.frames.get(app))
+                guest.key(monitor, key, prefix + (" SAVED" if durable else " UPDATED"))
+            self.frames[app] = capture(monitor, folder, app, top, before=self.frames[initial],
+                                       reference=None if durable else self.frames.get(app))
             guest.key(monitor, "esc", prefix + " CLOSED")
         if restore:
             together(guest, monitor, folder, self.frames["convert"])

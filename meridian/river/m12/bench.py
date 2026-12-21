@@ -3,7 +3,7 @@
 from statistics import median, quantiles
 from time import perf_counter_ns
 
-from check_apps import Apps
+from check_apps import Apps, require_disposable_home
 
 
 def measure(name):
@@ -27,4 +27,5 @@ def measure(name):
 
 if __name__ == "__main__":
     measure("convert")
+    require_disposable_home()
     measure("tally")
