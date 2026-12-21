@@ -356,10 +356,15 @@ fn live_fixes() {
     provider.fixes.feeds_at = None;
     provider.fixes_step();
     assert!(provider.fixes.feeds_at.is_some());
-    assert!(provider.act(&Action::Remove {
-        hashes: vec![hash],
-        files: true,
-    }));
+    // No metadata, no files: keeping them is all a removal can do.
+    assert!(
+        provider.act(&Action::Remove {
+            hashes: vec![hash],
+            files: false,
+        }),
+        "{:?}",
+        provider.notices.last().map(|n| &n.body)
+    );
 
     provider.client = Some(Client::new(Account {
         url: "http://127.0.0.1:9".to_owned(),
