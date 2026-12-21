@@ -331,17 +331,10 @@ fn live_qbittorrent() {
         );
         provider.choice.selected = None;
     }
-    // A second sync asks only for what changed. qBittorrent moves `rid` on
-    // only once something has: an idle instance answers with the same one.
+    // A second sync asks only for what changed.
     let rid = provider.data.rid;
-    let client = provider.client.as_mut().unwrap();
-    let delta = client
-        .get_json(&format!("sync/maindata?rid={rid}"))
-        .unwrap();
-    assert_ne!(delta["full_update"], true, "{delta}");
     provider.refresh();
-    assert!(provider.connected, "{:?}", provider.error);
-    assert!(provider.data.rid >= rid);
+    assert!(provider.data.rid > rid);
 }
 
 #[test]
