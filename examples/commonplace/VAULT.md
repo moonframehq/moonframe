@@ -15,7 +15,10 @@ The rationale behind it is in `plans/commonplace.md`.
   the cache folder (`~/.cache/commonplace/<hash of the vault's path>/`),
   outside the vault and whatever syncs it, and can be deleted at any time.
 - `.commonplace/` in the vault holds only the write journal, the trash,
-  and the edits agents proposed (`proposals/`, see section 3).
+  the edits agents proposed (`proposals/`, see section 3), and the wiki's
+  runs (`wiki/runs.json`, see section 9) with a running run's drafts
+  (`runs/<run>/drafts/`, transient: turned into proposals when the run
+  ends, and deleted).
 - `.git/` in the vault is the notes' history: every save is a commit, so
   each past version of each note stays in it, including text later edited
   out or a note sent to the trash. It is never pruned, and it syncs
@@ -92,6 +95,8 @@ decides:
   | `created`, `updated` | ISO dates |
   | `source` | a link or URL the note came from |
   | `owner` | see section 3 |
+  | `checked` | on a wiki page, the ISO date it was last checked against its sources |
+  | `sources` | on a wiki page, the `"[[raw/...]]"` sources its claims come from |
 
   Any other key is a property, kept as written. Values are YAML scalars,
   lists, or `"[[links]]"`.
@@ -161,13 +166,32 @@ Obsidian.
 
 - **`log.md`**: each entry starts `## [YYYY-MM-DD] <op> | <title>`. `op` is
   one of `ingest`, `query`, `lint`, `review`. A short body follows: the
-  pages touched, and the commit.
+  pages touched, and the commit. The app writes each run's entry itself,
+  pages as code spans so the log does not count as linking them:
+
+  ```
+  ## [2026-12-21] ingest | Rollei history
+
+  - Created `wiki/Rollei.md`
+  - Updated `index.md`
+  - Proposed changes to `notes/Cameras.md`
+  - Commit `ingest: Rollei history`
+  ```
 - **`index.md`**: one section per category. Each entry is
   `- [[Page]]: one-line summary`.
 - **`AGENTS.md`**: the schema. A template is written into a new vault, and
   you and the agent refine it together.
 - **Commits**: each run is one git commit when the vault is a git
-  repository, with the message `<op>: <title>`.
+  repository, with the message `<op>: <title>`, authored by the assistant.
+  Accepting its proposals, rejecting it or undoing it is one more commit,
+  the person's.
+- **Proposals**: what a run would change outside `wiki/` and `index.md`,
+  or in a page there marked `owner: human` or holding text a person wrote,
+  waits as a proposal until the person accepts or rejects the run.
+- **Provenance**: every claim on a wiki page links the `raw/` source it
+  came from, as a path wikilink (`[[raw/Source]]`), and the page carries
+  `checked:` and `sources:`. Lint lists wiki pages with no `raw/` link,
+  and those whose `checked:` is missing or more than 90 days old.
 
 ## 10. Writes
 

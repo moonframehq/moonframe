@@ -254,7 +254,10 @@ Every tool the agent wants waits on the user in `agent-run`, unless the
 user set the mod in `providers/acp`'s `[settings] allow`: `"read"` lets
 tools that only look go without asking, `"app"` those plus edits inside the
 app's own folder (never its `providers/`, `moonframe.toml` or
-`packages.toml`) and the app's check command, `"all"` every tool, each
+`packages.toml`) and the app's check command, `"within"` looks inside the
+run's folder and edits of the paths `[settings] within` lists for the mod
+(`within = { wiki = ["wiki/", "index.md"] }`; a trailing `/` is a folder),
+refusing everything else without asking, `"all"` every tool, each
 allowed once, never always. A mod can't ask for more; leave that setting
 to the user (as shipped, `feedback = "app"`). Like git's
 `writers`, a new mod goes in `starters` of a copy of `app/providers/acp`.
@@ -3232,7 +3235,7 @@ for a run on the app itself, above), `{ cancel = run }`, `{ forget = run }`
 | `agents` | `{ name, title, installed, fetched }` (`fetched`: only `npx` can start it) |
 | `agent`, `workdir`, `running` | the default agent, where agents work, how many runs go |
 | `app`, `writable` | the folder agents change, from `workdir` (`app`, `examples/ledger`; nil when outside it) and whole |
-| `allow` | each mod's `[settings] allow`: `"ask" "read" "app" "all"` |
+| `allow` | each mod's `[settings] allow`: `"ask" "read" "app" "within" "all"` |
 | `target` | the app as the window says an agent changes it: `{ title, app, writable, workdir, overlay, check, layers = { { role, path } } }` |
 | `pid` | this app's process, for an agent to screenshot the window (`just screenshot OUT PID`) |
 | `runs` | newest first: `{ id, owner, agent, agent_title, text, thread?, cwd?, status, started, finished?, error?, stop_reason?, message?, tools, tool_count, plan, question? }`; `status` is `"starting" "running" "waiting" "done" "failed" "cancelled" "stopped"`; `tools` the latest 12 `{ id, title, kind, status }`; `parts` everything said in order, `{ kind = "text", text }` or `{ kind = "tools", tools = { { id, title, kind, status } } }`; `agent_info` `{ name, title?, version? }` as the agent names itself; `model` the model its session says it uses, by name; `plan` `{ content, status }`; `question` `{ title, options = { { id, name, kind } } }`; `changed`, `undone`, `warning?`, `checking`; `timing` milliseconds from its start `{ spawned, initialized, session, first_token, ended, check, baseline, warm }`, and each tool's `ms` |

@@ -46,6 +46,8 @@ mod session;
 mod tests;
 mod views;
 mod watch;
+#[cfg(feature = "history")]
+mod wiki;
 // keep-sorted end
 
 use {
@@ -647,6 +649,11 @@ impl Provider {
         }
         // Everything else changes files now: write waiting edits first.
         self.flush(host, true);
+        #[cfg(feature = "history")]
+        if let Some(wiki) = message.get("wiki") {
+            self.wiki(host, from, reply, wiki);
+            return;
+        }
         // An edit that could not be written would come back as the note
         // once writing works: a note still holding one is not moved away.
         if let Some(path) = save::moves_away(&message).filter(|path| self.unsaved(path)) {
@@ -688,6 +695,27 @@ impl Provider {
 }
 
 impl Provider {
+    /// The wiki loop's messages (see `wiki`): a person's, never an agent's.
+    #[cfg(feature = "history")]
+    fn wiki(&mut self, host: &Handle, from: &str, reply: Value, message: &Value) {
+        let today = self.today();
+        let answer = match &self.vault {
+            _ if self.automated(from) => {
+                Err("only [settings] editors may run the wiki".to_string())
+            },
+            None => Err("no vault".to_string()),
+            Some(vault) => wiki::act(vault, message, &today).map_err(|problem| problem.to_string()),
+        };
+        let mut answer = answer.unwrap_or_else(|error| json!({ "ok": false, "error": error }));
+        if let Some(object) = answer.as_object_mut() {
+            object.entry("ok").or_insert(Value::Bool(true));
+            object.insert("action".to_string(), json!("wiki"));
+            object.insert("reply".to_string(), reply);
+        }
+        send(host, from, answer);
+        self.changed(host);
+    }
+
     fn start_import(&mut self, host: &Handle, from: &str, reply: Value, import: &Value) {
         let source = import.get("source").and_then(Value::as_str).unwrap_or("");
         if source != "apple-notes" {

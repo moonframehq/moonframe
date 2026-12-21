@@ -37,6 +37,7 @@ mod rename;
 mod scan;
 mod text;
 mod visits;
+pub mod wiki;
 mod write;
 mod writer;
 // keep-sorted end
@@ -56,8 +57,8 @@ pub use {
     index::{
         Ambiguous, Backlink, CitationRow, EmbedRef, Filter, GlossaryTerm, GraphNode, Hit, Index,
         KNOWN_RELATIONS, KeptFileRow, Listed, LocalGraph, MATCH_END, MATCH_START, Mention,
-        NoteInfo, Order, Outgoing, RelationGroup, RelationLink, RelationWords, TagCount,
-        TagSuggestion, TaskRow, TypeCount, Unresolved, WalCheckpoint, relation_words,
+        NoteInfo, Order, Outgoing, Provenance, RelationGroup, RelationLink, RelationWords,
+        TagCount, TagSuggestion, TaskRow, TypeCount, Unresolved, WalCheckpoint, relation_words,
     },
     journal::{DAY_CHANGES, DaySummary, StandingPoints},
     ops::SectionRenamed,
