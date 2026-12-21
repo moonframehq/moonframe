@@ -17,6 +17,7 @@ rust::Vec<uint8_t> piece_states(Session const& session, rust::Str hash);
 // How many connected peers have each piece.
 rust::Vec<int32_t> piece_availability(Session const& session, rust::Str hash);
 rust::Vec<rust::String> web_seeds(Session const& session, rust::Str hash);
+// Refused for private torrents, as their peers come from the tracker alone.
 bool add_web_seed(Session& session, rust::Str hash, rust::Str url);
 bool remove_web_seed(Session& session, rust::Str hash, rust::Str url);
 // Refused for private torrents: their peers come from the tracker alone.

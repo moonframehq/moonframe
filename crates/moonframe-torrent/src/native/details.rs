@@ -37,7 +37,7 @@ impl Native {
         self.engine
             .statuses()
             .iter()
-            .any(|s| s.hash == hash && s.is_private)
+            .any(|s| s.hash.eq_ignore_ascii_case(hash) && s.is_private)
     }
 }
 
@@ -131,7 +131,7 @@ fn urls(text: &str) -> Vec<String> {
 
 /// `torrents/addWebSeeds`, `hash` and `urls` (by `|`).
 pub(super) fn add_web_seeds(native: &mut Native, form: &Form) -> Result<String, Failure> {
-    let hash = form.field("hash");
+    let hash = form.field("hash").to_ascii_lowercase();
     if native.private(&hash) {
         return Err(invalid("a private torrent takes no web seeds"));
     }
@@ -149,7 +149,7 @@ pub(super) fn add_web_seeds(native: &mut Native, form: &Form) -> Result<String, 
 
 /// `torrents/removeWebSeeds`, `hash` and `urls` (by `|`).
 pub(super) fn remove_web_seeds(native: &mut Native, form: &Form) -> Result<String, Failure> {
-    let hash = form.field("hash");
+    let hash = form.field("hash").to_ascii_lowercase();
     for url in form.field("urls").split('|').filter(|u| !u.is_empty()) {
         if !native.engine.remove_web_seed(&hash, url) {
             return Err(Failure::Status(404));
@@ -160,7 +160,7 @@ pub(super) fn remove_web_seeds(native: &mut Native, form: &Form) -> Result<Strin
 
 /// `torrents/editWebSeed`, `hash`, `origUrl` and `newUrl`.
 pub(super) fn edit_web_seed(native: &mut Native, form: &Form) -> Result<String, Failure> {
-    let hash = form.field("hash");
+    let hash = form.field("hash").to_ascii_lowercase();
     if native.private(&hash) {
         return Err(invalid("a private torrent takes no web seeds"));
     }

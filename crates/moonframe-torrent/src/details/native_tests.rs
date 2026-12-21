@@ -167,6 +167,22 @@ fn the_details_pane_on_the_native_engine() {
         last_notice(&provider)
     );
     assert_eq!(tab(&mut provider, &private, "sources"), json!([]));
+    // The routes refuse it too, whatever the hash's case.
+    let upper = private.to_ascii_uppercase();
+    for (path, form) in [
+        ("torrents/addWebSeeds", vec![
+            ("hash", upper.as_str()),
+            ("urls", "https://a.example/x"),
+        ]),
+        ("torrents/editWebSeed", vec![
+            ("hash", upper.as_str()),
+            ("origUrl", "https://a.example/x"),
+            ("newUrl", "https://b.example/y"),
+        ]),
+    ] {
+        assert!(provider.post(path, &form).is_err(), "{path}");
+    }
+    assert_eq!(tab(&mut provider, &private, "sources"), json!([]));
 
     // Peers: added by address, never to a private torrent; bans are kept.
     provider.receive_details(

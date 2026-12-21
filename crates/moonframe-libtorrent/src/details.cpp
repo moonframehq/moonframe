@@ -160,6 +160,8 @@ rust::Vec<rust::String> web_seeds(Session const& session, rust::Str hash) {
 bool add_web_seed(Session& session, rust::Str hash, rust::Str url) {
     lt::torrent_handle h = session.handle(hash);
     if (!h.is_valid()) return false;
+    auto info = h.torrent_file();
+    if (info && info->priv()) return false;
     h.add_url_seed(std::string(url));
     h.save_resume_data(lt::torrent_handle::save_info_dict);
     return true;
