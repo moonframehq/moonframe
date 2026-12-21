@@ -28,19 +28,22 @@ pub(crate) struct Found {
 /// The address of a search for `query`. `base` is what the user typed:
 /// with or without its trailing `/api`.
 pub(crate) fn search_url(base: &str, key: &str, query: &str) -> String {
-    let base = base.trim().trim_end_matches('/');
-    let api = if base.ends_with("/api") {
-        base.to_owned()
+    // The path takes `/api`; arguments the address had stay after it.
+    let base = base.trim();
+    let (path, kept) = base.split_once('?').unwrap_or((base, ""));
+    let path = path.trim_end_matches('/');
+    let api = if path.ends_with("/api") {
+        path.to_owned()
     } else {
-        format!("{base}/api")
+        format!("{path}/api")
     };
-    let joiner = if api.contains('?') {
-        '&'
+    let kept = if kept.is_empty() {
+        String::new()
     } else {
-        '?'
+        format!("{kept}&")
     };
     format!(
-        "{api}{joiner}t=search&limit={LIMIT}&q={}&apikey={}",
+        "{api}?{kept}t=search&limit={LIMIT}&q={}&apikey={}",
         encode(query),
         encode(key)
     )
@@ -94,7 +97,11 @@ pub(crate) fn parse(text: &str, indexer: &str) -> Result<Vec<Found>, String> {
             .attribute("description")
             .or_else(|| root.attribute("code"))
             .unwrap_or("an error");
-        return Err(format!("the indexer said: {said}"));
+        // What it says may quote an address with a key in it.
+        return Err(format!(
+            "the indexer said: {}",
+            crate::format::mask_addresses(said)
+        ));
     }
     let channel = root
         .children()
@@ -288,6 +295,12 @@ mod tests {
     fn an_indexer_error_is_said() {
         let error = parse(r#"<error code="100" description="Invalid API Key"/>"#, "x").unwrap_err();
         assert!(error.contains("Invalid API Key"));
+        let error = parse(
+            r#"<error description="bad http://t/announce?passkey=SECRET"/>"#,
+            "x",
+        )
+        .unwrap_err();
+        assert!(!error.contains("SECRET"), "{error}");
         assert!(parse("not xml", "x").is_err());
     }
 
@@ -298,6 +311,7 @@ mod tests {
             "http://h:9696/3/api?t=search&limit=100&q=a%26b&apikey=k%20y"
         );
         assert!(search_url("http://h/api", "k", "q").starts_with("http://h/api?t=search"));
+        assert!(search_url("http://h/3?x=1", "k", "q").starts_with("http://h/3/api?x=1&t=search"));
     }
 
     #[test]

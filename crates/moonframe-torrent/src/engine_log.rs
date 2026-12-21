@@ -82,9 +82,10 @@ impl Log {
         }
     }
 
-    /// The path that reads the open log past what is kept.
+    /// The path that reads the open log from the last line kept: it comes
+    /// back first unless the engine restarted and counts lines afresh.
     fn path(&self) -> String {
-        let last = self.lines().back().map_or(-1, |line| line.id);
+        let last = self.lines().back().map_or(-1, |line| line.id - 1);
         if self.peers_shown {
             format!("log/peers?last_known_id={last}")
         } else {
@@ -94,51 +95,65 @@ impl Log {
         }
     }
 
-    /// Keep what `answer` (a read of [`Self::path`]) holds.
-    fn take(&mut self, answer: &Value) {
+    /// Keep what `answer` (a read of [`Self::path`]) holds. False when
+    /// the engine restarted: the lines kept are dropped, to read afresh.
+    fn take(&mut self, answer: &Value) -> bool {
         let peers = self.peers_shown;
+        let read: Vec<Line> = answer
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|entry| Self::line(entry, peers))
+            .collect();
         let lines = if peers {
             &mut self.peers
         } else {
             &mut self.main
         };
         let last = lines.back().map_or(-1, |line| line.id);
-        for entry in answer.as_array().into_iter().flatten() {
-            let id = entry["id"].as_i64().unwrap_or(-1);
-            if id <= last {
-                continue;
-            }
-            let (level, text) = if peers {
-                let ip = entry["ip"].as_str().unwrap_or("");
-                let what = if entry["blocked"] == true {
-                    "blocked"
-                } else {
-                    "banned"
-                };
-                let reason = entry["reason"].as_str().unwrap_or("");
-                let text = if reason.is_empty() {
-                    format!("{ip} was {what}")
-                } else {
-                    format!("{ip} was {what}: {reason}")
-                };
-                (4, text)
-            } else {
-                let level = entry["type"]
-                    .as_u64()
-                    .and_then(|t| u8::try_from(t).ok())
-                    .filter(|t| LEVELS.iter().any(|(bit, _)| bit == t))
-                    .unwrap_or(1);
-                (level, entry["message"].as_str().unwrap_or("").to_owned())
-            };
-            lines.push_back(Line {
-                id,
-                time: entry["timestamp"].as_i64().unwrap_or(0),
-                level,
-                text: format::mask_addresses(&text),
-            });
+        if let Some(kept) = lines.back()
+            && read.iter().find(|line| line.id >= kept.id) != Some(kept)
+        {
+            lines.clear();
+            return false;
         }
+        lines.extend(read.into_iter().filter(|line| line.id > last));
         let excess = lines.len().saturating_sub(KEPT);
         lines.drain(..excess);
+        true
+    }
+
+    /// One entry of a read of the main or the peers log.
+    fn line(entry: &Value, peers: bool) -> Line {
+        let id = entry["id"].as_i64().unwrap_or(-1);
+        let (level, text) = if peers {
+            let ip = entry["ip"].as_str().unwrap_or("");
+            let what = if entry["blocked"] == true {
+                "blocked"
+            } else {
+                "banned"
+            };
+            let reason = entry["reason"].as_str().unwrap_or("");
+            let text = if reason.is_empty() {
+                format!("{ip} was {what}")
+            } else {
+                format!("{ip} was {what}: {reason}")
+            };
+            (4, text)
+        } else {
+            let level = entry["type"]
+                .as_u64()
+                .and_then(|t| u8::try_from(t).ok())
+                .filter(|t| LEVELS.iter().any(|(bit, _)| bit == t))
+                .unwrap_or(1);
+            (level, entry["message"].as_str().unwrap_or("").to_owned())
+        };
+        Line {
+            id,
+            time: entry["timestamp"].as_i64().unwrap_or(0),
+            level,
+            text: format::mask_addresses(&text),
+        }
     }
 
     fn view(&mut self, change: &Value) {
@@ -266,19 +281,27 @@ impl Provider {
             };
         }
         log.read_at = Some(Instant::now());
-        match client.get_json(&log.path()) {
-            Ok(answer) => {
-                log.error = None;
-                log.take(&answer);
-            },
-            Err(failure) => log.error = Some(format::mask_addresses(&failure.to_string())),
+        // A second read when the first finds the engine restarted.
+        for _ in 0..2 {
+            match client.get_json(&log.path()) {
+                Ok(answer) => {
+                    log.error = None;
+                    if log.take(&answer) {
+                        break;
+                    }
+                },
+                Err(failure) => {
+                    log.error = Some(format::mask_addresses(&failure.to_string()));
+                    break;
+                },
+            }
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
 
@@ -307,7 +330,7 @@ mod tests {
         log.take(&answer);
         log.take(&answer);
         assert_eq!(log.main.len(), 2);
-        assert!(log.path().ends_with("last_known_id=1"));
+        assert!(log.path().ends_with("last_known_id=0"));
         let shown = rows(&log);
         assert!(shown[0].starts_with("http://t.example/announce?passkey=••••••"));
         assert_eq!(shown[1], "Riptide started");
@@ -316,6 +339,26 @@ mod tests {
         log.view(&json!({ "level": "warning", "query": "STARTED" }));
         assert_eq!(rows(&log), ["Riptide started"]);
         assert_eq!(log.page(), log.page());
+    }
+
+    #[test]
+    fn a_restarted_engine_is_read_afresh() {
+        let mut log = Log::default();
+        let line =
+            |id: i64, text: &str| json!({ "id": id, "message": text, "timestamp": 1, "type": 1 });
+        assert!(log.take(&json!([line(0, "a"), line(1, "b"), line(2, "c")])));
+        assert!(log.path().ends_with("last_known_id=1"));
+        // The same engine: the last line kept comes back first.
+        assert!(log.take(&json!([line(2, "c"), line(3, "d")])));
+        assert_eq!(log.main.len(), 4);
+        // Restarted with more lines than before: line 3 says something else.
+        assert!(!log.take(&json!([line(3, "started again"), line(4, "e")])));
+        assert!(log.main.is_empty());
+        assert!(log.path().ends_with("last_known_id=-1"));
+        assert!(log.take(&json!([line(0, "x")])));
+        // Restarted with fewer: nothing comes back.
+        assert!(!log.take(&json!([])));
+        assert!(log.main.is_empty());
     }
 
     #[test]

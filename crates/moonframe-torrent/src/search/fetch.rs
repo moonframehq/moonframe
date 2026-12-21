@@ -52,6 +52,8 @@ pub(crate) fn spawn(
 
 /// Why a request was refused: a remote indexer's link led here.
 const LED_HERE: &str = "an indexer elsewhere pointed to this computer or its network";
+/// Why a request was refused: with the guard on, IPv4 alone may go.
+const NO_IPV4: &str = "no IPv4 address: with the VPN guard on, only IPv4 goes through the VPN";
 
 fn get(url: &str, exit: &Exit, local: bool) -> Result<Answer, String> {
     let config = ureq::Agent::config_builder()
@@ -67,7 +69,12 @@ fn get(url: &str, exit: &Exit, local: bool) -> Result<Answer, String> {
     let agent = ureq::Agent::with_parts(
         config,
         ureq::unversioned::transport::DefaultConnector::default(),
-        Guarded { local },
+        // With the guard on, IPv4 alone: the route checked is IPv4's, and
+        // an IPv6 default route may still be the home connection.
+        Guarded {
+            local,
+            ipv4_only: exit.is_some(),
+        },
     );
     let mut url = url.to_owned();
     for _ in 0..=REDIRECTS {
@@ -76,7 +83,9 @@ fn get(url: &str, exit: &Exit, local: bool) -> Result<Answer, String> {
         }
         allowed(&url, exit)?;
         let mut response = agent.get(&url).call().map_err(|e| match e {
-            ureq::Error::Io(io) if io.to_string() == LED_HERE => LED_HERE.to_owned(),
+            ureq::Error::Io(io) if [LED_HERE, NO_IPV4].contains(&io.to_string().as_str()) => {
+                io.to_string()
+            },
             e => crate::format::mask_addresses(&e.to_string()),
         })?;
         let status = response.status();
@@ -108,18 +117,35 @@ fn get(url: &str, exit: &Exit, local: bool) -> Result<Answer, String> {
 
 /// `next` from a Location header, made absolute against `from`.
 fn absolute(from: &str, next: &str) -> String {
-    if next.contains("://") {
+    let next = next.split('#').next().unwrap_or("");
+    let scheme_end = next.find("://");
+    if scheme_end.is_some_and(|end| next[..end].chars().all(|c| c.is_ascii_alphabetic())) {
         return next.to_owned();
     }
     let Some((scheme, rest)) = from.split_once("://") else {
         return next.to_owned();
     };
+    // `//host/path`: another server, the same scheme.
+    if let Some(network) = next.strip_prefix("//") {
+        return format!("{scheme}://{network}");
+    }
+    let rest = rest.split('#').next().unwrap_or(rest);
     let authority = rest.split(['/', '?']).next().unwrap_or(rest);
+    let path = rest[authority.len()..].split('?').next().unwrap_or("");
+    let path = if path.is_empty() {
+        "/"
+    } else {
+        path
+    };
     if next.starts_with('/') {
         format!("{scheme}://{authority}{next}")
+    } else if next.starts_with('?') {
+        format!("{scheme}://{authority}{path}{next}")
+    } else if next.is_empty() {
+        format!("{scheme}://{authority}{path}")
     } else {
-        let folder = from.rsplit_once('/').map_or(from, |(folder, _)| folder);
-        format!("{folder}/{next}")
+        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+        format!("{scheme}://{authority}{folder}/{next}")
     }
 }
 
@@ -221,6 +247,7 @@ fn private_v6(ip: Ipv6Addr) -> bool {
 #[derive(Debug)]
 struct Guarded {
     local: bool,
+    ipv4_only: bool,
 }
 
 impl ureq::unversioned::resolver::Resolver for Guarded {
@@ -232,15 +259,22 @@ impl ureq::unversioned::resolver::Resolver for Guarded {
     ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
         use ureq::unversioned::resolver::DefaultResolver;
         let found = DefaultResolver::default().resolve(uri, config, timeout)?;
-        if self.local {
-            return Ok(found);
-        }
         let mut kept = self.empty();
-        for address in found.iter().filter(|a| !nearby_ip(a.ip())) {
-            kept.push(*address);
+        let mut led_here = false;
+        for address in found.iter() {
+            if !self.local && nearby_ip(address.ip()) {
+                led_here = true;
+            } else if !self.ipv4_only || address.is_ipv4() {
+                kept.push(*address);
+            }
         }
         if kept.is_empty() {
-            return Err(ureq::Error::Io(std::io::Error::other(LED_HERE)));
+            let why = if led_here {
+                LED_HERE
+            } else {
+                NO_IPV4
+            };
+            return Err(ureq::Error::Io(std::io::Error::other(why)));
         }
         Ok(kept)
     }
@@ -322,5 +356,15 @@ mod tests {
         assert_eq!(absolute("http://h:1/a/b?x", "/c"), "http://h:1/c");
         assert_eq!(absolute("http://h/a/b", "c"), "http://h/a/c");
         assert_eq!(absolute("http://h/a", "https://o/x"), "https://o/x");
+        assert_eq!(
+            absolute("https://i/a/b", "//cdn/f.torrent"),
+            "https://cdn/f.torrent"
+        );
+        assert_eq!(
+            absolute("http://h/a/dl?id=1", "?id=2"),
+            "http://h/a/dl?id=2"
+        );
+        assert_eq!(absolute("http://h", "f"), "http://h/f");
+        assert_eq!(absolute("http://h/a#x", "/b#y"), "http://h/b");
     }
 }

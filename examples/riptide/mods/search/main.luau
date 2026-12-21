@@ -5,7 +5,8 @@
 -- VPN guard apply as to any other add.
 --
 -- The provider keeps the indexers' API keys and the results' links: the
--- key field sends each edit to it alone (a secret input), and the page
+-- key and address fields send each edit to it alone (a pasted address
+-- may hold its key; the key is a secret input), and the page
 -- only ever shows names, counts and masked addresses. What asks an
 -- indexer or adds goes straight to the provider from the control clicked,
 -- never from `update` (another mod could make it send).
@@ -61,7 +62,7 @@ local function indexers_column(state: State, page: any)
 			icon_button { icon = "trash-2", tooltip = "Remove the indexer", size = "small", tone = "danger", msg = { search_remove_indexer = indexer.id }, to = PROVIDER },
 		})
 	end
-	local can_add = state.url ~= ""
+	local can_add = page.url_typed == true
 	local history: { [any]: any } = { gap = "none" }
 	for _, query in page.history do
 		table.insert(history, ui.item { query, msg = { search = query }, to = PROVIDER })
@@ -80,7 +81,7 @@ local function indexers_column(state: State, page: any)
 					label_width = 64,
 					rows = {
 						{ label = "Name", control = ui.input { id = `indexer-name-{state.generation}`, change = "name", placeholder = "Prowlarr", grow = true } },
-						{ label = "Address", control = ui.input { id = `indexer-url-{state.generation}`, change = "url", placeholder = "http://localhost:9696/1/api", mono = true, grow = true } },
+						{ label = "Address", control = ui.input { id = `indexer-url-{state.generation}`, change = { indexer_url = true }, to = PROVIDER, placeholder = "http://localhost:9696/1/api", mono = true, grow = true } },
 						{ label = "API key", control = ui.input { id = `indexer-key-{state.generation}`, secret = true, change = { indexer_key = true }, to = PROVIDER, grow = true } },
 					},
 				},
@@ -90,7 +91,7 @@ local function indexers_column(state: State, page: any)
 					small = true,
 					variant = "outline",
 					disabled = not can_add,
-					msg = if can_add then { search_indexer = { name = state.name, url = state.url } } else nil,
+					msg = if can_add then { search_indexer = { name = state.name } } else nil,
 					to = if can_add then PROVIDER else nil,
 				},
 				ui.text { "Indexers away from this computer and its network are asked only through the VPN while the guard is on.", tone = "muted", size = "small", wrap = true },
@@ -210,7 +211,7 @@ return mod<<State>> {
 	title = "Search",
 
 	init = function()
-		return { name = "", url = "", generation = 0 }
+		return { name = "", generation = 0 }
 	end,
 
 	update = function(state, msg)
@@ -218,7 +219,7 @@ return mod<<State>> {
 			local acted = msg.value and msg.value.acted
 			if acted and acted.seq ~= state.acted then
 				if state.acted ~= nil and acted.kind == "search_indexer" then
-					state.name, state.url = "", ""
+					state.name = ""
 					state.generation += 1
 				end
 				state.acted = acted.seq
@@ -236,8 +237,6 @@ return mod<<State>> {
 				end
 			elseif msg.msg == "name" then
 				state.name = msg.value or ""
-			elseif msg.msg == "url" then
-				state.url = msg.value or ""
 			elseif msg.msg == "filter-name" then
 				return state, view { name = msg.value or "" }
 			elseif msg.msg == "filter-seeds" then

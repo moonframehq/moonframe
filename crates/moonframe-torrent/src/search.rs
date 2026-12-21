@@ -8,17 +8,20 @@
 //! the provider: the page shows names, counts and masked addresses only.
 //! qBittorrent's Python search plugins are left out on purpose.
 //!
-//! Messages: `indexer_key = true, value` (the key typed, from a secret
-//! input); `search_indexer = { name, url }` adds one with that key;
+//! Messages: `indexer_key = true, value` and `indexer_url = true, value`
+//! (the key and address typed, sent here alone, as either may hold a
+//! key); `search_indexer = { name }` adds one with them;
 //! `search_remove_indexer = id`; `search_toggle_indexer = id`;
 //! `search_text = true, value` (the words typed); `search = "words"` (or
 //! `true`: those typed, or the `value` sent with it) opens a tab; `search_add = id` (a result of the open tab);
 //! `search_clear_history = true`; and, from any mod, `search_view = { tab?,
 //! close?, sort?, name?, min_seeds?, min_size?, max_size? }` (sizes in GB).
 
+// keep-sorted start
 mod fetch;
 mod indexers;
 mod torznab;
+// keep-sorted end
 
 use {
     crate::{Provider, format, now, vpn},
@@ -41,6 +44,8 @@ pub(crate) struct Search {
     saved: Option<Saved>,
     /// The key typed for the next indexer added.
     key: String,
+    /// The address typed for it: a pasted one may hold its key.
+    url: String,
     /// The words typed in the search field.
     typed: String,
     tabs: Vec<Tab>,
@@ -328,6 +333,7 @@ impl Search {
             "indexers": saved.map_or(Value::Array(Vec::new()), Saved::json),
             "history": saved.map(|s| s.history.clone()).unwrap_or_default(),
             "key_typed": !self.key.is_empty(),
+            "url_typed": !self.url.is_empty(),
             "tabs": tabs,
             "open": open,
             "fetching": !self.adding.is_empty(),
@@ -366,20 +372,23 @@ impl Provider {
         let result = if message.get("indexer_key").is_some() {
             search.key = message["value"].as_str().unwrap_or("").trim().to_owned();
             Ok(None)
+        } else if message.get("indexer_url").is_some() {
+            search.url = message["value"].as_str().unwrap_or("").trim().to_owned();
+            Ok(None)
         } else if let Some(add) = message.get("search_indexer") {
             let key = std::mem::take(&mut search.key);
-            let text = |k: &str| add[k].as_str().unwrap_or("").to_owned();
+            let url = std::mem::take(&mut search.url);
+            let name = add["name"].as_str().unwrap_or("").to_owned();
             let saved = search.saved();
-            let result = saved
-                .add(&text("name"), &text("url"), key.clone())
-                .and_then(|()| {
-                    saved.save().inspect_err(|_| {
-                        saved.indexers.pop();
-                    })
-                });
+            let result = saved.add(&name, &url, key.clone()).and_then(|()| {
+                saved.save().inspect_err(|_| {
+                    saved.indexers.pop();
+                })
+            });
             if result.is_err() {
                 // Kept, to fix the address and try again.
                 search.key = key;
+                search.url = url;
             }
             result.map(|()| Some("Indexer added"))
         } else if let Some(id) = message["search_remove_indexer"].as_u64() {
