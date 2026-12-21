@@ -58,6 +58,9 @@ fn get(url: &str, exit: &Exit, local: bool) -> Result<Answer, String> {
         .max_redirects(0)
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(20)))
+        // Never a proxy from the environment: the resolver would check the
+        // proxy's address, not the indexer's, and the route would be its.
+        .proxy(None)
         .build();
     // The addresses checked are the ones connected to: a name cannot
     // resolve to one address for the check and another for the request.
@@ -189,15 +192,28 @@ fn private_v4(ip: Ipv4Addr) -> bool {
         || (a == 100 && (64..128).contains(&b))
 }
 
+/// Anything but global unicast (2000::/3) is near; so is an IPv4 address
+/// carried inside one (NAT64, 6to4, Teredo, the old `::a.b.c.d`) that is.
 fn private_v6(ip: Ipv6Addr) -> bool {
-    let first = ip.segments()[0];
-    // `::a.b.c.d`, the old IPv4-compatible form.
-    let compatible = ip.segments()[..6].iter().all(|s| *s == 0);
-    ip.is_loopback()
+    let s = ip.segments();
+    let bits = ip.to_bits();
+    let low = |shift: u32| Ipv4Addr::from_bits((bits >> shift) as u32);
+    let compatible = s[..6].iter().all(|x| *x == 0);
+    let nat64 = s[0] == 0x64 && s[1] == 0xff9b && (s[2..6] == [0; 4] || s[2] == 1);
+    let carried = if compatible || nat64 {
+        Some(low(0))
+    } else if s[0] == 0x2002 {
+        Some(low(80))
+    } else if s[0] == 0x2001 && s[1] == 0 {
+        // Teredo: the client's address, inverted.
+        Some(Ipv4Addr::from_bits(!(bits as u32)))
+    } else {
+        None
+    };
+    (s[0] & 0xe000) != 0x2000 && carried.is_none()
+        || ip.is_loopback()
         || ip.is_unspecified()
-        || (first & 0xfe00) == 0xfc00
-        || (first & 0xffc0) == 0xfe80
-        || (compatible && private_v4(Ipv4Addr::from_bits(ip.to_bits() as u32)))
+        || carried.is_some_and(private_v4)
 }
 
 /// The system's resolver, keeping only the addresses this request may
@@ -279,7 +295,22 @@ mod tests {
         ] {
             assert!(nearby_ip(ip.parse().unwrap()), "{ip}");
         }
-        for ip in ["8.8.8.8", "2001:4860::8888", "::ffff:8.8.8.8"] {
+        for ip in [
+            "64:ff9b::7f00:1",
+            "2002:c0a8:101::1",
+            "fec0::1",
+            "ff02::1",
+            "2001:0:0:0:0:0:f5ff:fffe",
+        ] {
+            assert!(nearby_ip(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in [
+            "8.8.8.8",
+            "2001:4860::8888",
+            "::ffff:8.8.8.8",
+            "64:ff9b::808:808",
+            "2002:808:808::1",
+        ] {
             assert!(!nearby_ip(ip.parse().unwrap()), "{ip}");
         }
         assert!(host_nearby("http://192.168.1.2:9696/api"));
