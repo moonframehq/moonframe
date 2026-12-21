@@ -31,6 +31,7 @@ local MENUS: { { title: string, items: { any } } } = {
 		{ label = "Library", msg = { activity = "library" }, shortcut = "secondary-4" },
 		{ label = "Automation", msg = { activity = "automation" }, shortcut = "secondary-5" },
 		{ label = "Servers", msg = { activity = "servers" }, shortcut = "secondary-6" },
+		{ label = "Statistics", msg = { activity = "statistics" }, shortcut = "secondary-7" },
 		"-",
 		{ label = "Show or Hide the Filters", msg = "toggle-left", shortcut = "secondary-s" },
 		{ label = "Show or Hide the Details", msg = "toggle-bottom", shortcut = "secondary-i" },
@@ -53,6 +54,7 @@ local PAGES = {
 	{ id = "library", icon = "hard-drive", tooltip = "Library" },
 	{ id = "automation", icon = "workflow", tooltip = "Automation" },
 	{ id = "servers", icon = "server", tooltip = "Servers" },
+	{ id = "statistics", icon = "chart-line", tooltip = "Statistics" },
 }
 
 type State = {

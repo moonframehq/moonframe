@@ -27,6 +27,8 @@ const OPEN: &[&str] = &[
     "review",
     "select",
     "sort",
+    "stats_period",
+    "stats_pin",
     "tab",
     // keep-sorted end
 ];
@@ -45,6 +47,7 @@ const ACTED: &[&str] = &[
     "save_rule",
     "server",
     "set_category",
+    "stats_export",
     "tags",
     // keep-sorted end
 ];

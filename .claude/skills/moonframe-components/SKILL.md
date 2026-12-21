@@ -3562,6 +3562,7 @@ A whole mod using it, with state: `app/components/demos/route-map.luau`.
 
 | Prop | Meaning |
 | --- | --- |
+| `bands` | shaded spans behind the lines: { from, to (samples, from 1, both included), color? } (a gap, a picked span) |
 | `event` | key of the message a click on the plot sends, default "pin": { pin = index } |
 | `height` | the plot's height in pixels (default 180) |
 | `labels` | time-axis labels: { index (the sample, from 1), text } |
@@ -3576,7 +3577,7 @@ A whole mod using it, with state: `app/components/demos/route-map.luau`.
 | `unit` | after each value (default "%") |
 | `width` | the plot's width in pixels (default 640); the axis adds 50 |
 
-**Styles:** `.series-chart` `.series-chart-cross` `.series-chart-dash` `.series-chart-dot` `.series-chart-grid` `.series-chart-hit` `.series-chart-hit:hover` `.series-chart-key` `.series-chart-legend` `.series-chart-tick` `.series-chart-tip` `.series-chart-tip-row` `.series-chart-tip-title`
+**Styles:** `.series-chart` `.series-chart-band` `.series-chart-cross` `.series-chart-dash` `.series-chart-dot` `.series-chart-grid` `.series-chart-hit` `.series-chart-hit:hover` `.series-chart-key` `.series-chart-legend` `.series-chart-tick` `.series-chart-tip` `.series-chart-tip-row` `.series-chart-tip-title`
 
 ```lua
 local series_chart = use "series-chart"

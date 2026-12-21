@@ -1,6 +1,7 @@
 -- The selected torrent's details, under the list: General, Trackers (their
--- passkeys hidden), Peers and Files. The torrent provider fetches only the
--- open tab's list, every two seconds while it shows.
+-- passkeys hidden), Peers, Files and Speed (its graph, from the provider's
+-- statistics). The torrent provider fetches only the open tab's list, every
+-- two seconds while it shows.
 
 local checkbox = use "checkbox"
 local empty_state = use "empty-state"
@@ -8,6 +9,7 @@ local key_values = use "key-values"
 local loading = use "loading"
 local pill = use "pill"
 local progress = use "progress"
+local speed = use "riptide-speed"
 local table_view = use "table"
 local tabs = use "tabs"
 
@@ -16,6 +18,7 @@ local TABS = {
 	{ closable = false, id = "trackers", label = "Trackers", icon = "network" },
 	{ closable = false, id = "peers", label = "Peers", icon = "users" },
 	{ closable = false, id = "files", label = "Files", icon = "folder" },
+	{ closable = false, id = "speed", label = "Speed", icon = "activity" },
 }
 
 -- A click on a file's priority steps to the next: qBittorrent's numbers.
@@ -162,6 +165,9 @@ return mod {
 			body = trackers(selected.trackers)
 		elseif tab == "peers" then
 			body = peers(selected.peers)
+		elseif tab == "speed" then
+			local s = selected.speed
+			body = ui.column { grow = true, scroll = true, style = { padding = { 10, 14 } }, speed { chart = s.chart, period = s.period, width = 760, height = 120 } }
 		else
 			body = files(selected.files, selected.id)
 		end

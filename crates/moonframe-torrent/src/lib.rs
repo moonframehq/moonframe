@@ -33,6 +33,7 @@
 //!   label, value } }, trackers, files, peers }` (only the open tab's list
 //!   is fetched; tracker addresses have their passkeys hidden)
 //!
+//! - `statistics` and `selected.speed`: the speed history (see `stats.rs`)
 //! - `notices`: what the last actions came to, newest last, each `{ id,
 //!   level (success, error), title, body }`; each goes after a few seconds
 //!
@@ -83,6 +84,7 @@ mod publication;
 mod qbit;
 mod rss;
 mod servers;
+mod stats;
 mod storage;
 mod sync;
 mod tools;
@@ -166,6 +168,7 @@ struct Provider {
     /// Cross-seeds being checked, and when each was added: started once
     /// every piece is there.
     cross_seeds: Vec<(String, Instant)>,
+    stats: stats::Stats,
     #[cfg(feature = "native")]
     migration: Option<migrate::Migration>,
     /// qBittorrent's Web API, served by the native engine for *arr apps.
@@ -177,6 +180,7 @@ impl Provider {
     fn step(&mut self) {
         self.notices.retain(|notice| notice.at.elapsed() < NOTICE);
         self.refresh();
+        self.record_stats();
         self.guard_tick();
         self.seed_when_created();
         self.finish_cross_seeds();
@@ -408,6 +412,7 @@ impl Native for Provider {
             host.send("automation", Data::String("reset".into()));
         }
         self.step();
+        self.stats.attach(host);
         self.background_notices();
         self.publish(host);
     }
@@ -421,6 +426,9 @@ impl Native for Provider {
         if message.get("feed_url").is_some() {
             self.feed_url = message["value"].as_str().unwrap_or("").trim().to_owned();
             return;
+        }
+        if self.receive_stats(&message) {
+            return self.publish(host);
         }
         if message.get("rss_add_feed").is_some() {
             message["rss_add_feed"] = json!({"url":self.feed_url});
