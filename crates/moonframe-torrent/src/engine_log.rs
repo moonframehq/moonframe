@@ -32,7 +32,7 @@ const LEVELS: [(u8, &str); 4] = [(1, "normal"), (2, "info"), (4, "warning"), (8,
 #[derive(Debug, Clone, PartialEq)]
 struct Line {
     id: i64,
-    /// Unix milliseconds.
+    /// Unix seconds, as qBittorrent gives them.
     time: i64,
     level: u8,
     text: String,
@@ -223,11 +223,11 @@ impl Log {
     }
 }
 
-/// Local date and time of Unix milliseconds.
-fn clock(millis: i64) -> String {
+/// Local date and time of Unix seconds.
+fn clock(seconds: i64) -> String {
     use chrono::TimeZone;
     chrono::Local
-        .timestamp_millis_opt(millis)
+        .timestamp_opt(seconds, 0)
         .single()
         .map(|time| time.format("%Y-%m-%d %H:%M:%S").to_string())
         .unwrap_or_default()
@@ -348,8 +348,11 @@ mod tests {
         let log = &provider.engine_log;
         assert_eq!(log.error, None);
         let first = log.main.front().expect("qBittorrent logs its start");
-        // Milliseconds, as the page's clock takes them.
-        assert!(first.time > 1_000_000_000_000, "{first:?}");
+        // Seconds, as the page's clock takes them.
+        assert!(
+            (1_000_000_000..100_000_000_000).contains(&first.time),
+            "{first:?}"
+        );
         assert!(!first.text.is_empty());
         let read = log.main.len();
         provider.engine_log.read_at = None;

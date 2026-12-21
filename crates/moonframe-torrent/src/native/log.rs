@@ -40,7 +40,7 @@ impl Ring {
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .ok()
-            .and_then(|d| i64::try_from(d.as_millis()).ok())
+            .and_then(|d| i64::try_from(d.as_secs()).ok())
             .unwrap_or(0);
         for line in lines {
             let id = self.next;
