@@ -61,7 +61,10 @@ pub(crate) fn title(by: &str, key: &str, today: &str, yesterday: &str) -> String
 pub(crate) fn before(by: &str, a: &str, b: &str) -> std::cmp::Ordering {
     match by {
         "added" => b.cmp(a),
-        _ => (a.is_empty(), a.to_lowercase()).cmp(&(b.is_empty(), b.to_lowercase())),
+        // The key itself breaks a tie in case, so groups keep their places.
+        _ => (a.is_empty(), a.to_lowercase())
+            .cmp(&(b.is_empty(), b.to_lowercase()))
+            .then_with(|| a.cmp(b)),
     }
 }
 
@@ -86,6 +89,9 @@ mod tests {
         let mut keys = vec!["tv", "", "Movies"];
         keys.sort_by(|a, b| before("category", a, b));
         assert_eq!(keys, ["Movies", "tv", ""]);
+        let mut cased = vec!["tv", "TV", "Tv"];
+        cased.sort_by(|a, b| before("category", a, b));
+        assert_eq!(cased, ["TV", "Tv", "tv"], "a tie in case keeps one order");
         let mut days = vec!["2026-12-01", "2026-12-20", "2026-11-30"];
         days.sort_by(|a, b| before("added", a, b));
         assert_eq!(days, ["2026-12-20", "2026-12-01", "2026-11-30"]);

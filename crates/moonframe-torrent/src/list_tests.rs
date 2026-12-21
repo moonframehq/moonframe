@@ -138,6 +138,39 @@ fn a_drop_sets_the_category_and_a_filter_action_takes_its_torrents() {
     assert_eq!(provider.receive_list(&mut start), None);
     assert_eq!(start["start"].as_array().unwrap().len(), 4);
     assert!(provider.list.menu.is_none(), "an action closes the menu");
+
+    // Removing everything in a filter takes the filter's torrents, not
+    // whatever was checked before.
+    provider.checked.insert(PRELINGER.to_owned());
+    let mut remove = json!({"remove": {"hashes": {"filter": {"kind": "category", "id": "Open movies"}}, "files": false}});
+    assert_eq!(provider.receive_list(&mut remove), None);
+    let hashes = remove["remove"]["hashes"].as_array().unwrap();
+    assert_eq!(hashes.len(), 4);
+    assert!(!hashes.contains(&json!(PRELINGER)));
+    let mut single = json!({"remove": SINTEL});
+    assert_eq!(provider.receive_list(&mut single), None);
+    assert_eq!(
+        single,
+        json!({"remove": SINTEL}),
+        "a plain removal is left alone"
+    );
+}
+
+#[test]
+fn only_a_shown_group_folds() {
+    let mut provider = provider();
+    send(&mut provider, json!({"fold": "group:Open movies"}));
+    assert!(!provider.list.collapsed("Open movies"), "not grouped yet");
+    send(&mut provider, json!({"group": "category"}));
+    send(&mut provider, json!({"fold": "group:no such group"}));
+    assert!(!provider.list.collapsed("no such group"));
+    send(&mut provider, json!({"fold": "group:Open movies"}));
+    assert!(provider.list.collapsed("Open movies"));
+    send(&mut provider, json!({"fold": "group:Open movies"}));
+    assert!(
+        !provider.list.collapsed("Open movies"),
+        "a second fold opens it"
+    );
 }
 
 #[test]

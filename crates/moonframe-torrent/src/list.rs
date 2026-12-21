@@ -15,8 +15,9 @@
 //! A writer's: `drop_on = { kind = "category" | "tag", id }` with the
 //! carried `{ hash }` (sets the category or adds the tag, to every checked
 //! torrent when the dragged one is checked); `start`, `stop`,
-//! `reannounce` or `recheck` `= { filter = { kind, id } }` (everything in
-//! that filter, the search aside).
+//! `reannounce` or `recheck` `= { filter = { kind, id } }`, and `remove =
+//! { hashes = { filter = { kind, id } }, files }` (everything in that
+//! filter, the search and the checked rows aside).
 
 use {
     crate::{Provider, gate, group, model::Torrent, profiles, storage, view},
@@ -53,6 +54,9 @@ pub(crate) const COLUMNS: &[&str] = &[
 /// The columns shown until the user chooses: the first eleven.
 const DEFAULT_COLUMNS: usize = 11;
 
+/// The most folded groups kept, across all groupings.
+const MAX_FOLDED: usize = 256;
+
 #[derive(Default)]
 pub(crate) struct List {
     file: Option<PathBuf>,
@@ -84,7 +88,7 @@ impl List {
             group: Some(text("group"))
                 .filter(|by| group::known(by))
                 .unwrap_or_default(),
-            collapsed: words("collapsed").into_iter().collect(),
+            collapsed: words("collapsed").into_iter().take(MAX_FOLDED).collect(),
             columns: Vec::new(),
             then: Some(text("then_sort"))
                 .filter(|key| COLUMNS.contains(&key.as_str()))
@@ -195,11 +199,18 @@ impl Provider {
             .and_then(Value::as_str)
             .and_then(|id| id.strip_prefix(group::PREFIX))
         {
+            // Only a group the list shows folds, and only so many: any mod
+            // may send this, and the set is saved.
             let folded = format!("{}:{key}", self.list.group);
-            if !self.list.collapsed.remove(&folded) {
+            if self.list.collapsed.remove(&folded) {
+                save = true;
+            } else if self.list.collapsed.len() < MAX_FOLDED
+                && !self.list.group.is_empty()
+                && !self.group_members(key).is_empty()
+            {
                 self.list.collapsed.insert(folded);
+                save = true;
             }
-            save = true;
             handled = true;
         }
         if let Some(keys) = message.get("columns").and_then(Value::as_array) {
@@ -284,11 +295,23 @@ impl Provider {
         None
     }
 
-    /// `start = { filter = { kind, id } }` and the like: every torrent in
-    /// the filter, whatever the search.
+    /// `start = { filter = { kind, id } }` and the like, or `remove = {
+    /// hashes = { filter }, files }`: every torrent in the filter, whatever
+    /// the search or the checked rows.
     fn expand_filter(&self, message: &mut Value) {
-        for key in ["start", "stop", "reannounce", "recheck"] {
-            let Some(filter) = message.get(key).and_then(|v| v.get("filter")) else {
+        for key in ["start", "stop", "reannounce", "recheck", "remove"] {
+            let Some(value) = message.get_mut(key) else {
+                continue;
+            };
+            let target = if key == "remove" {
+                value.get_mut("hashes")
+            } else {
+                Some(value)
+            };
+            let Some(target) = target else {
+                continue;
+            };
+            let Some(filter) = target.get("filter") else {
                 continue;
             };
             let kind = filter["kind"].as_str().unwrap_or("status").to_owned();
@@ -301,7 +324,7 @@ impl Provider {
                 .filter(|t| view::in_filter(&self.data, &kind, &id, t))
                 .map(|t| t.hash.as_str())
                 .collect();
-            message[key] = json!(hashes);
+            *target = json!(hashes);
         }
     }
 

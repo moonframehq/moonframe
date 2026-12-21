@@ -280,9 +280,21 @@ end
 
 -- A batch stays in Rust. A single context-menu target is pinned by hash,
 -- so sorting or filtering cannot redirect the action to another torrent.
+-- Everything in a filter is pinned by the filter: the provider lists its
+-- torrents when the removal arrives. The dialog waits until the provider
+-- shows that filter, so its name and warning are the filter's.
 local function targets(data: any, panel: any): any
 	local ids = panel and panel.hashes
 	local selection = data.selection
+	if panel and panel.filter then
+		local choice = data.choice
+		local shown = choice and choice.filter.kind == panel.filter.kind
+			and choice.filter.id == panel.filter.id and choice.query == ""
+		if shown and selection then
+			return { hashes = { filter = panel.filter }, name = selection.name, risk = selection.risk, valid = true }
+		end
+		return { hashes = {}, name = "", risk = 0, valid = false }
+	end
 	if selection and (not ids or (ids.batch and ids.batch == selection.hashes.batch)
 		or (ids[1] and #ids == 1 and ids[1] == selection.hashes[1])) then
 		return { hashes = selection.hashes, name = selection.name, risk = selection.risk, valid = true }
@@ -430,8 +442,12 @@ return mod<<State>> {
 		end
 		if type(msg) == "table" then
 			if msg.panel then
-				state.panel = { kind = msg.panel, hashes = msg.hashes, index = msg.index, old = msg.old, draft = {} }
+				state.panel = { kind = msg.panel, hashes = msg.hashes, index = msg.index, old = msg.old, filter = msg.filter, draft = {} }
 				state.delete_files = false
+				if msg.filter then
+					-- The provider clears the search to show the whole filter.
+					state.query = ""
+				end
 			elseif msg.retry_add then
 				retry(state, msg.retry_add)
 			elseif msg.edit and state.panel then
@@ -554,7 +570,7 @@ return mod<<State>> {
 		local panel = state.panel
 		local subject = panel and torrent_data and targets(torrent_data, panel)
 		local editor
-		if panel and subject and (not panel.hashes or subject.valid) then
+		if panel and subject and (not (panel.hashes or panel.filter) or subject.valid) then
 			if panel.kind == "remove" then
 				editor = remove_question(state, subject)
 			else

@@ -44,10 +44,11 @@ return mod<<State>> {
 		if type(msg) == "table" and msg.toggle then
 			state.folded[msg.toggle] = not state.folded[msg.toggle]
 		elseif type(msg) == "table" and msg.remove_all then
-			-- Check what the filter lists, then the toolbar's dialog asks.
+			-- Show and check what the filter lists, then the toolbar's dialog
+			-- asks, pinned to the filter rather than to the checked rows.
 			return state, {
 				{ to = PROVIDER, msg = { check_filter = msg.remove_all, menu = false } },
-				{ to = "toolbar", msg = "remove" },
+				{ to = "toolbar", msg = { panel = "remove", filter = msg.remove_all } },
 			}
 		end
 		return state
