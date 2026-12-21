@@ -20,12 +20,21 @@ import time
 from base_session import connect_river, environment, guest_mode, log
 
 
+@dataclass(frozen=True)
+class App:
+    argv: list[str]
+    markers: tuple[bytes, ...]
+
+
 PYTHON = ("/usr/bin/python3", "-Bu")
+MAX_APPS = 3
 # Snapshot order matches the launcher. No arguments come from the socket.
 APPS = {
-    "notes": [*PYTHON, "/opt/meridian/apps.py", "notes"],
-    "files": [*PYTHON, "/opt/meridian/apps.py", "files"],
-    "tasks": [*PYTHON, "/opt/meridian/tasks.py"],
+    "notes": App([*PYTHON, "/opt/meridian/apps.py", "notes"], (b"RESTORED", b"SAVED")),
+    "files": App([*PYTHON, "/opt/meridian/apps.py", "files"], (b"RESTORED",)),
+    "tasks": App([*PYTHON, "/opt/meridian/tasks.py"], (b"RESTORED", b"SAVED")),
+    "convert": App([*PYTHON, "/opt/meridian/render.py", "convert"], (b"UPDATED",)),
+    "tally": App([*PYTHON, "/opt/meridian/render.py", "tally"], (b"UPDATED",)),
 }
 READ = selectors.EVENT_READ
 WRITE = selectors.EVENT_WRITE
@@ -126,6 +135,7 @@ class Child:
     window: int | None = None
     drawn: bool = False
     ready: bool = False
+    pending_updates: int = 0
     deadline: float | None = None
     timed_out: bool = False
 
@@ -233,9 +243,12 @@ class Session:
                        dict(self.gtk, MERIDIAN_FD=str(fd)), pass_fds=(fd,))
         self.publish()
 
+    def occupied(self):
+        # Reserve a tile from admission through reap and WM cleanup.
+        return [name for name in APPS if name in self.children or name in self.queued]
+
     def publish(self, notice=""):
-        running = [name for name in APPS if name in self.children]
-        self.outgoing = json.dumps(dict(running=running, notice=notice),
+        self.outgoing = json.dumps(dict(running=self.occupied(), notice=notice),
                                    separators=(",", ":")).encode()
         self.flush()
 
@@ -258,7 +271,7 @@ class Session:
         if not action or not self.children["shell"].ready:
             self.publish("Request rejected")
         elif action == "shutdown":
-            if self.queued or any(app in self.children for app in APPS):
+            if self.occupied():
                 self.publish("Close open apps before shutting down")
                 return
             self.closing = True
@@ -269,20 +282,24 @@ class Session:
             send_signal(self.children["shell"].process, signal.SIGTERM)
         elif action in self.children or action in self.queued:
             self.publish("Already open")
+        elif len(self.occupied()) >= MAX_APPS:
+            self.publish("Close an app to open another")
         else:
             self.queued.append(action)
-            self.launch()
+            if not self.launch():
+                self.publish()
 
     def launch(self):
+        """Return whether an attempted launch published a fresh snapshot."""
         # Serialize startup only. The WM trace has creation IDs but no app
         # names. Once mapped, all apps can run and close independently.
         if not self.queued or any(name in APPS and not child.ready
                                   for name, child in self.children.items()):
-            return
+            return False
         while self.queued:
             name = self.queued.pop(0)
             try:
-                child = self.start(name, APPS[name], self.gtk)
+                child = self.start(name, APPS[name].argv, self.gtk)
             except OSError:
                 if name in self.children:
                     raise
@@ -290,7 +307,8 @@ class Session:
                 continue
             child.deadline = time.monotonic() + 60
             self.publish()
-            return
+            break
+        return True
 
     def trace(self, line):
         window = self.windows.trace(line)
@@ -315,9 +333,14 @@ class Session:
                 self.trace(line)
             elif line == b"READY":
                 child.drawn = True
-            elif ((line == b"RESTORED" and name in APPS)
-                  or (line == b"SAVED" and name in ("notes", "tasks"))):
-                print("M10", name.upper(), line.decode("ascii"), flush=True)
+            elif name in APPS and line in APPS[name].markers:
+                # The renderer and WM use independent pipes. An action can
+                # follow READY in this read before we see the WM render.
+                if line == b"UPDATED" and not child.ready:
+                    if child.drawn:
+                        child.pending_updates += 1
+                else:
+                    print("M10", name.upper(), line.decode("ascii"), flush=True)
 
     def progress(self):
         wm = self.windows
@@ -363,6 +386,9 @@ class Session:
                     print("M10 READY", flush=True)
                 else:
                     print("M10", name.upper(), "READY", flush=True)
+                    for _ in range(child.pending_updates):
+                        print("M10", name.upper(), "UPDATED", flush=True)
+                    child.pending_updates = 0
         self.launch()
 
     def timeout(self):

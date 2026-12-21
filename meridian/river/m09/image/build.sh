@@ -64,6 +64,14 @@ if [ "$profile" = m10 ]; then
     install -m 0644 "$lab/tasks.py" "$dest/tasks.py"
     mkdir "$dest/tasks"
     install -m 0644 "$lab/tasks.luau" "$dest/tasks/main.luau"
+    install -m 0755 "$lab/meridian-ui" "$guest/usr/bin/meridian-ui"
+    install -m 0644 "$lab/render.py" "$dest/render.py"
+    for app in convert tally; do
+        mkdir -p "$dest/apps/$app"
+        install -m 0644 "$lab/$app.luau" "$dest/apps/$app/main.luau"
+    done
+    # Exercise the installed binary and both panels as the guest desktop user.
+    timeout 30 chroot "$guest" /sbin/su-exec meridian /usr/bin/python3 -IB - < "$lab/check_apps.py"
     # Create only a new, blank template inside Docker. Never format a user's disk.
     truncate -s 64M "$work/home.raw"
     mkfs.ext4 -q -L MeridianHome -E lazy_itable_init=0,lazy_journal_init=0 "$work/home.raw"

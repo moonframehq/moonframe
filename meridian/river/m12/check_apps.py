@@ -1,0 +1,100 @@
+"""Run against the installed worker and both bundled Luau apps, without GTK."""
+
+import json
+import subprocess
+import unittest
+
+WORKER = "/usr/bin/meridian-ui"
+
+
+def flatten(scene):
+    for node in scene["children"]:
+        yield node
+        if "children" in node:
+            yield from flatten(node)
+
+
+class Apps(unittest.TestCase):
+    def start(self, name):
+        child = subprocess.Popen([WORKER, name], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.addCleanup(self.shutdown, child)
+        self.child = child
+        self.read(0)
+        self.assertEqual(self.scene["title"], name.capitalize())
+
+    def shutdown(self, child):
+        child.stdin.close()
+        try:
+            self.assertEqual(child.wait(timeout=5), 0)
+            self.assertEqual(child.stdout.read(1), b"")
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+            child.stdout.close()
+
+    def read(self, revision, rejected=False):
+        line = self.child.stdout.readline(65537)
+        self.assertLessEqual(len(line), 65536)
+        self.assertTrue(line.endswith(b"\n"))
+        self.scene = json.loads(line)
+        self.assertEqual(self.scene["revision"], revision)
+        self.assertEqual(bool(self.scene["error"]), rejected)
+        self.nodes = list(flatten(self.scene))
+
+    def result(self, expected):
+        self.assertEqual([n["text"] for n in self.nodes if n["style"] == "result"], [expected])
+
+    def send(self, label=None, *, value=None, rejected=False):
+        revision = self.scene["revision"]
+        if label is None:
+            [node] = [n for n in self.nodes if n["kind"] == "input"]
+            fields = dict(event="change", value=value)
+        else:
+            [node] = [n for n in self.nodes if n.get("label") == label]
+            fields = dict(event="click")
+        request = dict(revision=revision, target=node["target"], **fields)
+        self.child.stdin.write(json.dumps(request).encode() + b"\n")
+        self.child.stdin.flush()
+        self.read(revision if rejected else revision + 1, rejected)
+
+    def test_convert(self):
+        self.start("convert")
+        self.result("— mi")
+        self.send("Clear", rejected=True)
+        self.send(value="12")
+        self.result("7.46 mi")
+        self.send("Reverse")
+        self.result("19.31 km")
+        self.send("Temp")
+        self.result("53.60 °F")
+        self.send(value="-40")
+        self.result("-40.00 °F")
+        self.send("Weight")
+        self.send(value="1")
+        self.result("2.20 lb")
+        for raw in ("1e999", "100000", "NaN", ".", "3.3.3"):
+            self.send(value=raw)
+            self.result("— lb")
+        self.send("Clear")
+        self.assertEqual([n["value"] for n in self.nodes if n["kind"] == "input"], [""])
+
+    def test_tally(self):
+        self.start("tally")
+        self.result("0")
+        for label in ("Subtract", "Undo", "Reset"):
+            self.send(label, rejected=True)
+        for label, expected in (("Add", 1), ("5", 1), ("Add", 6), ("Subtract", 1),
+                                ("Undo", 6), ("Reset", 0), ("Undo", 6), ("10", 6), ("Add", 16)):
+            self.send(label)
+            self.result(str(expected))
+
+    def test_unknown_id(self):
+        for name in ("../convert", "tasks", "/tmp", ""):
+            proc = subprocess.run([WORKER, name], capture_output=True, timeout=5)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertEqual(proc.stdout, b"")
+
+
+if __name__ == "__main__":
+    unittest.main()

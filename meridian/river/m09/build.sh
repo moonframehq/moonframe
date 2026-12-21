@@ -43,7 +43,7 @@ docker exec -e "PROFILE=$profile" -u build -w /lab/meridian/river "$lab" sh -ec 
     echo "2e53b284c06b710e980eeed9d4ad77fbd1eb9ffdebb23ef5b8394933037d7739  river-window-management-v1.xml" | sha256sum -c -
     set -- meridian-river
     if [ "$PROFILE" = m10 ]; then
-        set -- "$@" meridian-tasks
+        set -- "$@" meridian-tasks meridian-ui
     fi
     for bin do
         CARGO_PROFILE_RELEASE_OPT_LEVEL=1 cargo build -j 4 --release --locked --bin "$bin"
@@ -62,6 +62,11 @@ if [ "$profile" = m10 ]; then
     done
     docker cp meridian/river/apps/tasks/main.luau "$lab:/lab/tasks.luau"
     docker cp meridian/river/m11/view/tasks.py "$lab:/lab/tasks.py"
+    docker cp meridian/river/m12/view/render.py "$lab:/lab/render.py"
+    docker cp meridian/river/m12/check_apps.py "$lab:/lab/check_apps.py"
+    for app in convert tally; do
+        docker cp "meridian/river/apps/$app/main.luau" "$lab:/lab/$app.luau"
+    done
     set -- "$@" home-template.raw
 fi
 docker exec "$lab" sh "/lab/$src/image/build.sh" "$profile"

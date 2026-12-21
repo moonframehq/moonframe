@@ -1,6 +1,7 @@
 """Desktop protocol tests. No display, GI bindings or guest required."""
 
 import json
+from itertools import combinations
 import socket
 import unittest
 from unittest.mock import Mock
@@ -46,7 +47,8 @@ class DesktopTests(unittest.TestCase):
         self.channel.send.assert_called_once_with(packet)
 
     def test_launch_and_immediate_shutdown(self):
-        for key, app in (("n", "notes"), ("f", "files"), ("t", "tasks")):
+        for key, app in (("n", "notes"), ("f", "files"), ("t", "tasks"),
+                         ("c", "convert"), ("a", "tally")):
             with self.subTest(app=app):
                 self.snapshot()
                 self.channel.send.reset_mock()
@@ -59,6 +61,26 @@ class DesktopTests(unittest.TestCase):
                 self.channel.send.assert_called_once_with(packet)
                 self.snapshot(notice="Could not start")
                 self.assertIsNone(self.session.pending)
+
+    def test_full_desktop_blocks_shortcuts_and_clicks_until_a_tile_closes(self):
+        for running in combinations(shell.APPS, 3):
+            with self.subTest(running=running):
+                self.snapshot(running)
+                self.channel.send.reset_mock()
+                self.channel.send.side_effect = len
+                for app, (_, _, shortcut) in shell.APPS.items():
+                    expected = "running" if app in running else "full"
+                    self.assertEqual(self.session.state.indicator(app), expected)
+                    self.session.request(app)
+                    self.session.request(shell.SHORTCUTS[shortcut.lower()])
+                self.session.request("shutdown")
+                self.channel.send.assert_not_called()
+                replacement = next(app for app in shell.APPS if app not in running)
+                self.snapshot(running[1:])
+                self.assertEqual(self.session.state.indicator(replacement), "available")
+                self.session.request(replacement)
+                self.channel.send.assert_called_once()
+                self.assertEqual(self.session.pending, replacement)
 
     def test_tasks_reopens_after_crash_with_other_apps_running(self):
         self.snapshot(["notes", "files", "tasks"])
@@ -74,6 +96,7 @@ class DesktopTests(unittest.TestCase):
         for packet in (
             b"\xff", b"{", b"[]", b"{}", b'{"running":[]}',
             b'{"running":["files","files"],"notice":""}',
+            b'{"running":["notes","tasks","convert","tally"],"notice":""}',
             b'{"running":["other"],"notice":""}',
             b'{"running":[{}],"notice":""}',
             b'{"running":"notes","notice":""}',

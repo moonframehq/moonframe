@@ -36,6 +36,8 @@ BOOT = (b"bound river_window_manager_v1 version=6\noutput size=1280x720\n"
 NOTES = b'{"action":"launch","app":"notes"}'
 FILES = b'{"action":"launch","app":"files"}'
 TASKS = b'{"action":"launch","app":"tasks"}'
+CONVERT = b'{"action":"launch","app":"convert"}'
+TALLY = b'{"action":"launch","app":"tally"}'
 QUIT = b'{"action":"shutdown"}'
 
 
@@ -50,13 +52,17 @@ class Contract(unittest.TestCase):
 
     def test_allowlist(self):
         for packet, result in [(NOTES, "notes"), (FILES, "files"), (TASKS, "tasks"),
-                               (QUIT, "shutdown")]:
+                               (CONVERT, "convert"), (TALLY, "tally"), (QUIT, "shutdown")]:
             self.assertEqual(session.request(packet), result)
         for packet in [QUIT.ljust(1024), b"\xff", b"[]", b"null", NOTES + FILES,
                        b'{"action":"launch","app":"sh"}', b'{"action":"shutdown","app":null}',
                        b'{"action":"launch","app":"notes","args":[]}',
                        b'{"action":"launch","app":"tasks","text":"private"}',
                        b'{"action":"launch","app":"meridian-tasks"}',
+                       b'{"action":"launch","app":"convert","path":"/tmp/main.luau"}',
+                       b'{"action":"launch","app":"tally","args":["other"]}',
+                       b'{"action":"launch","app":"../tally"}',
+                       b'{"action":"launch","app":"render.py"}',
                        b'{"action":"exec","action":"shutdown"}',
                        b'{"action":"launch","app":["notes"]}']:
             with self.subTest(packet=packet):
@@ -248,6 +254,95 @@ class Supervisor(unittest.TestCase):
         self.assertEqual(self.state(), {"running": [], "notice": ""})
         self.assertEqual(self.serial.getvalue(), "M10 READY\nM10 TASKS RESTORED\n"
                          "M10 TASKS READY\nM10 TASKS SAVED\nM10 TASKS SAVED\nM10 TASKS CLOSED\n")
+        self.send(QUIT)
+        self.assertTrue(self.s.closing)
+
+    def test_shared_renderer_commands_and_markers_are_per_child(self):
+        self.ready()
+        for name, packet, window in (("convert", CONVERT, 2), ("tally", TALLY, 3)):
+            self.send(packet)
+            client = self.spawn.call_args
+            self.assertEqual(client.args[0], ["/usr/bin/python3", "-Bu",
+                                              "/opt/meridian/render.py", name])
+            self.assertEqual(client.kwargs["pass_fds"], ())
+            self.assertNotIn("MERIDIAN_FD", client.kwargs["env"])
+            self.assertEqual(client.kwargs["stdin"], subprocess.DEVNULL)
+            self.assertEqual(client.kwargs["stdout"], subprocess.PIPE)
+            self.assertEqual(client.kwargs["stderr"], subprocess.DEVNULL)
+            self.assertTrue(client.kwargs["start_new_session"])
+            before = self.serial.getvalue()
+            self.data(name, b"UPDATED\nRESTORED\nSAVED\nREADY\nUPDATED\n")
+            self.assertEqual(self.serial.getvalue(), before)
+            self.mapped(name, window, window)
+            self.data(name, b'{"value":"private"}\nM10 NOTES SAVED\nCLOSED\nREADY\n'
+                            b'RESTORED\nSAVED\nUPDATED private\nUPDATED\r\n' + b"x" * 257)
+            self.data(name, b"UPDATED\nUPD")
+            self.data(name, b"ATED\n")
+        self.send(TASKS)
+        self.mapped("tasks", 4, 4)
+        self.data("tasks", b"UPDATED\n")
+        self.data("shell", b"UPDATED\n")
+        self.data("convert", b"UPD")
+        self.data("tally", b"ATED\nUPDATED\n")
+        self.data("convert", b"ATED\n")
+        self.assertEqual(self.serial.getvalue(),
+                         "M10 READY\nM10 CONVERT READY\nM10 CONVERT UPDATED\nM10 CONVERT UPDATED\n"
+                         "M10 TALLY READY\nM10 TALLY UPDATED\nM10 TALLY UPDATED\n"
+                         "M10 TASKS READY\nM10 TALLY UPDATED\nM10 CONVERT UPDATED\n")
+
+    def test_queued_slots_duplicates_and_replacement_after_cleanup(self):
+        self.ready()
+        self.send(TALLY)
+        tally = self.s.children["tally"]
+        self.send(CONVERT)
+        self.send(CONVERT)
+        self.assertEqual(self.state()["notice"], "Already open")
+        self.send(NOTES)
+        self.assertEqual(self.state(), {"running": ["notes", "convert", "tally"], "notice": ""})
+        self.send(FILES)
+        self.assertIn("Close an app", self.state()["notice"])
+        self.send(QUIT)
+        self.assertFalse(self.s.closing)
+        self.assertEqual(self.s.queued, ["convert", "notes"])
+        self.mapped("tally", 2, 2)
+        self.mapped("convert", 3, 3)
+        self.mapped("notes", 4, 4)
+        self.send(TALLY)
+        self.assertIs(self.s.children["tally"], tally)
+        self.send(TASKS)
+        self.assertNotIn("tasks", self.s.children)
+        self.assertFalse(self.s.queued)
+
+        # Switch to Tally, close it, and keep its slot until River retiled.
+        self.data("wm", b"focus id=2\nmanage_finish windows=4\nrender_finish windows=4\n")
+        self.assertEqual(self.s.windows.focus, tally.window)
+        self.exit("tally")
+        self.send(FILES)
+        self.assertNotIn("files", self.s.children)
+        self.assertNotIn("CLOSED", self.serial.getvalue())
+        self.data("wm", b"closed id=2 mapped=true\nfocus id=3\nmanage_finish windows=3\n"
+                        b"render_finish windows=3\n")
+        self.assertTrue(self.serial.getvalue().endswith("M10 TALLY CLOSED\n"))
+        self.assertEqual(self.state()["running"], ["notes", "convert"])
+        self.send(FILES)
+        self.mapped("files", 5, 4)
+        self.assertEqual(self.state()["running"], ["notes", "files", "convert"])
+        self.assertIsNone(self.s.timeout())
+
+    def test_renderer_crash_releases_slot_only_after_reap_and_allows_shutdown(self):
+        self.ready()
+        self.send(CONVERT)
+        self.mapped("convert", 2, 2)
+        self.data("wm", b"closed id=2 mapped=true\nfocus id=1\nmanage_finish windows=1\n"
+                        b"render_finish windows=1\n")
+        self.data("convert", b"")
+        self.send(QUIT)
+        self.assertFalse(self.s.closing)
+        self.kill.assert_not_called()
+        self.s.children["convert"].process.returncode = 1
+        self.s.progress()
+        self.assertEqual(self.state(), {"running": [], "notice": "Convert stopped unexpectedly"})
+        self.assertEqual(self.serial.getvalue(), "M10 READY\nM10 CONVERT READY\nM10 CONVERT CLOSED\n")
         self.send(QUIT)
         self.assertTrue(self.s.closing)
 
