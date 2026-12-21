@@ -1,6 +1,6 @@
 # M10 · Field Notes and Files
 
-Install just `apps.py` at `/opt/meridian/apps.py`. Run as the guest user with
+Install `apps.py` and `m15/keys.py` together in `/opt/meridian`. Run as the guest user with
 HOME on persistent storage, the session's Wayland environment, GTK 3 and
 PyGObject. Neither app needs the shell control socket.
 

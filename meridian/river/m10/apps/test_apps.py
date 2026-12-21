@@ -194,7 +194,8 @@ class ShortcutTests(unittest.TestCase):
                 patch.object(apps, "Gdk", gdk, create=True), \
                 patch.object(apps, "Pango", MagicMock(), create=True), \
                 patch.object(apps, "ThreadPoolExecutor"):
-            app = apps.Window("Example", "Save", "Ctrl + S")
+            app = apps.Notes.__new__(apps.Notes)
+            apps.Window.__init__(app, "Example", "Save", "Ctrl + S")
         keys.bind.assert_called_once()
         bound_window, bound_gdk, ready = keys.bind.call_args.args
         self.assertIs(bound_window, window)

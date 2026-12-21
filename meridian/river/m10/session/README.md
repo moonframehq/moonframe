@@ -1,7 +1,7 @@
 # M10 guest session
 
 Install `session.py`, the unchanged M09 supervisor as `base_session.py`,
-`shell.py`, `apps.py`, `render.py`, `controls.py`, `m14/registry.py` and
+`shell.py`, `apps.py`, `render.py`, `controls.py`, `m15/keys.py`, `m14/registry.py` and
 `m14/apps.json` side by side in `/opt/meridian`. Install each saved app
 and panel's trusted chunk at `/opt/meridian/apps/<id>/main.luau` for
 `/usr/bin/meridian-ui`. Keep the bundle and its directories root-owned
