@@ -1,6 +1,9 @@
 //! Host-side proposal preparation, off-thread replay, `confirm.luau` shell
 //! verification, and trusted review decisions (reject / conflict / stale / approve).
 
+#[path = "inspector.rs"]
+pub(super) mod inspector;
+
 use {
     super::{
         discover::{
@@ -32,11 +35,12 @@ enum PreparedProposal {
     Reply(Value),
     Layout(u64, LayoutJob, Value),
     Threshold(u64, ThresholdReviewJob, Value),
+    Weight(Box<inspector::Work>),
 }
 
 impl SharedBridge {
     pub(super) fn handle_proposal(&self, input: &Value, is_undo: bool) -> Value {
-        let sources = if is_undo {
+        let sources = if is_undo || input["change"] == "semibold" {
             SourceMap::new()
         } else {
             self.preload_sources()
@@ -49,6 +53,7 @@ impl SharedBridge {
         };
         match prepared {
             PreparedProposal::Reply(v) => v,
+            PreparedProposal::Weight(work) => work.run(self),
             PreparedProposal::Layout(token, job, ack) => {
                 // Run inert replay strictly OFF the UI thread.
                 let checked = job.run_inert(|_, _, _| Ok(()));
@@ -119,9 +124,11 @@ impl SharedBridge {
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) fn handle_review_command(&self, cmd: &Value) -> Value {
         match cmd["review"].as_str() {
+            Some("grant_label_weight") => inspector::grant(self, cmd),
             Some("summary") => self
                 .call_ws(|_, state| {
                     let found = match &state.active {
+                        Some(ActiveReview::Weight(r)) => r.summary(),
                         Some(ActiveReview::Layout(r)) => {
                             r.summary.as_ref().map(|s| (r.review_token, s))
                         },
@@ -139,8 +146,10 @@ impl SharedBridge {
                     })
                 })
                 .unwrap_or_else(|e| json!({"ok": false, "error": e})),
-            Some("reject") => self
-                .call_ws(|_, state| match &mut state.active {
+            Some("reject") => {
+                let token = cmd["token"].as_u64();
+                self.call_ws(move |_, state| match &mut state.active {
+                    Some(ActiveReview::Weight(r)) => Ok(r.reject(token)),
                     Some(ActiveReview::Layout(r)) => {
                         r.controller.reject();
                         if let Some(inv) = r.undo_backup.take() {
@@ -158,13 +167,15 @@ impl SharedBridge {
                     },
                     None => Ok(json!({"ok": false, "error": "no pending review"})),
                 })
-                .unwrap_or_else(|e| json!({"ok": false, "error": e})),
+                .unwrap_or_else(|e| json!({"ok": false, "error": e}))
+            },
             Some("approve") => {
                 self.approve_pending(cmd["simulate_conflict"] == true, cmd["token"].as_u64())
             },
             Some("check_confirm_shell") => {
                 let info = self.call_ws(|ws, state| {
                     let summary = match &state.active {
+                        Some(ActiveReview::Weight(r)) => r.summary().map(|(_, s)| s.clone()),
                         Some(ActiveReview::Layout(r)) => r.summary.clone(),
                         Some(ActiveReview::Threshold(r)) => r.summary.clone(),
                         None => None,
@@ -219,6 +230,9 @@ impl SharedBridge {
     fn restore_active_undo(&self, expected_token: u64) {
         let _ = self.call_ws(move |_, state| {
             match &mut state.active {
+                Some(ActiveReview::Weight(r)) if r.token == expected_token => {
+                    r.publication_failed();
+                },
                 Some(ActiveReview::Layout(r)) if r.review_token == expected_token => {
                     if let Some(inv) = r.undo_backup.take() {
                         state.layout_inverse = Some(inv);
@@ -237,20 +251,27 @@ impl SharedBridge {
 
     fn approve_pending(&self, simulate_conflict: bool, requested_token: Option<u64>) -> Value {
         // Step 1: Capture the exact active review token and path on the window thread.
-        let (expected_token, path) = match self.call_ws(move |_, state| {
+        let (expected_token, path, label) = match self.call_ws(move |_, state| {
             Ok(match &state.active {
+                Some(ActiveReview::Weight(r)) => {
+                    if requested_token != Some(r.token) || r.summary().is_none() {
+                        Err("stale".to_owned())
+                    } else {
+                        Ok((r.token, r.source.path(), Some(r.source.clone())))
+                    }
+                },
                 Some(ActiveReview::Layout(r)) => {
                     if requested_token.is_some_and(|t| t != r.review_token) {
                         Err("stale".to_owned())
                     } else {
-                        Ok((r.review_token, r.component_path.clone()))
+                        Ok((r.review_token, r.component_path.clone(), None))
                     }
                 },
                 Some(ActiveReview::Threshold(r)) => {
                     if requested_token.is_some_and(|t| t != r.review_token) {
                         Err("stale".to_owned())
                     } else {
-                        Ok((r.review_token, r.module_path.clone()))
+                        Ok((r.review_token, r.module_path.clone(), None))
                     }
                 },
                 None => Err("no pending review".to_owned()),
@@ -263,6 +284,10 @@ impl SharedBridge {
         // Step 2: Read the current baseline strictly off the window thread.
         let current = if simulate_conflict {
             "-- external edit\n".to_owned()
+        } else if let Some(source) = label {
+            // Empty bytes cannot match an authorized label baseline.
+            // Consume the preview as a conflict even on a missing file.
+            source.read().unwrap_or_default()
         } else {
             let Ok(src) = fs::read_to_string(&path) else {
                 return json!({"ok": false, "error": "unreadable baseline"});
@@ -280,6 +305,11 @@ impl SharedBridge {
         current: String,
     ) -> Value {
         let step = self.call_ws(move |ws, state| match &mut state.active {
+            Some(ActiveReview::Weight(r))
+                if r.token == expected_token && r.source.path() == expected_path =>
+            {
+                Ok(r.approve(ws, &current))
+            },
             Some(ActiveReview::Layout(r))
                 if r.review_token == expected_token && r.component_path == expected_path =>
             {
@@ -344,6 +374,16 @@ impl SharedBridge {
             Ok(Err(code)) => return json!({"ok": false, "error": code}),
             Err(e) => return json!({"ok": false, "error": e}),
         };
+        // A weight publication cannot be superseded while its worker owns
+        // the approval. Keep waiting on this background thread if necessary.
+        let weight = self
+            .call_ws(move |_, state| {
+                Ok(matches!(
+                    &state.active,
+                    Some(ActiveReview::Weight(r)) if r.token == expected_token
+                ))
+            })
+            .unwrap_or(false);
         let Some(root) = root.and_then(|p| p.canonicalize().ok()) else {
             self.restore_active_undo(expected_token);
             return json!({"ok": false, "error": "denied"});
@@ -352,10 +392,21 @@ impl SharedBridge {
             self.restore_active_undo(expected_token);
             return json!({"ok": false, "error": "commit_failed"});
         };
-        match rx.recv_timeout(Duration::from_secs(5)) {
+        let result = if weight {
+            rx.recv()
+                .map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected)
+        } else {
+            rx.recv_timeout(Duration::from_secs(5))
+        };
+        match result {
             Ok(Ok(())) => self
                 .call_ws(move |_, state| {
                     match &mut state.active {
+                        Some(ActiveReview::Weight(r)) if r.token == expected_token => {
+                            if !r.written() {
+                                return Ok(json!({"ok":false,"error":"stale"}));
+                            }
+                        },
                         Some(ActiveReview::Layout(r)) if r.review_token == expected_token => {
                             let _ = r.controller.written();
                             r.undo_backup = None;
@@ -373,7 +424,11 @@ impl SharedBridge {
                 .unwrap_or_else(|e| json!({"ok": false, "error": e})),
             Ok(Err(err)) => {
                 self.restore_active_undo(expected_token);
-                json!({"ok": false, "error": format!("{err}")})
+                if weight {
+                    json!({"ok": false, "error": "commit_failed"})
+                } else {
+                    json!({"ok": false, "error": format!("{err}")})
+                }
             },
             Err(_) => {
                 self.restore_active_undo(expected_token);
@@ -392,6 +447,9 @@ fn prepare_proposal(
 ) -> PreparedProposal {
     if !state.reviewer_attached {
         return PreparedProposal::Reply(error_json("unsupported"));
+    }
+    if inspector::publishing(state) {
+        return PreparedProposal::Reply(error_json("stale"));
     }
     let Some(fields) = input.as_object() else {
         return PreparedProposal::Reply(error_json("invalid_request"));
@@ -549,6 +607,11 @@ fn prepare_proposal(
             }) != target
             {
                 return PreparedProposal::Reply(error_json("denied"));
+            }
+            if (!is_undo && fields.get("change").and_then(Value::as_str) == Some("semibold"))
+                || (is_undo && layout.is_none() && state.weight.is_some())
+            {
+                return inspector::prepare(ws, state, grant, revision, &target, is_undo);
             }
             let Some(rule) = layout else {
                 return PreparedProposal::Reply(error_json("denied"));

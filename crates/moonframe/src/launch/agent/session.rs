@@ -165,6 +165,7 @@ impl SharedBridge {
     pub(crate) fn disconnect_peer(&self) {
         let _ = self.call_ws(|_, state| {
             let pending = match &state.active {
+                Some(ActiveReview::Weight(r)) => r.pending(),
                 Some(ActiveReview::Layout(r)) => matches!(
                     r.controller.stage(),
                     ReviewStage::Ready | ReviewStage::Checking | ReviewStage::Previewing
@@ -241,7 +242,8 @@ fn handle_sync(ws: &Workspace, state: &mut HostState, input: &Value, sources: &S
 }
 
 fn handle_describe(ws: &Workspace, state: &HostState, sources: &SourceMap) -> Value {
-    let has_receipt = state.active.is_some() || !state.archived.is_empty();
+    let has_receipt =
+        state.active.is_some() || !state.archived.is_empty() || state.last_weight.is_some();
     match discover(ws, state, sources) {
         Discovery::PrivateLayout { rule, offer, .. } => {
             let mut requests = vec![
@@ -293,6 +295,9 @@ fn handle_describe(ws: &Workspace, state: &HostState, sources: &SourceMap) -> Va
             reply
         },
         Discovery::PublicAction {
+            grant,
+            revision,
+            target,
             layout,
             has_apply_offer,
             ..
@@ -321,6 +326,24 @@ fn handle_describe(ws: &Workspace, state: &HostState, sources: &SourceMap) -> Va
                     reply["edit_site"] = json!({
                         "method": "propose_site_undo", "mode": "undo",
                         "field": "threshold", "site": feature,
+                    });
+                } else if layout.is_none()
+                    && let Some(site) =
+                        super::review::inspector::describe(ws, state, grant, &revision, &target)
+                {
+                    let mut request = json!({
+                        "method":site["method"],"owner":"string","action":"string",
+                        "id":"string","revision":"string"
+                    });
+                    if site["mode"] == "apply" {
+                        request["change"] = json!("string");
+                    }
+                    requests.push(request);
+                    include_outcome = true;
+                    reply["edit_site"] = site;
+                    reply["outcome"] = json!({
+                        "states":OUTCOME_STATES,
+                        "confirmation":"Verify the label weight after reload."
                     });
                 } else if has_apply_offer
                     && let Some(rule) = layout
@@ -463,6 +486,12 @@ fn handle_outcome(ws: &Workspace, state: &mut HostState, fields: &Map<String, Va
     ) else {
         return error_json("invalid_request");
     };
+    if let Some(receipt) = &state.last_weight
+        && receipt["proposal"] == proposal
+        && receipt["revision"] == revision
+    {
+        return receipt.clone();
+    }
     if let Some(a) = state
         .archived
         .iter()
@@ -475,6 +504,9 @@ fn handle_outcome(ws: &Workspace, state: &mut HostState, fields: &Map<String, Va
         });
     }
     match &mut state.active {
+        Some(ActiveReview::Weight(r)) if r.identifies(proposal, revision) => {
+            r.observe(ws, &mut state.weight)
+        },
         Some(ActiveReview::Layout(r)) if r.proposal_id == proposal && r.revision == revision => {
             if r.controller.stage() == ReviewStage::Written
                 && ws

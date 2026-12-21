@@ -18,7 +18,7 @@ use {
         io,
         path::PathBuf,
         sync::{
-            Arc, Mutex, OnceLock,
+            Arc,
             atomic::{AtomicBool, Ordering},
         },
         thread,
@@ -62,7 +62,13 @@ pub(crate) struct RecordedPick {
 }
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
-static LAST_PICK: OnceLock<Mutex<Option<RecordedPick>>> = OnceLock::new();
+// Native picking and ReviewBridge workspace callbacks run on the window
+// thread. Keep separate renderer/test threads from sharing inspection picks.
+thread_local! {
+    static LAST_PICK: std::cell::RefCell<Option<RecordedPick>> = const {
+        std::cell::RefCell::new(None)
+    };
+}
 
 #[allow(dead_code)]
 pub(crate) fn is_active() -> bool {
@@ -74,16 +80,11 @@ pub(crate) fn record_pick(pick: RecordedPick) {
     if !is_active() {
         return;
     }
-    if let Ok(mut guard) = LAST_PICK.get_or_init(|| Mutex::new(None)).lock() {
-        *guard = Some(pick);
-    }
+    LAST_PICK.with(|slot| *slot.borrow_mut() = Some(pick));
 }
 
 pub(super) fn current_pick() -> Option<RecordedPick> {
-    LAST_PICK
-        .get()
-        .and_then(|slot| slot.lock().ok())
-        .and_then(|guard| guard.clone())
+    LAST_PICK.with(|slot| slot.borrow().clone())
 }
 
 /// Build a read-only `WindowAgent` with Track 3 v2 causal inspection enabled.
@@ -431,11 +432,7 @@ pub(crate) fn connect_in_process_for_test() -> (WindowAgent, Arc<SharedBridge>) 
 #[allow(dead_code)]
 pub(crate) fn clear_pick_for_test() {
     ACTIVE.store(false, Ordering::Relaxed);
-    if let Some(slot) = LAST_PICK.get()
-        && let Ok(mut guard) = slot.lock()
-    {
-        *guard = None;
-    }
+    LAST_PICK.with(|slot| *slot.borrow_mut() = None);
 }
 
 #[cfg(test)]
@@ -451,6 +448,11 @@ fn connect_in_process_with_reviewer(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    mod inspector {
+        include!("inspector_tests.rs");
+    }
+
     use {
         super::*,
         moonframe_core::{Data, Workspace},
