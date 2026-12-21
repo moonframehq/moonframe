@@ -16,6 +16,10 @@
 //!     every note in Notes.app, into notes/ by default; with Notes.app's Markdown
 //!     export in DIR, its bodies and attachments with Notes.app's folders and dates
 //! commonplace bench NOTES        (builds a synthetic vault in a temp folder and times it)
+//! commonplace mcp                (an MCP server over stdio for outside agents; see AGENTS.md)
+//! commonplace query [--type T] [--tag T] [--property K [--value V]] [--folder F]
+//! commonplace lint [FOLDER]      (orphans, unresolved links, ambiguous titles)
+//! commonplace proposals | accept ID | reject ID   (edits agents proposed to your notes)
 //! ```
 
 use {
@@ -51,16 +55,27 @@ fn main() -> ExitCode {
         .and_then(|value| value.parse().ok())
         .unwrap_or(0);
     let export = flag("--from-export").map(PathBuf::from);
+    let filter = moonframe_notes::Filter {
+        kind: flag("--type"),
+        tag: flag("--tag"),
+        property: flag("--property"),
+        value: flag("--value"),
+        folder: flag("--folder"),
+    };
     let all = take(&mut args, "--all");
     let dry_run = take(&mut args, "--dry-run");
     let by_title = take(&mut args, "--by-title");
     let Some(command) = args.first().cloned() else {
         eprintln!(
-            "usage: commonplace [--vault DIR] <scan|search|switch|backlinks|outgoing|mentions|info|unresolved|orphans|tags|tasks|list|read|rename|import|bench> ..."
+            "usage: commonplace [--vault DIR] <scan|search|switch|backlinks|outgoing|mentions|info|unresolved|orphans|lint|query|tags|tasks|list|read|rename|import|proposals|accept|reject|mcp|bench> ..."
         );
         return ExitCode::from(2);
     };
     let arg = |index: usize| args.get(index).cloned().unwrap_or_default();
+    #[cfg(feature = "history")]
+    if command == "mcp" {
+        return mcp(&vault);
+    }
     let result = if command == "bench" {
         bench(arg(1).parse().unwrap_or(10_000))
     } else {
@@ -75,6 +90,7 @@ fn main() -> ExitCode {
             by_title,
             dry_run,
             export,
+            &filter,
         )
     };
     match result {
@@ -112,6 +128,7 @@ fn run(
     by_title: bool,
     dry_run: bool,
     export: Option<PathBuf>,
+    filter: &moonframe_notes::Filter,
 ) -> Result<String, Error> {
     // An import may be the vault's first content: make its folder.
     if command == "import" {
@@ -130,6 +147,15 @@ fn run(
         "info" => json(index.info(first)?),
         "unresolved" => json(index.unresolved(limit)?),
         "orphans" => json(index.orphans(first, limit)?),
+        "lint" => json(serde_json::json!({
+            "orphans": index.orphans(if first.is_empty() { "wiki" } else { first }, limit)?,
+            "unresolved": index.unresolved(limit)?,
+            "ambiguous": index.ambiguous(limit)?,
+        })),
+        "query" => json(index.query(filter, offset, limit)?),
+        "proposals" => json(vault.proposals()?),
+        "accept" => json(vault.accept_proposal(first, &stamp())?),
+        "reject" => json(vault.reject_proposal(first)?),
         "tags" => json(index.tags()?),
         "tasks" => json(index.tasks(all, offset, limit)?),
         "list" => json(index.list(
@@ -171,6 +197,31 @@ fn run(
         },
         other => Err(Error::Invalid(format!("unknown command {other}"))),
     }
+}
+
+#[cfg(feature = "history")]
+/// Serves the vault at `root` to an agent over stdio until it hangs up.
+fn mcp(root: &PathBuf) -> ExitCode {
+    let mut server = match moonframe_notes::mcp::Server::open(root) {
+        Ok(server) => server,
+        Err(error) => {
+            eprintln!("commonplace mcp: {error}");
+            return ExitCode::FAILURE;
+        },
+    };
+    let stdin = std::io::stdin();
+    match server.serve(stdin.lock(), std::io::stdout().lock()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("commonplace mcp: {error}");
+            ExitCode::FAILURE
+        },
+    }
+}
+
+/// Names a conflict copy, as `2026-12-21 1412`.
+fn stamp() -> String {
+    chrono::Local::now().format("%Y-%m-%d %H%M").to_string()
 }
 
 /// Builds a vault of `notes` synthetic notes (links, tags, tasks, a few

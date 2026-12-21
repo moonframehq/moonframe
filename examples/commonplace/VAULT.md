@@ -14,7 +14,8 @@ The rationale behind it is in `plans/commonplace.md`.
 - Everything the app derives (the index, search, the link graph) lives in
   the cache folder (`~/.cache/commonplace/<hash of the vault's path>/`),
   outside the vault and whatever syncs it, and can be deleted at any time.
-- `.commonplace/` in the vault holds only the write journal and the trash.
+- `.commonplace/` in the vault holds only the write journal, the trash,
+  and the edits agents proposed (`proposals/`, see section 3).
 - `.git/` in the vault is the notes' history: every save is a commit, so
   each past version of each note stays in it, including text later edited
   out or a note sent to the trash. It is never pruned, and it syncs
@@ -59,6 +60,12 @@ wiki/          pages the LLM writes
 
 A frontmatter key `owner: human | llm` overrides the folder for that one
 note.
+
+A proposed change is kept as one JSON file in `.commonplace/proposals/`
+(the note's path, the text it started from, the text proposed, and why)
+and the note is left alone. Accepting it writes the proposed text as the
+human's edit, merged with what changed since; rejecting it deletes the
+file.
 
 ## 4. A note
 
