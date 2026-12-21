@@ -33,6 +33,7 @@ username = "admin"
 writers = [
   "automation",
   "details",
+  "fixes",
   "library",
   "rss",
   "servers",

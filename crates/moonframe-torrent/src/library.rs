@@ -89,6 +89,14 @@ impl Library {
         };
     }
 
+    /// The last scan's file issues (missing files, size changes).
+    pub(crate) fn issues(&self) -> &[Value] {
+        self.report
+            .as_ref()
+            .and_then(|r| r.groups.get("issues"))
+            .map_or(&[], Vec::as_slice)
+    }
+
     pub(crate) fn page(&self, client: Option<&Client>) -> Value {
         let progress = self
             .pending

@@ -218,6 +218,7 @@ impl Provider {
     fn load_rules(&mut self, guard_file: PathBuf, url: &str) -> Result<(), String> {
         self.automation =
             Automation::open(guard_file.with_file_name(format!("automation-{}.json", id(url))))?;
+        self.open_fixes(&guard_file, url);
         self.guard = Some(vpn::Guard::new(guard_file, url)?);
         Ok(())
     }

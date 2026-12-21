@@ -33,6 +33,8 @@
 //!   label, value } }, trackers, files, peers }` (only the open tab's list
 //!   is fetched; tracker addresses have their passkeys hidden)
 //!
+//! - `fixes`: what to fix, a count always and the list while its page
+//!   shows (see `fixes.rs`)
 //! - `notices`: what the last actions came to, newest last, each `{ id,
 //!   level (success, error), title, body }`; each goes after a few seconds
 //!
@@ -67,6 +69,7 @@ mod automation;
 mod built;
 mod creator;
 mod dispatch;
+mod fixes;
 mod format;
 mod gate;
 mod library;
@@ -120,6 +123,7 @@ pub fn native() -> Box<dyn Native> {
 struct Provider {
     servers: servers::Servers,
     automation: automation::Automation,
+    fixes: fixes::Fixes,
     feed_url: String,
     client: Option<Client>,
     data: Maindata,
@@ -187,6 +191,7 @@ impl Provider {
         #[cfg(feature = "native")]
         self.import_step();
         self.automate();
+        self.fixes_step();
         #[cfg(feature = "native")]
         if let Some(Client::Native(engine)) = &mut self.client {
             let held = self.guard.as_ref().is_some_and(vpn::Guard::holds);
@@ -431,6 +436,10 @@ impl Native for Provider {
                 "Selection changed".into(),
                 "Review the selected torrents and try again.".into(),
             );
+            self.publish(host);
+            return;
+        }
+        if self.receive_fix(&message) {
             self.publish(host);
             return;
         }
