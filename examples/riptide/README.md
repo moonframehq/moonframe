@@ -49,6 +49,28 @@ immediately. Unknown privacy or tracker errors prevent automatic stops.
 The pending seeding list persists. Disabling or removing a rule cancels
 its pending stops. Riptide must be running and connected to observe completion.
 
+## Schedule and desktop
+
+The Automation page also holds what runs by itself. **Alternative speeds on
+a schedule** and **Run a program** are the engine's own settings
+(qBittorrent's `scheduler_*` and `autorun_*`): qBittorrent runs them itself,
+the native engine in Riptide. The native engine runs the program without a
+shell, each `%N`, `%F` and the like one argument, so a torrent's name is
+never read as a command. A program is confirmed in a dialog the first time,
+and the Web API for the *arr apps cannot set one.
+
+**Quiet** in the status bar caps upload (both limits, never raising a lower
+one) for the time chosen, then puts the limits back. **Watch folders** add
+each `.torrent` put in them with the folder's save path, category and start
+choice, then rename it `.added` (or `.invalid`); the VPN guard holds what
+they add like any other add. Riptide must be running to watch them.
+
+Notifications post when a download completes, the VPN guard holds or
+releases torrents, a tracker starts failing or a rule stops a torrent; each
+kind can be turned off, and a click opens the torrent. The Dock icon shows
+the overall download progress and how many are downloading, and **Keep
+awake** stops the computer sleeping while torrents download (or seed).
+
 ## Sonarr and Radarr
 
 In native mode set `RIPTIDE_API_PORT` and a unique `RIPTIDE_API_PASSWORD`

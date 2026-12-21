@@ -7,6 +7,7 @@
 //! It announces as `-RT0100-` (Riptide 0.1.0.0), never as another client.
 
 // keep-sorted start
+mod automation;
 mod delta;
 mod feeds;
 mod files;
@@ -39,6 +40,7 @@ const TRACKERS: Duration = Duration::from_secs(10);
 const RESUME: Duration = Duration::from_secs(60);
 
 pub(crate) struct Native {
+    automation: automation::Automation,
     feeds: feeds::Feeds,
     engine: Engine,
     store: Store,
@@ -62,6 +64,7 @@ impl Native {
         let store = Store::load(&file, &home.join("Downloads").join("Riptide"));
         let engine = Engine::start(&settings(&store, &folder.join("resume")), dormant)?;
         Ok(Self {
+            automation: automation::Automation::open(folder.join("automation.json")),
             feeds: feeds::Feeds::open(folder.join("rss.json"))?,
             engine,
             store,
@@ -110,6 +113,7 @@ impl Native {
     /// Keep libtorrent's alerts flowing and its resume data saved.
     fn housekeeping(&mut self) {
         self.problems.extend(self.engine.poll());
+        self.run_schedule();
         let excess = self.problems.len().saturating_sub(20);
         self.problems.drain(..excess);
         if self.saved_at.elapsed() >= RESUME {

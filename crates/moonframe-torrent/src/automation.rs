@@ -297,6 +297,7 @@ impl Provider {
             && policies.is_current(&self.policies)
         {
             self.automation.last_stop = Some(Instant::now());
+            self.desktop.rule_stopped(&stop);
             self.act(&Action::Stop(stop));
         }
     }

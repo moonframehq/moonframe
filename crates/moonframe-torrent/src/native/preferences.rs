@@ -16,13 +16,14 @@ pub(super) fn set(native: &mut Native, form: &Form) -> Result<String, Failure> {
     {
         native.feeds.configure(&preferences)?;
     }
+    native.automation.configure(&preferences)?;
     native.set_preferences(&preferences);
     Ok(String::new())
 }
 
 impl Native {
     pub(super) fn preferences(&self) -> Value {
-        json!({
+        let mut out = json!({
             "current_network_interface": self.store.interface,
             "current_interface_address": "",
             "listen_port": self.store.listen_port,
@@ -44,7 +45,11 @@ impl Native {
             "max_ratio_enabled":false,
             "max_seeding_time_enabled":false,
             "max_inactive_seeding_time_enabled":false,
-        })
+        });
+        if let Some(fields) = out.as_object_mut() {
+            fields.extend(self.automation.preferences().clone());
+        }
+        out
     }
 
     fn set_preferences(&mut self, preferences: &Value) {

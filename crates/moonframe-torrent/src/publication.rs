@@ -88,6 +88,7 @@ impl Provider {
             "rss": if self.choice.page=="rss"{&self.rss}else{&Value::Null},
             "servers": if self.choice.page=="servers" {self.server_page()}else{Value::Null},
             "automation": if self.choice.page=="automation" {self.automation.page()}else{Value::Null},
+            "desktop": self.desktop_json(),
             "acted": { "seq": self.acted.0, "kind": self.acted.1 },
             "library": if self.choice.page == "library" { self.library.page(self.client.as_ref()) } else { Value::Null },
             "trackers": if self.choice.page == "trackers" { policies.page(all, &self.choice) } else { Value::Null },

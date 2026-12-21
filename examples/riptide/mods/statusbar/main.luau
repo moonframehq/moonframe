@@ -47,6 +47,15 @@ local function guard_item(vpn: any): any
 	return item
 end
 
+-- Quiet mode's switch (mods/desktop sets its cap and how long it lasts).
+local function quiet_item(desktop: any): any
+	local quiet = desktop and desktop.quiet or {}
+	return {
+		icon = "volume-x", text = if quiet.on then `Quiet · {quiet.cap} KiB/s` else "Quiet", tone = if quiet.on then "warning" else "muted",
+		tooltip = "Cap upload so calls and games keep the network", msg = { quiet = not quiet.on }, to = "provider:torrent",
+	}
+end
+
 return mod<<State>> {
 	region = "status",
 	title = "Status bar",
@@ -141,6 +150,7 @@ return mod<<State>> {
 				{ icon = "arrow-up", text = status.up, mono = true },
 				{ icon = "repeat", text = `Ratio {status.ratio}`, tone = "muted" },
 				{ icon = "hard-drive", text = `{status.free} free` },
+				quiet_item(torrent.desktop),
 				{
 					icon = "timer",
 					text = status.alt_speeds and "Alt speeds on" or "Alt speeds",

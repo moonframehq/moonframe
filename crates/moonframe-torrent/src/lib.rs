@@ -33,6 +33,8 @@
 //!   label, value } }, trackers, files, peers }` (only the open tab's list
 //!   is fetched; tracker addresses have their passkeys hidden)
 //!
+//! - `desktop`: Quiet mode, and on the Automation page the schedule, watch
+//!   folders, notifications and programs (see `desktop.rs`)
 //! - `notices`: what the last actions came to, newest last, each `{ id,
 //!   level (success, error), title, body }`; each goes after a few seconds
 //!
@@ -66,6 +68,7 @@ mod actions;
 mod automation;
 mod built;
 mod creator;
+mod desktop;
 mod dispatch;
 mod format;
 mod gate;
@@ -120,6 +123,7 @@ pub fn native() -> Box<dyn Native> {
 struct Provider {
     servers: servers::Servers,
     automation: automation::Automation,
+    desktop: desktop::Desktop,
     feed_url: String,
     client: Option<Client>,
     data: Maindata,
@@ -227,6 +231,7 @@ impl Provider {
             let answer = client.get_json(&format!("sync/maindata?rid={}", self.data.rid))?;
             self.data.apply(&answer);
             self.automation.observe(&self.data, &answer);
+            self.desktop.observe(&self.data, &answer);
             self.checked
                 .retain(|hash| self.data.torrents.contains_key(hash));
             if let Err(failure) = self.fetch_details() {
@@ -408,6 +413,7 @@ impl Native for Provider {
             host.send("automation", Data::String("reset".into()));
         }
         self.step();
+        self.desktop_tick(host);
         self.background_notices();
         self.publish(host);
     }
@@ -431,6 +437,10 @@ impl Native for Provider {
                 "Selection changed".into(),
                 "Review the selected torrents and try again.".into(),
             );
+            self.publish(host);
+            return;
+        }
+        if self.receive_desktop(host, &message) {
             self.publish(host);
             return;
         }
