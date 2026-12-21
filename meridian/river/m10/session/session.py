@@ -18,24 +18,37 @@ import tempfile
 import time
 
 from base_session import connect_river, environment, guest_mode, log
+from registry import APPS as CATALOG
 
 
 @dataclass(frozen=True)
 class App:
+    title: str
     argv: list[str]
     markers: tuple[bytes, ...]
 
 
 PYTHON = ("/usr/bin/python3", "-Bu")
 MAX_APPS = 3
-# Snapshot order matches the launcher. No arguments come from the socket.
-APPS = {
-    "notes": App([*PYTHON, "/opt/meridian/apps.py", "notes"], (b"RESTORED", b"SAVED")),
-    "files": App([*PYTHON, "/opt/meridian/apps.py", "files"], (b"RESTORED",)),
-    "tasks": App([*PYTHON, "/opt/meridian/render.py", "tasks"], (b"RESTORED", b"SAVED")),
-    "convert": App([*PYTHON, "/opt/meridian/render.py", "convert"], (b"UPDATED",)),
-    "tally": App([*PYTHON, "/opt/meridian/render.py", "tally"], (b"RESTORED", b"SAVED")),
-}
+
+
+def launch_spec(entry):
+    # The registry pins native and saved kinds to specific IDs. Only the
+    # validated ID is passed as data to one of two fixed entry points.
+    name = entry["id"]
+    native = entry["kind"] == "native"
+    script = "/opt/meridian/apps.py" if native else "/opt/meridian/render.py"
+    if entry["kind"] == "panel":
+        markers = (b"UPDATED",)
+    elif name == "files":
+        markers = (b"RESTORED",)
+    else:
+        markers = (b"RESTORED", b"SAVED")
+    return App(entry["title"], [*PYTHON, script, name], markers)
+
+
+# Insertion order keeps snapshots in launcher order, independent of launch order.
+APPS = {entry["id"]: launch_spec(entry) for entry in CATALOG}
 READ = selectors.EVENT_READ
 WRITE = selectors.EVENT_WRITE
 
@@ -303,7 +316,7 @@ class Session:
             except OSError:
                 if name in self.children:
                     raise
-                self.publish("Could not start " + name.title())
+                self.publish("Could not start " + APPS[name].title)
                 continue
             child.deadline = time.monotonic() + 60
             self.publish()
@@ -372,7 +385,9 @@ class Session:
                     if not wm.stable or ((child.drawn or child.window is not None) and not gone):
                         continue
                     del self.children[name]
-                    notice = name.title() + " stopped unexpectedly" if status or child.timed_out else ""
+                    notice = ""
+                    if status or child.timed_out:
+                        notice = APPS[name].title + " stopped unexpectedly"
                     self.publish(notice)
                     print("M10", name.upper(), "CLOSED", flush=True)
                     continue

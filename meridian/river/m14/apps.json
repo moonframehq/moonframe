@@ -1,0 +1,8 @@
+[
+  {"id":"notes","title":"Field Notes","detail":"Write and edit notes","key":"N","icon":"notes","kind":"native"},
+  {"id":"files","title":"Files","detail":"Browse Documents","key":"F","icon":"files","kind":"native"},
+  {"id":"tasks","title":"Tasks","detail":"Track your to-dos","key":"T","icon":"tasks","kind":"saved"},
+  {"id":"convert","title":"Convert","detail":"Convert units","key":"C","icon":"convert","kind":"panel"},
+  {"id":"tally","title":"Tally","detail":"Keep count","key":"A","icon":"tally","kind":"saved"},
+  {"id":"split","title":"Split","detail":"Share a bill","key":"S","icon":"split","kind":"panel"}
+]
