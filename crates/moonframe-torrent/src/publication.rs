@@ -96,6 +96,16 @@ impl Provider {
         if let Data::Map(map) = &mut value {
             map.insert("rows".into(), table.rows.into());
             map.insert("checked".into(), table.checked);
+            let page =
+                |name, data: fn(&Self) -> Data| (self.choice.page == name).then(|| data(self));
+            map.insert(
+                "search".into(),
+                page("search", |p| p.search.page()).unwrap_or(Data::Nil),
+            );
+            map.insert(
+                "log".into(),
+                page("log", |p| p.engine_log.page()).unwrap_or(Data::Nil),
+            );
         }
         Ok(value)
     }

@@ -32,6 +32,8 @@
 //! - `selected`: the chosen torrent, or nil: `{ id, name, general = { {
 //!   label, value } }, trackers, files, peers }` (only the open tab's list
 //!   is fetched; tracker addresses have their passkeys hidden)
+//! - `search` and `log`: the Search and Log pages, while shown (search.rs,
+//!   engine_log.rs)
 //!
 //! - `notices`: what the last actions came to, newest last, each `{ id,
 //!   level (success, error), title, body }`; each goes after a few seconds
@@ -67,6 +69,7 @@ mod automation;
 mod built;
 mod creator;
 mod dispatch;
+mod engine_log;
 mod format;
 mod gate;
 mod library;
@@ -82,6 +85,7 @@ mod profiles;
 mod publication;
 mod qbit;
 mod rss;
+mod search;
 mod servers;
 mod storage;
 mod sync;
@@ -119,6 +123,8 @@ pub fn native() -> Box<dyn Native> {
 #[derive(Default)]
 struct Provider {
     servers: servers::Servers,
+    search: search::Search,
+    engine_log: engine_log::Log,
     automation: automation::Automation,
     feed_url: String,
     client: Option<Client>,
@@ -408,6 +414,8 @@ impl Native for Provider {
             host.send("automation", Data::String("reset".into()));
         }
         self.step();
+        self.search_tick(host);
+        self.log_tick();
         self.background_notices();
         self.publish(host);
     }
@@ -424,6 +432,10 @@ impl Native for Provider {
         }
         if message.get("rss_add_feed").is_some() {
             message["rss_add_feed"] = json!({"url":self.feed_url});
+        }
+        if self.receive_search(&message, from) || self.receive_log(&message) {
+            self.publish(host);
+            return;
         }
         if !self.expand_batch(&mut message) {
             self.notify(

@@ -35,6 +35,7 @@ writers = [
   "details",
   "library",
   "rss",
+  "search",
   "servers",
   "shell",
   "statusbar",

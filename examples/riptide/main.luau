@@ -1,4 +1,4 @@
--- Riptide's shell: a strip of pages on the left (Torrents, Trackers, RSS, Library),
+-- Riptide's shell: a strip of pages on the left (Torrents, Trackers, RSS, Search, Library, Log),
 -- the toolbar across the top, and the page. Torrents holds the filters, the
 -- list and the selected torrent's details; the status bar runs along the
 -- bottom of every page. Every mod reads `app.torrent`
@@ -28,9 +28,11 @@ local MENUS: { { title: string, items: { any } } } = {
 		{ label = "Torrents", msg = { activity = "torrents" }, shortcut = "secondary-1" },
 		{ label = "Trackers", msg = { activity = "trackers" }, shortcut = "secondary-2" },
 		{ label = "RSS", msg = { activity = "rss" }, shortcut = "secondary-3" },
+		{ label = "Search", msg = { activity = "search" } },
 		{ label = "Library", msg = { activity = "library" }, shortcut = "secondary-4" },
 		{ label = "Automation", msg = { activity = "automation" }, shortcut = "secondary-5" },
 		{ label = "Servers", msg = { activity = "servers" }, shortcut = "secondary-6" },
+		{ label = "Log", msg = { activity = "log" } },
 		"-",
 		{ label = "Show or Hide the Filters", msg = "toggle-left", shortcut = "secondary-s" },
 		{ label = "Show or Hide the Details", msg = "toggle-bottom", shortcut = "secondary-i" },
@@ -50,9 +52,11 @@ local PAGES = {
 	{ id = "torrents", icon = "layers", tooltip = "Torrents" },
 	{ id = "trackers", icon = "network", tooltip = "Trackers" },
 	{ id = "rss", icon = "inbox", tooltip = "RSS" },
+	{ id = "search", icon = "search", tooltip = "Search" },
 	{ id = "library", icon = "hard-drive", tooltip = "Library" },
 	{ id = "automation", icon = "workflow", tooltip = "Automation" },
 	{ id = "servers", icon = "server", tooltip = "Servers" },
+	{ id = "log", icon = "scroll-text", tooltip = "Log" },
 }
 
 type State = {

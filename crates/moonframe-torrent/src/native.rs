@@ -10,6 +10,7 @@
 mod delta;
 mod feeds;
 mod files;
+mod log;
 mod preferences;
 mod routes;
 mod store;
@@ -49,6 +50,7 @@ pub(crate) struct Native {
     trackers_at: Option<Instant>,
     saved_at: Instant,
     problems: Vec<String>,
+    log: log::Ring,
     dormant: bool,
 }
 
@@ -71,6 +73,7 @@ impl Native {
             trackers_at: None,
             saved_at: Instant::now(),
             problems: Vec::new(),
+            log: log::Ring::started(&Self::version()),
             dormant,
         })
     }
@@ -110,6 +113,7 @@ impl Native {
     /// Keep libtorrent's alerts flowing and its resume data saved.
     fn housekeeping(&mut self) {
         self.problems.extend(self.engine.poll());
+        self.log.take(self.engine.take_log());
         let excess = self.problems.len().saturating_sub(20);
         self.problems.drain(..excess);
         if self.saved_at.elapsed() >= RESUME {

@@ -1,7 +1,7 @@
 //! The engine over the bridge: plain Rust in, plain Rust out.
 
 use {
-    crate::{FileInfo, PeerInfo, Settings, Status, TrackerInfo, bridge::ffi},
+    crate::{FileInfo, LogLine, PeerInfo, Settings, Status, TrackerInfo, bridge::ffi},
     cxx::UniquePtr,
 };
 
@@ -250,6 +250,23 @@ impl Engine {
     /// Handle what libtorrent reported; returns its problems.
     pub fn poll(&mut self) -> Vec<String> {
         self.session.as_mut().map(|s| s.poll()).unwrap_or_default()
+    }
+
+    /// What libtorrent said since the last call, for the engine log.
+    pub fn take_log(&mut self) -> Vec<LogLine> {
+        let Some(session) = self.session.as_mut() else {
+            return Vec::new();
+        };
+        session
+            .take_log()
+            .into_iter()
+            .map(|l| LogLine {
+                peer: l.peer,
+                level: l.level,
+                message: l.message,
+                ip: l.ip,
+            })
+            .collect()
     }
 
     pub fn save_changed(&mut self) {

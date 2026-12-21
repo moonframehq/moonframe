@@ -2,6 +2,7 @@
 // the app needs, and plain structs back (see src/lib.rs for the Rust side).
 #pragma once
 
+#include <deque>
 #include <memory>
 #include <set>
 #include <string>
@@ -18,6 +19,7 @@ struct Status;
 struct TrackerInfo;
 struct FileInfo;
 struct PeerInfo;
+struct LogLine;
 
 class Session {
 public:
@@ -53,6 +55,8 @@ public:
     // Saves every torrent's resume data and waits for it (on quit).
     void save_all();
     rust::String listen_error() const;
+    // What libtorrent said since the last call, for the engine log.
+    rust::Vec<LogLine> take_log();
     // The IPv4 address trackers last said they saw us at; empty until one
     // has.
     rust::String external_address() const;
@@ -61,6 +65,15 @@ private:
     lt::torrent_handle find(rust::Str hash) const;
     void write_resume(lt::add_torrent_params const& params);
     void load_resume();
+    void remember(lt::alert const* alert);
+
+    // An alert kept for the log until taken.
+    struct Said {
+        bool peer;
+        int32_t level;
+        std::string message;
+        std::string ip;
+    };
 
     std::unique_ptr<lt::session> session_;
     int64_t dht_nodes_ = 0;
@@ -72,6 +85,7 @@ private:
     std::set<std::string> removed_;
     // Torrents started only to be checked: stopped again once checked.
     std::set<std::string> check_only_;
+    std::deque<Said> said_;
 };
 
 std::unique_ptr<Session> new_session(Settings const& settings, bool paused);

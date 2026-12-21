@@ -1,0 +1,198 @@
+//! Requests to indexers, each on a thread of its own, never on the
+//! provider's. An indexer outside this computer and its network is asked
+//! only while the default route is the VPN guard's, so it never sees the
+//! home address.
+
+use std::{
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    sync::mpsc,
+    thread,
+    time::Duration,
+};
+
+/// The most an answer may weigh.
+const LIMIT: u64 = 16 * 1024 * 1024;
+/// Redirects followed by hand (a download may end at a magnet).
+const REDIRECTS: usize = 4;
+
+/// How the guard lets Riptide's own requests out: `None` with it off, else
+/// the names of the VPN interface the default route must be (none through
+/// a SOCKS5 proxy, which Riptide's requests cannot use).
+pub(crate) type Exit = Option<Vec<String>>;
+
+/// What an address answered.
+#[derive(Debug)]
+pub(crate) enum Answer {
+    Body(Vec<u8>),
+    /// A download that redirected to a magnet link.
+    Magnet(String),
+}
+
+/// Ask `url` on a thread; the answer comes on the receiver, as text safe
+/// to show when it fails (it never holds the address, which may hold a
+/// key).
+pub(crate) fn spawn(url: String, exit: Exit) -> mpsc::Receiver<Result<Answer, String>> {
+    let (tx, rx) = mpsc::channel();
+    let started = thread::Builder::new().name("riptide-search".into()).spawn({
+        let tx = tx.clone();
+        move || {
+            let _ = tx.send(get(&url, &exit));
+        }
+    });
+    if started.is_err() {
+        let _ = tx.send(Err("could not start the request".to_owned()));
+    }
+    rx
+}
+
+fn get(url: &str, exit: &Exit) -> Result<Answer, String> {
+    let agent = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(20)))
+        .build()
+        .new_agent();
+    let mut url = url.to_owned();
+    for _ in 0..=REDIRECTS {
+        allowed(&url, exit)?;
+        let mut response = agent
+            .get(&url)
+            .call()
+            .map_err(|e| crate::format::mask_addresses(&e.to_string()))?;
+        let status = response.status();
+        if status.is_redirection() {
+            let next = response
+                .headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok())
+                .ok_or_else(|| format!("HTTP {} without a destination", status.as_u16()))?;
+            if next.to_ascii_lowercase().starts_with("magnet:") {
+                return Ok(Answer::Magnet(next.to_owned()));
+            }
+            url = absolute(&url, next);
+            continue;
+        }
+        if !status.is_success() {
+            return Err(format!("HTTP {}", status.as_u16()));
+        }
+        return response
+            .body_mut()
+            .with_config()
+            .limit(LIMIT)
+            .read_to_vec()
+            .map(Answer::Body)
+            .map_err(|e| crate::format::mask_addresses(&e.to_string()));
+    }
+    Err("too many redirects".to_owned())
+}
+
+/// `next` from a Location header, made absolute against `from`.
+fn absolute(from: &str, next: &str) -> String {
+    if next.contains("://") {
+        return next.to_owned();
+    }
+    let Some((scheme, rest)) = from.split_once("://") else {
+        return next.to_owned();
+    };
+    let authority = rest.split(['/', '?']).next().unwrap_or(rest);
+    if next.starts_with('/') {
+        format!("{scheme}://{authority}{next}")
+    } else {
+        let folder = from.rsplit_once('/').map_or(from, |(folder, _)| folder);
+        format!("{folder}/{next}")
+    }
+}
+
+/// Whether `url` may be asked now; why not otherwise.
+pub(crate) fn allowed(url: &str, exit: &Exit) -> Result<(), String> {
+    let uri = url
+        .parse::<ureq::http::Uri>()
+        .map_err(|_| "not an address".to_owned())?;
+    if !matches!(uri.scheme_str(), Some("http" | "https")) {
+        return Err("only http and https addresses can be searched".to_owned());
+    }
+    let host = uri.host().unwrap_or("");
+    if nearby(host) {
+        return Ok(());
+    }
+    let Some(names) = exit else {
+        return Ok(());
+    };
+    if names.is_empty() {
+        return Err(
+            "the VPN guard goes through a proxy: only an indexer on this computer or its network can be asked"
+                .to_owned(),
+        );
+    }
+    match crate::vpn::default_route() {
+        Some(route) if names.contains(&route) => Ok(()),
+        _ => Err("waiting for the VPN: the default route does not go through it".to_owned()),
+    }
+}
+
+/// A host on this computer or its own network, asked without the VPN:
+/// what it sees is no public address.
+pub(crate) fn nearby(host: &str) -> bool {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    if host.eq_ignore_ascii_case("localhost") || host.to_ascii_lowercase().ends_with(".local") {
+        return true;
+    }
+    match host.parse::<IpAddr>() {
+        Ok(IpAddr::V4(ip)) => private_v4(ip),
+        Ok(IpAddr::V6(ip)) => private_v6(ip),
+        Err(_) => false,
+    }
+}
+
+fn private_v4(ip: Ipv4Addr) -> bool {
+    ip.is_loopback() || ip.is_private() || ip.is_link_local()
+}
+
+fn private_v6(ip: Ipv6Addr) -> bool {
+    let first = ip.segments()[0];
+    ip.is_loopback() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nearby_hosts_are_this_computer_and_its_network() {
+        for host in [
+            "localhost",
+            "127.0.0.1",
+            "192.168.1.4",
+            "10.0.0.2",
+            "[::1]",
+            "nas.local",
+        ] {
+            assert!(nearby(host), "{host}");
+        }
+        for host in ["8.8.8.8", "prowlarr.example.com", "100.64.0.1"] {
+            assert!(!nearby(host), "{host}");
+        }
+    }
+
+    #[test]
+    fn a_remote_indexer_waits_for_the_guard() {
+        assert!(allowed("http://localhost:9696/api", &Some(Vec::new())).is_ok());
+        assert!(allowed("https://indexer.example.com/api", &None).is_ok());
+        assert!(allowed("https://indexer.example.com/api", &Some(Vec::new())).is_err());
+        assert!(
+            allowed(
+                "https://indexer.example.com/api",
+                &Some(vec!["no-such-interface0".to_owned()])
+            )
+            .is_err()
+        );
+        assert!(allowed("ftp://localhost/api", &None).is_err());
+    }
+
+    #[test]
+    fn redirects_resolve_against_where_they_came_from() {
+        assert_eq!(absolute("http://h:1/a/b?x", "/c"), "http://h:1/c");
+        assert_eq!(absolute("http://h/a/b", "c"), "http://h/a/c");
+        assert_eq!(absolute("http://h/a", "https://o/x"), "https://o/x");
+    }
+}

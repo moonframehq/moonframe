@@ -77,6 +77,13 @@ pub(crate) mod ffi {
         flags: String,
     }
 
+    struct LogLine {
+        peer: bool,
+        level: i32,
+        message: String,
+        ip: String,
+    }
+
     unsafe extern "C++" {
         include!("moonframe-libtorrent/include/shim.h");
 
@@ -125,6 +132,7 @@ pub(crate) mod ffi {
         fn save_changed(self: Pin<&mut Session>);
         fn listen_error(self: &Session) -> String;
         fn external_address(self: &Session) -> String;
+        fn take_log(self: Pin<&mut Session>) -> Vec<LogLine>;
     }
 }
 

@@ -66,7 +66,8 @@ lt::settings_pack pack(Settings const& s) {
         p.set_int(lt::settings_pack::proxy_type, lt::settings_pack::none);
     }
     p.set_int(lt::settings_pack::alert_mask,
-        lt::alert_category::error | lt::alert_category::status | lt::alert_category::storage);
+        lt::alert_category::error | lt::alert_category::status | lt::alert_category::storage
+            | lt::alert_category::ip_block);
     return p;
 }
 
@@ -469,6 +470,7 @@ rust::Vec<rust::String> Session::poll() {
     session_->post_session_stats();
     session_->pop_alerts(&alerts);
     for (lt::alert* a : alerts) {
+        remember(a);
         if (auto* saved = lt::alert_cast<lt::save_resume_data_alert>(a)) {
             write_resume(saved->params);
         } else if (auto* stats = lt::alert_cast<lt::session_stats_alert>(a)) {
@@ -500,6 +502,33 @@ rust::Vec<rust::String> Session::poll() {
         }
     }
     return problems;
+}
+
+// Keeps what an alert says for the log: qBittorrent's levels, 2 info and
+// 4 warning; a blocked peer goes to the peers log.
+void Session::remember(lt::alert const* a) {
+    if (lt::alert_cast<lt::session_stats_alert>(a) || lt::alert_cast<lt::save_resume_data_alert>(a)) return;
+    if (said_.size() >= 2000) said_.pop_front();
+    if (auto const* blocked = lt::alert_cast<lt::peer_blocked_alert>(a)) {
+        said_.push_back(Said{true, 4, a->message(), blocked->endpoint.address().to_string()});
+        return;
+    }
+    int32_t const level = (a->category() & lt::alert_category::error) ? 4 : 2;
+    said_.push_back(Said{false, level, a->message(), std::string()});
+}
+
+rust::Vec<LogLine> Session::take_log() {
+    rust::Vec<LogLine> out;
+    for (auto const& said : said_) {
+        LogLine line;
+        line.peer = said.peer;
+        line.level = said.level;
+        line.message = rust::String(said.message);
+        line.ip = rust::String(said.ip);
+        out.push_back(std::move(line));
+    }
+    said_.clear();
+    return out;
 }
 
 void Session::save_changed() {
