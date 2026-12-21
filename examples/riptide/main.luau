@@ -15,12 +15,20 @@ local MENUS: { { title: string, items: { any } } } = {
 		{ label = "Import from qBittorrent…", msg = "import", to = "toolbar" },
 		{ label = "Settings…", msg = "settings", to = "toolbar", shortcut = "secondary-," },
 	} },
+	-- Keys: mods/palette lists the same ones, in Help > Keyboard Shortcuts.
 	{ title = "Torrent", items = {
-		{ label = "Start", msg = { start = true }, to = "provider:torrent" },
-		{ label = "Stop", msg = { stop = true }, to = "provider:torrent" },
+		{ label = "Start", msg = { start = true }, to = "provider:torrent", shortcut = "secondary-shift-s" },
+		{ label = "Stop", msg = { stop = true }, to = "provider:torrent", shortcut = "secondary-." },
 		"-",
-		{ label = "Announce Again", msg = { reannounce = true }, to = "provider:torrent" },
-		{ label = "Check Files Again", msg = { recheck = true }, to = "provider:torrent" },
+		{ label = "Announce Again", msg = { reannounce = true }, to = "provider:torrent", shortcut = "secondary-shift-a" },
+		{ label = "Check Files Again", msg = { recheck = true }, to = "provider:torrent", shortcut = "secondary-shift-c" },
+		"-",
+		{ label = "Pause Everything", msg = { pause_all = true }, to = "provider:torrent", shortcut = "secondary-alt-.", once = true },
+		{ label = "Resume What Ran", msg = { resume_all = true }, to = "provider:torrent", shortcut = "secondary-alt-r", once = true },
+		"-",
+		{ label = "Select All Torrents", msg = { check_all = true }, to = "provider:torrent", shortcut = "secondary-alt-a" },
+		{ label = "Select None", msg = { check_all = false }, to = "provider:torrent", shortcut = "secondary-alt-shift-a" },
+		{ label = "Find", msg = "find", to = "toolbar", shortcut = "secondary-f" },
 		"-",
 		{ label = "Remove…", msg = "remove", to = "toolbar", shortcut = "secondary-backspace" },
 	} },
@@ -34,6 +42,12 @@ local MENUS: { { title: string, items: { any } } } = {
 		"-",
 		{ label = "Show or Hide the Filters", msg = "toggle-left", shortcut = "secondary-s" },
 		{ label = "Show or Hide the Details", msg = "toggle-bottom", shortcut = "secondary-i" },
+		{ label = "General", msg = { tab = "general" }, to = "provider:torrent", shortcut = "secondary-alt-1" },
+		{ label = "Trackers", msg = { tab = "trackers" }, to = "provider:torrent", shortcut = "secondary-alt-2" },
+		{ label = "Peers", msg = { tab = "peers" }, to = "provider:torrent", shortcut = "secondary-alt-3" },
+		{ label = "Files", msg = { tab = "files" }, to = "provider:torrent", shortcut = "secondary-alt-4" },
+		"-",
+		{ label = "Command Palette…", msg = "open", to = "palette", shortcut = "secondary-k" },
 		"-",
 		{ label = "VPN & Privacy…", msg = "vpn-open", to = "statusbar" },
 		{ label = "Run the Leak Check", msg = { leak_check = true }, to = "provider:torrent" },
@@ -43,6 +57,9 @@ local MENUS: { { title: string, items: { any } } } = {
 	{ title = "Window", items = {
 		{ label = "Minimize", command = "minimize", shortcut = "secondary-m" },
 		{ label = "Zoom", command = "maximize" },
+	} },
+	{ title = "Help", items = {
+		{ label = "Keyboard Shortcuts", msg = "shortcuts", to = "palette", shortcut = "secondary-/" },
 	} },
 }
 

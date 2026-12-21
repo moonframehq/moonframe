@@ -28,6 +28,8 @@ local search = use "search-field"
 
 type State = {
 	query: string,
+	-- How often Find (⌘F) was asked: the field takes focus each time.
+	finds: number,
 	other_page: boolean?,
 	server: string?,
 	adding: boolean,
@@ -383,6 +385,7 @@ return mod<<State>> {
 	init = function(previous)
 		local state = previous or {} :: any
 		state.query = state.query or ""
+		state.finds = 0
 		state.category = state.category or ""
 		state.adding = false
 		state.panel = nil
@@ -493,6 +496,12 @@ return mod<<State>> {
 		if msg == "clear" then
 			state.query = ""
 			return state, { torrent { query = "" } }
+		elseif msg == "find" then
+			-- A field that appears with `focus` takes it: swap between two.
+			state.finds += 1
+			if state.other_page then
+				return state, { { to = "shell", msg = { activity = "torrents" } } }
+			end
 		elseif msg == "open-add" then
 			fresh_add(state)
 			state.adding = true
@@ -598,7 +607,8 @@ return mod<<State>> {
 			icon_button { icon = "settings", tooltip = "Settings", size = "small", msg = "settings" },
 			ui.spacer(),
 			search {
-				id = "riptide-search",
+				id = if state.finds % 2 == 1 then "riptide-search-find" else "riptide-search",
+				focus = state.finds > 0,
 				value = state.query,
 				placeholder = "Filter torrents…",
 				icon = true,
