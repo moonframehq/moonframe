@@ -3,26 +3,27 @@
 //! `log.md` entry and one git commit that a person reviews whole.
 //!
 //! The agent writes `wiki/`, `index.md` and `log.md` itself (the `acp`
-//! provider's `within` keeps it to them) and puts what it would change in a
-//! person's page under the run's proposals folder. While a run goes, the
+//! provider's `within` keeps it to them) and drafts what it would change in
+//! a person's page under the run's drafts folder. While a run goes, the
 //! external sweep leaves those paths alone; when it ends the provider takes
 //! back what the agent may not change (a page marked `owner: human`, text a
-//! person wrote) as proposals, adds the log entry, and commits the rest as
-//! the assistant's.
+//! person wrote), turns that and the drafts into the vault's proposals
+//! (`crate::proposals`, grouped by the run), adds the log entry, and commits
+//! the rest as the assistant's.
 //!
 //! Messages, only from `[settings] editors`, each answered `{ reply, action
 //! = "wiki", ok, ... | error }`:
 //! - `wiki = { begin = { op, title } }`: `op` is `ingest`, `query` or
-//!   `lint`; answered with `run` and `proposals`, the folder (from the
-//!   vault) the agent puts proposed pages in, under their own paths.
+//!   `lint`; answered with `run` and `drafts`, the folder (from the vault)
+//!   the agent drafts changes to a person's pages in, under their own paths.
 //! - `wiki = { finish = run, abandon? }`: the run's record as `record`; a
 //!   query, or an abandoned run, that changed nothing leaves no trace
 //!   (`dropped = true`).
 //! - `wiki = { file_back = { question, answer } }`: the answer as a wiki
 //!   page, listed in `index.md`, logged and committed.
 //! - `wiki = { accept = run }` applies its proposals (as the person's);
-//!   `{ reject = run }` takes the run back; `{ undo = run }` takes back an
-//!   accepted run and the proposals it applied. Text changed since is left
+//!   `{ reject = run }` takes the run back and drops them; `{ undo = run }`
+//!   takes back an accepted run and the proposals it applied. Text changed since is left
 //!   as it is, and the answer's `warnings` say so.
 //!
 //! Views: `wiki-runs` (the runs, newest first), `wiki-run` (`run`: one run
@@ -33,7 +34,7 @@
 use {
     super::session::VaultSession,
     crate::{
-        Actor, Error, History, Index,
+        Actor, Error, History, Index, Saved, proposals,
         wiki::{self, Touched},
     },
     serde::{Deserialize, Serialize},
@@ -51,15 +52,19 @@ mod tests;
 /// Where the runs are kept, in the vault's own folder (not synced by git).
 const RUNS: &str = ".commonplace/wiki/runs.json";
 
-/// Where agents put the pages they propose, a folder per run.
-const PROPOSALS: &str = ".commonplace/proposals";
+/// A running run's own folder, holding its `drafts/`: transient, deleted
+/// as the run ends.
+const RUN_DIRS: &str = ".commonplace/runs";
 
 /// Runs kept, oldest dropped first.
 const MAX_RUNS: usize = 50;
 
-/// Proposals one run may make, and the largest.
-const MAX_PROPOSALS: usize = 40;
-const MAX_PROPOSAL: u64 = 512 * 1024;
+/// Drafts one run may make, and the largest.
+const MAX_DRAFTS: usize = 40;
+const MAX_DRAFT: u64 = 512 * 1024;
+
+/// Who proposals from a run are by.
+const BY: &str = "assistant";
 
 /// A run still marked going after this long was cut short (the app quit).
 const RUN_TIMEOUT_MS: u64 = 60 * 60 * 1000;
@@ -67,14 +72,14 @@ const RUN_TIMEOUT_MS: u64 = 60 * 60 * 1000;
 /// Rows the lint view lists per finding.
 const LINT_ROWS: usize = 50;
 
-/// A change to a person's page, waiting for them.
+/// A change a run proposed; its text waits in the vault's proposals until
+/// the run is decided.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub(super) struct Proposal {
+pub(super) struct Proposed {
     pub path: String,
-    /// The page as it was when proposed; None for a page that is new.
-    pub base: Option<String>,
-    /// The proposed text, dropped once the run is decided.
-    pub text: Option<String>,
+    /// A page that does not exist yet.
+    #[serde(default)]
+    pub new: bool,
     #[serde(default)]
     pub applied: bool,
 }
@@ -89,14 +94,17 @@ pub(super) struct Run {
     pub started_ms: u64,
     /// `running`, `review`, `accepted`, `rejected`, `undone`, `interrupted`.
     pub status: String,
-    /// The commit before it, and its own.
+    /// The commit as it began, which its drafts are proposed against.
+    #[serde(default)]
+    pub start: Option<String>,
+    /// The commit before its own, and its own.
     pub parent: Option<String>,
     pub commit: Option<String>,
     /// The commit applying its proposals, and the one before that.
     pub accept_parent: Option<String>,
     pub accepted: Option<String>,
     pub pages: Vec<Touched>,
-    pub proposals: Vec<Proposal>,
+    pub proposals: Vec<Proposed>,
     /// Its `log.md` entry, as written.
     pub entry: String,
     pub warnings: Vec<String>,
@@ -234,12 +242,14 @@ fn begin(
             )));
         }
         salvage(vault, runs, &id, "it never finished")?;
+        // Recorded before anything else here can fail.
+        save(vault.root(), runs)?;
     }
     // What was changed elsewhere before the run is not the run's.
     vault.absorb_external()?;
     let id = format!("w{now}");
-    let proposals = format!("{PROPOSALS}/{id}");
-    fs::create_dir_all(vault.root().join(&proposals))?;
+    let drafts = drafts_folder(&id);
+    fs::create_dir_all(vault.root().join(&drafts))?;
     vault.hold_wiki(true);
     runs.push(Run {
         id: id.clone(),
@@ -248,32 +258,51 @@ fn begin(
         day: today.to_string(),
         started_ms: now,
         status: "running".to_string(),
+        start: history(vault)?.head_oid()?,
         ..Run::default()
     });
-    Ok(json!({ "run": id, "proposals": proposals }))
+    Ok(json!({ "run": id, "drafts": drafts }))
 }
 
-fn finish(
+/// The folder run `id` drafts changes to a person's pages in.
+fn drafts_folder(id: &str) -> String {
+    format!("{RUN_DIRS}/{id}/drafts")
+}
+
+/// Deletes run `id`'s own folder and the drafts in it.
+fn forget_drafts(vault: &VaultSession, id: &str) {
+    let _ = fs::remove_dir_all(vault.root().join(RUN_DIRS).join(id));
+}
+
+/// The run's pending proposals, as its record lists them.
+fn pending(vault: &VaultSession, id: &str) -> Result<Vec<Proposed>, Error> {
+    Ok(proposals::proposal_files(vault.root(), Some(id))?
+        .into_iter()
+        .map(|(_, proposal)| Proposed {
+            path: proposal.path,
+            new: proposal.base.is_none(),
+            applied: false,
+        })
+        .collect())
+}
+
+/// Settles what the agent wrote in the paths it may write, against `head`:
+/// a page a person owns, or an edit the authorship locks refuse, goes back
+/// to how it was and the agent's version becomes a proposal of run `id`.
+/// A page whose check fails is refused too. Returns the pages it keeps.
+fn settle(
     vault: &VaultSession,
-    runs: &mut [Run],
     id: &str,
-    abandon: bool,
-    today: &str,
-) -> Result<Value, Error> {
-    let run = runs
-        .iter_mut()
-        .find(|run| run.id == id && run.status == "running")
-        .ok_or_else(|| Error::Invalid(format!("no wiki run {id} going")))?;
+    head: &Option<String>,
+    warnings: &mut Vec<String>,
+) -> Result<Vec<Touched>, Error> {
     let history = history(vault)?;
-    let head = history.head_oid()?;
-    let mut warnings = Vec::new();
-    let mut proposals = gather_proposals(vault, id, &mut warnings);
     let mut pages = Vec::new();
     for path in history.dirty_paths()? {
         if !wiki::agent_writes(&path) || !crate::is_note(&path) {
             continue;
         }
-        let before = match &head {
+        let before = match head {
             Some(head) => history.read(head, &path)?,
             None => None,
         };
@@ -283,22 +312,27 @@ fn finish(
                 Some("it is marked `owner: human`".to_string())
             } else {
                 let after = after.as_deref().unwrap_or("");
-                history
-                    .locks(&path)?
-                    .check_edit(&path, before, after)
-                    .err()
-                    .map(|error| error.to_string())
+                match history.locks(&path) {
+                    Ok(locks) => locks
+                        .check_edit(&path, before, after)
+                        .err()
+                        .map(|error| error.to_string()),
+                    Err(error) => Some(format!("its authorship could not be checked: {error}")),
+                }
             };
             if let Some(reason) = refused {
                 // Back as it was; what the agent wrote waits for the person.
                 vault.write_unrecorded(&path, before, None)?;
                 if let Some(after) = after {
-                    proposals.push(Proposal {
-                        path: path.clone(),
-                        base: Some(before.clone()),
-                        text: Some(after),
-                        applied: false,
-                    });
+                    proposals::propose_at(
+                        vault.root(),
+                        &path,
+                        &after,
+                        Some(before),
+                        &format!("The agent's change, kept aside: {reason}"),
+                        BY,
+                        Some(id),
+                    )?;
                 }
                 warnings.push(format!("{path}: kept as a proposal, {reason}"));
                 continue;
@@ -317,13 +351,37 @@ fn finish(
             change: change.to_string(),
         });
     }
-    let _ = fs::remove_dir_all(vault.root().join(PROPOSALS).join(id));
+    Ok(pages)
+}
+
+fn finish(
+    vault: &VaultSession,
+    runs: &mut [Run],
+    id: &str,
+    abandon: bool,
+    today: &str,
+) -> Result<Value, Error> {
+    let run = runs
+        .iter_mut()
+        .find(|run| run.id == id && run.status == "running")
+        .ok_or_else(|| Error::Invalid(format!("no wiki run {id} going")))?;
+    let head = history(vault)?.head_oid()?;
+    let mut warnings = Vec::new();
+    let mut pages = settle(vault, id, &head, &mut warnings)?;
+    // A run cut short leaves its drafts unproposed.
+    if !abandon {
+        propose_drafts(vault, id, &run.start, &mut warnings)?;
+    }
+    forget_drafts(vault, id);
+    let proposals = pending(vault, id)?;
     let changed = pages.iter().any(|page| page.path != "log.md") || !proposals.is_empty();
     if !changed && (abandon || run.op == "query") {
         run.status = "dropped".to_string();
         return Ok(json!({ "dropped": true, "run": id }));
     }
-    let proposed: Vec<String> = proposals.iter().map(|p| p.path.clone()).collect();
+    let mut proposed: Vec<String> = proposals.iter().map(|p| p.path.clone()).collect();
+    proposed.sort();
+    proposed.dedup();
     let entry = wiki::log_entry(today, &run.op, &run.title, &pages, &proposed);
     let log = read(vault, "log.md")?;
     vault.write_unrecorded(
@@ -384,36 +442,17 @@ pub(super) fn recover(vault: &VaultSession) {
     let _ = save(&root, &mut runs);
 }
 
-/// A run that did not finish: everything it may write that differs from
-/// the last commit, committed as the assistant's and left for review, with
-/// no log entry and no proposals.
+/// A run that did not finish: what it wrote in the paths it may write,
+/// checked as a finished run's is and committed as the assistant's for
+/// review, with no log entry. Its drafts are dropped.
 fn salvage(vault: &VaultSession, runs: &mut [Run], id: &str, why: &str) -> Result<(), Error> {
     let Some(run) = runs.iter_mut().find(|run| run.id == id) else {
         return Ok(());
     };
-    let _ = fs::remove_dir_all(vault.root().join(PROPOSALS).join(id));
-    let history = history(vault)?;
-    let head = history.head_oid()?;
-    let mut pages = Vec::new();
-    for path in history.dirty_paths()? {
-        if !wiki::agent_writes(&path) || !crate::is_note(&path) {
-            continue;
-        }
-        let before = match &head {
-            Some(head) => history.read(head, &path)?.is_some(),
-            None => false,
-        };
-        let after = vault.root().join(&path).exists();
-        let change = match (before, after) {
-            (false, _) => "added",
-            (true, false) => "deleted",
-            (true, true) => "modified",
-        };
-        pages.push(Touched {
-            path,
-            change: change.to_string(),
-        });
-    }
+    forget_drafts(vault, id);
+    let head = history(vault)?.head_oid()?;
+    let mut warnings = Vec::new();
+    let pages = settle(vault, id, &head, &mut warnings)?;
     let paths: Vec<&str> = pages.iter().map(|page| page.path.as_str()).collect();
     let message = format!("{} (cut short)", wiki::commit_message(&run.op, &run.title));
     run.commit = if paths.is_empty() {
@@ -422,25 +461,33 @@ fn salvage(vault: &VaultSession, runs: &mut [Run], id: &str, why: &str) -> Resul
         vault.commit_run(&paths, Actor::Assistant, &message)?
     };
     run.parent = head;
-    run.status = if run.commit.is_some() {
+    run.proposals = pending(vault, id)?;
+    run.status = if run.commit.is_some() || !run.proposals.is_empty() {
         "review"
     } else {
         "interrupted"
     }
     .to_string();
     run.pages = pages;
-    run.proposals.clear();
     run.warnings.push(format!(
         "The run was cut short ({why}): what it wrote is kept as the assistant's, for you to review."
     ));
+    run.warnings.extend(warnings);
     Ok(())
 }
 
-/// The pages the agent proposed under the run's folder, each against the
-/// page it would replace.
-fn gather_proposals(vault: &VaultSession, id: &str, warnings: &mut Vec<String>) -> Vec<Proposal> {
-    let folder = vault.root().join(PROPOSALS).join(id);
-    let mut found = Vec::new();
+/// Turns the pages the agent drafted under the run's folder into proposals
+/// of the run, each against the page as it was when the run began (`start`),
+/// so accepting merges what a person changed since.
+fn propose_drafts(
+    vault: &VaultSession,
+    id: &str,
+    start: &Option<String>,
+    warnings: &mut Vec<String>,
+) -> Result<(), Error> {
+    let folder = vault.root().join(drafts_folder(id));
+    let history = history(vault)?;
+    let mut count = 0;
     for entry in walkdir::WalkDir::new(&folder)
         .follow_links(false)
         .into_iter()
@@ -455,31 +502,33 @@ fn gather_proposals(vault: &VaultSession, id: &str, warnings: &mut Vec<String>) 
             warnings.push(format!("{path}: not a page of the vault, left out"));
             continue;
         }
-        if found.len() == MAX_PROPOSALS
-            || entry
-                .metadata()
-                .map_or(true, |meta| meta.len() > MAX_PROPOSAL)
-        {
-            warnings.push(format!(
-                "{path}: too many or too large a proposal, left out"
-            ));
+        if count == MAX_DRAFTS || entry.metadata().map_or(true, |meta| meta.len() > MAX_DRAFT) {
+            warnings.push(format!("{path}: too many or too large a draft, left out"));
             continue;
         }
         let Ok(text) = fs::read_to_string(entry.path()) else {
             continue;
         };
-        let base = read(vault, &path).ok().flatten();
-        if base.as_deref() == Some(text.as_str()) {
+        let base = match start {
+            Some(start) => history.read(start, &path)?,
+            None => read(vault, &path)?,
+        };
+        let current = read(vault, &path)?;
+        if current.as_deref() == Some(text.as_str()) {
             continue;
         }
-        found.push(Proposal {
-            path,
-            base,
-            text: Some(text),
-            applied: false,
-        });
+        proposals::propose_at(
+            vault.root(),
+            &path,
+            &text,
+            base.as_deref(),
+            "Proposed by the wiki run",
+            BY,
+            Some(id),
+        )?;
+        count += 1;
     }
-    found
+    Ok(())
 }
 
 fn file_back(
@@ -576,36 +625,62 @@ fn file_back(
     Ok(answer)
 }
 
+/// Applies run `id`'s proposals, oldest first, each as the person's edit
+/// merged with what changed in the page since; stops at the first that
+/// fails, which waits with the rest.
 fn accept(vault: &VaultSession, runs: &mut [Run], id: &str) -> Result<Value, Error> {
     let run = find(runs, id, "review")?;
-    let mut applied = Vec::new();
-    for proposal in &mut run.proposals {
-        let Some(text) = proposal.text.take() else {
-            continue;
+    run.accept_parent = history(vault)?.head_oid()?;
+    let message = format!("Accept {}", wiki::commit_message(&run.op, &run.title));
+    for (file, proposal) in proposals::proposal_files(vault.root(), Some(id))? {
+        let applied = match &proposal.base {
+            None if vault.root().join(&proposal.path).exists() => {
+                Err(Error::Exists(proposal.path.clone()))
+            },
+            None => vault
+                .create_as(&proposal.path, &proposal.text, Actor::You)
+                .map(|_| None),
+            Some(base) => vault
+                .write_as(
+                    &proposal.path,
+                    &proposal.text,
+                    Some(base),
+                    "wiki",
+                    Actor::You,
+                    &message,
+                )
+                .map(|saved| match saved {
+                    Saved::Conflict { copy, .. } => Some(copy),
+                    _ => None,
+                }),
         };
-        let current = read(vault, &proposal.path)?;
-        let merged = match (&proposal.base, &current) {
-            (base, current) if base == current => Some(text),
-            (Some(base), Some(current)) => crate::write::merge(base, &text, current),
-            _ => None,
-        };
-        let Some(merged) = merged else {
-            run.warnings.push(format!(
-                "{}: changed since in the same place, left as it is",
-                proposal.path
-            ));
-            continue;
-        };
-        vault.write_unrecorded(&proposal.path, &merged, None)?;
-        proposal.applied = true;
-        applied.push(proposal.path.clone());
+        match applied {
+            Ok(copy) => {
+                proposals::remove(&file)?;
+                if let Some(copy) = copy {
+                    run.warnings.push(format!(
+                        "{}: changed since in the same place; your version is kept as {copy}",
+                        proposal.path
+                    ));
+                }
+                let done = run
+                    .proposals
+                    .iter_mut()
+                    .find(|p| p.path == proposal.path && !p.applied);
+                if let Some(done) = done {
+                    done.applied = true;
+                }
+            },
+            Err(error) => {
+                run.warnings.push(format!(
+                    "{}: not applied ({error}); it and the rest wait as proposals",
+                    proposal.path
+                ));
+                break;
+            },
+        }
     }
-    if !applied.is_empty() {
-        run.accept_parent = history(vault)?.head_oid()?;
-        let paths: Vec<&str> = applied.iter().map(String::as_str).collect();
-        let message = format!("Accept {}", wiki::commit_message(&run.op, &run.title));
-        run.accepted = vault.commit_run(&paths, Actor::You, &message)?;
-    }
+    run.accepted = history(vault)?.head_oid()?;
     run.status = "accepted".to_string();
     Ok(json!({ "record": summary(run), "warnings": run.warnings }))
 }
@@ -653,6 +728,10 @@ fn take_back(
     for proposal in run.proposals.iter().filter(|proposal| proposal.applied) {
         revert(&proposal.path, &run.accepted, &run.accept_parent)?;
     }
+    // What still waits is dropped with the run.
+    for (file, _) in proposals::proposal_files(vault.root(), Some(id))? {
+        proposals::remove(&file)?;
+    }
     if run.entry.is_empty() {
         // A run cut short left no entry.
     } else if let Some(log) = read(vault, "log.md")? {
@@ -672,9 +751,6 @@ fn take_back(
     let message = format!("{verb} {}", wiki::commit_message(&run.op, &run.title));
     let paths: Vec<&str> = touched.iter().map(String::as_str).collect();
     vault.commit_run(&paths, Actor::You, &message)?;
-    for proposal in &mut run.proposals {
-        proposal.text = None;
-    }
     run.status = to.to_string();
     run.warnings.extend(warnings.iter().cloned());
     Ok(json!({ "record": summary(run), "warnings": warnings }))
@@ -697,7 +773,7 @@ fn summary(run: &Run) -> Value {
         "status": run.status,
         "commit": run.commit,
         "pages": run.pages,
-        "proposals": run.proposals.iter().map(|p| json!({ "path": p.path, "applied": p.applied, "new": p.base.is_none() })).collect::<Vec<_>>(),
+        "proposals": run.proposals,
         "warnings": run.warnings,
     })
 }
@@ -739,16 +815,23 @@ pub(super) fn view(
                 .iter()
                 .map(|page| json!({ "path": page.path, "change": page.change, "diff": wiki::diff(&at(&run.parent, &page.path), &at(&run.commit, &page.path)) }))
                 .collect();
+            let waiting = proposals::proposal_files(root, Some(id)).unwrap_or_default();
             let proposals: Vec<Value> = run
                 .proposals
                 .iter()
                 .map(|p| {
-                    let diff = match &p.text {
-                        Some(text) => wiki::diff(p.base.as_deref().unwrap_or(""), text),
-                        None if p.applied => wiki::diff(&at(&run.accept_parent, &p.path), &at(&run.accepted, &p.path)),
-                        None => Vec::new(),
+                    let text = waiting.iter().map(|(_, w)| w).find(|w| w.path == p.path);
+                    let diff = match text {
+                        Some(w) if !p.applied => {
+                            wiki::diff(w.base.as_deref().unwrap_or(""), &w.text)
+                        },
+                        _ if p.applied => wiki::diff(
+                            &at(&run.accept_parent, &p.path),
+                            &at(&run.accepted, &p.path),
+                        ),
+                        _ => Vec::new(),
                     };
-                    json!({ "path": p.path, "applied": p.applied, "new": p.base.is_none(), "diff": diff })
+                    json!({ "path": p.path, "applied": p.applied, "new": p.new, "diff": diff })
                 })
                 .collect();
             out["pages"] = json!(pages);

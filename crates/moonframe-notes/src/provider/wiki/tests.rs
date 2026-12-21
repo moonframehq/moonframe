@@ -70,7 +70,7 @@ fn an_ingest_is_one_commit_and_one_log_entry_reviewed_whole() {
     );
     assert_eq!(begun["ok"], true, "{begun}");
     let run = begun["run"].as_str().unwrap().to_string();
-    let proposals = begun["proposals"].as_str().unwrap().to_string();
+    let drafts = begun["drafts"].as_str().unwrap().to_string();
     // The source made before the run was taken in as made elsewhere.
     assert_eq!(head_message(&provider).0, "Edited outside Moonbase");
 
@@ -85,7 +85,7 @@ fn an_ingest_is_one_commit_and_one_log_entry_reviewed_whole() {
     );
     write(
         &root,
-        &format!("{proposals}/notes/Welcome.md"),
+        &format!("{drafts}/notes/Welcome.md"),
         &format!("{welcome}\nSee [[Rollei]].\n"),
     );
     // The sweep runs meanwhile and leaves the run's pages alone.
@@ -113,7 +113,12 @@ fn an_ingest_is_one_commit_and_one_log_entry_reviewed_whole() {
     assert_eq!(record["warnings"], json!([]));
     let log = fs::read_to_string(root.join("log.md")).unwrap();
     assert!(log.contains("## [2026-12-21] ingest | Rollei history\n\n- Created `wiki/Rollei.md`\n- Updated `index.md`\n- Proposed changes to `notes/Welcome.md`\n"), "{log}");
-    assert!(!root.join(&proposals).exists());
+    // The draft is now the vault's own proposal, grouped by the run.
+    assert!(!root.join(&drafts).exists());
+    let waiting = crate::proposals::proposal_files(&root, Some(&run)).unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].1.path, "notes/Welcome.md");
+    assert_eq!(waiting[0].1.base.as_deref(), Some(welcome.as_str()));
     // The person's note is untouched until they accept.
     assert_eq!(
         fs::read_to_string(root.join("notes/Welcome.md")).unwrap(),
@@ -151,6 +156,11 @@ fn an_ingest_is_one_commit_and_one_log_entry_reviewed_whole() {
             "Accept ingest: Rollei history".to_string(),
             Some(crate::Actor::You)
         )
+    );
+    assert!(
+        crate::proposals::proposal_files(&root, Some(&run))
+            .unwrap()
+            .is_empty()
     );
 
     // Undo takes the whole run back, the accepted proposal too.
@@ -220,6 +230,11 @@ fn a_page_a_person_owns_comes_back_as_a_proposal_and_reject_takes_the_run_back()
     assert!(!root.join("wiki/Loose.md").exists());
     assert_eq!(fs::read_to_string(root.join("wiki/Mine.md")).unwrap(), mine);
     assert_eq!(head_message(&provider).0, "Reject lint: vault");
+    assert!(
+        crate::proposals::proposal_files(&root, Some(&run))
+            .unwrap()
+            .is_empty()
+    );
     // Decided: it cannot be accepted after.
     let again = wiki(&mut provider, &host, &seen, json!({ "accept": run }));
     assert_eq!(again["ok"], false);
@@ -348,4 +363,56 @@ fn only_a_persons_editor_runs_the_wiki() {
         data["error"].as_str().unwrap().contains("editors"),
         "{data}"
     );
+}
+
+#[test]
+fn a_run_cut_short_is_checked_as_a_finished_one_and_kept_for_review() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (mut provider, host, seen) = start(&root);
+    let mine = "---\nowner: human\n---\n# Mine\n\nMy own words.\n";
+    write(&root, "wiki/Mine.md", mine);
+    let begun = wiki(
+        &mut provider,
+        &host,
+        &seen,
+        json!({ "begin": { "op": "lint", "title": "vault" } }),
+    );
+    let run = begun["run"].as_str().unwrap().to_string();
+    let drafts = begun["drafts"].as_str().unwrap().to_string();
+    write(
+        &root,
+        "wiki/Mine.md",
+        "---\nowner: human\n---\n# Mine\n\nThe agent's words.\n",
+    );
+    write(&root, "wiki/New.md", PAGE);
+    write(
+        &root,
+        &format!("{drafts}/notes/Welcome.md"),
+        "# Welcome\n\nRewritten.\n",
+    );
+
+    // The app quits mid-run; the vault opens again.
+    super::recover(provider.vault.as_ref().unwrap());
+    assert_eq!(fs::read_to_string(root.join("wiki/Mine.md")).unwrap(), mine);
+    assert_eq!(
+        head_message(&provider),
+        (
+            "lint: vault (cut short)".to_string(),
+            Some(crate::Actor::Assistant)
+        )
+    );
+    assert!(!root.join(&drafts).exists());
+    let waiting = crate::proposals::proposal_files(&root, Some(&run)).unwrap();
+    let paths: Vec<&str> = waiting.iter().map(|(_, p)| p.path.as_str()).collect();
+    assert_eq!(paths, ["wiki/Mine.md"]);
+    ask(
+        &mut provider,
+        &host,
+        "wiki",
+        json!({ "watch": { "id": "runs", "kind": "wiki-runs" } }),
+    );
+    let runs = view(&seen, "wiki", "runs").unwrap();
+    assert_eq!(runs["rows"][0]["status"], "review", "{runs}");
+    assert!(!provider.vault.as_ref().unwrap().wiki_held());
 }

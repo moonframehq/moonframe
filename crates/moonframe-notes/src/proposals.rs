@@ -79,32 +79,74 @@ fn read_folder(dir: &Path, out: &mut Vec<(PathBuf, Proposal)>) -> Result<(), Err
     Ok(())
 }
 
-impl Vault {
-    fn proposals_dir(&self) -> PathBuf {
-        self.root().join(STATE).join(FOLDER)
-    }
+/// The folder of pending proposals in the vault at `root`.
+fn proposals_dir(root: &Path) -> PathBuf {
+    root.join(STATE).join(FOLDER)
+}
 
-    /// Every pending proposal with its file, `run`'s only when given,
-    /// oldest first.
-    fn proposal_files(&self, run: Option<&str>) -> Result<Vec<(PathBuf, Proposal)>, Error> {
-        let dir = self.proposals_dir();
-        let mut out = Vec::new();
-        match run {
-            Some(run) => read_folder(&dir.join(safe(run)?), &mut out)?,
-            None => {
-                read_folder(&dir, &mut out)?;
-                if let Ok(entries) = fs::read_dir(&dir) {
-                    for entry in entries.filter_map(Result::ok) {
-                        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                            read_folder(&entry.path(), &mut out)?;
-                        }
+/// Every pending proposal in the vault at `root` with its file, `run`'s
+/// only when given, oldest first. The app's own session (which is no
+/// [`Vault`]) reads and applies them through this and [`propose_at`].
+pub(crate) fn proposal_files(
+    root: &Path,
+    run: Option<&str>,
+) -> Result<Vec<(PathBuf, Proposal)>, Error> {
+    let dir = proposals_dir(root);
+    let mut out = Vec::new();
+    match run {
+        Some(run) => read_folder(&dir.join(safe(run)?), &mut out)?,
+        None => {
+            read_folder(&dir, &mut out)?;
+            if let Ok(entries) = fs::read_dir(&dir) {
+                for entry in entries.filter_map(Result::ok) {
+                    if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                        read_folder(&entry.path(), &mut out)?;
                     }
                 }
-            },
-        }
-        // ULIDs sort by time.
-        out.sort_by(|a, b| a.1.id.cmp(&b.1.id));
-        Ok(out)
+            }
+        },
+    }
+    // ULIDs sort by time.
+    out.sort_by(|a, b| a.1.id.cmp(&b.1.id));
+    Ok(out)
+}
+
+/// [`Vault::propose`] for the vault at `root`.
+pub(crate) fn propose_at(
+    root: &Path,
+    path: &str,
+    text: &str,
+    base: Option<&str>,
+    reason: &str,
+    by: &str,
+    run: Option<&str>,
+) -> Result<Proposal, Error> {
+    vault_file(root, path)?;
+    let run = run.map(safe).transpose()?;
+    let proposal = Proposal {
+        id: text::ulid(),
+        run: run.map(str::to_string),
+        path: path.to_string(),
+        reason: reason.trim().to_string(),
+        by: by.to_string(),
+        created: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        base: base.map(str::to_string),
+        text: text.to_string(),
+    };
+    let dir = match run {
+        Some(run) => proposals_dir(root).join(run),
+        None => proposals_dir(root),
+    };
+    fs::create_dir_all(&dir)?;
+    let json = serde_json::to_string_pretty(&proposal)
+        .map_err(|error| Error::Invalid(error.to_string()))?;
+    crate::write::atomic_write(&dir.join(format!("{}.json", proposal.id)), json.as_bytes())?;
+    Ok(proposal)
+}
+
+impl Vault {
+    fn proposal_files(&self, run: Option<&str>) -> Result<Vec<(PathBuf, Proposal)>, Error> {
+        proposal_files(self.root(), run)
     }
 
     /// Keeps `text` as a proposed change of the note at `path` (which may
@@ -119,27 +161,7 @@ impl Vault {
         by: &str,
         run: Option<&str>,
     ) -> Result<Proposal, Error> {
-        vault_file(self.root(), path)?;
-        let run = run.map(safe).transpose()?;
-        let proposal = Proposal {
-            id: text::ulid(),
-            run: run.map(str::to_string),
-            path: path.to_string(),
-            reason: reason.trim().to_string(),
-            by: by.to_string(),
-            created: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-            base: base.map(str::to_string),
-            text: text.to_string(),
-        };
-        let dir = match run {
-            Some(run) => self.proposals_dir().join(run),
-            None => self.proposals_dir(),
-        };
-        fs::create_dir_all(&dir)?;
-        let json = serde_json::to_string_pretty(&proposal)
-            .map_err(|error| Error::Invalid(error.to_string()))?;
-        crate::write::atomic_write(&dir.join(format!("{}.json", proposal.id)), json.as_bytes())?;
-        Ok(proposal)
+        propose_at(self.root(), path, text, base, reason, by, run)
     }
 
     /// Pending proposals, oldest first: run `run`'s only, or all.
@@ -241,7 +263,7 @@ impl Vault {
 }
 
 /// Removes a proposal's file, and its run's folder once empty.
-fn remove(file: &Path) -> Result<(), Error> {
+pub(crate) fn remove(file: &Path) -> Result<(), Error> {
     fs::remove_file(file)?;
     if let Some(folder) = file.parent()
         && folder.file_name().is_some_and(|name| name != FOLDER)

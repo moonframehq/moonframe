@@ -18,4 +18,4 @@ allow = { chat = "read", feedback = "read", wiki = "within" }
 # only the wiki, its index, and the folder where they put changes they
 # propose to your own pages; anything else they try is refused without
 # asking. The app writes log.md and commits each run itself.
-within = { wiki = ["wiki/", "index.md", ".commonplace/proposals/"] }
+within = { wiki = ["wiki/", "index.md", ".commonplace/runs/"] }

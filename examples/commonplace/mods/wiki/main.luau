@@ -15,7 +15,7 @@ local dialog = use "dialog"
 local diff_view = use "diff-view"
 local icon_button = use "icon-button"
 
-type Run = { wiki: string, acp: string?, op: string, title: string, question: string?, proposals: string? }
+type Run = { wiki: string, acp: string?, op: string, title: string, question: string?, drafts: string? }
 
 type State = {
 	views: { [string]: any },
@@ -41,7 +41,7 @@ You keep the wiki of Commonplace, the user's second brain: a folder of markdown 
 Who writes what:
 - You write only pages under wiki/ and index.md. You cannot run commands.
 - Never edit log.md: the app adds this run's entry and commits the run as one change.
-- Never edit notes/, journal/, inbox.md, raw/ or anything else. To change one of the user's pages, write the whole new page under the `proposals` folder from the context, at the page's own path (`<proposals>/notes/Cameras.md`); the user reviews it.
+- Never edit notes/, journal/, inbox.md, raw/ or anything else. To change one of the user's pages, write the whole new page under the `drafts` folder from the context, at the page's own path (`<drafts>/notes/Cameras.md`); it becomes a proposal the user reviews.
 - In index.md, add lines under a `## Category` heading as `- [[Page]]: one-line summary`. Never reword or remove lines you did not write.
 - Keep every page's frontmatter and its `id`.
 
@@ -161,8 +161,8 @@ end
 local function start_agent(state: State, msg: any)
 	local run = state.run :: Run
 	run.wiki = msg.run
-	run.proposals = msg.proposals
-	local context: { [string]: any } = { today = state.today, proposals = run.proposals }
+	run.drafts = msg.drafts
+	local context: { [string]: any } = { today = state.today, drafts = run.drafts }
 	local instructions = COMMON
 	local words = run.title
 	if run.op == "ingest" then

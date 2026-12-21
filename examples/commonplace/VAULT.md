@@ -183,11 +183,14 @@ Obsidian.
   you and the agent refine it together.
 - **Commits**: each run is one git commit when the vault is a git
   repository, with the message `<op>: <title>`, authored by the assistant.
-  Accepting its proposals, rejecting it or undoing it is one more commit,
-  the person's.
+  Rejecting it or undoing it is one more commit, the person's; accepting
+  its proposals is one commit of the person's for each.
 - **Proposals**: what a run would change outside `wiki/` and `index.md`,
   or in a page there marked `owner: human` or holding text a person wrote,
-  waits as a proposal until the person accepts or rejects the run.
+  waits as a proposal of the run (section 3) until the person accepts or
+  rejects the run. While it goes, the agent drafts such changes under
+  `.commonplace/runs/<run>/drafts/`; they become proposals as the run
+  ends, and a run cut short drops them.
 - **Provenance**: every claim on a wiki page links the `raw/` source it
   came from, as a path wikilink (`[[raw/Source]]`), and the page carries
   `checked:` and `sources:`. Lint lists wiki pages with no `raw/` link,

@@ -658,8 +658,12 @@ impl VaultSession {
             .filter(|path| crate::is_note(path))
             .map(|path| path.to_string())
             .collect();
-        if !notes.is_empty() {
-            self.refresh_paths_high("wiki_refresh", &notes)?;
+        // The commit is made: a failed refresh must not hide it from the
+        // run that records it. The watcher indexes the paths later.
+        if !notes.is_empty()
+            && let Err(error) = self.refresh_paths_high("wiki_refresh", &notes)
+        {
+            tracing::warn!(%error, "indexing a wiki run's pages failed");
         }
         Ok(oid)
     }
