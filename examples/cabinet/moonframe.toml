@@ -6,3 +6,11 @@ keep     = ["feedback"]
 name     = "cabinet"
 requires = []
 title    = "Cabinet"
+
+# Shipped by Moonframe's releases as an app of its own (docs/releasing.md).
+# Search Folder, Recent Changes, Media Preview and Developer run on Python 3;
+# browsing, previews, Storage Map and file operations need nothing installed.
+[release]
+cask        = "moonframe-cabinet"
+description = "File browser with four views, Quick Look, tabs and a storage map"
+optional    = ["catalog", "developer", "media"]
