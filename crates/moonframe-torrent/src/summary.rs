@@ -65,8 +65,8 @@ impl Tally {
                 "Speeds",
                 format!(
                     "↓ {} · ↑ {}",
-                    format::speed(self.down),
-                    format::speed(self.up)
+                    format::rate(self.down),
+                    format::rate(self.up)
                 ),
             ),
             (

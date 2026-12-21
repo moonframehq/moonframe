@@ -52,15 +52,24 @@ for key, column in COLUMNS do
 	TITLES[key] = column.title
 end
 
+-- Past this many pixels of fixed columns, the name keeps a width of its
+-- own rather than shrinking to nothing; the last columns clip instead.
+local CROWDED = 760
+
 local function columns(keys: { string }): { any }
 	local out = {}
+	local fixed = 0
 	for _, key in keys do
 		local column = COLUMNS[key]
 		if column then
 			local copy = table.clone(column)
 			copy.key = key
+			fixed += column.width or 0
 			table.insert(out, copy)
 		end
+	end
+	if fixed > CROWDED and out[1] and out[1].key == "name" then
+		out[1].width = 240
 	end
 	return out
 end
@@ -100,10 +109,10 @@ local function menu_items(torrent: any, row: any, index: number): { any }
 	local info = torrent.menu
 	if info and info.id == row.id then
 		table.insert(items, "separator")
-		table.insert(items, { heading = "Copy" })
+		local copies: { any } = {}
 		local function copy(id: string, label: string, text: string?)
 			if text and text ~= "" then
-				table.insert(items, { id = id, label = label, icon = "copy", copy = text, msg = { menu = false }, to = PROVIDER })
+				table.insert(copies, { id = id, label = label, icon = "copy", copy = text, msg = { menu = false }, to = PROVIDER })
 			end
 		end
 		copy("copy-name", "Name", info.name)
@@ -112,6 +121,8 @@ local function menu_items(torrent: any, row: any, index: number): { any }
 		copy("copy-magnet", "Magnet link", info.magnet)
 		copy("copy-comment", "Comment", info.comment)
 		copy("copy-path", "Content path", info.content_path)
+		-- Named after the row, so another row's menu opens folded.
+		table.insert(items, { id = `copy:{row.id}`, label = "Copy", icon = "copy", items = copies })
 		if info["local"] then
 			table.insert(items, "separator")
 			table.insert(items, { id = "reveal", label = "Open destination folder", icon = "folder-open", msg = { manage = { kind = "reveal", hashes = { row.id } } }, to = PROVIDER })
@@ -137,12 +148,13 @@ local function heading(row: any): any
 			ui.icon { (if row.collapsed then "chevron-right" else "chevron-down") :: any, size = "small", tone = "muted" },
 			ui.text { row.name, weight = "semibold", size = "small", truncate = true },
 			ui.text { tostring(row.count), tone = "muted", size = "small" },
-			ui.text { row.size, tone = "muted", size = "small" },
 		},
+		-- The group's total under Size, so the title keeps the room.
+		size = row.size,
 	}
 end
 
-local function cells(torrent: any, row: any, index: number, menu: string?, keys: { string }): any
+local function cells(torrent: any, row: any, index: number, menu: string?, keys: { string }, expanded: string?): any
 	if row.group then
 		return heading(row)
 	end
@@ -163,7 +175,10 @@ local function cells(torrent: any, row: any, index: number, menu: string?, keys:
 		id = row.id,
 		checked = row.checked,
 		name = if open then context_menu {
-			open = true, dismiss = { menu = false }, context = { menu = row.id }, to = PROVIDER,
+			-- Its own messages (the Copy submenu, closing) come here; each
+			-- item says where its own goes.
+			open = true, dismiss = "menu-close", context = { menu = row.id },
+			expanded = expanded,
 			width = 240,
 			items = menu_items(torrent, row, index),
 			name,
@@ -200,7 +215,17 @@ return mod {
 			state.options = true
 		elseif msg == "close-options" then
 			state.options = false
+		elseif msg == "menu-close" then
+			state.expanded = nil
+			return state, { { to = PROVIDER, msg = { menu = false } } }
+		elseif type(msg) == "table" and msg.expand then
+			state.expanded = if state.expanded == msg.expand then nil else msg.expand
+		elseif type(msg) == "table" and msg.menu then
+			-- A right-click on the open menu's row.
+			state.expanded = nil
+			return state, { { to = PROVIDER, msg = { menu = msg.menu } } }
 		elseif type(msg) == "table" and msg.pick then
+			state.expanded = nil
 			return state, {
 				{ to = "toolbar", msg = { panel = msg.pick, hashes = msg.hashes, index = msg.index } },
 				{ to = PROVIDER, msg = { menu = false } },
@@ -269,7 +294,7 @@ return mod {
 				columns = columns(keys),
 				count = #torrent.rows,
 				row = function(index: number)
-					return cells(torrent, rows[index], index, menu, keys)
+					return cells(torrent, rows[index], index, menu, keys, state.expanded)
 				end,
 				checkable = true,
 				-- Headings are rows too: the header's box counts torrents.
