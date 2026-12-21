@@ -295,6 +295,18 @@ local function answer_card(state: State): Element?
 	}
 end
 
+-- The ids of the proposals the review shows: accepting applies only those,
+-- so one the run gained since stays pending.
+local function reviewed_ids(run: any): { string }
+	local ids = {}
+	for _, proposal in run.proposals or {} do
+		if not proposal.applied and type(proposal.id) == "string" then
+			table.insert(ids, proposal.id)
+		end
+	end
+	return ids
+end
+
 local function review_dialog(state: State): Element
 	local run: any = state.views.review or {}
 	local body: { Element } = {}
@@ -322,7 +334,7 @@ local function review_dialog(state: State): Element
 		buttons = {
 			{ label = "Reject run", msg = { reject = run.id }, variant = "danger" },
 			{ label = "Close", msg = "close-review", variant = "ghost" },
-			{ label = if #(run.proposals or {}) > 0 then "Accept, with proposals" else "Accept", msg = { accept = run.id }, variant = "primary" },
+			{ label = if #(run.proposals or {}) > 0 then "Accept, with proposals" else "Accept", msg = { accept = run.id, reviewed = reviewed_ids(run) }, variant = "primary" },
 		}
 	elseif run.status == "accepted" then
 		buttons = {
@@ -420,7 +432,7 @@ return mod {
 			return open_review(state, msg.review)
 		elseif msg.accept or msg.reject or msg.undo then
 			local verb = if msg.accept then "accept" elseif msg.reject then "reject" else "undo"
-			return state, { { to = "provider:notes", msg = { wiki = { [verb] = msg[verb] }, id = "wiki-decide" } } }
+			return state, { { to = "provider:notes", msg = { wiki = { [verb] = msg[verb], reviewed = msg.reviewed }, id = "wiki-decide" } } }
 		elseif msg.open then
 			return state, { { to = "workspace", msg = { open = msg.open } } }
 		elseif msg.create then

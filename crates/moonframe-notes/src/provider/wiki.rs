@@ -21,7 +21,8 @@
 //!   (`dropped = true`).
 //! - `wiki = { file_back = { question, answer } }`: the answer as a wiki
 //!   page, listed in `index.md`, logged and committed.
-//! - `wiki = { accept = run }` applies its proposals (as the person's);
+//! - `wiki = { accept = run, reviewed = { id } }` applies the proposals the
+//!   person saw (as theirs; one the run gained since stays pending);
 //!   `{ reject = run }` takes the run back and drops them; `{ undo = run }`
 //!   takes back an accepted run and the proposals it applied. Text changed since is left
 //!   as it is, and the answer's `warnings` say so.
@@ -76,6 +77,9 @@ const LINT_ROWS: usize = 50;
 /// the run is decided.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(super) struct Proposed {
+    /// Its id in the vault's proposals.
+    #[serde(default)]
+    pub id: String,
     pub path: String,
     /// A page that does not exist yet.
     #[serde(default)]
@@ -199,7 +203,12 @@ pub(super) fn act(vault: &VaultSession, message: &Value, today: &str) -> Result<
             today,
         )?
     } else if let Some(id) = message.get("accept").and_then(Value::as_str) {
-        accept(vault, &mut runs, id)?
+        let reviewed: Vec<&str> = message
+            .get("reviewed")
+            .and_then(Value::as_array)
+            .map(|ids| ids.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        accept(vault, &mut runs, id, &reviewed)?
     } else if let Some(id) = message.get("reject").and_then(Value::as_str) {
         take_back(vault, &mut runs, id, "review", "rejected")?
     } else if let Some(id) = message.get("undo").and_then(Value::as_str) {
@@ -279,6 +288,7 @@ fn pending(vault: &VaultSession, id: &str) -> Result<Vec<Proposed>, Error> {
     Ok(proposals::proposal_files(vault.root(), Some(id))?
         .into_iter()
         .map(|(_, proposal)| Proposed {
+            id: proposal.id,
             path: proposal.path,
             new: proposal.base.is_none(),
             applied: false,
@@ -625,14 +635,22 @@ fn file_back(
     Ok(answer)
 }
 
-/// Applies run `id`'s proposals, oldest first, each as the person's edit
-/// merged with what changed in the page since; stops at the first that
-/// fails, which waits with the rest.
-fn accept(vault: &VaultSession, runs: &mut [Run], id: &str) -> Result<Value, Error> {
+/// Applies the proposals of run `id` that are in `reviewed` (those the
+/// person saw), oldest first, each as their edit merged with what changed in
+/// the page since; stops at the first that fails, which waits with the rest.
+fn accept(
+    vault: &VaultSession,
+    runs: &mut [Run],
+    id: &str,
+    reviewed: &[&str],
+) -> Result<Value, Error> {
     let run = find(runs, id, "review")?;
     run.accept_parent = history(vault)?.head_oid()?;
     let message = format!("Accept {}", wiki::commit_message(&run.op, &run.title));
     for (file, proposal) in proposals::proposal_files(vault.root(), Some(id))? {
+        if !reviewed.contains(&proposal.id.as_str()) {
+            continue;
+        }
         let applied = match &proposal.base {
             None if vault.root().join(&proposal.path).exists() => {
                 Err(Error::Exists(proposal.path.clone()))
@@ -663,10 +681,7 @@ fn accept(vault: &VaultSession, runs: &mut [Run], id: &str) -> Result<Value, Err
                         proposal.path
                     ));
                 }
-                let done = run
-                    .proposals
-                    .iter_mut()
-                    .find(|p| p.path == proposal.path && !p.applied);
+                let done = run.proposals.iter_mut().find(|p| p.id == proposal.id);
                 if let Some(done) = done {
                     done.applied = true;
                 }
@@ -820,7 +835,7 @@ pub(super) fn view(
                 .proposals
                 .iter()
                 .map(|p| {
-                    let text = waiting.iter().map(|(_, w)| w).find(|w| w.path == p.path);
+                    let text = waiting.iter().map(|(_, w)| w).find(|w| w.id == p.id);
                     let diff = match text {
                         Some(w) if !p.applied => {
                             wiki::diff(w.base.as_deref().unwrap_or(""), &w.text)
@@ -831,7 +846,7 @@ pub(super) fn view(
                         ),
                         _ => Vec::new(),
                     };
-                    json!({ "path": p.path, "applied": p.applied, "new": p.new, "diff": diff })
+                    json!({ "id": p.id, "path": p.path, "applied": p.applied, "new": p.new, "diff": diff })
                 })
                 .collect();
             out["pages"] = json!(pages);

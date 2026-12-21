@@ -143,7 +143,29 @@ fn an_ingest_is_one_commit_and_one_log_entry_reviewed_whole() {
         "See [[Rollei]]."
     );
 
-    let accepted = wiki(&mut provider, &host, &seen, json!({ "accept": run }));
+    // One the run gains after the review was shown is not accepted unseen.
+    let late = crate::proposals::propose_at(
+        &root,
+        "notes/Late.md",
+        "# Late\n",
+        None,
+        "after the review",
+        "assistant",
+        Some(&run),
+    )
+    .unwrap();
+    let reviewed: Vec<&Value> = review["proposals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| &p["id"])
+        .collect();
+    let accepted = wiki(
+        &mut provider,
+        &host,
+        &seen,
+        json!({ "accept": run, "reviewed": reviewed }),
+    );
     assert_eq!(accepted["record"]["status"], "accepted", "{accepted}");
     assert!(
         fs::read_to_string(root.join("notes/Welcome.md"))
@@ -157,11 +179,10 @@ fn an_ingest_is_one_commit_and_one_log_entry_reviewed_whole() {
             Some(crate::Actor::You)
         )
     );
-    assert!(
-        crate::proposals::proposal_files(&root, Some(&run))
-            .unwrap()
-            .is_empty()
-    );
+    let waiting = crate::proposals::proposal_files(&root, Some(&run)).unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].1.id, late.id);
+    assert!(!root.join("notes/Late.md").exists());
 
     // Undo takes the whole run back, the accepted proposal too.
     let undone = wiki(&mut provider, &host, &seen, json!({ "undo": run }));
