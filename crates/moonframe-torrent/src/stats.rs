@@ -254,4 +254,6 @@ impl Provider {
 #[cfg(test)]
 mod bench;
 #[cfg(test)]
+mod live_tests;
+#[cfg(test)]
 mod tests;
