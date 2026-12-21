@@ -329,6 +329,9 @@ def update_entry(entry, text):
 
 class Renderer:
     def __init__(self, channel):
+        # The isolated -IBS worker must never import sibling modules.
+        from keys import bind
+
         self.channel = channel
         self.editor = Editor()
         self.widgets = {}
@@ -345,6 +348,9 @@ class Renderer:
         self.window.set_default_size(540, 570)
         self.window.connect("delete-event", self.request_close)
         self.window.connect("destroy", self.destroy)
+        # Desktop commands go straight to supervisor stdout, independently
+        # of pending worker requests and their revisioned JSON replies.
+        bind(self.window, Gdk, lambda: self.editor.ready and not self.closed)
         self.window.connect("key-press-event", self.key)
         self.window.connect("map", self.check_ready)
         self.window.connect("notify::is-active", self.check_ready)

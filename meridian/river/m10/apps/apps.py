@@ -256,6 +256,9 @@ def scroll(widget):
 
 class Window:
     def __init__(self, title, action, hint):
+        # Storage helpers are also imported by the supervisor without GTK.
+        from keys import bind
+
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.pending = None
         self.closed = self.ready = self.loaded = False
@@ -264,6 +267,7 @@ class Window:
         self.window.set_default_size(580, 610)
         self.window.connect("destroy", self.destroy)
         self.window.connect("delete-event", lambda *_: self.close())
+        bind(self.window, Gdk, lambda: self.ready and not self.closed)
         self.window.connect("key-press-event", self.key)
         self.window.connect("notify::is-active", self.check_ready)
         self.window.connect("focus-in-event", self.focus_changed)
