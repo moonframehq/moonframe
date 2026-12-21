@@ -133,7 +133,7 @@ bench *args:
 bench-reader:
     mkdir -p target/reader-bench
     swiftc -O scripts/reader_bench.swift -o target/reader-bench/webkit-peer
-    cargo --config 'profile.dev.package.moonmail-app.opt-level=3' --config 'profile.dev.package.moonmail-render.opt-level=3' run --locked -p moonmail-app --features capture -- reader-bench target/reader-bench target/reader-bench/webkit-peer
+    cargo --config 'profile.dev.package.moonmail-app.opt-level=3' --config 'profile.dev.package.moonframe-html.opt-level=3' run --locked -p moonmail-app --features capture -- reader-bench target/reader-bench target/reader-bench/webkit-peer
 
 # Render the synthetic HTML email corpus in GPUI (litehtml) and WKWebView and score visual diffs.
 fidelity *args:

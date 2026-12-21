@@ -1,10 +1,12 @@
 [package]
+description            = "Native HTML/CSS layout without a browser: litehtml lays a document out off the UI thread into a flat display list, with no scripts, no network and bounded memory; no GUI"
 edition.workspace      = true
 license.workspace      = true
-name                   = "moonmail-render"
+name                   = "moonframe-html"
 publish.workspace      = true
+repository.workspace   = true
 rust-version.workspace = true
-version                = "0.1.0"
+version.workspace      = true
 
 [dependencies]
 base64.workspace           = true

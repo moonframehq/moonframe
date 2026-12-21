@@ -1,15 +1,15 @@
-//! GPUI-backed `TextMeasurer` for `moonmail-render`.
+//! GPUI-backed `TextMeasurer` for `moonframe-html`.
 //!
 //! Instantiates a thread-local `WindowTextSystem` from `Arc<TextSystem>` on the
-//! `moonmail-layout` worker thread so off-UI-thread litehtml text metrics and
+//! `html-layout` worker thread so off-UI-thread litehtml text metrics and
 //! word advances match GPUI's paint pass to the subpixel without touching the
 //! main thread.
 
 use {
-    moonframe::gpui_kit::{
+    gpui_kit::{
         Font, FontStyle, FontWeight, SharedString, TextRun, TextSystem, WindowTextSystem, black, px,
     },
-    moonmail_render::{FontSpec, ResolvedFontMetrics, TextMeasurer},
+    moonframe_html::{FontSpec, ResolvedFontMetrics, TextMeasurer},
     std::{cell::RefCell, collections::HashMap, sync::Arc},
 };
 
@@ -45,13 +45,13 @@ thread_local! {
     static WORKER_CACHE: RefCell<Option<ThreadCache>> = const { RefCell::new(None) };
 }
 
-/// Thread-safe GPUI text measurer shared with [`moonmail_render::LayoutWorker`].
-pub(crate) struct GpuiTextMeasurer {
+/// Thread-safe GPUI text measurer shared with [`moonframe_html::LayoutWorker`].
+pub struct GpuiTextMeasurer {
     text_system: Arc<TextSystem>,
 }
 
 impl GpuiTextMeasurer {
-    pub(crate) fn new(text_system: Arc<TextSystem>) -> Self {
+    pub fn new(text_system: Arc<TextSystem>) -> Self {
         Self { text_system }
     }
 
@@ -69,7 +69,7 @@ impl GpuiTextMeasurer {
 }
 
 pub(crate) fn gpui_font(spec: &FontSpec) -> Font {
-    let mut font = moonframe::gpui_kit::font(SharedString::from(spec.family.clone()));
+    let mut font = gpui_kit::font(SharedString::from(spec.family.clone()));
     font.weight = FontWeight(f32::from(spec.weight));
     font.style = if spec.italic {
         FontStyle::Italic
@@ -99,7 +99,11 @@ impl TextMeasurer for GpuiTextMeasurer {
                 .map(f32::from)
                 .unwrap_or(size_px * 0.55)
                 .abs();
-            let ascent = if ascent > 0.5 { ascent } else { size_px * 0.85 };
+            let ascent = if ascent > 0.5 {
+                ascent
+            } else {
+                size_px * 0.85
+            };
             let descent = if descent > 0.5 {
                 descent
             } else {

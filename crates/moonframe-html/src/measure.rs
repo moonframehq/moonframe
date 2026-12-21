@@ -48,7 +48,11 @@ impl TextMeasurer for FallbackMeasurer {
     fn text_width(&self, spec: &FontSpec, text: &str) -> f32 {
         let size = spec.size_px.max(1.0);
         let mono = is_monospace_family(&spec.family);
-        let bold_factor = if spec.is_bold() { 1.05 } else { 1.0 };
+        let bold_factor = if spec.is_bold() {
+            1.05
+        } else {
+            1.0
+        };
         let mut width = 0.0f32;
         for ch in text.chars() {
             let factor = if mono {

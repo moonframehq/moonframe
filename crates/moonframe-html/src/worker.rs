@@ -86,7 +86,7 @@ struct CachedDoc {
     doc: LiteDocument,
 }
 
-/// Dedicated background thread that parses and lays out HTML emails into [`DisplayList`]s.
+/// Dedicated background thread that parses and lays out HTML documents into [`DisplayList`]s.
 pub struct LayoutWorker {
     sender: mpsc::Sender<WorkerMessage>,
     shared: Arc<Mutex<WorkerShared>>,
@@ -95,7 +95,7 @@ pub struct LayoutWorker {
 }
 
 impl LayoutWorker {
-    /// Start a dedicated `moonmail-layout` worker thread.
+    /// Start a dedicated `html-layout` worker thread.
     pub fn start(
         measurer: Arc<dyn TextMeasurer>,
         wake: Option<WakeCallback>,
@@ -110,7 +110,7 @@ impl LayoutWorker {
         let worker_shutdown = Arc::clone(&shutdown);
 
         std::thread::Builder::new()
-            .name("moonmail-layout".into())
+            .name("html-layout".into())
             .spawn(move || {
                 run_worker(
                     receiver,
