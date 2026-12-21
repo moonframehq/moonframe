@@ -81,9 +81,34 @@ fn a_long_pause_is_a_gap_not_recorded_time() {
     let data = data(&[]);
     let mut sampler = Sampler::default();
     sampler.sample(&data, NOON, false);
-    assert_eq!(sampler.sample(&data, NOON + 300, false).seconds, 10);
+    assert_eq!(sampler.sample(&data, NOON + 10, false).seconds, 10);
+    assert_eq!(sampler.sample(&data, NOON + 310, false).seconds, 0);
     sampler.pause();
-    assert_eq!(sampler.sample(&data, NOON + 400, false).seconds, 0);
+    assert_eq!(sampler.sample(&data, NOON + 320, false).seconds, 0);
+    assert_eq!(sampler.sample(&data, NOON + 330, false).seconds, 10);
+}
+
+/// What moved while nothing was polled (a reconnect, a long pause) is not
+/// credited to the first poll after it, which would draw a spike.
+#[test]
+fn traffic_across_a_gap_is_not_a_spike() {
+    let mut data = data(&[]);
+    update(&mut data, A, json!({ "downloaded": 100, "uploaded": 0 }));
+    let mut sampler = Sampler::default();
+    sampler.sample(&data, NOON, false);
+    update(
+        &mut data,
+        A,
+        json!({ "downloaded": 900_000, "uploaded": 0 }),
+    );
+    assert!(sampler.sample(&data, NOON + 600, false).moved.is_empty());
+    update(
+        &mut data,
+        A,
+        json!({ "downloaded": 900_050, "uploaded": 0 }),
+    );
+    let moved = &sampler.sample(&data, NOON + 610, false).moved[0];
+    assert_eq!(moved.down, 50);
 }
 
 fn sample(at: i64, held: bool, moved: &[(&str, i64, i64)]) -> Sample {
@@ -144,6 +169,35 @@ fn every_tier_gets_each_sample_and_old_buckets_go() {
     let (totals, traffic) = store.rows();
     assert_eq!(traffic, 3, "the hour, the four hours and the day");
     assert!(totals < 10);
+}
+
+/// A torrent moved to another category keeps what it moved before under the
+/// category it had then.
+#[test]
+fn a_new_category_does_not_rewrite_earlier_traffic() {
+    let mut store = Store::memory();
+    let mut pending = Pending::default();
+    let mut first = sample(NOON, false, &[(A, 0, 700)]);
+    pending.add(&first, 0);
+    store.write(&pending, NOON + 1).unwrap();
+    let mut pending = Pending::default();
+    first.at = NOON + 5;
+    first.moved[0].category = "movies".into();
+    first.moved[0].up = 300;
+    pending.add(&first, 0);
+    store.write(&pending, NOON + 6).unwrap();
+    let moved = report::moved(&store, &Pending::default(), 600, NOON - 600, NOON + 600);
+    let top = report::top(&moved, By::Category);
+    let top = top.as_array().unwrap();
+    assert_eq!(top.len(), 2, "{top:?}");
+    assert_eq!(
+        (top[0]["label"].as_str(), top[0]["up"].as_str()),
+        (Some("tv"), Some("700 B"))
+    );
+    assert_eq!(
+        (top[1]["label"].as_str(), top[1]["up"].as_str()),
+        (Some("movies"), Some("300 B"))
+    );
 }
 
 #[test]
@@ -281,7 +335,12 @@ fn a_span_names_what_moved_in_it() {
     let mut pending = Pending::default();
     pending.add(&sample(window.from + 15, false, &[(A, 0, 4096)]), 0);
     pending.add(&sample(window.from + 95, false, &[(B, 0, 2048)]), 0);
-    let span = report::span(&Store::memory(), &pending, &window, (3, 1));
+    let span = report::span(
+        &Store::memory(),
+        &pending,
+        &window,
+        (window.from + 20, window.from),
+    );
     assert_eq!(
         (span["from"].as_u64(), span["to"].as_u64()),
         (Some(1), Some(3))
@@ -316,11 +375,25 @@ fn the_page_publishes_only_while_it_shows() {
     let page = provider.stats_page();
     assert_eq!(page["period"], "week");
     assert_eq!(page["loading"], true);
+    // No graph shown yet: a click names no point.
+    assert!(provider.receive_stats(&json!({ "stats_pin": 4 })));
+    assert_eq!(provider.stats.span, None);
+    provider.stats.page =
+        json!({ "chart": { "from": NOON, "step": 3600, "titles": vec![""; 168] } });
     assert!(provider.receive_stats(&json!({ "stats_pin": 4 })));
     assert_eq!(provider.stats_page()["pin"], 4);
     assert!(provider.receive_stats(&json!({ "stats_pin": 9 })));
-    assert_eq!(provider.stats.span, Some((4, 9)));
+    assert_eq!(
+        provider.stats.span,
+        Some((NOON + 3 * 3600, NOON + 8 * 3600))
+    );
     assert!(provider.stats_page()["pin"].is_null());
+    // The graph moves on an hour: the span keeps its times.
+    provider.stats.page["chart"]["from"] = json!(NOON + 3600);
+    assert_eq!(
+        provider.stats.span,
+        Some((NOON + 3 * 3600, NOON + 8 * 3600))
+    );
     assert!(provider.receive_stats(&json!({ "stats_pin": false })));
     assert_eq!(provider.stats.span, None);
     assert!(!provider.receive_stats(&json!({ "page": "torrents" })));
@@ -360,7 +433,7 @@ fn riptide_draws_the_page_and_the_tab() {
         id: 1,
         period: Period::find("30m").unwrap(),
         torrent: None,
-        span: Some((20, 40)),
+        span: Some((NOON - 1600, NOON - 1400)),
     };
     let mut provider = Provider {
         data: data(&[(A, torrent("A", 0, 0))]),

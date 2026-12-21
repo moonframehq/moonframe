@@ -84,7 +84,7 @@ return component {
 			end
 		end
 		local span = props.span
-		if span and span.to > span.from then
+		if span and span.from and span.to and span.to > span.from then
 			table.insert(bands, { from = span.from, to = span.to, color = SPAN })
 		end
 		local header: { [any]: any } = { align = "center", gap = "normal" }

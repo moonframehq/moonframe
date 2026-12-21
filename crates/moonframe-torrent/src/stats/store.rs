@@ -25,7 +25,8 @@ use {
 /// period can be compared with the one before it.
 pub(crate) const TOTALS: [(i64, Option<i64>); 4] = [
     (10, Some(2 * 3600)),
-    (60, Some(2 * 86_400)),
+    // Two days and an hour: the Day graph compares with the day before.
+    (60, Some(2 * 86_400 + 3600)),
     (3600, Some(90 * 86_400)),
     (86_400, None),
 ];
@@ -74,12 +75,23 @@ pub(crate) enum By {
     Category,
 }
 
+/// A torrent's traffic row: tier, start, hash, category, tracker.
+pub(crate) type Key = (i64, i64, String, String, String);
+
+/// The first key of `tier` at or after `start`, for ranges over
+/// [`Pending::traffic`].
+pub(crate) fn first(tier: i64, start: i64) -> Key {
+    (tier, start, String::new(), String::new(), String::new())
+}
+
 /// Samples taken in but not yet written.
 #[derive(Default)]
 pub(crate) struct Pending {
     pub totals: BTreeMap<(i64, i64), Cell>,
-    /// (tier, start, hash) to the torrent's traffic in that bucket.
-    pub traffic: BTreeMap<(i64, i64, String), Moved>,
+    /// (tier, start, hash, category, tracker) to the torrent's traffic
+    /// in that bucket under that category and tracker: a torrent moved to
+    /// another category keeps what it moved before under the old one.
+    pub traffic: BTreeMap<Key, Moved>,
 }
 
 impl Pending {
@@ -109,16 +121,19 @@ impl Pending {
         for (tier, _) in TRAFFIC {
             let start = bucket(tier, sample.at, offset);
             for moved in &sample.moved {
-                let entry = self
-                    .traffic
-                    .entry((tier, start, moved.hash.clone()))
-                    .or_insert_with(|| Moved {
-                        hash: moved.hash.clone(),
-                        ..Moved::default()
-                    });
+                let key = (
+                    tier,
+                    start,
+                    moved.hash.clone(),
+                    moved.category.clone(),
+                    moved.tracker.clone(),
+                );
+                let entry = self.traffic.entry(key).or_insert_with(|| Moved {
+                    down: 0,
+                    up: 0,
+                    ..moved.clone()
+                });
                 entry.name.clone_from(&moved.name);
-                entry.category.clone_from(&moved.category);
-                entry.tracker.clone_from(&moved.tracker);
                 entry.down += moved.down;
                 entry.up += moved.up;
             }
@@ -137,6 +152,10 @@ pub(crate) struct Store {
     names: HashMap<(i64, String), i64>,
 }
 
+/// The schema's version (`PRAGMA user_version`). A file from before it
+/// (traffic keyed without its category and tracker) starts again.
+const VERSION: i64 = 1;
+
 const SCHEMA: &str = "
 PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
@@ -153,7 +172,7 @@ CREATE TABLE IF NOT EXISTS traffic (
     tier INTEGER NOT NULL, start INTEGER NOT NULL, torrent INTEGER NOT NULL,
     category INTEGER NOT NULL, tracker INTEGER NOT NULL,
     down INTEGER NOT NULL, up INTEGER NOT NULL,
-    PRIMARY KEY (tier, start, torrent)) WITHOUT ROWID;
+    PRIMARY KEY (tier, start, torrent, category, tracker)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS traffic_by_torrent ON traffic (torrent, tier, start);
 ";
 
@@ -177,7 +196,16 @@ impl Store {
     }
 
     fn with(db: Connection) -> Result<Self, String> {
+        let version: i64 = db
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .map_err(|e| e.to_string())?;
+        if version < VERSION {
+            db.execute_batch("DROP TABLE IF EXISTS traffic; DROP TABLE IF EXISTS totals;")
+                .map_err(|e| e.to_string())?;
+        }
         db.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
+        db.execute_batch(&format!("PRAGMA user_version = {VERSION}"))
+            .map_err(|e| e.to_string())?;
         Ok(Self {
             db,
             torrents: HashMap::new(),
@@ -186,8 +214,18 @@ impl Store {
     }
 
     /// Write what is pending in one transaction and drop what each tier
-    /// no longer keeps.
+    /// no longer keeps. When it fails, the ids learned in it are forgotten:
+    /// the rollback took their rows away, and a retry must not use them.
     pub(crate) fn write(&mut self, pending: &Pending, now: i64) -> rusqlite::Result<()> {
+        let written = self.write_once(pending, now);
+        if written.is_err() {
+            self.torrents.clear();
+            self.names.clear();
+        }
+        written
+    }
+
+    fn write_once(&mut self, pending: &Pending, now: i64) -> rusqlite::Result<()> {
         let tx = self.db.transaction()?;
         {
             let mut totals = tx.prepare_cached(
@@ -208,10 +246,10 @@ impl Store {
             }
             let mut traffic = tx.prepare_cached(
                 "INSERT INTO traffic VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-                 ON CONFLICT (tier, start, torrent) DO UPDATE SET down = down + excluded.down,
-                 up = up + excluded.up, category = excluded.category, tracker = excluded.tracker",
+                 ON CONFLICT (tier, start, torrent, category, tracker) DO UPDATE SET
+                 down = down + excluded.down, up = up + excluded.up",
             )?;
-            for ((tier, start, hash), moved) in &pending.traffic {
+            for ((tier, start, hash, ..), moved) in &pending.traffic {
                 let torrent = torrent_id(&tx, &mut self.torrents, hash, &moved.name)?;
                 let category = name_id(&tx, &mut self.names, CATEGORY, &moved.category)?;
                 let tracker = name_id(&tx, &mut self.names, TRACKER, &moved.tracker)?;
@@ -259,13 +297,16 @@ impl Store {
         out
     }
 
-    /// One torrent's buckets of one tier, as (down, up) by start.
+    /// One torrent's buckets of one tier, as (down, up) by start, whatever
+    /// it was counted under.
     pub(crate) fn torrent(&self, tier: i64, from: i64, to: i64, hash: &str) -> BTreeMap<i64, Cell> {
         let mut out = BTreeMap::new();
         let mut read = || -> rusqlite::Result<()> {
             let mut query = self.db.prepare_cached(
-                "SELECT t.start, t.down, t.up FROM traffic t JOIN torrents n ON n.id = t.torrent
-                 WHERE n.hash = ?4 AND t.tier = ?1 AND t.start >= ?2 AND t.start < ?3",
+                "SELECT t.start, SUM(t.down), SUM(t.up) FROM traffic t
+                 JOIN torrents n ON n.id = t.torrent
+                 WHERE n.hash = ?4 AND t.tier = ?1 AND t.start >= ?2 AND t.start < ?3
+                 GROUP BY t.start",
             )?;
             let rows = query.query_map(params![tier, from, to, hash], |row| {
                 Ok((row.get(0)?, Cell {

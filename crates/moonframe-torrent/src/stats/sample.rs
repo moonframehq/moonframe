@@ -9,8 +9,9 @@ use {
     std::collections::HashMap,
 };
 
-/// The longest one poll may count as recorded: a longer pause (the
-/// provider was busy, the machine slept) is a gap.
+/// The longest pause between two polls that still counts as recorded: a
+/// longer one (the engine was unreachable, the machine slept) is a gap,
+/// and what moved in it is not put in the bucket after it.
 const LONGEST: i64 = 10;
 
 /// One torrent's traffic since the last poll, and where it is counted.
@@ -51,9 +52,17 @@ impl Sampler {
     /// sets its starting point and counts nothing: a counter only counts
     /// from when Riptide saw it. A counter that went back (the engine
     /// restarted, the torrent was removed and added again) counts zero
-    /// and starts again from there.
+    /// and starts again from there. After a gap every counter starts
+    /// again, so the gap's traffic never shows as a spike after it.
     pub(crate) fn sample(&mut self, data: &Maindata, at: i64, held: bool) -> Sample {
-        let seconds = self.last.map_or(0, |last| (at - last).clamp(0, LONGEST));
+        let seconds = match self.last {
+            Some(last) if (0..=LONGEST).contains(&(at - last)) => at - last,
+            _ => {
+                self.seen.clear();
+                self.revision = 0;
+                0
+            },
+        };
         self.last = Some(at);
         let mut sample = Sample {
             at,
@@ -112,8 +121,8 @@ impl Sampler {
         sample
     }
 
-    /// The engine could not be reached: the next poll starts a new span
-    /// rather than counting the time between as recorded.
+    /// The engine could not be reached: the next poll starts again,
+    /// counting neither the time between nor what moved in it.
     pub(crate) fn pause(&mut self) {
         self.last = None;
     }

@@ -140,6 +140,13 @@ return mod<<State>> {
 	view = function(state, app)
 		local torrent = app.torrent
 		local stats = torrent and torrent.statistics
+		if stats and stats.loading and stats.problem then
+			return ui.column {
+				grow = true,
+				style = { padding = 24 },
+				ui.text { stats.problem, tone = "danger" },
+			}
+		end
 		if not stats or stats.loading then
 			return loading { block = true, text = "Reading the history…" }
 		end

@@ -7,7 +7,7 @@ use {
     super::{
         report::{self, Period, Window},
         sample::Sample,
-        store::{By, Cell, Pending, Store},
+        store::{By, Cell, Pending, Store, first},
     },
     chrono::{Local, Offset, TimeZone},
     moonframe_providers::Handle,
@@ -34,7 +34,8 @@ pub(crate) struct Ask {
     pub id: u64,
     pub period: Period,
     pub torrent: Option<String>,
-    pub span: Option<(usize, usize)>,
+    /// The span picked, as the times its first and last points start.
+    pub span: Option<(i64, i64)>,
 }
 
 pub(crate) enum Job {
@@ -215,10 +216,10 @@ fn torrent(
 ) -> BTreeMap<i64, Cell> {
     let tier = window.period.step;
     let mut cells = store.torrent(tier, window.from, window.to, hash);
-    for ((_, start, _), moved) in pending
+    for ((_, start, ..), moved) in pending
         .traffic
-        .range((tier, window.from, String::new())..(tier, window.to, String::new()))
-        .filter(|((.., key), _)| key == hash)
+        .range(first(tier, window.from)..first(tier, window.to))
+        .filter(|((_, _, key, ..), _)| key == hash)
     {
         let cell = cells.entry(*start).or_default();
         cell.down += moved.down;

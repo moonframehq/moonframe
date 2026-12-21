@@ -21,10 +21,12 @@
 //! span, the next ends it; `false` clears it); and, from a writer only,
 //! `stats_export = { path }` (a `.csv` the user picked).
 
+// keep-sorted start
 mod report;
 mod sample;
 mod store;
 mod worker;
+// keep-sorted end
 
 use {
     crate::{Provider, profiles, qbit::Client, vpn},
@@ -47,9 +49,10 @@ pub(crate) struct Stats {
     sampler: Sampler,
     /// The graph's period; a day until one is picked.
     period: Option<Period>,
-    /// The first point of a span being picked, and the span picked.
-    pin: Option<usize>,
-    span: Option<(usize, usize)>,
+    /// The first point of a span being picked, and the span picked, as the
+    /// times their points start: they stay put as the graph moves on.
+    pin: Option<i64>,
+    span: Option<(i64, i64)>,
     next: u64,
     asked: Option<(Ask, Instant)>,
     /// The last answers for the page, and for one torrent's tab.
@@ -64,6 +67,21 @@ impl Stats {
         if let Some(worker) = &self.worker {
             worker.attach(host);
         }
+    }
+
+    /// When the point `index` (from 1) of the graph last published starts.
+    fn time_of(&self, index: i64) -> Option<i64> {
+        let chart = &self.page["chart"];
+        Some(chart["from"].as_i64()? + (index - 1) * chart["step"].as_i64()?)
+    }
+
+    /// The point of the graph last published that starts at `at`, if shown.
+    fn point_of(&self, at: i64) -> Option<i64> {
+        let chart = &self.page["chart"];
+        let (from, step) = (chart["from"].as_i64()?, chart["step"].as_i64()?);
+        let count = i64::try_from(chart["titles"].as_array()?.len()).ok()?;
+        let index = (at - from).div_euclid(step) + 1;
+        (1..=count).contains(&index).then_some(index)
     }
 
     fn period(&self) -> Period {
@@ -190,13 +208,17 @@ impl Provider {
             return true;
         }
         if let Some(pin) = message.get("stats_pin") {
-            match pin.as_u64().and_then(|i| usize::try_from(i).ok()) {
-                Some(index) if index > 0 => {
+            match pin
+                .as_i64()
+                .filter(|i| *i > 0)
+                .and_then(|i| self.stats.time_of(i))
+            {
+                Some(at) => {
                     if let Some(first) = self.stats.pin.take() {
-                        self.stats.span = Some((first, index));
+                        self.stats.span = Some((first, at));
                     } else {
-                        self.stats.pin = Some(index);
-                        self.stats.span = Some((index, index));
+                        self.stats.pin = Some(at);
+                        self.stats.span = Some((at, at));
                     }
                 },
                 _ => {
@@ -237,7 +259,7 @@ impl Provider {
         } else {
             json!({ "period": self.stats.period().id, "loading": true })
         };
-        page["pin"] = json!(self.stats.pin);
+        page["pin"] = json!(self.stats.pin.and_then(|at| self.stats.point_of(at)));
         page["problem"] = json!(self.stats.problem);
         page
     }

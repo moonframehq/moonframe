@@ -5,7 +5,7 @@
 use {
     super::{
         sample::Moved,
-        store::{By, Cell, Pending, Store, bucket},
+        store::{By, Cell, Pending, Store, bucket, first},
     },
     crate::format,
     chrono::{DateTime, FixedOffset},
@@ -38,7 +38,8 @@ pub(crate) const PERIODS: [Period; 4] = [
         span: 86_400,
         tier: 60,
         step: 600,
-        before: 3600,
+        // Minutes: the period before starts on any ten minutes.
+        before: 60,
     },
     Period {
         id: "week",
@@ -127,7 +128,7 @@ pub(crate) fn moved(store: &Store, pending: &Pending, tier: i64, from: i64, to: 
     out.extend(
         pending
             .traffic
-            .range((tier, from, String::new())..(tier, to, String::new()))
+            .range(first(tier, from)..first(tier, to))
             .map(|(_, moved)| moved.clone()),
     );
     out
@@ -184,6 +185,8 @@ pub(crate) fn chart(window: &Window, points: &[Cell]) -> Value {
         "labels": labels,
         "titles": titles,
         "bands": bands(points),
+        "from": window.from,
+        "step": step,
     })
 }
 
@@ -414,24 +417,24 @@ pub(crate) fn year(store: &Store, pending: &Pending, now: i64, offset: i64) -> V
     json!({ "start": window.time(from, "%Y-%m-%d"), "days": days })
 }
 
-/// What moved between two points of the graph (from 1, both included),
-/// and which torrents moved it.
-pub(crate) fn span(
-    store: &Store,
-    pending: &Pending,
-    window: &Window,
-    pick: (usize, usize),
-) -> Value {
-    let (first, last) = (pick.0.min(pick.1).max(1), pick.0.max(pick.1).max(1));
-    let from = at(window, first - 1);
-    let to = at(window, last).min(window.to);
+/// What moved between two points of the graph, picked as the times they
+/// start (both included), and which torrents moved it. The span stays where
+/// it was picked as the graph moves on: `from` and `to` are its points in
+/// this window, from 1, and nil once it has left it.
+pub(crate) fn span(store: &Store, pending: &Pending, window: &Window, pick: (i64, i64)) -> Value {
+    let step = window.period.step;
+    let from = pick.0.min(pick.1);
+    let to = pick.0.max(pick.1) + step;
+    let shown = to > window.from && from < window.to;
+    let point = |at: i64| (at.clamp(window.from, window.to - step) - window.from) / step + 1;
+    let (first, last) = (point(from), point(to - step));
     let cells = totals(store, pending, window.period.tier, from, to);
     let (down, up) = cells
         .values()
         .fold((0, 0), |(d, u), c| (d + c.down, u + c.up));
     json!({
-        "from": first,
-        "to": last,
+        "from": shown.then_some(first),
+        "to": shown.then_some(last),
         "title": format!(
             "{} – {}",
             window.time(from, "%b %-d, %H:%M"),
