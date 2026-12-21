@@ -35,7 +35,9 @@ const OPEN: &[&str] = &[
 const ACTED: &[&str] = &[
     // keep-sorted start
     "add",
+    "add_peers",
     "automation",
+    "ban_peers",
     "connection",
     "manage",
     "preferences",
@@ -46,6 +48,7 @@ const ACTED: &[&str] = &[
     "server",
     "set_category",
     "tags",
+    "web_seed",
     // keep-sorted end
 ];
 

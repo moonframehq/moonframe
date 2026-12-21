@@ -318,14 +318,16 @@ fn live_qbittorrent() {
     let value = provider.published();
     assert!(value["total"].as_u64().unwrap() > 0, "add a torrent first");
     let first = value["rows"][0]["id"].as_str().unwrap().to_owned();
-    for tab in ["trackers", "files", "peers"] {
+    for tab in [
+        "trackers", "files", "peers", "general", "pieces", "sources", "journal",
+    ] {
         provider.receive_json(&json!({ "select": first, "tab": tab }));
         provider.fetched = None;
         provider.refresh();
         assert!(provider.connected, "{tab}: {:?}", provider.error);
         let value = provider.published();
         assert!(
-            value["selected"][tab].is_array(),
+            value["selected"][tab].is_array() || value["selected"][tab].is_object(),
             "{tab}: {}",
             value["selected"]
         );

@@ -8,6 +8,7 @@
 
 // keep-sorted start
 mod delta;
+mod details;
 mod feeds;
 mod files;
 mod preferences;
@@ -18,7 +19,7 @@ mod store;
 use {
     crate::qbit::Failure,
     moonframe_libtorrent::{Engine, Settings, Status},
-    serde_json::{Map, Value, json},
+    serde_json::{Value, json},
     std::{
         collections::BTreeMap,
         env,
@@ -61,7 +62,7 @@ impl Native {
         let file = folder.join("native.json");
         let store = Store::load(&file, &home.join("Downloads").join("Riptide"));
         let engine = Engine::start(&settings(&store, &folder.join("resume")), dormant)?;
-        Ok(Self {
+        let mut native = Self {
             feeds: feeds::Feeds::open(folder.join("rss.json"))?,
             engine,
             store,
@@ -72,7 +73,9 @@ impl Native {
             saved_at: Instant::now(),
             problems: Vec::new(),
             dormant,
-        })
+        };
+        native.restore_bans();
+        Ok(native)
     }
 
     pub(crate) fn version() -> String {
@@ -285,23 +288,6 @@ impl Native {
                 json!({ "index": f.index, "name": f.path, "size": f.size, "progress": progress, "priority": priority })
             })
             .collect()
-    }
-
-    fn peers_of(&self, hash: &str) -> Value {
-        let peers: Map<String, Value> = self
-            .engine
-            .peers(hash)
-            .into_iter()
-            .map(|p| {
-                let key = format!("{}:{}", p.ip, p.port);
-                let value = json!({
-                    "ip": p.ip, "port": p.port, "client": p.client, "progress": p.progress,
-                    "dl_speed": p.down, "up_speed": p.up, "flags": p.flags, "connection": "BT", "country_code": "",
-                });
-                (key, value)
-            })
-            .collect();
-        json!({ "peers": peers })
     }
 }
 

@@ -10,9 +10,15 @@
 #[cfg(libtorrent)]
 #[allow(unsafe_code, unused_qualifications)] // the FFI boundary, generated and checked by cxx
 mod bridge;
+mod details;
+#[cfg(libtorrent)]
+#[allow(unsafe_code, unused_qualifications)] // the FFI boundary, generated and checked by cxx
+mod details_bridge;
+
+pub use details::{PeerDetail, TorrentDetail, piece};
 
 /// How the session runs.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
     /// libtorrent's `listen_interfaces`: `0.0.0.0:6881,[::]:6881`, or an
     /// interface name and port (`utun4:41722`) to listen on that alone.
