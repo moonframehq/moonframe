@@ -319,12 +319,17 @@ impl Chain {
         Origin::Update(id)
     }
 
-    pub(in crate::workspace) fn request(&mut self, index: usize, key: &str, origin: Origin) {
+    pub(in crate::workspace) fn request(
+        &mut self,
+        index: usize,
+        key: &str,
+        origin: Option<Origin>,
+    ) {
         let id = next();
         self.push(
             Step::Request {
                 id,
-                origin: self.origin(Some(origin)),
+                origin: self.origin(origin),
             },
             None,
         );

@@ -107,21 +107,17 @@ impl History {
 
     pub(super) fn observe_state(&mut self, state: &Data) {
         let pending = std::mem::take(&mut self.pending_updates);
-        let outcome = self.state_diff.observe(state);
-        self.chain.changed = match outcome {
-            state_diff::ObserveOutcome::Unknown => None,
-            _ if self.state_diff.is_incomplete() => None,
-            _ => Some(self.state_diff.last_changed_count()),
-        };
-        match outcome {
-            state_diff::ObserveOutcome::Changed => {},
+        self.chain.changed = match self.state_diff.observe(state) {
+            state_diff::ObserveOutcome::Changed { count } => count,
             state_diff::ObserveOutcome::Unchanged => {
                 self.unchanged_updates += pending;
+                Some(0)
             },
             state_diff::ObserveOutcome::Unknown => {
                 self.unknown_state_updates += pending;
+                None
             },
-        }
+        };
     }
 
     pub(super) fn record(

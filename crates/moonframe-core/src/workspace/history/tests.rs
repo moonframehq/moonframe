@@ -212,6 +212,74 @@ fn missing_ambiguous_and_restarted_trace_never_guess() {
 }
 
 #[test]
+fn direct_send_keeps_request_and_result_without_inventing_an_actor() {
+    let (_dir, mut ws) = workspace(PAGE);
+    let before = ws.views_run();
+    ws.send(SHELL, "provider:private_feed", Data::from("untraced"));
+    ws.trace_view(SHELL, true);
+    ws.send(
+        SHELL,
+        "provider:private_feed",
+        Data::from("private_request"),
+    );
+    assert_eq!(ws.views_run(), before);
+    assert!(ws.outbox_cause(0).is_none());
+    let token = ws.outbox_cause(1).unwrap();
+    let report = timeline(&ws);
+    let [
+        Step::Request {
+            id,
+            origin: Origin::Unknown,
+        },
+    ] = report.steps.as_slice()
+    else {
+        panic!("{report:?}");
+    };
+    assert_eq!(ws.take_outbox()[1].2, Data::from("private_request"));
+    assert!(ws.outbox_cause(1).is_none());
+    ws.set_host_input_from("private_feed", Data::from("private_result"), input(7), &[
+        token,
+    ]);
+    let linked = timeline(&ws);
+    assert!(matches!(
+        linked.steps.get(1),
+        Some(Step::Update { origin: Origin::Provider(source), .. })
+            if source.request == Some(*id) && source.input == Some(input(7))
+    ));
+}
+
+#[test]
+fn changed_key_counts_recover_after_two_complete_snapshots() {
+    let (_dir, mut ws) = workspace(
+        r#"return mod {
+        init = function() return { n = 0 } end,
+        update = function(state, msg)
+            if msg == "grow" then state.large = table.create(5000, 1)
+            elseif msg == "shrink" then state.large = nil
+            elseif msg == "change" then state.n += 1 end
+        end,
+        view = function(state) return ui.text(tostring(state.n)) end,
+    }"#,
+    );
+    ws.trace_view(SHELL, true);
+    for msg in ["grow", "shrink", "change", "noop"] {
+        ws.send(SHELL, SHELL, Data::from(msg));
+    }
+    let counts: Vec<_> = timeline(&ws)
+        .steps
+        .into_iter()
+        .filter_map(|step| match step {
+            Step::Draw { changed_keys, .. } => Some(changed_keys),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(counts, [None, None, Some(1), Some(0)]);
+    let summary = ws.shell().redraw_summary(false).unwrap();
+    assert!(summary.state_diff_incomplete);
+    assert_eq!(summary.unchanged_updates, 1);
+}
+
+#[test]
 fn direct_provider_cache_miss_equal_data_and_eviction() {
     let (_dir, mut ws) = workspace(
         r#"return mod {

@@ -140,10 +140,10 @@ impl Workspace {
                 continue;
             }
             if let Some(provider) = to.strip_prefix(PROVIDER) {
-                if let Some(origin) = causes.as_ref().and_then(|c| c.current) {
+                if let Some(cascade) = &causes {
                     let index = self.outbox.len();
                     if let Some(history) = self.slot_mut(&from).and_then(|s| s.history.as_mut()) {
-                        history.chain.request(index, provider, origin);
+                        history.chain.request(index, provider, cascade.current);
                     }
                 }
                 self.outbox.push((provider.to_owned(), from.clone(), msg));
