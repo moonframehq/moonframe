@@ -1,6 +1,10 @@
 //! Finding the problems in what the provider already knows. Each function
 //! is pure: it reads the torrents, the server state or a report and returns
 //! issues, so the rules are tested without an engine.
+//!
+//! Buttons that act on torrents name their issue (`fix_reannounce = id`,
+//! `fix_recheck = id`), never the torrents: the provider keeps the hashes,
+//! so an issue about ten thousand torrents still publishes a few values.
 
 use {
     super::Issue,
@@ -20,19 +24,31 @@ use {
 pub(super) const STALLED: Duration = Duration::from_secs(30 * 60);
 /// How long a magnet may wait for its metadata before it shows.
 pub(super) const METADATA: Duration = Duration::from_secs(10 * 60);
-/// Below this much free space the disk is nearly full.
+/// Below this much free space the disk is nearly full, and below the
+/// second, full.
 const LOW_SPACE: i64 = 5 * 1024 * 1024 * 1024;
-
-fn provider(msg: Value) -> Value {
-    json!({ "msg": msg })
-}
+const NO_SPACE: i64 = 1024 * 1024 * 1024;
 
 fn button(label: &str, msg: Value) -> Value {
-    json!({ "label": label, "action": provider(msg) })
+    json!({ "label": label, "action": { "msg": msg } })
 }
 
-/// Tracker errors and warnings, one issue a tracker host, so a tracker that
-/// is down shows once however many torrents it carries.
+fn announce(id: &str) -> Value {
+    button("Announce again", json!({ "fix_reannounce": id }))
+}
+
+fn recheck(id: &str) -> Value {
+    button("Check again", json!({ "fix_recheck": id }))
+}
+
+fn show(hash: &str) -> Value {
+    button("Show", json!({ "focus": hash }))
+}
+
+/// Tracker errors and warnings. The engines flag a torrent, not one of its
+/// trackers, so torrents are grouped by the trackers they announce to: a
+/// tracker that is down shows once however many torrents it carries, and a
+/// working tracker is never named alone as the one failing.
 pub(super) fn trackers(data: &Maindata, torrents: &[Torrent]) -> Vec<Issue> {
     let failing: BTreeMap<&str, &Torrent> = torrents
         .iter()
@@ -42,71 +58,99 @@ pub(super) fn trackers(data: &Maindata, torrents: &[Torrent]) -> Vec<Issue> {
     if failing.is_empty() {
         return Vec::new();
     }
-    let mut hosts: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
-    let mut placed = BTreeSet::new();
+    let mut hosts: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
     for (url, hashes) in &data.trackers {
         for hash in hashes {
             if let Some((hash, _)) = failing.get_key_value(hash.as_str()) {
                 hosts
-                    .entry(format::tracker_name(url))
+                    .entry(hash)
                     .or_default()
-                    .insert(hash);
-                placed.insert(*hash);
+                    .insert(format::tracker_name(url));
             }
         }
     }
-    // A torrent whose tracker list the engine did not send yet still shows.
+    let mut groups: BTreeMap<Vec<String>, Vec<&Torrent>> = BTreeMap::new();
     for (hash, torrent) in &failing {
-        if !placed.contains(hash) {
-            let host = if torrent.tracker.is_empty() {
-                String::new()
-            } else {
-                format::tracker_name(&torrent.tracker)
-            };
-            hosts.entry(host).or_default().insert(hash);
-        }
+        let names = match hosts.remove(hash) {
+            Some(names) => names.into_iter().collect(),
+            // Its tracker list has not come yet.
+            None if !torrent.tracker.is_empty() => vec![format::tracker_name(&torrent.tracker)],
+            None => Vec::new(),
+        };
+        groups.entry(names).or_default().push(torrent);
     }
-    hosts
+    groups
         .into_iter()
-        .map(|(host, hashes)| {
-            let errors = hashes.iter().filter(|h| failing[*h].tracker_error).count();
-            let count = hashes.len();
-            let name = if host.is_empty() {
-                "A tracker"
-            } else {
-                &host
+        .map(|(names, torrents)| {
+            let errors = torrents.iter().any(|t| t.tracker_error);
+            let id = format!("tracker:{}", names.join(","));
+            let on = match names.as_slice() {
+                [] => "its trackers".to_owned(),
+                [one] => one.clone(),
+                [first, rest @ ..] => format!("{first} and {} more", rest.len()),
             };
-            let torrents = if count == 1 {
-                failing[hashes.iter().next().copied().unwrap_or_default()]
-                    .name
-                    .clone()
+            let (level, signature, title) = if errors {
+                ("error", "error", format!("A tracker error on {on}"))
             } else {
-                format!("{count} torrents")
+                ("warning", "warning", format!("A tracker warning on {on}"))
             };
-            let (level, title, signature) = if errors > 0 {
-                ("error", format!("{name} answers with an error"), "error")
-            } else {
-                (
-                    "warning",
-                    format!("{name} answers with a warning"),
-                    "warning",
-                )
+            let detail = match torrents.as_slice() {
+                [one] => format!(
+                    "{}: one of its trackers did not take the announce",
+                    one.name
+                ),
+                _ => format!(
+                    "{} torrents: one of their trackers did not take the announce",
+                    torrents.len()
+                ),
             };
-            let list: Vec<&str> = hashes.into_iter().collect();
+            let shown = match torrents.as_slice() {
+                [one] => show(&one.hash),
+                _ => button(
+                    "Show",
+                    json!({
+                        "page": "torrents",
+                        "query": "",
+                        "filter": { "kind": "status", "id": "tracker-error" },
+                    }),
+                ),
+            };
             Issue {
-                id: format!("tracker:{host}"),
+                actions: vec![announce(&id), shown],
+                id,
                 signature: signature.to_owned(),
                 level,
                 icon: "triangle-alert",
                 title,
-                detail: format!("{torrents} not announcing cleanly"),
-                actions: vec![
-                    button("Announce again", json!({ "reannounce": list })),
-                    button(
-                        "Show",
-                        json!({ "page": "torrents", "filter": { "kind": "tracker", "id": host } }),
-                    ),
-                ],
+                detail,
+                hashes: torrents.iter().map(|t| t.hash.clone()).collect(),
+            }
+        })
+        .collect()
+}
+
+/// Torrents the engine itself says are in error: files missing or
+/// unreadable.
+pub(super) fn errors(torrents: &[Torrent]) -> Vec<Issue> {
+    torrents
+        .iter()
+        .filter(|t| t.activity() == Activity::Error)
+        .map(|t| {
+            let id = format!("error:{}", t.hash);
+            let (signature, detail) = if t.state == "missingFiles" {
+                ("missing", "The engine cannot find its files")
+            } else {
+                ("error", "The engine stopped it with an error")
+            };
+            Issue {
+                actions: vec![recheck(&id), show(&t.hash)],
+                id,
+                signature: signature.to_owned(),
+                level: "error",
+                icon: "file-x",
+                title: t.name.clone(),
+                detail: detail.to_owned(),
+                hashes: vec![t.hash.clone()],
             }
         })
         .collect()
@@ -147,20 +191,20 @@ pub(super) fn waiting(
         };
         let elapsed = at.elapsed();
         let seconds = i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX);
-        let show = button("Show", json!({ "focus": torrent.hash }));
         match activity {
-            Activity::Stalled if elapsed >= STALLED => out.push(Issue {
-                id: format!("stalled:{}", torrent.hash),
-                signature: String::new(),
-                level: "warning",
-                icon: "clock",
-                title: torrent.name.clone(),
-                detail: format!("Stalled with no seeds for {}", format::duration(seconds)),
-                actions: vec![
-                    button("Announce again", json!({ "reannounce": [torrent.hash] })),
-                    show,
-                ],
-            }),
+            Activity::Stalled if elapsed >= STALLED => {
+                let id = format!("stalled:{}", torrent.hash);
+                out.push(Issue {
+                    actions: vec![announce(&id), show(&torrent.hash)],
+                    id,
+                    signature: String::new(),
+                    level: "warning",
+                    icon: "clock",
+                    title: torrent.name.clone(),
+                    detail: format!("Stalled with no seeds for {}", format::duration(seconds)),
+                    hashes: vec![torrent.hash.clone()],
+                });
+            },
             Activity::Metadata if elapsed >= METADATA => out.push(Issue {
                 id: format!("metadata:{}", torrent.hash),
                 signature: String::new(),
@@ -171,7 +215,8 @@ pub(super) fn waiting(
                     "No metadata after {}: no peer has sent it",
                     format::duration(seconds)
                 ),
-                actions: vec![show],
+                actions: vec![show(&torrent.hash)],
+                hashes: vec![torrent.hash.clone()],
             }),
             _ => {},
         }
@@ -180,7 +225,8 @@ pub(super) fn waiting(
 }
 
 /// Missing files and size changes the last library scan found, one issue
-/// a torrent still there.
+/// a torrent still there. Checking one again takes it off the report: what
+/// the check finds the engine then says itself ([`errors`]).
 pub(super) fn files(rows: &[Value], data: &Maindata) -> Vec<Issue> {
     let mut by_hash: BTreeMap<&str, (String, BTreeMap<&str, usize>, String)> = BTreeMap::new();
     for row in rows {
@@ -210,57 +256,32 @@ pub(super) fn files(rows: &[Value], data: &Maindata) -> Vec<Issue> {
                 .map(|(label, n)| format!("{n} {}", label.to_lowercase()))
                 .collect();
             let counts = counts.join(", ");
+            let id = format!("files:{hash}");
             Issue {
-                id: format!("files:{hash}"),
+                actions: vec![recheck(&id), show(hash)],
+                id,
                 signature: counts.clone(),
                 level: "error",
                 icon: "file-x",
                 title: name,
                 detail: format!("{counts} · {first}"),
-                actions: vec![
-                    button("Check again", json!({ "recheck": [hash] })),
-                    button("Show", json!({ "focus": hash })),
-                ],
+                hashes: vec![hash.to_owned()],
             }
         })
         .collect()
 }
 
-/// A full disk, or one with less room than the downloads still need.
-pub(super) fn disk(
-    server: &Map<String, Value>,
-    torrents: &[Torrent],
-    local: bool,
-) -> Option<Issue> {
+/// The default download disk nearly full or full. Both engines measure that
+/// disk alone (`free_space_on_disk`), so only its space is judged: what
+/// other folders need is on disks not measured.
+pub(super) fn disk(server: &Map<String, Value>, local: bool) -> Option<Issue> {
     let free = server.get("free_space_on_disk")?.as_i64()?;
-    if free < 0 {
+    let (level, signature, title) = if !(0..LOW_SPACE).contains(&free) {
         return None;
-    }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-    let needed: i64 = torrents
-        .iter()
-        .filter(|t| t.progress < 1.0 && t.activity() != Activity::Stopped)
-        .map(|t| ((t.size as f64) * (1.0 - t.progress)) as i64)
-        .sum();
-    let (level, title, signature) = if needed > free {
-        (
-            "error",
-            "Not enough room for the downloads".to_owned(),
-            "full",
-        )
-    } else if free < LOW_SPACE {
-        ("warning", "The disk is nearly full".to_owned(), "low")
+    } else if free < NO_SPACE {
+        ("error", "full", "The download disk is full")
     } else {
-        return None;
-    };
-    let detail = if needed > 0 {
-        format!(
-            "{} free, {} still to download",
-            format::size(free),
-            format::size(needed)
-        )
-    } else {
-        format!("{} free", format::size(free))
+        ("warning", "low", "The download disk is nearly full")
     };
     let actions = if local {
         vec![button(
@@ -275,9 +296,10 @@ pub(super) fn disk(
         signature: signature.to_owned(),
         level,
         icon: "hard-drive",
-        title,
-        detail,
+        title: title.to_owned(),
+        detail: format!("{} free in the default download folder", format::size(free)),
         actions,
+        hashes: Vec::new(),
     })
 }
 
@@ -299,6 +321,7 @@ pub(super) fn vpn(state: &str) -> Issue {
             "label": "VPN & Privacy",
             "action": { "msg": "vpn-open", "to": "statusbar" },
         })],
+        hashes: Vec::new(),
     }
 }
 
@@ -312,6 +335,7 @@ pub(super) fn engine(name: &str, error: &str) -> Issue {
         title: format!("{name} does not answer"),
         detail: format::mask_addresses(error),
         actions: vec![button("Reconnect", json!({ "reconnect": true }))],
+        hashes: Vec::new(),
     }
 }
 
@@ -354,5 +378,6 @@ pub(super) fn feed(path: &str, title: &str) -> Issue {
         title: format!("The feed {title} fails"),
         detail: "Its last refresh did not work".to_owned(),
         actions: vec![button("Open RSS", json!({ "page": "rss" }))],
+        hashes: Vec::new(),
     }
 }

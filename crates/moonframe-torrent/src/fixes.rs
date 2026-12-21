@@ -10,17 +10,20 @@
 //! label, action = { msg, to? } } } }`, `to` defaulting to the provider;
 //! `more` is how many did not fit.
 //!
-//! Messages (writers only): `fix_hide = id` keeps an issue out of the list
-//! until it changes, `fix_unhide = true` shows every hidden one again, and
-//! `fix_open_folder = true` opens the default download folder of a local
-//! engine. Hidden ids persist per server.
+//! Messages (writers only): `fix_reannounce = id` and `fix_recheck = id`
+//! act on the torrents of the issue `id` (the provider keeps their hashes,
+//! so a tracker outage over thousands of torrents publishes one id);
+//! `fix_hide = id` keeps an issue out of the list until it changes,
+//! `fix_unhide = true` shows every hidden one again, and `fix_open_folder =
+//! true` opens the default download folder of a local engine. Hidden ids
+//! persist per server.
 
 mod collect;
 #[cfg(test)]
 mod tests;
 
 use {
-    crate::{Provider, model::Activity, profiles, qbit::Client, storage},
+    crate::{Provider, actions::Action, model::Activity, profiles, qbit::Client, storage},
     serde_json::{Value, json},
     std::{
         collections::BTreeMap,
@@ -50,6 +53,8 @@ pub(crate) struct Issue {
     pub title: String,
     pub detail: String,
     pub actions: Vec<Value>,
+    /// The torrents it is about, kept here and never published.
+    pub hashes: Vec<String>,
 }
 
 impl Issue {
@@ -76,6 +81,8 @@ pub(crate) struct Fixes {
     /// The failing feeds, and when they were last read.
     feeds: Vec<(String, String)>,
     feeds_at: Option<Instant>,
+    /// Whether the feeds were read since this server opened.
+    feeds_read: bool,
     /// Every issue found last, hidden ones included, and when.
     found: Vec<Issue>,
     at: Option<Instant>,
@@ -120,16 +127,17 @@ impl Fixes {
         self.hidden.get(&issue.id) != Some(&issue.signature)
     }
 
-    /// Hidden issues that are gone, or changed, show again next time:
-    /// forget them. Only after a full look, never from a partial one.
-    fn prune(&mut self) {
+    /// Forget hidden issues that changed, and those `gone` says are over.
+    /// A source still loading (a library never scanned since the start, a
+    /// download stalled for less than the wait) keeps its hides.
+    fn prune(&mut self, gone: impl Fn(&str) -> bool) {
         let before = self.hidden.len();
         let found = &self.found;
-        self.hidden.retain(|id, signature| {
-            found
-                .iter()
-                .any(|issue| &issue.id == id && &issue.signature == signature)
-        });
+        self.hidden
+            .retain(|id, signature| match found.iter().find(|i| &i.id == id) {
+                Some(issue) => &issue.signature == signature,
+                None => !gone(id),
+            });
         if self.hidden.len() != before {
             self.save();
         }
@@ -180,8 +188,9 @@ impl Provider {
                 .client
                 .as_ref()
                 .is_some_and(|c| storage::local(c.url()));
-            found.extend(collect::disk(&self.data.server, torrents, local));
+            found.extend(collect::disk(&self.data.server, local));
             found.extend(collect::trackers(&self.data, torrents));
+            found.extend(collect::errors(torrents));
             found.extend(collect::files(self.library.issues(), &self.data));
             collect::track(&mut self.fixes.since, torrents);
             found.extend(collect::waiting(&self.fixes.since, torrents));
@@ -193,9 +202,20 @@ impl Provider {
             );
         }
         self.fixes.found = found;
-        if complete {
-            self.fixes.prune();
-        }
+        let data = &self.data;
+        let scanned = self.library.scanned();
+        let feeds = self.fixes.feeds_read;
+        self.fixes.prune(|id| {
+            let (kind, rest) = id.split_once(':').unwrap_or((id, ""));
+            match kind {
+                "engine" | "vpn" => true,
+                "disk" | "tracker" | "error" => complete,
+                "stalled" | "metadata" => complete && !data.torrents.contains_key(rest),
+                "files" => complete && (scanned || !data.torrents.contains_key(rest)),
+                "rss" => complete && feeds,
+                _ => false,
+            }
+        });
     }
 
     /// The feeds: from the RSS page's own read while it shows, else read
@@ -212,6 +232,7 @@ impl Provider {
                     })
                     .collect();
                 self.fixes.feeds_at = Some(Instant::now());
+                self.fixes.feeds_read = true;
             }
             return;
         }
@@ -221,15 +242,47 @@ impl Provider {
         self.fixes.feeds_at = Some(Instant::now());
         if let Some(client) = &mut self.client {
             match client.get_json("rss/items?withData=true") {
-                Ok(items) => self.fixes.feeds = collect::feeds(&items),
+                Ok(items) => {
+                    self.fixes.feeds = collect::feeds(&items);
+                    self.fixes.feeds_read = true;
+                },
                 Err(failure) => tracing::debug!("fixes: feeds: {failure}"),
             }
         }
     }
 
-    /// `fix_hide`, `fix_unhide` and `fix_open_folder`. Returns whether it
-    /// was one of them.
+    /// `fix_reannounce`, `fix_recheck`, `fix_hide`, `fix_unhide` and
+    /// `fix_open_folder`. Returns whether it was one of them.
     pub(crate) fn receive_fix(&mut self, message: &Value) -> bool {
+        for (key, recheck) in [("fix_reannounce", false), ("fix_recheck", true)] {
+            let Some(id) = message.get(key).and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(issue) = self.fixes.found.iter().find(|i| i.id == id) else {
+                self.notify(
+                    "error",
+                    "That problem is gone".to_owned(),
+                    "Look at the list again".to_owned(),
+                );
+                return true;
+            };
+            let hashes = issue.hashes.clone();
+            let action = if recheck {
+                Action::Recheck(hashes.clone())
+            } else {
+                Action::Reannounce(hashes.clone())
+            };
+            if self.act(&action) && recheck {
+                // What the check finds the engine says itself; the scan's
+                // rows for these torrents are out of date.
+                for hash in &hashes {
+                    self.library.forget(hash);
+                }
+                self.fixes.at = None;
+            }
+            self.refresh();
+            return true;
+        }
         if let Some(id) = message.get("fix_hide").and_then(Value::as_str) {
             if let Some(issue) = self.fixes.found.iter().find(|i| i.id == id) {
                 self.fixes

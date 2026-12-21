@@ -68,7 +68,7 @@ fn tracker_errors_show_once_a_host_without_the_passkey() {
     assert!(!tracker.to_string().contains("secret"));
     assert_eq!(
         tracker["actions"][0]["action"]["msg"],
-        json!({ "reannounce": [A] })
+        json!({ "fix_reannounce": "tracker:tracker.example" })
     );
 }
 
@@ -198,7 +198,7 @@ fn library_issues_group_by_torrent_and_skip_removed_ones() {
     assert_eq!(issues[0].signature, "2 missing, 1 size changed");
     assert_eq!(
         issues[0].actions[0]["action"]["msg"],
-        json!({ "recheck": [A] })
+        json!({ "fix_recheck": format!("files:{A}") })
     );
 }
 
@@ -226,6 +226,124 @@ fn a_long_list_is_cut_and_says_how_many_more() {
     assert_eq!(out["list"].as_array().unwrap().len(), SHOWN);
     assert_eq!(out["more"], 5);
     assert_eq!(out["count"], SHOWN + 5);
+}
+
+#[test]
+fn a_tracker_outage_over_many_torrents_publishes_one_small_issue() {
+    let count = 10_001;
+    let hashes: Vec<String> = (0..count).map(|i| format!("{i:040x}")).collect();
+    let torrents: serde_json::Map<String, Value> = hashes
+        .iter()
+        .map(|h| {
+            (
+                h.clone(),
+                json!({ "name": h, "state": "stalledUP", "has_tracker_error": true }),
+            )
+        })
+        .collect();
+    let mut provider = Provider {
+        connected: true,
+        ..Provider::default()
+    };
+    provider.data.apply(&json!({
+        "rid": 1, "full_update": true, "torrents": torrents,
+        "trackers": { "https://down.example/announce": hashes },
+    }));
+    provider.choice.page = "fixes".to_owned();
+    step(&mut provider);
+    let published = provider.published();
+    let list = published["fixes"]["list"].as_array().unwrap();
+    assert_eq!(list.len(), 1, "{list:?}");
+    assert!(list[0].to_string().len() < 1_000);
+    assert_eq!(provider.fixes.found[0].hashes.len(), count);
+}
+
+#[test]
+fn a_torrent_on_two_trackers_names_both_not_one() {
+    let mut provider = provider();
+    provider.data.apply(&json!({
+        "rid": 2,
+        "trackers": { "https://other.example/announce": [A] },
+    }));
+    step(&mut provider);
+    let ids = ids(&provider);
+    assert!(
+        ids.contains(&"tracker:other.example,tracker.example".to_owned()),
+        "{ids:?}"
+    );
+    assert!(!ids.contains(&"tracker:tracker.example".to_owned()));
+}
+
+#[test]
+fn hides_wait_for_their_source_before_they_are_forgotten() {
+    let mut provider = provider();
+    for id in [
+        format!("files:{A}"),
+        format!("stalled:{B}"),
+        "rss:News".to_owned(),
+        "tracker:gone.example".to_owned(),
+    ] {
+        provider.fixes.hidden.insert(id, String::new());
+    }
+    step(&mut provider);
+    let hidden: Vec<&String> = provider.fixes.hidden.keys().collect();
+    // No scan yet, the stall too recent, no feed read: kept. The trackers
+    // are known: the hide of a tracker no longer failing goes.
+    assert_eq!(hidden, [
+        &format!("files:{A}"),
+        &"rss:News".to_owned(),
+        &format!("stalled:{B}")
+    ]);
+    // Once the torrent is gone, its hides go too.
+    provider
+        .data
+        .apply(&json!({ "rid": 2, "torrents_removed": [A, B] }));
+    step(&mut provider);
+    assert_eq!(provider.fixes.hidden.keys().collect::<Vec<_>>(), [
+        &"rss:News".to_owned()
+    ]);
+}
+
+#[test]
+fn torrents_the_engine_reports_in_error_show_with_a_check() {
+    let mut provider = provider();
+    provider
+        .data
+        .apply(&json!({ "rid": 2, "torrents": { B: { "state": "missingFiles" } } }));
+    step(&mut provider);
+    let issue = provider
+        .fixes
+        .found
+        .iter()
+        .find(|i| i.id == format!("error:{B}"))
+        .unwrap();
+    assert_eq!(issue.signature, "missing");
+    assert_eq!(
+        issue.actions[0]["action"]["msg"],
+        json!({ "fix_recheck": format!("error:{B}") })
+    );
+    assert_eq!(issue.hashes, [B]);
+}
+
+#[test]
+fn only_the_measured_disk_is_judged() {
+    let server = |free: i64| {
+        json!({ "free_space_on_disk": free })
+            .as_object()
+            .unwrap()
+            .clone()
+    };
+    assert!(collect::disk(&server(100_000_000_000), true).is_none());
+    assert_eq!(
+        collect::disk(&server(2_000_000_000), true).unwrap().level,
+        "warning"
+    );
+    let full = collect::disk(&server(100), false).unwrap();
+    assert_eq!((full.level, full.signature.as_str()), ("error", "full"));
+    assert!(
+        full.actions.is_empty(),
+        "a remote disk has no folder to open"
+    );
 }
 
 /// How long finding the issues takes on a large library, one torrent in
