@@ -20,6 +20,7 @@
 //! `web_seed = { hash?, add = urls | edit = { from, to } | remove = url }`.
 //! Each done bumps `acted`, for the pane to clear what sent it.
 
+// keep-sorted start
 #[cfg(test)]
 mod bench;
 mod journal;
@@ -28,6 +29,7 @@ mod native_tests;
 mod rows;
 #[cfg(test)]
 mod tests;
+// keep-sorted end
 
 pub(crate) use journal::Journal;
 use {

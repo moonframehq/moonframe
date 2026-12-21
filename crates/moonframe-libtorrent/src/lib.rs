@@ -7,6 +7,7 @@
 //! Built only where libtorrent is installed (see build.rs); elsewhere
 //! [`Engine::new`] says so, and [`available`] is false.
 
+// keep-sorted start
 #[cfg(libtorrent)]
 #[allow(unsafe_code, unused_qualifications)] // the FFI boundary, generated and checked by cxx
 mod bridge;
@@ -14,6 +15,7 @@ mod details;
 #[cfg(libtorrent)]
 #[allow(unsafe_code, unused_qualifications)] // the FFI boundary, generated and checked by cxx
 mod details_bridge;
+// keep-sorted end
 
 pub use details::{PeerDetail, TorrentDetail, piece};
 
