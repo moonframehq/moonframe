@@ -296,3 +296,72 @@ fn bench_fixes() {
         );
     }
 }
+
+/// Against a real qBittorrent (`RIPTIDE_QBITTORRENT_URL`, `_USERNAME`,
+/// `_PASSWORD`): a magnet no peer has waits for its metadata and shows, the
+/// feeds are read, and an engine that does not answer is the only issue.
+#[test]
+#[ignore = "needs a running qBittorrent"]
+fn live_fixes() {
+    use crate::{
+        actions::{Action, Add},
+        qbit::{Account, Client},
+    };
+    let _live = crate::tests::LIVE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut provider = Provider {
+        client: Some(Client::new(crate::account(&Value::Null))),
+        ..Provider::default()
+    };
+    provider.refresh();
+    assert!(provider.connected, "{:?}", provider.error);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let hash = format!("{nanos:040x}");
+    assert!(provider.act(&Action::Add(Add {
+        links: vec![format!("magnet:?xt=urn:btih:{hash}&dn=riptide-fixes")],
+        ..Add::default()
+    })));
+    for _ in 0..50 {
+        provider.refresh();
+        if provider.data.torrents.contains_key(&hash) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    step(&mut provider);
+    assert!(
+        provider.fixes.since.contains_key(&hash),
+        "{:?}",
+        provider.data.torrents.get(&hash)
+    );
+    let old = Instant::now() - collect::METADATA - Duration::from_secs(1);
+    provider
+        .fixes
+        .since
+        .insert(hash.clone(), (Activity::Metadata, old));
+    step(&mut provider);
+    assert!(ids(&provider).contains(&format!("metadata:{hash}")));
+    // The feeds come from the engine itself.
+    provider.fixes.at = None;
+    provider.fixes.feeds_at = None;
+    provider.fixes_step();
+    assert!(provider.fixes.feeds_at.is_some());
+    assert!(provider.act(&Action::Remove {
+        hashes: vec![hash],
+        files: true,
+    }));
+
+    provider.client = Some(Client::new(Account {
+        url: "http://127.0.0.1:9".to_owned(),
+        ..Account::default()
+    }));
+    provider.connected = false;
+    provider.failed = None;
+    provider.refresh();
+    step(&mut provider);
+    assert_eq!(ids(&provider), ["engine"]);
+}
