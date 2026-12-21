@@ -532,12 +532,11 @@ return mod<<State>> {
 			state.create.category_open = false
 		elseif msg == "pick-move" or msg == "pick-destination" then
 			return state, { { to = "app:pick", msg = { kind = "folder", reply = if msg == "pick-move" then "move" else "destination" } } }
-		elseif msg == "remove" or msg == "settings" or msg == "import" then
+		elseif msg == "settings" then
+			return state, { { to = "settings", msg = "open" } }
+		elseif msg == "remove" or msg == "import" then
 			state.panel = { kind = msg, draft = {} }
 			state.delete_files = false
-			if msg == "settings" then
-				return state, { torrent { preferences = "read" } }
-			end
 		elseif msg == "remove-cancel" or msg == "close-panel" then
 			state.panel = nil
 		elseif msg == "toggle-delete" then

@@ -20,9 +20,21 @@ pub(super) fn set(native: &mut Native, form: &Form) -> Result<String, Failure> {
     Ok(String::new())
 }
 
+/// `torrents/editCategory`: a category's folder (empty: its own under the
+/// default folder). The category must exist, as qBittorrent requires.
+pub(super) fn edit_category(native: &mut Native, form: &Form) -> Result<String, Failure> {
+    let category = form.field("category");
+    let Some(folder) = native.store.categories.get_mut(&category) else {
+        return Err(Failure::Refused(409, "no such category".to_owned()));
+    };
+    *folder = form.field("savePath");
+    native.store.save(&native.file);
+    Ok(String::new())
+}
+
 impl Native {
     pub(super) fn preferences(&self) -> Value {
-        json!({
+        let mut out = json!({
             "current_network_interface": self.store.interface,
             "current_interface_address": "",
             "listen_port": self.store.listen_port,
@@ -44,7 +56,12 @@ impl Native {
             "max_ratio_enabled":false,
             "max_seeding_time_enabled":false,
             "max_inactive_seeding_time_enabled":false,
-        })
+        });
+        if let (Some(out), Value::Object(tuning)) = (out.as_object_mut(), self.store.tuning.json())
+        {
+            out.extend(tuning);
+        }
+        out
     }
 
     fn set_preferences(&mut self, preferences: &Value) {
@@ -105,6 +122,9 @@ impl Native {
             }
         }
         self.store.limits(preferences);
+        if self.store.tuning.set(preferences) {
+            self.filter();
+        }
         if let Some(path) = preferences.get("save_path").and_then(Value::as_str) {
             self.store.save_path = path.to_owned();
         }

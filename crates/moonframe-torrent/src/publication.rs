@@ -79,6 +79,7 @@ impl Provider {
             "selection":table.selection,
             "action_error": self.action_error,
             "preferences":self.preferences,
+            "settings": self.settings_json(),
             "total": all.len(),
             "selected": selected,
             "notices": self.notices.iter().map(Notice::json).collect::<Vec<_>>(),

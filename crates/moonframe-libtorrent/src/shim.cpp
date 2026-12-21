@@ -14,6 +14,7 @@
 #include <libtorrent/alert_types.hpp>
 #include <libtorrent/announce_entry.hpp>
 #include <libtorrent/error_code.hpp>
+#include <libtorrent/ip_filter.hpp>
 #include <libtorrent/magnet_uri.hpp>
 #include <libtorrent/peer_info.hpp>
 #include <libtorrent/read_resume_data.hpp>
@@ -64,6 +65,17 @@ lt::settings_pack pack(Settings const& s) {
         p.set_bool(lt::settings_pack::proxy_hostnames, true);
     } else {
         p.set_int(lt::settings_pack::proxy_type, lt::settings_pack::none);
+    }
+    // The settings window's choices, by name: connection limits, uTP and
+    // TCP, encryption. A name this libtorrent does not know is skipped.
+    for (auto const& tune : s.tuning) {
+        int const name = lt::setting_by_name(std::string(tune.name));
+        if (name < 0) continue;
+        int const type = name & lt::settings_pack::type_mask;
+        if (type == lt::settings_pack::bool_type_base)
+            p.set_bool(name, tune.value != 0);
+        else if (type == lt::settings_pack::int_type_base)
+            p.set_int(name, tune.value);
     }
     p.set_int(lt::settings_pack::alert_mask,
         lt::alert_category::error | lt::alert_category::status | lt::alert_category::storage);
@@ -187,6 +199,19 @@ void Session::rename_file(rust::Str hash, int32_t index, rust::Str path) {
 
 void Session::apply(Settings const& settings) {
     session_->apply_settings(pack(settings));
+}
+
+void Session::set_ip_filter(rust::Vec<rust::String> const& ranges) {
+    lt::ip_filter filter;
+    for (std::size_t i = 0; i + 1 < ranges.size(); i += 2) {
+        lt::error_code ec;
+        auto const first = lt::make_address(std::string(ranges[i]), ec);
+        if (ec) continue;
+        auto const last = lt::make_address(std::string(ranges[i + 1]), ec);
+        if (ec || first.is_v4() != last.is_v4() || last < first) continue;
+        filter.add_rule(first, last, lt::ip_filter::blocked);
+    }
+    session_->set_ip_filter(std::move(filter));
 }
 
 lt::torrent_handle Session::find(rust::Str hash) const {

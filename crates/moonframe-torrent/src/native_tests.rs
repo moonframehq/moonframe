@@ -403,6 +403,15 @@ fn the_native_engine_serves_qbittorrents_web_api() {
                 )])
                 .is_err()
         );
+        // A category's folder is a save path: changed in Riptide alone.
+        assert!(
+            sonarr
+                .post_form("torrents/editCategory", &[
+                    ("category", "tv"),
+                    ("savePath", "/tmp")
+                ])
+                .is_err()
+        );
         // A page in a browser reaching the port by another name (DNS
         // rebinding), or from another site, is refused.
         let raw = |headers: &str| {

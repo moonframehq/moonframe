@@ -13,6 +13,7 @@ mod files;
 mod preferences;
 mod routes;
 mod store;
+mod tuning;
 // keep-sorted end
 
 use {
@@ -61,7 +62,7 @@ impl Native {
         let file = folder.join("native.json");
         let store = Store::load(&file, &home.join("Downloads").join("Riptide"));
         let engine = Engine::start(&settings(&store, &folder.join("resume")), dormant)?;
-        Ok(Self {
+        let mut native = Self {
             feeds: feeds::Feeds::open(folder.join("rss.json"))?,
             engine,
             store,
@@ -72,7 +73,17 @@ impl Native {
             saved_at: Instant::now(),
             problems: Vec::new(),
             dormant,
-        })
+        };
+        native.filter();
+        Ok(native)
+    }
+
+    /// Give libtorrent the banned peers and the blocklist.
+    fn filter(&mut self) {
+        match self.store.tuning.blocked() {
+            Ok(ranges) => self.engine.set_ip_filter(&ranges),
+            Err(problem) => self.problems.push(problem),
+        }
     }
 
     pub(crate) fn version() -> String {
@@ -178,7 +189,13 @@ impl Native {
         };
         // qBittorrent's `stopCondition=FilesChecked`: check, then stop.
         let check_only = field("stopCondition") == "FilesChecked";
-        let paused = check_only || field("stopped") == "true" || field("paused") == "true";
+        // Neither said: the settings window's "Add stopped".
+        let stopped = match (field("stopped").as_str(), field("paused").as_str()) {
+            ("true", _) | (_, "true") => true,
+            ("false", _) | (_, "false") => false,
+            _ => self.store.tuning.add_stopped,
+        };
+        let paused = check_only || stopped;
         let skip = !check_only && field("skip_checking") == "true";
         let sequential = field("sequentialDownload") == "true";
         let mut added = Vec::new();
@@ -340,6 +357,7 @@ fn settings(store: &Store, resume: &Path) -> Settings {
         state_dir: resume.display().to_string(),
         proxy_host,
         proxy_port,
+        tuning: store.tuning.libtorrent(),
     }
 }
 

@@ -1,7 +1,8 @@
 # Riptide's torrents, shared as `app.torrent`. A native provider: Rust built
 # into the app (crates/moonframe-torrent, the `torrent` feature), which
 # documents what it publishes. Turn on Options > Web UI in qBittorrent.
-# File > Settings connects for this session. Set launch defaults below.
+# File > Settings changes the engine's settings and connects for this
+# session. Set launch defaults below.
 #
 # The password is best left out of this file: set
 # RIPTIDE_QBITTORRENT_PASSWORD before launching (each setting here has
@@ -36,6 +37,7 @@ writers = [
   "library",
   "rss",
   "servers",
+  "settings",
   "shell",
   "statusbar",
   "toolbar",

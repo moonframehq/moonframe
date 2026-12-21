@@ -49,6 +49,7 @@ const POST: &[(&str, Post)] = &[
     ("torrents/addTags", |native, form| tag(native, form, true)),
     ("torrents/createCategory", create_category),
     ("torrents/delete", delete),
+    ("torrents/editCategory", super::preferences::edit_category),
     ("torrents/filePrio", file_priority),
     ("torrents/pause", |native, form| {
         each(native, form, Engine::pause)

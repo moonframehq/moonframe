@@ -48,6 +48,10 @@ impl Provider {
     }
 
     pub(crate) fn configure(&mut self, message: &Value) -> bool {
+        if message.get("settings").is_some() {
+            self.settings_message(message);
+            return true;
+        }
         if let Some(url) = message["password_for"].as_str() {
             self.password = Some((
                 url.to_owned(),

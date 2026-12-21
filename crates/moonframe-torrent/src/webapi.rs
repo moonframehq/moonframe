@@ -608,7 +608,10 @@ pub(crate) fn answer(
     if route.starts_with("rss/")
         || matches!(
             route,
-            "app/setPreferences" | "torrents/setLocation" | "torrents/renameFile"
+            "app/setPreferences"
+                | "torrents/editCategory"
+                | "torrents/setLocation"
+                | "torrents/renameFile"
         )
     {
         return Answer::text(403, "Riptide's settings are changed in Riptide");

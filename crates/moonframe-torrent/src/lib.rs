@@ -33,6 +33,7 @@
 //!   label, value } }, trackers, files, peers }` (only the open tab's list
 //!   is fetched; tracker addresses have their passkeys hidden)
 //!
+//! - `settings`: the settings window's, while it is open (see settings.rs)
 //! - `notices`: what the last actions came to, newest last, each `{ id,
 //!   level (success, error), title, body }`; each goes after a few seconds
 //!
@@ -83,6 +84,7 @@ mod publication;
 mod qbit;
 mod rss;
 mod servers;
+mod settings;
 mod storage;
 mod sync;
 mod tools;
@@ -128,6 +130,7 @@ struct Provider {
     password: Option<(String, String)>,
     action_error: Option<String>,
     preferences: Value,
+    window: settings::Window,
     policies: policies::Policies,
     library: library::Library,
     version: String,
@@ -178,6 +181,7 @@ impl Provider {
         self.notices.retain(|notice| notice.at.elapsed() < NOTICE);
         self.refresh();
         self.guard_tick();
+        self.settings_step();
         self.seed_when_created();
         self.finish_cross_seeds();
         self.read_rss();

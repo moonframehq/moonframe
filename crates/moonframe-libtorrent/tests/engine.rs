@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use {
-    moonframe_libtorrent::{Engine, Settings, available},
+    moonframe_libtorrent::{Engine, Settings, Tune, available},
     std::{env, fs, thread, time::Duration},
 };
 
@@ -23,6 +23,7 @@ fn settings(state: &std::path::Path) -> Settings {
         state_dir: state.display().to_string(),
         proxy_host: String::new(),
         proxy_port: 0,
+        tuning: Vec::new(),
     }
 }
 
@@ -225,5 +226,39 @@ fn a_cross_seed_is_checked_then_stopped() {
         !data_dir.join("missing.bin").exists()
             || fs::metadata(data_dir.join("missing.bin")).unwrap().len() == 0
     );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn tuning_and_the_ip_filter_apply_and_skip_what_they_do_not_know() {
+    if !available() {
+        eprintln!("no libtorrent in this build: skipped");
+        return;
+    }
+    let root = env::temp_dir().join(format!("riptide-tuning-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let mut settings = settings(&root);
+    let mut engine = Engine::new(&settings).unwrap();
+    settings.tuning = [
+        ("connections_limit", 50),
+        ("enable_outgoing_utp", 0),
+        ("out_enc_policy", 0),
+        ("no_such_setting", 1),
+    ]
+    .into_iter()
+    .map(|(name, value)| Tune {
+        name: name.to_owned(),
+        value,
+    })
+    .collect();
+    engine.apply(&settings);
+    engine.set_ip_filter(&[
+        ("10.0.0.0".to_owned(), "10.0.0.255".to_owned()),
+        ("::1".to_owned(), "::1".to_owned()),
+        ("not an address".to_owned(), "10.0.0.1".to_owned()),
+        ("10.0.0.9".to_owned(), "::1".to_owned()),
+    ]);
+    engine.poll();
+    assert!(engine.bound(&settings));
     let _ = fs::remove_dir_all(&root);
 }
