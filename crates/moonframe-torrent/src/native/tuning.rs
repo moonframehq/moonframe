@@ -177,11 +177,18 @@ impl Tuning {
         (ranges, problem)
     }
 
-    /// The blocklist's ranges, or why it cannot be read.
+    /// The blocklist's ranges, or why it cannot be used: unreadable, or
+    /// holding no range (a compressed list, another format).
     pub(crate) fn read_blocklist(&self) -> Result<Vec<(String, String)>, String> {
-        let text = fs::read(&self.ip_filter_path)
-            .map_err(|e| format!("IP filter {}: {e}", self.ip_filter_path))?;
-        Ok(blocklist(&String::from_utf8_lossy(&text)))
+        let path = &self.ip_filter_path;
+        let text = fs::read(path).map_err(|e| format!("IP filter {path}: {e}"))?;
+        let ranges = blocklist(&String::from_utf8_lossy(&text));
+        if ranges.is_empty() {
+            return Err(format!(
+                "IP filter {path}: no address ranges in it (use an uncompressed P2P or eMule .dat list)"
+            ));
+        }
+        Ok(ranges)
     }
 }
 
@@ -280,5 +287,12 @@ mod tests {
         assert!(ranges.contains(&banned));
         assert!(ranges.contains(&("0.0.0.0".to_owned(), "255.255.255.255".to_owned())));
         assert!(tuning.read_blocklist().is_err());
+        // A file with no range in it (a compressed list) is no blocklist.
+        let empty = std::env::temp_dir().join(format!("riptide-empty-{}.p2p", std::process::id()));
+        std::fs::write(&empty, b"\x1f\x8b compressed").unwrap();
+        tuning.set(&json!({ "ip_filter_path": empty }));
+        assert!(tuning.read_blocklist().is_err());
+        assert!(tuning.blocked().1.is_some());
+        let _ = std::fs::remove_file(empty);
     }
 }
