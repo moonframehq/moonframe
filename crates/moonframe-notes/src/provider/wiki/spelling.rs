@@ -138,20 +138,28 @@ impl<'a> Spellings<'a> {
     }
 }
 
-/// Whether `a` and `b` under `root` are two entries on disk, each listed
-/// by its own name: a case-insensitive disk lists a file by one name only,
-/// so two names listed are two pages (hard links of one file among them),
-/// never two spellings of one.
+/// Whether `a` and `b` under `root` are two entries on disk: at the first
+/// part where they differ, the folder both share lists each spelling as an
+/// entry of its own. A case-insensitive disk lists a file or folder by one
+/// name only, so both listed are two pages (hard links of one file among
+/// them), never two spellings of one.
 fn distinct(root: &Path, a: &str, b: &str) -> bool {
-    let listed = |path: &str| {
-        let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
-        fs::read_dir(root.join(parent)).is_ok_and(|entries| {
-            entries
-                .filter_map(Result::ok)
-                .any(|entry| entry.file_name().to_str() == Some(name))
-        })
-    };
-    a != b && listed(a) && listed(b)
+    let mut parent = root.to_path_buf();
+    for (x, y) in a.split('/').zip(b.split('/')) {
+        if x != y {
+            return fs::read_dir(&parent).is_ok_and(|entries| {
+                let names: Vec<_> = entries
+                    .filter_map(Result::ok)
+                    .map(|e| e.file_name())
+                    .collect();
+                let listed = |name: &str| names.iter().any(|n| n.to_str() == Some(name));
+                listed(x) && listed(y)
+            });
+        }
+        parent.push(x);
+    }
+    // One is the other, or a folder of it: not two spellings of one page.
+    a.split('/').count() != b.split('/').count()
 }
 
 /// Names each part of `known` under `root` on disk as `known` spells it:
@@ -245,8 +253,13 @@ mod tests {
         assert!(distinct(root, "page.md", "copy.md"));
         assert!(!distinct(root, "page.md", "page.md"));
         if root.join("PAGE.md").exists() {
-            // One entry, opened by either spelling.
+            // One entry, opened by either spelling, its folder's included.
             assert!(!distinct(root, "page.md", "PAGE.md"));
+            fs::create_dir(root.join("sub")).unwrap();
+            fs::write(root.join("sub/page.md"), "y").unwrap();
+            fs::hard_link(root.join("sub/page.md"), root.join("sub/other.md")).unwrap();
+            assert!(!distinct(root, "Sub/page.md", "sub/page.md"));
+            assert!(distinct(root, "sub/other.md", "sub/page.md"));
         }
     }
 }

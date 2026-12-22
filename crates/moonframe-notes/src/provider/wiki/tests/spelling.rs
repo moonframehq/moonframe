@@ -128,3 +128,47 @@ fn a_hard_link_spelt_in_another_case_is_a_page_of_its_own() {
     let pages = paths(&finished["record"]);
     assert!(pages.contains(&"wiki/Page.md".to_string()), "{finished}");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_folder_respelt_with_its_page_hard_linked_is_still_that_page() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (mut provider, host, seen) = start(&root);
+    let mine = "# Page\n\nWhat I wrote.\n";
+    write(&root, "wiki/sub/page.md", mine);
+    if !root.join("wiki/SUB/PAGE.md").exists() {
+        return;
+    }
+    provider.vault.as_ref().unwrap().absorb_external().unwrap();
+
+    let begun = wiki(
+        &mut provider,
+        &host,
+        &seen,
+        json!({ "begin": { "op": "ingest", "title": "Folder link" } }),
+    );
+    let run = begun["run"].as_str().unwrap().to_string();
+    fs::remove_dir_all(root.join("wiki/sub")).unwrap();
+    write(
+        &root,
+        "wiki/Sub/page.md",
+        "# Page\n\nThe agent's instead.\n",
+    );
+    fs::hard_link(
+        root.join("wiki/Sub/page.md"),
+        root.join("wiki/Sub/other.md"),
+    )
+    .unwrap();
+    let finished = wiki(&mut provider, &host, &seen, json!({ "finish": run }));
+    let warnings = finished["record"]["warnings"].to_string();
+    assert!(
+        warnings.contains("wiki/sub/page.md: kept as a proposal"),
+        "{finished}"
+    );
+    wiki(&mut provider, &host, &seen, json!({ "reject": run }));
+    assert_eq!(
+        fs::read_to_string(root.join("wiki/sub/page.md")).unwrap(),
+        mine
+    );
+}
