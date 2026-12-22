@@ -836,13 +836,40 @@ fn proposals_are_bounded_like_notes() {
         json!({ "path": "inbox.md", "text": huge, "reason": "r", "hash": seen["hash"] }),
     );
     assert!(refused.unwrap_err().contains("larger"));
+    // A long reason is cut short, never a reason to lose the proposal.
     let long_reason = call(
         &mut server,
         "propose_edit",
         json!({ "path": "inbox.md", "text": "x\n", "reason": "r".repeat(5000), "hash": seen["hash"] }),
-    );
-    assert!(long_reason.is_err());
-    assert!(server.vault().proposals(None).unwrap().is_empty());
+    )
+    .unwrap();
+    let kept = server.vault().proposals(None).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert!(kept[0].reason.len() <= 4096 && kept[0].reason.ends_with('…'));
+    // Accepting refuses a note the merge would push past the limit.
+    let original = seen["text"].as_str().unwrap().to_string();
+    let near = moonframe_notes::MAX_FILE as usize - original.len() - 16;
+    let grown = format!("{original}{}\n", "b".repeat(near));
+    let mine = call(
+        &mut server,
+        "propose_edit",
+        json!({ "path": "inbox.md", "text": grown, "reason": "grow", "hash": seen["hash"] }),
+    )
+    .unwrap();
+    fs::write(
+        temp.path().join("inbox.md"),
+        format!("{}{original}", "c\n".repeat(64)),
+    )
+    .unwrap();
+    let mut vault =
+        Vault::open_with_index(temp.path(), &temp.path().with_extension("index.sqlite")).unwrap();
+    let refused = vault.accept_proposal(mine["id"].as_str().unwrap(), "t");
+    assert!(refused.unwrap_err().to_string().contains("larger"));
+    assert!(read(&temp, "inbox.md").len() < 1024);
+    vault
+        .reject_proposal(long_reason["id"].as_str().unwrap())
+        .unwrap();
+    vault.reject_proposal(mine["id"].as_str().unwrap()).unwrap();
     // One planted on disk past the limit is never listed, so never applied.
     let dir = temp.path().join(".commonplace/proposals/planted");
     fs::create_dir_all(&dir).unwrap();

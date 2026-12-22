@@ -170,17 +170,12 @@ pub(crate) fn propose_at(
             crate::MAX_FILE
         )));
     }
-    if reason.len() > MAX_REASON {
-        return Err(Error::Invalid(format!(
-            "a proposal's reason is at most {MAX_REASON} bytes"
-        )));
-    }
     let run = run.map(safe).transpose()?;
     let proposal = Proposal {
         id: text::ulid(),
         run: run.map(str::to_string),
         path: path.to_string(),
-        reason: reason.trim().to_string(),
+        reason: shortened(reason.trim()),
         by: by.to_string(),
         created: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         base: base.map(str::to_string),
@@ -287,6 +282,7 @@ impl Vault {
     }
 
     fn apply(&mut self, proposal: &Proposal, stamp: &str) -> Result<Saved, Error> {
+        check_fits(self.root(), proposal)?;
         let exists = vault_file(self.root(), &proposal.path)?.is_file();
         match (&proposal.base, exists) {
             (None, false) => {
@@ -316,6 +312,41 @@ impl Vault {
             },
         }
     }
+}
+
+/// `reason` cut to [`MAX_REASON`] bytes at a character, marked as cut. A
+/// reason the app generates (a lock's error quoting a long line) is kept
+/// short rather than losing the proposal.
+fn shortened(reason: &str) -> String {
+    if reason.len() <= MAX_REASON {
+        return reason.to_string();
+    }
+    let mut end = MAX_REASON - '…'.len_utf8();
+    while !reason.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &reason[..end])
+}
+
+/// Refuses to accept `proposal` into the vault at `root` when the note it
+/// would leave, merged with what changed since, is larger than a note may
+/// be: the scan would leave it out of the index.
+pub(crate) fn check_fits(root: &Path, proposal: &Proposal) -> Result<(), Error> {
+    let landing_len = match (&proposal.base, crate::read_note(root, &proposal.path)) {
+        (Some(base), Ok(current)) if current != *base => {
+            crate::merge(base, &proposal.text, &current)
+                .map_or(proposal.text.len(), |merged| merged.len())
+        },
+        _ => proposal.text.len(),
+    };
+    if landing_len as u64 > crate::MAX_FILE {
+        return Err(Error::Invalid(format!(
+            "accepting would make {} larger than a note may be ({} bytes)",
+            proposal.path,
+            crate::MAX_FILE
+        )));
+    }
+    Ok(())
 }
 
 /// Removes a proposal's file, and its run's folder once empty.
