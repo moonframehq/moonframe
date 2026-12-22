@@ -68,28 +68,41 @@ def digest(value):
     ).hexdigest()
 
 
-def source_digest(app):
+def source_digest(app, minimal=False):
     files = {}
     for path in sorted(app.rglob("*")):
         if path.is_file() and path.suffix in (".luau", ".ftl"):
             files[str(path.relative_to(app))] = hashlib.sha256(
                 path.read_bytes()
             ).hexdigest()
-    if "main.luau" not in files or "mods/explorer/main.luau" not in files:
+    if minimal:
+        if set(files) != {"main.luau", "style.luau"}:
+            raise ValueError("unexpected minimal app inputs")
+    elif "main.luau" not in files or "mods/explorer/main.luau" not in files:
         raise ValueError("expected the repository Starter app")
     return digest(files)
 
 
-def work_signature(result):
+def work_signature(result, minimal=False):
     signature = {}
     for phase in ("cold", "warm"):
         work = result[phase]
         if not isinstance(work.get("stylesheet"), str) or not work["stylesheet"]:
             raise ValueError(f"{phase}: missing merged stylesheet")
         names = [entry[0] for entry in work["catalogue"]]
-        if names != sorted(set(names)) or "tabbed" not in names:
+        if minimal:
+            # The existing release example prints Debug nodes. Stay within
+            # one node so a disabled button cannot borrow a sibling's action.
+            tick = re.search(
+                r'local_message: true, [^{}]*role: "button", name: "Tick 0", '
+                r'[^{}]*disabled: false',
+                work["nodes"],
+            )
+            if names or work["mods"] or work["views"] <= 0 or not tick:
+                raise ValueError(f"{phase}: missing minimal local control or extra work")
+        elif names != sorted(set(names)) or "tabbed" not in names:
             raise ValueError(f"{phase}: missing or unordered catalogue")
-        if "explorer" not in work["mods"] or work["views"] <= 0:
+        elif "explorer" not in work["mods"] or work["views"] <= 0:
             raise ValueError(f"{phase}: missing Starter work")
         signature[phase] = {
             "sha256": digest(work),
@@ -101,7 +114,7 @@ def work_signature(result):
     return signature
 
 
-def sample(binary, app, home, profile):
+def sample(binary, app, home, profile, minimal=False):
     env = {
         key: value
         for key, value in os.environ.items()
@@ -147,7 +160,7 @@ def sample(binary, app, home, profile):
             f"{binary}: exit={child.returncode}, marker={marker!r}\n{diagnostics}"
         )
     result = json.loads(raw)
-    signature = work_signature(result)
+    signature = work_signature(result, minimal)
     if profile:
         return stages(diagnostics), signature
     if "moonframe_startup " in diagnostics:
@@ -225,13 +238,13 @@ def main():
     parser.add_argument("--candidate", type=Path)
     parser.add_argument("--pairs", type=int, default=40)
     parser.add_argument("--profiles", type=int, default=10)
+    parser.add_argument("--minimal", action="store_true", help="Use the physical Tick fixture")
     args = parser.parse_args()
     if args.pairs < 2 or args.profiles < 1:
         parser.error("use at least two timing rounds and one profile round")
     binaries = {"baseline": args.baseline.resolve(strict=True)}
     if args.candidate:
         binaries["candidate"] = args.candidate.resolve(strict=True)
-    app_hash = source_digest(APP)
     binary_hashes = {
         name: hashlib.sha256(path.read_bytes()).hexdigest()
         for name, path in binaries.items()
@@ -242,25 +255,34 @@ def main():
         "cpus": os.cpu_count(),
         "load_before": os.getloadavg(),
         "binary_sha256": binary_hashes,
-        "starter_sha256": app_hash,
+        "workload": "minimal" if args.minimal else "starter",
+        "first_usable_frame_ms": None,
+        "idle_frames": None,
         "first_gpu_commit_ms": None,
         "first_positive_present_ms": None,
     }
     with tempfile.TemporaryDirectory(prefix="starter-startup-") as folder:
         home = Path(folder)
+        app = APP
+        if args.minimal:
+            from run_physical_bench import stage_minimal_app
+
+            app = stage_minimal_app(home)
+        app_hash = source_digest(app, args.minimal)
+        report["minimal_sha256" if args.minimal else "starter_sha256"] = app_hash
         report["profile"], work = run_pairs(
             binaries,
             args.profiles,
-            lambda binary: sample(binary, APP, home, True),
+            lambda binary: sample(binary, app, home, True, args.minimal),
         )
         report["timing"], _ = run_pairs(
             binaries,
             args.pairs,
-            lambda binary: sample(binary, APP, home, False),
+            lambda binary: sample(binary, app, home, False, args.minimal),
             work,
         )
-    if source_digest(APP) != app_hash:
-        raise ValueError("Starter sources changed during the run")
+        if source_digest(app, args.minimal) != app_hash:
+            raise ValueError("app sources changed during the run")
     for name, path in binaries.items():
         if hashlib.sha256(path.read_bytes()).hexdigest() != binary_hashes[name]:
             raise ValueError(f"{name} binary changed during the run")

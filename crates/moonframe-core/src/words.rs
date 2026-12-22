@@ -18,6 +18,7 @@ use {
     fluent_bundle::{FluentArgs, FluentResource, bundle},
     intl_memoizer::IntlLangMemoizer,
     std::{
+        cell::OnceCell,
         collections::{BTreeMap, BTreeSet},
         fs,
         path::{Path, PathBuf},
@@ -61,7 +62,8 @@ struct Inner {
     snapshot: WordSnapshot,
     /// The language's messages, then the fallback's, when it is another.
     bundles: Vec<Bundle>,
-    formats: format::Formats,
+    // Empty libraries and catalogue workers often never format a value.
+    formats: OnceCell<format::Formats>,
 }
 
 impl Default for Words {
@@ -110,7 +112,6 @@ impl Words {
     }
 
     pub(crate) fn from_snapshot(snapshot: WordSnapshot) -> Self {
-        let formats = format::Formats::new(&snapshot.locale);
         let bundles = snapshot
             .translations
             .iter()
@@ -125,7 +126,7 @@ impl Words {
         Self(Rc::new(Inner {
             snapshot,
             bundles,
-            formats,
+            formats: OnceCell::new(),
         }))
     }
 
@@ -212,7 +213,9 @@ impl Words {
     }
 
     pub(crate) fn formats(&self) -> &format::Formats {
-        &self.0.formats
+        self.0
+            .formats
+            .get_or_init(|| format::Formats::new(&self.0.snapshot.locale))
     }
 }
 

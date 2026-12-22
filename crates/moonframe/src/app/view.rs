@@ -196,7 +196,7 @@ impl Render for MoonframeApp {
         } else {
             root
         };
-        root
+        let root = root
             .size_full()
             .flex()
             .flex_col()
@@ -212,7 +212,9 @@ impl Render for MoonframeApp {
             .children(layers)
             .children(toast)
             .child(crate::browser::presenter(pages))
-            .child(crate::video::sweep())
+            .child(crate::video::sweep());
+        moonframe_core::perf::startup::first_view("gpui_first_view_done", || &self.workspace);
+        root
     }
 }
 
