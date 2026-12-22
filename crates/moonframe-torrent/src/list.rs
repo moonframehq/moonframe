@@ -187,6 +187,9 @@ impl Provider {
         }
         let mut handled = false;
         let mut save = false;
+        // The ticket answers only the `check_filter` that set it: any later
+        // message (another check, a search) may change what is checked.
+        self.list.ticket = None;
         if let Some(menu) = message.get("menu") {
             self.list.menu = menu.as_str().filter(|id| !id.is_empty()).map(str::to_owned);
             // `{ check_all = true, menu = false }` goes on to check them.

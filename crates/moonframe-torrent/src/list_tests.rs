@@ -155,6 +155,11 @@ fn checking_a_filter_answers_its_ticket_until_an_action() {
     assert!(!provider.checked.contains(PRELINGER));
     assert_eq!(provider.choice.query, "");
     assert_eq!(provider.list.json()["ticket"], 7);
+    send(&mut provider, json!({"check_all": true}));
+    assert_eq!(provider.list.json()["ticket"], Value::Null, "a later check");
+    let check = json!({"check_filter": {"kind": "category", "id": "Open movies", "ticket": 8}});
+    send(&mut provider, check);
+    assert_eq!(provider.list.json()["ticket"], 8);
     let mut stop = json!({"stop": SINTEL});
     provider.receive_list(&mut stop);
     assert_eq!(provider.list.json()["ticket"], Value::Null);
