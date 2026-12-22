@@ -17,8 +17,10 @@ return component {
 	},
 	example = { id = "example", mod = "chat", width = 1180, height = 760, small = true },
 
-	init = function(previous: any, props: Props)
-		if previous then
+	init = function(previous: any, props: Props, restored: boolean)
+		-- Once a launch: the app opens small again, but a live reload leaves
+		-- the size the user gave it.
+		if previous and not restored then
 			return previous
 		end
 		local state = { asked = true }

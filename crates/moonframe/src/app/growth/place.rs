@@ -10,32 +10,42 @@ fn moved(start: f32, next: f32, (low, high): (f32, f32)) -> f32 {
     (high - (start + next)).min(0.0).max((low - start).min(0.0))
 }
 
-/// How far `window` moves, right and down, as it becomes `to` in size.
-pub(super) fn shift(window: &Window, to: (f32, f32)) -> (f32, f32) {
+/// A window's top left corner before it grows and after, measured right and
+/// down.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Move {
+    pub(super) from: (f32, f32),
+    pub(super) to: (f32, f32),
+}
+
+/// Where `window` goes as it becomes `to` in size; None when it stays.
+pub(super) fn moves(window: &Window, to: (f32, f32)) -> Option<Move> {
     #[cfg(target_os = "macos")]
-    return macos::frames(window).map_or((0.0, 0.0), |(left, top, screen)| {
-        (
+    {
+        let (left, top, screen) = macos::frames(window)?;
+        let by = (
             moved(left, to.0, (screen.0, screen.2)),
             moved(top, to.1, (screen.1, screen.3)),
-        )
-    });
+        );
+        (by != (0.0, 0.0)).then_some(Move {
+            from: (left, top),
+            to: (left + by.0, top + by.1),
+        })
+    }
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (window, to);
-        (0.0, 0.0)
+        None
     }
 }
 
-/// Moves `window` by `by`, right and down, once the caller is done with it:
-/// AppKit calls back into the window as it moves.
-pub(super) fn nudge(window: &Window, by: (f32, f32), cx: &App) {
-    if by == (0.0, 0.0) {
-        return;
-    }
+/// Puts `window`'s top left corner at `corner`, once the caller is done with
+/// it: AppKit calls back into the window as it moves.
+pub(super) fn put(window: &Window, corner: (f32, f32), cx: &App) {
     #[cfg(target_os = "macos")]
-    macos::nudge(window, by, cx);
+    macos::put(window, corner, cx);
     #[cfg(not(target_os = "macos"))]
-    let _ = (window, cx);
+    let _ = (window, corner, cx);
 }
 
 #[cfg(target_os = "macos")]
@@ -48,6 +58,7 @@ mod macos {
         gpui_kit::{App, Window},
         objc2::rc::Retained,
         objc2_app_kit::{NSView, NSWindow},
+        objc2_foundation::NSPoint,
         raw_window_handle::RawWindowHandle,
     };
 
@@ -69,15 +80,12 @@ mod macos {
         ))
     }
 
-    pub(super) fn nudge(window: &Window, (right, down): (f32, f32), cx: &App) {
+    pub(super) fn put(window: &Window, (left, top): (f32, f32), cx: &App) {
         let Some(native) = native(window) else {
             return;
         };
         cx.spawn(async move |_| {
-            let mut origin = native.frame().origin;
-            origin.x += f64::from(right);
-            origin.y -= f64::from(down);
-            native.setFrameOrigin(origin);
+            native.setFrameTopLeftPoint(NSPoint::new(f64::from(left), -f64::from(top)));
         })
         .detach();
     }
