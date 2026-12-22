@@ -777,6 +777,7 @@ fn accept(
             continue;
         }
         let done = match &proposal.base {
+            _ if let Err(error) = proposals::check_fits(vault.root(), &proposal) => Err(error),
             None if vault.root().join(&proposal.path).exists() => {
                 Err(Error::Exists(proposal.path.clone()))
             },
