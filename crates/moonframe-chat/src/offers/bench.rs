@@ -4,7 +4,7 @@
 use {
     super::*,
     crate::{
-        MAX_CHATS, MOST_KEPT,
+        keep::{DEFAULT, MOST},
         tests::{host, published},
     },
     moonframe_providers::Native,
@@ -80,7 +80,7 @@ fn publish_cost() {
 #[test]
 #[ignore = "a timing, run by hand: cargo test --release -p moonframe-chat kept_cost -- --ignored --nocapture"]
 fn kept_cost() {
-    for keep in [MAX_CHATS, 100, MOST_KEPT] {
+    for keep in [DEFAULT, 100, MOST] {
         let dir = tempfile::tempdir().unwrap();
         let options = json!({ "starters": ["chat"], "cwd": dir.path(), "keep": keep });
         let (host, seen) = host(&options.to_string(), dir.path());

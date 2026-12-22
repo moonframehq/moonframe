@@ -23,7 +23,9 @@
 //!   `controls`; what is left out stays as the user last picked it. With
 //!   `[settings] asks = true` Claude asks unless a mode is picked, resumed
 //!   chats too, whatever its own settings say, and takes over no chat
-//!   another agent started.
+//!   another agent started. With `builds = true` an agent changes the
+//!   window whose folder it works in, and reads the app's components, without
+//!   asking (see `own`).
 //! - `{ prompt = "<text>", chat, files?, context? }` sends a prompt, or
 //!   queues it behind the running turn; `files` are absolute paths sent
 //!   with it. `context`, a frame the app puts before the prompt (what the
@@ -45,6 +47,7 @@
 //!   installed agent while the chat is idle (a new chat offers them all).
 //! - `{ resume = chat }` starts an ended chat again on its agent session;
 //!   `{ close = chat }` ends its program and forgets it.
+//! - `{ export = chat, note?, title?, to?, show? }` zips all of it (see `export`).
 //! - `{ focus = chat }` (anyone): the chat a view shows, whose transcript
 //!   is shared whole; the others share their last few entries.
 //! - Anything else looks for agents again and publishes.
@@ -67,8 +70,12 @@
 // keep-sorted start
 mod asks;
 mod commands;
+mod export;
+mod keep;
 mod offers;
 mod output;
+#[cfg(unix)]
+mod own;
 mod place;
 mod program;
 mod project;
@@ -96,11 +103,6 @@ use {
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
 
-/// Chats kept unless `[settings] keep` says otherwise, ended ones dropped
-/// oldest first.
-const MAX_CHATS: usize = 24;
-/// The most `keep` may ask for: every chat is shared at each publish.
-const MOST_KEPT: usize = 200;
 /// Commands a chat holds until it attaches. Commands go out on Unix alone.
 #[cfg(unix)]
 const MAX_HELD: usize = 8;
@@ -179,6 +181,9 @@ pub(crate) struct State {
     /// The provider was dropped (a reload, the app quitting): connections
     /// end, the chats' programs keep running for the next attach.
     pub(crate) detached: bool,
+    /// Agents change their own windows without asking (`builds`).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) builds: bool,
 }
 
 impl State {
@@ -246,7 +251,7 @@ pub(crate) fn send(host: &Handle, to: &str, answer: &Value) {
 pub struct Chats {
     state: Shared,
     starters: Mods,
-    /// `[settings] keep`: chats kept, [`MAX_CHATS`] when not set.
+    /// `[settings] keep`: chats kept, [`keep::DEFAULT`] when not set.
     keep: Option<usize>,
     program: Option<PathBuf>,
     fixture: Option<PathBuf>,
@@ -276,10 +281,7 @@ impl Native for Chats {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         let settings = to_json(host.settings());
         self.starters = Mods::from_settings(host.settings(), "starters");
-        self.keep = settings
-            .get("keep")
-            .and_then(Value::as_u64)
-            .map(|keep| usize::try_from(keep).map_or(MOST_KEPT, |keep| keep.clamp(1, MOST_KEPT)));
+        self.keep = keep::from_settings(&settings);
         let home = std::env::var_os("HOME").map(PathBuf::from);
         self.path = if self.isolated {
             OsString::new()
@@ -309,6 +311,7 @@ impl Native for Chats {
         (self.program, self.missing) = (found.program, found.missing);
         let on = |name: &str| settings.get(name).and_then(Value::as_bool) == Some(true);
         (self.raw, self.asks) = (on("raw"), on("asks"));
+        lock(&self.state).builds = on("builds");
         self.cwd = match settings.get("cwd").and_then(Value::as_str) {
             Some(cwd) if cwd.starts_with(place::USER) => {
                 place::own(cwd, moonframe_providers::editable())?
@@ -444,6 +447,13 @@ impl Chats {
                 .start_chat(host, owner, message)
                 .map(|(chat, cwd)| Some(json!({ "chat": chat, "cwd": cwd }))),
             "resume" => self.resume(host, owner, text("resume").unwrap_or_default()),
+            "export" => export::start(
+                &self.state,
+                host,
+                (from, owner),
+                text("export").unwrap_or_default(),
+                message,
+            ),
             "close" => self.close(host, owner, text("close").unwrap_or_default()),
             _ => {
                 let id = commands::chat_of(action, message).unwrap_or_default();
@@ -550,11 +560,7 @@ impl Chats {
                 held: Vec::new(),
                 closing: false,
             });
-            trim(
-                &mut state,
-                agent == recording::AGENT,
-                self.keep.unwrap_or(MAX_CHATS),
-            );
+            keep::trim(&mut state, agent == recording::AGENT, self.keep);
             if self
                 .output_cache
                 .as_ref()
@@ -936,19 +942,6 @@ fn end_chat(chat: &mut Chat) {
     let alive = chat.endpoint.as_ref().is_some_and(program::alive);
     if alive && let Some(pid) = chat.pid {
         program::end(pid);
-    }
-}
-
-/// Drops the oldest ended chats past `keep`.
-fn trim(state: &mut State, scripted: bool, keep: usize) {
-    let same_kind = |chat: &Chat| (chat.agent == recording::AGENT) == scripted;
-    while state.chats.iter().filter(|chat| same_kind(chat)).count() > keep {
-        let Some(at) = state.chats.iter().rposition(|chat| {
-            same_kind(chat) && matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_))
-        }) else {
-            break;
-        };
-        state.chats.remove(at);
     }
 }
 

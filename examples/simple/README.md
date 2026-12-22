@@ -23,10 +23,22 @@ Claude Code, signed in.
   do whatever its own settings say (`asks` in `providers/chat`). Pick
   another in the line under the box; the shield beside it says whether
   requests are asked or allowed without asking.
+  Its own window an agent changes without asking (`builds` there): Luau
+  files in that window's folder, and the command that checks them. The
+  components that came with the app it reads without asking too. A window
+  can show a web page, so this also lets it reach the web.
+- The share button beside a chat's name zips it: the conversation, each tool's
+  input and output, the brief, the window's code, pictures, sent files and a
+  note on what should have gone better. Give the zip to an agent working on
+  Simple. Home paths and keys are hidden in it, other private things are not.
 - The windows are the agent's code, so they can't start agents or type in the
   chat: the shell is `guarded`, and so is the project editor, which saves
   files.
-- Ready-made windows: `trip-map` (stops, routes, times) and `project-window`
+- A stop on the map can have a card: photos, a few words, facts, a warning.
+  The photos and words come from Wikimedia Commons and Wikipedia, which are
+  sent the place's name (or where it is, when they don't know the name), never
+  where you are (`providers/places`). Each photo names who took it.
+- Ready-made windows: `trip-map` (stops, cards, routes, times) and `project-window`
   (files, a code editor that saves as you leave a file, a shell). For anything
   else the agent uses the catalogue.
 - When where you are matters, the agent calls `user_location` and macOS asks

@@ -65,6 +65,24 @@ pub(crate) fn named(context: String, cwd: &str, folder: &Path) -> String {
     }
 }
 
+/// `cwd` with links followed, when it is one mod's folder in the user's
+/// files over the app.
+pub(crate) fn window(cwd: &Path, editable: &Editable) -> Option<PathBuf> {
+    let (_, user) = editable
+        .layers
+        .iter()
+        .rev()
+        .find(|(role, _)| role == "user")?;
+    let mods = user.join("mods").canonicalize().ok()?;
+    let cwd = cwd.canonicalize().ok()?;
+    (cwd.parent() == Some(&mods)).then_some(cwd)
+}
+
+/// Whether `cwd` is a window's folder there.
+pub(crate) fn is_window(cwd: &Path, editable: Option<&Editable>) -> bool {
+    editable.is_some_and(|editable| window(cwd, editable).is_some())
+}
+
 /// Makes the folder `<stem><n>` in `parent`, past every number there.
 fn next(parent: &Path, stem: &str) -> Result<PathBuf, String> {
     let failed = |error: std::io::Error| format!("{}: {error}", parent.display());

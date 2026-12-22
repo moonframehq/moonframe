@@ -200,6 +200,60 @@ return mod {
 }
 
 #[test]
+fn a_place_on_the_trip_shows_its_card_until_it_is_closed() {
+    let (_user, mut ws) = simple(&[(
+        "main.luau",
+        r#"
+local trip_map = use "trip-map"
+local HOME = { name = "Home", lat = 1, lon = 1, note = "You are here" }
+local PARK = { name = "Park", place = "A Park", lat = 2, lon = 2, facts = { { label = "Parking", value = "$10" } } }
+local BEACH = { name = "Beach", place = "A Beach", lat = 3, lon = 3 }
+local TRIPS = { { HOME, PARK }, { HOME, PARK, BEACH } }
+return mod {
+    init = function() return { trip = 1 } end,
+    update = function(state, msg) state.trip = msg return state end,
+    view = function(state) return trip_map { id = "t", stops = TRIPS[state.trip] } end,
+}"#,
+    )]);
+    let map = "shell/trip-map#t";
+    let looked = |ws: &mut Workspace| -> Vec<Data> {
+        let sent = ws.take_outbox().into_iter();
+        sent.filter_map(|(to, _, msg)| {
+            let look = msg.get("look")?;
+            assert_eq!(to, "places");
+            look.get("place").cloned()
+        })
+        .collect()
+    };
+    let cards = |ws: &Workspace| {
+        let mut ids = Vec::new();
+        ws.slot(map).unwrap().view().unwrap().mounts(&mut |node| {
+            if let Node::Instance(instance) = node {
+                ids.push(instance.id.clone());
+            }
+        });
+        ids
+    };
+    // The place, not where the user is, is looked up and shown.
+    let open = cards(&ws);
+    assert_eq!(open.len(), 1, "{open:?}");
+    assert!(open[0].contains("Park"), "{open:?}");
+    ws.send(map, map, Data::map([("close", true.into())]));
+    assert!(cards(&ws).is_empty());
+    // A place that is new shows by itself; the closed one waits for a click.
+    ws.take_outbox();
+    ws.send(SHELL, SHELL, Data::Integer(2));
+    assert!(cards(&ws)[0].contains("Beach"));
+    assert_eq!(looked(&mut ws), [Data::from("A Beach")]);
+    ws.send(map, map, Data::map([("stop", Data::Integer(2))]));
+    assert!(cards(&ws)[0].contains("Park"));
+    // Clicked again, it closes, and no other opens in its place.
+    ws.send(map, map, Data::map([("stop", Data::Integer(2))]));
+    assert!(cards(&ws).is_empty());
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
 fn projects_whose_paths_read_alike_have_their_own_editors() {
     let (_user, ws) = simple(&[(
         "main.luau",

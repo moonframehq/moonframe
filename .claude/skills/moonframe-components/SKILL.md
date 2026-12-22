@@ -2238,7 +2238,7 @@ chat_question { id = "example", permission = { id = 1, question = { header = "Ta
 | `plan_toggle` | message sent when the plan's line is clicked |
 | `view` | the chat's view: its `plan`, `permissions`, `queue`, `status` and `can_steer` |
 
-**Styles:** `.chat-waiting` `.chat-waiting-guest` `.chat-waiting-permission` `.chat-waiting-permission-icon` `.chat-waiting-permission-tool` `.chat-waiting-plan` `.chat-waiting-plan-done` `.chat-waiting-plan-running` `.chat-waiting-queued` `.chat-waiting-queued:held`
+**Styles:** `.chat-waiting` `.chat-waiting-answer` `.chat-waiting-answer:hover` `.chat-waiting-guest` `.chat-waiting-mark` `.chat-waiting-permission` `.chat-waiting-permission-icon` `.chat-waiting-permission-tool` `.chat-waiting-plan` `.chat-waiting-plan-done` `.chat-waiting-plan-running` `.chat-waiting-queued` `.chat-waiting-queued:held`
 
 ```lua
 local chat_waiting = use "chat-waiting"

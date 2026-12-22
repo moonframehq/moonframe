@@ -6,10 +6,10 @@ mod place;
 
 use {
     crate::motion,
-    gpui_kit::{App, Window, px, size},
+    gpui_kit::{App, Window, WindowId, px, size},
     moonframe_core::Curve,
     std::{
-        cell::Cell,
+        cell::{Cell, RefCell},
         rc::Rc,
         time::{Duration, Instant},
     },
@@ -29,10 +29,9 @@ const LATE: Duration = Duration::from_millis(400);
 struct Growth {
     from: (f32, f32),
     to: (f32, f32),
-    /// How far it moves in all, right and down, and has so far.
-    shift: (f32, f32),
-    shifted: Rc<Cell<(f32, f32)>>,
-    /// It is as large as asked: nothing is left to do.
+    /// Where it goes, if it can't grow where it is.
+    moves: Option<place::Move>,
+    /// It is as large as asked, or another took over: nothing is left to do.
     finished: Rc<Cell<bool>>,
     began: Instant,
     duration: Duration,
@@ -59,16 +58,46 @@ impl Growth {
         CURVE.at(elapsed.as_secs_f32() / self.duration.as_secs_f32())
     }
 
-    /// What is left to move at `now`, taken as done.
-    fn take_shift(&self, now: Instant) -> (f32, f32) {
+    /// Where its top left corner is at `now`, if it moves at all.
+    fn corner(&self, now: Instant) -> Option<(f32, f32)> {
+        let place::Move { from, to } = self.moves?;
         let amount = self.amount(now.saturating_duration_since(self.began));
-        let due = (
-            (self.shift.0 * amount).round(),
-            (self.shift.1 * amount).round(),
-        );
-        let so_far = self.shifted.replace(due);
-        (due.0 - so_far.0, due.1 - so_far.1)
+        let between = |from: f32, to: f32| (from + (to - from) * amount).round();
+        Some((between(from.0, to.0), between(from.1, to.1)))
     }
+}
+
+thread_local! {
+    /// The growths under way, one a window: what each window becomes, and
+    /// whether it is there.
+    static ACTIVE: RefCell<Vec<(WindowId, Active)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// What a window under way becomes, and its [`Growth::finished`].
+type Active = ((f32, f32), Rc<Cell<bool>>);
+
+/// What a window becomes when `to` is asked while it grows to `under_way`:
+/// large enough for both. None when it is on its way there already.
+fn joined(to: (f32, f32), under_way: (f32, f32)) -> Option<(f32, f32)> {
+    let both = (to.0.max(under_way.0), to.1.max(under_way.1));
+    (both != under_way).then_some(both)
+}
+
+/// Takes `window`'s growth over: the size to grow to for `to`, or None when
+/// the one under way already covers it.
+fn take_over(window: WindowId, to: (f32, f32), finished: &Rc<Cell<bool>>) -> Option<(f32, f32)> {
+    ACTIVE.with_borrow_mut(|active| {
+        active.retain(|(_, (_, finished))| !finished.get());
+        let slot = active.iter_mut().find(|(id, _)| *id == window);
+        let Some((_, (under_way, theirs))) = slot else {
+            active.push((window, (to, Rc::clone(finished))));
+            return Some(to);
+        };
+        let to = joined(to, *under_way)?;
+        theirs.replace(true);
+        (*under_way, *theirs) = (to, Rc::clone(finished));
+        Some(to)
+    })
 }
 
 /// Makes `window` at least `wanted` as far as its screen has room, over
@@ -94,9 +123,13 @@ pub(super) fn grow_within(
         (wanted.0 * scale).min(room.0).max(from.0),
         (wanted.1 * scale).min(room.1).max(from.1),
     );
+    let finished = Rc::default();
     if to == from {
         return;
     }
+    let Some(to) = take_over(window.window_handle().window_id(), to, &finished) else {
+        return;
+    };
     let duration = if motion::is_reduced() {
         Duration::ZERO
     } else {
@@ -105,9 +138,8 @@ pub(super) fn grow_within(
     let growth = Growth {
         from,
         to,
-        shift: place::shift(window, to),
-        shifted: Rc::default(),
-        finished: Rc::default(),
+        moves: place::moves(window, to),
+        finished,
         began: motion::now(),
         duration,
     };
@@ -143,7 +175,9 @@ fn step(growth: Growth, window: &mut Window, cx: &App) {
     let now = motion::now();
     let ((width, height), done) = growth.at(now);
     window.resize(size(px(width), px(height)));
-    place::nudge(window, growth.take_shift(now), cx);
+    if let Some(corner) = growth.corner(now) {
+        place::put(window, corner, cx);
+    }
     growth.finished.set(done);
     if !done {
         window.on_next_frame(move |window, cx| step(growth, window, cx));
@@ -168,6 +202,7 @@ fn finish_late(growth: Growth, window: &Window, cx: &App) {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -175,8 +210,10 @@ mod tests {
         Growth {
             from: (680.0, 480.0),
             to: (1180.0, 760.0),
-            shift: (-30.0, -133.0),
-            shifted: Rc::default(),
+            moves: Some(place::Move {
+                from: (40.0, 490.0),
+                to: (10.0, 357.0),
+            }),
             finished: Rc::default(),
             began: Instant::now(),
             duration,
@@ -200,15 +237,51 @@ mod tests {
     }
 
     #[test]
-    fn its_moves_add_up_to_the_whole_way() {
+    fn it_ends_where_it_was_to_go() {
         let growth = growth(Duration::from_millis(320));
-        let mut place = (0.0, 0.0);
+        let mut last = growth.corner(growth.began).unwrap();
+        assert_eq!(last, (40.0, 490.0));
         for frame in 0..40 {
-            let by = growth.take_shift(growth.began + Duration::from_micros(8_333) * frame);
-            assert!(by.0 <= 0.0 && by.1 <= 0.0, "{by:?} goes back");
-            place = (place.0 + by.0, place.1 + by.1);
+            let at = growth.began + Duration::from_micros(8_333) * frame;
+            let corner = growth.corner(at).unwrap();
+            assert!(
+                corner.0 <= last.0 && corner.1 <= last.1,
+                "{corner:?} goes back"
+            );
+            last = corner;
         }
-        assert_eq!(place, growth.shift);
+        assert_eq!(last, (10.0, 357.0));
+    }
+
+    #[test]
+    fn a_window_has_one_growth_that_covers_all_it_was_asked() {
+        let window = WindowId::from(7);
+        let other = WindowId::from(8);
+        let [first, same, larger, elsewhere] = [(); 4].map(|()| Rc::new(Cell::new(false)));
+        assert_eq!(
+            take_over(window, (680.0, 480.0), &first),
+            Some((680.0, 480.0))
+        );
+        // Asked again on its way: nothing new starts.
+        assert_eq!(take_over(window, (680.0, 480.0), &same), None);
+        assert!(!first.get());
+        // Asked for more: the first stops, and the next covers both.
+        assert_eq!(
+            take_over(window, (1180.0, 400.0), &larger),
+            Some((1180.0, 480.0))
+        );
+        assert!(first.get() && !larger.get());
+        assert_eq!(
+            take_over(other, (680.0, 480.0), &elsewhere),
+            Some((680.0, 480.0))
+        );
+        assert!(!larger.get());
+        // Once there, it may be asked anew.
+        larger.set(true);
+        assert_eq!(
+            take_over(window, (680.0, 480.0), &same),
+            Some((680.0, 480.0))
+        );
     }
 
     #[test]
