@@ -127,11 +127,20 @@ before shipping. Without the corresponding signing variables the macOS
 and Windows packages lack platform signing. Moonmail uses an ad hoc Mac
 signature.
 
-After merging a version bump and verifying CI on that exact main commit,
-the release owner can run `just release-product moonmap` from that checkout.
-This dispatches a **publishing** workflow. It checks the revision, packages
-one product, creates checksums, Sigstore bundles and provenance, verifies
-the draft downloads, then publishes the product's own version tag.
+Releases are automatic: when CI passes on a main commit that changed
+files under `apps/<name>/`, [release-products.yml](../.github/workflows/release-products.yml)
+releases each such app whose version has no `v<version>` tag yet in
+`moonframehq/<name>`. Bump the version in the same pull request to ship a
+change; without a bump the run only leaves a notice. Each app goes through
+[release-product.yml](../.github/workflows/release-product.yml): a macOS
+`.dmg`, a Windows `.zip` and setup `.exe`, and Linux `.tar.gz` archives.
+
+To release by hand, for example after a push the automatic run missed,
+the release owner can run `just release-product moonmap` from a checkout of
+main's HEAD. This dispatches the same **publishing** workflow. It checks the
+revision, packages one product, creates checksums, Sigstore bundles and
+provenance, verifies the draft downloads, then publishes the product's own
+version tag.
 
 ## Verification
 

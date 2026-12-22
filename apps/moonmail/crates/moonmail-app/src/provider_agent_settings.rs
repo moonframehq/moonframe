@@ -387,12 +387,57 @@ mod tests {
         );
         assert!(settings_view.contains("Claude Code"));
         assert!(settings_view.contains("Rotate key"));
-        let shell_view = format!(
-            "{:?}",
-            workspace.slot("shell").context("shell slot")?.view()
+        let shell_node = workspace
+            .slot("shell")
+            .context("shell slot")?
+            .view()
+            .context("shell view")?;
+        fn find_shortcuts_overlay(
+            node: &moonframe::moonframe_core::Node,
+        ) -> Option<&moonframe::moonframe_core::Overlay> {
+            use moonframe::moonframe_core::{Data, Node};
+            match node {
+                Node::Overlay(overlay)
+                    if overlay.open
+                        && overlay.dismiss.as_ref()
+                            == Some(&Data::String("shortcuts-close".into())) =>
+                {
+                    Some(overlay)
+                },
+                Node::Overlay(overlay) => find_shortcuts_overlay(&overlay.content),
+                Node::Stack(stack) => stack.children.iter().find_map(find_shortcuts_overlay),
+                Node::Panel(panel) => panel.children.iter().find_map(find_shortcuts_overlay),
+                Node::Split(split) => split
+                    .panes
+                    .iter()
+                    .flat_map(|p| &p.children)
+                    .find_map(find_shortcuts_overlay),
+                Node::Popover(popover) => popover
+                    .anchor
+                    .iter()
+                    .find_map(find_shortcuts_overlay)
+                    .or_else(|| find_shortcuts_overlay(&popover.content)),
+                _ => None,
+            }
+        }
+        let shortcuts_overlay =
+            find_shortcuts_overlay(shell_node).context("Missing open shortcuts-sheet overlay")?;
+        assert_eq!(shortcuts_overlay.width, Some(620.0));
+        assert_eq!(shortcuts_overlay.look.style.padding.top, Some(0.0));
+        assert_eq!(shortcuts_overlay.look.style.padding.left, Some(0.0));
+        let moonframe::moonframe_core::Node::Stack(shortcuts_content) =
+            shortcuts_overlay.content.as_ref()
+        else {
+            anyhow::bail!("shortcuts-sheet overlay content must be a column stack");
+        };
+        assert!(
+            shortcuts_content.look.style.border.is_none()
+                && shortcuts_content.look.style.background.is_none(),
+            "shortcuts-sheet content must not nest a duplicate bordered card inside ui.overlay"
         );
-        assert!(shell_view.contains("Keyboard Shortcuts"));
-        assert!(shell_view.contains("Archive"));
+        let shortcuts_debug = format!("{shortcuts_content:?}");
+        assert!(shortcuts_debug.contains("Keyboard Shortcuts"));
+        assert!(shortcuts_debug.contains("Archive"));
 
         // Dismissing removes the one-time key from RAM & snapshots.
         mail.handle(data(json!({ "action": "agent_key_dismiss" })))?;
