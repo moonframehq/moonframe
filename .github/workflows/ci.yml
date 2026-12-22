@@ -11,12 +11,12 @@ on:
 # Deny by default; every job below declares the scopes it needs.
 permissions: {}
 
-# A newer push supersedes an earlier queued/in-progress run on the same ref
-# (including main, where `changes` diffs back to the last passing main run so
-# superseded commits' files are still checked). Nightly schedules stay separate.
+# A newer push cancels a pull request's run. Pushes to main keep per-SHA groups
+# so a new push never cancels a commit pinned by an active release; the
+# `supersede` job below cancels older main runs that no active release needs.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+  group: ci-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -28,6 +28,51 @@ defaults:
     shell: bash
 
 jobs:
+  # Cancels older queued/in-progress CI runs on main once a newer commit lands,
+  # while preserving any SHA pinned by an active Release or Release product run.
+  # Runs without a checkout and only on pushes to main so untrusted PR code
+  # never receives `actions: write`.
+  supersede:
+    name: Cancel superseded main runs
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel older main runs not pinned by an active release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          # Collect SHAs pinned by any active release workflow; fail closed on API errors.
+          protected=$(
+            for workflow in release.yml release-product.yml; do
+              for status in requested queued pending waiting in_progress; do
+                gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?status=$status&per_page=100" \
+                  --jq '.workflow_runs[] | (.head_sha, (.display_title | scan("[0-9a-f]{40}")))'
+              done
+            done | sort -u
+          )
+          is_protected() {
+            [[ $1 == "$SHA" ]] && return 0
+            grep -qxF -- "$1" <<<"$protected"
+          }
+          for status in requested queued pending waiting in_progress; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&status=$status&per_page=100" \
+              --jq '.workflow_runs[] | select(.run_number < (env.RUN_NUMBER | tonumber)) | "\(.id) \(.head_sha)"'
+          done | sort -u | while read -r id sha; do
+            [[ -n $id ]] || continue
+            if is_protected "$sha"; then
+              echo "Keeping CI run $id for protected SHA $sha"
+              continue
+            fi
+            echo "Cancelling superseded CI run $id ($sha)"
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/cancel" --silent || true
+          done
+
   # Decides which jobs below run, from the files changed since code this CI
   # last checked, so that a website-only change does not wait for (or
   # occupy) macOS runners. The run itself always happens and passes with
@@ -59,6 +104,7 @@ jobs:
       kotlin: ${{ steps.classify.outputs.kotlin }}
       lint: ${{ steps.classify.outputs.lint }}
       mail: ${{ steps.classify.outputs.mail }}
+      moondata: ${{ steps.classify.outputs.moondata }}
       package: ${{ steps.classify.outputs.package }}
       pi: ${{ steps.classify.outputs.pi }}
       planner: ${{ steps.classify.outputs.planner }}
@@ -192,6 +238,9 @@ jobs:
       - name: Test the T3 process provider
         if: needs.changes.outputs.t3 == 'true'
         run: just test-t3
+      - name: Test the Moondata runtime and Studio provider
+        if: needs.changes.outputs.moondata == 'true'
+        run: python3 -B -m unittest discover -s examples/studio/providers/data
       - name: Type-check the app's Luau
         if: needs.changes.outputs.types == 'true'
         run: just types
@@ -767,7 +816,7 @@ jobs:
   # was skipped because Changes found nothing for it to check.
   ci-passed:
     name: CI passed
-    needs: [changes, zizmor, lint, checks, features, desktop, rune, repository, ui, smoke, products, kotlin, swift, mail, audits, package, wasm-guide]
+    needs: [supersede, changes, zizmor, lint, checks, features, desktop, rune, repository, ui, smoke, products, kotlin, swift, mail, audits, package, wasm-guide]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

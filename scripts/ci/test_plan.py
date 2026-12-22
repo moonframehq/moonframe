@@ -214,15 +214,25 @@ class Selection(unittest.TestCase):
 
     def test_globs_scope_tooling_fixtures_and_configs(self):
         for path in ("meridian/river/m10/README.md", "scripts/explorer/agent-trial/trial_host.py",
-                     "scripts/perf/attribution/report.py", "runtimes/moondata/provider.py",
+                     "scripts/perf/attribution/report.py", "runtimes/moondata/README.md",
                      "specs/tla/AcpUndoAndChatHeld.cfg", "design/desktop/files.webp",
                      "docs/screenshots/apps/commonplace-demo.mp4", "apps/moonmail/design/stop-sync/spec.md"):
             jobs = plan([path])
             self.assertFalse(jobs["products"] or jobs["smoke"] or jobs["build"] or jobs["swift"] or jobs["kotlin"], path)
-        for path in ("scripts/explorer/authoring/starter.luau", "scripts/explorer/raw/two-inbox.json"):
+        for path in ("scripts/explorer/authoring/starter.luau", "scripts/explorer/raw/two-inbox.json",
+                     "scripts/atlasbench/trace.json", "design/cabinet/atlas/collection.js",
+                     "docs/screenshots/document/light.png"):
             jobs = plan([path])
             self.assertTrue(jobs["build"] and jobs["lint"], path)
             self.assertFalse(jobs["products"] or jobs["smoke"] or jobs["swift"] or jobs["kotlin"], path)
+        for path in ("runtimes/moondata/provider.py", "runtimes/moondata/session.mjs",
+                     "examples/studio/providers/data/data.py"):
+            jobs = plan([path])
+            self.assertTrue(jobs["lint"] and jobs["moondata"] and jobs["ui"], path)
+            self.assertEqual(jobs["examples"], ["studio"], path)
+            self.assertFalse(jobs["build"] or jobs["products"] or jobs["smoke"], path)
+            self.assertIn("lint", required_jobs(jobs, "pull_request"))
+            self.assertIn("ui", required_jobs(jobs, "pull_request"))
         patterns = plan(["patterns/app/main.luau"])
         self.assertTrue(patterns["build"] and patterns["lint"] and patterns["types"])
         self.assertFalse(patterns["products"] or patterns["smoke"] or patterns["swift"])
@@ -257,7 +267,12 @@ class Selection(unittest.TestCase):
                 unexpected.append(path)
         self.assertEqual(unexpected, [])
 
-    def test_main_concurrency_cancels_superseded_pushes(self):
+    def test_supersede_protects_active_release_shas(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        self.assertIn("group: ci-${{ github.event_name }}-${{ github.ref }}", workflow)
-        self.assertIn("cancel-in-progress: ${{ github.event_name != 'schedule' }}", workflow)
+        self.assertIn("group: ci-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}", workflow)
+        self.assertIn("cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}", workflow)
+        supersede = workflow.split("\n  supersede:\n", 1)[1].split("\n  changes:\n", 1)[0]
+        self.assertIn("if: github.event_name == 'push' && github.ref == 'refs/heads/main'", supersede)
+        self.assertIn("release.yml", supersede)
+        self.assertIn("release-product.yml", supersede)
+        self.assertNotIn("actions/checkout", supersede)

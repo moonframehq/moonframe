@@ -39,89 +39,97 @@ TYPED = {"moonbase", "moonmux"}
 # (Moonmail's reader and fidelity tests cover the HTML engine and its view).
 PRODUCT_TESTED = {"moonframe-html", "moonframe-html-view"}
 FLAGS = {"t3", "types", "workflows", "build", "features", "rune", "lint", "providers", "site", "guide",
-         "kotlin", "aar", "swift", "planner", "ui", "mail", "catalogue", "repository", "pi"}
+         "kotlin", "aar", "swift", "planner", "ui", "mail", "moondata", "catalogue", "repository", "pi"}
 PACKAGE = {"macos", "linux", "windows"}
 
 # File globs whose changes never affect compiled code or app bundles.
 DOC_GLOBS = (
-    "README.md",
+    # keep-sorted start
     "AGENTS.md",
-    "LICENSE",
     "CLAUDE.md",
-    "docs/*.md",
-    "docs/*.png",
-    "docs/*.webp",
-    "docs/*.jpg",
-    "docs/*.jpeg",
+    "design/*.css",
+    "design/*.gif",
+    "design/*.html",
+    "design/*.jpeg",
+    "design/*.jpg",
+    "design/*.js",
+    "design/*.json",
+    "design/*.luau",
+    "design/*.md",
+    "design/*.png",
+    "design/*.svg",
+    "design/*.txt",
+    "design/*.webp",
     "docs/*.gif",
-    "docs/*.svg",
-    "docs/*.mp4",
     "docs/*.html",
+    "docs/*.jpeg",
+    "docs/*.jpg",
+    "docs/*.md",
+    "docs/*.mp4",
+    "docs/*.png",
+    "docs/*.svg",
+    "docs/*.webp",
+    "LICENSE",
+    "plans/*.gif",
+    "plans/*.jpeg",
+    "plans/*.jpg",
     "plans/*.md",
     "plans/*.png",
-    "plans/*.webp",
-    "plans/*.jpg",
-    "plans/*.jpeg",
-    "plans/*.gif",
     "plans/*.svg",
+    "plans/*.webp",
     "plans/.gitattributes",
-    "design/*.md",
-    "design/*.luau",
-    "design/*.png",
-    "design/*.webp",
-    "design/*.jpg",
-    "design/*.jpeg",
-    "design/*.gif",
-    "design/*.svg",
-    "design/*.html",
-    "design/*.js",
-    "design/*.css",
-    "design/*.json",
-    "design/*.txt",
+    "README.md",
+    # keep-sorted end
 )
 
-# Explorer fixtures compiled or read by framework tests (crates/moonframe*).
-EXPLORER_FIXTURE_GLOBS = (
+# Fixtures compiled or read by framework tests (crates/moonframe*).
+RUST_FIXTURE_GLOBS = (
+    # keep-sorted start
+    "design/cabinet/atlas/collection.js",
+    "docs/screenshots/document/light.png",
+    "scripts/atlasbench/trace.json",
     "scripts/explorer/authoring/*",
-    "scripts/explorer/raw/*",
     "scripts/explorer/mounted-review/*",
+    "scripts/explorer/raw/*",
+    # keep-sorted end
 )
 
 # Standalone subprojects, benchmarks, and developer tooling outside the Rust
 # workspace and app bundles; source files still run repository policy checks.
 TOOLING_GLOBS = (
+    # keep-sorted start
     ".gitignore",
-    "mise.toml",
     "meridian/river/*",
-    "runtimes/moondata/*",
-    "specs/tla/*",
+    "mise.toml",
     "scripts/atlasbench/*",
-    "scripts/explorer/*",
-    "scripts/finderbench/*",
-    "scripts/moonwave-audio/*",
-    "scripts/perf/*",
-    "scripts/screencast/*",
-    "scripts/thumbbench/*",
     "scripts/bundle_sealed.py",
     "scripts/check-invariants.py",
     "scripts/check-tla.sh",
     "scripts/component-shot.sh",
     "scripts/draw-icon.swift",
     "scripts/explorer-bench.py",
+    "scripts/explorer/*",
+    "scripts/finderbench/*",
     "scripts/idlebench.py",
     "scripts/install-app.sh",
     "scripts/matinee-bench.py",
+    "scripts/moonwave-audio/*",
     "scripts/pattern-shots.py",
     "scripts/patterns-data.py",
+    "scripts/perf/*",
     "scripts/render-hero.sh",
+    "scripts/screencast/*",
     "scripts/screenshot.sh",
     "scripts/sealed_luau.py",
     "scripts/sealed_plan.py",
     "scripts/tabbench.py",
     "scripts/test_check_invariants.py",
     "scripts/test_sealed_bundle.py",
+    "scripts/thumbbench/*",
     "scripts/update-usage-messages.py",
     "scripts/window-shot.*",
+    "specs/tla/*",
+    # keep-sorted end
 )
 
 
@@ -215,6 +223,8 @@ def plan(files=None, *, nightly=False):
                 flags.add("guide")
         elif path == "docs/wasm-providers.md":
             flags.add("guide")
+        elif matches(path, *RUST_FIXTURE_GLOBS):
+            flags.update(["build", "lint"])
         elif matches(path, *DOC_GLOBS):
             continue
         elif top == "apps" and name in PRODUCTS:
@@ -236,6 +246,11 @@ def plan(files=None, *, nightly=False):
             if name == "moonmail" and sub.startswith(("docker/", "scripts/test", "crates/moonmail-network/",
                                                      "crates/moonmail-crypto/", "crates/moonmail-test-maild/")):
                 flags.add("mail")
+        elif top == "runtimes" and name == "moondata":
+            if sub.endswith(".md"):
+                continue
+            flags.update(["lint", "moondata", "ui"])
+            examples.add("studio")
         elif top == "runtimes" and name == "moonkotlin":
             if sub.endswith(".md") or sub == ".gitignore":
                 continue
@@ -271,8 +286,6 @@ def plan(files=None, *, nightly=False):
         elif path == "scripts/check-examples.sh":
             flags.update(["build", "ui"])
             examples.add("*")
-        elif matches(path, *EXPLORER_FIXTURE_GLOBS):
-            flags.update(["build", "lint"])
         elif matches(path, *TOOLING_GLOBS):
             if path.endswith((".rs", ".toml", ".luau", ".sh", ".swift", ".py")):
                 flags.add("repository")
@@ -342,6 +355,8 @@ def plan(files=None, *, nightly=False):
             examples.add(name)
             if name == "t3-overview":
                 flags.update(["lint", "t3"])
+            if path.startswith("examples/studio/providers/data/"):
+                flags.update(["lint", "moondata"])
         elif top == "crates" and (ROOT / top / name / "Cargo.toml").is_file():
             if name == "moonframe-rune" and base != "Cargo.toml":
                 flags.add("rune")
@@ -393,7 +408,7 @@ def plan(files=None, *, nightly=False):
 
 def required_jobs(result, event):
     required = {key for key, value in result.items() if value and key in FLAGS}
-    required -= {"aar", "t3", "types", "site", "planner", "pi", "providers", "catalogue"}
+    required -= {"aar", "t3", "moondata", "types", "site", "planner", "pi", "providers", "catalogue"}
     if result["site"] or result["planner"]:
         required.add("repository")
     if result["smoke"]:
