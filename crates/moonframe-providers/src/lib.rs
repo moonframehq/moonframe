@@ -51,6 +51,7 @@ mod builtin;
 mod capability;
 pub mod collection;
 mod consent;
+mod correlation;
 #[cfg(feature = "desktop")]
 pub mod desktop;
 mod editable;
@@ -123,6 +124,7 @@ pub use {
     native::{Handle, Native, Natives, Origin},
     options::{ProviderOptions, check_entry},
     portable::Portable,
+    publication::Accepted,
     tcp_access::{TCP, TcpAccess},
 };
 
@@ -769,6 +771,7 @@ impl Providers {
             match spawned {
                 Ok(_) => {
                     self.running.insert(name, Running {
+                        proof: None,
                         fallback,
                         entry,
                         messages: sender,
@@ -842,7 +845,7 @@ impl Providers {
     /// Hands `message`, from the mod `from`, to the provider `name`,
     /// starting it first if it is not running yet.
     pub fn send(&mut self, name: &str, from: &str, message: Data) -> Result<(), Error> {
-        self.send_message(name, from, None, message)
+        self.send_causal(name, from, None, message, None)
     }
 
     /// The same, from the mod `from` in the app's window `origin`: what a
@@ -856,26 +859,29 @@ impl Providers {
         origin: u64,
         message: Data,
     ) -> Result<(), Error> {
-        self.send_message(name, from, Some(origin), message)
+        self.send_causal(name, from, Some(origin), message, None)
     }
 
-    fn send_message(
+    /// Carry the matching outbox token as host metadata only.
+    pub fn send_causal(
         &mut self,
         name: &str,
         from: &str,
         origin: Option<u64>,
         message: Data,
+        cause: Option<moonframe_core::causal::RequestCause>,
     ) -> Result<(), Error> {
         if !self.running.contains_key(name) && self.found.contains_key(name) {
             self.want(Some(BTreeSet::from([name.to_owned()])));
         }
         let running = self
             .running
-            .get(name)
+            .get_mut(name)
             .ok_or_else(|| Error::new(format!("no provider named `{name}`")))?;
         moonframe_core::perf::mark("enqueue", name);
         self.last_dispatch = self.last_dispatch.wrapping_add(1);
         let dispatch = native::Dispatch {
+            ticket: None,
             window: origin,
             sequence: std::num::NonZeroU64::new(self.last_dispatch),
         };
@@ -883,12 +889,15 @@ impl Providers {
             at_us=%moonframe_core::perf::unix_micros(), provider=%name.escape_debug(),
             owner=%from.escape_debug(), window=?origin, dispatch=?dispatch.sequence, "provider dispatch");
         running
-            .send(Message {
-                from: from.to_owned(),
-                data: message,
-                origin: Some(dispatch),
-                desktop_event: None,
-            })
+            .send(
+                Message {
+                    from: from.to_owned(),
+                    data: message,
+                    origin: Some(dispatch),
+                    desktop_event: None,
+                },
+                cause,
+            )
             .map_err(|_| Error::new(format!("provider `{name}` has stopped")))
     }
 }

@@ -3,8 +3,12 @@
 // keep-sorted start
 mod causal;
 mod prefix;
+mod timeline;
 // keep-sorted end
-pub use prefix::{PrefixMode, SiteMode};
+pub use {
+    prefix::{PrefixMode, SiteMode},
+    timeline::attach_timeline,
+};
 
 use {
     crate::{
@@ -402,6 +406,12 @@ impl Actions {
                         };
                         to_json(&data)
                     };
+                if method == "explain"
+                    && self.causal
+                    && let Err(reason) = attach_timeline(&mut report, ws, owner, scope, revision)
+                {
+                    return error(reason.code());
+                }
                 if let Some(proposals) = proposals
                     && revision == saved.revision()
                     && snapshot.item.supported

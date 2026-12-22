@@ -34,7 +34,7 @@ use {
         paths::{self, Folders},
     },
     gpui_kit::component::Root,
-    moonframe_providers::Event,
+    moonframe_providers::{Accepted, Event},
     std::collections::BTreeMap,
 };
 
@@ -115,7 +115,7 @@ pub(super) struct Joined {
 
 /// What a provider event does in one window.
 pub(super) enum Delivery {
-    Share(String, Data, Option<moonframe_core::perf::ProviderInput>),
+    Share(String, Data, Option<Accepted>),
     Failed(String, Error),
     Send { from: String, to: String, msg: Data },
 }
@@ -386,15 +386,18 @@ impl Hub {
         &mut self,
         origin: u64,
         wanted: Option<std::collections::BTreeSet<String>>,
-        outbox: Vec<(String, String, Data)>,
+        outbox: impl Iterator<Item = moonframe_core::causal::Outgoing>,
         from: &str,
     ) {
         self.providers.want(wanted);
-        for (provider, sender, message) in outbox {
+        for (provider, sender, message, cause) in outbox {
             if let Some(tailor) = &self.tailor {
                 tailor.observe_provider_send(&provider, &sender, &message);
             }
-            if let Err(problem) = self.providers.send_for(&provider, &sender, origin, message) {
+            if let Err(problem) =
+                self.providers
+                    .send_causal(&provider, &sender, Some(origin), message, cause)
+            {
                 tracing::warn!("{from}: {problem}");
             }
         }
@@ -489,7 +492,7 @@ impl Hub {
             },
             // The newest there is by now, not what was first sent.
             Event::Newest { provider, newest } => newest
-                .take_with_input()
+                .take_causal()
                 .map(|(data, input)| {
                     self.observe_tailor_published(&provider, &data);
                     self.share_input(provider, data, input)
@@ -591,9 +594,10 @@ impl Hub {
         &mut self,
         key: String,
         data: Data,
-        input: Option<moonframe_core::perf::ProviderInput>,
+        input: Option<Accepted>,
     ) -> Vec<(WeakEntity<MoonframeApp>, Delivery)> {
-        self.latest.insert(key.clone(), (data.clone(), input));
+        self.latest
+            .insert(key.clone(), (data.clone(), input.map(|s| s.input)));
         if key == "fs" && self.local_files(&data) {
             return self
                 .windows

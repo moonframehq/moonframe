@@ -789,7 +789,7 @@ impl MoonframeApp {
         // What the views read and the mods hear now may want a provider
         // that hasn't started; one a message is for starts as it is sent.
         let wanted = self.workspace.wanted_providers();
-        let outbox = self.workspace.take_outbox();
+        let outbox = self.workspace.take_causal_outbox();
         let id = self.id;
         self.hub
             .update(cx, |hub, _| hub.send(id, wanted, outbox, from));
