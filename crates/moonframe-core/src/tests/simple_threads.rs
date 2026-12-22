@@ -21,11 +21,11 @@ fn simple(package: bool, user: &Path) -> Workspace {
 
 /// A chat of the shell's, `doing` what its agent's view says.
 fn chat(id: &str, window: u32, doing: &str, asks: bool) -> Data {
-    saying("Done.", id, window, doing, asks)
+    saying("e1", id, window, doing, asks)
 }
 
-/// The same, with the last line its agent wrote.
-fn saying(last: &str, id: &str, window: u32, doing: &str, asks: bool) -> Data {
+/// The same, with the newest entry of its transcript; each ends in `Done.`.
+fn saying(newest: &str, id: &str, window: u32, doing: &str, asks: bool) -> Data {
     let asks = if asks {
         vec![Data::map([("id", "p".into())])]
     } else {
@@ -40,7 +40,8 @@ fn saying(last: &str, id: &str, window: u32, doing: &str, asks: bool) -> Data {
     let view = Data::map([
         ("status", doing.into()),
         ("title", format!("Title of {id}").as_str().into()),
-        ("last", last.into()),
+        ("last", "Done.".into()),
+        ("newest", newest.into()),
         ("permissions", Data::List(asks)),
         ("pull_requests", Data::List(vec![pull])),
     ]);
@@ -166,7 +167,7 @@ fn chats_are_grouped_and_a_settled_one_comes_back_when_it_works() {
 
     let settle = Data::map([
         ("settle", "a".into()),
-        ("last", "Done.".into()),
+        ("newest", "e1".into()),
         ("title", "Title of a".into()),
     ]);
     click(&mut ws, settle);
@@ -190,10 +191,11 @@ fn chats_are_grouped_and_a_settled_one_comes_back_when_it_works() {
     assert!(shown.contains(&"Settled".to_owned()), "{shown:?}");
     assert!(shown.contains(&"Title of a".to_owned()), "{shown:?}");
 
-    // At work it is in play again, and once it said something new it stays.
+    // At work it is in play again, and stays so though it ends in the same
+    // words as when it was settled.
     publish(&mut ws, vec![chat("a", 1, "working", false)]);
     assert!(!words(&ws).contains(&"Settled".to_owned()));
-    publish(&mut ws, vec![saying("Two more.", "a", 1, "idle", false)]);
+    publish(&mut ws, vec![saying("e3", "a", 1, "idle", false)]);
     let shown = words(&ws);
     assert!(
         shown.contains(&"Inbox".to_owned()) && !shown.contains(&"Settled".to_owned()),

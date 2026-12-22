@@ -62,6 +62,8 @@
 //! rows for the others. With `[settings] raw = true` a chat also carries
 //! herdr's own `transcript` (see `project`). `[settings] keep` is how many
 //! chats are remembered (24, at most 200) before the oldest ended ones go.
+//! When all of them are more than one publish holds, those not in focus
+//! share less, the oldest first: a `view` without `rows`, then no `view`.
 //!
 //! A starter can read a page of its own chat’s tool result with
 //! `{ tool_output = output_key, chat, page = 0 }`. The reply carries
@@ -80,6 +82,7 @@ mod place;
 mod program;
 mod project;
 mod recording;
+mod room;
 // keep-sorted end
 
 #[cfg(unix)]
@@ -781,11 +784,6 @@ impl Chats {
         }
         let focus = state.focus.clone();
         let now = now_ms();
-        let chats: Vec<Value> = state
-            .chats
-            .iter()
-            .map(|chat| project::chat(chat, focus.as_deref() == Some(&chat.id), self.raw, now))
-            .collect();
         state.ticking = state.chats.iter().any(project::ticking);
         state.published_ms = now;
         let program = self.program.as_ref().map(|path| path.display().to_string());
@@ -795,7 +793,7 @@ impl Chats {
             "agents": state.agents,
             "default": self.default_agent,
             "cwd": self.cwd.display().to_string(),
-            "chats": chats,
+            "chats": [],
         });
         if self.program.is_none() {
             published["reason"] = json!(
@@ -811,6 +809,8 @@ impl Chats {
                 missing.display()
             ));
         }
+        let chats = room::share(&state.chats, focus.as_deref(), self.raw, now, &published);
+        published["chats"] = json!(chats);
         let controls = state.controls.clone();
         drop(state);
         match moonframe_providers::from_json(&published) {

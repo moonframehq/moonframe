@@ -1,6 +1,6 @@
 //! A chat as `app.chat` shares it: its record, and what a view draws of its
 //! transcript (moonframe-chat-view's `ChatView`), whole for the chat in
-//! focus and its last rows for the others.
+//! focus and its last rows for the others, or less (see `room`).
 //!
 //! With `raw`, herdr's own transcript (see herdr-chat-protocol's
 //! `Transcript`) comes too, trimmed to what a view can hold.
@@ -15,9 +15,8 @@ use {
     serde_json::{Map, Value, json},
 };
 
-/// `chat` as `app.chat` shares it at `now_ms`; `focus` says whether a view
-/// shows it.
-pub(crate) fn chat(chat: &Chat, focus: bool, raw: bool, now_ms: u64) -> Value {
+/// What `app.chat` shares of `chat` whatever room there is: its record.
+pub(crate) fn record(chat: &Chat) -> Value {
     let (status, error) = match &chat.phase {
         Phase::Starting => ("starting", None),
         Phase::Live => ("live", None),
@@ -25,12 +24,7 @@ pub(crate) fn chat(chat: &Chat, focus: bool, raw: bool, now_ms: u64) -> Value {
         Phase::Ended(why) => ("ended", Some(why.clone())),
         Phase::Failed(why) => ("failed", Some(why.clone())),
     };
-    let limits = if focus {
-        Limits::FULL
-    } else {
-        Limits::SHORT
-    };
-    let mut shared = json!({
+    json!({
         "id": chat.id,
         "owner": chat.owner,
         "agent": chat.agent,
@@ -39,21 +33,28 @@ pub(crate) fn chat(chat: &Chat, focus: bool, raw: bool, now_ms: u64) -> Value {
         "status": status,
         "error": error,
         "session": chat.session,
-        "view": chat.transcript.as_ref().and_then(|transcript| {
-            let mut view = prepare(transcript, &limits);
-            clock(&mut view, now_ms);
-            serde_json::to_value(view).ok()
-        }),
-    });
-    if raw && let Some(whole) = &chat.transcript {
-        let entries = if focus {
-            FULL_ENTRIES
-        } else {
-            SHORT_ENTRIES
-        };
-        shared["transcript"] = transcript(whole, entries);
+        "view": null,
+    })
+}
+
+/// What a view draws of `chat` at `now_ms`, within `limits`, and with `raw`
+/// that many of its transcript's last entries: fields for its [`record`].
+pub(crate) fn shown(
+    chat: &Chat,
+    limits: &Limits,
+    raw: Option<usize>,
+    now_ms: u64,
+) -> Vec<(&'static str, Value)> {
+    let Some(whole) = &chat.transcript else {
+        return Vec::new();
+    };
+    let mut view = prepare(whole, limits);
+    clock(&mut view, now_ms);
+    let mut fields = vec![("view", serde_json::to_value(view).unwrap_or_default())];
+    if let Some(entries) = raw {
+        fields.push(("transcript", transcript(whole, entries)));
     }
-    shared
+    fields
 }
 
 /// Entries shared, from the end, of the chat in view and of the others;

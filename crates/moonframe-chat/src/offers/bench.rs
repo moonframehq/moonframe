@@ -4,7 +4,9 @@
 use {
     super::*,
     crate::{
+        Phase,
         keep::{DEFAULT, MOST},
+        room::tests::busy,
         tests::{host, published},
     },
     moonframe_providers::Native,
@@ -87,13 +89,12 @@ fn kept_cost() {
         let mut chats = Chats::default();
         chats.isolated = true;
         chats.start(&host).unwrap();
-        for _ in 0..keep {
-            let start = moonframe_providers::from_json(&json!({ "start": "claude" })).unwrap();
-            chats.receive(&host, "chat", start);
+        for turns in [0, 5] {
+            lock(&chats.state).chats = (0..keep).map(|id| busy(id, turns, Phase::Live)).collect();
+            per_publish(&mut chats, &host, 200);
+            let cost = per_publish(&mut chats, &host, 200);
+            println!("{keep} chats of {turns} turns: publish {cost:?}");
         }
-        per_publish(&mut chats, &host, 200);
-        let cost = per_publish(&mut chats, &host, 200);
-        println!("{keep} chats: publish {cost:?}");
         assert_eq!(published(&seen)["chats"].as_array().unwrap().len(), keep);
     }
 }

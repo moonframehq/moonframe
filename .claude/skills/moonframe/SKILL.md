@@ -3260,7 +3260,8 @@ Sheprd.app; `[settings] program`) and attached over its chat protocol, so
 Sheprd's agents, memory, pull request tracking and handoffs come with it.
 A chat takes prompt after prompt and outlives the app: the next launch
 attaches again. It remembers 24 chats, or `[settings] keep` (at most 200),
-then drops the oldest ended ones. Only `[settings] starters` drive chats, each obeying the
+then drops the oldest ended ones; with too much to share at once, those not
+in focus come without `rows`, or without `view`. Only `[settings] starters` drive chats, each obeying the
 mod that started it: `{ start = "<agent>", cwd?, load?, context?, mode?,
 settings? = { [id] = value }, auto_accept? }` (the model, effort and mode
 it opens with, ids from `controls`; the rest stays as last picked), `{

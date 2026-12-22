@@ -351,6 +351,7 @@ fn rows_answers_and_groups_stay_within_their_limits() {
     let view = prepare(&transcript(kinds), &limits);
     assert_eq!(view.rows.len(), 10);
     assert_eq!(view.hidden, 50);
+    assert_eq!(view.newest.as_deref(), Some("e60"));
     assert_eq!(view.rows[0].key(), "e51");
     let Row::Answer { text, .. } = &view.rows[1] else {
         panic!()

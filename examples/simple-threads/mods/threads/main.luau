@@ -14,10 +14,10 @@ local status_dot = use "status-dot"
 
 type Shell = { current: string?, titles: { [string]: string }, heard: number }
 
--- A chat as it was when settled. It stays settled while its last line is the
--- same, so this mod need not follow every chat as it streams; an ended chat
--- carries neither line nor title, and keeps these.
-type Filed = { last: string?, title: string? }
+-- A chat as it was when settled. It stays settled while its newest entry is
+-- the same, so a turn that ends in the same words, or runs while the app is
+-- closed, brings it back too. An ended chat has no view, and keeps these.
+type Filed = { newest: string?, title: string? }
 
 type State = {
 	settled: { [string]: Filed },
@@ -33,6 +33,7 @@ type Thread = {
 	status: string,
 	word: string?,
 	last: string?,
+	newest: string?,
 	pulls: { any },
 }
 
@@ -84,7 +85,7 @@ local function threads(state: State, service: any): { Thread }
 			local view = chat.view or {}
 			local status, word = standing(chat)
 			local filed = state.settled[chat.id]
-			if filed and (status == "working" or word == "Asks you" or (chat.view and view.last ~= filed.last)) then
+			if filed and (status == "working" or word == "Asks you" or (chat.view and view.newest ~= filed.newest)) then
 				filed = nil
 			end
 			table.insert(list, {
@@ -95,6 +96,7 @@ local function threads(state: State, service: any): { Thread }
 				status = status,
 				word = word,
 				last = view.last,
+				newest = view.newest,
 				pulls = view.pull_requests or {},
 			})
 		end
@@ -147,7 +149,7 @@ local function row(state: State, thread: Thread): Element
 				icon = if settled then "undo-2" else "check",
 				size = "small",
 				tooltip = if settled then "Back to the Inbox" else "Settle",
-				msg = if settled then { unsettle = thread.id } else { settle = thread.id, last = thread.last, title = thread.title },
+				msg = if settled then { unsettle = thread.id } else { settle = thread.id, newest = thread.newest, title = thread.title },
 			},
 		},
 	}
@@ -186,7 +188,7 @@ return mod<<State>> {
 		elseif msg.open then
 			return state, { { to = "topic:simple/open", msg = { n = state.shell.heard + 1, chat = msg.open, window = msg.window } } }
 		elseif msg.settle then
-			state.settled[msg.settle] = { last = msg.last, title = msg.title }
+			state.settled[msg.settle] = { newest = msg.newest, title = msg.title }
 		elseif msg.unsettle then
 			state.settled[msg.unsettle] = nil
 		elseif msg.fold then
