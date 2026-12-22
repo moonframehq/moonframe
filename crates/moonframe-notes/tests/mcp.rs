@@ -791,3 +791,114 @@ fn a_note_history_leaves_out_is_not_judged() {
     assert!(refused.unwrap_err().contains("history"));
     assert_eq!(read(&temp, "wiki/Private.md"), "Someone's words.\n");
 }
+
+#[test]
+fn a_proposal_made_from_an_old_read_keeps_the_persons_later_edit() {
+    let (temp, mut server) = server();
+    let note = "notes/Spaced repetition.md";
+    let seen = call(&mut server, "read", json!({ "path": note })).unwrap();
+    let original = seen["text"].as_str().unwrap().to_string();
+    // The person edits the note between the agent's read and its proposal.
+    let theirs = original.replace("beats cramming", "beats cramming (mostly)");
+    fs::write(temp.path().join(note), &theirs).unwrap();
+    let proposed = original.replace(
+        "- cards from every book",
+        "- cards from every book\n- one per idea",
+    );
+    let answer = call(
+        &mut server,
+        "propose_edit",
+        json!({ "path": note, "text": proposed, "reason": "r", "hash": seen["hash"] }),
+    )
+    .unwrap();
+    let pending = server.vault().proposals(None).unwrap();
+    assert_eq!(pending[0].base.as_deref(), Some(original.as_str()));
+    let mut vault =
+        Vault::open_with_index(temp.path(), &temp.path().with_extension("index.sqlite")).unwrap();
+    vault
+        .accept_proposal(answer["id"].as_str().unwrap(), "test")
+        .unwrap();
+    let now = read(&temp, note);
+    assert!(
+        now.contains("(mostly)") && now.contains("- one per idea"),
+        "{now}"
+    );
+}
+
+#[test]
+fn proposals_are_bounded_like_notes() {
+    let (temp, mut server) = server();
+    let seen = call(&mut server, "read", json!({ "path": "inbox.md" })).unwrap();
+    let huge = "a".repeat(moonframe_notes::MAX_FILE as usize + 1);
+    let refused = call(
+        &mut server,
+        "propose_edit",
+        json!({ "path": "inbox.md", "text": huge, "reason": "r", "hash": seen["hash"] }),
+    );
+    assert!(refused.unwrap_err().contains("larger"));
+    let long_reason = call(
+        &mut server,
+        "propose_edit",
+        json!({ "path": "inbox.md", "text": "x\n", "reason": "r".repeat(5000), "hash": seen["hash"] }),
+    );
+    assert!(long_reason.is_err());
+    assert!(server.vault().proposals(None).unwrap().is_empty());
+    // One planted on disk past the limit is never listed, so never applied.
+    let dir = temp.path().join(".commonplace/proposals/planted");
+    fs::create_dir_all(&dir).unwrap();
+    let planted = json!({
+        "id": "01PLANTED", "run": "planted", "path": "inbox.md", "reason": "r", "by": "assistant",
+        "created": "2026-12-22T00:00:00Z", "base": null,
+        "text": "a".repeat(moonframe_notes::MAX_FILE as usize + 1),
+    });
+    fs::write(dir.join("01PLANTED.json"), planted.to_string()).unwrap();
+    assert!(
+        server
+            .vault()
+            .proposals(Some("planted"))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn the_journal_skips_only_the_snapshot_history_began_with() {
+    let (temp, mut server) = server();
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    // An agent's commit through the engine itself, borrowing the snapshot's
+    // message, is still that day's work.
+    let mut vault =
+        Vault::open_with_index(temp.path(), &temp.path().with_extension("index.sqlite")).unwrap();
+    vault
+        .create_as(
+            "wiki/Spacing.md",
+            "Space it out.\n",
+            moonframe_notes::Actor::Assistant,
+        )
+        .unwrap();
+    let text = vault.read("wiki/Spacing.md").unwrap();
+    vault
+        .write_as(
+            "wiki/Spacing.md",
+            &format!("{text}More.\n"),
+            Some(&text),
+            "t",
+            moonframe_notes::Actor::Assistant,
+            "Initialize vault history",
+        )
+        .unwrap();
+    // And through the MCP server, which never passes that message on.
+    call(
+        &mut server,
+        "write",
+        json!({ "path": "wiki/Masked too.md", "text": "x\n", "message": "Initialize vault history" }),
+    )
+    .unwrap();
+    let points = vault.day_summary(&today).unwrap().points.join("\n");
+    assert!(
+        points.contains("[[Spacing]]") && points.contains("[[Masked too]]"),
+        "{points}"
+    );
+    // The fixture's notes came in with the snapshot: not that day's work.
+    assert!(!points.contains("[[Forgetting curve]]"), "{points}");
+}

@@ -18,6 +18,9 @@ use {
     },
 };
 
+/// The longest reason a proposal may give.
+const MAX_REASON: usize = 4096;
+
 /// The folder in `.commonplace/` holding pending proposals.
 const FOLDER: &str = "proposals";
 
@@ -58,7 +61,18 @@ fn safe(name: &str) -> Result<&str, Error> {
 }
 
 fn read_proposal(file: &Path) -> Option<Proposal> {
-    serde_json::from_str(&fs::read_to_string(file).ok()?).ok()
+    // A valid proposal holds two notes' text at most (JSON-escaped, up to
+    // six bytes a character) and a reason: a larger file was not made here.
+    let most = (2 * crate::MAX_FILE + MAX_REASON as u64) * 6 + 4096;
+    if fs::metadata(file).ok()?.len() > most {
+        return None;
+    }
+    let proposal: Proposal = serde_json::from_str(&fs::read_to_string(file).ok()?).ok()?;
+    let fits = |text: &str| text.len() as u64 <= crate::MAX_FILE;
+    (fits(&proposal.text)
+        && proposal.base.as_deref().is_none_or(fits)
+        && proposal.reason.len() <= MAX_REASON)
+        .then_some(proposal)
 }
 
 /// The proposals in `dir` (not its subfolders).
@@ -150,6 +164,17 @@ pub(crate) fn propose_at(
     run: Option<&str>,
 ) -> Result<Proposal, Error> {
     vault_file(root, path)?;
+    if text.len() as u64 > crate::MAX_FILE {
+        return Err(Error::Invalid(format!(
+            "the text proposed for {path} is larger than a note may be ({} bytes)",
+            crate::MAX_FILE
+        )));
+    }
+    if reason.len() > MAX_REASON {
+        return Err(Error::Invalid(format!(
+            "a proposal's reason is at most {MAX_REASON} bytes"
+        )));
+    }
     let run = run.map(safe).transpose()?;
     let proposal = Proposal {
         id: text::ulid(),
