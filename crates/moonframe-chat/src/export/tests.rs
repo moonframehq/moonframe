@@ -37,8 +37,8 @@ fn a_chat_is_exported_with_its_note_tools_pictures_and_files() {
         created: 5,
         session: None,
         transcript: Some(transcript(json!([
-            { "id": 1, "kind": { "type": "user", "files": 1,
-                "text": format!("{}\n\u{1f4ce} {}", moonframe_chat_view::frame("Be kind", "Run it"), sent.display()) } },
+            { "id": 1, "kind": { "type": "user", "files": 2, "note": "recalled",
+                "text": format!("{}\n\u{1f4ce} {}\n\u{1f4ce} ~/notes.txt", moonframe_chat_view::frame("Be kind", "Run it"), sent.display()) } },
             { "id": 2, "kind": { "type": "tool", "call_id": "c", "title": "`cargo run`",
                 "kind": "execute", "status": "failed",
                 "content": [{ "type": "text", "text": "no such ```file```" }] } },
@@ -61,16 +61,19 @@ fn a_chat_is_exported_with_its_note_tools_pictures_and_files() {
     assert!(file("README.md").starts_with("# Run it\n"));
     assert!(file("README.md").contains("A Run button"));
     assert!(file("README.md").contains("`attachments/1-plan.txt`"));
+    assert!(file("README.md").contains("attachments/2-notes.txt (its folder is not known)"));
     assert_eq!(file("brief.md"), "Be kind");
     let chat = file("chat.md");
     assert!(chat.contains("Run it") && !chat.contains("Be kind"));
     assert!(chat.contains("execute, failed") && chat.contains("````\nno such ```file```\n````"));
     assert_eq!(file("images/1.png"), "hello");
     assert!(file("transcript.json").contains("images/1.png"));
+    assert!(!file("transcript.json").contains("recalled"));
     assert_eq!(file("attachments/1-plan.txt"), "the plan");
     // Not a window's folder, so nothing else in it is taken.
     assert!(!files.iter().any(|(name, _)| name.starts_with("window/")));
-    assert!(!to.with_extension("zip.partial").exists());
+    // Nothing half written is left beside it.
+    assert_eq!(std::fs::read_dir(to.parent().unwrap()).unwrap().count(), 1);
 }
 
 #[test]
@@ -118,16 +121,31 @@ fn claudes_record_keeps_the_conversation_and_not_the_account() {
             { "type": "thinking", "thinking": "hm", "signature": "zzz" },
             { "type": "tool_use", "name": "Bash", "input": { "command": "ls" } } ] } }),
         json!({ "type": "user", "message": { "content": [
-            { "type": "tool_result", "content": "a.txt" }] } }),
+            { "type": "tool_result", "tool_use_id": "u", "content": [
+                { "type": "text", "text": "a.txt<system-reminder>my rules</system-reminder> b.txt" },
+                { "type": "image", "source": { "data": "pixels" } } ] },
+            { "type": "text", "text": "<sheprd sum=\"1\">recalled</sheprd>" },
+            { "type": "text", "text": "<system-reminder>never ended" },
+            { "type": "novelty", "secret": "new field" } ] } }),
+        json!({ "type": "user", "isMeta": true, "message": { "content": "a skill of mine" } }),
     ]
     .map(|line| line.to_string())
     .join("\n");
     let kept = session::conversation(&record);
     assert_eq!(kept.lines().count(), 3);
-    for there in ["\"ls\"", "a.txt", "hm"] {
+    for there in ["\"ls\"", "a.txt b.txt", "hm"] {
         assert!(kept.contains(there), "{there}");
     }
-    for gone in ["me@example.com", "zzz"] {
+    for gone in [
+        "me@example.com",
+        "zzz",
+        "my rules",
+        "recalled",
+        "never ended",
+        "pixels",
+        "new field",
+        "a skill of mine",
+    ] {
         assert!(!kept.contains(gone), "{gone}");
     }
     assert_eq!(session::brief(&kept).as_deref(), Some("Be kind"));
@@ -149,12 +167,32 @@ fn the_home_folder_and_keys_are_hidden() {
         clean("keys start with ghp_ there"),
         "keys start with ghp_ there"
     );
-    let (dashes, kind) = ("-----", "PRIVATE KEY");
-    let file = format!("a {dashes}BEGIN {kind}{dashes}\nabc\n{dashes}END {kind}{dashes} b");
-    assert_eq!(
-        clean(&file),
-        format!("a {dashes}BEGIN {kind}{dashes}[hidden]{dashes}END {kind}{dashes} b")
-    );
+}
+
+#[test]
+fn private_keys_are_hidden_whole_or_cut_short() {
+    let clean = |text: &str| clean::text(text, None);
+    let line = |edge: &str, kind: &str| format!("-----{edge} {kind}-----");
+    for kind in ["PRIVATE KEY", "RSA PRIVATE KEY", "PGP PRIVATE KEY BLOCK"] {
+        let (begin, end) = (line("BEGIN", kind), line("END", kind));
+        assert_eq!(
+            clean(&format!("a {begin}\nabc\nd+/=\n{end} b")),
+            format!("a {begin}[hidden]{end} b")
+        );
+        assert_eq!(
+            clean(&format!("{begin}\nabc\nd+/")),
+            format!("{begin}[hidden]")
+        );
+        // In JSON the text around it stays whole, a quote in it too.
+        for after in [r#"", "b": 1}"#, r#"\" said", "b": 1}"#] {
+            assert_eq!(
+                clean(&format!(r#"{{"a": "{begin}\nabc{after}"#)),
+                format!(r#"{{"a": "{begin}[hidden]{after}"#)
+            );
+        }
+    }
+    let public = format!("{}\nabc\n", line("BEGIN", "PUBLIC KEY"));
+    assert_eq!(clean(&public), public);
 }
 
 #[test]
@@ -172,4 +210,22 @@ fn a_shared_file_is_named_after_its_chat() {
     assert_eq!(file_name("Plan: a trip/../x…"), "Plan a trip x.zip");
     assert_eq!(file_name("../.."), "Chat.zip");
     assert!(file_name(&"é".repeat(500)).chars().count() < 70);
+}
+
+#[test]
+fn exports_to_one_file_at_once_leave_it_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("chat.zip");
+    std::thread::scope(|scope| {
+        for at in 0..8 {
+            let to = &to;
+            scope.spawn(move || {
+                let mut files = Files::default();
+                files.text("chat.md", &format!("{at}").repeat(200_000));
+                files.zip(to).unwrap();
+            });
+        }
+    });
+    assert_eq!(read(&to)[0].1.len(), 200_000);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 }

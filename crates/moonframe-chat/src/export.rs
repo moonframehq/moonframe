@@ -31,6 +31,7 @@ use {
         fs,
         io::{self, Write as _},
         path::{Path, PathBuf},
+        sync::atomic::{AtomicU64, Ordering},
         thread,
     },
     zip::{ZipWriter, write::SimpleFileOptions},
@@ -72,13 +73,6 @@ pub(crate) fn start(
         return Err(format!("a note is at most {MAX_NOTE} bytes"));
     }
     let title = text("title").unwrap_or_default().trim();
-    let to = match text("to").map(PathBuf::from) {
-        Some(to) if !to.is_absolute() => return Err("`to` is a whole path".to_owned()),
-        Some(to) => to,
-        None => moonframe_packages::paths::shared()
-            .join("chats")
-            .join(file_name(title)),
-    };
     let shows = text("to").is_some() && message.get("show") == Some(&Value::Bool(true));
     let source = {
         let state = lock(shared);
@@ -87,6 +81,15 @@ pub(crate) fn start(
             .filter(|chat| chat.owner == owner)
             .ok_or("no such chat")?;
         Source::of(chat, title, note)
+    };
+    let to = match text("to").map(PathBuf::from) {
+        Some(to) if !to.is_absolute() => return Err("`to` is a whole path".to_owned()),
+        Some(to) => to,
+        None => moonframe_packages::paths::shared()
+            .join("chats")
+            // Its own folder: chats may share a title.
+            .join(id)
+            .join(file_name(title)),
     };
     let reply = message
         .get("id")
@@ -217,10 +220,13 @@ impl Files {
         if let Some(dir) = to.parent() {
             fs::create_dir_all(dir)?;
         }
-        let partial = to.with_extension("zip.partial");
+        // Its own, as the same file may be asked for twice at once.
+        static WRITTEN: AtomicU64 = AtomicU64::new(0);
+        let count = WRITTEN.fetch_add(1, Ordering::Relaxed);
+        let partial = to.with_extension(format!("{}-{count}.partial", std::process::id()));
         let written = (|| {
             let mut options = fs::OpenOptions::new();
-            options.write(true).create(true).truncate(true);
+            options.write(true).create_new(true);
             #[cfg(unix)]
             std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
             let mut zip = ZipWriter::new(options.open(&partial)?);
@@ -261,8 +267,7 @@ impl Source {
         let mut files = Files::default();
         let mut brief = own.as_deref().and_then(session::brief);
         if let Some(transcript) = &mut self.transcript {
-            // The user's own setup, which says nothing about the chat.
-            transcript.commands.clear();
+            private(transcript);
             pictures(transcript, &mut files);
             attachments(transcript, &mut files);
             files.text("chat.md", &pages::chat(transcript));
@@ -354,6 +359,20 @@ impl Source {
     }
 }
 
+/// Leaves out what is the user's setup and not the chat: their commands, and
+/// Sheprd's notes, which can quote what it recalls of other projects.
+fn private(transcript: &mut Transcript) {
+    transcript.commands.clear();
+    for entry in &mut transcript.entries {
+        if let EntryKind::User {
+            note: Some(note), ..
+        } = &mut entry.kind
+        {
+            *note = format!("(Sheprd's note, {} bytes, left out)", note.len());
+        }
+    }
+}
+
 /// Moves the transcript's pictures into files of their own, leaving their
 /// names in its place.
 fn pictures(transcript: &mut Transcript, files: &mut Files) {
@@ -400,10 +419,18 @@ fn attachments(transcript: &Transcript, files: &mut Files) {
             .rev()
             .filter_map(|line| line.strip_prefix(ATTACHED))
         {
-            let path = Path::new(path.trim());
+            let path = Path::new(path);
             count += 1;
             let name = path.file_name().unwrap_or_default().to_string_lossy();
-            files.copy(format!("attachments/{count}-{name}"), path);
+            let name = format!("attachments/{count}-{name}");
+            // A shortened path would name a file by where the app runs.
+            if path.is_absolute() {
+                files.copy(name, path);
+            } else {
+                files
+                    .left_out
+                    .push(format!("{name} (its folder is not known)"));
+            }
         }
     }
 }

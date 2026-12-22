@@ -27,6 +27,13 @@ pub(super) fn claude(id: &str) -> Option<String> {
     Some(conversation(&fs::read_to_string(path).ok()?))
 }
 
+/// Notes put in what is said by Claude's own program and by Sheprd's: the
+/// user's setup and what it recalls of other projects, not the conversation.
+const NOTES: [(&str, &str); 2] = [
+    ("<system-reminder>", "</system-reminder>"),
+    ("<sheprd ", "</sheprd>"),
+];
+
 /// The messages in `record`, each with only what was said.
 pub(super) fn conversation(record: &str) -> String {
     let mut out = String::new();
@@ -38,14 +45,15 @@ pub(super) fn conversation(record: &str) -> String {
         let Some(kind @ ("user" | "assistant")) = kind else {
             continue;
         };
-        let message = &line["message"];
-        let mut content = message["content"].clone();
-        for part in content.as_array_mut().into_iter().flatten() {
-            if let Some(part) = part.as_object_mut() {
-                part.remove("signature");
-            }
+        // Put there by the program, such as a skill's text.
+        let on = |key: &str| line.get(key) == Some(&Value::Bool(true));
+        if on("isMeta") || on("isCompactSummary") {
+            continue;
         }
-        let mut kept = json!({ "at": line["timestamp"], "from": kind, "content": content });
+        let message = &line["message"];
+        let mut kept = json!({
+            "at": line["timestamp"], "from": kind, "content": said(&message["content"]),
+        });
         for key in ["model", "usage"] {
             if let Some(value) = message.get(key) {
                 kept[key] = value.clone();
@@ -55,6 +63,47 @@ pub(super) fn conversation(record: &str) -> String {
         out.push('\n');
     }
     out
+}
+
+/// A message's or a tool's `content`: its known parts and fields alone, and
+/// no pictures, which the transcript's own files are for.
+fn said(content: &Value) -> Value {
+    match content {
+        Value::String(text) => json!(without_notes(text)),
+        Value::Array(parts) => parts.iter().map(part).collect(),
+        _ => Value::Null,
+    }
+}
+
+fn part(part: &Value) -> Value {
+    let kind = part.get("type").and_then(Value::as_str).unwrap_or_default();
+    let text = |key: &str| without_notes(part.get(key).and_then(Value::as_str).unwrap_or_default());
+    match kind {
+        "text" | "thinking" => json!({ "type": kind, "text": text(kind) }),
+        "tool_use" => json!({
+            "type": kind, "id": part["id"], "name": part["name"], "input": part["input"],
+        }),
+        "tool_result" => json!({
+            "type": kind, "tool_use_id": part["tool_use_id"], "is_error": part["is_error"],
+            "content": said(&part["content"]),
+        }),
+        _ => json!({ "type": kind, "left_out": true }),
+    }
+}
+
+/// `text` without the programs' notes; one with no end goes to the end.
+fn without_notes(text: &str) -> String {
+    let mut text = text.to_owned();
+    for (open, close) in NOTES {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text.as_str();
+        while let Some((before, note)) = rest.split_once(open) {
+            out.push_str(before);
+            rest = note.split_once(close).map_or("", |(_, after)| after);
+        }
+        text = out + rest;
+    }
+    text
 }
 
 /// What the app put before the first prompt in a `conversation`.

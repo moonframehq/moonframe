@@ -25,7 +25,6 @@ const KEYS: &[&str] = &[
 /// The shortest rest of a key: fewer letters are someone writing about one.
 const MIN_KEY: usize = 12;
 
-const BLOCK: (&str, &str) = ("PRIVATE KEY-----", "-----END");
 const HIDDEN: &str = "[hidden]";
 
 pub(super) fn text(text: &str, home: Option<&Path>) -> String {
@@ -79,22 +78,42 @@ fn keys(text: &str, start: &str) -> String {
     out + rest
 }
 
-/// `text` without the insides of private key files.
+/// `text` without the insides of private key files, whole or cut short.
 fn blocks(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(at) = rest.find(BLOCK.0) {
-        let (before, after) = rest.split_at(at + BLOCK.0.len());
+    while let Some(at) = rest.find("-----BEGIN ") {
+        let line = at + "-----BEGIN ".len();
+        // What it holds, to the end of its first line's dashes.
+        let Some((kind, _)) = rest[line..].split_once("-----") else {
+            break;
+        };
+        let (before, after) = rest.split_at(line + kind.len() + "-----".len());
         out.push_str(before);
         rest = after;
-        if let Some(end) = after.find(BLOCK.1) {
+        if kind.contains("PRIVATE KEY") {
             out.push_str(HIDDEN);
-            // Past its own last line, which ends the same as the first.
-            let last = &after[end..];
-            let done = last.find(BLOCK.0).map_or(0, |at| at + BLOCK.0.len());
-            out.push_str(&last[..done]);
-            rest = &last[done..];
+            rest = &after[inside(after)..];
         }
     }
     out + rest
+}
+
+/// How far a key's insides may go in `text`: to its last line, or to a quote,
+/// which ends the text it is in where that is JSON or code. A key cut short
+/// takes the words after it too, rather than leave any of itself.
+fn inside(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'"' | b'\'' | b'`' | b'<' => break,
+            b'-' if text[at..].starts_with("-----") => break,
+            // A line's end in JSON; any other escape may be a quote.
+            b'\\' if matches!(bytes.get(at + 1), Some(b'n' | b'r' | b't')) => at += 2,
+            b'\\' => break,
+            _ => at += 1,
+        }
+    }
+    at
 }
