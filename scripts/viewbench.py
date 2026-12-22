@@ -3,11 +3,12 @@
 
 Opens an example app (or `app`, the starter) several times, each with folders
 and a home of its own, lets it start and settle, and reads its perf log at
-`debug`: how long each mod's update and views took for every message it got,
-how long views ran for each provider publication, and how long each frame
-took to build. Prints medians and minimums per mod, so a change to a mod's
-`view` can state before and after numbers: run it on both versions back to
-back on the same machine. `--seed DIR` copies DIR into each run's home first
+`debug`: for every message a mod got, how long its update took and how long
+the whole message took (the update and every view that ran after it, of any
+mod); for every provider publication, how long the views it woke took; and
+how long each frame took to build. Prints medians and minimums of those whole
+times, never divided per view, so a change to a mod can state before and
+after numbers: run it on both versions back to back on the same machine. `--seed DIR` copies DIR into each run's home first
 (say, a vault as `Commonplace/` for Commonplace). The window must be on screen
 for frames to build (`--foreground`, or a VM); views run either way.
 """
@@ -84,31 +85,34 @@ def run_once(args, out, index):
         app = subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT, cwd=REPO)
         try:
             time.sleep(args.seconds)
+            exited = app.poll()
         finally:
             tabbench.stop(app)
             tabbench.clean_up(env, "auto")
+    if exited is not None:
+        # A partial log would pass for a quicker app: stop rather than mix it in.
+        sys.exit(f"viewbench: run {index + 1} exited ({exited}) before it was measured; see {log_path}")
     return log_path
 
 
 def read(paths):
-    """Per mod: microseconds per view for each message; per provider: per
-    view for each publication; and each frame's build time."""
-    messages, published, frames = {}, {}, []
+    """Microseconds, whole: per mod, its update and the whole of each message
+    it got; per provider, the views each publication woke; each frame."""
+    updates, messages, published, frames = {}, {}, {}, []
     for path in paths:
         with open(path, errors="replace") as log:
             for line in log:
                 line = COLOR.sub("", line)
                 if found := MESSAGE.search(line):
-                    views = int(found.group(3))
-                    took = (micros(found.group(2)) or 0) + (micros(found.group(4)) or 0)
-                    messages.setdefault(found.group(1), []).append(took / max(views, 1))
+                    update = micros(found.group(2)) or 0
+                    updates.setdefault(found.group(1), []).append(update)
+                    messages.setdefault(found.group(1), []).append(update + (micros(found.group(4)) or 0))
                 elif found := PUBLISHED.search(line):
-                    views = int(found.group(2))
-                    if views:
-                        published.setdefault(found.group(1), []).append((micros(found.group(3)) or 0) / views)
+                    if int(found.group(2)):
+                        published.setdefault(found.group(1), []).append(micros(found.group(3)) or 0)
                 elif found := FRAME.search(line):
                     frames.append(micros(found.group(1)) or 0)
-    return messages, published, frames
+    return updates, messages, published, frames
 
 
 def row(name, samples):
@@ -131,15 +135,17 @@ def main():
     for index in range(args.runs):
         print(f"  run {index + 1} of {args.runs}...", file=sys.stderr, flush=True)
         logs.append(run_once(args, out, index))
-    messages, published, frames = read(logs)
+    updates, messages, published, frames = read(logs)
     report = {
+        "updates": [row(name, samples) for name, samples in sorted(updates.items())],
         "messages": [row(name, samples) for name, samples in sorted(messages.items())],
         "published": [row(name, samples) for name, samples in sorted(published.items())],
         "frames": row("frame", frames) if frames else None,
     }
     (out / "views.json").write_text(json.dumps(report, indent=2) + "\n")
     table = [("", "count", "median", "min")]
-    for kind, rows in (("message to", report["messages"]), ("provider", report["published"])):
+    kinds = (("update of", report["updates"]), ("message to", report["messages"]), ("provider", report["published"]))
+    for kind, rows in kinds:
         for entry in rows:
             table.append((f"{kind} {entry['name']}", str(entry["count"]), f"{entry['median_us']}µs", f"{entry['min_us']}µs"))
     if report["frames"]:
@@ -150,7 +156,8 @@ def main():
         print("  ".join(cell.ljust(width) if column == 0 else cell.rjust(width) for column, (cell, width) in enumerate(zip(line, widths))))
         if index == 0:
             print("  ".join("-" * width for width in widths))
-    print(f"\nPer view, over {args.runs} runs of {args.seconds:g} s. Logs and views.json in {out}")
+    print(f"\nWhole times over {args.runs} runs of {args.seconds:g} s: a message counts its update and every view")
+    print(f"that ran after it, of any mod. Logs and views.json in {out}")
 
 
 if __name__ == "__main__":
