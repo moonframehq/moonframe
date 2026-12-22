@@ -103,18 +103,10 @@ local function build(props)
 		end
 	end
 
-	local card = ui.column {
-		width = 620,
-		max_height = 680,
+	local content = ui.column {
+		grow = true,
+		max_height = 640,
 		gap = "none",
-		style = {
-			background = "settings-window",
-			radius = 14,
-			border = "all",
-			border_color = "foreground/14",
-			shadow = "large",
-			clip = true,
-		},
 		ui.row {
 			height = 48,
 			shrink = false,
@@ -142,9 +134,19 @@ local function build(props)
 		open = props.open == true,
 		backdrop = true,
 		place = "center",
+		width = 620,
 		dismiss = "shortcuts-close",
 		keys = if toggle_key then { [toggle_key] = "shortcuts-close" } else nil,
-		content = card,
+		style = {
+			background = "settings-window",
+			padding = 0,
+			radius = 14,
+			border = "all",
+			border_color = "foreground/14",
+			shadow = "large",
+			clip = true,
+		},
+		content = content,
 	}
 end
 
