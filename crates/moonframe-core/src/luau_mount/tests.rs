@@ -142,6 +142,30 @@ fn a_view_past_its_element_budget_is_refused() {
 }
 
 #[test]
+fn a_view_naming_one_long_text_many_times_is_refused_while_read() {
+    // 300 copies of 400 KB would be 120 MB in Rust, from 400 KB in Luau.
+    let (_, outcomes) = load(&viewing(
+        r#"local s = string.rep("x", 400000) local rows = {} for i = 1, 300 do rows[i] = ui.markdown(s) end return ui.column(rows)"#,
+    ));
+    let error = drawn(&outcomes).unwrap_err();
+    assert!(error.contains("bytes of text"), "{error}");
+    // One copy is within it.
+    let (_, outcomes) = load(&viewing(
+        r#"return ui.column { ui.markdown(string.rep("x", 400000)) }"#,
+    ));
+    assert!(drawn(&outcomes).is_ok());
+}
+
+#[test]
+fn an_input_cannot_be_a_browsers_address_bar() {
+    let (_, outcomes) = load(&viewing(
+        r#"return ui.input { browser = "main", to = "host", value = "https://example.com" }"#,
+    ));
+    let error = drawn(&outcomes).unwrap_err();
+    assert!(error.contains("address bar"), "{error}");
+}
+
+#[test]
 fn it_sees_no_app_data_and_no_way_to_load_code() {
     let (_, outcomes) = load(&viewing(
         r#"return ui.text(table.concat({ tostring(next(app)), type(require), type(loadstring), type(os), type(io), type(getfenv) }, ","))"#,

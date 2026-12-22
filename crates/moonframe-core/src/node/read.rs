@@ -415,9 +415,11 @@ impl Tree<'_> {
 
     fn count(&mut self, cx: &Cx) -> Result<(), Error> {
         self.nodes += 1;
-        if self.nodes > MAX_NODES {
+        let most = crate::read::limit::nodes(MAX_NODES);
+        if self.nodes > most {
             self.halted = true;
-            return Err(cx.fail(format!("more than {MAX_NODES} elements")));
+            crate::read::limit::exceeded();
+            return Err(cx.fail(format!("more than {most} elements")));
         }
         if cx.depth() >= MAX_DEPTH {
             self.halted = true;

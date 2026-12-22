@@ -133,6 +133,11 @@ impl Workspace {
                 break;
             }
             let to = self.resolve(&from, &to);
+            // A mod's returned send to a component it drew.
+            if crate::luau_mount::is_key(&to) {
+                self.luau_message(&from, &to, msg);
+                continue;
+            }
             if self.kept_in_preview(&from, &to) {
                 continue;
             }

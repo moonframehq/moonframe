@@ -354,7 +354,7 @@ impl Budget {
         if self.bytes > MAX_BYTES {
             return Err(cx.fail(format!("more than {MAX_BYTES} bytes of text")));
         }
-        Ok(())
+        crate::read::limit::spend(bytes, cx)
     }
 
     fn list(&mut self, table: &Table, cx: &Cx, depth: usize) -> Result<Data, Error> {

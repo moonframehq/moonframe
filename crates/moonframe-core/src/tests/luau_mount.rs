@@ -29,6 +29,7 @@ return mod {{
   update = function(state, msg)
     if msg.kind == "picked" then state.picked = tostring(msg.data.n) end
     if msg.kind == "ran" then state.hash = msg.hash end
+    if msg == "poke" then return state, {{ send "host/luau:c" "add" }} end
     return state
   end,
   view = function(state)
@@ -130,6 +131,52 @@ fn an_approved_hash_runs_and_its_controls_reach_only_the_component() {
     workspace.send("shell", key, "add".into());
     workspace.send("host", key, "add".into());
     settle(&mut workspace, |workspace| shows(workspace) == "n=2");
+    // And a send it returns from its update reaches it too.
+    workspace.send("host", "host", "poke".into());
+    settle(&mut workspace, |workspace| shows(workspace) == "n=3");
+}
+
+#[test]
+fn a_component_shown_on_frames_without_loads_stays_the_most_recent() {
+    let dir = app(&[("host", &host(", trusted = true"))]);
+    let mut workspace = Workspace::open(dir.path(), false);
+    let (_, mount) = parts(&workspace);
+    workspace.luau("host", &mount);
+    settle(&mut workspace, |workspace| shows(workspace) == "n=0");
+    workspace.dispatch("host/luau:c", &Action::Send {
+        to: None,
+        msg: "add".into(),
+    });
+    settle(&mut workspace, |workspace| shows(workspace) == "n=1");
+    // 63 hidden components fill the slots, each shown once and then not;
+    // the host's stays shown on every frame after, with nothing to load.
+    // They fail to load, so none runs on the worker other tests share.
+    let broken = LuauMount {
+        source: "return 1".into(),
+        hash: source_hash("return 1"),
+        ..mount.clone()
+    };
+    for id in 0..63 {
+        let other = LuauMount {
+            id: format!("hidden{id}"),
+            ..broken.clone()
+        };
+        workspace.luau("other", &other);
+        workspace.luau_after_frame();
+        workspace.luau("host", &mount);
+        assert!(!workspace.luau_after_frame());
+    }
+    // A 65th forgets the one shown longest ago, a hidden one.
+    workspace.luau("other", &LuauMount {
+        id: "new".to_owned(),
+        ..broken
+    });
+    workspace.luau_after_frame();
+    assert_eq!(
+        shows(&workspace),
+        "n=1",
+        "the shown component kept its state"
+    );
 }
 
 #[test]

@@ -45,6 +45,9 @@ pub(crate) const INTERRUPTS: u64 = 200_000;
 pub(crate) const MEMORY: usize = 2 * 1024 * 1024;
 /// Elements one view may draw.
 pub(crate) const MAX_NODES: usize = 400;
+/// Bytes of text one view may copy out of Luau, counting each time it names
+/// a string.
+pub(crate) const MAX_VIEW_TEXT: usize = 512 * 1024;
 /// Bytes of what one send to `parent` may carry, as [`Data`] counts them.
 pub(crate) const MAX_DATA: usize = 8 * 1024;
 /// Components one workspace keeps; showing another forgets the one used
@@ -209,17 +212,23 @@ impl Mounts {
         }
     }
 
-    /// Starts the loads the last frame asked for, with `sheet` to read what
-    /// they draw against.
-    pub(crate) fn after_frame(&mut self, sheet: &Stylesheet) {
+    /// Notes which components the last frame showed, and starts the loads
+    /// it asked for, with `sheet` to read what they draw against; true when
+    /// it asked for any. Every frame, so [`Slot::used`] is the last frame
+    /// that showed each.
+    pub(crate) fn after_frame(&mut self, sheet: &Stylesheet) -> bool {
         self.ticks += 1;
         let shown = std::mem::take(self.shown.get_mut());
-        for slot in self.slots.values_mut().flat_map(BTreeMap::values_mut) {
-            if shown.contains(&slot.key) {
-                slot.used = self.ticks;
+        if !shown.is_empty() {
+            for slot in self.slots.values_mut().flat_map(BTreeMap::values_mut) {
+                if shown.contains(&slot.key) {
+                    slot.used = self.ticks;
+                }
             }
         }
-        for request in std::mem::take(self.requests.get_mut()) {
+        let requests = std::mem::take(self.requests.get_mut());
+        let asked = !requests.is_empty();
+        for request in requests {
             match request {
                 Request::Load { owner, mount } => self.load(owner, *mount, sheet),
                 Request::Send { owner, id, send } => {
@@ -229,11 +238,7 @@ impl Mounts {
                 },
             }
         }
-    }
-
-    /// Whether drawing asked for something only [`Self::after_frame`] does.
-    pub(crate) fn wants_frame_work(&self) -> bool {
-        !self.requests.borrow().is_empty()
+        asked
     }
 
     fn slot_mut(&mut self, owner: &str, id: &str) -> Option<&mut Slot> {

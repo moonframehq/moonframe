@@ -9,7 +9,7 @@ use {
 /// Refuses a tree over [`MAX_NODES`] elements, or one holding an element
 /// that reaches past the component: a shell, a page, a file or a remote
 /// image, another mod, a region, a host view, or a list (whose rows the
-/// host asks the mod for).
+/// host asks the mod for), or an input that is a browser's address bar.
 pub(super) fn tree(node: &Node) -> Result<(), String> {
     let mut count = 0;
     walk(node, &mut count)
@@ -41,6 +41,11 @@ fn walk(node: &Node, count: &mut usize) -> Result<(), String> {
         Node::Overlay(overlay) => walk(&overlay.content, count),
         Node::Markdown(markdown) if markdown.images => {
             Err("a ui.luau component's markdown shows no images".to_owned())
+        },
+        // An address bar loads pages in its `ui.browser`, wherever `to`
+        // points, before any message is checked.
+        Node::Input(input) if input.browser.is_some() => {
+            Err("a ui.luau component's input is no browser's address bar".to_owned())
         },
         Node::Text(_)
         | Node::Button(_)

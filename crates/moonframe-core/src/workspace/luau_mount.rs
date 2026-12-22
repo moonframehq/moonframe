@@ -17,14 +17,11 @@ impl Workspace {
         self.luau.show(owner, mount)
     }
 
-    /// Starts what the last frame's `ui.luau` components asked for; true
-    /// when there was any.
+    /// Notes which `ui.luau` components the last frame showed and starts
+    /// what they asked for; true when there was any. Call it after every
+    /// frame.
     pub fn luau_after_frame(&mut self) -> bool {
-        if !self.luau.wants_frame_work() {
-            return false;
-        }
-        self.luau.after_frame(&self.stylesheet);
-        true
+        self.luau.after_frame(&self.stylesheet)
     }
 
     /// Called from the worker thread when a component drew or sent: the

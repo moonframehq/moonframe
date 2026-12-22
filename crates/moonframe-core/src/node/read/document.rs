@@ -135,6 +135,7 @@ impl Read for Html {
         if text.as_bytes().len() > MAX_HTML {
             return Err(cx.fail(format!("longer than {MAX_HTML} bytes")));
         }
+        crate::read::limit::spend(text.as_bytes().len(), cx)?;
         Ok(Self(text.to_string_lossy()))
     }
 }
