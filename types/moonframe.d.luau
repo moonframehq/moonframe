@@ -7946,6 +7946,7 @@ type UseSelfDockProps = {
 }
 type UseSeriesChartSeries = any
 type UseSeriesChartLabel = any
+type UseSeriesChartBand = any
 type UseSeriesChartProps = {
 	read series: { UseSeriesChartSeries },
 	read width: number?,
@@ -7960,6 +7961,7 @@ type UseSeriesChartProps = {
 	read event: string?,
 	read to: string?,
 	read legend: boolean?,
+	read bands: { UseSeriesChartBand }?,
 }
 type UseSettingsNavItem = any
 type UseSettingsNavGroup = any

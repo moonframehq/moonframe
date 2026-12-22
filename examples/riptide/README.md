@@ -102,6 +102,25 @@ outside this check.
   content within the connected engine before deleting files, moving storage
   or renaming a file. It cannot see other clients using the same files.
 
+## Options and the queue
+
+- The **Options** tab under the list sets the selected torrent's speed
+  limits, share limits (each global, none or its own) and what happens on
+  reaching them (stop or super seeding: Riptide never removes a torrent on
+  its own), download order (in order, first and last pieces first), super
+  seeding and force start. With rows checked it applies to all of them.
+- A share limit that stops torrents is refused, with the reason, while it
+  could stop one before its trackers' rule (below) is met; on the native
+  engine a limit reached on a protected torrent waits, and **Removal
+  review** shows it held. Each limit fires once, and a restart does not
+  fire it again.
+- **Settings → Queue and share limits** turns queueing on and sets how many
+  torrents download, seed and run at once, and the global share limits.
+  Unfinished torrents then get a place in the `#` column; **Queued** filters
+  the ones waiting. Move them with the toolbar's queue button or **Move in
+  queue…** on a row's right-click menu.
+- The Add dialog can ask for the first and last pieces first.
+
 ## Tracker rules and seeding
 
 Open **View → Trackers** (⌘2) and click a tracker to set a minimum ratio,

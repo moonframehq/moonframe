@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use {
-    moonframe_libtorrent::{Engine, Settings, Tune, available},
+    moonframe_libtorrent::{Engine, Queue, Settings, Tune, available},
     std::{env, fs, thread, time::Duration},
 };
 
@@ -24,6 +24,7 @@ fn settings(state: &std::path::Path) -> Settings {
         proxy_host: String::new(),
         proxy_port: 0,
         tuning: Vec::new(),
+        queue: Queue::default(),
     }
 }
 

@@ -131,6 +131,10 @@ return mod<<State>> {
 		if status.problem then
 			table.insert(left, { icon = "triangle-alert", text = "Engine error", tone = "danger", tooltip = status.problem })
 		end
+		local fixes = torrent.fixes and torrent.fixes.count or 0
+		if fixes > 0 then
+			table.insert(left, { icon = "wrench", text = `{fixes} to fix`, tone = "warning", tooltip = "What to fix", msg = { page = "fixes" }, to = "provider:torrent" })
+		end
 		table.insert(left, { icon = "network", text = `DHT {status.dht} nodes`, tone = "muted" })
 		table.insert(left, { icon = "server", text = `{engine.name} {engine.version}`, tone = "muted", tooltip = engine.url })
 		local bar = status_bar {

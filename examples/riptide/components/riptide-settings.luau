@@ -23,7 +23,8 @@ type Setting = {
 	words: string?,
 }
 
-type Section = { title: string, description: string?, rows: { Setting }?, note: string? }
+-- `opens`: a button for settings another dialog keeps, with what it sends.
+type Section = { title: string, description: string?, rows: { Setting }?, note: string?, opens: { label: string, to: string, msg: any }? }
 
 type Page = {
 	id: string,
@@ -86,8 +87,8 @@ local ENGINE: { Page } = {
 				{ key = "encryption", title = "Encryption", control = "choice", options = ENCRYPTION, description = "Require refuses peers that cannot encrypt." },
 				{ key = "anonymous_mode", title = "Anonymous mode", description = "Always off: private trackers ban clients that hide their name and port." },
 			} },
-			-- Phase 1 adds queueing and share limits here.
-			{ title = "Queueing and share limits", note = "Queueing and share limits come with per-torrent options." },
+			{ title = "Queueing and share limits", note = "How many torrents run at once, and when seeding stops. The dialog opens in the main window.",
+				opens = { label = "Queue and share limits", to = "toolbar", msg = { panel = "queueing" } } },
 		} },
 	{ id = "downloads", label = "Downloads", icon = "download",
 		about = "Where torrents are saved and how their files are laid out.",
@@ -226,6 +227,11 @@ local function sections(page: Page, settings: any, query: string?): { any }
 		end
 		if #rows > 0 then
 			table.insert(out, { title = if query then `{page.label} · {section.title}` else section.title, description = section.description, rows = rows })
+		elseif section.opens and (not query or string.find(string.lower(section.title), query, 1, true)) then
+			local opens = section.opens
+			table.insert(out, { title = section.title, description = section.note, rows = {
+				{ title = opens.label, control = ui.button { "Open…", small = true, variant = "outline", msg = opens.msg, to = opens.to } },
+			} })
 		elseif section.note and not query then
 			table.insert(out, { title = section.title, description = section.note })
 		end

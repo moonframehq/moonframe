@@ -8,10 +8,14 @@
 
 // keep-sorted start
 mod delta;
+mod details;
 mod feeds;
 mod files;
+mod option_routes;
+mod options;
 mod preferences;
 mod routes;
+mod share;
 mod store;
 mod tuning;
 // keep-sorted end
@@ -19,7 +23,7 @@ mod tuning;
 use {
     crate::qbit::Failure,
     moonframe_libtorrent::{Engine, Settings, Status},
-    serde_json::{Map, Value, json},
+    serde_json::{Value, json},
     std::{
         collections::BTreeMap,
         env,
@@ -29,6 +33,9 @@ use {
     },
     store::Store,
 };
+
+#[cfg(test)]
+mod bench;
 
 /// Riptide's version, as trackers see it in the peer ID and User-Agent.
 const VERSION: &str = "0.1.0";
@@ -43,6 +50,7 @@ const RESUME: Duration = Duration::from_secs(60);
 
 pub(crate) struct Native {
     feeds: feeds::Feeds,
+    options: options::Options,
     engine: Engine,
     store: Store,
     file: PathBuf,
@@ -52,6 +60,11 @@ pub(crate) struct Native {
     trackers_at: Option<Instant>,
     saved_at: Instant,
     problems: Vec<String>,
+    /// Share limits the last sync found reached (`share.rs`).
+    share_due: Vec<(String, &'static str)>,
+    /// Torrents to give first and last pieces priority once their metadata
+    /// comes (a magnet's, or any after a restart).
+    first_last_due: Vec<String>,
     dormant: bool,
     /// When the blocklist last could not be read: tried again until it can.
     filter_failed: Option<Instant>,
@@ -65,9 +78,12 @@ impl Native {
         let home = env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         let file = folder.join("native.json");
         let store = Store::load(&file, &home.join("Downloads").join("Riptide"));
-        let engine = Engine::start(&settings(&store, &folder.join("resume")), dormant)?;
+        let options = options::Options::load(folder);
+        let engine = Engine::start(&settings(&store, &options, &folder.join("resume")), dormant)?;
         let mut native = Self {
             feeds: feeds::Feeds::open(folder.join("rss.json"))?,
+            first_last_due: options.first_last(),
+            options,
             engine,
             store,
             file,
@@ -76,6 +92,7 @@ impl Native {
             trackers_at: None,
             saved_at: Instant::now(),
             problems: Vec::new(),
+            share_due: Vec::new(),
             dormant,
             filter_failed: None,
         };
@@ -83,9 +100,11 @@ impl Native {
         Ok(native)
     }
 
-    /// Give libtorrent the banned peers and the blocklist.
+    /// Give libtorrent its one IP filter: the peers banned from the details
+    /// pane (`banned.json`), the settings' banned addresses and blocklist.
     fn filter(&mut self) {
-        let (ranges, problem) = self.store.tuning.blocked();
+        let (mut ranges, problem) = self.store.tuning.blocked();
+        ranges.extend(self.banned().into_iter().map(|ip| (ip.clone(), ip)));
         self.engine.set_ip_filter(&ranges);
         // Said once, not at every retry.
         if self.filter_failed.is_none() {
@@ -109,14 +128,20 @@ impl Native {
         if self.dormant {
             self.activate();
         }
-        self.engine
-            .bound(&settings(&self.store, &self.file.with_file_name("resume")))
+        self.engine.bound(&settings(
+            &self.store,
+            &self.options,
+            &self.file.with_file_name("resume"),
+        ))
     }
 
     fn activate(&mut self) {
         self.dormant = false;
-        self.engine
-            .apply(&settings(&self.store, &self.file.with_file_name("resume")));
+        self.engine.apply(&settings(
+            &self.store,
+            &self.options,
+            &self.file.with_file_name("resume"),
+        ));
     }
 
     fn apply(&mut self) {
@@ -142,6 +167,7 @@ impl Native {
             self.engine.save_changed();
             self.saved_at = Instant::now();
         }
+        self.apply_first_last();
     }
 
     fn read_trackers(&mut self, statuses: &[Status]) {
@@ -236,6 +262,11 @@ impl Native {
                 .map_err(|problem| Failure::Refused(415, problem))?;
             added.push(hash);
         }
+        if field("firstLastPiecePrio") == "true" {
+            for hash in &added {
+                self.first_last(hash, true);
+            }
+        }
         if check_only {
             for hash in &added {
                 self.engine.check_then_stop(hash);
@@ -318,28 +349,11 @@ impl Native {
             })
             .collect()
     }
-
-    fn peers_of(&self, hash: &str) -> Value {
-        let peers: Map<String, Value> = self
-            .engine
-            .peers(hash)
-            .into_iter()
-            .map(|p| {
-                let key = format!("{}:{}", p.ip, p.port);
-                let value = json!({
-                    "ip": p.ip, "port": p.port, "client": p.client, "progress": p.progress,
-                    "dl_speed": p.down, "up_speed": p.up, "flags": p.flags, "connection": "BT", "country_code": "",
-                });
-                (key, value)
-            })
-            .collect();
-        json!({ "peers": peers })
-    }
 }
 
 /// libtorrent's settings from the store: bound to the interface when one
 /// is set, for listening and for every outgoing connection.
-fn settings(store: &Store, resume: &Path) -> Settings {
+fn settings(store: &Store, options: &options::Options, resume: &Path) -> Settings {
     let port = store.listen_port;
     let (listen, outgoing) = if store.interface.is_empty() {
         (format!("0.0.0.0:{port},[::]:{port}"), String::new())
@@ -373,14 +387,25 @@ fn settings(store: &Store, resume: &Path) -> Settings {
         proxy_host,
         proxy_port,
         tuning: store.tuning.libtorrent(),
+        queue: options.queue(),
     }
 }
 
 /// qBittorrent's word for what a torrent is doing.
 fn state(s: &Status) -> &'static str {
     let done = s.progress >= 1.0;
+    // Started past the queue: libtorrent does not manage it.
+    let forced = !s.options.auto_managed;
     if !s.error.is_empty() {
         return "error";
+    }
+    // Stopped by the queue's limits, not by the user.
+    if s.paused && s.options.auto_managed {
+        return if done {
+            "queuedUP"
+        } else {
+            "queuedDL"
+        };
     }
     if s.paused {
         return if done {
@@ -397,7 +422,10 @@ fn state(s: &Status) -> &'static str {
                 "checkingDL"
             }
         },
+        2 if forced => "forcedMetaDL",
         2 => "metaDL",
+        4 | 5 if forced => "forcedUP",
+        3 if forced => "forcedDL",
         4 | 5 => {
             if s.upload_rate > 0 {
                 "uploading"

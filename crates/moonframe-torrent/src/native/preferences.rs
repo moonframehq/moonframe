@@ -28,6 +28,7 @@ pub(super) fn set(native: &mut Native, form: &Form) -> Result<String, Failure> {
     {
         native.feeds.configure(&preferences)?;
     }
+    native.options.set_preferences(&preferences);
     native.set_preferences(&preferences);
     Ok(String::new())
 }
@@ -46,7 +47,7 @@ pub(super) fn edit_category(native: &mut Native, form: &Form) -> Result<String, 
 
 impl Native {
     pub(super) fn preferences(&self) -> Value {
-        let mut out = json!({
+        let mut all = json!({
             "current_network_interface": self.store.interface,
             "current_interface_address": "",
             "listen_port": self.store.listen_port,
@@ -64,16 +65,15 @@ impl Native {
             "proxy_hostname_lookup": true,
             "rss_processing_enabled": self.feeds.enabled(),
             "rss_auto_downloading_enabled": self.feeds.auto(),
-            "queueing_enabled":false,
-            "max_ratio_enabled":false,
-            "max_seeding_time_enabled":false,
-            "max_inactive_seeding_time_enabled":false,
         });
-        if let (Some(out), Value::Object(tuning)) = (out.as_object_mut(), self.store.tuning.json())
-        {
-            out.extend(tuning);
+        // The queue and the global share limits (native/options.rs).
+        if let Some(map) = all.as_object_mut() {
+            map.extend(self.options.preferences().clone());
+            if let Value::Object(tuning) = self.store.tuning.json() {
+                map.extend(tuning);
+            }
         }
-        out
+        all
     }
 
     fn set_preferences(&mut self, preferences: &Value) {

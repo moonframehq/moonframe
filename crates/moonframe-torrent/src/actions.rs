@@ -54,6 +54,8 @@ pub(crate) struct Add {
     /// The files are already there: seed without checking them.
     pub skip_check: bool,
     pub sequential: bool,
+    /// The first and last pieces of each file first.
+    pub first_last: bool,
     /// The destination selected by the writer, or derived from a verified cross-seed.
     /// Empty: the category's folder, or the engine's own.
     pub save_path: String,
@@ -186,6 +188,7 @@ pub(crate) fn parse(message: &Value, selected: Option<&str>) -> Option<Action> {
                 .get("sequential")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            first_last: value["first_last"] == true,
             save_path: value
                 .get("destination")
                 .and_then(Value::as_str)
@@ -365,6 +368,7 @@ fn add_torrents(client: &mut Client, api: Api, add: &Add) -> Result<String, Fail
         (stopped_key, flag(add.stopped && !add.cross_seed)),
         ("skip_checking", flag(add.skip_check && !add.cross_seed)),
         ("sequentialDownload", flag(add.sequential)),
+        ("firstLastPiecePrio", flag(add.first_last)),
     ];
     if add.cross_seed {
         // Checked, then stopped (qBittorrent 4.5 and later; Riptide's own).

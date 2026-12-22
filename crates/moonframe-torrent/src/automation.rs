@@ -297,6 +297,8 @@ impl Provider {
             && policies.is_current(&self.policies)
         {
             self.automation.last_stop = Some(Instant::now());
+            self.journal
+                .because(&stop, "Stopped: its seeding requirement is met");
             self.act(&Action::Stop(stop));
         }
     }

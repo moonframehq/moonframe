@@ -76,6 +76,12 @@ impl Provider {
             self.change_server(server)
         } else if let Some(value) = message.get("preferences") {
             self.preferences_action(value)
+        } else if let Some(request) = message.get("options") {
+            self.options_action(request)
+        } else if let Some(request) = message.get("queue") {
+            self.queue_action(request)
+        } else if let Some(request) = message.get("queueing") {
+            self.queueing_action(request)
         } else if let Some(action) = message.get("manage") {
             self.client
                 .as_mut()
