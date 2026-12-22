@@ -82,13 +82,15 @@ jobs:
           set -euo pipefail
           [[ $EXPECTED =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$EXPECTED"
+          # The attestations record the run's commit and publish requires
+          # it to be the packaged one.
+          test "$EXPECTED" = "$GITHUB_SHA"
           if [[ $EVENT == workflow_dispatch ]]; then
-            # By hand: exactly main's HEAD, from this very workflow file.
-            test "$EXPECTED" = "$GITHUB_SHA"
+            # By hand: exactly main's HEAD.
             test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
           else
-            # Automatic: main may have moved on since CI passed; the commit
-            # must still be part of main's history.
+            # Automatic: main may have moved on since the run started; the
+            # commit must still be part of main's history.
             status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$EXPECTED...main" --jq .status)
             [[ $status == identical || $status == ahead ]]
           fi
