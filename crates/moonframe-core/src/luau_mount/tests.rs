@@ -208,6 +208,7 @@ fn nothing_it_draws_sends_on_its_own() {
         r##"ui.markdown { "# A", scroll = true, scrolled = "scrolled" }"##,
         r#"ui.overlay { open = true, content = ui.text "over everything" }"#,
         r#"ui.popover { open = true, keys = { escape = "esc" }, content = ui.text "b", ui.text "a" }"#,
+        r#"ui.popover { open = true, content = ui.button { label = "Looks like the page", msg = "go" }, ui.text "a" }"#,
     ] {
         let (_, outcomes) = load(&viewing(&format!("return {body}")));
         let error = drawn(&outcomes).unwrap_err();

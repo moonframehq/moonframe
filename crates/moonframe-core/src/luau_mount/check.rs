@@ -163,15 +163,11 @@ fn on_its_own(node: &Node) -> Option<&'static str> {
                     .then_some("reach_end")
             }
         },
-        // It draws over the whole window, past the block, and its keys and
-        // dismiss hear the person anywhere.
+        // Each draws over the window past the block (a popover in a layer
+        // above every clip), where a click meant for the page would land on
+        // it; and their keys and dismiss hear the person anywhere.
         Node::Overlay(_) => Some("ui.overlay"),
-        Node::Popover(popover) => [
-            (popover.dismiss.is_some(), "dismiss"),
-            (!popover.keys.0.is_empty(), "keys"),
-        ]
-        .into_iter()
-        .find_map(|(uses, what)| uses.then_some(what)),
+        Node::Popover(_) => Some("ui.popover"),
         Node::Input(input) => [
             (input.focus, "focus"),
             (input.blur.is_some(), "blur"),

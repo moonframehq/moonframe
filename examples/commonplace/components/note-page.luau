@@ -364,6 +364,26 @@ local function answered(state: State, id: string, path: string): boolean
 	return false
 end
 
+-- Whether the notes provider takes `watch` in place of a block's queries,
+-- as its limits say: a table of at most `MAX_QUERIES` queries once names
+-- past `MAX_NAME` bytes (which it drops) are left out, or nothing.
+local MAX_QUERIES = 8
+local MAX_NAME = 64
+local function takes(watch: any): boolean
+	if watch == nil then
+		return true
+	elseif type(watch) ~= "table" then
+		return false
+	end
+	local count = 0
+	for name in watch do
+		if type(name) == "string" and #name <= MAX_NAME then
+			count += 1
+		end
+	end
+	return count <= MAX_QUERIES
+end
+
 -- A live block's message, or the notes provider's answer to one: queries
 -- go to the provider, answers back to the block. Opening a note and
 -- changing one only follow a control the person used in the block
@@ -387,9 +407,10 @@ local function live_message(state: State, msg: any, note: any): { any }?
 	if type(data) ~= "table" then
 		return nil
 	elseif data.watch ~= nil then
-		-- Its queries are these now: answers to any others are forgotten.
+		-- Its queries are these now: answers to any others are forgotten,
+		-- once the provider would take them (else it keeps the old ones).
 		local answers: { [string]: { [string]: boolean } }? = if state.seen then state.seen[id] else nil
-		if answers then
+		if answers and takes(data.watch) then
 			for view in answers do
 				if type(data.watch) ~= "table" or data.watch[view] == nil then
 					answers[view] = nil

@@ -321,6 +321,12 @@ return mod {
       return state, { send "parent" { set_prop = { path = state.first, key = "mark", value = "first" } } }
     elseif msg == "last" then
       return state, { send "parent" { set_prop = { path = state.last, key = "mark", value = "last" } } }
+    elseif msg == "too_many" then
+      local watch = {}
+      for n = 1, 9 do watch["q" .. n] = { kind = "types" } end
+      return state, { send "parent" { watch = watch } }
+    elseif msg == "kept" then
+      return state, { send "parent" { set_prop = { path = state.last, key = "mark", value = "kept" } } }
     elseif msg == "other" then
       return state, { send "parent" { watch = { none = { kind = "query", type = "nothing" } } } }
     elseif msg == "again" then
@@ -373,13 +379,25 @@ return mod {
         "the page it shows"
     );
     assert!(!rig_read(&rig, &first).contains("mark"), "the page it left");
-    // Asking something else instead: what the old query named is not its.
     let settle = |rig: &mut Rig| {
         for _ in 0..100 {
             rig.turn();
             std::thread::sleep(Duration::from_millis(2));
         }
     };
+    // Asking more than the provider takes keeps the old queries, and what
+    // they named stays the block's to change.
+    click(&mut rig, "too_many");
+    settle(&mut rig);
+    click(&mut rig, "kept");
+    settle(&mut rig);
+    assert!(
+        [&first, &last]
+            .iter()
+            .any(|book| rig_read(&rig, book).contains("mark: kept")),
+        "a refused watch kept its answers"
+    );
+    // Asking something else instead: what the old query named is not its.
     click(&mut rig, "other");
     settle(&mut rig);
     click(&mut rig, "again");
