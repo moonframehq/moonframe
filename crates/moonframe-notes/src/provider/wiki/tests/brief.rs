@@ -1,0 +1,146 @@
+//! A briefing run (plans/commonplace.md 7.3): the agent writes an HTML
+//! briefing and its companion note, the run is one commit and one log
+//! entry reviewed whole, the briefing's words are found by search, and the
+//! note view sends its HTML for `ui.html`.
+
+use {
+    super::{DAY, start, wiki, write},
+    crate::provider::tests::{ask, view},
+    moonframe_providers::Native,
+    serde_json::{Value, json},
+    std::{fs, thread, time::Duration},
+};
+
+const HTML: &str = "<!doctype html><html><head><style>body{font:14px sans-serif}</style></head><body><h1>Sleep and memory</h1><p>Consolidation happens overnight, see [[Welcome]] and <a href=\"note:Welcome\">this note</a>.</p></body></html>";
+
+const COMPANION: &str = "---\ntype: briefing\nsources:\n  - \"[[Welcome]]\"\nprompt: Brief me on sleep and memory\n---\nHow sleep consolidates memory.\n";
+
+fn paths(record: &Value) -> Vec<&str> {
+    record["pages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["path"].as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn a_briefing_is_one_run_found_by_search_and_shown_as_html() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (mut provider, host, seen) = start(&root);
+
+    let begun = wiki(
+        &mut provider,
+        &host,
+        &seen,
+        json!({ "begin": { "op": "brief", "title": "Sleep and memory" } }),
+    );
+    assert_eq!(begun["ok"], true, "{begun}");
+    let run = begun["run"].as_str().unwrap().to_string();
+    let base = begun["briefing"].as_str().unwrap().to_string();
+    assert_eq!(base, format!("briefings/{DAY}-sleep-and-memory"));
+
+    write(&root, &format!("{base}.html"), HTML);
+    write(&root, &format!("{base}.md"), COMPANION);
+    let finished = wiki(&mut provider, &host, &seen, json!({ "finish": run }));
+    let record = &finished["record"];
+    assert_eq!(record["status"], "review", "{finished}");
+    assert_eq!(record["warnings"], json!([]), "{finished}");
+    let html = format!("{base}.html");
+    let companion = format!("{base}.md");
+    assert_eq!(paths(record), [html.as_str(), companion.as_str(), "log.md"]);
+    let log = fs::read_to_string(root.join("log.md")).unwrap();
+    assert!(
+        log.contains(&format!(
+            "## [{DAY}] brief | Sleep and memory\n\n- Created `{html}`, `{companion}`\n"
+        )),
+        "{log}"
+    );
+    let history = provider.vault.as_ref().unwrap().history().unwrap();
+    let head = history.log_all(1, None).unwrap().remove(0);
+    assert_eq!(head.message.trim(), "brief: Sleep and memory");
+    assert!(history.dirty_paths().unwrap().is_empty());
+
+    // The briefing's own words find its companion.
+    ask(
+        &mut provider,
+        &host,
+        "wiki",
+        json!({ "watch": { "id": "found", "kind": "search", "q": "consolidation overnight" } }),
+    );
+    ask(
+        &mut provider,
+        &host,
+        "wiki",
+        json!({ "watch": { "id": "note", "kind": "note", "path": companion } }),
+    );
+    for _ in 0..50 {
+        provider.tick(&host);
+        if view(&seen, "wiki", "found").is_some() && view(&seen, "wiki", "note").is_some() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let found = view(&seen, "wiki", "found").unwrap();
+    assert_eq!(found["rows"][0]["path"], companion.as_str(), "{found}");
+    let note = view(&seen, "wiki", "note").unwrap();
+    let shown = note["briefing"]["html"].as_str().unwrap();
+    assert!(
+        shown.contains("see <a href=\"note:Welcome\">Welcome</a> and"),
+        "{shown}"
+    );
+    assert!(shown.contains("<style>body{font:14px sans-serif}</style>"));
+
+    // An edit of the HTML alone indexes the companion again.
+    fs::write(root.join(&html), HTML.replace("Consolidation", "Replay")).unwrap();
+    provider.vault.as_ref().unwrap().absorb_external().unwrap();
+    let index = provider.vault.as_ref().unwrap().reader().unwrap();
+    let hits = index.search("replay", 0, 10).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].path, companion);
+    assert!(index.search("consolidation", 0, 10).unwrap().is_empty());
+}
+
+#[test]
+fn rejecting_a_briefing_takes_both_files_back() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (mut provider, host, seen) = start(&root);
+    let begun = wiki(
+        &mut provider,
+        &host,
+        &seen,
+        json!({ "begin": { "op": "brief", "title": "Cameras" } }),
+    );
+    let run = begun["run"].as_str().unwrap().to_string();
+    let base = begun["briefing"].as_str().unwrap().to_string();
+    // The HTML alone: the run says its companion is missing.
+    write(&root, &format!("{base}.html"), HTML);
+    let finished = wiki(&mut provider, &host, &seen, json!({ "finish": run }));
+    let warnings = finished["record"]["warnings"].to_string();
+    assert!(warnings.contains("has no companion note"), "{warnings}");
+
+    let rejected = wiki(&mut provider, &host, &seen, json!({ "reject": run }));
+    assert_eq!(rejected["record"]["status"], "rejected", "{rejected}");
+    assert!(!root.join(format!("{base}.html")).exists());
+    let log = fs::read_to_string(root.join("log.md")).unwrap_or_default();
+    assert!(!log.contains("brief | Cameras"), "{log}");
+}
+
+#[test]
+fn a_lint_run_is_given_a_place_for_its_report() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (mut provider, host, seen) = start(&root);
+    let begun = wiki(
+        &mut provider,
+        &host,
+        &seen,
+        json!({ "begin": { "op": "lint", "title": "wiki" } }),
+    );
+    assert_eq!(
+        begun["briefing"],
+        format!("briefings/{DAY}-wiki-health").as_str()
+    );
+}

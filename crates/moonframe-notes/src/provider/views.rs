@@ -254,20 +254,42 @@ fn note(root: &Path, index: &Index, path: &str) -> Result<Value, Error> {
         Ok(text) if text.len() > MAX_TEXT => {
             Ok(json!({ "path": path, "exists": true, "too_large": true, "hash": digest(&text) }))
         },
-        Ok(text) => Ok(json!({
-            "path": path,
-            "exists": true,
-            "title": crate::stem(path),
-            "hash": digest(&text),
-            "text": text,
-            "info": index.info(path)?,
-            "favicons": super::enhance::favicons(&text),
-        })),
+        Ok(text) => {
+            let briefing = briefing(root, path, text.len());
+            Ok(json!({
+                "path": path,
+                "exists": true,
+                "title": crate::stem(path),
+                "hash": digest(&text),
+                "text": text,
+                "info": index.info(path)?,
+                "favicons": super::enhance::favicons(&text),
+                "briefing": briefing,
+            }))
+        },
         Err(Error::NotFound(_)) => {
             Ok(json!({ "path": path, "exists": false, "title": crate::stem(path), "text": "" }))
         },
         Err(error) => Err(error),
     }
+}
+
+/// The briefing beside the companion note `path`, for `ui.html`, its
+/// `[[links]]` made `note:` links; its plain text when the two would not
+/// fit in one answer with the note's `used` bytes of text.
+fn briefing(root: &Path, path: &str, used: usize) -> Option<Value> {
+    let html = crate::briefing::read_html(root, path)?;
+    let room = MAX_TEXT.saturating_sub(used);
+    let html = if html.len() <= room {
+        crate::briefing::link_wikilinks(&html)
+    } else {
+        let text = moonframe_html::plain_text_document(&html);
+        if text.len() > room {
+            return Some(json!({ "too_large": true }));
+        }
+        text
+    };
+    Some(json!({ "html": html }))
 }
 
 /// A short digest of an answer, to tell whether it changed.

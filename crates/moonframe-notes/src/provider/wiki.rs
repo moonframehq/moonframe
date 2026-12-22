@@ -15,9 +15,11 @@
 //!
 //! Messages, only from `[settings] editors`, each answered `{ reply, action
 //! = "wiki", ok, ... | error }`:
-//! - `wiki = { begin = { op, title } }`: `op` is `ingest`, `query` or
-//!   `lint`; answered with `run` and `drafts`, the folder (from the vault)
-//!   the agent drafts changes to a person's pages in, under their own paths.
+//! - `wiki = { begin = { op, title } }`: `op` is `ingest`, `query`, `lint`
+//!   or `brief` (a briefing on the topic `title`); answered with `run` and
+//!   `drafts`, the folder (from the vault) the agent drafts changes to a
+//!   person's pages in, under their own paths, and for `brief` and `lint`
+//!   `briefing`, the path without extension its briefing goes to.
 //! - `wiki = { finish = run, abandon? }`: the run's record as `record`; a
 //!   query, or an abandoned run, that changed nothing leaves no trace
 //!   (`dropped = true`).
@@ -37,7 +39,7 @@
 use {
     super::session::VaultSession,
     crate::{
-        Actor, Error, History, Saved, proposals,
+        Actor, Error, History, Saved, briefing, proposals,
         wiki::{self, Touched},
     },
     serde::{Deserialize, Serialize},
@@ -258,7 +260,7 @@ fn begin(
     title: &str,
     today: &str,
 ) -> Result<Value, Error> {
-    if !matches!(op, "ingest" | "query" | "lint") {
+    if !matches!(op, "brief" | "ingest" | "lint" | "query") {
         return Err(Error::Invalid(format!("no wiki operation {op:?}")));
     }
     if title.is_empty() || title.len() > 400 {
@@ -301,7 +303,13 @@ fn begin(
         start: history(vault)?.head_oid()?,
         ..Run::default()
     });
-    Ok(json!({ "run": id, "drafts": drafts }))
+    // Where a briefing goes: one is the run's work, or (lint) its report.
+    let briefing = match op {
+        "brief" => Some(briefing::base_path(vault.root(), today, title)),
+        "lint" => Some(briefing::base_path(vault.root(), today, "wiki health")),
+        _ => None,
+    };
+    Ok(json!({ "run": id, "drafts": drafts, "briefing": briefing }))
 }
 
 /// The folder run `id` drafts changes to a person's pages in.
@@ -340,7 +348,7 @@ fn settle(
     let history = history(vault)?;
     let mut pages = Vec::new();
     for path in history.dirty_paths()? {
-        if !wiki::agent_writes(&path) || !crate::is_note(&path) {
+        if !wiki::agent_writes(&path) || !(crate::is_note(&path) || briefing::is_html(&path)) {
             continue;
         }
         let before = match head {
@@ -390,6 +398,7 @@ fn settle(
         };
         if let Some(after) = &after {
             warnings.extend(wiki::provenance_problems(&path, after));
+            warnings.extend(briefing::problems(vault.root(), &path, after));
         }
         pages.push(Touched {
             path,

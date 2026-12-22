@@ -20,6 +20,7 @@
 
 // keep-sorted start
 mod attachments;
+pub mod briefing;
 mod embed;
 #[cfg(feature = "history")]
 mod history;
@@ -389,10 +390,14 @@ impl Vault {
         let Some((oid, changes)) = history.absorb_external()? else {
             return Ok(None);
         };
-        for changed in &changes {
-            if is_note(&changed.path) {
-                scan::refresh(&self.root, &mut self.index, &changed.path)?;
-            }
+        let mut refreshed: Vec<String> = changes
+            .iter()
+            .filter_map(|changed| briefing::indexed_path(&changed.path))
+            .collect();
+        refreshed.sort();
+        refreshed.dedup();
+        for path in refreshed {
+            scan::refresh(&self.root, &mut self.index, &path)?;
         }
         Ok(Some((oid, changes)))
     }
@@ -484,11 +489,11 @@ pub(crate) fn prepare_vault_root(
 }
 
 /// `path` checked as a note's place in `root` (no `..`, no hidden folders,
-/// `.md`), as a file path.
+/// `.md`, or a briefing's `.html`), as a file path.
 pub(crate) fn vault_file(root: &Path, path: &str) -> Result<PathBuf, Error> {
     // One spelling per note: no `.`, `..` or empty parts and no control
     // characters, so history, locks and commit messages all name it alike.
-    let valid = is_note(path)
+    let valid = (is_note(path) || briefing::is_html(path))
         && !path
             .split('/')
             .any(|part| part.is_empty() || part == "." || part == "..")

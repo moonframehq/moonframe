@@ -13,6 +13,7 @@ use {
     std::{fs, path::Path},
 };
 
+mod brief;
 mod review;
 
 const DAY: &str = "2026-12-21";

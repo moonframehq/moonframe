@@ -44,6 +44,7 @@ notes/         your own notes
 raw/           sources: clipped, imported, never rewritten
 raw/assets/    images and PDFs the sources and notes use
 wiki/          pages the LLM writes
+briefings/     HTML reports the LLM writes, each with a .md companion
 .commonplace/  the write journal and the trash; gitignored
 .git/          every saved version of every note (see section 1)
 ```
@@ -57,7 +58,7 @@ wiki/          pages the LLM writes
 
 | Path | Owner | What an agent may do |
 | --- | --- | --- |
-| `wiki/`, `index.md`, `log.md` | llm | write |
+| `wiki/`, `briefings/`, `index.md`, `log.md` | llm | write |
 | `raw/` | source | add new files on ingest; never change an existing one |
 | everything else | human | propose a change; the human accepts or rejects it |
 
@@ -165,7 +166,7 @@ Obsidian.
 ## 9. The agent's files
 
 - **`log.md`**: each entry starts `## [YYYY-MM-DD] <op> | <title>`. `op` is
-  one of `ingest`, `query`, `lint`, `review`. A short body follows: the
+  one of `ingest`, `query`, `lint`, `brief`, `review`. A short body follows: the
   pages touched, and the commit. The app writes each run's entry itself,
   pages as code spans so the log does not count as linking them:
 
@@ -197,6 +198,21 @@ Obsidian.
   save of its pages waits until it ends, and notes are not renamed. A proposal that cannot be
   applied (a page of its name made since) leaves the run waiting, to
   accept again.
+- **Briefings**: a designed report the agent writes, on demand ("brief
+  me on X", a `brief` run) or as a lint run's report, in two files that
+  are one run's like any other pages:
+  - `briefings/YYYY-MM-DD-<topic>.html`: one self-contained document,
+    CSS inline, charts as inline SVG, no scripts and no remote stylesheets,
+    fonts or images (none would load: the app shows it with no JavaScript
+    and no network). It cites notes as `note:Title` links or `[[Title]]`
+    in its text, which open the note.
+  - `briefings/YYYY-MM-DD-<topic>.md`, its companion: `type: briefing`,
+    `title`, `sources` (the `"[[...]]"` notes it cites), `prompt` (what
+    was asked), then a summary. Search, backlinks and Obsidian see the
+    briefing through it; the index adds the HTML's plain text to the
+    companion's, so a search for a word of the briefing finds it.
+  A run that leaves an HTML without its companion, or a companion not
+  `type: briefing`, says so in its review.
 - **Provenance**: every claim on a wiki page links the `raw/` source it
   came from, as a path wikilink (`[[raw/Source]]`), and the page carries
   `checked:` and `sources:`. Lint lists wiki pages with no `raw/` link,

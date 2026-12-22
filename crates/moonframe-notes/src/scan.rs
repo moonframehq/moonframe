@@ -55,6 +55,19 @@ pub fn relative(root: &Path, file: &Path) -> Option<String> {
     Some(parts.join("/"))
 }
 
+/// A note's stamp: a briefing's companion's covers its HTML too, so a
+/// change to either reads it again.
+fn note_stamp(relative: &str, file: &Path) -> Option<(i64, i64)> {
+    let (mtime, size) = stamp_of(file)?;
+    let html = crate::briefing::html_of(relative)
+        .and_then(|_| crate::briefing::beside(file))
+        .and_then(|html| stamp_of(&html));
+    Some(match html {
+        Some((html_mtime, html_size)) => (mtime.max(html_mtime), size.saturating_add(html_size)),
+        None => (mtime, size),
+    })
+}
+
 pub(crate) fn stamp_of(file: &Path) -> Option<(i64, i64)> {
     let meta = fs::metadata(file).ok()?;
     let mtime = meta
@@ -92,7 +105,7 @@ fn walk(root: &Path, cancel: Option<&AtomicBool>) -> Vec<(String, PathBuf, i64, 
         if !is_note(&relative) {
             continue;
         }
-        if let Some((mtime, size)) = stamp_of(entry.path()) {
+        if let Some((mtime, size)) = note_stamp(&relative, entry.path()) {
             out.push((relative, entry.path().to_path_buf(), mtime, size));
         }
     }
@@ -271,7 +284,7 @@ fn prepare_refresh_batch_inner(
         let file = root.join(relative);
         if !is_note(relative) || !file.is_file() {
             removed.push(relative.clone());
-        } else if let Some((mtime, size)) = stamp_of(&file) {
+        } else if let Some((mtime, size)) = note_stamp(relative, &file) {
             to_read.push((relative.clone(), file, mtime, size));
         } else {
             removed.push(relative.clone());
@@ -311,7 +324,9 @@ fn read_one(relative: String, file: &Path) -> Read {
     }
     match fs::read_to_string(file) {
         Ok(source) => {
-            let note = parse::parse(&relative, &source);
+            let mut note = parse::parse(&relative, &source);
+            crate::briefing::attach(&mut note, file);
+            let (mtime, size) = note_stamp(&relative, file).unwrap_or((mtime, size));
             let stamp = Stamp {
                 mtime,
                 size,

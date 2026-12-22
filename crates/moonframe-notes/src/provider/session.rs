@@ -593,11 +593,12 @@ impl VaultSession {
         let Some((oid, changes)) = history.absorb_external_except(&held)? else {
             return Ok(None);
         };
-        let dirty: Vec<String> = changes
+        let mut dirty: Vec<String> = changes
             .iter()
-            .filter(|c| crate::is_note(&c.path))
-            .map(|c| c.path.clone())
+            .filter_map(|c| crate::briefing::indexed_path(&c.path))
             .collect();
+        dirty.sort();
+        dirty.dedup();
         if !dirty.is_empty() {
             self.refresh_paths_high("external_refresh", &dirty)?;
         }
@@ -688,11 +689,12 @@ impl VaultSession {
             .ok_or_else(|| Error::Invalid("vault history not initialized".to_string()))?;
         self.record_waiting(history)?;
         let oid = history.commit_paths(paths, actor, message)?;
-        let notes: Vec<String> = paths
+        let mut notes: Vec<String> = paths
             .iter()
-            .filter(|path| crate::is_note(path))
-            .map(|path| path.to_string())
+            .filter_map(|path| crate::briefing::indexed_path(path))
             .collect();
+        notes.sort();
+        notes.dedup();
         // The commit is made: a failed refresh must not hide it from the
         // run that records it. The watcher indexes the paths later.
         if !notes.is_empty()

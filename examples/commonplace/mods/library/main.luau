@@ -3,6 +3,7 @@
 -- from the notes provider: the mod asks for what it shows as live views
 -- (`watch`), which the provider answers again whenever the vault changes.
 
+local briefing_page = use "briefing-page"
 local note_page = use "note-page"
 local icon_button = use "icon-button"
 local segmented = use "segmented"
@@ -25,6 +26,8 @@ type State = {
 	-- scroll past a page still on its way moves the window once it lands.
 	seen: { first: number, last: number }?,
 	views: { [string]: any },
+	-- The open briefing's companion note shows instead of its HTML.
+	companion: boolean?,
 }
 
 -- Rows the list asks for at a time.
@@ -37,6 +40,7 @@ local SECTIONS: { any } = {
 	{ id = "notes", label = "Notes", icon = "file-text", folder = "notes" },
 	{ id = "journal", label = "Journal", icon = "calendar", folder = "journal" },
 	{ id = "wiki", label = "Wiki", icon = "book-open", folder = "wiki" },
+	{ id = "briefings", label = "Briefings", icon = "newspaper", folder = "briefings" },
 	{ id = "raw", label = "Sources", icon = "archive", folder = "raw" },
 }
 
@@ -115,6 +119,7 @@ local function open(state: State, path: string)
 		return state, {} :: { any }
 	end
 	state.open = path
+	state.companion = nil
 	state.notice = nil
 	state.views.note = nil
 	state.views.context = nil
@@ -162,6 +167,21 @@ end
 
 -- What the last action said, in the page's header; a click opens the note
 -- it names.
+-- The open note's page; a briefing's companion shows its HTML, with a bar
+-- to read the companion itself.
+local function briefing_or_page(state: State, note: any, page: Element): Element
+	local paged = ui.column { grow = true, scroll = true, page }
+	if not note.briefing then
+		return paged
+	end
+	return ui.column {
+		grow = true,
+		gap = "none",
+		briefing_page { note = note, companion = state.companion == true, toggle = { briefing_companion = true } },
+		state.companion and paged,
+	}
+end
+
 local function notice_row(notice: any): Element?
 	if not notice then
 		return nil
@@ -329,7 +349,7 @@ local function editor(state: State)
 			state.open and icon_button { icon = "trash-2", tooltip = "Move to the trash", size = "small", msg = "trash" },
 		},
 		if note and note.text
-			then ui.column { grow = true, scroll = true, note_page { id = "library", note = note } }
+			then briefing_or_page(state, note, note_page { id = "library", note = note })
 			else ui.column { grow = true, align = "center", justify = "center", ui.text { if state.open then "Opening…" else "Pick a note.", class = "muted" } },
 	}
 end
@@ -524,9 +544,16 @@ return mod {
 			end
 			-- `base`: the text the edit was made on, merged with changes since.
 			return state, { { to = "provider:notes", msg = { save = { path = state.open, text = msg.value, base = msg.base }, id = "save" } } }
+		elseif msg.briefing_companion then
+			state.companion = not state.companion or nil
+			return
 		elseif msg.msg == "link" and type(msg.url) == "string" then
 			local target = string.match(msg.url, "^note:(.*)$")
 			if target then
+				-- A briefing's links may be written %-encoded.
+				target = string.gsub(target, "%%(%x%x)", function(hex)
+					return string.char(tonumber(hex, 16) :: number)
+				end)
 				return state, { { to = "provider:notes", msg = { watch = { id = "resolve", kind = "resolve", target = target, from = state.open or "" } } } }
 			end
 			return state, { { to = "app:open", msg = msg.url } }
