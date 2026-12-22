@@ -382,6 +382,21 @@ fn slice_run_by_x(run: &TextRun, sel_left: f32, sel_right: f32) -> &str {
     &run.text[byte_start..byte_end]
 }
 
+/// Which link schemes become [`LinkHitRect`]s; the rest draw as text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum LinkSchemes {
+    /// `http`, `https` and `mailto` only, for mail from strangers.
+    #[default]
+    Web,
+    /// Those and an app's own schemes, such as `note:`, which the app
+    /// handles itself; never active or local ones ([`BLOCKED_SCHEMES`]).
+    App,
+}
+
+/// Schemes no link keeps under any [`LinkSchemes`]: they run script, name
+/// local files or carry a document of their own.
+pub const BLOCKED_SCHEMES: &[&str] = &["about", "blob", "data", "file", "javascript", "vbscript"];
+
 /// Complete immutable input describing one HTML document to lay out.
 ///
 /// Start from [`RenderInput::new`] and set the fields that differ; new
@@ -392,6 +407,9 @@ pub struct RenderInput {
     pub html: Arc<str>,
     /// A stylesheet applied after the document's own (the host's look).
     pub user_css: Arc<str>,
+    /// Default styles beneath the document's own, as a browser's are: any
+    /// rule the document has wins over them (text colors for a dark view).
+    pub default_css: Arc<str>,
     /// Images the document may name by URL, decoded strictly in memory.
     pub resources: Arc<Resources>,
     /// Which in-memory image sources may decode.
@@ -401,15 +419,19 @@ pub struct RenderInput {
     pub viewport_width: f32,
     pub viewport_height: f32,
     pub dark_mode: bool,
+    /// Which links the document keeps.
+    pub link_schemes: LinkSchemes,
 }
 
 impl RenderInput {
-    /// `html` with no user stylesheet, no resources, the default
-    /// [`LoadPolicy`], 16 px `sans-serif`, an 800 x 600 viewport, light mode.
+    /// `html` with no user or default stylesheet, no resources, the default
+    /// [`LoadPolicy`], 16 px `sans-serif`, an 800 x 600 viewport, light mode
+    /// and web links only.
     pub fn new(html: impl Into<Arc<str>>) -> Self {
         Self {
             html: html.into(),
             user_css: Arc::from(""),
+            default_css: Arc::from(""),
             resources: Arc::default(),
             policy: LoadPolicy::default(),
             default_font_family: "sans-serif".into(),
@@ -417,6 +439,7 @@ impl RenderInput {
             viewport_width: 800.0,
             viewport_height: 600.0,
             dark_mode: false,
+            link_schemes: LinkSchemes::Web,
         }
     }
 }

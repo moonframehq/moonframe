@@ -671,6 +671,8 @@ MmLiteDoc* mm_doc_create(
     size_t html_len,
     const char* user_css_ptr,
     size_t user_css_len,
+    const char* default_css_ptr,
+    size_t default_css_len,
     MmViewport viewport,
     MmHostCallbacks callbacks
 ) {
@@ -689,10 +691,24 @@ MmLiteDoc* mm_doc_create(
             );
             user_sheet->sort_selectors();
         }
+        // Moonframe: defaults beneath the document's own styles join the
+        // master sheet, user-agent origin, so any rule of the document wins.
+        std::shared_ptr<litehtml::css> master_sheet = pre_parsed_master_css();
+        if (default_css_ptr && default_css_len > 0) {
+            master_sheet = std::make_shared<litehtml::css>();
+            master_sheet->set_cascade_scope(litehtml::cascade_scope_user_agent);
+            master_sheet->parse_css_stylesheet(std::string(litehtml::master_css), "", nullptr);
+            master_sheet->parse_css_stylesheet(
+                std::string(default_css_ptr, default_css_len),
+                "",
+                nullptr
+            );
+            master_sheet->sort_selectors();
+        }
         wrapper->doc = litehtml::document::createFromString(
             html,
             wrapper->container.get(),
-            pre_parsed_master_css(),
+            master_sheet,
             user_sheet
         );
         if (!wrapper->doc) {

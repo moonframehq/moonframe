@@ -3097,6 +3097,28 @@ export type DiagramProps = {
 	[string]: any,
 }
 
+-- `ui.html` (the `html` feature): an HTML document laid out by litehtml
+-- off the UI thread. No JavaScript, no network (only `data:` images show),
+-- no outside stylesheets; over 2 MiB or nested too deep it shows as plain
+-- text. `http` and `https` links open in the browser; any other (`note:`,
+-- `mailto:`, an app's own scheme) is the `link` message with `url` added.
+export type HtmlProps = {
+	id: string?,
+	class: Class?,
+	style: Style?,
+	-- The document, or a fragment of one.
+	html: string,
+	-- A font family, else the theme's.
+	font: string?,
+	-- The text size in pixels, else 14.
+	size: number?,
+	-- Dark or light whatever the theme; the document's
+	-- `prefers-color-scheme` follows it.
+	dark: boolean?,
+	-- Sent with `url` added when a link that is not a web page is clicked.
+	link: Data,
+}
+
 -- An edit document for `ui.tracks` (moonframe-edit; the format is in
 -- plans/cutaway.md). Times are seconds.
 export type EditClip = {
@@ -3608,6 +3630,7 @@ declare ui: {
 	video: (props: string | VideoProps) -> Element,
 	view: (props: string | ViewProps) -> Element,
 	diagram: (props: DiagramProps) -> Element,
+	html: (props: HtmlProps) -> Element,
 	tracks: (props: TracksProps) -> Element,
 	input: (props: InputProps) -> Element,
 	markdown: (props: string | MarkdownProps) -> Element,

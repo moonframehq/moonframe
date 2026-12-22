@@ -84,5 +84,18 @@ mod tests {
         let mut with_resources = base();
         with_resources.resources = Arc::new(resources);
         assert_ne!(key(base()), key(with_resources));
+
+        let mut app_links = base();
+        app_links.link_schemes = moonframe_html::LinkSchemes::App;
+        assert_ne!(key(base()), key(app_links));
+
+        let mut defaults = base();
+        defaults.default_css = Arc::from("html { color: #eee }");
+        assert_ne!(key(base()), key(defaults));
+
+        assert_ne!(
+            key(base()),
+            HtmlDocument::new(base()).with_theme_colors().key()
+        );
     }
 }

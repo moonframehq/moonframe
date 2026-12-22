@@ -11,8 +11,9 @@ use {
         measure::{TextMeasurer, primary_font_family},
         resources::{LoadPolicy, Resources},
         types::{
-            BorderSide, BorderStyle, Borders, Color, Corners, DrawCommand, FontSpec, GradientStop,
-            ImageId, LinkHitRect, Rect, RenderError, TextRun,
+            BLOCKED_SCHEMES, BorderSide, BorderStyle, Borders, Color, Corners, DrawCommand,
+            FontSpec, GradientStop, ImageId, LinkHitRect, LinkSchemes, Rect, RenderError,
+            RenderInput, TextRun,
         },
     },
     std::{
@@ -196,6 +197,8 @@ unsafe extern "C" {
         html_len: usize,
         user_css_ptr: *const u8,
         user_css_len: usize,
+        default_css_ptr: *const u8,
+        default_css_len: usize,
         viewport: MmViewport,
         callbacks: MmHostCallbacks,
     ) -> *mut MmLiteDoc;
@@ -228,6 +231,7 @@ pub(crate) struct HostState {
     pub(crate) commands: Vec<DrawCommand>,
     pub(crate) links: Vec<LinkHitRect>,
     pub(crate) root_background: Option<Color>,
+    pub(crate) link_schemes: LinkSchemes,
 }
 
 impl HostState {
@@ -236,6 +240,7 @@ impl HostState {
         default_font_family: String,
         resources: Arc<Resources>,
         policy: LoadPolicy,
+        link_schemes: LinkSchemes,
     ) -> Box<Self> {
         Box::new(Self {
             measurer,
@@ -246,6 +251,7 @@ impl HostState {
             commands: Vec::new(),
             links: Vec::new(),
             root_background: None,
+            link_schemes,
         })
     }
 
@@ -264,28 +270,26 @@ pub(crate) struct RawDoc {
 
 impl RawDoc {
     pub(crate) fn create(
-        html: &str,
-        user_css: &str,
-        viewport_width: f32,
-        viewport_height: f32,
-        default_font_size: f32,
-        default_font_family: &str,
-        dark_mode: bool,
+        input: &RenderInput,
         mut host: Box<HostState>,
     ) -> Result<Self, RenderError> {
+        let html: &str = &input.html;
+        let user_css: &str = &input.user_css;
+        let default_css: &str = &input.default_css;
+        let default_font_family: &str = &input.default_font_family;
         // Enforce structural byte, element-count, and nesting-depth bounds
         // before handing untrusted HTML to recursive gumbo/litehtml code.
         crate::limits::check_html_limits(html)?;
         let callbacks = make_callbacks(host.as_mut());
         let viewport = MmViewport {
-            width: viewport_width.max(1.0),
-            height: viewport_height.max(1.0),
-            default_font_size: default_font_size.clamp(6.0, 96.0),
+            width: input.viewport_width.max(1.0),
+            height: input.viewport_height.max(1.0),
+            default_font_size: input.default_font_size.clamp(6.0, 96.0),
             default_font_family: default_font_family.as_ptr(),
             default_font_family_len: default_font_family.len(),
-            dark_mode: u8::from(dark_mode),
+            dark_mode: u8::from(input.dark_mode),
         };
-        // SAFETY: `html`, `user_css`, and `default_font_family` are valid slices for the
+        // SAFETY: `html`, both stylesheets and `default_font_family` are valid slices for the
         // duration of `mm_doc_create`, and `host` is heap-allocated and outlives `doc`.
         let ptr = unsafe {
             mm_doc_create(
@@ -293,6 +297,8 @@ impl RawDoc {
                 html.len(),
                 user_css.as_ptr(),
                 user_css.len(),
+                default_css.as_ptr(),
+                default_css.len(),
                 viewport,
                 callbacks,
             )
@@ -786,7 +792,7 @@ extern "C" fn cb_emit_link(
     };
     // SAFETY: `href_ptr` is valid for `href_len` bytes during the call.
     let href = String::from_utf8_lossy(unsafe { bytes_from_raw(href_ptr, href_len) });
-    if let Some(safe) = safe_external_href(&href) {
+    if let Some(safe) = safe_href(&href, host.link_schemes) {
         host.links.push(LinkHitRect {
             bounds: bounds.into(),
             href: safe,
@@ -794,14 +800,46 @@ extern "C" fn cb_emit_link(
     }
 }
 
-fn safe_external_href(raw: &str) -> Option<String> {
+/// `raw` as a link the document keeps under `schemes`, or `None`.
+fn safe_href(raw: &str, schemes: LinkSchemes) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
     }
     let parsed = Url::parse(trimmed).ok()?;
-    match parsed.scheme() {
-        "http" | "https" | "mailto" => Some(parsed.into()),
+    match (parsed.scheme(), schemes) {
+        ("http" | "https" | "mailto", _) => Some(parsed.into()),
+        (scheme, LinkSchemes::App) if !BLOCKED_SCHEMES.contains(&scheme) => Some(parsed.into()),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LinkSchemes, safe_href};
+
+    #[test]
+    fn app_links_keep_own_schemes_but_never_active_or_local_ones() {
+        assert_eq!(safe_href("note:Inbox", LinkSchemes::Web), None);
+        assert_eq!(
+            safe_href(" note:Inbox ", LinkSchemes::App).as_deref(),
+            Some("note:Inbox")
+        );
+        for blocked in [
+            "javascript:alert(1)",
+            "JavaScript:alert(1)",
+            "vbscript:x",
+            "data:text/html,<b>x</b>",
+            "file:///etc/passwd",
+            "blob:https://a.example/1",
+            "about:blank",
+        ] {
+            assert_eq!(safe_href(blocked, LinkSchemes::App), None, "{blocked}");
+        }
+        assert_eq!(safe_href("relative/page.html", LinkSchemes::App), None);
+        assert_eq!(
+            safe_href("https://example.org/a", LinkSchemes::Web).as_deref(),
+            Some("https://example.org/a")
+        );
     }
 }
