@@ -207,6 +207,8 @@ struct Definition {
     /// Sent with the files or picture pasted while no text field or
     /// terminal has focus.
     paste: Option<Data>,
+    /// No other mod may message it.
+    guarded: bool,
     meta: Meta,
 }
 
@@ -236,6 +238,7 @@ impl Definition {
             about: None,
             keys: Keys::default(),
             paste: None,
+            guarded: false,
             meta: Meta::default(),
         })
     }
@@ -264,6 +267,7 @@ impl Definition {
             "keys",
             "once",
             "paste",
+            "guarded",
         ]])?;
         // Never turn a filtered subscription into an unrestricted one.
         #[cfg(not(feature = "moondata"))]
@@ -289,6 +293,7 @@ impl Definition {
             about: fields.get("about")?,
             keys: Keys::from_fields(&fields, false)?,
             paste: fields.get("paste")?,
+            guarded: fields.get("guarded")?.unwrap_or(false),
             meta: Meta {
                 region: fields.get("region")?,
                 order: fields.get("order")?.unwrap_or(0),
@@ -706,6 +711,11 @@ impl Module {
     /// The keys it takes anywhere in the window.
     pub(crate) fn keys(&self) -> &Keys {
         &self.definition.keys
+    }
+
+    /// Whether no other mod may message it.
+    pub(crate) fn guarded(&self) -> bool {
+        self.definition.guarded
     }
 
     /// What it hears a paste of files or a picture as.

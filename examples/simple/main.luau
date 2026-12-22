@@ -1,6 +1,6 @@
 -- Simple's shell: one chat, and beside it whatever that chat's agent built.
 --
--- Each chat has a number; its window is the mod `window-<number>` that the
+-- Each chat's window is the mod `window-<number>` that the
 -- agent writes in the user's own `mods` folder (components/simple-chat tells it how). The
 -- shell shows it as soon as it is there and puts the chat where the mod's
 -- `tab.props` says. The chat is the shell's, not the window's, so a window
@@ -10,12 +10,15 @@ local icon_button = use "icon-button"
 local simple_chat = use "simple-chat"
 local window_frame = use "window-frame"
 
-type Chat = { n: number, chat: string, title: string? }
+-- `n` is its place in this window's list, `window` the number of the window
+-- its agent writes: the chat provider gives those out, for every window of
+-- the app and every launch.
+type Chat = { n: number, window: number, chat: string, title: string? }
 
 type State = {
-	-- The chat shown; nil for a new one, numbered as it starts.
+	-- The chat shown; nil for a new one.
 	current: number?,
-	-- The highest number given out: never used again, as its window may stay.
+	-- The last `n` given out.
 	last: number,
 	-- Started chats, newest first.
 	chats: { Chat },
@@ -43,21 +46,9 @@ local MENUS: { { title: string, items: { any } } } = {
 	} },
 }
 
--- The number a new chat gets: past every one used, and every window there is.
-local function next_number(state: State, app: any): number
-	local last = state.last
-	for _, name in app.mods do
-		local n = tonumber(string.match(name, "^window%-(%d+)$") or "")
-		if n and n > last then
-			last = n
-		end
-	end
-	return last + 1
-end
-
--- What the chat `n` shows beside it, as its mod's `tab` says, if it has one.
-local function window_of(app: any, n: number): any
-	local kind = `mod:window-{n}`
+-- What the window `number` is, as its mod's `tab` says, if it is there.
+local function window_of(app: any, number: number): any
+	local kind = `mod:window-{number}`
 	for _, found in app.kinds do
 		if found.kind == kind then
 			return found
@@ -66,8 +57,8 @@ local function window_of(app: any, n: number): any
 	return nil
 end
 
-local function has_window(app: any, n: number): boolean
-	return table.find(app.mods, `window-{n}`) ~= nil
+local function has_window(app: any, number: number): boolean
+	return table.find(app.mods, `window-{number}`) ~= nil
 end
 
 local function record(app: any, id: string): any
@@ -92,24 +83,45 @@ local function first_line(text: string): string
 	return if cut and cut <= #line then string.sub(line, 1, cut - 1) .. "…" else line
 end
 
+local function window_number(cwd: string?): number?
+	return tonumber(string.match(cwd or "", "window%-(%d+)$") or "")
+end
+
+-- Every chat there is: this window's, then those another of the app's
+-- windows started, whose own list went with it. Those have no `n` yet.
+local function all_chats(state: State, app: any): { any }
+	local chats: { any } = table.clone(state.chats)
+	local listed = {}
+	for _, chat in state.chats do
+		listed[chat.chat] = true
+	end
+	for _, chat in (app.chat and app.chat.chats) or {} do
+		local number = window_number(chat.cwd)
+		if number and chat.owner == "shell" and not listed[chat.id] then
+			table.insert(chats, { window = number, chat = chat.id })
+		end
+	end
+	return chats
+end
+
 local function past(state: State, app: any): Element
 	local rows: { any } = {}
 	local query = string.lower(state.query)
-	for _, chat in state.chats do
+	for _, chat in all_chats(state, app) do
 		local title = title_of(app, chat)
-		local shown = window_of(app, chat.n)
+		local shown = window_of(app, chat.window)
 		local kind = if shown then shown.title else "Chat"
 		if query == "" or string.find(string.lower(`{title} {kind}`), query, 1, true) then
 			local live = record(app, chat.chat)
 			local working = live and live.status == "live" and live.view and live.view.status == "working"
 			table.insert(rows, ui.row {
-				key = `past-{chat.n}`,
+				key = `past-{chat.chat}`,
 				class = "past-row",
 				height = 40,
 				shrink = false,
 				align = "center",
-				selected = chat.n == state.current,
-				msg = { open = chat.n },
+				selected = chat.n ~= nil and chat.n == state.current,
+				msg = { open = chat },
 				ui.row {
 					width = 22,
 					justify = "center",
@@ -119,7 +131,7 @@ local function past(state: State, app: any): Element
 				ui.spacer(),
 				working and ui.icon { name = "loader-circle", size = "small", spin = true },
 				ui.text { kind, size = "small", tone = "muted" },
-				icon_button { icon = "trash-2", size = "small", tooltip = "Delete this chat", msg = { forget = chat.n } },
+				icon_button { icon = "trash-2", size = "small", tooltip = "Delete this chat", msg = { forget = chat.chat } },
 			})
 		end
 	end
@@ -146,15 +158,15 @@ local function past(state: State, app: any): Element
 	}
 end
 
--- The chat, and the window of chat `n` where its `place` puts it. The chat is
+-- The chat `n`, and its window `number` where its `place` puts it. The chat is
 -- always the same pane of the same splits, with room for the window on each
 -- side of it, so the window slides in and the chat only moves over.
-local function beside_chat(app: any, n: number, talk: any, there: boolean, shown: boolean, place: any): any
+local function beside_chat(app: any, n: number, number: number?, talk: any, there: boolean, shown: boolean, place: any): any
 	local side = place.chat or "right"
 	local width = math.clamp(tonumber(place.width) or 360, 280, 640)
 	local height = math.clamp(tonumber(place.height) or 260, 160, 600)
 	-- Its own id, so each chat's window keeps its state and asks once for room.
-	local content = there and window_frame { id = `w{n}`, mod = `window-{n}`, width = ROOM.width, height = ROOM.height, small = place.small == true }
+	local content = there and window_frame { id = `w{n}`, mod = `window-{number}`, width = ROOM.width, height = ROOM.height, small = place.small == true }
 	if side == "float" and shown then
 		return ui.column {
 			grow = true,
@@ -201,6 +213,10 @@ local function beside_chat(app: any, n: number, talk: any, there: boolean, shown
 end
 
 return mod<<State>> {
+	-- It may start agents (providers/chat), and the windows they write may
+	-- not: those can't message it or its chat.
+	guarded = true,
+
 	window = { titlebar = "hidden", traffic_lights = { x = 14, y = 14 }, size = { width = 680, height = 480 } },
 
 	about = {
@@ -216,6 +232,9 @@ return mod<<State>> {
 		local state = previous or {}
 		state.last = state.last or 0
 		state.chats = state.chats or {}
+		for _, chat in state.chats do
+			chat.window = chat.window or chat.n
+		end
 		state.query = ""
 		state.history = false
 		state.alone = state.alone == true
@@ -236,51 +255,61 @@ return mod<<State>> {
 		elseif msg.msg == "query" then
 			state.query = msg.value or ""
 		elseif msg.open then
-			state.current = msg.open
+			local chat = msg.open
+			if not chat.n then
+				state.last += 1
+				chat = { n = state.last, window = chat.window, chat = chat.chat }
+				table.insert(state.chats, chat)
+			end
+			state.current = chat.n
 			state.history = false
 		elseif msg.started then
 			-- The first prompt of the chat of that number started its session.
-			state.current = msg.started
-			state.last = math.max(state.last, msg.started)
-			table.insert(state.chats, 1, { n = msg.started, chat = msg.chat, title = first_line(msg.prompt or "") })
+			local number = window_number(msg.cwd)
+			if number then
+				state.current = msg.started
+				state.last = math.max(state.last, msg.started)
+				table.insert(state.chats, 1, { n = msg.started, window = number, chat = msg.chat, title = first_line(msg.prompt or "") })
+			end
 		elseif msg.msg == "link" then
 			if string.match(msg.url or "", "^https?://") then
 				return state, { { to = "app:open", msg = msg.url } }
 			end
 		elseif msg.forget then
 			for index, chat in state.chats do
-				if chat.n == msg.forget then
+				if chat.chat == msg.forget then
 					table.remove(state.chats, index)
 					if state.current == chat.n then
 						state.current = nil
 					end
-					return state, { { to = "provider:chat", msg = { close = chat.chat } } }
+					break
 				end
 			end
+			return state, { { to = "provider:chat", msg = { close = msg.forget } } }
 		end
 	end,
 
 	view = function(state, app)
-		local n = state.current or next_number(state, app)
+		local n = state.current or state.last + 1
 		local chat: Chat? = nil
 		for _, kept in state.chats do
 			if kept.n == n then
 				chat = kept
 			end
 		end
-		local there = chat ~= nil and has_window(app, n)
+		local there = chat ~= nil and has_window(app, chat.window)
 		local beside = there and not state.alone and not state.history
-		local shown = window_of(app, n)
+		local shown = chat and window_of(app, chat.window)
 		local place = (shown and shown.props) or {}
 		local mac = app.window.platform == "macos" and not app.window.fullscreen
 		local title = if state.history then "Earlier chats" elseif chat then title_of(app, chat) else nil
 
-		local talk = simple_chat { window = n, locates = app.location ~= nil and app.location.available == true, chat = chat and chat.chat, started = { started = n }, link = "link" }
+		local talk = simple_chat { app = app, seat = n, window = chat and chat.window, locates = app.location ~= nil and app.location.available == true, chat = chat and chat.chat, started = { started = n }, link = "link" }
 		local body: any
 		if state.history then
 			body = past(state, app)
 		else
-			body = beside_chat(app, n, talk, there, beside, place)
+			body = beside_chat(app, n, chat and chat.window, talk, there, beside, place)
 		end
 		return ui.column {
 			grow = true,

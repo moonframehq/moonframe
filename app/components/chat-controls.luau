@@ -107,7 +107,7 @@ return component {
 		["controls"] = "the chat's `view`, or `app.chat.controls[agent]` before it starts: { mode?, model?, effort?, settings, auto_accept? }",
 		["picks"] = "before it starts, what was picked: { mode?, settings? = { [id] = value }, auto_accept? }, as `start` takes them",
 		["agent"] = "before it starts, the agent they are for; sent back as `picks_for`",
-		["compact"] = "only their values, as small text with no boxes or icons, for one quiet line; whether it asks shows only when the mode does not say",
+		["compact"] = "only their values, as small text with no boxes or icons, for one quiet line; whether it asks is an icon there while it does, and words once it does not",
 		["open"] = "the open dropdown: \"mode\", \"model\", \"effort\" or \"setting-<id>\"",
 	},
 	styles = {
@@ -142,11 +142,10 @@ return component {
 		if props.picks and props.picks.auto_accept ~= nil then
 			auto_accept = props.picks.auto_accept
 		end
-		-- Compact, the mode already says whether it asks.
-		local said = props.compact and controls.mode ~= nil and not auto_accept
-		table.insert(children, not said and ui.button {
-			if auto_accept then "Auto-accepting" else "Asks first",
-			icon = if props.compact then nil elseif auto_accept then "zap" else "shield",
+		-- Always there: a mode's name does not say what happens to a request.
+		table.insert(children, ui.button {
+			if auto_accept then "Auto-accepting" elseif props.compact then nil else "Asks first",
+			icon = if auto_accept then "zap" else "shield",
 			small = true,
 			variant = if auto_accept and not props.compact then "outline" else "ghost",
 			class = if auto_accept then "chat-controls-auto-accept" elseif props.compact then "chat-controls-quiet" else nil,

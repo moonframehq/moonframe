@@ -5,7 +5,7 @@
 
 local agent_chat = use "agent-chat"
 
-type Props = { window: number, locates: boolean?, chat: string?, started: any, link: any }
+type Props = { app: any, seat: number, window: number?, locates: boolean?, chat: string?, started: any, link: any }
 
 -- What the agent is told. {dir} is its working folder, {name} its window's
 -- mod, {check} the command that checks the app, {parts} where the
@@ -104,7 +104,7 @@ After writing the window, run this once, exactly, and fix the lines that name `{
 local HERE = [==[When where they are matters (a trip, somewhere near, the weather), call the tool `user_location` first and start from what it says: the map's first stop is there, named after its town, with the note "You are here". macOS may ask them the first time. If it can't tell, `readlink /etc/localtime` gives their time zone: start at its main city, say it is a guess, and ask.]==]
 local NOT_HERE = [==[You can't read their location. `readlink /etc/localtime` gives their time zone: start a map at its main city, say it is a guess from the time zone, and ask.]==]
 
-local function brief(app: any, n: number, locates: boolean?): string
+local function brief(app: any, name: string, locates: boolean?): string
 	local acp = app.acp or {}
 	local target = acp.target or {}
 	local places: { string } = {}
@@ -115,7 +115,7 @@ local function brief(app: any, n: number, locates: boolean?): string
 	end
 	local filled = {
 		dir = (app.chat and app.chat.cwd) or ".",
-		name = `window-{n}`,
+		name = name,
 		location = if locates then HERE else NOT_HERE,
 		check = target.check or "(no check command: read your file again instead)",
 		parts = "Components are files, used by name with `use \"name\"`, in:\n" .. table.concat(places, "\n"),
@@ -123,17 +123,17 @@ local function brief(app: any, n: number, locates: boolean?): string
 	return (string.gsub(BRIEF, "{(%a+)}", filled :: any))
 end
 
--- By agent, the mode in which it writes in its own folder without asking
--- and asks for the rest, where it has one and would otherwise ask for all.
+-- By agent, the mode in which it asks before it acts, where it has one: a
+-- new chat always starts there, whatever the agent's own settings say, and
+-- the user may pick another in the line under the box. What an agent writes
+-- in its folder runs at once as this app's window, so that is theirs to
+-- allow.
 local function modes_of(app: any): { [string]: string }
 	local modes = {}
 	for agent, offered in (app.chat and app.chat.controls) or {} do
-		local mode = offered.mode
-		if mode and mode.current == "default" then
-			for _, choice in mode.choices or {} do
-				if string.gsub(string.lower(choice.id), "%A", "") == "acceptedits" then
-					modes[agent] = choice.id
-				end
+		for _, choice in (offered.mode and offered.mode.choices) or {} do
+			if choice.id == "default" then
+				modes[agent] = choice.id
 			end
 		end
 	end
@@ -147,29 +147,35 @@ return component {
 	description = "One of Simple's chats: the conversation, and the agent's brief on building its window.",
 	when = "Simple's shell only.",
 	props = {
-		["window"] = "the chat's number: its agent writes the mod `window-<number>`",
+		["app"] = "the shell's `app`: a component with no state of its own isn't given it",
+		["seat"] = "the chat's place in the shell's list, kept as it starts",
+		["window"] = "its number, once started: its agent writes the mod `window-<number>`",
 		["locates"] = "agents have the `user_location` tool: the shell's `app.location.available`",
 		["chat"] = "the `app.chat` chat, once started",
 		["started"] = "sent with `chat` and `prompt` as the first prompt starts it",
 		["link"] = "sent with `url` when a link in an answer is clicked",
 	},
-	example = { window = 1 },
+	example = { seat = 1 },
 
-	build = function(props: Props, _state: any, app: any)
-		local service = app and app.chat
+	build = function(props: Props)
+		local app = props.app or {}
+		local service = app.chat
+		-- The `chat` provider numbers a new one, so no two chats, in any of
+		-- the app's windows, write the same window; `*` stands for the number.
+		local window = `window-{props.window or "*"}`
 		return agent_chat {
-			id = `talk-{props.window}`,
+			id = `talk-{props.seat}`,
 			chat = props.chat,
 			compact = true,
-			-- Its own window's folder and no other: agents may write in their
-			-- folder without asking, and a mod under another name could get
-			-- the rights a provider grants to that name.
-			cwd = `user:mods/window-{props.window}`,
+			-- Its own window's folder and no other: once the user lets an
+			-- agent write without asking, that covers its folder, and a mod
+			-- under another name could get the rights a provider grants it.
+			cwd = `user:mods/{window}`,
 			title = "What's the idea?",
 			placeholder = "Ask anything, or change this window",
-			brief = brief(app or {}, props.window, props.locates),
+			brief = brief(app, window, props.locates),
 			agent = service and service.default,
-			modes = modes_of(app or {}),
+			modes = modes_of(app),
 			started = props.started,
 			link = props.link,
 		}

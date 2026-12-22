@@ -1848,7 +1848,8 @@ Rules that trip agents up:
   `just check` names them.
 - The keys allowed on the `mod { }` table are only `init`, `update`, `view`,
   `region`, `order`, `title`, `styles`, `subscribe` (see "Topics"), `tab`
-  (see "Tabs") and `window`, plus `menus` and `about` in `main.luau` only
+  (see "Tabs"), `guarded` (no other mod may message it, nor the
+  components it draws) and `window`, plus `menus` and `about` in `main.luau` only
   (see "Menus and About"). In `main.luau`, `window` is the main window's
   frame (see "Window and title bar"); in another mod it is the size of the
   mod's own window, `window = { size = { width, height }, min_size = {

@@ -8,9 +8,9 @@ use {
 
 /// The one app request a preview may make: edits of its own fields.
 const EDIT: &str = "app:edit";
-/// The mods that reach the user's files through a provider that trusts them
-/// by name: any mod may mount an instance of one, and none may drive it.
-const SELF_DRIVEN: [&str; 2] = [crate::EXPLORER, "project-editor"];
+/// Reaches the user's files through a provider that trusts it by name: any
+/// mod may mount an instance of it, and none may drive it.
+const SELF_DRIVEN: &str = crate::EXPLORER;
 
 impl Workspace {
     /// Who a send from `from` to `to` reaches: `parent` is the module that
@@ -274,12 +274,11 @@ impl Workspace {
                 }
                 continue;
             }
-            // Only the own controls of an explorer or a project editor (or
-            // host provider replies) may drive it: another mod cannot send
+            // Only the own controls of an explorer (or host provider
+            // replies) may drive it: another mod cannot send
             // `{ toggle = ... }` or `{ filter = ... }` to force
-            // `provider:files` to list or size arbitrary subfolders, nor
-            // have the editor save a text the user never typed.
-            if SELF_DRIVEN.contains(&to.split('#').next().unwrap_or(&to))
+            // `provider:files` to list or size arbitrary subfolders.
+            if to.split('#').next() == Some(SELF_DRIVEN)
                 && from != to
                 && !from.starts_with(PROVIDER)
             {
@@ -324,6 +323,14 @@ impl Workspace {
                     }
                     continue;
                 }
+            }
+            if !self.hears_from(&to, &from) {
+                if let Some(slot) = self.slot_mut(&from) {
+                    slot.update_error = Some(Error::new(format!(
+                        "`{to}` is guarded: only its own mod may message it"
+                    )));
+                }
+                continue;
             }
             let Some(Slot {
                 module: Some(module),
@@ -371,6 +378,20 @@ impl Workspace {
                 }
             }
         }
+    }
+
+    /// Whether `from` may message `to`: always, unless `to` is a `guarded`
+    /// mod or a component one draws. What those send on carries that mod's
+    /// name, and providers grant rights by name, so another mod that could
+    /// drive them would borrow the rights.
+    fn hears_from(&self, to: &str, from: &str) -> bool {
+        let top = |key: &str| key.split('/').next().unwrap_or(key).to_owned();
+        let host = [PROVIDER, TOPIC, APP];
+        if host.iter().any(|host| from.starts_with(host)) || top(from) == top(to) {
+            return true;
+        }
+        let module = self.slot(&top(to)).and_then(|slot| slot.module.as_ref());
+        !module.is_some_and(Module::guarded)
     }
 
     /// Delivers `value` to each module that hears the topic `name`, and

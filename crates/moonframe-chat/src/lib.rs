@@ -13,9 +13,11 @@
 //! it). Each may carry an `id`, which its answer `{ reply = id, action, ok,
 //! error? }` carries back to the sender:
 //! - `{ start = "<agent>", cwd?, load?, context? }` starts a chat in `cwd`
-//!   (`user:<path>`: in the user's own folder over the app, made if missing)
-//!   (else the app's repository), continuing the agent's session `load` if
-//!   given; answered with `chat`. `context` goes before its first prompt.
+//!   (`user:<path>`: in the user's own folder over the app, made if missing;
+//!   `user:<path>-*`: a new one with the next free number, which replaces
+//!   the `*` where `context` names that folder too; else the app's
+//!   repository), continuing the agent's session `load` if given; answered
+//!   with `chat` and its `cwd`. `context` goes before its first prompt.
 //!   `mode = "<id>"`, `settings = { [id] = value }` (the model, the effort)
 //!   and `auto_accept = true` pick what it starts with, from the agent's
 //!   `controls`; what is left out stays as the user last picked it.
@@ -422,7 +424,7 @@ impl Chats {
             },
             "start" => self
                 .start_chat(host, owner, message)
-                .map(|chat| Some(json!({ "chat": chat }))),
+                .map(|(chat, cwd)| Some(json!({ "chat": chat, "cwd": cwd }))),
             "resume" => self.resume(host, owner, text("resume").unwrap_or_default()),
             "close" => self.close(host, owner, text("close").unwrap_or_default()),
             _ => {
@@ -468,7 +470,7 @@ impl Chats {
         host: &Handle,
         owner: &str,
         message: &Value,
-    ) -> Result<String, String> {
+    ) -> Result<(String, String), String> {
         let agent = message
             .get("start")
             .and_then(Value::as_str)
@@ -488,13 +490,17 @@ impl Chats {
             return Err(format!("`{agent}` is not an agent's name"));
         }
         let home = std::env::var_os("HOME").map(PathBuf::from);
-        let cwd = match message.get("cwd").and_then(Value::as_str) {
+        let context = commands::context_of(message)?;
+        let settings = offers::settings(message, &agent, &lock(&self.state).offers)?;
+        let asked = message.get("cwd").and_then(Value::as_str);
+        let cwd = match asked {
             Some(cwd) if cwd.starts_with(place::USER) => {
                 place::own(cwd, moonframe_providers::editable())?
             },
             Some(cwd) => expand(cwd, home.as_deref()),
             None => self.cwd.clone(),
         };
+        let context = context.map(|context| place::named(context, asked.unwrap_or(""), &cwd));
         if !cwd.is_absolute() || !cwd.is_dir() {
             return Err(format!("{} is not a folder", cwd.display()));
         }
@@ -502,12 +508,10 @@ impl Chats {
             .get("load")
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let context = commands::context_of(message)?;
         self.serial += 1;
         let id = format!("{}-{}", now_ms(), self.serial);
         {
             let mut state = lock(&self.state);
-            let settings = offers::settings(message, &agent, &state.offers)?;
             state.chats.insert(0, Chat {
                 id: id.clone(),
                 owner: owner.to_owned(),
@@ -540,7 +544,7 @@ impl Chats {
             state.unsaved |= agent != recording::AGENT;
         }
         self.launch(host, &id, &agent, &cwd, load);
-        Ok(id)
+        Ok((id, cwd.display().to_string()))
     }
 
     /// Starts the chat's program on a thread, then attaches to it.

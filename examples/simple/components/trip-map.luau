@@ -16,6 +16,11 @@ local function leg_key(props: Props, index: number): string
 	return `{props.travel or "car"}:{from.lat},{from.lon}:{to.lat},{to.lon}`
 end
 
+-- A stop by what it is, not where it is in the list, which the agent changes.
+local function stop_key(stop: Stop): string
+	return `{stop.name}:{stop.lat},{stop.lon}`
+end
+
 local function spell(seconds: number): string
 	local minutes = math.max(1, math.floor(seconds / 60 + 0.5))
 	if minutes < 60 then
@@ -53,13 +58,25 @@ return component {
 	init = function(previous: any)
 		local state = previous or {}
 		state.seconds = state.seconds or {}
+		if type(state.stop) ~= "string" then
+			state.stop = nil
+		end
 		return state
 	end,
 
 	update = function(state: any, msg: any, props: Props)
 		if type(msg) ~= "table" then
 			return
-		elseif msg.stop then
+		end
+		-- One that left the trip is not picked again if it comes back.
+		local there = false
+		for _, stop in props.stops do
+			there = there or stop_key(stop) == state.stop
+		end
+		if not there then
+			state.stop = nil
+		end
+		if msg.stop then
 			state.stop = if state.stop == msg.stop then nil else msg.stop
 		elseif msg.leg and msg.route then
 			state.seconds[leg_key(props, msg.route)] = msg.seconds
@@ -70,17 +87,23 @@ return component {
 	build = function(props: Props, state: any)
 		local rows: { any } = {}
 		local total: number, known = 0, true
+		-- Where the picked stop is now; nowhere once it left the trip.
+		local picked: number? = nil
 		for index, stop in props.stops do
 			local seconds: number? = if index > 1 then state.seconds[leg_key(props, index - 1)] else nil
 			if index > 1 then
 				total += seconds or 0
 				known = known and seconds ~= nil
 			end
+			local key = stop_key(stop)
+			if picked == nil and key == state.stop then
+				picked = index
+			end
 			table.insert(rows, ui.row {
 				class = "trip-stop",
 				align = "center",
-				selected = state.stop == index,
-				msg = { stop = index },
+				selected = picked == index,
+				msg = { stop = key },
 				ui.row { width = 16, shrink = false, ui.text { tostring(index), size = "small", tone = "muted" } },
 				ui.column {
 					grow = true,
@@ -97,7 +120,7 @@ return component {
 			route_map {
 				stops = props.stops,
 				travel = if #props.stops > 1 then props.travel or "car" else nil,
-				selected = state.stop,
+				selected = picked,
 				routed = { leg = true },
 				zoom = 11,
 				grow = true,

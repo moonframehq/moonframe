@@ -203,9 +203,6 @@ fn a_mod_cannot_open_a_repository_outside_the_project_folders() {
     let out = published(&mut projects);
     assert_eq!(out["current"]["path"], fixture.path());
     assert_eq!(out["file"]["missing"], true);
-    assert_eq!(out["unknown"], elsewhere);
-    projects.receive("any", &json!({ "select": fixture.path() }));
-    assert!(published(&mut projects).get("unknown").is_none());
 }
 
 #[test]
@@ -478,8 +475,14 @@ fn beside(fixture: &Fixture, name: &str) -> String {
     other.to_string_lossy().into_owned()
 }
 
+/// Shows `from` a project in the app's only window; the key of its view.
+fn view(projects: &mut Projects, from: &str, msg: &Value) -> String {
+    let answer = projects.view(Origin::default(), from, msg).unwrap();
+    answer["viewing"].as_str().unwrap().to_owned()
+}
+
 #[test]
-fn a_project_asked_for_ahead_shows_before_the_others_are_looked_at() {
+fn a_view_shows_before_the_others_are_looked_at() {
     let fixture = Fixture::new();
     let other = beside(&fixture, "other");
     let mut projects = fixture.projects();
@@ -487,15 +490,82 @@ fn a_project_asked_for_ahead_shows_before_the_others_are_looked_at() {
     assert!(projects.emit(true).is_none());
     projects.receive("any", &json!({ "select": other }));
     assert!(projects.emit(false).is_none());
-    projects.receive("any", &json!({ "select": other, "ahead": true }));
+    let key = view(&mut projects, "editor#a", &json!({ "view": other }));
     let out = projects.emit(false).unwrap();
-    assert_eq!(out["current"]["path"], other);
-    assert_eq!(out["dirs"][""], json!(["fb.txt"]));
+    assert_eq!(out["views"][&key]["path"], other);
+    assert_eq!(out["views"][&key]["dirs"][""], json!(["fb.txt"]));
     assert_eq!(out["projects"], json!([]));
-    // Then the look comes in, and the project stays open.
-    let rows = settled(&mut projects);
-    assert_eq!(rows["current"]["path"], other);
-    assert_eq!(rows["projects"].as_array().unwrap().len(), 2);
+    // Then the look comes in, and it stays.
+    let out = settled(&mut projects);
+    assert_eq!(out["views"][&key]["path"], other);
+    assert_eq!(out["projects"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn two_views_keep_their_own_project_and_file() {
+    let fixture = Fixture::new();
+    let other = beside(&fixture, "other");
+    let mut projects = fixture.projects();
+    published(&mut projects);
+    let current = projects.state.select.clone();
+    let one = view(
+        &mut projects,
+        "editor#a",
+        &json!({ "view": fixture.path(), "read": "a.txt" }),
+    );
+    let two = view(
+        &mut projects,
+        "editor#b",
+        &json!({ "view": other, "read": "b.txt" }),
+    );
+    let out = published(&mut projects);
+    assert_eq!(out["views"][&one]["path"], fixture.path());
+    assert_eq!(out["views"][&one]["file"]["path"], "a.txt");
+    assert_eq!(out["views"][&two]["path"], other);
+    assert_eq!(out["views"][&two]["file"]["path"], "b.txt");
+    assert_eq!(out["views"][&two]["files"], json!(["A\t1\t0\tb.txt"]));
+    // What is left out stays, and the app's own project never moved.
+    let open = json!({ "view": other, "open": "src" });
+    assert_eq!(view(&mut projects, "editor#b", &open), two);
+    let out = published(&mut projects);
+    assert_eq!(out["views"][&two]["file"]["path"], "b.txt");
+    assert_eq!(projects.state.select, current);
+}
+
+#[test]
+fn a_view_opens_only_a_project_found() {
+    let fixture = Fixture::new();
+    let elsewhere = outside(&fixture);
+    let mut projects = fixture.projects();
+    published(&mut projects);
+    let msg = json!({ "view": elsewhere, "read": "secret.txt" });
+    let key = view(&mut projects, "editor#a", &msg);
+    let out = published(&mut projects);
+    let refused = json!({ "path": elsewhere, "unknown": true });
+    assert_eq!(out["views"][&key], refused);
+}
+
+#[test]
+fn the_first_project_shows_though_its_folder_came_after_the_app() {
+    let fixture = Fixture::new();
+    let mut projects = fixture.projects();
+    let home = PathBuf::from(&projects.config.home);
+    let (work, path) = (under(&home, "work"), under(&home, "work/first"));
+    projects.config.roots = vec![work.to_string_lossy().into_owned()];
+    let out = published(&mut projects);
+    assert_eq!((&out["projects"], &out["roots"]), (&json!([]), &json!([])));
+    let key = view(&mut projects, "editor#a", &json!({ "view": path }));
+    assert_eq!(
+        published(&mut projects)["views"][&key]["unknown"],
+        json!(true)
+    );
+    fs::create_dir_all(&path).unwrap();
+    sh(&path, &["init", "-q"]);
+    // It shows by itself at the next look.
+    let out = published(&mut projects);
+    assert_eq!(out["roots"], json!(["~/work"]));
+    assert_eq!(out["projects"][0]["name"], "first");
+    assert_eq!(out["views"][&key]["dirs"][""], json!([]));
 }
 
 #[test]
@@ -505,11 +575,13 @@ fn a_project_made_while_a_look_is_under_way_stays_open() {
     let before = scan::find_projects(&projects.config.roots);
     let mut summaries = Summaries::default();
     summaries.of(&before, &projects.config.home);
-    let new = beside(&fixture, "new");
-    projects.receive("any", &json!({ "select": new, "ahead": true }));
+    let (new, newer) = (beside(&fixture, "new"), beside(&fixture, "newer"));
+    projects.receive("any", &json!({ "select": new }));
+    view(&mut projects, "editor#a", &json!({ "view": newer }));
     projects.land((before, summaries));
     assert_eq!(projects.state.select.as_deref(), Some(new.as_str()));
     assert_eq!(projects.open_tree().as_deref(), Some(new.as_str()));
+    assert!(projects.known.contains(&newer));
 }
 
 #[test]
@@ -531,20 +603,22 @@ fn an_editor_reads_a_file_whole_and_saves_it() {
     fs::write(fixture.repo.join("a.txt"), "\tone\n").unwrap();
     let mut projects = fixture.projects();
     published(&mut projects);
-    projects.receive("any", &json!({ "read": "a.txt", "whole": true }));
-    let file = published(&mut projects)["file"].clone();
+    let ask = json!({ "view": fixture.path(), "read": "a.txt", "whole": true });
+    let key = view(&mut projects, "project-editor#app", &ask);
+    let file = published(&mut projects)["views"][&key]["file"].clone();
     assert_eq!(file["text"], "\tone\n");
     let save = json!({ "save": "a.txt", "project": fixture.path(), "text": "\tnew\n",
         "version": file["version"] });
     let out = projects.save("project-editor#app", &save).unwrap();
     assert_eq!((&out["ok"], &out["saved"]), (&json!(true), &json!("a.txt")));
     // The very next look has it, however soon it comes.
-    let file = published(&mut projects)["file"].clone();
+    let file = published(&mut projects)["views"][&key]["file"].clone();
     assert_eq!(file["text"], "\tnew\n");
     assert_eq!(file["version"], out["version"]);
     // Read as it was, it is lines to show again.
-    projects.receive("any", &json!({ "read": "a.txt" }));
-    let file = published(&mut projects)["file"].clone();
+    let ask = json!({ "view": fixture.path(), "read": "a.txt" });
+    view(&mut projects, "project-editor#app", &ask);
+    let file = published(&mut projects)["views"][&key]["file"].clone();
     assert_eq!(file["lines"], json!(["    new"]));
 }
 

@@ -5296,6 +5296,11 @@ export type Mod<State> = {
 	-- subscribed topic arrives as `{ topic = "<name>", value = ... }`.
 	update: ((state: State, msg: any, props: any?) -> ...any)?,
 	view: (state: State, app: App, props: any?) -> Child,
+	-- No other mod may message it, nor the components it draws: only their
+	-- own controls, each other, the app, providers and topics reach them.
+	-- For a mod trusted with more than the ones beside it, such as one a
+	-- provider's settings name: what drives it would borrow its rights.
+	guarded: boolean?,
 	-- Topics it hears in `update`: names, or prefixes ending in `*`.
 	-- `provider/<name>` carries a provider's data as it changes.
 	subscribe: { string }?,

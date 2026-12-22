@@ -1890,7 +1890,7 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 | `link` | sent to the mod with `url` when a link in an answer is clicked |
 | `modes` | by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`) |
 | `placeholder` | the composer's grey text |
-| `started` | sent to the mod with `chat` set to the id of a chat it started, and `prompt` to its first words |
+| `started` | sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, and `prompt` to its first words |
 | `suggestions` | chips on the empty chat: strings, or { label, prompt } |
 | `title` | the empty chat's heading (default "Ask the agent") |
 | `to` | where its commands go (default "provider:chat"; "parent" sends them to the mod, as a demo does) |
@@ -2120,7 +2120,7 @@ chat_box { typed = true, usage = { cost = "$0.10", percent = 7, text = "14.1k / 
 | Prop | Meaning |
 | --- | --- |
 | `agent` | before it starts, the agent they are for; sent back as `picks_for` |
-| `compact` | only their values, as small text with no boxes or icons, for one quiet line; whether it asks shows only when the mode does not say |
+| `compact` | only their values, as small text with no boxes or icons, for one quiet line; whether it asks is an icon there while it does, and words once it does not |
 | `controls` | the chat's `view`, or `app.chat.controls[agent]` before it starts: { mode?, model?, effort?, settings, auto_accept? } |
 | `open` | the open dropdown: "mode", "model", "effort" or "setting-<id>" |
 | `picks` | before it starts, what was picked: { mode?, settings? = { [id] = value }, auto_accept? }, as `start` takes them |

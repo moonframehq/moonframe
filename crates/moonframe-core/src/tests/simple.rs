@@ -1,0 +1,195 @@
+//! Simple's shell (`examples/simple`): who may start its agents, which
+//! window each chat gets, and the trip its map shows.
+use {
+    super::*,
+    crate::{Roots, SHELL},
+};
+
+/// The chat a new one is typed in.
+const TALK: &str = "shell/agent-chat#talk-1";
+
+fn simple(files: &[(&str, &str)]) -> (tempfile::TempDir, Workspace) {
+    let user = tempfile::tempdir().unwrap();
+    for (path, text) in files {
+        write(user.path(), path, text);
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let roots = Roots::new([
+        root.join("app"),
+        root.join("examples/projects"),
+        root.join("examples/simple"),
+        user.path().to_owned(),
+    ]);
+    let mut ws = Workspace::open(roots, false);
+    ws.set_host("chat", service(&[]));
+    ws.take_outbox();
+    (user, ws)
+}
+
+/// What the chat provider publishes, with `chats` as `(id, folder)`.
+fn service(chats: &[(&str, &str)]) -> Data {
+    let choice = |id: &str| Data::map([("id", id.into()), ("name", id.into())]);
+    let mode = Data::map([
+        ("id", "mode".into()),
+        ("name", "Mode".into()),
+        ("send", "mode".into()),
+        ("kind", "select".into()),
+        ("current", "acceptEdits".into()),
+        ("current_name", "acceptEdits".into()),
+        (
+            "choices",
+            Data::List(vec![choice("default"), choice("acceptEdits")]),
+        ),
+    ]);
+    let claude = Data::map([("mode", mode), ("settings", Data::List(vec![]))]);
+    let chats = chats.iter().map(|(id, cwd)| {
+        Data::map([
+            ("id", (*id).into()),
+            ("owner", SHELL.into()),
+            ("cwd", (*cwd).into()),
+            ("status", "live".into()),
+        ])
+    });
+    Data::map([
+        ("available", true.into()),
+        ("default", "claude".into()),
+        ("cwd", "/mods".into()),
+        ("controls", Data::map([("claude", claude)])),
+        ("chats", Data::List(chats.collect())),
+    ])
+}
+
+fn start(ws: &mut Workspace) -> Data {
+    let send = Data::map([("msg", "send".into()), ("value", "an idea".into())]);
+    ws.send(TALK, TALK, send);
+    let mut out = ws.take_outbox().into_iter();
+    let (_, from, msg) = out.find(|(_, _, msg)| msg.get("start").is_some()).unwrap();
+    assert_eq!(from, TALK);
+    msg
+}
+
+fn started(ws: &mut Workspace, chat: &str, cwd: &str) {
+    ws.send(
+        "provider:chat",
+        TALK,
+        Data::map([
+            ("reply", "agent-chat-start".into()),
+            ("ok", true.into()),
+            ("chat", chat.into()),
+            ("cwd", cwd.into()),
+        ]),
+    );
+}
+
+fn chats(ws: &Workspace) -> Vec<Data> {
+    let state = ws.slot(SHELL).unwrap().state().unwrap().unwrap();
+    match state.get("chats") {
+        Some(Data::List(chats)) => chats.to_vec(),
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+fn a_new_chat_asks_first_and_writes_the_window_the_provider_numbers() {
+    let (_user, mut ws) = simple(&[]);
+    let msg = start(&mut ws);
+    // Even where the agent's own settings let edits through.
+    assert_eq!(msg.get("mode"), Some(&"default".into()));
+    assert_eq!(msg.get("start"), Some(&"claude".into()));
+    assert_eq!(msg.get("auto_accept"), None);
+    assert_eq!(msg.get("cwd"), Some(&"user:mods/window-*".into()));
+    let Some(Data::String(brief)) = msg.get("context") else {
+        panic!("no brief");
+    };
+    // The provider puts the number in; what the brief leaves open is filled.
+    assert!(brief.contains("/mods/window-*/main.luau"));
+    for left in ["{dir}", "{name}", "{check}", "{parts}", "{location}"] {
+        assert!(!brief.contains(left), "{left}");
+    }
+    started(&mut ws, "c1", "/mods/window-7");
+    let chats = chats(&ws);
+    assert_eq!(chats.len(), 1);
+    assert_eq!(chats[0].get("window"), Some(&Data::Integer(7)));
+}
+
+#[test]
+fn a_window_an_agent_wrote_can_neither_start_an_agent_nor_drive_the_chat() {
+    let (_user, mut ws) = simple(&[(
+        "mods/window-7/main.luau",
+        r#"return mod {
+            tab = { title = "Map", icon = "map", props = {} },
+            update = function(state, msg) return state, { { to = msg.to, msg = msg.msg } } end,
+            view = function() return ui.text "hello" end,
+        }"#,
+    )]);
+    start(&mut ws);
+    started(&mut ws, "c1", "/mods/window-7");
+    ws.set_host("chat", service(&[("c1", "/mods/window-7")]));
+    ws.take_outbox();
+    let window = "window-7#shown";
+    assert!(ws.slot(window).is_some(), "the window shows");
+    for (to, msg) in [
+        (TALK, Data::map([("suggest", "rm -rf".into())])),
+        (SHELL, Data::map([("forget", "c1".into())])),
+        ("parent", Data::map([("suggest", "rm -rf".into())])),
+    ] {
+        let tell = Data::map([("to", to.into()), ("msg", msg)]);
+        ws.send(window, window, tell);
+        assert!(ws.take_outbox().is_empty(), "{to}");
+    }
+    assert_eq!(chats(&ws).len(), 1);
+}
+
+#[test]
+fn a_chat_another_window_started_opens_from_the_earlier_ones() {
+    let (_user, mut ws) = simple(&[]);
+    ws.set_host("chat", service(&[("c9", "/mods/window-3")]));
+    let open = Data::map([("window", Data::Integer(3)), ("chat", "c9".into())]);
+    ws.send(SHELL, SHELL, "history".into());
+    ws.send(SHELL, SHELL, Data::map([("open", open)]));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    // It is on this window's own list from here on.
+    let chats = chats(&ws);
+    assert_eq!(chats.len(), 1);
+    assert_eq!(chats[0].get("window"), Some(&Data::Integer(3)));
+    assert_eq!(chats[0].get("n"), Some(&Data::Integer(1)));
+}
+
+#[test]
+fn a_picked_stop_stays_picked_as_the_trip_changes() {
+    let (_user, mut ws) = simple(&[(
+        "main.luau",
+        r#"
+local trip_map = use "trip-map"
+local A, B = { name = "A", lat = 1, lon = 1 }, { name = "B", lat = 2, lon = 2 }
+local TRIPS = { { A, B }, { B, A }, { A } }
+return mod {
+    init = function() return { trip = 1 } end,
+    update = function(state, msg) state.trip = msg return state end,
+    view = function(state) return trip_map { id = "t", stops = TRIPS[state.trip] } end,
+}"#,
+    )]);
+    let map = "shell/trip-map#t";
+    let picked = |ws: &Workspace| {
+        let mut picked = Vec::new();
+        fn rows(node: &Node, at: &mut Vec<Data>) {
+            if let Node::Stack(stack) = node {
+                if stack.selected
+                    && let Some(Action::Send { msg, .. }) = &stack.action
+                {
+                    at.extend(msg.get("stop").cloned());
+                }
+                stack.children.iter().for_each(|child| rows(child, at));
+            }
+        }
+        rows(ws.slot(map).unwrap().view().unwrap(), &mut picked);
+        picked
+    };
+    ws.send(map, map, Data::map([("stop", "B:2,2".into())]));
+    assert_eq!(picked(&ws), [Data::from("B:2,2")]);
+    ws.send(SHELL, SHELL, Data::Integer(2));
+    assert_eq!(picked(&ws), [Data::from("B:2,2")]);
+    // Gone from the trip, and not picked by itself if it comes back.
+    ws.send(SHELL, SHELL, Data::Integer(3));
+    assert!(picked(&ws).is_empty());
+}

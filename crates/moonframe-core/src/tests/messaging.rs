@@ -658,49 +658,110 @@ fn conversation_reuse_recovers_after_churn_and_forgets_empty_lists() {
     );
 }
 
-#[test]
-fn a_mod_that_places_a_project_editor_cannot_type_in_it() {
+/// An app whose shell draws a component that may ask a provider for
+/// anything, and mounts `window`, a mod that sends whatever it is told to.
+fn shell_and_window(shell: &str) -> (tempfile::TempDir, Workspace) {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(
-        dir.path().join("main.luau"),
-        r#"return mod { view = function() return ui.mount "window" end }"#,
-    )
-    .unwrap();
-    for (name, body) in [
+    fs::write(dir.path().join("main.luau"), shell).unwrap();
+    for (path, body) in [
         (
-            "project-editor",
+            "components/talk.luau",
+            r#"return component {
+                title = "Talk", example = {},
+                init = function() return {} end,
+                update = function(state, msg)
+                    if msg == "up" then return state, { { to = "parent", msg = "told" } } end
+                    return state, { { to = "provider:chat", msg = msg } }
+                end,
+                build = function() return ui.mount { "window", id = "shown" } end,
+            }"#,
+        ),
+        (
+            "mods/editor-of-files/main.luau",
             r#"return mod {
+                guarded = true,
                 update = function(_, msg) return nil, { { to = "provider:projects", msg = msg } } end,
                 view = function() return ui.text "" end,
             }"#,
         ),
         (
-            "window",
+            "mods/window/main.luau",
             r#"return mod {
-                update = function() return nil, { { to = "project-editor#a", msg = { save = "x" } } } end,
-                view = function() return ui.mount { "project-editor", id = "a" } end,
+                update = function(_, msg) return nil, { { to = msg.to, msg = "start" } } end,
+                view = function() return ui.mount { "editor-of-files", id = "a" } end,
             }"#,
         ),
     ] {
-        let folder = dir.path().join("mods").join(name);
-        fs::create_dir_all(&folder).unwrap();
-        fs::write(folder.join("main.luau"), body).unwrap();
+        let file = dir.path().join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, body).unwrap();
     }
     let mut ws = Workspace::open(dir.path(), false);
     ws.take_outbox();
-    ws.send("window", "window", Data::from("go"));
-    assert!(ws.take_outbox().is_empty());
-    let problem = ws
-        .problems()
-        .into_iter()
-        .find(|(owner, _)| *owner == "window")
-        .unwrap()
-        .1;
-    assert!(problem.to_string().contains("can drive"), "{problem}");
-    // Its own controls do, and so does what the provider answers.
-    for from in ["project-editor#a", "provider:projects"] {
-        ws.send(from, "project-editor#a", Data::from("typed"));
-        assert_eq!(ws.take_outbox().len(), 1, "{from}");
+    (dir, ws)
+}
+
+const GUARDED_SHELL: &str = r#"
+local talk = use "talk"
+return mod {
+    guarded = true,
+    update = function(_, msg) return nil, { { to = "provider:chat", msg = msg } } end,
+    view = function() return talk { id = "one" } end,
+}"#;
+
+#[test]
+fn a_window_cannot_borrow_the_rights_of_the_shell_or_its_components() {
+    let (_dir, mut ws) = shell_and_window(GUARDED_SHELL);
+    let tell = |to: &str| Data::map([("to", Data::from(to))]);
+    for to in [
+        "shell/talk#one",
+        "shell",
+        "editor-of-files#a",
+        "editor-of-files",
+    ] {
+        for from in ["window", "window#shown"] {
+            ws.send(from, from, tell(to));
+            assert!(ws.take_outbox().is_empty(), "{from} -> {to}");
+            let mut problems = ws.problems().into_iter();
+            let problem = problems
+                .find(|(owner, _)| *owner == from)
+                .unwrap()
+                .1
+                .to_string();
+            assert!(problem.contains("is guarded"), "{problem}");
+        }
+    }
+    // Their own controls do, and what the app and the providers answer.
+    for (from, to) in [
+        ("shell", "shell"),
+        ("shell", "shell/talk#one"),
+        ("shell/talk#one", "shell/talk#one"),
+        ("provider:chat", "shell/talk#one"),
+        ("app:pick", "shell/talk#one"),
+        ("topic:news", "shell"),
+        ("editor-of-files#a", "editor-of-files#a"),
+        ("provider:projects", "editor-of-files#a"),
+    ] {
+        ws.send(from, to, Data::from("typed"));
+        assert_eq!(ws.take_outbox().len(), 1, "{from} -> {to}");
+    }
+}
+
+#[test]
+fn a_component_of_a_guarded_shell_still_tells_it() {
+    let (_dir, mut ws) = shell_and_window(GUARDED_SHELL);
+    ws.send("shell/talk#one", "shell/talk#one", Data::from("up"));
+    let out = ws.take_outbox();
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].1, "shell");
+}
+
+#[test]
+fn a_shell_that_is_not_guarded_hears_any_mod() {
+    let (_dir, mut ws) = shell_and_window(&GUARDED_SHELL.replace("guarded = true,", ""));
+    for to in ["shell", "shell/talk#one"] {
+        ws.send("window", to, Data::from("hello"));
+        assert_eq!(ws.take_outbox().len(), 1, "{to}");
     }
 }
 

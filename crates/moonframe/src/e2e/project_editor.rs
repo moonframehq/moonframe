@@ -45,6 +45,7 @@ fn open_project(cx: &mut TestAppContext) -> Window<'_> {
         &dir.path().join("mods/project-editor"),
     );
     let mut window = open_in(cx, dir);
+    answers(&mut window, &json!({ "viewing": "v1" }));
     reads(&mut window, "one\n", "v1");
     window
 }
@@ -52,8 +53,8 @@ fn open_project(cx: &mut TestAppContext) -> Window<'_> {
 /// The provider publishes `a.rs` as `text`.
 fn reads(window: &mut Window<'_>, text: &str, version: &str) {
     let data = json!({ "available": true, "projects": [],
-        "current": { "path": "/p", "files": [] }, "dirs": { "": ["fa.rs", "fb.rs"] },
-        "file": { "path": "a.rs", "lines": [], "text": text, "version": version } });
+        "views": { "v1": { "path": "/p", "files": [], "dirs": { "": ["fa.rs", "fb.rs"] },
+            "file": { "path": "a.rs", "lines": [], "text": text, "version": version } } } });
     let data = moonframe_providers::from_json(&data).unwrap();
     let app = window.app.clone();
     app.update(window.cx, |app, cx| app.published("projects", data, cx));

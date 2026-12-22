@@ -658,7 +658,7 @@ return component {
 		["placeholder"] = "the composer's grey text",
 		["suggestions"] = "chips on the empty chat: strings, or { label, prompt }",
 		["title"] = "the empty chat's heading (default \"Ask the agent\")",
-		["started"] = "sent to the mod with `chat` set to the id of a chat it started, and `prompt` to its first words",
+		["started"] = "sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, and `prompt` to its first words",
 		["link"] = "sent to the mod with `url` when a link in an answer is clicked",
 		["to"] = "where its commands go (default \"provider:chat\"; \"parent\" sends them to the mod, as a demo does)",
 		["view"] = "stands in for the `app.chat` chat { id, status, error?, session?, view }, for a preview or demo",
@@ -878,6 +878,7 @@ end
 				if props.started ~= nil then
 					local told = if type(props.started) == "table" then table.clone(props.started) else { msg = props.started }
 					told.chat = msg.chat
+					told.cwd = msg.cwd
 					told.prompt = state.waiting and state.waiting.prompt
 					table.insert(sends, { to = "parent", msg = told })
 				end

@@ -90,6 +90,7 @@ mod scrollbar;
 mod scrolled_children;
 mod semantic;
 mod shell;
+mod simple;
 mod split_resize;
 mod stack_measure;
 mod state;

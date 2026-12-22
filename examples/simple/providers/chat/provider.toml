@@ -8,10 +8,10 @@ kind     = "native"
 agent = "claude"
 # Where the chats' windows are: the user's own `mods` folder over this app
 # (~/.config/moonframe/profiles/simple/mods). Each agent starts in its own
-# window's folder there (components/simple-chat), so it may write that window
-# without asking. Anything elsewhere, a project, a provider or a mod of
-# another name, still asks.
+# window's folder there (components/simple-chat), numbered by the provider.
+# It starts in the mode that asks; in one that lets edits through, only
+# those in that folder are.
 cwd = "user:mods"
-# Only the shell, which users of this app do not write, may start agents: a
-# window an agent wrote cannot.
+# Only the shell may start agents. It is `guarded` (main.luau): a window an
+# agent wrote can neither start one nor have the shell's chat do it.
 starters = ["shell"]

@@ -23,6 +23,8 @@ type Draft = { text: string, base: string, sent: string?, error: string? }
 
 type State = {
 	path: string?,
+	-- Its own part of `app.projects.views`: other windows have theirs.
+	viewing: string?,
 	file: string?,
 	open: { [string]: boolean },
 	shell: boolean,
@@ -95,10 +97,7 @@ local function show(state: State, file: string?)
 end
 
 local function look(state: State): { any }
-	return {
-		{ to = PROJECTS, msg = { select = state.path, ahead = true } },
-		{ to = PROJECTS, msg = { open = open_list(state.open), read = state.file or false, whole = true, refresh = true } },
-	}
+	return { { to = PROJECTS, msg = { view = state.path, open = open_list(state.open), read = state.file or false, whole = true } } }
 end
 
 -- Sends the draft of `path`, if there is one, `over` whatever is there.
@@ -194,6 +193,8 @@ end
 
 return mod<<State>> {
 	title = "Project",
+	-- It saves files: a window that places it may not message it.
+	guarded = true,
 
 	styles = {
 		[".editor-bar"] = { padding = { 0, 14 }, border = "bottom", border_color = "border" },
@@ -208,6 +209,7 @@ return mod<<State>> {
 		state.fields = state.fields or {}
 		state.last = state.last or 0
 		state.shell = state.shell ~= false
+		state.viewing = nil
 		-- Loaded, not mounted: nothing to show.
 		if props == nil or props.path == nil then
 			return state
@@ -243,6 +245,8 @@ return mod<<State>> {
 			else
 				state.drafts[msg.edit] = ({ text = msg.value, base = msg.base } :: any) :: Draft
 			end
+		elseif msg.viewing then
+			state.viewing = msg.viewing
 		elseif msg.saved then
 			saved(state, msg)
 		elseif msg.save or msg.leave then
@@ -253,11 +257,11 @@ return mod<<State>> {
 			state.drafts[msg.theirs] = nil
 		elseif msg.toggle then
 			state.open[msg.toggle] = not state.open[msg.toggle] or nil
-			return state, { { to = PROJECTS, msg = { open = open_list(state.open) } } }
+			return state, look(state)
 		elseif msg.pick and msg.pick ~= state.file then
 			local sends = save(state, state.file)
 			show(state, msg.pick)
-			table.insert(sends, { to = PROJECTS, msg = { read = msg.pick, whole = true } })
+			table.insert(sends, look(state)[1])
 			return state, sends
 		end
 	end,
@@ -267,9 +271,13 @@ return mod<<State>> {
 		if props == nil or path == nil then
 			return ui.column { grow = true }
 		end
-		local projects = app.projects
+		local views = app.projects and app.projects.views
+		local current = views and state.viewing and views[state.viewing]
+		if current and current.path ~= path then
+			current = nil
+		end
 		-- Not a repository in a project folder, or not there yet.
-		if projects and projects.unknown == path then
+		if current and current.unknown then
 			return ui.column {
 				grow = true,
 				align = "center",
@@ -277,10 +285,6 @@ return mod<<State>> {
 				ui.text { `{path} is not among your projects yet`, tone = "muted", wrap = true },
 				ui.button { "Look Again", small = true, variant = "outline", msg = "look" },
 			}
-		end
-		local current = projects and projects.current
-		if current and current.path ~= path then
-			current = nil
 		end
 		local marks = {}
 		for _, line in (current and current.files) or {} do
@@ -312,7 +316,7 @@ return mod<<State>> {
 					scroll = true,
 					gap = "none",
 					style = { padding = { 0, 6 } },
-					current and file_tree { dirs = projects.dirs, open = state.open, selected = state.file, marks = marks },
+					current and file_tree { dirs = current.dirs, open = state.open, selected = state.file, marks = marks },
 				},
 			},
 			ui.pane {
@@ -324,7 +328,7 @@ return mod<<State>> {
 						min = 120,
 						gap = "none",
 						if state.file
-							then editor(state, state.file, current and projects.file)
+							then editor(state, state.file, current and current.file)
 							else ui.column { grow = true, align = "center", justify = "center", ui.text { "Pick a file", tone = "muted" } },
 					},
 					ui.pane {
