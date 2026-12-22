@@ -22,7 +22,7 @@ pub(in crate::workspace) struct Revisions {
 }
 
 impl Revisions {
-    pub(super) fn fresh(loads: u64, versions: &Versions) -> Self {
+    pub(in crate::workspace) fn fresh(loads: u64, versions: &Versions) -> Self {
         let revision = next();
         Self {
             content: revision,

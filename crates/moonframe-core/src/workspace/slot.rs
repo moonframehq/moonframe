@@ -430,6 +430,9 @@ impl Slot {
                 self.rules.layer(&rules);
                 self.view = Some(view);
                 self.apply_problems(problems);
+                if self.personal.is_some() {
+                    self.apply_personal(sheet);
+                }
                 self.view_error = None;
                 self.drawn = Some(Drawn {
                     revisions,

@@ -22,6 +22,7 @@ mod load;
 mod look;
 mod luau_mount;
 mod messages;
+pub mod personal;
 mod preview;
 mod render;
 mod scope;
@@ -90,6 +91,7 @@ const MAX_SENDS: usize = 1024;
 const MAX_SENDS_PER_UPDATE: usize = 256;
 
 pub struct Workspace {
+    personal: Option<Box<personal::Layer>>,
     entry_statuses: Option<crate::entries::EntryStatuses>,
     /// Hears each new element problem, any module's.
     view_diagnostics: Option<ViewDiagnostics>,
@@ -319,6 +321,7 @@ pub(crate) fn scratch(name: &str) -> bool {
 /// the last good view instead of blanking the window.
 #[derive(Default)]
 pub struct Slot {
+    personal: Option<Box<personal::Overrides>>,
     /// The last working module and its file path until the new module's first
     /// view succeeds.
     rollback: Option<(Module, Option<PathBuf>)>,
@@ -445,6 +448,7 @@ impl Workspace {
             library: Library::default(),
             scopes: BTreeMap::new(),
             components: Vec::new(),
+            personal: None,
             shell: Slot::default(),
             mods: BTreeMap::new(),
             defer_entries: !demos_shown,

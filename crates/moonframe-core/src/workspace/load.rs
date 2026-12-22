@@ -107,7 +107,9 @@ impl Workspace {
         for name in found.keys() {
             if !self.mods.contains_key(name) {
                 let restored = self.restore(name);
-                self.mods.entry(name.clone()).or_default().restored = restored;
+                let slot = self.mods.entry(name.clone()).or_default();
+                slot.restored = restored;
+                slot.personal = self.personal.as_ref().and_then(|layer| layer.owner(name));
             }
             let (library, scoped) = self.scoped(name);
             let Some(slot) = self.mods.get_mut(name) else {
@@ -194,6 +196,7 @@ impl Workspace {
         };
         slot.stop_desktop_preview();
         *slot = Slot {
+            personal: slot.personal.take(),
             restored: state,
             scoped,
             strict,
