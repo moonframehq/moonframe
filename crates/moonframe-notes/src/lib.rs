@@ -493,7 +493,7 @@ pub(crate) fn prepare_vault_root(
 pub(crate) fn vault_file(root: &Path, path: &str) -> Result<PathBuf, Error> {
     // One spelling per note: no `.`, `..` or empty parts and no control
     // characters, so history, locks and commit messages all name it alike.
-    let valid = (is_note(path) || briefing::is_html(path))
+    let valid = (is_note(path) || briefing::is_html_any(path))
         && !path
             .split('/')
             .any(|part| part.is_empty() || part == "." || part == "..")
@@ -537,7 +537,7 @@ pub(crate) fn create_note_file(
         return Err(Error::Exists(path.to_string()));
     }
     // A briefing's HTML is written as it is: frontmatter would show in it.
-    let text = if briefing::is_html(path) {
+    let text = if briefing::is_html_any(path) {
         text.to_string()
     } else {
         parse::with_id(text, &ulid())

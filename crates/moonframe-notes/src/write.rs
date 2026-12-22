@@ -268,9 +268,10 @@ pub(crate) fn conflict_name(relative: &str, stamp: &str, taken: impl Fn(&str) ->
         Some((folder, name)) => (format!("{folder}/"), name),
         None => (String::new(), relative),
     };
-    let (stem, extension) = match name.strip_suffix(".html") {
-        Some(stem) if crate::briefing::is_html(relative) => (stem, "html"),
-        _ => (text::strip_md(name), "md"),
+    let (stem, extension) = if crate::briefing::is_html_any(relative) {
+        (&name[..name.len() - ".html".len()], "html")
+    } else {
+        (text::strip_md(name), "md")
     };
     let mut candidate = format!("{folder}{stem} (conflict {stamp}).{extension}");
     let mut number = 2;

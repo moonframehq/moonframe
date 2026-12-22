@@ -345,7 +345,7 @@ fn settle(
     let history = history(vault)?;
     let mut pages = Vec::new();
     for path in history.dirty_paths()? {
-        if !wiki::agent_writes(&path) || !(crate::is_note(&path) || briefing::is_html(&path)) {
+        if !wiki::agent_writes(&path) || !(crate::is_note(&path) || briefing::is_html_any(&path)) {
             continue;
         }
         let before = match head {
@@ -358,7 +358,7 @@ fn settle(
             continue;
         }
         // A briefing's HTML is its companion's: a person's when that is.
-        let theirs = briefing::is_html(&path) && brief::theirs(history, head, &path)?;
+        let theirs = briefing::is_html_any(&path) && brief::theirs(history, head, &path)?;
         if theirs && before.is_none() {
             if let Some(after) = &after {
                 brief::take_back_new(vault, history, head, id, &path, after, warnings)?;

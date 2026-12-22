@@ -50,6 +50,22 @@ pub fn is_html(path: &str) -> bool {
     swap_extension(path, ".html", ".md").is_some()
 }
 
+/// The companion `path` names when its `.html` is spelt in any case. A
+/// case-insensitive disk opens `b.HTML` for `b.html`, so whatever guards a
+/// briefing (a run's writes, a person's companion) goes by this, not by
+/// the pairing's one spelling.
+pub fn companion_of_any(path: &str) -> Option<String> {
+    let at = path.len().checked_sub(".html".len())?;
+    let (stem, extension) = (path.get(..at)?, path.get(at..)?);
+    (in_folder(path) && extension.eq_ignore_ascii_case(".html") && !stem.ends_with('/'))
+        .then(|| format!("{stem}.md"))
+}
+
+/// Whether `path` is a briefing's HTML in any spelling of `.html`.
+pub fn is_html_any(path: &str) -> bool {
+    companion_of_any(path).is_some()
+}
+
 /// The HTML of the briefing whose companion is `path`, when `path` is a
 /// note under `briefings/`.
 pub fn html_of(path: &str) -> Option<String> {
@@ -166,6 +182,9 @@ pub fn base_path(root: &Path, day: &str, topic: &str) -> String {
 /// with no companion, a companion with no HTML, or one not `type: briefing`
 /// (checked from either file, since a run may change only one).
 pub fn problems(root: &Path, path: &str, text: &str) -> Vec<String> {
+    if is_html_any(path) && !is_html(path) {
+        return vec![format!("{path} is not named `.html`: a briefing's HTML is")];
+    }
     if let Some(companion) = companion_of(path) {
         let file = root.join(&companion);
         if !file.is_file() {
@@ -309,6 +328,13 @@ mod tests {
         // Other spellings are not a pair: `x.MD` is a note like any other.
         assert!(!is_html("briefings/x.HTML"));
         assert!(html_of("briefings/x.MD").is_none());
+        // What guards a briefing still knows it, as the disk may.
+        assert!(is_html_any("briefings/x.HTML"));
+        assert_eq!(
+            companion_of_any("briefings/x.Html").as_deref(),
+            Some("briefings/x.md")
+        );
+        assert!(!is_html_any("notes/x.HTML"));
         assert_eq!(
             indexed_path("briefings/x.MD").as_deref(),
             Some("briefings/x.MD")

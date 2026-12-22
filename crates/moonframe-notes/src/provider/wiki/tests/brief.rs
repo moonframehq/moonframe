@@ -300,3 +300,34 @@ fn a_briefing_kept_aside_is_written_as_it_was_when_accepted() {
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].path, "briefings/b.md");
 }
+
+#[test]
+fn a_briefing_spelt_html_in_capitals_beside_a_persons_companion_is_theirs() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (mut provider, host, seen) = start(&root);
+    write(
+        &root,
+        "briefings/b.md",
+        "---\ntype: briefing\nowner: human\n---\nMine.\n",
+    );
+    provider.vault.as_ref().unwrap().absorb_external().unwrap();
+
+    let begun = wiki(
+        &mut provider,
+        &host,
+        &seen,
+        json!({ "begin": { "op": "brief", "title": "Capitals" } }),
+    );
+    let run = begun["run"].as_str().unwrap().to_string();
+    // A case-insensitive disk opens this for `b.html`, beside `b.md`.
+    write(&root, "briefings/b.HTML", "<p>slipped in</p>");
+    let finished = wiki(&mut provider, &host, &seen, json!({ "finish": run }));
+    let warnings = finished["record"]["warnings"].to_string();
+    assert!(
+        warnings.contains("briefings/b.HTML: kept as a proposal"),
+        "{warnings}"
+    );
+    assert!(!root.join("briefings/b.HTML").exists());
+    assert!(!root.join("briefings/b.html").exists());
+}

@@ -43,7 +43,7 @@ fn spellings(history: &History, head: &str, path: &str) -> Result<Vec<String>, E
 /// pairs files, in any case and Unicode form (`B.html` with `b.md`). A
 /// history that cannot be read fails the run, never passes the check.
 pub(super) fn theirs(history: &History, head: &Option<String>, path: &str) -> Result<bool, Error> {
-    let (Some(companion), Some(head)) = (briefing::companion_of(path), head) else {
+    let (Some(companion), Some(head)) = (briefing::companion_of_any(path), head) else {
         return Ok(false);
     };
     for candidate in spellings(history, head, &companion)? {
