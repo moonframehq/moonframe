@@ -284,6 +284,14 @@ fn zen_layout_renders_tray_reader_correspondence_and_overlays() -> Result<()> {
     let palette_view = format!("{:?}", workspace.shell().view().context("Missing shell")?);
     assert!(palette_view.contains("zen-palette"));
     assert!(
+        !palette_view.contains("top: Some(72.0)"),
+        "palette overlay should rely on ui.overlay place=top rather than an inner 72pt margin"
+    );
+    assert!(
+        palette_view.contains("height: Some(49.0)"),
+        "filtered palette with one search row should hug its content instead of reserving 300pt"
+    );
+    assert!(
         palette_view.contains("Search all messages for “quarterly”")
             && palette_view.contains("\"value\": String(\"quarterly\")")
             && palette_view.contains("\"scope\": String(\"all\")"),
