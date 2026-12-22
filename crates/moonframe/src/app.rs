@@ -56,6 +56,7 @@ mod devtools;
 mod dialogs;
 mod entries;
 mod fonts;
+mod growth;
 pub(crate) mod guard;
 mod history;
 mod hub;

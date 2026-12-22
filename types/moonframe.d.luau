@@ -4658,7 +4658,7 @@ export type ZoomMsg = {
 
 -- What `{ to = "app:grow", msg = ... }` makes room for: the window becomes
 -- at least this wide and high, in points and within its screen, and never
--- smaller than it is.
+-- smaller than it is, easing there.
 export type GrowMsg = {
 	width: number,
 	height: number,
@@ -5485,6 +5485,9 @@ type UseAgentChatProps = {
 	read agent: string?,
 	read cwd: string?,
 	read context: string?,
+	read brief: string?,
+	read modes: { [string]: string }?,
+	read compact: boolean?,
 	read placeholder: string?,
 	read suggestions: { any }?,
 	read title: string?,
@@ -5851,6 +5854,14 @@ type UseChannelRowProps = {
 	read to: string?,
 	read tooltip: string?,
 }
+type UseChatBoxProps = {
+	read field: any,
+	read settings: { any }?,
+	read typed: boolean?,
+	read working: boolean?,
+	read accepts: boolean?,
+	read usage: any,
+}
 type UseChatComposerReplyContext = any
 type UseChatComposerEditContext = any
 type UseChatComposerPerson = any
@@ -5920,6 +5931,7 @@ type UseChatControlsProps = {
 	read picks: any,
 	read agent: string?,
 	read open: string?,
+	read compact: boolean?,
 }
 type UseChatMarkdownProps = {
 	read text: string?,
@@ -5934,6 +5946,13 @@ type UseChatMessageProps = {
 	read icon: string?,
 	read text: string?,
 	read [number]: any,
+}
+type UseChatPromptProps = {
+	read key: string?,
+	read text: string,
+	read files: { string }?,
+	read guest: string?,
+	read context: boolean?,
 }
 type UseChatQuestionProps = {
 	read id: string?,
@@ -6434,6 +6453,7 @@ type UseDropdownProps = {
 	read chevron: string?,
 	read trigger_width: number?,
 	read max_height: number?,
+	read plain: boolean?,
 }
 type UseDropzoneProps = {
 	read title: string?,
@@ -7825,6 +7845,7 @@ type UseRouteMapProps = {
 	read travel: string?,
 	read marker: string?,
 	read selected: number?,
+	read zoom: number?,
 	read event: string?,
 	read routed: any,
 	read height: number?,
@@ -8871,10 +8892,12 @@ type UseProps = {
 	["channel-details"]: UseChannelDetailsProps,
 	["channel-header"]: UseChannelHeaderProps,
 	["channel-row"]: UseChannelRowProps,
+	["chat-box"]: UseChatBoxProps,
 	["chat-composer"]: UseChatComposerProps,
 	["chat-controls"]: UseChatControlsProps,
 	["chat-markdown"]: UseChatMarkdownProps,
 	["chat-message"]: UseChatMessageProps,
+	["chat-prompt"]: UseChatPromptProps,
 	["chat-question"]: UseChatQuestionProps,
 	["chat-waiting"]: UseChatWaitingProps,
 	["chat-working"]: UseChatWorkingProps,

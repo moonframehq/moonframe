@@ -137,7 +137,8 @@ impl MoonframeApp {
             Request::Privacy(request) => self.privacy_request(from, request, cx),
             Request::Text(request) => self.text_request(from, request, cx),
             Request::Grow(width, height) => {
-                windows::grow_within(window, (width, height), cx);
+                let style = self.workspace.stylesheet();
+                growth::grow_within(window, (width, height), |time| style.scaled(time), cx);
             },
             Request::Zoom(scale) => self.set_zoom(from, scale, cx),
             Request::WebWindow(url) => {

@@ -1069,8 +1069,10 @@ return ui.row { table.unpack(buttons) }
 
 - `app:grow`, `msg` `{ width = 1180, height = 760 }`: room for what is about
   to show: the window becomes at least that large, in points and within its
-  screen, and never smaller than it is. A full-screen or maximized window
-  stays as it is. Ask once as the content first shows, not at each view, so
+  screen, and never smaller than it is, easing there in 320ms (before
+  `animation_speed`); a pane with a `transition` of that length and
+  `cubic-bezier(0.2, 0, 0, 1)` slides in with it. A full-screen or maximized
+  window stays as it is. Ask once as the content first shows, not at each view, so
   a window the user made smaller stays so.
 - `app:zoom`, `msg` `{ scale = 1.25 }`: the page zoom of every window, 0.8
   to 2 (1 is 100%), as a settings page's "Page size" sets it. It is kept

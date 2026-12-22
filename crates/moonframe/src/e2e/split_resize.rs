@@ -86,3 +86,31 @@ fn a_split_drawn_from_the_kept_sizes_opens_as_it_was_left(cx: &mut TestAppContex
     let width = f32::from(window.bounds("first").size.width);
     assert!((width - 220.).abs() <= 1., "the first pane is {width} wide");
 }
+
+/// A pane sliding in beside one that is `fixed` once it is there.
+const SLIDING: &str = r##"
+return mod {
+	init = function() return { log = "", open = false } end,
+	update = function(state) state.open = true end,
+	view = function(state)
+		return shell(state, ui.column { width = 400, height = 120,
+			ui.column { class = "open", height = 20, msg = "open", ui.text { "Open" } },
+			ui.hsplit { id = "panes",
+				ui.pane { size = 300, min = 50, visible = state.open, style = { transition = "slide 10s linear" },
+					ui.column { class = "sliding", grow = true } },
+				ui.pane { size = if state.open then 100 else nil, min = 50, fixed = state.open, ui.column { class = "chat", grow = true } },
+			},
+		})
+	end,
+}
+"##;
+
+#[gpui_kit::test]
+fn a_fixed_pane_takes_the_room_one_sliding_in_leaves(cx: &mut TestAppContext) {
+    let mut window = open(cx, SLIDING);
+    let before = window.bounds("chat");
+    window.click("open");
+    let chat = window.bounds("chat");
+    assert_eq!(chat.right(), before.right(), "no gap beside it");
+    assert!(chat.size.width > px(200.), "still wide: {:?}", chat.size);
+}
