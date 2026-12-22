@@ -49,6 +49,7 @@ local ACTIONS: { { title: string, items: { any } } } = {
 		"-",
 		{ id = "toggle-left", icon = "panel-left", label = "Show or Hide the Filters", msg = "toggle-left", shortcut = "secondary-s" },
 		{ id = "toggle-bottom", icon = "panel-bottom", label = "Show or Hide the Details", msg = "toggle-bottom", shortcut = "secondary-i" },
+		{ id = "list-options", icon = "columns-3", label = "Columns and Grouping…", msg = "list-options", to = "torrents" },
 		{ id = "tab-general", icon = "info", label = "General Tab", msg = { tab = "general" }, to = PROVIDER, shortcut = "secondary-alt-1" },
 		{ id = "tab-trackers", icon = "network", label = "Trackers Tab", msg = { tab = "trackers" }, to = PROVIDER, shortcut = "secondary-alt-2" },
 		{ id = "tab-peers", icon = "users", label = "Peers Tab", msg = { tab = "peers" }, to = PROVIDER, shortcut = "secondary-alt-3" },
