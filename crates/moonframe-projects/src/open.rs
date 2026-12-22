@@ -4,10 +4,9 @@
 
 use {
     crate::{
-        MAX_DIRS,
+        MAX_DIRS, edit,
         git::{command, git},
         last_name,
-        scan::mtime,
     },
     serde_json::{Map, Value, json},
     std::{
@@ -17,6 +16,7 @@ use {
         path::Path,
         process::Stdio,
         thread,
+        time::SystemTime,
     },
 };
 
@@ -143,7 +143,7 @@ pub(crate) fn inside(rel: &str) -> bool {
 
 /// Whether `full`, links followed, is still inside the repository: a link in
 /// a cloned repository could point anywhere the user can read.
-fn contained(root: &str, full: &str) -> bool {
+pub(crate) fn contained(root: &str, full: &str) -> bool {
     match (fs::canonicalize(root), fs::canonicalize(full)) {
         (Ok(root), Ok(full)) => full.starts_with(root),
         _ => false,
@@ -269,18 +269,30 @@ fn read_text(rel: &str, raw: &[u8]) -> Value {
         "binary": false, "missing": false })
 }
 
+/// What tells one state of a file from the next: when it was written, as
+/// finely as the disk keeps it, and its length.
+type Stamp = Option<(SystemTime, u64)>;
+
+fn stamp(full: &str) -> Stamp {
+    let file = fs::metadata(full).ok()?;
+    Some((file.modified().ok()?, file.len()))
+}
+
 /// The file being read, as it was when it last changed.
 #[derive(Default)]
 pub(crate) struct Reader {
-    last: Option<(String, u64, Value)>,
+    last: Option<(String, bool, Stamp, Value)>,
 }
 
 impl Reader {
-    pub(crate) fn read(&mut self, root: &str, rel: &str) -> Value {
+    /// The file at `rel`: with `whole`, one that can be edited comes as its
+    /// exact `text` and `version` instead of `lines`.
+    pub(crate) fn read(&mut self, root: &str, rel: &str, whole: bool) -> Value {
         let full = format!("{root}/{rel}");
-        let when = mtime(&full);
-        if let Some((path, stamp, data)) = &self.last
+        let when = stamp(&full);
+        if let Some((path, as_whole, stamp, data)) = &self.last
             && *path == full
+            && *as_whole == whole
             && *stamp == when
         {
             return data.clone();
@@ -290,7 +302,12 @@ impl Reader {
             match fs::File::open(&full) {
                 Ok(file) => {
                     let _ = file.take(MAX_BYTES).read_to_end(&mut raw);
-                    read_text(rel, &raw)
+                    match edit::editable(&raw).filter(|_| whole) {
+                        Some(text) => json!({ "path": rel, "lines": [], "total": 0,
+                            "truncated": false, "binary": false, "missing": false,
+                            "text": text, "version": edit::version(&raw) }),
+                        None => read_text(rel, &raw),
+                    }
                 },
                 Err(_) => json!({ "path": rel, "lines": [], "total": 0, "truncated": false,
                     "binary": false, "missing": false }),
@@ -299,7 +316,7 @@ impl Reader {
             json!({ "path": rel, "lines": [], "total": 0, "truncated": false,
                 "binary": false, "missing": true })
         };
-        self.last = Some((full, when, data.clone()));
+        self.last = Some((full, whole, when, data.clone()));
         data
     }
 }
