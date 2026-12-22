@@ -31,7 +31,7 @@ impl Provider {
             self.desktop.quiet = quiet::Record::open(&settings, &url);
         }
         self.quiet_tick();
-        self.post_events();
+        self.post_events(&url);
         let downloads = events::downloads(&self.desktop.observer, &self.data);
         let mut shared = self.desktop.shared();
         if self.connected {
@@ -52,7 +52,7 @@ impl Provider {
     }
 
     /// Queue what happened, and run the native engine's program.
-    fn post_events(&mut self) {
+    fn post_events(&mut self, url: &str) {
         let holds = self.guard.as_ref().is_some_and(vpn::Guard::holds);
         let mut posts = Vec::new();
         // A guard holding at launch is news; one that never held is not.
@@ -91,8 +91,11 @@ impl Provider {
             ("rule", &stopped, "Seeding targets met: stopped"),
         ] {
             posts.extend(
-                list.iter()
-                    .map(|hash| (kind, format!("torrent:{hash}"), title, self.name(hash))),
+                // The server goes with it: a click selects that server.
+                list.iter().map(|hash| {
+                    let id = format!("torrent:{}:{hash}", crate::profiles::id(url));
+                    (kind, id, title, self.name(hash))
+                }),
             );
         }
         if !posts.is_empty() {

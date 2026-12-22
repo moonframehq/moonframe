@@ -23,8 +23,10 @@ pub(crate) fn too_large(file: &Path) -> bool {
     fs::metadata(file).is_ok_and(|m| m.len() > LIMIT)
 }
 
-/// The `.torrent` files in `folder` ready to add.
-pub(crate) fn ready(folder: &Value) -> Vec<PathBuf> {
+/// The `.torrent` files in `folder` ready to add, leaving out those that
+/// `waiting` holds: files that failed for now never take the batch's
+/// places from the ones after them.
+pub(crate) fn ready(folder: &Value, waiting: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
     let Some(path) = folder["path"].as_str() else {
         return Vec::new();
     };
@@ -50,6 +52,7 @@ pub(crate) fn ready(folder: &Value) -> Vec<PathBuf> {
             })
         })
         .map(|entry| entry.path())
+        .filter(|path| !waiting(path))
         .collect();
     files.sort();
     files.truncate(BATCH);
@@ -105,7 +108,7 @@ mod tests {
         }
         fs::write(dir.join("fresh.torrent"), b"").unwrap();
         let folder = json!({"path": dir.display().to_string()});
-        let found = ready(&folder);
+        let found = ready(&folder, |_| false);
         assert_eq!(found, [dir.join("a.torrent"), dir.join("b.TORRENT")]);
         assert_eq!(
             mark(&found[0], true).unwrap(),
@@ -115,7 +118,16 @@ mod tests {
             mark(&found[1], false).unwrap(),
             dir.join("b.TORRENT.invalid")
         );
-        assert!(ready(&folder).is_empty());
+        assert!(ready(&folder, |_| false).is_empty());
+        // Files waiting to be tried again leave their places to others.
+        for n in 0..25 {
+            let file = fs::File::create(dir.join(format!("{n:02}.torrent"))).unwrap();
+            file.set_modified(old).unwrap();
+        }
+        let waiting = |path: &std::path::Path| path.file_name().is_some_and(|n| n < "20");
+        let next = ready(&folder, waiting);
+        assert_eq!(next.len(), 5);
+        assert_eq!(next[0], dir.join("20.torrent"));
         fs::remove_dir_all(dir).unwrap();
     }
 }

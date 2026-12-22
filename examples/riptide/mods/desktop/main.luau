@@ -341,11 +341,15 @@ return mod<<State>> {
 			return state, { { to = "app:awake", msg = hold } }
 		elseif msg.topic == "app/notification" then
 			local value = msg.value or {}
-			local hash = type(value.id) == "string" and string.match(value.id, "^torrent:(%x+)$")
-			if value.clicked and hash then
+			local server, hash = nil, nil
+			if type(value.id) == "string" then
+				server, hash = string.match(value.id, "^torrent:(%x+):(%x+)$")
+			end
+			if value.clicked and server and hash then
+				-- The torrent's own server first: it may tick in the background.
 				return state, {
 					{ to = "shell", msg = { activity = "torrents" } },
-					{ to = PROVIDER, msg = { focus = hash } },
+					{ to = PROVIDER, msg = { focus_server = server, focus = hash } },
 				}
 			end
 		elseif msg.edit then

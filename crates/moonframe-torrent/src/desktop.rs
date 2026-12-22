@@ -157,6 +157,10 @@ impl Provider {
 
     /// Writers' messages. Returns whether it was one.
     pub(crate) fn receive_desktop(&mut self, host: &Handle, message: &Value) -> bool {
+        if let Some(server) = message.get("focus_server").and_then(Value::as_str) {
+            self.focus_from(host, server, message.get("focus"));
+            return true;
+        }
         let result = if let Some(change) = message.get("desktop") {
             let mut shared = self.desktop.shared();
             settings::change(&mut shared.settings, change)
@@ -190,6 +194,38 @@ impl Provider {
             Err(e) => self.notify("error", "Could not apply changes".to_owned(), e.to_string()),
         }
         true
+    }
+}
+
+impl Provider {
+    /// A notification's click: select the server it came from (a parked
+    /// session, never a new sign-in), then its torrent.
+    fn focus_from(&mut self, host: &Handle, server: &str, hash: Option<&Value>) {
+        let current = self.client.as_ref().map(|c| crate::profiles::id(c.url()));
+        if current.as_deref() != Some(server) {
+            match self.select_parked(server) {
+                Some(Ok(_)) => {
+                    // As after any switch: the pages that show a server
+                    // read the new one.
+                    for page in ["servers", "automation"] {
+                        host.send(page, moonframe_core::Data::String("reset".into()));
+                    }
+                },
+                Some(Err(e)) => {
+                    self.notify(
+                        "error",
+                        "Could not open that server".to_owned(),
+                        e.to_string(),
+                    );
+                    return;
+                },
+                // Its session has closed since.
+                None => return,
+            }
+        }
+        if let Some(hash) = hash {
+            self.receive_json(&json!({ "focus": hash }));
+        }
     }
 }
 

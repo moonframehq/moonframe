@@ -90,10 +90,8 @@ impl Provider {
             .cloned()
             .unwrap_or_default();
         for folder in folders {
-            for file in watch::ready(&folder) {
-                if self.desktop.retry.contains_key(&file) {
-                    continue;
-                }
+            let retry = &self.desktop.retry;
+            for file in watch::ready(&folder, |path| retry.contains_key(path)) {
                 let path = file.display().to_string();
                 // Never read whole what cannot be a .torrent.
                 let hashes = if watch::too_large(&file) {

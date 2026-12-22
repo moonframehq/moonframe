@@ -306,6 +306,17 @@ impl Provider {
         }
     }
 
+    /// Select the parked session whose server's id is `server`, if any.
+    pub(crate) fn select_parked(&mut self, server: &str) -> Option<Result<String, Failure>> {
+        let url = self
+            .servers
+            .parked
+            .keys()
+            .find(|url| id(url) == server)?
+            .clone();
+        Some(self.switch_to(&url, None))
+    }
+
     fn switch_to(&mut self, url: &str, login: Option<Login>) -> Result<String, Failure> {
         let current = self.client.as_ref().map_or("", Client::url).to_owned();
         if current != url
