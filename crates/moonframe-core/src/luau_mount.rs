@@ -45,9 +45,11 @@ pub(crate) const INTERRUPTS: u64 = 200_000;
 pub(crate) const MEMORY: usize = 2 * 1024 * 1024;
 /// Elements one view may draw.
 pub(crate) const MAX_NODES: usize = 400;
-/// Bytes of text one view may copy out of Luau, counting each time it names
-/// a string.
+/// Bytes of text one view may hold, counting a string each time it is
+/// named, keys included.
 pub(crate) const MAX_VIEW_TEXT: usize = 512 * 1024;
+/// Values (table keys and values, counted each time) one view may hold.
+pub(crate) const MAX_VIEW_VALUES: usize = 50_000;
 /// Bytes of what one send to `parent` may carry, as [`Data`] counts them.
 pub(crate) const MAX_DATA: usize = 8 * 1024;
 /// Components one workspace keeps; showing another forgets the one used

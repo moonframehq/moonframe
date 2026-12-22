@@ -1,29 +1,36 @@
 //! Tighter limits on reading one view, for a reader of untrusted ones (a
-//! `ui.luau` component): fewer elements, and a cap on the bytes of text
-//! copied out of Luau. A view can name one long string many times, so the
-//! bytes are counted as each copy is made, before it is made, not after.
+//! `ui.luau` component): fewer elements, and a cap on what the reader may
+//! copy out of Luau. A view can name one long string many times, so before
+//! anything is read, [`measure`] walks the returned value as the reader
+//! does (raw, without metamethods) and counts every string each time it
+//! appears, keys included. Nothing the reader copies, a label, a class, a
+//! refused key quoted in an error, lies outside that walk.
 //! Without [`within`], reading is limited only as usual.
 
-use {super::Cx, crate::Error, std::cell::Cell};
+use {
+    super::DataProxy,
+    crate::{Data, Error},
+    mlua::Value,
+    std::cell::Cell,
+};
 
 #[derive(Clone, Copy)]
 struct Limit {
     nodes: usize,
-    /// Bytes still allowed.
     bytes: usize,
-    /// Set once a read went over either limit.
-    over: bool,
+    entries: usize,
 }
 
 thread_local! {
     static LIMIT: Cell<Option<Limit>> = const { Cell::new(None) };
 }
 
-/// Runs `read` with at most `nodes` elements and `bytes` of text copied on
-/// this thread; an error when it went over either, whatever it returned.
+/// Runs `read` on this thread with views limited to `nodes` elements, and
+/// to `entries` table entries holding `bytes` of text in all.
 pub(crate) fn within<T>(
     nodes: usize,
     bytes: usize,
+    entries: usize,
     read: impl FnOnce() -> Result<T, Error>,
 ) -> Result<T, Error> {
     struct Reset;
@@ -36,50 +43,94 @@ pub(crate) fn within<T>(
     LIMIT.set(Some(Limit {
         nodes,
         bytes,
-        over: false,
+        entries,
     }));
-    let read = read();
-    if LIMIT.get().is_some_and(|limit| limit.over) {
-        return Err(Error::new(format!(
-            "draws more than {nodes} elements or {bytes} bytes of text"
-        )));
-    }
-    read
+    read()
 }
 
 /// The most elements this view may have, `usual` unless [`within`] says
-/// fewer; going past it fails the view.
+/// fewer.
 pub(crate) fn nodes(usual: usize) -> usize {
     LIMIT.get().map_or(usual, |limit| limit.nodes.min(usual))
 }
 
-/// Notes that a view went past [`nodes`].
-pub(crate) fn exceeded() {
-    if let Some(mut limit) = LIMIT.get() {
-        limit.over = true;
-        LIMIT.set(Some(limit));
-    }
-}
-
-/// Counts `bytes` of text about to be copied; an error, once over, for
-/// every copy after.
-pub(crate) fn spend(bytes: usize, cx: &Cx) -> Result<(), Error> {
-    if take(bytes) {
-        Ok(())
-    } else {
-        Err(cx.fail("more text than a ui.luau component may draw"))
-    }
-}
-
-/// [`spend`] where no [`Cx`] is at hand: false when over.
-pub(crate) fn take(bytes: usize) -> bool {
-    let Some(mut limit) = LIMIT.get() else {
-        return true;
+/// Under [`within`], refuses a view that holds more text or entries than
+/// it allows, or a function or host object the reader would call into or
+/// copy from. Walks with its own stack, so no nesting overflows it.
+pub(crate) fn measure(value: &Value) -> Result<(), Error> {
+    let Some(limit) = LIMIT.get() else {
+        return Ok(());
     };
-    match limit.bytes.checked_sub(bytes) {
-        Some(left) if !limit.over => limit.bytes = left,
-        _ => limit.over = true,
+    let over = || {
+        Error::new(format!(
+            "draws more than {} bytes of text or {} values",
+            limit.bytes, limit.entries
+        ))
+    };
+    let (mut bytes, mut entries) = (0usize, 0usize);
+    let mut stack = vec![value.clone()];
+    while let Some(value) = stack.pop() {
+        entries += 1;
+        if entries > limit.entries {
+            return Err(over());
+        }
+        match value {
+            Value::String(text) => bytes += text.as_bytes().len(),
+            Value::Table(table) => {
+                let mut full = false;
+                let walked = table.for_each::<Value, Value>(|key, value| {
+                    if stack.len() + entries > limit.entries {
+                        full = true;
+                        return Err(mlua::Error::runtime("full"));
+                    }
+                    stack.push(key);
+                    stack.push(value);
+                    Ok(())
+                });
+                if full {
+                    return Err(over());
+                }
+                walked?;
+            },
+            Value::UserData(ud) => match ud.borrow::<DataProxy>() {
+                Ok(proxy) => {
+                    bytes = bytes.saturating_add(proxy.data().map_or(0, |data| {
+                        size(data, limit.bytes.saturating_sub(bytes).saturating_add(1))
+                    }));
+                },
+                Err(_) => return Err(Error::new("a view may hold no host objects")),
+            },
+            Value::Function(_) | Value::Thread(_) => {
+                return Err(Error::new("a view may hold no functions"));
+            },
+            _ => {},
+        }
+        if bytes > limit.bytes {
+            return Err(over());
+        }
     }
-    LIMIT.set(Some(limit));
-    !limit.over
+    Ok(())
+}
+
+/// The bytes of text in `data`, counting stops past `most`.
+fn size(data: &Data, most: usize) -> usize {
+    let mut total = 0usize;
+    let mut stack = vec![data];
+    while let Some(data) = stack.pop() {
+        if total > most {
+            break;
+        }
+        match data {
+            Data::String(text) => total += text.len(),
+            Data::List(items) => stack.extend(items),
+            Data::Map(map) => {
+                for (key, value) in map {
+                    total += key.len();
+                    stack.push(value);
+                }
+            },
+            _ => total += 8,
+        }
+    }
+    total
 }

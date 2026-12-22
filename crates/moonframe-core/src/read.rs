@@ -337,7 +337,6 @@ impl Read for String {
                 if bytes.len() > MAX_TEXT {
                     return Err(cx.fail(format!("longer than {MAX_TEXT} bytes")));
                 }
-                limit::spend(bytes.len(), cx)?;
                 String::from_utf8_lossy(&bytes).into_owned()
             },
             // A number where a label goes is its text.
@@ -365,7 +364,6 @@ impl Read for Document {
         if bytes.len() > MAX_DOCUMENT {
             return Err(cx.fail(format!("longer than {MAX_DOCUMENT} bytes")));
         }
-        limit::spend(bytes.len(), cx)?;
         Ok(Self(String::from_utf8_lossy(&bytes).into_owned()))
     }
 }
@@ -568,9 +566,6 @@ pub(crate) fn visit_map(
                 let Value::String(key) = key else {
                     return Err(non_string_key());
                 };
-                if !limit::take(key.as_bytes().len()) {
-                    return Err(Error::new("more text than a ui.luau component may draw"));
-                }
                 visit(key.to_string_lossy(), val)?;
             }
             Ok(true)

@@ -114,6 +114,7 @@ pub(crate) fn read_view(
     scratch: bool,
     previous: Option<(&mut Node, CheckedRows)>,
 ) -> Result<ReadView, Error> {
+    crate::read::limit::measure(value)?;
     let mut tree = Tree {
         reuse: (!strict).then(|| reuse::Pass::new(previous)),
         nodes: 0,
@@ -418,7 +419,6 @@ impl Tree<'_> {
         let most = crate::read::limit::nodes(MAX_NODES);
         if self.nodes > most {
             self.halted = true;
-            crate::read::limit::exceeded();
             return Err(cx.fail(format!("more than {most} elements")));
         }
         if cx.depth() >= MAX_DEPTH {

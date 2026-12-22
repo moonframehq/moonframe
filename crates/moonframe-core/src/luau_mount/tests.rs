@@ -157,6 +157,28 @@ fn a_view_naming_one_long_text_many_times_is_refused_while_read() {
 }
 
 #[test]
+fn every_place_a_long_text_is_named_counts() {
+    // As a class, as a refused key quoted in its error, and deep in a
+    // message: each copy counts, wherever the reader would make it.
+    for element in [
+        "ui.text { s, class = s }",
+        "ui.text { s, [s] = 1 }",
+        "ui.button { s, msg = { deep = { s } } }",
+    ] {
+        let (_, outcomes) = load(&viewing(&format!(
+            r#"local s = string.rep("x", 4000) local rows = {{}} for i = 1, 300 do rows[i] = {element} end return ui.column(rows)"#
+        )));
+        let error = drawn(&outcomes).unwrap_err();
+        assert!(error.contains("bytes of text"), "{element}: {error}");
+    }
+    // A table that names itself is walked only as far as the budget.
+    let (_, outcomes) = load(&viewing(
+        r#"local t = ui.text "x" t.loop = t return ui.column { t }"#,
+    ));
+    assert!(drawn(&outcomes).is_err());
+}
+
+#[test]
 fn an_input_cannot_be_a_browsers_address_bar() {
     let (_, outcomes) = load(&viewing(
         r#"return ui.input { browser = "main", to = "host", value = "https://example.com" }"#,
@@ -182,10 +204,15 @@ fn elements_that_reach_past_it_are_refused() {
         r#"ui.view { name = "diagram" }"#,
         r#"ui.luau { source = "return mod { view = function() end }" }"#,
         r#"ui.image { src = "a.png" }"#,
+        r#"ui.list { count = 3, row = function(i) return ui.text(tostring(i)) end }"#,
     ] {
         let (_, outcomes) = load(&viewing(&format!("return ui.column {{ {element} }}")));
         let error = drawn(&outcomes).unwrap_err();
-        assert!(error.contains("cannot draw"), "{element}: {error}");
+        // A list's row builder is refused before the reader would call it.
+        assert!(
+            error.contains("cannot draw") || error.contains("no functions"),
+            "{element}: {error}"
+        );
     }
 }
 

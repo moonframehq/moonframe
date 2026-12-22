@@ -6,7 +6,7 @@
 //! window's frame.
 
 use {
-    super::{MAX_DATA, MAX_NODES, MAX_VIEW_TEXT, Waker, check},
+    super::{MAX_DATA, MAX_NODES, MAX_VIEW_TEXT, MAX_VIEW_VALUES, Waker, check},
     crate::{Data, Node, Stylesheet, component::Library, module::Module},
     std::{
         collections::{BTreeMap, HashMap},
@@ -243,9 +243,9 @@ fn view(running: &mut Running) -> Result<Box<Node>, String> {
         static NO_APP: Rc<crate::module::AppData> = Rc::default();
     }
     let app = NO_APP.with(Rc::clone);
-    // Limited while it is read, so a view naming one long string many times
-    // is refused before it is copied.
-    let (node, ..) = crate::read::limit::within(MAX_NODES, MAX_VIEW_TEXT, || {
+    // Measured before it is read, so a view naming one long string many
+    // times is refused before it is copied.
+    let (node, ..) = crate::read::limit::within(MAX_NODES, MAX_VIEW_TEXT, MAX_VIEW_VALUES, || {
         running
             .module
             .render_view(&app, &running.sheet, &BTreeMap::new(), false, None)
