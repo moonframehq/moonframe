@@ -34,7 +34,11 @@ Claude Code, signed in.
 - The windows are the agent's code, so they can't start agents or type in the
   chat: the shell is `guarded`, and so is the project editor, which saves
   files.
-- Ready-made windows: `trip-map` (stops, routes, times) and `project-window`
+- A stop on the map can have a card: photos, a few words, facts, a warning.
+  The photos and words come from Wikimedia Commons and Wikipedia, which are
+  sent the place's name (or where it is, when they don't know the name), never
+  where you are (`providers/places`). Each photo names who took it.
+- Ready-made windows: `trip-map` (stops, cards, routes, times) and `project-window`
   (files, a code editor that saves as you leave a file, a shell). For anything
   else the agent uses the catalogue.
 - When where you are matters, the agent calls `user_location` and macOS asks

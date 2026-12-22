@@ -77,7 +77,9 @@ return mod {
 
 # Ready-made
 Call these two as written here; there is no need to read them.
-- `use "trip-map"`: { id, stops = { { name, lat, lon, note? } }, travel? = "car" | "bike" | "walk", title? }. Draws the roads and works out the driving times itself; don't write times.
+- `use "trip-map"`: { id, stops = { { name, lat, lon, note?, place?, about?, warning?, facts?, link? } }, travel? = "car" | "bike" | "walk", title? }. Draws the roads and works out the driving times itself; don't write times.
+  A stop with `place` gets a card over the map, with photos and a few words the app looks up itself. `place` is the name an encyclopedia has: `place = "Wilder Ranch State Park"`, with the trail in `note`. Give one to every place you suggest or they ask about (a park, a trail's park, a sight, a town to stay in), never to their home or where they are. The first one's card is open.
+  Put what you find out on the card too: `facts = { { label = "Trail", value = "2.5 mi, easy" }, { label = "Hours", value = "8 am to sunset" }, { label = "Parking", value = "$10" } }`, `warning = "Backcountry trails are closed after the rain."`, `link` to the page it is from. Show the map first, then look things up and save the file again with them. In the chat, say why you picked it and what to decide; don't list again what the card shows.
 - `use "project-window"`: { id, path = "/abs/folder", file? = "src/main.rs", terminal? }. Files, a code editor and a shell. They can type in the files, which are saved as they leave one, so read a file again before you change it. Your own changes to the files show by themselves. The folder must be a git repository directly in one of ~/code, ~/dev, ~/src, ~/Projects or ~/work: put new projects in the first that exists (else make ~/code), and create it before you write the window. Use `tab = { title = "Code", icon = "code", props = { chat = "right", width = 380 } }`.
 
 # Everything else there is

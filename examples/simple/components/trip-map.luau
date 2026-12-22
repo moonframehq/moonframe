@@ -1,9 +1,21 @@
 -- A trip over the whole space: the stops on a street map joined by road, and
 -- a list of them with the real driving time of each leg, as the map finds it.
+-- Under the list, a card on one of them: photos, words and what to know.
 
+local place_card = use "place-card"
 local route_map = use "route-map"
 
-type Stop = { name: string, lat: number, lon: number, note: string? }
+type Stop = {
+	name: string,
+	lat: number,
+	lon: number,
+	note: string?,
+	place: string?,
+	about: string?,
+	warning: string?,
+	facts: { { label: string, value: string } }?,
+	link: string?,
+}
 type Props = { id: string?, stops: { Stop }, travel: string?, title: string? }
 
 -- Which leg a time is for: the places it joins and how, so a changed stop
@@ -21,6 +33,32 @@ local function stop_key(stop: Stop): string
 	return `{stop.name}:{stop.lat},{stop.lon}`
 end
 
+-- An id for a stop's card: letters and digits of the name, and the place.
+local function card_id(stop: Stop): string
+	return (string.sub(string.gsub(stop_key(stop), "[^%w]+", "-") :: any, -56))
+end
+
+-- Whether there is more to a stop than its line in the list.
+local function has_card(stop: Stop): boolean
+	return (stop.place or stop.about or stop.warning or stop.facts) ~= nil
+end
+
+-- The stop shown: the one picked, else the first with a card the user has
+-- not closed, so what the agent just found is there to see.
+local function shown(props: Props, state: any): number?
+	for index, stop in props.stops do
+		if stop_key(stop) == state.stop then
+			return index
+		end
+	end
+	for index, stop in props.stops do
+		if has_card(stop) and not state.closed[stop_key(stop)] then
+			return index
+		end
+	end
+	return nil
+end
+
 local function spell(seconds: number): string
 	local minutes = math.max(1, math.floor(seconds / 60 + 0.5))
 	if minutes < 60 then
@@ -33,16 +71,17 @@ return component {
 	title = "Trip Map",
 	category = "Simple",
 	icon = "map",
-	description = "A trip on a street map filling its space: numbered stops joined by road, and a card listing them with each leg's real travel time and the total.",
+	description = "A trip on a street map filling its space: numbered stops joined by road, and a card listing them with each leg's real travel time and the total. A stop can have a card of its own: photos looked up by its name, facts, a warning.",
 	when = "Planning a trip, a route, a day out, a set of places. One stop shows one place.",
 	props = {
 		["id"] = "an id of its own",
-		["stops"] = "the places in order: { name, lat, lon, note? (\"2 nights\") }",
+		["stops"] = "the places in order: { name, lat, lon, note? (\"2 nights\") }; for a card also place? (the name it is known by: its photos come from it), about?, warning?, facts? = { { label, value } }, link?. The first with a card shows it, the others when clicked",
 		["travel"] = "\"car\" (default), \"bike\" or \"walk\"",
 		["title"] = "a heading over the list",
 	},
 	styles = {
 		[".trip-card"] = { background = "card", border = "all", border_color = "border", radius = 12, padding = 8, shadow = "0 4px 16px #0000001f" },
+		[".trip-place"] = { radius = 12, shadow = "0 4px 16px #0000001f" },
 		[".trip-stop"] = { padding = { 5, 8 }, radius = 7 },
 		[".trip-stop:hover"] = { background = "list-hover" },
 		[".trip-stop:selected"] = { background = "secondary" },
@@ -51,13 +90,15 @@ return component {
 		id = "example",
 		stops = {
 			{ name = "San Francisco", lat = 37.7749, lon = -122.4194, note = "Start" },
-			{ name = "Monterey", lat = 36.6002, lon = -121.8947 },
+			{ name = "Monterey", lat = 36.6002, lon = -121.8947, about = "A bay, an aquarium and Cannery Row.", facts = { { label = "Stay", value = "1 night" } } },
 		},
 	},
 
 	init = function(previous: any)
 		local state = previous or {}
 		state.seconds = state.seconds or {}
+		-- Stops whose card the user closed.
+		state.closed = state.closed or {}
 		if type(state.stop) ~= "string" then
 			state.stop = nil
 		end
@@ -76,11 +117,23 @@ return component {
 		if not there then
 			state.stop = nil
 		end
-		if msg.stop then
+		if msg.stop or msg.close then
+			local at = shown(props, state)
+			local current = at and stop_key(props.stops[at])
 			-- A pin says which of the stops it is, a row its key.
 			local pin = type(msg.stop) == "number" and props.stops[msg.stop]
-			local stop = if pin then stop_key(pin) else msg.stop
-			state.stop = if state.stop == stop then nil else stop
+			local stop = if msg.close then current elseif pin then stop_key(pin) else msg.stop
+			if stop == current then
+				-- No other card takes its place until there is a new one.
+				state.stop = nil
+				for _, other in props.stops do
+					if has_card(other) then
+						state.closed[stop_key(other)] = true
+					end
+				end
+			else
+				state.stop = stop
+			end
 		elseif msg.leg and msg.route then
 			state.seconds[leg_key(props, msg.route)] = msg.seconds
 		end
@@ -90,8 +143,9 @@ return component {
 	build = function(props: Props, state: any)
 		local rows: { any } = {}
 		local total: number, known = 0, true
-		-- Where the picked stop is now; nowhere once it left the trip.
-		local picked: number? = nil
+		-- Where the stop shown is now; nowhere once it left the trip.
+		local picked = shown(props, state)
+		local card = picked and has_card(props.stops[picked]) and props.stops[picked]
 		for index, stop in props.stops do
 			local seconds: number? = if index > 1 then state.seconds[leg_key(props, index - 1)] else nil
 			if index > 1 then
@@ -99,9 +153,6 @@ return component {
 				known = known and seconds ~= nil
 			end
 			local key = stop_key(stop)
-			if picked == nil and key == state.stop then
-				picked = index
-			end
 			table.insert(rows, ui.row {
 				class = "trip-stop",
 				align = "center",
@@ -117,6 +168,7 @@ return component {
 				seconds and ui.text { spell(seconds), size = "small", tone = "muted" },
 			})
 		end
+		local most = if card then 4 else 9
 		return ui.column {
 			grow = true,
 			gap = "none",
@@ -129,13 +181,34 @@ return component {
 				grow = true,
 			},
 			#rows > 0 and ui.column {
-				class = "trip-card",
-				float = { at = "top-left", inset = 14 },
-				width = 270,
-				gap = "none",
-				props.title and ui.text { props.title, weight = "semibold", style = { padding = { 4, 8 } } },
-				ui.column { gap = "none", scroll = #rows > 9, height = if #rows > 9 then 380 else nil, table.unpack(rows) },
-				known and #rows > 2 and ui.row { style = { padding = { 6, 8, 2, 8 } }, ui.text { "On the way", size = "small", tone = "muted" }, ui.spacer(), ui.text { spell(total), size = "small", weight = "medium" } },
+				class = "trip-side",
+				float = { top = 14, left = 14, bottom = 14 },
+				width = 300,
+				gap = "normal",
+				ui.column {
+					class = "trip-card",
+					shrink = false,
+					gap = "none",
+					props.title and ui.text { props.title, weight = "semibold", style = { padding = { 4, 8 } } },
+					-- With a card under it, a long list leaves it room.
+					ui.column { gap = "none", scroll = #rows > most, height = if #rows > most then most * 42 else nil, table.unpack(rows) },
+					known and #rows > 2 and ui.row { style = { padding = { 6, 8, 2, 8 } }, ui.text { "On the way", size = "small", tone = "muted" }, ui.spacer(), ui.text { spell(total), size = "small", weight = "medium" } },
+				},
+				-- Its own height, or what the window leaves it, and then it scrolls.
+				card and ui.column { class = "trip-place", gap = "none", scroll = true, place_card {
+					-- Each place has its own, so a new one is looked up.
+					id = `place-{card_id(card)}`,
+					name = card.name,
+					place = card.place,
+					lat = card.lat,
+					lon = card.lon,
+					note = card.note,
+					about = card.about,
+					warning = card.warning,
+					facts = card.facts,
+					link = card.link,
+					close = { close = true },
+				} },
 			},
 		}
 	end,
