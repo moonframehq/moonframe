@@ -28,10 +28,32 @@ type State = {
 	views: { [string]: any },
 	-- The open briefing's companion note shows instead of its HTML.
 	companion: boolean?,
+	-- What the shell puts beside this layout (the agent chat), in pixels.
+	beside: number?,
 }
 
 -- Rows the list asks for at a time.
 local PAGE = 200
+
+-- The columns' widths, and the narrowest the editor may get: with less
+-- room the links card folds away first, then the list narrows.
+local SIDEBAR, LIST, LIST_NARROW, CONTEXT = 236, 320, 260, 300
+local EDITOR_MIN = 440
+
+-- The list's width and whether the links card shows, for this window.
+local function columns(app: any, beside: number?): (number, boolean)
+	local width = app.window and app.window.width
+	if not width then
+		return LIST, true
+	end
+	local room = width - (beside or 0)
+	if room >= SIDEBAR + LIST + CONTEXT + EDITOR_MIN then
+		return LIST, true
+	elseif room >= SIDEBAR + LIST + EDITOR_MIN then
+		return LIST, false
+	end
+	return LIST_NARROW, false
+end
 
 local SECTIONS: { any } = {
 	{ id = "inbox", label = "Inbox", icon = "inbox", folder = nil },
@@ -538,6 +560,8 @@ return mod {
 			return open(state, msg.open)
 		elseif msg.tab then
 			state.tab = msg.tab
+		elseif msg.beside then
+			state.beside = msg.beside
 		elseif msg.edit and state.open then
 			if state.views.note then
 				state.views.note.text = msg.value
@@ -568,13 +592,14 @@ return mod {
 		if not notes.available then
 			return ui.column { grow = true, align = "center", justify = "center", ui.text { notes.reason or "No vault.", class = "muted" } }
 		end
+		local list_width, links = columns(app, state.beside)
 		return ui.hsplit {
 			id = "library",
 			divider = false,
-			ui.pane { size = 236, fixed = true, sidebar(state, notes) },
-			ui.pane { size = 320, fixed = true, class = "card-pane", ui.column { grow = true, gap = "none", ui.row { height = 12, drag = true, shrink = false }, list(state) } },
-			ui.pane { class = "card-pane", ui.column { grow = true, gap = "none", ui.row { height = 12, drag = true, shrink = false }, editor(state) } },
-			ui.pane { size = 300, fixed = true, class = "card-pane-last", ui.column { grow = true, gap = "none", ui.row { height = 12, drag = true, shrink = false }, context(state) } },
+			ui.pane { size = SIDEBAR, fixed = true, sidebar(state, notes) },
+			ui.pane { size = list_width, fixed = true, class = "card-pane", ui.column { grow = true, gap = "none", ui.row { height = 12, drag = true, shrink = false }, list(state) } },
+			ui.pane { class = if links then "card-pane" else "card-pane-last", ui.column { grow = true, gap = "none", ui.row { height = 12, drag = true, shrink = false }, editor(state) } },
+			links and ui.pane { size = CONTEXT, fixed = true, class = "card-pane-last", ui.column { grow = true, gap = "none", ui.row { height = 12, drag = true, shrink = false }, context(state) } },
 		}
 	end,
 }

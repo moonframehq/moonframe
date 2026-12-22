@@ -42,6 +42,14 @@ local MENUS: { { title: string, items: { any } } } = {
 
 type State = { layout: string, chat: boolean }
 
+local CHAT_WIDTH = 380
+
+-- Tells the layout shown how much of the window the chat takes, so it can
+-- fold columns rather than squeeze its editor.
+local function beside(state: State): { any }
+	return { { to = state.layout, msg = { beside = if state.chat then CHAT_WIDTH else 0 } } }
+end
+
 local function known(id: any): boolean
 	for _, layout in LAYOUTS do
 		if layout.id == id then
@@ -63,23 +71,27 @@ return mod {
 
 	menus = MENUS,
 
-	init = function(previous: State?): State
+	init = function(previous: State?): (State, { any })
+		local state: State = { layout = "library", chat = false }
 		if previous and known(previous.layout) then
-			previous.chat = previous.chat == true
-			return previous
+			state = previous
+			state.chat = previous.chat == true
 		end
-		return { layout = "library", chat = false }
+		return state, beside(state)
 	end,
 
 	update = function(state: State, msg)
 		if msg == "chat" then
 			state.chat = not state.chat
+			return state, beside(state)
 		elseif type(msg) ~= "table" then
 			return
 		elseif known(msg.layout) then
 			state.layout = msg.layout
+			return state, beside(state)
 		elseif msg.chat ~= nil then
 			state.chat = msg.chat == true
+			return state, beside(state)
 		elseif msg.link then
 			-- A note the agent named: the layout shown opens it.
 			return state, { { to = state.layout, msg = msg.link } }
@@ -95,7 +107,7 @@ return mod {
 				grow = true,
 				gap = "none",
 				ui.column { grow = true, ui.mount(state.layout) },
-				state.chat and ui.column { width = 380, shrink = false, ui.mount "chat" },
+				state.chat and ui.column { width = CHAT_WIDTH, shrink = false, ui.mount "chat" },
 			},
 			ui.row {
 				float = { at = "bottom-right", inset = 20 },

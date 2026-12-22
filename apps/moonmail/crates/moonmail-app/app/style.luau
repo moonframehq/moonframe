@@ -322,7 +322,7 @@ return style {
 		[".zen-dock-sep"] = { background = "foreground/10" },
 		[".zen-kcap"] = { background = "foreground/8", border = "all", border_color = "foreground/12", radius = 4, padding = { 1, 5 }, font_size = 11, color = "muted-foreground" },
 		[".zen-sheet"] = { background = "zen-sheet", border = "all", border_color = "foreground/10", radius = 11, padding = { 10, 8 }, gap = 2, shadow = "0 20px 50px #00000058" },
-		[".zen-palette"] = { background = "zen-sheet", border = "all", border_color = "foreground/10", radius = 12, clip = true, shadow = "0 22px 54px #00000062" },
+		[".zen-palette"] = { background = "zen-sheet", border = "all", border_color = "foreground/10", radius = 12, padding = 0, clip = true, shadow = "0 22px 54px #00000062" },
 		[".zen-palette-input-row"] = { padding = { 12, 16 }, gap = 10, border = "bottom", border_color = "foreground/8" },
 		[".zen-palette-input"] = { border = "none", background = "foreground/0", padding = 0, radius = 0, font_size = 15 },
 		[".zen-palette-input:focus"] = { border = "none" },
