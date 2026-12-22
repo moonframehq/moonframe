@@ -6,15 +6,18 @@
 //!   cut by `tail` or `head`.
 //!
 //! All else waits on the user, as does an edit that doesn't show each file
-//! it touches. A window's Luau has no files, network or commands of its own,
-//! and providers grant what they do by a mod's name, which its folder is.
+//! it touches. A window's Luau has no files or commands of its own, and
+//! providers grant what they do by a mod's name, which its folder is. It can
+//! show a web page (`ui.browser`), so what the agent knows can reach the web
+//! through its window with no question asked.
 
 use {
+    crate::place,
     herdr_chat_protocol::{
         Command, EntryKind, Permission, PermissionKind, Tool, ToolContent, ToolKind, Transcript,
     },
     moonframe_providers::Editable,
-    std::path::{Component, Path, PathBuf},
+    std::path::{Component, Path},
 };
 
 /// The answers to what `transcript` asks that its agent, working in `cwd`,
@@ -30,7 +33,7 @@ pub(crate) fn answers(
     let Some(editable) = editable else {
         return Vec::new();
     };
-    let Some(window) = window(cwd, editable) else {
+    let Some(window) = place::window(cwd, editable) else {
         return Vec::new();
     };
     transcript
@@ -70,19 +73,6 @@ fn call<'a>(transcript: &'a Transcript, asked: &Permission) -> Option<&'a Tool> 
         })
 }
 
-/// `cwd` with links followed, when it is one mod's folder in the user's
-/// files over the app.
-fn window(cwd: &Path, editable: &Editable) -> Option<PathBuf> {
-    let (_, user) = editable
-        .layers
-        .iter()
-        .rev()
-        .find(|(role, _)| role == "user")?;
-    let mods = user.join("mods").canonicalize().ok()?;
-    let cwd = cwd.canonicalize().ok()?;
-    (cwd.parent() == Some(&mods)).then_some(cwd)
-}
-
 /// Whether `tool` only edits Luau files in `window`, going by its changes
 /// and the files it names, both.
 fn edits(tool: &Tool, window: &Path) -> bool {
@@ -102,10 +92,13 @@ fn edits(tool: &Tool, window: &Path) -> bool {
             .all(|path| holds(window, Path::new(path)))
 }
 
-/// Whether `path` is a Luau file in `window`, wherever links lead.
+/// Whether `path` is a Luau file in `window`, wherever links lead. Only a
+/// whole path: an agent may read `~/a.luau` as another than this would.
 fn holds(window: &Path, path: &Path) -> bool {
-    let path = window.join(path);
-    if path.components().any(|part| part == Component::ParentDir) || path.is_symlink() {
+    if !path.is_absolute()
+        || path.components().any(|part| part == Component::ParentDir)
+        || path.is_symlink()
+    {
         return false;
     }
     // A file or folder being made goes by its nearest folder that exists.

@@ -109,6 +109,20 @@ fn files_elsewhere_or_of_another_kind_ask() {
     assert!(!rig.edits(&other.display().to_string()));
 }
 
+#[test]
+fn a_path_that_is_not_whole_asks() {
+    let rig = rig();
+    for path in [
+        "main.luau",
+        "~/main.luau",
+        "~me/main.luau",
+        " /tmp/main.luau",
+        "$HOME/a.luau",
+    ] {
+        assert!(!rig.edits(path), "{path}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn links_out_of_the_window_ask() {

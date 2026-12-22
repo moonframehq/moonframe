@@ -13,8 +13,9 @@ cwd = "user:mods"
 # Claude asks whatever its own settings say, a resumed chat too.
 asks = true
 # But an agent changes its own window freely: Luau files in its folder, and
-# the command that checks them. All else (other files, commands, the web)
-# asks.
+# the command that checks them. All else it does (other files, commands,
+# searching the web) asks. A window can show a web page, so what the agent
+# knows can reach the web that way: turn this off to see each change first.
 builds = true
 # Only the shell may start agents. It is `guarded` (main.luau): a window an
 # agent wrote can neither start one nor have the shell's chat do it.
