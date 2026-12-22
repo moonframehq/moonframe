@@ -88,6 +88,23 @@ impl<'a> Spellings<'a> {
         out
     }
 
+    /// The held path of the same folded name that `path` opens on disk,
+    /// however many names the file has: a case or Unicode alias is always
+    /// the recorded page. Where the disk cannot say which file a name
+    /// opens, the same folded name is taken as the same file, as such a
+    /// disk (Windows) does.
+    fn alias(&self, path: &str) -> Option<&str> {
+        let want = folded(path);
+        let meta = fs::symlink_metadata(self.root.join(path)).ok()?;
+        if meta.file_type().is_symlink() {
+            return None;
+        }
+        self.held.iter().map(String::as_str).find(|known| {
+            folded(known) == want
+                && fs::symlink_metadata(self.root.join(known)).is_ok_and(|held| same(&held, &meta))
+        })
+    }
+
     /// The run's changed `paths`, each by the name history holds it under:
     /// one the commit does not hold, that is on disk the very file it holds
     /// under another name, is that page, and every part of its name on disk
@@ -98,10 +115,13 @@ impl<'a> Spellings<'a> {
         let files = self.files();
         let mut out: Vec<String> = Vec::with_capacity(paths.len());
         for path in paths {
-            let known = (!self.held.contains(&path))
-                .then(|| file_of(self.root, &path))
-                .flatten()
-                .and_then(|file| files.get(&file).copied());
+            let known = if self.held.contains(&path) {
+                None
+            } else {
+                file_of(self.root, &path)
+                    .and_then(|file| files.get(&file).copied())
+                    .or_else(|| self.alias(&path))
+            };
             let path = match known {
                 Some(known) => {
                     respell(self.root, known)?;
@@ -134,11 +154,23 @@ fn respell(root: &Path, known: &str) -> Result<(), Error> {
             .iter()
             .any(|entry| entry.file_name().to_str() == Some(part));
         if !spelt {
-            let found = names.iter().find(|entry| {
+            // The same file, under a name that folds as this part does
+            // first (one of several hard links' names is not a spelling).
+            let is_target = |entry: &&fs::DirEntry| {
                 entry
                     .metadata()
                     .is_ok_and(|meta| !meta.file_type().is_symlink() && same(&meta, &target))
-            });
+            };
+            let named = |entry: &&fs::DirEntry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| folded(name) == folded(part))
+            };
+            let found = names
+                .iter()
+                .find(|entry| named(entry) && is_target(entry))
+                .or_else(|| cfg!(unix).then(|| names.iter().find(is_target)).flatten());
             let Some(entry) = found else {
                 return Err(fail("not found on disk"));
             };
@@ -166,5 +198,5 @@ fn same(a: &fs::Metadata, b: &fs::Metadata) -> bool {
 
 #[cfg(not(unix))]
 fn same(_a: &fs::Metadata, _b: &fs::Metadata) -> bool {
-    false
+    true
 }

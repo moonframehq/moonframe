@@ -66,3 +66,38 @@ fn an_html_misnamed_is_kept_aside_even_beside_the_agents_companion() {
     );
     assert!(!root.join("briefings/m.HTML").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_page_respelt_and_hard_linked_is_still_that_page() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (mut provider, host, seen) = start(&root);
+    let mine = "# Page\n\nWhat I wrote.\n";
+    write(&root, "wiki/page.md", mine);
+    if !root.join("wiki/PAGE.md").exists() {
+        return;
+    }
+    provider.vault.as_ref().unwrap().absorb_external().unwrap();
+
+    let begun = wiki(
+        &mut provider,
+        &host,
+        &seen,
+        json!({ "begin": { "op": "ingest", "title": "Linked" } }),
+    );
+    let run = begun["run"].as_str().unwrap().to_string();
+    fs::remove_file(root.join("wiki/page.md")).unwrap();
+    write(&root, "wiki/Page.md", "# Page\n\nThe agent's instead.\n");
+    // A second name for it, so it has more than one.
+    fs::hard_link(root.join("wiki/Page.md"), root.join("wiki/other.md")).unwrap();
+    let finished = wiki(&mut provider, &host, &seen, json!({ "finish": run }));
+    let warnings = finished["record"]["warnings"].to_string();
+    assert!(
+        warnings.contains("wiki/page.md: kept as a proposal"),
+        "{warnings}"
+    );
+    assert_eq!(fs::read_to_string(root.join("wiki/page.md")).unwrap(), mine);
+    wiki(&mut provider, &host, &seen, json!({ "reject": run }));
+    assert_eq!(fs::read_to_string(root.join("wiki/page.md")).unwrap(), mine);
+}
