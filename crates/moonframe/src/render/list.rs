@@ -5,12 +5,13 @@
 
 use {
     super::{Cx, Draw, Painter, Place, styling::FrameExt as _},
-    gpui_kit::{component::ActiveTheme, *},
+    gpui_kit::{component::ActiveTheme, prelude::FluentBuilder as _, *},
     moonframe_core::{Direction, List, ListWindow, Part, Space},
 };
 
 // keep-sorted start
 mod leaving;
+mod moving;
 mod range;
 mod scroll;
 mod scrollbar;
@@ -28,7 +29,7 @@ const FIRST_HEIGHT: f32 = 800.;
 
 /// Both paths use the same containing block, including clipping each row
 /// independently of the list's own scroll mask.
-fn row(child: AnyElement, top: f32, height: f32) -> AnyElement {
+fn row(child: AnyElement, top: f32, height: f32) -> Div {
     div()
         .absolute()
         .top(crate::zoom::px(top))
@@ -40,7 +41,6 @@ fn row(child: AnyElement, top: f32, height: f32) -> AnyElement {
         .justify_center()
         .overflow_hidden()
         .child(child)
-        .into_any_element()
 }
 
 impl<'w> Draw<'w> for List {
@@ -133,8 +133,16 @@ impl<'w> Draw<'w> for List {
                     len: shown.len() + 2 * OVERSCAN,
                 }));
         }
-        // Keyed rows that went since the last frame, shrinking away.
-        let leaving = leaving::Leaving::plan(painter, place, self, showed);
+        // The rows' shift in the box as it was scrolled to keep them in place;
+        // not one a `scroll_to` asked for, which shows other rows.
+        let shifted = if placed.jumped {
+            0.0
+        } else {
+            crate::zoom::unscaled(-handle.offset().y).max(0.0) - pad.top - showed
+        };
+        // Keyed rows that went since the last frame, shrinking away, and those
+        // that changed order, easing to their new places.
+        let (leaving, moves) = leaving::Leaving::plan(painter, place, self, showed, shifted);
         let rows: Vec<AnyElement> = painter.faded(look.base.opacity, |painter| {
             if !leaving.animated
                 && let Some(rows) = viewport::defer(self, painter, place, cx)
@@ -143,20 +151,32 @@ impl<'w> Draw<'w> for List {
             }
             #[cfg(all(test, unix, feature = "markdown"))]
             crate::e2e::list_viewport::record(self.rows.len(), self.rows.len(), false);
-            let mut rows: Vec<AnyElement> = self
+            let mut rows: Vec<(f32, AnyElement)> = self
                 .rows
                 .iter()
                 .enumerate()
                 .map(|(offset, node)| {
                     let index = self.start + offset;
-                    let child = node.draw(painter, &leaving::row_place(place, node, index), cx);
-                    row(
+                    let step = moves.at(offset);
+                    let place = leaving::row_place(place, node, index);
+                    let child = painter.moving(step.is_some(), |painter| {
+                        painter.faded(step.map(|step| step.shows), |painter| {
+                            node.draw(painter, &place, cx)
+                        })
+                    });
+                    let step = step.unwrap_or(moving::REST);
+                    let row = row(
                         child,
-                        rows_of.top(index) + leaving.offset(index),
+                        rows_of.top(index) + leaving.offset(index) + step.offset,
                         rows_of.height(index),
                     )
+                    .when(step.shows < 1.0, |row| row.opacity(step.shows));
+                    (step.offset.abs(), row.into_any_element())
                 })
                 .collect();
+            // The row with the furthest to go passes over the others.
+            rows.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+            let mut rows: Vec<AnyElement> = rows.into_iter().map(|(_, row)| row).collect();
             rows.extend(leaving.draw(painter, rows_of, cx));
             rows
         });
