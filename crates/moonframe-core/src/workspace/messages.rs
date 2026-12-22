@@ -8,6 +8,9 @@ use {
 
 /// The one app request a preview may make: edits of its own fields.
 const EDIT: &str = "app:edit";
+/// The mods that reach the user's files through a provider that trusts them
+/// by name: any mod may mount an instance of one, and none may drive it.
+const SELF_DRIVEN: [&str; 2] = [crate::EXPLORER, "project-editor"];
 
 impl Workspace {
     /// Who a send from `from` to `to` reaches: `parent` is the module that
@@ -271,11 +274,12 @@ impl Workspace {
                 }
                 continue;
             }
-            // Only an explorer instance's own controls (or host provider
-            // replies) may drive it: another mod cannot send `{ toggle = ... }`
-            // or `{ filter = ... }` to force `provider:files` to list or size
-            // arbitrary subfolders.
-            if (to == crate::EXPLORER || to.starts_with("explorer#"))
+            // Only the own controls of an explorer or a project editor (or
+            // host provider replies) may drive it: another mod cannot send
+            // `{ toggle = ... }` or `{ filter = ... }` to force
+            // `provider:files` to list or size arbitrary subfolders, nor
+            // have the editor save a text the user never typed.
+            if SELF_DRIVEN.contains(&to.split('#').next().unwrap_or(&to))
                 && from != to
                 && !from.starts_with(PROVIDER)
             {

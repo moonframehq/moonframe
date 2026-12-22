@@ -659,6 +659,52 @@ fn conversation_reuse_recovers_after_churn_and_forgets_empty_lists() {
 }
 
 #[test]
+fn a_mod_that_places_a_project_editor_cannot_type_in_it() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("main.luau"),
+        r#"return mod { view = function() return ui.mount "window" end }"#,
+    )
+    .unwrap();
+    for (name, body) in [
+        (
+            "project-editor",
+            r#"return mod {
+                update = function(_, msg) return nil, { { to = "provider:projects", msg = msg } } end,
+                view = function() return ui.text "" end,
+            }"#,
+        ),
+        (
+            "window",
+            r#"return mod {
+                update = function() return nil, { { to = "project-editor#a", msg = { save = "x" } } } end,
+                view = function() return ui.mount { "project-editor", id = "a" } end,
+            }"#,
+        ),
+    ] {
+        let folder = dir.path().join("mods").join(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("main.luau"), body).unwrap();
+    }
+    let mut ws = Workspace::open(dir.path(), false);
+    ws.take_outbox();
+    ws.send("window", "window", Data::from("go"));
+    assert!(ws.take_outbox().is_empty());
+    let problem = ws
+        .problems()
+        .into_iter()
+        .find(|(owner, _)| *owner == "window")
+        .unwrap()
+        .1;
+    assert!(problem.to_string().contains("can drive"), "{problem}");
+    // Its own controls do, and so does what the provider answers.
+    for from in ["project-editor#a", "provider:projects"] {
+        ws.send(from, "project-editor#a", Data::from("typed"));
+        assert_eq!(ws.take_outbox().len(), 1, "{from}");
+    }
+}
+
+#[test]
 fn other_mods_cannot_drive_or_hijack_explorer_mounts() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(

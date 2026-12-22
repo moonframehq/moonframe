@@ -25,6 +25,9 @@ type State = {
 	alone: boolean,
 }
 
+-- What the app's window grows to as a chat's window first shows.
+local ROOM = { width = 1180, height = 760 }
+
 local MENUS: { { title: string, items: { any } } } = {
 	{ title = "File", items = {
 		{ label = "New Chat", msg = "new", shortcut = "secondary-n" },
@@ -143,6 +146,60 @@ local function past(state: State, app: any): Element
 	}
 end
 
+-- The chat, and the window of chat `n` where its `place` puts it. The chat is
+-- always the same pane of the same splits, with room for the window on each
+-- side of it, so the window slides in and the chat only moves over.
+local function beside_chat(app: any, n: number, talk: any, there: boolean, shown: boolean, place: any): any
+	local side = place.chat or "right"
+	local width = math.clamp(tonumber(place.width) or 360, 280, 640)
+	local height = math.clamp(tonumber(place.height) or 260, 160, 600)
+	-- Its own id, so each chat's window keeps its state and asks once for room.
+	local content = there and window_frame { id = `w{n}`, mod = `window-{n}`, width = ROOM.width, height = ROOM.height, small = place.small == true }
+	if side == "float" and shown then
+		return ui.column {
+			grow = true,
+			gap = "none",
+			content,
+			ui.column { class = "floating-chat", width = width, height = height + 140, float = { at = "bottom-right", inset = 16 }, talk },
+		}
+	end
+	-- How far it slides: what the chat leaves once the app's window has grown.
+	local wide = app.window.width or ROOM.width
+	local high = (app.window.height or ROOM.height) - 40
+	if not place.small then
+		wide = math.max(wide, ROOM.width)
+		high = math.max(high, ROOM.height - 40)
+	end
+	local function window_pane(at: string, size: number): any
+		return ui.pane {
+			class = "window-pane",
+			size = math.max(size, 160),
+			min = 160,
+			gap = "none",
+			visible = shown and side == at,
+			lazy = true,
+			side == at and content,
+		}
+	end
+	local across = shown and side ~= "bottom"
+	return ui.vsplit {
+		id = `rows-{n}`,
+		window_pane("bottom", high - height),
+		ui.pane {
+			size = if shown and side == "bottom" then height else nil,
+			min = 140,
+			fixed = shown and side == "bottom",
+			gap = "none",
+			ui.hsplit {
+				id = `split-{n}`,
+				window_pane("right", wide - width),
+				ui.pane { size = if across then width else nil, reset = width, min = 280, fixed = across, talk },
+				window_pane("left", wide - width),
+			},
+		},
+	}
+end
+
 return mod<<State>> {
 	window = { titlebar = "hidden", traffic_lights = { x = 14, y = 14 }, size = { width = 680, height = 480 } },
 
@@ -218,35 +275,12 @@ return mod<<State>> {
 		local mac = app.window.platform == "macos" and not app.window.fullscreen
 		local title = if state.history then "Earlier chats" elseif chat then title_of(app, chat) else nil
 
-		local talk = simple_chat { window = n, chat = chat and chat.chat, started = { started = n }, link = "link" }
+		local talk = simple_chat { window = n, locates = app.location ~= nil and app.location.available == true, chat = chat and chat.chat, started = { started = n }, link = "link" }
 		local body: any
 		if state.history then
 			body = past(state, app)
-		elseif not beside then
-			body = talk
 		else
-			local side = place.chat or "right"
-			local width = math.clamp(tonumber(place.width) or 360, 280, 640)
-			local height = math.clamp(tonumber(place.height) or 260, 160, 600)
-			-- Its own id, so each chat's window keeps its state and asks once
-			-- for room.
-			local content = window_frame { id = `w{n}`, mod = `window-{n}`, small = place.small == true }
-			local talking = ui.pane { size = if side == "bottom" then height else width, reset = width, min = if side == "bottom" then 140 else 280, fixed = true, talk }
-			local showing = ui.pane { min = 160, content }
-			if side == "left" then
-				body = ui.hsplit { id = `split-{n}`, talking, showing }
-			elseif side == "bottom" then
-				body = ui.vsplit { id = `split-{n}`, showing, talking }
-			elseif side == "float" then
-				body = ui.column {
-					grow = true,
-					gap = "none",
-					content,
-					ui.column { class = "floating-chat", width = width, height = height + 140, float = { at = "bottom-right", inset = 16 }, talk },
-				}
-			else
-				body = ui.hsplit { id = `split-{n}`, showing, talking }
-			end
+			body = beside_chat(app, n, talk, there, beside, place)
 		end
 		return ui.column {
 			grow = true,

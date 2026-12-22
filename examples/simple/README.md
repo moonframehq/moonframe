@@ -18,8 +18,11 @@ Claude Code, signed in.
 - The brief the agent gets with the first prompt is in
   `components/simple-chat.luau`.
 - Ready-made windows: `trip-map` (stops, routes, times) and `project-window`
-  (files, code, a shell). For anything else the agent uses the catalogue.
-- The agent guesses where you are from the time zone, and says so.
+  (files, a code editor that saves as you leave a file, a shell). For anything else the agent uses the catalogue.
+- When where you are matters, the agent calls `user_location` and macOS asks
+  you the first time. macOS answers only an app bundle: `just bundle-app
+  simple`, then open `target/bundle/Simple.app`. From a terminal the agent
+  guesses from the time zone, and says so.
 
 | Keys | |
 | --- | --- |

@@ -3600,6 +3600,7 @@ rich_text { parts = {
 | `stops` | list of { lat, lon, label? (default its number), icon? (instead of the label), color? } |
 | `to` | mod to send messages to, if not the drawing one |
 | `travel` | without `legs`: join each stop to the next along streets, "walk", "bike" or "car" |
+| `zoom` | with a single stop, how close to show it (11 is a town, 14 a neighbourhood); without it, as close as the map goes |
 
 **Styles:** `.route-map`
 

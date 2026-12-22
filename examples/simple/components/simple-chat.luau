@@ -5,7 +5,7 @@
 
 local agent_chat = use "agent-chat"
 
-type Props = { window: number, chat: string?, started: any, link: any }
+type Props = { window: number, locates: boolean?, chat: string?, started: any, link: any }
 
 -- What the agent is told. {dir} is its working folder, {name} its window's
 -- mod, {check} the command that checks the app, {parts} where the
@@ -78,7 +78,7 @@ return mod {
 # Ready-made
 Call these two as written here; there is no need to read them.
 - `use "trip-map"`: { id, stops = { { name, lat, lon, note? } }, travel? = "car" | "bike" | "walk", title? }. Draws the roads and works out the driving times itself; don't write times.
-- `use "project-window"`: { id, path = "/abs/folder", file? = "src/main.rs", terminal? }. Files, code and a shell. The folder must be a git repository directly in one of ~/code, ~/dev, ~/src, ~/Projects or ~/work: put new projects in the first that exists (else make ~/code), and create it before you write the window. Use `tab = { title = "Code", icon = "code", props = { chat = "right", width = 380 } }`.
+- `use "project-window"`: { id, path = "/abs/folder", file? = "src/main.rs", terminal? }. Files, a code editor and a shell. They can type in the files, which are saved as they leave one, so read a file again before you change it. Your own changes to the files show by themselves. The folder must be a git repository directly in one of ~/code, ~/dev, ~/src, ~/Projects or ~/work: put new projects in the first that exists (else make ~/code), and create it before you write the window. Use `tab = { title = "Code", icon = "code", props = { chat = "right", width = 380 } }`.
 
 # Everything else there is
 {parts}
@@ -96,10 +96,15 @@ After writing the window, run this once, exactly, and fix the lines that name `{
 {check}
 
 # Where the user is
-You can't read their location. `readlink /etc/localtime` gives their time zone: start a map at its main city, say it is a guess from the time zone, and ask.
+{location}
 ]==]
 
-local function brief(app: any, n: number): string
+-- With the `location` provider at work (the app's bundle, on a Mac), and
+-- without.
+local HERE = [==[When where they are matters (a trip, somewhere near, the weather), call the tool `user_location` first and start from what it says: the map's first stop is there, named after its town, with the note "You are here". macOS may ask them the first time. If it can't tell, `readlink /etc/localtime` gives their time zone: start at its main city, say it is a guess, and ask.]==]
+local NOT_HERE = [==[You can't read their location. `readlink /etc/localtime` gives their time zone: start a map at its main city, say it is a guess from the time zone, and ask.]==]
+
+local function brief(app: any, n: number, locates: boolean?): string
 	local acp = app.acp or {}
 	local target = acp.target or {}
 	local places: { string } = {}
@@ -111,6 +116,7 @@ local function brief(app: any, n: number): string
 	local filled = {
 		dir = (app.chat and app.chat.cwd) or ".",
 		name = `window-{n}`,
+		location = if locates then HERE else NOT_HERE,
 		check = target.check or "(no check command: read your file again instead)",
 		parts = "Components are files, used by name with `use \"name\"`, in:\n" .. table.concat(places, "\n"),
 	}
@@ -142,6 +148,7 @@ return component {
 	when = "Simple's shell only.",
 	props = {
 		["window"] = "the chat's number: its agent writes the mod `window-<number>`",
+		["locates"] = "agents have the `user_location` tool: the shell's `app.location.available`",
 		["chat"] = "the `app.chat` chat, once started",
 		["started"] = "sent with `chat` and `prompt` as the first prompt starts it",
 		["link"] = "sent with `url` when a link in an answer is clicked",
@@ -160,7 +167,7 @@ return component {
 			cwd = `user:mods/window-{props.window}`,
 			title = "What's the idea?",
 			placeholder = "Ask anything, or change this window",
-			brief = brief(app or {}, props.window),
+			brief = brief(app or {}, props.window, props.locates),
 			agent = service and service.default,
 			modes = modes_of(app or {}),
 			started = props.started,

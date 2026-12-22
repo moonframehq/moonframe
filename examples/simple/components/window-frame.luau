@@ -1,7 +1,7 @@
 -- Shows one chat's window, the mod its agent wrote, and asks once for the
 -- room it needs: a chat opens small, and a map or an editor needs more.
 
-type Props = { id: string?, mod: string, small: boolean? }
+type Props = { id: string?, mod: string, width: number, height: number, small: boolean? }
 
 return component {
 	title = "Window Frame",
@@ -11,9 +11,11 @@ return component {
 	when = "Simple's shell only.",
 	props = {
 		["mod"] = "the mod to show",
+		["width"] = "how wide the app's window grows, at least",
+		["height"] = "how high it grows, at least",
 		["small"] = "leave the app's window the size it is",
 	},
-	example = { id = "example", mod = "chat", small = true },
+	example = { id = "example", mod = "chat", width = 1180, height = 760, small = true },
 
 	init = function(previous: any, props: Props)
 		if previous then
@@ -23,7 +25,7 @@ return component {
 		if props.small then
 			return state
 		end
-		return state, { { to = "app:grow", msg = { width = 1180, height = 760 } } }
+		return state, { { to = "app:grow", msg = { width = props.width, height = props.height } } }
 	end,
 
 	update = function(state)
