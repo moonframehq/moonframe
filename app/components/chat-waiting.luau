@@ -19,6 +19,21 @@ type Props = {
 
 local chat_question = use "chat-question"
 
+-- An answer longer than this wraps in a line of its own: a button keeps to
+-- one line, which a narrow chat cuts, and it says what is being allowed.
+local LONG_ANSWER = 40
+
+-- An icon on the first line of text that wraps in the width left: straight
+-- in a row, text takes its whole length on one line and leaves the card.
+local function marked(icon: any, text: any): any
+	return ui.row {
+		gap = "small",
+		align = "start",
+		ui.row { class = "chat-waiting-mark", icon },
+		ui.column { grow = true, text },
+	}
+end
+
 local function plan_strip(plan: any, props: Props): any
 	if plan == nil or plan.total == 0 then
 		return nil
@@ -28,12 +43,13 @@ local function plan_strip(plan: any, props: Props): any
 	if open then
 		for _, item in plan.items do
 			local icon = if item.status == "done" then "circle-check" elseif item.status == "running" then "circle-dot" else "circle"
-			table.insert(items, ui.row {
-				gap = "small",
-				align = "center",
-				ui.icon { name = icon :: any, size = "small", class = "chat-waiting-plan-" .. item.status },
-				ui.text { item.text, size = "small", strike = item.status == "done", wrap = true },
-			})
+			table.insert(
+				items,
+				marked(
+					ui.icon { name = icon :: any, size = "small", class = "chat-waiting-plan-" .. item.status },
+					ui.text { item.text, size = "small", strike = item.status == "done", wrap = true }
+				)
+			)
 		end
 	end
 	return ui.column {
@@ -56,32 +72,44 @@ local function permission_card(permission: any, props: Props): any
 		return chat_question { id = `q-{props.chat or "chat"}-{permission.id}`, permission = permission }
 	end
 	local buttons: { any } = {}
+	local long = false
 	for _, option in permission.options or {} do
-		table.insert(buttons, ui.button {
-			option.name,
-			small = true,
-			variant = if option.kind == "allow_once" then "primary" elseif option.allows then "outline" else "ghost",
-			msg = { answer = permission.id, option = option.id },
-		})
+		local msg = { answer = permission.id, option = option.id }
+		if #option.name > LONG_ANSWER then
+			long = true
+			table.insert(buttons, ui.column {
+				class = "chat-waiting-answer",
+				self_align = "stretch",
+				msg = msg,
+				ui.text { option.name, size = "small", wrap = true },
+			})
+		else
+			table.insert(buttons, ui.button {
+				option.name,
+				small = true,
+				variant = if option.kind == "allow_once" then "primary" elseif option.allows then "outline" else "ghost",
+				msg = msg,
+			})
+		end
 	end
 	local guest = permission.guest
 	return ui.column {
 		class = "chat-waiting-permission",
 		gap = "small",
-		ui.row {
-			gap = "small",
-			align = "center",
+		marked(
 			ui.icon { name = if guest then "user" else "shield", size = "small", class = "chat-waiting-permission-icon" },
 			ui.text {
 				if guest then `{guest}, a guest, asks to send` else permission.title,
 				weight = "medium",
 				wrap = true,
-			},
-		},
+			}
+		),
 		guest and permission.guest_text and ui.text { permission.guest_text, size = "small", wrap = true, class = "chat-waiting-guest" },
 		not guest and permission.tool and permission.tool ~= permission.title
 			and ui.text { permission.tool, size = "small", class = "chat-waiting-permission-tool", wrap = true },
-		ui.row { gap = "small", wrap = true, table.unpack(buttons) },
+		if long
+			then ui.column { gap = "small", align = "start", table.unpack(buttons) }
+			else ui.row { gap = "small", wrap = true, table.unpack(buttons) },
 	}
 end
 
@@ -134,6 +162,9 @@ return component {
 		[".chat-waiting-permission"] = { border = true, border_color = "warning/50", background = "warning/8", radius = 12, padding = { 10, 12 } },
 		[".chat-waiting-permission-icon"] = { color = "warning" },
 		[".chat-waiting-permission-tool"] = { font = "mono", color = "muted-foreground" },
+		[".chat-waiting-mark"] = { padding = { 5, 0, 0, 0 } },
+		[".chat-waiting-answer"] = { background = "background", border = true, border_color = "border", radius = 8, padding = { 4, 10 } },
+		[".chat-waiting-answer:hover"] = { background = "muted" },
 		[".chat-waiting-guest"] = { background = "background", radius = 8, padding = { 6, 10 } },
 		[".chat-waiting-queued"] = { background = "muted", radius = 8, padding = { 2, 4, 2, 10 }, color = "muted-foreground" },
 		[".chat-waiting-queued:held"] = { color = "warning" },
