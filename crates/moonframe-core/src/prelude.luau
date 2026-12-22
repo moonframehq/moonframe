@@ -46,6 +46,7 @@ ui.document = element("document", "html")
 ui.video = element("video", "source")
 ui.markdown = element("markdown", "text")
 ui.view = element("view", "name")
+ui.luau = element("luau", "source")
 -- `ui.diagram { id = "main", shapes = ..., links = ... }`: the built-in
 -- `diagram` view (the `diagram` feature); every key but `id`, `class` and
 -- `style` is its props.

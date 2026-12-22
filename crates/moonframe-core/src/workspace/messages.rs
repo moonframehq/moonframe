@@ -52,6 +52,10 @@ impl Workspace {
     /// Runs what a control drawn by the module `from` asks for. Messages go
     /// to modules here; commands are the app's, so they are handed back.
     pub fn dispatch(&mut self, from: &str, action: &Action) -> Option<Command> {
+        if crate::luau_mount::is_key(from) {
+            self.luau_control(from, action);
+            return None;
+        }
         match action {
             // A preview never quits or closes the app.
             Action::Command(_) if from.starts_with(DEMO) => None,
@@ -72,6 +76,10 @@ impl Workspace {
     }
 
     fn dispatch_message(&mut self, from: &str, to: &str, msg: Data, actor: Option<&str>) {
+        if crate::luau_mount::is_key(to) {
+            self.luau_message(from, to, msg);
+            return;
+        }
         crate::perf::mark("send", to);
         let (started, before) = (Instant::now(), self.views_run);
         self.process_from(
@@ -125,6 +133,11 @@ impl Workspace {
                 break;
             }
             let to = self.resolve(&from, &to);
+            // A mod's returned send to a component it drew.
+            if crate::luau_mount::is_key(&to) {
+                self.luau_message(&from, &to, msg);
+                continue;
+            }
             if self.kept_in_preview(&from, &to) {
                 continue;
             }

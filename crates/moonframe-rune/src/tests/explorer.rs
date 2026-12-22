@@ -213,19 +213,36 @@ fn a_click_reaches_a_running_provider_before_the_next_poll() {
         }),
         natives,
     ));
-    // Wait without polling, then let the real Rune host install the result.
+    // Wait for the provider's wake, then let the real Rune host install the
+    // result. Publications share one mailbox, so a wake can find its packet
+    // taken with an earlier one, and the host drains events on a budget,
+    // leaving the rest for its next frame: drain and draw until the view
+    // shows `label`, built from the provider's input.
     let next = |window: &mut rune::Runtime<crate::Ui>, label: &str| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(4);
         ready.recv_timeout(Duration::from_secs(4)).unwrap();
-        window.update(|ui, _| assert!(ui.take_events()));
-        window.frame(crate::tests::FRAME);
-        assert!(shows(window, label));
-        window
-            .state
-            .workspace()
-            .slot(moonframe_core::SHELL)
-            .unwrap()
-            .drawn_input("files")
-            .unwrap()
+        loop {
+            window.update(|ui, _| {
+                ui.take_events();
+            });
+            window.frame(crate::tests::FRAME);
+            let input = window
+                .state
+                .workspace()
+                .slot(moonframe_core::SHELL)
+                .unwrap()
+                .drawn_input("files");
+            if let Some(input) = input
+                && shows(window, label)
+            {
+                return input;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "never showed {label} from the provider's input"
+            );
+            let _ = ready.recv_timeout(Duration::from_millis(10));
+        }
     };
     let startup = next(&mut window, "Open");
     assert!(startup.worker.is_some());

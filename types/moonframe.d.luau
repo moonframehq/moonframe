@@ -3176,6 +3176,24 @@ export type ViewProps = {
 	[number]: string,
 }
 
+-- A Luau component run from `source`, a mod's main chunk, on a worker
+-- thread under tighter budgets, seeing no `app`. It shows as code with a
+-- Run button until `trusted` or its hash (SHA-256 of `source`, hex) is in
+-- `approved`; Run sends `run` with `hash` added. Its `send "parent" (data)`
+-- reaches the mod as `send` with `data` added.
+export type LuauProps = {
+	class: Class?,
+	style: Style?,
+	state: string?,
+	id: string?,
+	source: string?,
+	trusted: boolean?,
+	approved: { string }?,
+	run: Data?,
+	send: Data?,
+	[number]: string,
+}
+
 -- A text field. The host keeps its text by mod and `id` (else its place in
 -- the tree); `value` replaces the text only when it differs from the last
 -- `value` passed. Messages carry the text: a table `msg` gets a `value`
@@ -3607,6 +3625,7 @@ declare ui: {
 	document: (props: string | DocumentProps) -> Element,
 	video: (props: string | VideoProps) -> Element,
 	view: (props: string | ViewProps) -> Element,
+	luau: (props: string | LuauProps) -> Element,
 	diagram: (props: DiagramProps) -> Element,
 	tracks: (props: TracksProps) -> Element,
 	input: (props: InputProps) -> Element,
