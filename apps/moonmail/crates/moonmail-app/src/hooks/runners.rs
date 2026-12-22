@@ -8,6 +8,8 @@
 //!   preventing leakage through `ps` or `/proc/<pid>/cmdline`.
 //! - Built-in shell/file/web tools are explicitly disabled/denied on unattended
 //!   runners so email prompt injections cannot break out of Moonmail's scoped MCP.
+// Only the hooks worker resolves runners, and a Windows test build has none.
+#![cfg_attr(all(test, not(unix)), allow(dead_code))]
 #[cfg(feature = "hook-runner-tmux")]
 use super::shell_quote;
 use {
@@ -291,17 +293,14 @@ fn is_executable(path: &Path) -> bool {
     let Ok(meta) = std::fs::metadata(path) else {
         return false;
     };
-    if !meta.is_file() {
-        return false;
-    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        meta.permissions().mode() & 0o111 != 0
+        meta.is_file() && meta.permissions().mode() & 0o111 != 0
     }
     #[cfg(not(unix))]
     {
-        true
+        meta.is_file()
     }
 }
 
