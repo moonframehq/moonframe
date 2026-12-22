@@ -193,8 +193,8 @@ Obsidian.
   rejects the run. While it goes, the agent drafts such changes under
   `.commonplace/runs/<run>/drafts/`; they become proposals as the run
   ends, and a run cut short drops them. A page there the agent deletes
-  and may not is put back, and the run says so. While a run goes, the
-  app does not save its pages or rename notes. A proposal that cannot be
+  and may not is put back, and the run says so. While a run goes, a
+  save of its pages waits until it ends, and notes are not renamed. A proposal that cannot be
   applied (a page of its name made since) leaves the run waiting, to
   accept again.
 - **Provenance**: every claim on a wiki page links the `raw/` source it

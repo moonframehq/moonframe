@@ -3,10 +3,14 @@
 //! commit was made before the app quit.
 
 use {
-    super::{DAY, PAGE, head_message, lint_writing, start, wiki, write},
-    crate::provider::tests::{ask, view},
+    super::{DAY, PAGE, lint_writing, persons_line, start, wiki, write},
+    crate::provider::{
+        QUIET,
+        tests::{ask, last, view},
+    },
+    moonframe_providers::Native,
     serde_json::{Value, json},
-    std::fs,
+    std::{fs, thread, time::Duration},
 };
 
 fn ids(record: &Value) -> Vec<Value> {
@@ -58,7 +62,8 @@ fn a_page_the_run_writes_cannot_be_saved_or_renamed_meanwhile() {
     let run = begun["run"].as_str().unwrap().to_string();
     let vault = provider.vault.as_ref().unwrap();
     let saved = vault.write("wiki/Rollei.md", "# Mine now\n", None, "t");
-    assert!(matches!(saved, Err(crate::Error::Locked(_))), "{saved:?}");
+    // Not `Locked`, which an editor's save takes as final and drops.
+    assert!(matches!(saved, Err(crate::Error::Invalid(_))), "{saved:?}");
     assert!(vault.rename("notes/Welcome.md", "notes/Hello.md").is_err());
     // A person's own pages stay theirs to save.
     vault.write("notes/Mine.md", "# Mine\n", None, "t").unwrap();
@@ -234,13 +239,15 @@ fn a_run_whose_commit_was_made_before_the_app_quit_keeps_its_review() {
     runs[0]["status"] = json!("running");
     runs[0]["commit"] = Value::Null;
     fs::write(&file, serde_json::to_vec(&runs).unwrap()).unwrap();
+    // And a commit came after the run's own: a person's edit, swept.
+    write(&root, "notes/Later.md", "# Later\n");
+    provider.vault.as_ref().unwrap().absorb_external().unwrap();
 
     super::super::recover(provider.vault.as_ref().unwrap());
     let runs: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     assert_eq!(runs[0]["id"], run.as_str());
     assert_eq!(runs[0]["status"], "review", "{runs}");
     assert_eq!(runs[0]["commit"], commit);
-    assert_eq!(head_message(&provider).0, "lint: wiki");
     assert!(
         fs::read_to_string(root.join("log.md"))
             .unwrap()
@@ -249,4 +256,163 @@ fn a_run_whose_commit_was_made_before_the_app_quit_keeps_its_review() {
     let rejected = wiki(&mut provider, &host, &seen, json!({ "reject": run }));
     assert_eq!(rejected["record"]["status"], "rejected", "{rejected}");
     assert!(!root.join("wiki/Rollei.md").exists());
+}
+
+#[test]
+fn an_editors_save_of_a_page_the_run_writes_waits_for_the_run_to_end() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (mut provider, host, seen) = start(&root);
+    write(&root, "wiki/Rollei.md", PAGE);
+    let begun = wiki(
+        &mut provider,
+        &host,
+        &seen,
+        json!({ "begin": { "op": "lint", "title": "wiki" } }),
+    );
+    let run = begun["run"].as_str().unwrap().to_string();
+    let mine = format!("{PAGE}\nMy own line.\n");
+    ask(
+        &mut provider,
+        &host,
+        "wiki",
+        json!({ "save": { "path": "wiki/Rollei.md", "text": mine, "base": PAGE }, "id": "s" }),
+    );
+    thread::sleep(QUIET + Duration::from_millis(50));
+    provider.tick(&host);
+    let held = last(&seen, "wiki", |msg| msg["action"] == "save").unwrap();
+    assert_eq!(held["ok"], false, "{held}");
+    assert_ne!(held["kept"], false, "{held}");
+    assert_eq!(
+        fs::read_to_string(root.join("wiki/Rollei.md")).unwrap(),
+        PAGE
+    );
+
+    wiki(&mut provider, &host, &seen, json!({ "finish": run }));
+    // Tried again on its own as the wait after each failure ends.
+    let mut saved = Value::Null;
+    for _ in 0..40 {
+        thread::sleep(Duration::from_millis(100));
+        provider.tick(&host);
+        saved = last(&seen, "wiki", |msg| msg["action"] == "save").unwrap();
+        if saved["ok"] == true {
+            break;
+        }
+    }
+    assert_eq!(saved["ok"], true, "{saved}");
+    assert_eq!(
+        fs::read_to_string(root.join("wiki/Rollei.md")).unwrap(),
+        mine
+    );
+}
+
+#[test]
+fn undo_takes_back_every_accept_of_a_page_newest_first() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (mut provider, host, seen) = start(&root);
+    let mine = "---\nowner: human\n---\n# Mine\n\nMy own words.\n\nMore.\n";
+    write(&root, "wiki/Mine.md", mine);
+    let begun = wiki(
+        &mut provider,
+        &host,
+        &seen,
+        json!({ "begin": { "op": "lint", "title": "wiki" } }),
+    );
+    let run = begun["run"].as_str().unwrap().to_string();
+    let drafts = begun["drafts"].as_str().unwrap().to_string();
+    // Refused as it stands, so proposed first; then two drafts, in order of
+    // their paths: one that will fail at first, and another to the same page.
+    write(
+        &root,
+        "wiki/Mine.md",
+        "---\nowner: human\n---\n# Mine\n\nMy own words, the agent's.\n\nMore.\n",
+    );
+    write(&root, &format!("{drafts}/notes/New.md"), "# New\n");
+    write(
+        &root,
+        &format!("{drafts}/wiki/Mine.md"),
+        "---\nowner: human\n---\n# Mine\n\nMy own words.\n\nMore, drafted.\n",
+    );
+    let finished = wiki(&mut provider, &host, &seen, json!({ "finish": run }));
+    let reviewed = ids(&finished["record"]);
+    assert_eq!(reviewed.len(), 3, "{finished}");
+
+    write(&root, "notes/New.md", "# New, mine\n");
+    let first = wiki(
+        &mut provider,
+        &host,
+        &seen,
+        json!({ "accept": run, "reviewed": reviewed }),
+    );
+    assert_eq!(first["record"]["status"], "review", "{first}");
+    fs::remove_file(root.join("notes/New.md")).unwrap();
+    let second = wiki(
+        &mut provider,
+        &host,
+        &seen,
+        json!({ "accept": run, "reviewed": reviewed }),
+    );
+    assert_eq!(second["record"]["status"], "accepted", "{second}");
+    let both = fs::read_to_string(root.join("wiki/Mine.md")).unwrap();
+    assert!(
+        both.contains("the agent's") && both.contains("drafted"),
+        "{both}"
+    );
+
+    let undone = wiki(&mut provider, &host, &seen, json!({ "undo": run }));
+    assert_eq!(undone["warnings"], json!([]), "{undone}");
+    assert_eq!(fs::read_to_string(root.join("wiki/Mine.md")).unwrap(), mine);
+    assert!(!root.join("notes/New.md").exists());
+}
+
+#[test]
+fn undo_of_a_page_the_run_wrote_and_proposed_leaves_it_the_assistants() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (mut provider, host, seen) = start(&root);
+    let (first, _) = lint_writing(&mut provider, &host, &seen, &root, PAGE);
+    wiki(
+        &mut provider,
+        &host,
+        &seen,
+        json!({ "accept": first, "reviewed": [] }),
+    );
+
+    let begun = wiki(
+        &mut provider,
+        &host,
+        &seen,
+        json!({ "begin": { "op": "lint", "title": "again" } }),
+    );
+    let run = begun["run"].as_str().unwrap().to_string();
+    let drafts = begun["drafts"].as_str().unwrap().to_string();
+    write(
+        &root,
+        "wiki/Rollei.md",
+        &PAGE.replace("since 1929", "since 1920"),
+    );
+    write(
+        &root,
+        &format!("{drafts}/wiki/Rollei.md"),
+        &format!("{PAGE}\nA drafted line.\n"),
+    );
+    let finished = wiki(&mut provider, &host, &seen, json!({ "finish": run }));
+    let reviewed = ids(&finished["record"]);
+    let accepted = wiki(
+        &mut provider,
+        &host,
+        &seen,
+        json!({ "accept": run, "reviewed": reviewed }),
+    );
+    assert_eq!(accepted["record"]["status"], "accepted", "{accepted}");
+
+    let undone = wiki(&mut provider, &host, &seen, json!({ "undo": run }));
+    assert_eq!(undone["warnings"], json!([]), "{undone}");
+    assert_eq!(
+        fs::read_to_string(root.join("wiki/Rollei.md")).unwrap(),
+        PAGE
+    );
+    let claim = "Twin-lens reflex cameras since 1929 ([[raw/Rollei history]]).";
+    assert!(!persons_line(&provider, &root, "wiki/Rollei.md", claim));
 }

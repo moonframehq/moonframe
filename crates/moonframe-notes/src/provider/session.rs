@@ -173,8 +173,10 @@ impl VaultSession {
     /// review.
     #[cfg(feature = "history")]
     fn not_held(&self, path: &str) -> Result<(), Error> {
+        // Not `Locked`: an editor's save waits and is tried again once the
+        // run ends, rather than dropped as refused.
         if self.held.get() && crate::wiki::agent_writes(path) {
-            return Err(Error::Locked(format!(
+            return Err(Error::Invalid(format!(
                 "a wiki run is writing {path}; save it once the run ends"
             )));
         }
@@ -186,7 +188,7 @@ impl VaultSession {
     #[cfg(feature = "history")]
     fn not_renaming(&self) -> Result<(), Error> {
         if self.held.get() {
-            return Err(Error::Locked(
+            return Err(Error::Invalid(
                 "a wiki run is going; rename once it ends".to_string(),
             ));
         }

@@ -52,7 +52,9 @@ fn main() -> BenchResult {
 
     // The largest proposal (512 KiB) against a page it rewrites every
     // other line of.
-    let before: String = (0..12_000).map(|n| format!("Line {n} as it was.\n")).collect();
+    let before: String = (0..12_000)
+        .map(|n| format!("Line {n} as it was.\n"))
+        .collect();
     let after: String = (0..12_000)
         .map(|n| {
             if n % 2 == 0 {

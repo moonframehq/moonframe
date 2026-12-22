@@ -75,6 +75,10 @@ const BY: &str = "assistant";
 /// A run still marked going after this long was cut short (the app quit).
 const RUN_TIMEOUT_MS: u64 = 60 * 60 * 1000;
 
+/// Commits searched back for a run's own, as the app reopens after
+/// quitting between recording a run and marking it done.
+const FIND_COMMIT: usize = 64;
+
 /// Rows the lint view lists per finding.
 const LINT_ROWS: usize = 50;
 
@@ -97,6 +101,9 @@ pub(super) struct Proposed {
     pub parent: Option<String>,
     #[serde(default)]
     pub commit: Option<String>,
+    /// Which accept applied it, from 1: undo goes newest first.
+    #[serde(default)]
+    pub round: u32,
 }
 
 /// One run of the loop.
@@ -534,31 +541,42 @@ fn salvage(vault: &VaultSession, runs: &mut [Run], id: &str, why: &str) -> Resul
 /// for review. When not, its log entry goes, as a cut-short run leaves none.
 fn finished(vault: &VaultSession, run: &mut Run) -> Result<bool, Error> {
     let history = history(vault)?;
-    let head = history.head_oid()?;
-    if let Some(oid) = &head
-        && head != run.parent
-    {
+    let message = wiki::commit_message(&run.op, &run.title);
+    let mut meant: Vec<String> = run.pages.iter().map(|page| page.path.clone()).collect();
+    meant.sort();
+    // Back from the newest commit to the one the run was recorded against:
+    // others (a sweep) may have come after its own.
+    let mut found = None;
+    for entry in history.log_all(FIND_COMMIT, None)? {
+        if Some(&entry.oid) == run.parent.as_ref() {
+            break;
+        }
+        if entry.actor != Some(Actor::Assistant) || entry.message.trim() != message {
+            continue;
+        }
         let mut made: Vec<String> = history
-            .changes(oid)?
+            .changes(&entry.oid)?
             .into_iter()
             .map(|change| change.path)
             .collect();
-        let mut meant: Vec<String> = run.pages.iter().map(|page| page.path.clone()).collect();
         made.sort();
-        meant.sort();
         if made == meant {
-            run.commit = head;
-            let changed = run.pages.iter().any(|page| page.path != "log.md")
-                || !run.proposals.is_empty()
-                || !run.warnings.is_empty();
-            run.status = if changed {
-                "review"
-            } else {
-                "accepted"
-            }
-            .to_string();
-            return Ok(true);
+            found = Some(entry.oid);
+            break;
         }
+    }
+    if found.is_some() {
+        run.commit = found;
+        let changed = run.pages.iter().any(|page| page.path != "log.md")
+            || !run.proposals.is_empty()
+            || !run.warnings.is_empty();
+        run.status = if changed {
+            "review"
+        } else {
+            "accepted"
+        }
+        .to_string();
+        return Ok(true);
     }
     if let Some(log) = read(vault, "log.md")?
         && let Some(without) = wiki::remove_log_entry(&log, &run.entry)
@@ -585,6 +603,7 @@ fn propose_drafts(
     let mut count = 0;
     for entry in walkdir::WalkDir::new(&folder)
         .follow_links(false)
+        .sort_by_file_name()
         .into_iter()
         .filter_map(Result::ok)
         .filter(|entry| entry.file_type().is_file())
@@ -748,7 +767,10 @@ fn accept(
     let mut applied: Vec<String> = Vec::new();
     let mut failed = false;
     for (file, proposal) in proposals::proposal_files(vault.root(), Some(id))? {
-        if !reviewed.contains(&proposal.id.as_str()) {
+        // Only what the review showed, and only the run's own: one it did
+        // not record could not be taken back with it.
+        let listed = run.proposals.iter().any(|p| p.id == proposal.id);
+        if !listed || !reviewed.contains(&proposal.id.as_str()) {
             continue;
         }
         let done = match &proposal.base {
@@ -794,11 +816,13 @@ fn accept(
         }
     }
     let head = history(vault)?.head_oid()?;
+    let round = run.proposals.iter().map(|p| p.round).max().unwrap_or(0) + 1;
     for proposal in run.proposals.iter_mut() {
         if applied.contains(&proposal.id) {
             proposal.applied = true;
             proposal.parent = parent.clone();
             proposal.commit = head.clone();
+            proposal.round = round;
         }
     }
     run.accepted = head;
@@ -855,10 +879,28 @@ fn take_back(
         touched.push(path.to_string());
         Ok(())
     };
+    let verb = if to == "rejected" {
+        "Reject"
+    } else {
+        "Undo"
+    };
+    let message = format!("{verb} {}", wiki::commit_message(&run.op, &run.title));
     // The person's pages first, as they were before the proposals they
-    // accepted; then the run's own pages, as they were before it.
+    // accepted, the newest accept first, each page once per accept; then
+    // the run's own pages, as they were before it. Each group is committed
+    // before the next is written, credited to whose text it puts back, since
+    // authorship decides what the agent may edit later: the person's own
+    // pages are theirs, and the run's pages go back to text the assistant
+    // was free to write, which a commit of the person's would lock it out of.
+    let mut applied: Vec<&Proposed> = run.proposals.iter().filter(|p| p.applied).collect();
+    applied.sort_by_key(|p| std::cmp::Reverse(p.round));
     let mut theirs: Vec<String> = Vec::new();
-    for proposal in run.proposals.iter().filter(|proposal| proposal.applied) {
+    let mut done: Vec<(u32, &str)> = Vec::new();
+    for proposal in applied {
+        if done.contains(&(proposal.round, proposal.path.as_str())) {
+            continue;
+        }
+        done.push((proposal.round, proposal.path.as_str()));
         let (commit, parent) = if proposal.commit.is_some() {
             (&proposal.commit, &proposal.parent)
         } else {
@@ -866,6 +908,10 @@ fn take_back(
         };
         revert(&mut theirs, &proposal.path, commit, parent)?;
     }
+    theirs.sort();
+    theirs.dedup();
+    let paths: Vec<&str> = theirs.iter().map(String::as_str).collect();
+    vault.commit_run(&paths, Actor::You, &message)?;
     let mut touched: Vec<String> = Vec::new();
     for page in run.pages.iter().filter(|page| page.path != "log.md") {
         revert(&mut touched, &page.path, &run.commit, &run.parent)?;
@@ -885,18 +931,6 @@ fn take_back(
             None => warnings.push("log.md no longer holds the run's entry".to_string()),
         }
     }
-    let verb = if to == "rejected" {
-        "Reject"
-    } else {
-        "Undo"
-    };
-    let message = format!("{verb} {}", wiki::commit_message(&run.op, &run.title));
-    // Each change is credited to whose text it puts back, since authorship
-    // decides what the agent may edit later: the person's own pages are
-    // theirs, and the run's pages go back to text the assistant was free to
-    // write, which a commit of the person's would lock it out of.
-    let paths: Vec<&str> = theirs.iter().map(String::as_str).collect();
-    vault.commit_run(&paths, Actor::You, &message)?;
     let paths: Vec<&str> = touched.iter().map(String::as_str).collect();
     vault.commit_run(&paths, Actor::Assistant, &message)?;
     run.status = to.to_string();
