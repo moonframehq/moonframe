@@ -7804,6 +7804,7 @@ type UseSearchFieldProps = {
 	read next: any,
 	read to: string?,
 	read focus: boolean?,
+	read blur: any,
 	read width: number?,
 	read grow: boolean?,
 	read icon: any,
