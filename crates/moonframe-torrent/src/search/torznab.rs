@@ -208,7 +208,11 @@ pub(crate) fn rfc2822(text: &str) -> i64 {
         + clock.next().unwrap_or(0) * 60
         + clock.next().unwrap_or(0);
     let offset = match zone.as_bytes() {
-        [sign @ (b'+' | b'-'), ..] if zone.len() == 5 => {
+        // Five ASCII digits and sign: a slice of anything else could split
+        // a character and panic.
+        [sign @ (b'+' | b'-'), digits @ ..]
+            if digits.len() == 4 && digits.iter().all(u8::is_ascii_digit) =>
+        {
             let hours = zone[1..3].parse::<i64>().unwrap_or(0);
             let minutes = zone[3..5].parse::<i64>().unwrap_or(0);
             let total = hours * 3600 + minutes * 60;
@@ -336,5 +340,7 @@ mod tests {
         assert_eq!(rfc2822("Thu, 01 Jan 1970 01:00:00 +0100"), 0);
         assert_eq!(rfc2822("1 Mar 2000 00:00:00 GMT"), 951_868_800);
         assert_eq!(rfc2822("garbage"), 0);
+        // A zone with a two-byte character must not split it.
+        assert_eq!(rfc2822("Sat, 19 Dec 2026 10:00:00 +aéb"), 1_797_674_400);
     }
 }

@@ -66,22 +66,27 @@ fn get(url: &str, exit: &Exit, local: bool) -> Result<Answer, String> {
         .build();
     // The addresses checked are the ones connected to: a name cannot
     // resolve to one address for the check and another for the request.
-    let agent = ureq::Agent::with_parts(
-        config,
-        ureq::unversioned::transport::DefaultConnector::default(),
-        // With the guard on, IPv4 alone: the route checked is IPv4's, and
-        // an IPv6 default route may still be the home connection.
-        Guarded {
-            local,
-            ipv4_only: exit.is_some(),
-        },
-    );
+    // With the guard on, IPv4 alone: the route checked is IPv4's, and an
+    // IPv6 default route may still be the home connection.
+    let guarded = || Guarded {
+        local,
+        ipv4_only: exit.is_some(),
+    };
     let mut url = url.to_owned();
     for _ in 0..=REDIRECTS {
         if !local && host_nearby(&url) {
             return Err(LED_HERE.to_owned());
         }
-        allowed(&url, exit)?;
+        let agent = match allowed(&url, exit)? {
+            // Tied to the VPN interface approved: should the VPN drop
+            // before the connection, it fails rather than go around it.
+            Some(interface) => bound_agent(config.clone(), interface, guarded())?,
+            None => ureq::Agent::with_parts(
+                config.clone(),
+                ureq::unversioned::transport::DefaultConnector::default(),
+                guarded(),
+            ),
+        };
         let mut response = agent.get(&url).call().map_err(|e| match e {
             ureq::Error::Io(io) if [LED_HERE, NO_IPV4].contains(&io.to_string().as_str()) => {
                 io.to_string()
@@ -113,6 +118,30 @@ fn get(url: &str, exit: &Exit, local: bool) -> Result<Answer, String> {
             .map_err(|e| crate::format::mask_addresses(&e.to_string()));
     }
     Err("too many redirects".to_owned())
+}
+
+/// An agent whose connections leave through `interface` alone.
+#[cfg(unix)]
+fn bound_agent(
+    config: ureq::config::Config,
+    interface: String,
+    resolver: Guarded,
+) -> Result<ureq::Agent, String> {
+    use ureq::unversioned::transport::{Connector, RustlsConnector, TcpConnector};
+    let connector =
+        ().chain(super::bound::Bound { interface })
+            .chain(TcpConnector::default())
+            .chain(RustlsConnector::default());
+    Ok(ureq::Agent::with_parts(config, connector, resolver))
+}
+
+#[cfg(not(unix))]
+fn bound_agent(
+    _config: ureq::config::Config,
+    _interface: String,
+    _resolver: Guarded,
+) -> Result<ureq::Agent, String> {
+    Err("searches cannot be tied to the VPN on this system".to_owned())
 }
 
 /// `next` from a Location header, made absolute against `from`.
@@ -149,8 +178,9 @@ fn absolute(from: &str, next: &str) -> String {
     }
 }
 
-/// Whether `url` may be asked now; why not otherwise.
-pub(crate) fn allowed(url: &str, exit: &Exit) -> Result<(), String> {
+/// Whether `url` may be asked now, and the VPN interface its connection
+/// must then be tied to (`None`: nearby, or the guard is off).
+pub(crate) fn allowed(url: &str, exit: &Exit) -> Result<Option<String>, String> {
     let uri = url
         .parse::<ureq::http::Uri>()
         .map_err(|_| "not an address".to_owned())?;
@@ -159,10 +189,10 @@ pub(crate) fn allowed(url: &str, exit: &Exit) -> Result<(), String> {
     }
     let host = uri.host().unwrap_or("");
     if nearby(host) {
-        return Ok(());
+        return Ok(None);
     }
     let Some(names) = exit else {
-        return Ok(());
+        return Ok(None);
     };
     if names.is_empty() {
         return Err(
@@ -171,7 +201,7 @@ pub(crate) fn allowed(url: &str, exit: &Exit) -> Result<(), String> {
         );
     }
     match crate::vpn::default_route() {
-        Some(route) if names.contains(&route) => Ok(()),
+        Some(route) if names.contains(&route) => Ok(Some(route)),
         _ => Err("waiting for the VPN: the default route does not go through it".to_owned()),
     }
 }

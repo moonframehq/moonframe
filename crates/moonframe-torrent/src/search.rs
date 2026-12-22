@@ -18,6 +18,8 @@
 //! close?, sort?, name?, min_seeds?, min_size?, max_size? }` (sizes in GB).
 
 // keep-sorted start
+#[cfg(unix)]
+mod bound;
 mod fetch;
 mod indexers;
 mod torznab;

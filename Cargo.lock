@@ -8965,9 +8965,11 @@ dependencies = [
  "moonframe-core",
  "moonframe-libtorrent",
  "moonframe-providers",
+ "nix 0.31.4",
  "serde_json",
  "sha1",
  "sha2 0.11.1",
+ "socket2",
  "sysinfo 0.40.5",
  "tracing",
  "ureq",
@@ -9486,6 +9488,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases 0.2.2",
  "libc",
+ "memoffset",
 ]
 
 [[package]]
