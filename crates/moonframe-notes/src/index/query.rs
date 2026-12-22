@@ -678,7 +678,7 @@ fn is_attachment(target: &str) -> bool {
     }
 }
 
-fn like_escape(text: &str) -> String {
+pub(super) fn like_escape(text: &str) -> String {
     text.replace('\\', "\\\\")
         .replace('%', "\\%")
         .replace('_', "\\_")

@@ -145,6 +145,11 @@ impl Ui {
         if from.starts_with(DEMO) {
             return;
         }
+        // Starting a new pick supersedes the previous one even if this
+        // inspection is cancelled or ends without a hit.
+        if self.window_agent.is_some() {
+            crate::launch::agent::clear_pick();
+        }
         if self.inspecting.asker.is_some() {
             self.answer_pick(None);
         }

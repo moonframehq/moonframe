@@ -208,6 +208,9 @@ impl Provider {
         client: Client,
     ) -> Result<(), String> {
         self.policies = policies::Policies::open();
+        self.list = crate::list::List::open(
+            guard_file.with_file_name(format!("list-{}.json", id(client.url()))),
+        );
         self.load_rules(guard_file, client.url())?;
         self.client = Some(client);
         self.refresh();
@@ -218,6 +221,9 @@ impl Provider {
     fn load_rules(&mut self, guard_file: PathBuf, url: &str) -> Result<(), String> {
         self.automation =
             Automation::open(guard_file.with_file_name(format!("automation-{}.json", id(url))))?;
+        self.pause = crate::pause::Pause::open(
+            guard_file.with_file_name(format!("paused-{}.json", id(url))),
+        );
         self.guard = Some(vpn::Guard::new(guard_file, url)?);
         Ok(())
     }

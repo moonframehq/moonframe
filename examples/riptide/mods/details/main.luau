@@ -1,7 +1,8 @@
 -- The selected torrent's details, under the list: General, Trackers (their
 -- passkeys hidden), Peers, Files, Pieces, HTTP sources (not for private
 -- torrents) and the Journal. The torrent provider fetches only the open
--- tab's list, every two seconds while it shows. This mod keeps only what
+-- tab's list, every two seconds while it shows. With several torrents
+-- checked, what they come to together instead. This mod keeps only what
 -- is being typed and which menu or question is open; every change goes to
 -- the provider from the control clicked.
 
@@ -132,6 +133,27 @@ local function general(selected: any)
 	}
 end
 
+-- Several checked torrents: their sizes, speeds, ratio and states.
+local function summary(together: any)
+	local rows: { any } = {}
+	for _, pair in together.general do
+		table.insert(rows, { pair[1], pair[2] })
+	end
+	local states: { [any]: any } = { gap = "small", wrap = true }
+	for _, state in together.states do
+		table.insert(states, pill { label = `{state.label} {state.count}`, tone = if state.tone == "muted" then "neutral" else state.tone })
+	end
+	return ui.column {
+		grow = true,
+		gap = "small",
+		scroll = true,
+		style = { padding = { 10, 14 } },
+		ui.text { `{together.count} torrents checked`, weight = "semibold" },
+		ui.row(states),
+		key_values { width = 160, rows = rows },
+	}
+end
+
 return mod {
 	region = "bottom",
 	title = "Details",
@@ -206,6 +228,9 @@ return mod {
 	view = function(state: State, app)
 		local torrent = app.torrent
 		local selected = torrent and torrent.selected
+		if torrent and torrent.summary then
+			return summary(torrent.summary)
+		end
 		if not selected then
 			return empty_state {
 				icon = "mouse-pointer-2",

@@ -17,6 +17,7 @@ also runs [M11 Tasks](m11/README.md), a bundled Moonframe Luau app.
 Moonframe panels, text, inputs and buttons. [M13](m13/README.md) moves
 Tasks onto that renderer and saves Tasks and Tally independently.
 [M14](m14/README.md) adds a bundled app catalog, Split and grouped Tally saves.
+[M15](m15/README.md) adds two workspaces, keyboard switching and launcher search.
 
 ## Run the test
 

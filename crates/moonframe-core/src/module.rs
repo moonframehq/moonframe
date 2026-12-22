@@ -325,6 +325,8 @@ pub(crate) enum Program<'a> {
     // keep-sorted start
     Component(&'a str),
     Mod(&'a str),
+    /// A mod chunk given as text by a `ui.luau`, under its tighter budgets.
+    Source(&'a str),
     // keep-sorted end
 }
 
@@ -418,6 +420,17 @@ impl Module {
         )
     }
 
+    /// A `ui.luau` component from `source`, under [`crate::luau_mount`]'s
+    /// budgets, with no props and nothing restored.
+    pub(crate) fn load_source(name: &str, source: &str, library: &Library) -> Result<Self, Error> {
+        let start = Start::Init {
+            live: true,
+            previous: None,
+            restored: false,
+        };
+        Self::start(name, Program::Source(source), start, None, library)
+    }
+
     /// A reload in a silent VM. Its initializer runs against a private copy
     /// of the current state. The caller checks for sends before installation.
     pub(crate) fn stage(
@@ -479,18 +492,23 @@ impl Module {
     ) -> Result<Self, Error> {
         // Match the source chunk loaded by Library::load for both live and
         // replayed instances. Only logging and peaks use the instance key.
-        let (memory, chunk) = match program {
-            Program::Mod(_) => (vm::MEMORY, Cow::Borrowed(name)),
+        let (memory, chunk, meter) = match program {
+            Program::Mod(_) => (vm::MEMORY, Cow::Borrowed(name), Meter::default()),
+            Program::Source(_) => (
+                crate::luau_mount::MEMORY,
+                Cow::Borrowed(name),
+                Meter::limited(crate::luau_mount::INTERRUPTS),
+            ),
             Program::Component(component) => (
                 vm::SMALL_MEMORY,
                 Cow::Owned(format!("components/{component}")),
+                Meter::default(),
             ),
         };
         let live = matches!(start, Start::Init { live: true, .. });
-        let meter = Meter::default();
         let lua = vm::open_with_log(&chunk, &meter, library, memory, live.then_some(name))?;
         let (definition, capture_source) = match program {
-            Program::Mod(source) => {
+            Program::Mod(source) | Program::Source(source) => {
                 let (chunk, source) = vm::text_with_source(&lua, source, name);
                 let value = chunk.eval::<Value>()?;
                 let definition = Definition::read(&value, &Cx::root(&NO_NAMES), name == SHELL)?;
@@ -508,7 +526,7 @@ impl Module {
                 (Definition::component(&lua, library, component)?, None)
             },
         };
-        let peaks = live.then(|| Peaks::new(name, memory, vm::INTERRUPTS));
+        let peaks = live.then(|| Peaks::new(name, memory, meter.limit()));
         let read_peaks = || record_peaks(peaks.as_ref(), &lua, &meter);
         // Loading ran its top level, on a count `init` starts over.
         read_peaks();

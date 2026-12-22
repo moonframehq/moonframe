@@ -3,6 +3,7 @@
 import json
 import signal
 import subprocess
+import sys
 import unittest
 from unittest.mock import MagicMock, Mock, call, patch
 
@@ -527,6 +528,49 @@ def renderer():
 
 
 class NativeControlTests(unittest.TestCase):
+    def test_desktop_shortcuts_are_independent_of_worker_channel(self):
+        gtk, gdk, keys = MagicMock(), Mock(), Mock()
+        window = gtk.Window.return_value
+        channel = Mock()
+        order = []
+        window.connect.side_effect = lambda signal, *_: order.append(signal)
+        keys.bind.side_effect = lambda *_: order.append("desktop")
+        with patch.dict(sys.modules, keys=keys), \
+                patch.object(render, "Gtk", gtk, create=True), \
+                patch.object(render, "Gdk", gdk, create=True), \
+                patch.object(render, "Pango", MagicMock(), create=True):
+            view = render.Renderer(channel)
+        keys.bind.assert_called_once()
+        bound_window, bound_gdk, ready = keys.bind.call_args.args
+        self.assertIs(bound_window, window)
+        self.assertIs(bound_gdk, gdk)
+        self.assertLess(order.index("desktop"), order.index("key-press-event"))
+        self.assertFalse(ready())
+        view.editor.ready = True
+        self.assertTrue(ready())
+        # A stalled edit or failed worker must not trap desktop navigation.
+        view.editor.pending = Mock()
+        self.assertTrue(ready())
+        view.failed = True
+        self.assertTrue(ready())
+        view.closed = True
+        self.assertFalse(ready())
+        channel.send.assert_not_called()
+
+    def test_text_navigation_and_escape_keep_native_behavior(self):
+        view = renderer()
+        view.request_close = Mock(return_value=True)
+        gdk = Mock(KEY_Escape=0xff1b, KEY_d=ord("d"))
+        with patch.object(render, "Gdk", gdk, create=True):
+            for key, state in (
+                (ord("x"), 0), (ord(" "), 0), (0xff09, 0),
+                (0xfe20, 1), (0xff0d, 0),
+            ):
+                self.assertFalse(view.key(None, Mock(keyval=key, state=state)))
+            self.assertTrue(view.key(None, Mock(keyval=gdk.KEY_Escape, state=0)))
+        view.request_close.assert_called_once_with()
+        view.send.assert_not_called()
+
     def test_native_toggle_rolls_back_on_rejection_without_echo(self):
         view = renderer()
         before = render.Scene.decode(wire(children=[checkbox()]))

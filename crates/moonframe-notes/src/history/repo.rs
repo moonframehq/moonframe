@@ -259,15 +259,10 @@ pub(super) fn commit_disk_paths(
     Ok(Some(commit_id.to_string()))
 }
 
-/// Detects external edits/additions/deletions in the worktree against `HEAD`
-/// and commits them as [`Actor::External`].
-pub(super) fn absorb_external(
-    repo: &Repository,
-    root: &Path,
-    at_secs: i64,
-) -> Result<Option<(String, Vec<ChangedPath>)>, Error> {
-    let head = head_commit_id(repo);
-    let head_blobs = match head {
+/// The paths whose files differ from `HEAD`: edited, made or deleted since
+/// the last commit, sorted.
+pub(super) fn dirty_paths(repo: &Repository, root: &Path) -> Result<Vec<String>, Error> {
+    let head_blobs = match head_commit_id(repo) {
         Some(oid) => {
             let tree = repo
                 .find_commit(oid)
@@ -300,6 +295,23 @@ pub(super) fn absorb_external(
             dirty.push(rel.clone());
         }
     }
+    dirty.sort();
+    Ok(dirty)
+}
+
+/// Detects external edits/additions/deletions in the worktree against `HEAD`
+/// and commits them as [`Actor::External`], leaving out the paths `held`
+/// says are another change's still under way.
+pub(super) fn absorb_external(
+    repo: &Repository,
+    root: &Path,
+    at_secs: i64,
+    held: &dyn Fn(&str) -> bool,
+) -> Result<Option<(String, Vec<ChangedPath>)>, Error> {
+    let dirty: Vec<String> = dirty_paths(repo, root)?
+        .into_iter()
+        .filter(|path| !held(path))
+        .collect();
     if dirty.is_empty() {
         return Ok(None);
     }

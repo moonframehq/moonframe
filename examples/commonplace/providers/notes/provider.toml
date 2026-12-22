@@ -12,9 +12,9 @@ start    = "always"
 # one last opened from the app, else ~/Commonplace, made the first time.
 # vault = "~/Commonplace"
 # The mods that may change the vault; any mod may read it.
-writers = ["journal", "library", "shell", "workspace"]
+writers = ["journal", "library", "shell", "wiki", "workspace"]
 # Writers that are a person's editors. Every other writer is an agent: its
 # changes are committed as the assistant's and refused where they would
 # rewrite or hide what a person wrote. (The chat agent edits files directly;
 # those changes are recorded as made outside the app.)
-editors = ["journal", "library", "shell", "workspace"]
+editors = ["journal", "library", "shell", "wiki", "workspace"]

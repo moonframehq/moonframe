@@ -333,6 +333,7 @@ const GATE_KEYS: &[&str] = &[
     "readers",
     "recorders",
     "starters",
+    "within",
     "writers",
     // keep-sorted end
 ];

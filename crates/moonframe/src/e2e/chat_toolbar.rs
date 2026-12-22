@@ -4,7 +4,9 @@ use super::*;
 
 #[gpui_kit::test]
 fn composer_actions_fit_at_sidebar_and_full_widths(cx: &mut TestAppContext) {
-    for width in [300, 380, 480, 900] {
+    // The full width fits the mode, model and effort pickers, the auto-accept
+    // button and the actions on one line.
+    for width in [300, 380, 480, 1100] {
         let main = r#"
 local chat = use "agent-chat"
 return mod {
@@ -36,7 +38,7 @@ return mod {
         window.typed("Hello");
         window.click_at(point(actions.right() - px(10.), actions.center().y));
         assert_eq!(window.log(), "|Hello", "Send at width {width}");
-        if width == 900 {
+        if width == 1100 {
             assert!(actions.origin.y < picker.bottom());
         } else if width <= 380 {
             assert!(actions.origin.y >= picker.bottom());

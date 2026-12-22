@@ -7,10 +7,15 @@ kind     = "native"
 
 [settings]
 agent    = "claude"
-starters = ["chat", "feedback"]
-# The chat names the vault's folder for each run.
-folders = ["chat"]
+starters = ["chat", "feedback", "wiki"]
+# The chat and the wiki panel name the vault's folder for each run.
+folders = ["chat", "wiki"]
 # Tools that only look (read, search) run without asking; anything that
 # changes a note asks you first, in the chat. Set chat = "all" to let the
 # agent edit the vault without asking.
-allow = { chat = "read", feedback = "read" }
+allow = { chat = "read", feedback = "read", wiki = "within" }
+# The wiki panel's runs (mods/wiki) look anywhere in the vault and change
+# only the wiki, its index, and the folder where they put changes they
+# propose to your own pages; anything else they try is refused without
+# asking. The app writes log.md and commits each run itself.
+within = { wiki = ["wiki/", "index.md", ".commonplace/runs/"] }

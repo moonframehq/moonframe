@@ -60,6 +60,7 @@ impl Workspace {
         startup_mark("workspace_style_words");
         let component_files = self.roots.entries("components", "luau");
         let component_names: Vec<String> = component_files.keys().cloned().collect();
+        startup_mark("workspace_component_discovery");
         self.library = Library::read(component_files)
             .with_features(&self.capabilities)
             .with_words(self.words.clone());
@@ -78,6 +79,7 @@ impl Workspace {
                 )
             }
         });
+        startup_mark("workspace_component_metadata");
         self.apply_component_rules();
         mark("catalogue");
         startup_mark("workspace_catalogue");
@@ -101,6 +103,7 @@ impl Workspace {
         startup_mark("workspace_shell");
         self.deferred.clear();
         let found = self.roots.folders("mods", "main.luau");
+        startup_mark("workspace_mod_discovery");
         for name in found.keys() {
             if !self.mods.contains_key(name) {
                 let restored = self.restore(name);

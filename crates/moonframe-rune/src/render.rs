@@ -598,6 +598,8 @@ impl<'w> Painter<'w> {
             Node::Browser(browser) => self.browser(browser, place),
             // A sealed document needs a web view this backend has not built.
             Node::Document(_) => self.not_here_named("ui.document", place),
+            // Components from source run on the main host's worker for now.
+            Node::Luau(_) => self.not_here_named("ui.luau", place),
             Node::Map(map) => self.map(map, place),
             Node::Video(video) => self.video(video, place),
             Node::View(view) => match self.ui.views.get(&view.name) {

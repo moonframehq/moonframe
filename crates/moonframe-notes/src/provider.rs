@@ -46,6 +46,8 @@ mod session;
 mod tests;
 mod views;
 mod watch;
+#[cfg(feature = "history")]
+mod wiki;
 // keep-sorted end
 
 use {
@@ -191,7 +193,10 @@ impl Provider {
         let index_file = index.unwrap_or_else(|| crate::default_index(&canonical));
         let opened = VaultSession::open(&root, &index_file);
         match opened {
-            Ok(vault) => {
+            #[cfg_attr(not(feature = "history"), allow(unused_mut))]
+            Ok(mut vault) => {
+                #[cfg(feature = "history")]
+                wiki::recover(&mut vault);
                 self.watch = Watch::start(vault.root()).ok();
                 self.vault = Some(vault);
                 self.reason = None;
@@ -519,7 +524,8 @@ impl Provider {
             let key = (from.to_string(), id.clone());
             // A diff shows text a person may since have removed: only their
             // own editors may read it.
-            if watch.get("kind").and_then(Value::as_str) == Some("diff") && self.automated(from) {
+            let kind = watch.get("kind").and_then(Value::as_str);
+            if matches!(kind, Some("diff" | "wiki-run")) && self.automated(from) {
                 send(
                     host,
                     from,
@@ -647,6 +653,11 @@ impl Provider {
         }
         // Everything else changes files now: write waiting edits first.
         self.flush(host, true);
+        #[cfg(feature = "history")]
+        if let Some(wiki) = message.get("wiki") {
+            self.wiki(host, from, reply, wiki);
+            return;
+        }
         // An edit that could not be written would come back as the note
         // once writing works: a note still holding one is not moved away.
         if let Some(path) = save::moves_away(&message).filter(|path| self.unsaved(path)) {
@@ -688,6 +699,32 @@ impl Provider {
 }
 
 impl Provider {
+    /// The wiki loop's messages (see `wiki`): a person's, never an agent's.
+    #[cfg(feature = "history")]
+    fn wiki(&mut self, host: &Handle, from: &str, reply: Value, message: &Value) {
+        let today = self.today();
+        let answer = match &self.vault {
+            _ if self.automated(from) => {
+                Err("only [settings] editors may run the wiki".to_string())
+            },
+            None => Err("no vault".to_string()),
+            Some(vault) => wiki::act(vault, message, &today).map_err(|problem| problem.to_string()),
+        };
+        let mut answer = answer.unwrap_or_else(|error| json!({ "ok": false, "error": error }));
+        if let Some(object) = answer.as_object_mut() {
+            object.entry("ok").or_insert(Value::Bool(true));
+            object.insert("action".to_string(), json!("wiki"));
+            object.insert("reply".to_string(), reply);
+        }
+        send(host, from, answer);
+        // A run that ended lets go of the saves it held: tried now, so the
+        // editor's "Not saved" clears at once and not after the backoff.
+        if self.vault.as_ref().is_some_and(|vault| !vault.wiki_held()) {
+            self.retry_held(host);
+        }
+        self.changed(host);
+    }
+
     fn start_import(&mut self, host: &Handle, from: &str, reply: Value, import: &Value) {
         let source = import.get("source").and_then(Value::as_str).unwrap_or("");
         if source != "apple-notes" {

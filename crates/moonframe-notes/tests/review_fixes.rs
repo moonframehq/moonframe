@@ -16,12 +16,22 @@ fn vault_in(temp: &TempDir) -> Vault {
     Vault::open_with_index(temp.path(), &index).unwrap()
 }
 
+/// Runs `git` in `dir`, away from the user's and system's git config (a
+/// global `commit.gpgsign` would wait on a signing key, then fail), and
+/// panics when it fails, so a test never checks history that was not written.
 fn git(dir: &std::path::Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .args(args)
         .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
         .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
