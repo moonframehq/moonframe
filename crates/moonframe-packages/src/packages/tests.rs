@@ -14,7 +14,7 @@ fn no(_: &Contents) -> Result<(), String> {
     Err("declined".to_owned())
 }
 
-fn write(root: &Path, relative: &str, text: &str) {
+pub(super) fn write(root: &Path, relative: &str, text: &str) {
     let path = root.join(relative);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
@@ -44,7 +44,7 @@ fn run_git(dir: &Path, args: &[&str]) {
 }
 
 /// A repository named `name` in `parent`, with `files` committed.
-fn repo(parent: &Path, name: &str, files: &[(&str, &str)]) -> PathBuf {
+pub(super) fn repo(parent: &Path, name: &str, files: &[(&str, &str)]) -> PathBuf {
     let dir = parent.join(name);
     fs::create_dir_all(&dir).unwrap();
     run_git(&dir, &["init", "--quiet"]);

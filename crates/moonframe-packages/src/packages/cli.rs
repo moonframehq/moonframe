@@ -194,19 +194,7 @@ pub fn approve(
 }
 
 fn trust(contents: &Contents, writers: &[String], yes: bool) -> Result<(), String> {
-    let mut trusted = Vec::new();
-    let mut writing = Vec::new();
-    for (from, part) in contents.parts() {
-        let name = |name: &str| match from {
-            Some(from) => format!("{} (in {})", super::printable(name), super::printable(from)),
-            None => super::printable(name),
-        };
-        trusted.extend(
-            part.trusted()
-                .map(|(provider, how)| format!("{}: {how}", name(provider))),
-        );
-        writing.extend(part.writers(writers).map(name));
-    }
+    let (trusted, writing) = contents.privileged(writers);
     if (trusted.is_empty() && writing.is_empty()) || yes {
         return Ok(());
     }

@@ -1,0 +1,186 @@
+//! The Plugins window, driven by clicks: what it lists, and that turning a
+//! plugin off or removing it lays the app over again.
+
+use {
+    super::folder,
+    crate::{
+        app::{Hub, Launch, MoonframeApp, main_windows},
+        backends::Backends,
+        hosted::Registry,
+        open_main_window, packages,
+        plugins_window::PluginsWindow,
+    },
+    gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext},
+    moonframe_core::Workspace,
+    moonframe_packages::paths::Folders,
+    moonframe_providers::Natives,
+    std::{cell::RefCell, fs, path::Path, rc::Rc, sync::Arc, time::Duration},
+};
+
+const SHELL: &str = r#"
+return mod { view = function() return ui.region "right" end }
+"#;
+const LIST: &str = r#"{ "plugins": [
+    { "repository": "someone/clock", "commit": "0123456789abcdef0123456789abcdef01234567",
+      "apps": ["moonframe"], "title": "Clock", "description": "The time, beside the chat" },
+    { "repository": "someone/other", "commit": "0123456789abcdef0123456789abcdef01234567",
+      "apps": ["another-app"], "title": "Other", "description": "For another app" }
+] }"#;
+
+fn package(folder: &Path, name: &str) {
+    let dir = folder.join("mods").join(name);
+    fs::create_dir_all(&dir).unwrap();
+    let main = r#"return mod { region = "right", view = function() return ui.text "hi" end }"#;
+    fs::write(dir.join("main.luau"), main).unwrap();
+}
+
+fn runs(app: &Entity<MoonframeApp>, cx: &mut VisualTestContext, name: &str) -> bool {
+    app.read_with(cx, |app, _| app.workspace.slot(name).is_some())
+}
+
+fn click(cx: &mut VisualTestContext, selector: &'static str) {
+    cx.run_until_parked();
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("no `{selector}` in the window"));
+    cx.simulate_click(bounds.center(), Modifiers::default());
+    cx.run_until_parked();
+}
+
+/// Waits for a change made on the window's own thread.
+fn until(cx: &mut VisualTestContext, what: &str, done: impl Fn(&mut VisualTestContext) -> bool) {
+    for _ in 0..500 {
+        cx.run_until_parked();
+        if done(cx) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("still waiting: {what}");
+}
+
+#[gpui_kit::test]
+fn plugins_are_listed_turned_off_and_removed(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let dir = folder(SHELL);
+    let user = tempfile::tempdir().unwrap();
+    let plugin = tempfile::tempdir().unwrap();
+    let threads = plugin.path().join("threads");
+    package(&threads, "threads");
+    packages::link(user.path(), threads.to_str().unwrap(), &|_| Ok(())).unwrap();
+    let list = plugin.path().join("plugins.json");
+    fs::write(&list, LIST).unwrap();
+    let folders = Folders {
+        builtin: dir.path().to_owned(),
+        host: None,
+        user: Some(user.path().to_owned()),
+        profile: None,
+        bundled: None,
+    };
+    let opened = Rc::new(RefCell::new(None));
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::actions::bind_keys(cx);
+        let workspace = Workspace::open(folders.roots(), false);
+        Hub::install(
+            &workspace,
+            Natives::default(),
+            Launch {
+                view_diagnostics: None,
+                entries: Default::default(),
+                providers: Default::default(),
+                folders: folders.clone(),
+                backends: Arc::new(Backends::for_app("e2e")),
+                views: Registry::default(),
+                chrome: workspace.chrome(),
+                windows: Default::default(),
+            },
+            cx,
+        );
+        open_main_window(cx);
+    });
+    cx.run_until_parked();
+    let app = cx.update(|cx| main_windows(cx).pop().unwrap());
+    let then = opened.clone();
+    cx.update(|cx| {
+        PluginsWindow::open(
+            folders,
+            Some(list),
+            move |window, _| *then.borrow_mut() = window,
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    let window = opened.borrow().unwrap();
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let cx = &mut cx;
+    assert!(runs(&app, cx, "threads"));
+
+    // Only the plugin for this app, offered to install.
+    until(cx, "the list", |cx| {
+        cx.debug_bounds("plugin-install-0").is_some()
+    });
+    assert!(cx.debug_bounds("plugin-install-1").is_none());
+
+    click(cx, "plugins-installed");
+    click(cx, "plugin-on-0");
+    until(cx, "threads to stop", |cx| !runs(&app, cx, "threads"));
+    // The row shows the change in the same step, so the next click undoes it.
+    click(cx, "plugin-on-0");
+    until(cx, "threads to run again", |cx| runs(&app, cx, "threads"));
+
+    // Removing asks; no leaves it, by the button and by Escape.
+    click(cx, "plugin-remove-0");
+    assert!(cx.debug_bounds("plugins-yes").is_some());
+    click(cx, "plugins-no");
+    assert!(cx.debug_bounds("plugins-yes").is_none());
+    click(cx, "plugin-remove-0");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("plugins-yes").is_none());
+    assert!(runs(&app, cx, "threads"));
+
+    click(cx, "plugin-remove-0");
+    click(cx, "plugins-yes");
+    until(cx, "threads to go", |cx| !runs(&app, cx, "threads"));
+    until(cx, "its row to go", |cx| {
+        cx.debug_bounds("plugin-remove-0").is_none()
+    });
+    assert!(cx.debug_bounds("plugins-problem").is_none());
+    // A linked folder is the user's: it stays.
+    assert!(threads.join("mods/threads/main.luau").exists());
+
+    // Any repository can be added by its address, once the user says so.
+    let mine = plugin.path().join("mine");
+    package(&mine, "mine");
+    for args in [&["init", "-q"][..], &["add", "-A"], &[
+        "commit", "-qm", "First",
+    ]] {
+        let done = std::process::Command::new("git")
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(&mine)
+            .status();
+        assert!(done.unwrap().success(), "git {args:?}");
+    }
+    click(cx, "plugins-add");
+    cx.simulate_input("nonsense");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("plugins-refused").is_some());
+    click(cx, "plugins-no");
+    click(cx, "plugins-add");
+    cx.simulate_input(mine.to_str().unwrap());
+    cx.simulate_keystrokes("enter");
+    until(cx, "the question", |cx| {
+        cx.debug_bounds("plugins-yes").is_some()
+    });
+    // Enter again, still in the field, is no yes to that question.
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("plugins-yes").is_some());
+    assert!(!runs(&app, cx, "mine"));
+    click(cx, "plugins-yes");
+    until(cx, "mine to run", |cx| runs(&app, cx, "mine"));
+}

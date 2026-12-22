@@ -47,6 +47,7 @@ impl MoonframeApp {
             || (self.mod_windows.values())
                 .chain(&self.gallery)
                 .chain(&self.themes)
+                .chain(&self.plugins)
                 .any(|handle| handle.window_id() == id)
     }
 

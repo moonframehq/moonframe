@@ -841,6 +841,7 @@ fn menu_actions(cx: &mut App) {
         on_front(cx, |app, cx| app.show_component(&action.name, cx));
     });
     cx.on_action(|_: &ShowThemes, cx| on_front(cx, MoonframeApp::show_themes));
+    cx.on_action(|_: &ShowPlugins, cx| on_front(cx, MoonframeApp::show_plugins));
     cx.on_action(|action: &SetAppearance, cx| {
         on_front(cx, |app, cx| app.set_appearance(action.appearance, cx));
     });

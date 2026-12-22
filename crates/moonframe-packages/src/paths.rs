@@ -540,6 +540,16 @@ impl Folders {
             .unwrap_or_else(|| crate::identity().title.clone())
     }
 
+    /// The name plugins know the app by: its manifest's, else the
+    /// profile's, else the one it was launched with (`moonframe`, the
+    /// starter).
+    pub fn app_name(&self) -> String {
+        self.manifest()
+            .map(|app| app.name)
+            .or_else(|| self.profile.clone())
+            .unwrap_or_else(|| crate::identity().name.clone())
+    }
+
     /// The app's own icon, for the Dock, if it has one: the one its
     /// manifest names, else its `icon.png`.
     pub fn icon(&self) -> Option<PathBuf> {

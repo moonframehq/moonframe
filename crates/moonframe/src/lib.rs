@@ -95,6 +95,7 @@ mod persist;
 #[path = "persist/sqlite.rs"]
 mod persist;
 mod placement;
+mod plugins_window;
 mod privacy;
 mod profiles;
 mod project;

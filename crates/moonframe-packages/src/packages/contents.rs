@@ -241,6 +241,26 @@ impl Contents {
             .map(|(name, how)| (name.as_str(), how))
     }
 
+    /// What needs a yes before it is installed, over every part, safe to
+    /// show: the providers that run code as the user, each with how, and
+    /// the mods named in `writers` that it replaces.
+    pub(super) fn privileged(&self, writers: &[String]) -> (Vec<String>, Vec<String>) {
+        let mut runs = Vec::new();
+        let mut replaces = Vec::new();
+        for (from, part) in self.parts() {
+            let name = |name: &str| match from {
+                Some(from) => format!("{} (in {})", printable(name), printable(from)),
+                None => printable(name),
+            };
+            runs.extend(
+                part.trusted()
+                    .map(|(provider, how)| format!("{}: {how}", name(provider))),
+            );
+            replaces.extend(part.writers(writers).map(name));
+        }
+        (runs, replaces)
+    }
+
     /// This package, then each one it ships beside it, with the requirement
     /// that names it.
     pub(crate) fn parts(&self) -> impl Iterator<Item = (Option<&str>, &Self)> {
