@@ -11,6 +11,15 @@ on:
         description: Exact main commit to release
         type: string
         required: true
+  # release-products.yml calls this for each app it finds changed on main.
+  workflow_call:
+    inputs:
+      app:
+        type: string
+        required: true
+      expected_sha:
+        type: string
+        required: true
 
 permissions: {}
 concurrency:
@@ -50,7 +59,7 @@ jobs:
       contents: read
       actions: read
     outputs:
-      sha: ${{ github.sha }}
+      sha: ${{ inputs.expected_sha }}
       matrix: ${{ steps.plan.outputs.matrix }}
       version: ${{ steps.plan.outputs.version }}
       prefix: ${{ steps.plan.outputs.prefix }}
@@ -61,17 +70,31 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.expected_sha }}
           persist-credentials: false
       - id: plan
         env:
           APP: ${{ inputs.app }}
           EXPECTED: ${{ inputs.expected_sha }}
+          EVENT: ${{ github.event_name }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          [[ $EXPECTED =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          # The attestations record the run's commit and publish requires
+          # it to be the packaged one.
           test "$EXPECTED" = "$GITHUB_SHA"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
-          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA")
+          if [[ $EVENT == workflow_dispatch ]]; then
+            # By hand: exactly main's HEAD.
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          else
+            # Automatic: main may have moved on since the run started; the
+            # commit must still be part of main's history.
+            status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$EXPECTED...main" --jq .status)
+            [[ $status == identical || $status == ahead ]]
+          fi
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$EXPECTED")
           jq -e '.workflow_runs | max_by(.run_number) | .conclusion == "success"' <<<"$runs"
           rows=$(python3 -B scripts/ci/product.py "$APP" matrix --mode package)
           version=$(cd "apps/$APP" && ../../scripts/release/version.sh)
@@ -97,6 +120,7 @@ jobs:
     uses: ./.github/workflows/products.yml # zizmor: ignore[self-repository]
     with:
       matrix: ${{ needs.validate.outputs.matrix }}
+      ref: ${{ needs.validate.outputs.sha }}
 
   sign-macos:
     name: Sign and notarize macOS
@@ -129,7 +153,7 @@ jobs:
         run: scripts/release/sign-macos.sh "$GITHUB_WORKSPACE"/unsigned/*.app.tar "$GITHUB_WORKSPACE/signed"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: signed-macos
+          name: signed-macos-${{ inputs.app }}
           path: signed/*.dmg
           if-no-files-found: error
           retention-days: 7
@@ -248,7 +272,7 @@ jobs:
           "signed: $installer ($($s.SignerCertificate.Subject))"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: signed-windows
+          name: signed-windows-${{ inputs.app }}
           path: |
             signed/*.zip
             signed/*-setup.exe
@@ -293,12 +317,12 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.validate.outputs.macos_signed == 'true'
         with:
-          name: signed-macos
+          name: signed-macos-${{ inputs.app }}
           path: signed
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.validate.outputs.windows_signed == 'true'
         with:
-          name: signed-windows
+          name: signed-windows-${{ inputs.app }}
           path: signed
       - name: Collect the release files
         run: |
@@ -338,7 +362,7 @@ jobs:
           subject-checksums: dist/SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-assets
+          name: release-assets-${{ inputs.app }}
           path: dist/*
           if-no-files-found: error
           retention-days: 7
@@ -361,7 +385,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-assets
+          name: release-assets-${{ inputs.app }}
           path: dist
       - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
       # Verify as a user would before anything becomes public.
