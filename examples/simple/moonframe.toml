@@ -6,3 +6,7 @@ keep     = []
 name     = "simple"
 requires = ["../projects"]
 title    = "Simple"
+
+[release]
+cask        = "moonframe-simple"
+description = "Small chat whose agent builds the window you need beside it"
