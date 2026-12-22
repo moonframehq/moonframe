@@ -5,6 +5,7 @@ The project's website: static HTML, no build step.
 ```text
 site/                 what Netlify publishes (netlify.toml at the repo root)
   index.html          moonframe.dev: markup only
+  header.css          shared site-wide masthead styles used by every moonframe.dev page
   home.css, home.js   its styles and script (the plates, viewer, install pickers, hero demo)
   vision/             Moonframe v2 vision & five pillars (Monograph layout + interactive plates)
   moondata/             Moondata overview, Studio screenshots and interactive plan comparison

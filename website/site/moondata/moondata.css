@@ -1,5 +1,6 @@
 :root { --teal:#166b64; --orange:#dd5526; --mono:ui-monospace,Menlo,monospace }
-body { max-width:1210px; font-size:18px }
+body { font-size:18px }
+main, footer { max-width:1210px }
 h1 i, h2 i, .actions a:not(.button), small a, #start p a { color:var(--rust) }
 h2 { margin:14px 0 18px }
 h2,.deck { text-wrap:balance }
