@@ -212,12 +212,18 @@ impl Drop for Provider {
             && vault.wiki_held()
         {
             let root = vault.root().to_path_buf();
-            self.pending.retain(|(_, path), pending| {
+            let editors = self.editors.clone();
+            self.pending.retain(|(from, path), pending| {
                 if !crate::wiki::agent_writes(path) {
                     return true;
                 }
-                let kept =
-                    super::wiki::held::keep(&root, path, &pending.text, pending.base.as_deref());
+                let kept = super::wiki::held::keep(
+                    &root,
+                    path,
+                    &pending.text,
+                    pending.base.as_deref(),
+                    !editors.contains(from),
+                );
                 if let Err(error) = &kept {
                     tracing::error!(target: "commonplace", %path, %error, "an edit held by a wiki run could not be kept");
                 }

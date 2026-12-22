@@ -193,9 +193,10 @@ impl Provider {
         let index_file = index.unwrap_or_else(|| crate::default_index(&canonical));
         let opened = VaultSession::open(&root, &index_file);
         match opened {
-            Ok(vault) => {
+            #[cfg_attr(not(feature = "history"), allow(unused_mut))]
+            Ok(mut vault) => {
                 #[cfg(feature = "history")]
-                wiki::recover(&vault);
+                wiki::recover(&mut vault);
                 self.watch = Watch::start(vault.root()).ok();
                 self.vault = Some(vault);
                 self.reason = None;

@@ -477,7 +477,7 @@ fn finish(
 /// quitting: what they wrote is the assistant's, kept for review.
 /// Saves of its pages a person made meanwhile, kept as the app quit, are
 /// written then, as theirs.
-pub(super) fn recover(vault: &VaultSession) {
+pub(super) fn recover(vault: &mut VaultSession) {
     let root = vault.root().to_path_buf();
     let mut runs = load(&root);
     let going: Vec<String> = runs

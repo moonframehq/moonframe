@@ -420,7 +420,7 @@ fn a_run_cut_short_is_checked_as_a_finished_one_and_kept_for_review() {
     );
 
     // The app quits mid-run; the vault opens again.
-    super::recover(provider.vault.as_ref().unwrap());
+    super::recover(provider.vault.as_mut().unwrap());
     assert_eq!(fs::read_to_string(root.join("wiki/Mine.md")).unwrap(), mine);
     assert_eq!(
         head_message(&provider),

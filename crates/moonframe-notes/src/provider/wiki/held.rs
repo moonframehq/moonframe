@@ -19,6 +19,9 @@ struct Held {
     path: String,
     text: String,
     base: Option<String>,
+    /// From a writer that is not one of the person's editors: written as
+    /// an agent's, through the same authorship checks as when it was sent.
+    automated: bool,
 }
 
 /// Keeps `path`'s edit until the vault next opens.
@@ -27,6 +30,7 @@ pub(in crate::provider) fn keep(
     path: &str,
     text: &str,
     base: Option<&str>,
+    automated: bool,
 ) -> Result<(), Error> {
     let folder = root.join(HELD);
     fs::create_dir_all(&folder)?;
@@ -34,6 +38,7 @@ pub(in crate::provider) fn keep(
         path: path.to_string(),
         text: text.to_string(),
         base: base.map(str::to_string),
+        automated,
     };
     let bytes = serde_json::to_vec(&held).map_err(|error| Error::Invalid(error.to_string()))?;
     crate::write::atomic_write(
@@ -42,9 +47,10 @@ pub(in crate::provider) fn keep(
     )
 }
 
-/// Writes the kept edits, oldest first, as the person's; one that fails
-/// stays for the next opening.
-pub(super) fn write_kept(vault: &VaultSession) {
+/// Writes the kept edits, oldest first, each as whoever sent it; one that
+/// fails for a reason that may pass stays for the next opening, and one
+/// refused as rewriting a person's text is dropped, as it would have been.
+pub(super) fn write_kept(vault: &mut VaultSession) {
     let Ok(entries) = fs::read_dir(vault.root().join(HELD)) else {
         return;
     };
@@ -61,8 +67,15 @@ pub(super) fn write_kept(vault: &VaultSession) {
         else {
             continue;
         };
-        match vault.write(&held.path, &held.text, held.base.as_deref(), &stamp) {
+        let written = vault.acting_as(held.automated, |vault| {
+            vault.write(&held.path, &held.text, held.base.as_deref(), &stamp)
+        });
+        match written {
             Ok(_) => {
+                let _ = fs::remove_file(&file);
+            },
+            Err(error @ Error::Locked(_)) => {
+                tracing::warn!(target: "commonplace", path = %held.path, %error, "a save kept at quit was refused");
                 let _ = fs::remove_file(&file);
             },
             Err(error) => {

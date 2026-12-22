@@ -243,7 +243,7 @@ fn a_run_whose_commit_was_made_before_the_app_quit_keeps_its_review() {
     write(&root, "notes/Later.md", "# Later\n");
     provider.vault.as_ref().unwrap().absorb_external().unwrap();
 
-    super::super::recover(provider.vault.as_ref().unwrap());
+    super::super::recover(provider.vault.as_mut().unwrap());
     let runs: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     assert_eq!(runs[0]["id"], run.as_str());
     assert_eq!(runs[0]["status"], "review", "{runs}");
@@ -459,6 +459,47 @@ fn a_save_waiting_on_a_run_as_the_app_quits_is_written_as_it_opens_again() {
     assert_eq!(log[0].actor, Some(crate::Actor::You), "{log:?}");
     assert_eq!(log[1].message.trim(), "lint: wiki (cut short)");
     assert_eq!(log[1].actor, Some(crate::Actor::Assistant));
+    assert!(
+        !root
+            .join(".commonplace/wiki/held")
+            .read_dir()
+            .unwrap()
+            .any(|_| true)
+    );
+}
+
+#[test]
+fn an_agents_save_kept_at_quit_is_checked_as_an_agents() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (mut provider, host, seen) = start(&root);
+    let mine = "# Mine\n\nMy own words.\n";
+    // Written elsewhere before the run, so swept as the person's.
+    write(&root, "wiki/Mine.md", mine);
+    wiki(
+        &mut provider,
+        &host,
+        &seen,
+        json!({ "begin": { "op": "lint", "title": "wiki" } }),
+    );
+    // A writer that is not one of the person's editors.
+    ask(
+        &mut provider,
+        &host,
+        "agent",
+        json!({ "save": { "path": "wiki/Mine.md", "text": "# Mine\n\nRewritten.\n", "base": mine }, "id": "s" }),
+    );
+    thread::sleep(QUIET + Duration::from_millis(50));
+    provider.tick(&host);
+    drop(provider);
+
+    let (provider, _host, _seen) = start(&root);
+    assert_eq!(fs::read_to_string(root.join("wiki/Mine.md")).unwrap(), mine);
+    let history = provider.vault.as_ref().unwrap().history().unwrap();
+    assert_ne!(
+        history.log_all(1, None).unwrap()[0].actor,
+        Some(crate::Actor::You)
+    );
     assert!(
         !root
             .join(".commonplace/wiki/held")
