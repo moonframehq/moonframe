@@ -20,7 +20,7 @@ mod reduce;
 mod slow;
 
 pub(crate) use {
-    lists::{Leaves, ListRow, ListRows, Lists},
+    lists::{Leaves, ListRow, ListRows, Lists, Moving},
     reduce::{is_reduced, set_reduced},
     slow::{is_slow, now, scale, set_slow},
 };

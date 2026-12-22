@@ -154,6 +154,7 @@ fn peers_pieces_web_seeds_and_bans() {
     assert!(!seed.connect_peer(&secret, "127.0.0.1", port + 1));
     assert!(!seed.add_web_seed(&secret, "https://a.example/x"));
     assert!(seed.web_seeds(&secret).is_empty());
+    #[allow(clippy::drop_non_drop)] // the stub build's engines hold nothing
     drop((seed, leech));
     let _ = fs::remove_dir_all(&root);
 }
