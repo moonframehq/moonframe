@@ -10,3 +10,5 @@ title    = "Simple"
 [release]
 cask        = "moonframe-simple"
 description = "Small chat whose agent builds the window you need beside it"
+# Chats need a Unix system for now.
+windows     = false
