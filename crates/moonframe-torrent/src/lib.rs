@@ -32,6 +32,8 @@
 //! - `selected`: the chosen torrent, or nil: `{ id, name, general = { {
 //!   label, value } }, trackers, files, peers }` (only the open tab's list
 //!   is fetched; tracker addresses have their passkeys hidden)
+//! - `search` and `log`: the Search and Log pages, while shown (indexer_search.rs,
+//!   engine_log.rs)
 //! - `selected.general`, `peers`, `pieces`, `sources` and `journal`, and
 //!   banning and adding peers and web seeds: see `details.rs`
 //!
@@ -82,10 +84,12 @@ mod creator;
 mod desktop;
 mod details;
 mod dispatch;
+mod engine_log;
 mod fixes;
 mod format;
 mod gate;
 mod group;
+mod indexer_search;
 mod library;
 mod list;
 mod metainfo;
@@ -143,6 +147,8 @@ pub fn native() -> Box<dyn Native> {
 #[derive(Default)]
 struct Provider {
     servers: servers::Servers,
+    search: indexer_search::Search,
+    engine_log: engine_log::Log,
     automation: automation::Automation,
     desktop: desktop::Desktop,
     fixes: fixes::Fixes,
@@ -452,6 +458,8 @@ impl Native for Provider {
             host.send("automation", Data::String("reset".into()));
         }
         self.step();
+        self.search_tick(host);
+        self.log_tick();
         self.desktop_tick(host);
         self.stats.attach(host);
         self.background_notices();
@@ -476,6 +484,10 @@ impl Native for Provider {
         }
         if message.get("rss_add_feed").is_some() {
             message["rss_add_feed"] = json!({"url":self.feed_url});
+        }
+        if self.receive_search(&message, from) || self.receive_log(&message) {
+            self.publish(host);
+            return;
         }
         if let Some(publish) = self.receive_list(&mut message) {
             if publish {
@@ -635,77 +647,6 @@ struct Notice {
 impl Notice {
     fn json(&self) -> Value {
         json!({ "id": self.id, "level": self.level, "title": self.title, "body": self.body })
-    }
-}
-
-#[cfg(feature = "native")]
-impl Provider {
-    /// Serve qBittorrent's Web API on `api_port` (or `RIPTIDE_API_PORT`),
-    /// loopback only, with `api_password` (or `RIPTIDE_API_PASSWORD`).
-    fn serve_api(&mut self, settings: &Value) {
-        let port = env::var("RIPTIDE_API_PORT")
-            .ok()
-            .and_then(|p| p.parse::<u16>().ok())
-            .or_else(|| {
-                settings
-                    .get("api_port")
-                    .and_then(Value::as_u64)
-                    .and_then(|p| u16::try_from(p).ok())
-            });
-        let Some(port) = port else {
-            return;
-        };
-        let password = env::var("RIPTIDE_API_PASSWORD")
-            .ok()
-            .or_else(|| {
-                settings
-                    .get("api_password")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            })
-            .filter(|p| !p.is_empty());
-        // Any web page can reach a loopback port: never serve without one.
-        let Some(password) = password else {
-            self.notify(
-                "error",
-                "The Web API did not start".to_owned(),
-                "Set RIPTIDE_API_PASSWORD (or api_password) first".to_owned(),
-            );
-            return;
-        };
-        // Sign-ins shut for minutes after a few wrong guesses, not hours (a
-        // lockout shuts them for every app): only a long password makes
-        // guessing hopeless at that pace.
-        if password.chars().count() < webapi::PASSWORD_LENGTH {
-            self.notify(
-                "error",
-                "The Web API did not start".to_owned(),
-                format!(
-                    "Its password must be at least {} characters",
-                    webapi::PASSWORD_LENGTH
-                ),
-            );
-            return;
-        }
-        match webapi::serve(port) {
-            Ok(server) => {
-                let port = server.port;
-                self.web_api = Some((server, webapi::Gate::new(password, port)));
-            },
-            Err(problem) => self.notify("error", "The Web API did not start".to_owned(), problem),
-        }
-    }
-
-    /// Answer what Sonarr, Radarr and the like asked since the last tick.
-    fn answer_api(&mut self) {
-        let holds = self.guard.as_ref().is_some_and(vpn::Guard::holds);
-        let (Some((server, gate)), Some(client)) = (&mut self.web_api, &mut self.client) else {
-            return;
-        };
-        while let Ok(call) = server.calls.try_recv() {
-            let answer = webapi::answer(client, gate, &call, holds);
-            let _ = call.reply.send(answer);
-        }
     }
 }
 

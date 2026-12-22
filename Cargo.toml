@@ -200,6 +200,8 @@ moonframe-torrent          = { path = "crates/moonframe-torrent" }
 moonframe-transcripts      = { path = "crates/moonframe-transcripts" }
 moonframe-usage            = { path = "crates/moonframe-usage" }
 moonframe-voice-core       = { path = "crates/moonframe-voice-core" }
+# The interface index a Riptide search is bound to (moonframe-torrent).
+nix                        = { default-features = false, features = ["net"], version = "0.31" }
 notify                     = "9"
 objc2                      = "0.6"
 objc2-app-kit              = { default-features = false, features = ["NSApplication", "NSImage", "NSResponder", "std"], version = "0.3" }
@@ -237,6 +239,8 @@ sha1       = "0.11"
 sha1_smol  = "1"
 sha2       = "0.11"
 similar    = "3"
+# Riptide's searches bound to the VPN interface while its guard is on.
+socket2    = { features = ["all"], version = "0.6" }
 sysinfo    = { default-features = false, features = ["network", "system"], version = "0.40" }
 tempfile   = "3"
 thiserror  = "2"

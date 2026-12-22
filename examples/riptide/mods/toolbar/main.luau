@@ -486,6 +486,8 @@ return mod<<State>> {
 				return state, { torrent { query = state.query } }
 			elseif msg.msg == "links" then
 				state.links = msg.value or ""
+			elseif type(msg.add_links) == "string" then
+				state.links, state.adding = msg.add_links, true
 			elseif msg.reply == "picked" or msg.files then
 				-- Picked in the system's panel, or dropped on the list.
 				for _, path in msg.paths or msg.files or {} do

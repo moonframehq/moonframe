@@ -103,6 +103,13 @@ pub(crate) mod ffi {
         flags: String,
     }
 
+    struct LogLine {
+        peer: bool,
+        level: i32,
+        message: String,
+        ip: String,
+    }
+
     unsafe extern "C++" {
         include!("moonframe-libtorrent/include/shim.h");
 
@@ -156,6 +163,7 @@ pub(crate) mod ffi {
         fn save_changed(self: Pin<&mut Session>);
         fn listen_error(self: &Session) -> String;
         fn external_address(self: &Session) -> String;
+        fn take_log(self: Pin<&mut Session>) -> Vec<LogLine>;
         /// Blocks every address from each pair's first to its second.
         fn set_ip_filter(self: Pin<&mut Session>, ranges: &Vec<String>);
     }

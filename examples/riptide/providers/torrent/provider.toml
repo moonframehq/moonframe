@@ -39,6 +39,7 @@ writers = [
   "fixes",
   "library",
   "rss",
+  "search",
   "servers",
   "settings",
   "shell",

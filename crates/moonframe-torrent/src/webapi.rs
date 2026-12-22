@@ -680,6 +680,76 @@ pub(crate) fn answer(
     }
 }
 
+impl crate::Provider {
+    /// Serve qBittorrent's Web API on `api_port` (or `RIPTIDE_API_PORT`),
+    /// loopback only, with `api_password` (or `RIPTIDE_API_PASSWORD`).
+    pub(crate) fn serve_api(&mut self, settings: &serde_json::Value) {
+        let port = std::env::var("RIPTIDE_API_PORT")
+            .ok()
+            .and_then(|p| p.parse::<u16>().ok())
+            .or_else(|| {
+                settings
+                    .get("api_port")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|p| u16::try_from(p).ok())
+            });
+        let Some(port) = port else {
+            return;
+        };
+        let password = std::env::var("RIPTIDE_API_PASSWORD")
+            .ok()
+            .or_else(|| {
+                settings
+                    .get("api_password")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            })
+            .filter(|p| !p.is_empty());
+        // Any web page can reach a loopback port: never serve without one.
+        let Some(password) = password else {
+            self.notify(
+                "error",
+                "The Web API did not start".to_owned(),
+                "Set RIPTIDE_API_PASSWORD (or api_password) first".to_owned(),
+            );
+            return;
+        };
+        // Sign-ins shut for minutes after a few wrong guesses, not hours (a
+        // lockout shuts them for every app): only a long password makes
+        // guessing hopeless at that pace.
+        if password.chars().count() < PASSWORD_LENGTH {
+            self.notify(
+                "error",
+                "The Web API did not start".to_owned(),
+                format!(
+                    "Its password must be at least {} characters",
+                    PASSWORD_LENGTH
+                ),
+            );
+            return;
+        }
+        match serve(port) {
+            Ok(server) => {
+                let port = server.port;
+                self.web_api = Some((server, Gate::new(password, port)));
+            },
+            Err(problem) => self.notify("error", "The Web API did not start".to_owned(), problem),
+        }
+    }
+
+    /// Answer what Sonarr, Radarr and the like asked since the last tick.
+    pub(crate) fn answer_api(&mut self) {
+        let holds = self.guard.as_ref().is_some_and(crate::vpn::Guard::holds);
+        let (Some((server, gate)), Some(client)) = (&mut self.web_api, &mut self.client) else {
+            return;
+        };
+        while let Ok(call) = server.calls.try_recv() {
+            let answer = answer(client, gate, &call, holds);
+            let _ = call.reply.send(answer);
+        }
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {

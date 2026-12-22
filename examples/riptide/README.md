@@ -64,6 +64,23 @@ immediately. Unknown privacy or tracker errors prevent automatic stops.
 The pending seeding list persists. Disabling or removing a rule cancels
 its pending stops. Riptide must be running and connected to observe completion.
 
+## Search and the log
+
+**View → Search** asks Torznab indexers (Prowlarr, Jackett). Add one with
+its Torznab address (Prowlarr: `http://localhost:9696/<id>/api`; Jackett:
+`…/api/v2.0/indexers/all/results/torznab/api`) and API key. The key is
+kept in `riptide-search.json` beside the VPN settings, readable by you
+alone, and never shown. Each search opens a tab; filter it by name, seeds
+and size. **Add** fetches the .torrent (or takes the magnet) and opens the
+Add dialog with it, so cross-seed matching and the VPN guard apply.
+While the guard is on, an indexer away from this computer and its network
+is asked only while the default route is the VPN interface, and not at
+all through SOCKS. qBittorrent's Python search plugins are not supported.
+
+**View → Log** shows the engine's main log or its peers log, newest first,
+with levels to show and a find bar. With the native engine it is what
+libtorrent reported. Tracker addresses in it are masked.
+
 ## Schedule and desktop
 
 The Automation page also holds what runs by itself. **Alternative speeds on

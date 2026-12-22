@@ -12,6 +12,7 @@ mod delta;
 mod details;
 mod feeds;
 mod files;
+mod log;
 mod option_routes;
 mod options;
 mod preferences;
@@ -62,6 +63,7 @@ pub(crate) struct Native {
     trackers_at: Option<Instant>,
     saved_at: Instant,
     problems: Vec<String>,
+    log: log::Ring,
     /// Share limits the last sync found reached (`share.rs`).
     share_due: Vec<(String, &'static str)>,
     /// Torrents to give first and last pieces priority once their metadata
@@ -95,6 +97,7 @@ impl Native {
             trackers_at: None,
             saved_at: Instant::now(),
             problems: Vec::new(),
+            log: log::Ring::started(&Self::version()),
             share_due: Vec::new(),
             dormant,
             filter_failed: None,
@@ -164,6 +167,7 @@ impl Native {
             self.filter();
         }
         self.problems.extend(self.engine.poll());
+        self.log.take(self.engine.take_log());
         self.run_schedule();
         let excess = self.problems.len().saturating_sub(20);
         self.problems.drain(..excess);

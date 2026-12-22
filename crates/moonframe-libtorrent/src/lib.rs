@@ -175,6 +175,16 @@ pub enum Move {
 }
 
 /// Whether this build carries the engine.
+/// A line for the engine log: an alert, or a peer libtorrent blocked
+/// (`peer`, with its `ip`). `level` is qBittorrent's: 2 info, 4 warning.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LogLine {
+    pub peer: bool,
+    pub level: i32,
+    pub message: String,
+    pub ip: String,
+}
+
 pub fn available() -> bool {
     cfg!(libtorrent)
 }

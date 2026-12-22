@@ -2,7 +2,7 @@
 
 mod options;
 
-use crate::{FileInfo, PeerInfo, Settings, Status, TrackerInfo};
+use crate::{FileInfo, LogLine, PeerInfo, Settings, Status, TrackerInfo};
 
 const MISSING: &str =
     "this build has no libtorrent: install libtorrent-rasterbar 2.x and build again";
@@ -119,6 +119,10 @@ impl Engine {
     }
 
     pub fn save_changed(&mut self) {}
+
+    pub fn take_log(&mut self) -> Vec<LogLine> {
+        Vec::new()
+    }
 
     pub fn listen_error(&self) -> String {
         String::new()

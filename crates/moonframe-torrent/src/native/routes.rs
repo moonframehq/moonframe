@@ -20,6 +20,8 @@ const GET: &[(&str, Get)] = &[
     ("app/networkInterfaceAddressList", interface_addresses),
     ("app/networkInterfaceList", interface_list),
     ("app/preferences", |native, _| Ok(native.preferences())),
+    ("log/main", super::log::main),
+    ("log/peers", super::log::peers),
     ("sync/maindata", |native, query| {
         Ok(native.maindata(Some(query.param("rid").parse().unwrap_or(0))))
     }),
