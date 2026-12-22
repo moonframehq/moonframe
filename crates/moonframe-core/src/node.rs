@@ -28,6 +28,7 @@ mod layout;
 mod layout_constraints;
 mod layout_hit;
 mod list_scroll;
+mod luau_mount;
 mod map;
 mod pointer;
 mod read;
@@ -45,8 +46,8 @@ mod width;
 pub use {
     blocking::*, causal::*, document::*, embed::*, ends::*, font_size::*, gesture::*, icon::*,
     input::*, instance::*, layout::*, layout_constraints::*, layout_hit::LayoutHit, list_scroll::*,
-    map::*, pointer::*, revision_timeline::*, rows::*, snapshot::*, style_provenance::*, tokens::*,
-    transition::*, video::*, width::WidthDecision,
+    luau_mount::*, map::*, pointer::*, revision_timeline::*, rows::*, snapshot::*,
+    style_provenance::*, tokens::*, transition::*, video::*, width::WidthDecision,
 };
 
 pub(crate) use read::{
@@ -78,6 +79,8 @@ pub enum Node {
     Video(Video),
     /// A view the app writes in Rust, by name.
     View(View),
+    /// A Luau component run from source text, on a worker thread.
+    Luau(LuauMount),
     Input(Input),
     Markdown(Markdown),
     Divider,

@@ -56,6 +56,9 @@ public:
     // The IPv4 address trackers last said they saw us at; empty until one
     // has.
     rust::String external_address() const;
+    // What src/details.cpp reads and changes.
+    lt::torrent_handle handle(rust::Str hash) const { return find(hash); }
+    lt::session& lt_session() { return *session_; }
 
 private:
     lt::torrent_handle find(rust::Str hash) const;

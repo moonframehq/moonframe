@@ -21,6 +21,13 @@ use {
     },
 };
 
+/// The layout thread's stack. `gumbo` and `litehtml` recurse once per
+/// level of the tree; [`crate::check_html_limits`] keeps a document to 256
+/// levels, and should it ever miss a way to nest, the deepest tree the
+/// element limit allows (16,383 levels) needs about 32 MiB. Address space
+/// only: pages are committed as they are used.
+const LAYOUT_STACK: usize = 64 << 20;
+
 /// Result emitted by [`LayoutWorker`] when a layout job finishes.
 #[derive(Clone, Debug)]
 pub struct LayoutResult {
@@ -111,6 +118,7 @@ impl LayoutWorker {
 
         std::thread::Builder::new()
             .name("html-layout".into())
+            .stack_size(LAYOUT_STACK)
             .spawn(move || {
                 run_worker(
                     receiver,
@@ -305,44 +313,43 @@ fn run_worker(
             }
 
             let outcome = process_job(&mut cache, &measurer, slot_id, revision, doc_key, &input);
-            match outcome {
-                Ok(result) => {
-                    let should_publish = {
-                        let mut guard = shared
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        if !shutdown_flag.load(Ordering::Acquire)
-                            && guard.is_current(slot_id, generation, revision)
-                        {
-                            guard.results.insert(slot_id, result.clone());
-                            true
-                        } else {
-                            false
-                        }
-                    };
-                    if should_publish {
-                        let (lock, cvar) = &*ready;
-                        let mut seq = lock
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        *seq = seq.saturating_add(1);
-                        cvar.notify_all();
-                        drop(seq);
-                        if !shutdown_flag.load(Ordering::Acquire)
-                            && let Some(wake) = &wake
-                        {
-                            wake();
-                        }
-                    }
-                    if let Some(tx) = reply {
-                        let _ = tx.send(Ok(result));
-                    }
+            // A document the renderer refuses shows as its plain text, so
+            // the view never keeps the last document's page (and links).
+            let shown = match &outcome {
+                Ok(result) => result.clone(),
+                Err(_) => {
+                    refused_fallback(&mut cache, &measurer, slot_id, revision, doc_key, &input)
                 },
-                Err(error) => {
-                    if let Some(tx) = reply {
-                        let _ = tx.send(Err(error));
-                    }
-                },
+            };
+            let should_publish = {
+                let mut guard = shared
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if !shutdown_flag.load(Ordering::Acquire)
+                    && guard.is_current(slot_id, generation, revision)
+                {
+                    guard.results.insert(slot_id, shown);
+                    true
+                } else {
+                    false
+                }
+            };
+            if should_publish {
+                let (lock, cvar) = &*ready;
+                let mut seq = lock
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                *seq = seq.saturating_add(1);
+                cvar.notify_all();
+                drop(seq);
+                if !shutdown_flag.load(Ordering::Acquire)
+                    && let Some(wake) = &wake
+                {
+                    wake();
+                }
+            }
+            if let Some(tx) = reply {
+                let _ = tx.send(outcome);
             }
         }
 
@@ -350,6 +357,31 @@ fn run_worker(
             break;
         }
     }
+}
+
+/// The layout of `input`'s plain text, cached under the refused document's
+/// key so a resize does not parse the refused one again; an empty page if
+/// even that fails.
+fn refused_fallback(
+    cache: &mut HashMap<u64, CachedDoc>,
+    measurer: &Arc<dyn TextMeasurer>,
+    slot_id: u64,
+    revision: u64,
+    doc_key: u64,
+    input: &RenderInput,
+) -> LayoutResult {
+    let plain = RenderInput {
+        html: Arc::from(crate::limits::plain_text_document(&input.html)),
+        ..input.clone()
+    };
+    process_job(cache, measurer, slot_id, revision, doc_key, &plain).unwrap_or_else(|_| {
+        LayoutResult {
+            slot_id,
+            revision,
+            doc_key,
+            display_list: Arc::default(),
+        }
+    })
 }
 
 fn process_job(

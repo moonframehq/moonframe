@@ -5,6 +5,8 @@ use {
     cxx::UniquePtr,
 };
 
+mod details;
+
 pub struct Engine {
     session: UniquePtr<ffi::Session>,
 }

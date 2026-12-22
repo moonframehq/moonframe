@@ -138,6 +138,10 @@ guard = []
 # `app:hotkey`: system-wide shortcuts for mods (macOS). Off by default; the
 # starter turns it on.
 hotkey = []
+# `ui.html`: HTML documents laid out by litehtml (moonframe-html) off the UI
+# thread and painted by moonframe-html-view, with no JavaScript, no network
+# and bounded input. Off by default; the starter turns it on.
+html = ["dep:moonframe-html", "dep:moonframe-html-view"]
 # The `exec` capability: wasm providers run allowlisted external commands
 # listed in `[exec] commands`. Off by default.
 exec = ["moonframe-providers/exec"]
@@ -339,6 +343,8 @@ moonframe-forge               = { optional = true, workspace = true }
 moonframe-fs                  = { optional = true, workspace = true }
 moonframe-git                 = { optional = true, workspace = true }
 moonframe-history.workspace   = true
+moonframe-html                = { optional = true, workspace = true }
+moonframe-html-view           = { optional = true, workspace = true }
 moonframe-media               = { optional = true, workspace = true }
 moonframe-mux                 = { optional = true, workspace = true }
 moonframe-notes               = { optional = true, workspace = true }

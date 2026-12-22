@@ -32,7 +32,15 @@
 //! - `selected`: the chosen torrent, or nil: `{ id, name, general = { {
 //!   label, value } }, trackers, files, peers }` (only the open tab's list
 //!   is fetched; tracker addresses have their passkeys hidden)
+//! - `selected.general`, `peers`, `pieces`, `sources` and `journal`, and
+//!   banning and adding peers and web seeds: see `details.rs`
 //!
+//! - `fixes`: what to fix, a count always and the list while its page
+//!   shows (see `fixes.rs`)
+//! - `list`, `menu`, `shown` and `summary`: the list's layout, the open
+//!   row menu, how many torrents the rows list and what several checked
+//!   ones come to (see `list.rs`; the query takes conditions, see
+//!   `search.rs`)
 //! - `statistics` and `selected.speed`: the speed history (see `stats.rs`)
 //! - `notices`: what the last actions came to, newest last, each `{ id,
 //!   level (success, error), title, body }`; each goes after a few seconds
@@ -47,7 +55,7 @@
 //! Messages, one key each: `filter = { kind = "status" | "category" | "tag"
 //! | "tracker", id }`; `query = "words"`; `sort = column` (again: the other
 //! way); `select = hash` (the same again, or nil: none); `tab = "general" |
-//! "trackers" | "peers" | "files"`; `reconnect = true`; `dismiss = id` (a
+//! "trackers" | "peers" | "files" | "pieces" | "sources" | "journal"`; `reconnect = true`; `dismiss = id` (a
 //! notice).
 //!
 //! Actions, on the torrents named (a hash or a list) or else the selected
@@ -68,10 +76,14 @@ mod actions;
 mod automation;
 mod built;
 mod creator;
+mod details;
 mod dispatch;
+mod fixes;
 mod format;
 mod gate;
+mod group;
 mod library;
+mod list;
 mod metainfo;
 #[cfg(feature = "native")]
 mod migrate;
@@ -85,9 +97,11 @@ mod profiles;
 mod publication;
 mod qbit;
 mod rss;
+mod search;
 mod servers;
 mod stats;
 mod storage;
+mod summary;
 mod sync;
 mod tools;
 mod view;
@@ -124,6 +138,7 @@ pub fn native() -> Box<dyn Native> {
 struct Provider {
     servers: servers::Servers,
     automation: automation::Automation,
+    fixes: fixes::Fixes,
     feed_url: String,
     client: Option<Client>,
     data: Maindata,
@@ -133,6 +148,7 @@ struct Provider {
     action_error: Option<String>,
     preferences: Value,
     policies: policies::Policies,
+    list: list::List,
     library: library::Library,
     version: String,
     api: actions::Api,
@@ -172,6 +188,8 @@ struct Provider {
     /// Cross-seeds being checked, and when each was added: started once
     /// every piece is there.
     cross_seeds: Vec<(String, Instant)>,
+    /// What happened to each torrent, for the Journal tab.
+    journal: details::Journal,
     stats: stats::Stats,
     #[cfg(feature = "native")]
     migration: Option<migrate::Migration>,
@@ -184,6 +202,7 @@ impl Provider {
     fn step(&mut self) {
         self.notices.retain(|notice| notice.at.elapsed() < NOTICE);
         self.refresh();
+        self.keep_journal();
         self.record_stats();
         self.guard_tick();
         self.seed_when_created();
@@ -195,6 +214,7 @@ impl Provider {
         #[cfg(feature = "native")]
         self.import_step();
         self.automate();
+        self.fixes_step();
         #[cfg(feature = "native")]
         if let Some(Client::Native(engine)) = &mut self.client {
             let held = self.guard.as_ref().is_some_and(vpn::Guard::holds);
@@ -273,7 +293,12 @@ impl Provider {
             .as_ref()
             .is_some_and(|(h, t, _)| h == &hash && t == &tab)
             && self.fetched.is_some_and(|at| at.elapsed() < DETAILS);
-        if fresh || tab == "general" {
+        if fresh {
+            return Ok(());
+        }
+        if let Some(rows) = self.detail_rows(&hash, &tab)? {
+            self.details = Some((hash, tab, rows));
+            self.fetched = Some(Instant::now());
             return Ok(());
         }
         let Some(client) = &mut self.client else {
@@ -282,14 +307,12 @@ impl Provider {
         let path = match tab.as_str() {
             "trackers" => format!("torrents/trackers?hash={hash}"),
             "files" => format!("torrents/files?hash={hash}"),
-            "peers" => format!("sync/torrentPeers?hash={hash}&rid=0"),
             _ => return Ok(()),
         };
         let answer = client.get_json(&path)?;
         let rows = match tab.as_str() {
             "trackers" => view::tracker_rows(&answer, now()),
-            "files" => view::file_rows(&answer),
-            _ => view::peer_rows(&answer),
+            _ => view::file_rows(&answer),
         };
         self.details = Some((hash, tab, rows));
         self.fetched = Some(Instant::now());
@@ -341,7 +364,7 @@ impl Provider {
             } else {
                 self.choice.sort = key.to_owned();
                 // Numbers read best biggest first; names from A.
-                self.choice.descending = !matches!(key, "name" | "status" | "tracker" | "eta");
+                self.choice.descending = !list::ascending(key);
             }
         }
         let mut fetch = false;
@@ -431,11 +454,20 @@ impl Native for Provider {
             self.feed_url = message["value"].as_str().unwrap_or("").trim().to_owned();
             return;
         }
+        if self.receive_details(&message) {
+            return self.publish(host);
+        }
         if self.receive_stats(&message) {
             return self.publish(host);
         }
         if message.get("rss_add_feed").is_some() {
             message["rss_add_feed"] = json!({"url":self.feed_url});
+        }
+        if let Some(publish) = self.receive_list(&mut message) {
+            if publish {
+                self.publish(host);
+            }
+            return;
         }
         if !self.expand_batch(&mut message) {
             self.notify(
@@ -443,6 +475,10 @@ impl Native for Provider {
                 "Selection changed".into(),
                 "Review the selected torrents and try again.".into(),
             );
+            self.publish(host);
+            return;
+        }
+        if self.receive_fix(&message) {
             self.publish(host);
             return;
         }

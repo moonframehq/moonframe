@@ -8,11 +8,56 @@ local empty_state = use "empty-state"
 type State = {
 	-- The file whose diff shows, if any.
 	selected: string?,
+	-- A public handle for this selection, independent of its private path.
+	diff_generation: number,
 	-- Folders folded shut, by path.
 	folded: { [string]: boolean? },
 	-- Asked git to look again, and waiting for what it publishes.
 	looking: boolean,
 }
+
+local refresh = ui.declare_action {
+	action = "changes.refresh",
+	id = "sidebar",
+	effects = { "send" },
+	available = function(state: State): (boolean, "available" | "unavailable")
+		if state.looking then
+			return false, "unavailable"
+		end
+		return true, "available"
+	end,
+}
+
+-- A queued click from an earlier selection must not close its replacement.
+-- Only the counter travels in the target. The file stays in the mod.
+local function close_diff(generation: number)
+	return ui.declare_action {
+		action = "changes.close_diff",
+		id = `diff-{generation}`,
+		effects = { "send" },
+		available = function(state: State): (boolean, "available" | "unavailable")
+			if state.selected == nil or state.diff_generation ~= generation then
+				return false, "unavailable"
+			end
+			return true, "available"
+		end,
+	}
+end
+
+-- Git may retain an empty diff for a file that left the change list.
+-- Match the view's visibility check before retaining a close target.
+local function shows_diff(git: any, selected: string): boolean
+	if not git or not git.available or not git.repository or git.changed == 0
+		or not git.diff or git.diff.path ~= selected or not git.files then
+		return false
+	end
+	for _, file in git.files do
+		if file.path == selected then
+			return file.status ~= nil
+		end
+	end
+	return false
+end
 
 -- Asks git for `path`'s diff, or to stop sending one.
 local function ask(path: string?): { any }
@@ -35,6 +80,7 @@ return mod {
 	init = function(previous: any): (State, { any }?)
 		local state: State = {
 			selected = previous and previous.selected,
+			diff_generation = (previous and previous.diff_generation or 0) + 1,
 			folded = previous and previous.folded or {},
 			looking = false,
 		}
@@ -43,23 +89,35 @@ return mod {
 	end,
 
 	update = function(state: State, msg)
-		if type(msg) ~= "table" then
-			if msg == "close" then
+		if msg == "refresh" or refresh.matches(msg) then
+			if not refresh.available(state) then
+				return nil
+			end
+			state.looking = true
+			return state, { { to = "provider:git", msg = { refresh = true } } }
+		elseif msg == "close" or (type(msg) == "table" and msg.action ~= nil) then
+			local close = close_diff(state.diff_generation)
+			if (msg == "close" or close.matches(msg)) and close.available(state) then
 				state.selected = nil
 				return state, ask(nil)
-			elseif msg == "refresh" and not state.looking then
-				state.looking = true
-				return state, { { to = "provider:git", msg = { refresh = true } } }
 			end
+			return nil
+		elseif type(msg) ~= "table" then
 			return nil
 		end
 		if msg.topic == "provider/git" then
+			-- Invalidate a queued close when the provider withdraws the
+			-- displayed diff, even if the selection itself is retained.
+			if state.selected and not shows_diff(msg.value, state.selected) then
+				state.diff_generation += 1
+			end
 			if not state.looking then
 				return nil
 			end
 			state.looking = false
 		elseif msg.pick then
 			-- Choosing the open file again closes its diff.
+			state.diff_generation += 1
 			state.selected = if state.selected == msg.pick then nil else msg.pick
 			return state, ask(state.selected)
 		elseif msg.fold then
@@ -73,8 +131,8 @@ return mod {
 		local body: any
 		-- Spins, and takes no clicks, until git has looked again.
 		local actions: { any } = {
-			if state.looking
-				then ui.row {
+			if not refresh.available(state)
+				then refresh.row(state, ui.row {
 					class = "changes-looking",
 					width = 24,
 					height = 24,
@@ -82,8 +140,13 @@ return mod {
 					justify = "center",
 					tooltip = "Looking…",
 					ui.icon { name = "refresh-cw", spin = true },
-				}
-				else ui.button { icon = "refresh-cw", variant = "ghost", small = true, msg = "refresh", tooltip = "Look again" },
+				})
+				else refresh.button(state, ui.button {
+					icon = "refresh-cw",
+					variant = "ghost",
+					small = true,
+					tooltip = "Look again",
+				}),
 		}
 		if git == nil then
 			body = ui.text { "Loading…", tone = "muted", size = "small" }
@@ -129,7 +192,14 @@ return mod {
 						status = status[diff.path],
 						hunks = diff.hunks,
 						grow = true,
-						actions = { ui.button { icon = "close", variant = "ghost", small = true, msg = "close", tooltip = "Close the diff" } },
+						actions = {
+							close_diff(state.diff_generation).button(state, ui.button {
+								icon = "close",
+								variant = "ghost",
+								small = true,
+								tooltip = "Close the diff",
+							}),
+						},
 					}
 					else ui.text { "Reading the diff…", tone = "muted", size = "small" }
 				body = ui.vsplit {

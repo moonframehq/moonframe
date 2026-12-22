@@ -174,6 +174,8 @@ MmLiteDoc* mm_doc_create(
     size_t html_len,
     const char* user_css_ptr,
     size_t user_css_len,
+    const char* default_css_ptr,
+    size_t default_css_len,
     MmViewport viewport,
     MmHostCallbacks callbacks
 );

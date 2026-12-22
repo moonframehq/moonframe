@@ -16,6 +16,7 @@ pub use {
         worker::{ReplayJob, ReplayedEdit},
     },
     picker::CapturePicker,
+    replay::{InteractionPreview, InteractionReplay},
 };
 
 use {

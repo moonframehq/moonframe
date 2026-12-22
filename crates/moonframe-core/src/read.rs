@@ -4,7 +4,10 @@
 //! knows where it is, so a problem names its place:
 //! `column[2].button.style.background: unknown color `chartreuse``.
 
+// keep-sorted start
 mod fields;
+pub(crate) mod limit;
+// keep-sorted end
 
 pub(crate) use fields::Fields;
 

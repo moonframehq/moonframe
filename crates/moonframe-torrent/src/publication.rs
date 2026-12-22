@@ -16,7 +16,13 @@ impl Provider {
         let policies = self
             .policies
             .index(&self.data, self.choice.page == "trackers");
-        let table = built.table(&self.data, &self.choice, &self.checked, &policies);
+        let table = built.table(
+            &self.data,
+            &self.choice,
+            &self.list,
+            &self.checked,
+            &policies,
+        );
         let filters = built.filters(&self.data);
         let all = built.torrents();
         let selected = self
@@ -78,6 +84,10 @@ impl Provider {
                 "page": self.choice.page,
             },
             "selection":table.selection,
+            "list": self.list.json(),
+            "menu": self.menu_json(all),
+            "shown": table.shown,
+            "summary": table.summary,
             "action_error": self.action_error,
             "preferences":self.preferences,
             "total": all.len(),
@@ -92,6 +102,7 @@ impl Provider {
             "automation": if self.choice.page=="automation" {self.automation.page()}else{Value::Null},
             "statistics": self.stats_page(),
             "acted": { "seq": self.acted.0, "kind": self.acted.1 },
+            "fixes": self.fixes.json(self.choice.page == "fixes"),
             "library": if self.choice.page == "library" { self.library.page(self.client.as_ref()) } else { Value::Null },
             "trackers": if self.choice.page == "trackers" { policies.page(all, &self.choice) } else { Value::Null },
         });

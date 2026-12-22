@@ -25,6 +25,7 @@ local icon_button = use "icon-button"
 local riptide_create = use "riptide-create"
 local manage = use "riptide-manage"
 local search = use "search-field"
+local search_help = use "riptide-search-help"
 
 type State = {
 	query: string,
@@ -282,9 +283,18 @@ end
 
 -- A batch stays in Rust. A single context-menu target is pinned by hash,
 -- so sorting or filtering cannot redirect the action to another torrent.
+-- Remove all in a filter waits for the provider to answer its ticket: the
+-- selection is then the filter's, sent as a batch the provider refuses
+-- once it changes.
 local function targets(data: any, panel: any): any
 	local ids = panel and panel.hashes
 	local selection = data.selection
+	if panel and panel.ticket then
+		if selection and data.list and data.list.ticket == panel.ticket then
+			return { hashes = selection.hashes, name = selection.name, risk = selection.risk, valid = true }
+		end
+		return { hashes = {}, name = "", risk = 0, valid = false }
+	end
 	if selection and (not ids or (ids.batch and ids.batch == selection.hashes.batch)
 		or (ids[1] and #ids == 1 and ids[1] == selection.hashes[1])) then
 		return { hashes = selection.hashes, name = selection.name, risk = selection.risk, valid = true }
@@ -433,8 +443,12 @@ return mod<<State>> {
 		end
 		if type(msg) == "table" then
 			if msg.panel then
-				state.panel = { kind = msg.panel, hashes = msg.hashes, index = msg.index, old = msg.old, draft = {} }
+				state.panel = { kind = msg.panel, hashes = msg.hashes, index = msg.index, old = msg.old, ticket = msg.ticket, draft = {} }
 				state.delete_files = false
+				if msg.ticket then
+					-- The provider clears the search to show the whole filter.
+					state.query = ""
+				end
 			elseif msg.retry_add then
 				retry(state, msg.retry_add)
 			elseif msg.edit and state.panel then
@@ -564,7 +578,7 @@ return mod<<State>> {
 		local panel = state.panel
 		local subject = panel and torrent_data and targets(torrent_data, panel)
 		local editor
-		if panel and subject and (not panel.hashes or subject.valid) then
+		if panel and subject and (not (panel.hashes or panel.ticket) or subject.valid) then
 			if panel.kind == "remove" then
 				editor = remove_question(state, subject)
 			else
@@ -619,6 +633,7 @@ return mod<<State>> {
 				change = "query",
 				cancel = "clear",
 			},
+			search_help {},
 			icon_button {
 				icon = "rotate-ccw",
 				tooltip = "Reconnect to qBittorrent",

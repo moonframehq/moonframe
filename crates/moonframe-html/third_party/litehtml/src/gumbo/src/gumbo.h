@@ -655,6 +655,12 @@ typedef struct GumboInternalOutput {
    * reported so we can work out something appropriate for your use-case.
    */
   GumboVector /* GumboError */ errors;
+
+  /**
+   * Moonframe: true when the parse stopped early because it made more
+   * nodes than kGumboMaxNodes; the tree is then incomplete.
+   */
+  bool truncated;
 } GumboOutput;
 
 /**

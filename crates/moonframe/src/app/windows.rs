@@ -346,7 +346,29 @@ impl MoonframeApp {
         self.focus_keys.insert(id, frame.focus_keys);
         self.request_list_rows(frame.list_requests, cx);
         self.make_views(window, cx);
+        self.workspace.luau_after_frame();
         frame.animating
+    }
+
+    /// Has each mod build the list rows the frame just drawn showed without,
+    /// once the frame is done, and draws again if any changed.
+    fn request_list_rows(&self, requests: Vec<crate::render::ListRequest>, cx: &mut Context<Self>) {
+        if requests.is_empty() {
+            return;
+        }
+        let this = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            this.update(cx, |this, cx| {
+                let mut changed = false;
+                for (owner, id, window) in &requests {
+                    changed |= this.workspace.set_list_window(owner, id, *window);
+                }
+                if changed {
+                    this.flush("list", cx);
+                }
+            })
+            .ok();
+        });
     }
 
     /// Makes the views the frame drew that are not made yet, and gives the

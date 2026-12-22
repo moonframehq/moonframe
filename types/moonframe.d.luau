@@ -3097,6 +3097,28 @@ export type DiagramProps = {
 	[string]: any,
 }
 
+-- `ui.html` (the `html` feature): an HTML document laid out by litehtml
+-- off the UI thread. No JavaScript, no network (only `data:` images show),
+-- no outside stylesheets; over 2 MiB or nested too deep it shows as plain
+-- text. `http` and `https` links open in the browser; any other (`note:`,
+-- `mailto:`, an app's own scheme) is the `link` message with `url` added.
+export type HtmlProps = {
+	id: string?,
+	class: Class?,
+	style: Style?,
+	-- The document, or a fragment of one.
+	html: string,
+	-- A font family, else the theme's.
+	font: string?,
+	-- The text size in pixels, else 14.
+	size: number?,
+	-- Dark or light whatever the theme; the document's
+	-- `prefers-color-scheme` follows it.
+	dark: boolean?,
+	-- Sent with `url` added when a link that is not a web page is clicked.
+	link: Data,
+}
+
 -- An edit document for `ui.tracks` (moonframe-edit; the format is in
 -- plans/cutaway.md). Times are seconds.
 export type EditClip = {
@@ -3173,6 +3195,24 @@ export type ViewProps = {
 	name: string?,
 	id: string?,
 	props: Data,
+	[number]: string,
+}
+
+-- A Luau component run from `source`, a mod's main chunk, on a worker
+-- thread under tighter budgets, seeing no `app`. It shows as code with a
+-- Run button until `trusted` or its hash (SHA-256 of `source`, hex) is in
+-- `approved`; Run sends `run` with `hash` added. Its `send "parent" (data)`
+-- reaches the mod as `send` with `data` added.
+export type LuauProps = {
+	class: Class?,
+	style: Style?,
+	state: string?,
+	id: string?,
+	source: string?,
+	trusted: boolean?,
+	approved: { string }?,
+	run: Data?,
+	send: Data?,
 	[number]: string,
 }
 
@@ -3607,7 +3647,9 @@ declare ui: {
 	document: (props: string | DocumentProps) -> Element,
 	video: (props: string | VideoProps) -> Element,
 	view: (props: string | ViewProps) -> Element,
+	luau: (props: string | LuauProps) -> Element,
 	diagram: (props: DiagramProps) -> Element,
+	html: (props: HtmlProps) -> Element,
 	tracks: (props: TracksProps) -> Element,
 	input: (props: InputProps) -> Element,
 	markdown: (props: string | MarkdownProps) -> Element,
@@ -8332,6 +8374,9 @@ type UseTableProps = {
 	read selected: any,
 	read sort: string?,
 	read descending: boolean?,
+	read then_sort: string?,
+	read then_descending: boolean?,
+	read held: boolean?,
 	read sortable: boolean?,
 	read zebra: boolean?,
 	read empty: string?,

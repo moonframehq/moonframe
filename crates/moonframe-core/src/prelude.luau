@@ -46,6 +46,7 @@ ui.document = element("document", "html")
 ui.video = element("video", "source")
 ui.markdown = element("markdown", "text")
 ui.view = element("view", "name")
+ui.luau = element("luau", "source")
 -- `ui.diagram { id = "main", shapes = ..., links = ... }`: the built-in
 -- `diagram` view (the `diagram` feature); every key but `id`, `class` and
 -- `style` is its props.
@@ -62,6 +63,29 @@ ui.diagram = function(props: any)
 	return {
 		type = "view",
 		name = "diagram",
+		id = props.id,
+		class = props.class,
+		style = props.style,
+		props = inner,
+		__line = caller_line(),
+	}
+end
+-- `ui.html { id = "brief", html = "<h1>Today</h1>", link = { type = "open" } }`:
+-- an HTML document laid out off the UI thread (the `html` feature); every
+-- key but `id`, `class` and `style` is its props.
+ui.html = function(props: any)
+	if type(props) ~= "table" then
+		error("ui.html takes a table", 2)
+	end
+	local inner = {}
+	for key, value in props do
+		if key ~= "id" and key ~= "class" and key ~= "style" then
+			inner[key] = value
+		end
+	end
+	return {
+		type = "view",
+		name = "html",
 		id = props.id,
 		class = props.class,
 		style = props.style,
