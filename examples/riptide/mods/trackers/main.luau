@@ -72,6 +72,7 @@ local function review(rows: { any })
 			{ key = "ratio", title = "Ratio", width = 80, align = "right" },
 			{ key = "seeded", title = "Seeded", width = 96, align = "right" },
 			{ key = "left", title = "Time left", width = 112, align = "right" },
+			{ key = "limit", title = "Share limit", width = 220 },
 		},
 	}
 end

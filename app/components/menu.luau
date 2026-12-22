@@ -24,6 +24,8 @@ type Item = {
 	heading: string?,
 	items: { any }?,
 	msg: any,
+	to: string?,
+	copy: string?,
 }
 
 type Props = {
@@ -131,7 +133,8 @@ local function draw(props: Props)
 			selected = (highlighted or open) and not item.disabled,
 			tooltip = item.tooltip,
 			msg = if item.disabled then nil else (item.msg or default),
-			to = props.to,
+			to = item.to or props.to,
+			copy = if item.disabled then nil else item.copy,
 			checks and ui.row {
 				width = 14,
 				justify = "center",
@@ -187,7 +190,7 @@ return component<<Props>> {
 	description = "Menu rows (icon, avatar or colour dot, label, check, detail, shortcut, danger) with separators and headings; a click sends { pick = id }.",
 	when = "The content of any menu: put it in a `ui.popover` or `ui.overlay` yourself, or use `dropdown` (a button that opens one) or `context-menu` (opens on right-click), which already do. For a selectable sidebar list use `list`; for a command palette with a search field use `command-palette`.",
 	props = {
-		["items"] = "list of { id, label, icon?, avatar? (a name: a small round `avatar` instead of the icon), avatar_src? (the person's picture in that avatar, as `avatar`'s `src`; a missing file leaves the coloured circle, without the initial), dot? (a colour: a small round dot instead of the icon), shortcut? (kbd keys, \"cmd-s\"), checked? (true/false shows the check column), danger?, disabled?, detail? (muted text on the right), subtitle? (a muted line under the label, cut to the row's width like it), tooltip? (the row's, under the pointer), items? (a submenu: the same kinds of entries, one level deep), msg? (sent instead of the default) }, the string \"separator\", or { heading = \"Text\" }",
+		["items"] = "list of { id, label, icon?, avatar? (a name: a small round `avatar` instead of the icon), avatar_src? (the person's picture in that avatar, as `avatar`'s `src`; a missing file leaves the coloured circle, without the initial), dot? (a colour: a small round dot instead of the icon), shortcut? (kbd keys, \"cmd-s\"), checked? (true/false shows the check column), danger?, disabled?, detail? (muted text on the right), subtitle? (a muted line under the label, cut to the row's width like it), tooltip? (the row's, under the pointer), items? (a submenu: the same kinds of entries, one level deep), msg? (sent instead of the default), to? (the mod its msg goes to, over the menu's), copy? (text a click copies) }, the string \"separator\", or { heading = \"Text\" }",
 		["expanded"] = "id of the item whose submenu shows beside it (on the right, or the left near the window's edge); a click on an item with `items` sends { expand = id } (the mod sets this, or clears it on a second click)",
 		["expand"] = "key of the message an item with a submenu sends, default \"expand\": { expand = id }",
 		["submenu_highlighted"] = "the keyboard-highlighted row of the open submenu: an id or an index",

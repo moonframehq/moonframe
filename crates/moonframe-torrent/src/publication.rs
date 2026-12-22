@@ -3,7 +3,7 @@
 #[cfg(feature = "native")]
 use crate::migrate;
 use {
-    crate::{Notice, Provider, format, model, now, qbit::Client, tools, view, vpn},
+    crate::{Notice, Provider, format, model, now, options, qbit::Client, tools, view, vpn},
     moonframe_core::Data,
     moonframe_providers::Handle,
     serde_json::{Value, json},
@@ -16,7 +16,13 @@ impl Provider {
         let policies = self
             .policies
             .index(&self.data, self.choice.page == "trackers");
-        let table = built.table(&self.data, &self.choice, &self.checked, &policies);
+        let table = built.table(
+            &self.data,
+            &self.choice,
+            &self.list,
+            &self.checked,
+            &policies,
+        );
         let filters = built.filters(&self.data);
         let all = built.torrents();
         let selected = self
@@ -37,12 +43,14 @@ impl Provider {
                     "save_path":torrent.save_path,
                     "category": torrent.category,
                     "tags": torrent.tags,
+                    "options": self.data.torrents.get(&torrent.hash).map(options::tab),
                 });
                 if let Some((hash, tab, rows)) = &self.details
                     && hash == &torrent.hash
                 {
                     out[tab.as_str()] = rows.clone();
                 }
+                out["speed"] = self.stats_speed(&torrent.hash);
                 out
             });
         #[cfg(feature = "native")]
@@ -77,8 +85,15 @@ impl Provider {
                 "page": self.choice.page,
             },
             "selection":table.selection,
+            "list": self.list.json(),
+            "menu": self.menu_json(all),
+            "shown": table.shown,
+            "summary": table.summary,
             "action_error": self.action_error,
             "preferences":self.preferences,
+            "settings": self.settings_json(),
+            "add_stopped": self.adds_stopped(),
+            "queueing":self.queueing,
             "total": all.len(),
             "selected": selected,
             "notices": self.notices.iter().map(Notice::json).collect::<Vec<_>>(),
@@ -89,7 +104,10 @@ impl Provider {
             "rss": if self.choice.page=="rss"{&self.rss}else{&Value::Null},
             "servers": if self.choice.page=="servers" {self.server_page()}else{Value::Null},
             "automation": if self.choice.page=="automation" {self.automation.page()}else{Value::Null},
+            "desktop": self.desktop_json(),
+            "statistics": self.stats_page(),
             "acted": { "seq": self.acted.0, "kind": self.acted.1 },
+            "fixes": self.fixes.json(self.choice.page == "fixes"),
             "library": if self.choice.page == "library" { self.library.page(self.client.as_ref()) } else { Value::Null },
             "trackers": if self.choice.page == "trackers" { policies.page(all, &self.choice) } else { Value::Null },
         });

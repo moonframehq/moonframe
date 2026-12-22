@@ -15,20 +15,33 @@ use serde_json::Value;
 /// The messages any mod may send.
 const OPEN: &[&str] = &[
     // keep-sorted start
+    "alt",
     "check",
     "check_all",
+    "check_filter",
+    "check_invert",
+    "cmd",
+    "columns",
+    "ctrl",
     "dismiss",
     "filter",
     "focus",
+    "fold",
     "forget_created",
+    "group",
     "log_view",
+    "menu",
     "page",
     "query",
     "reconnect",
     "review",
     "search_view",
+    "secondary",
     "select",
+    "shift",
     "sort",
+    "stats_period",
+    "stats_pin",
     "tab",
     // keep-sorted end
 ];
@@ -38,7 +51,9 @@ const OPEN: &[&str] = &[
 const ACTED: &[&str] = &[
     // keep-sorted start
     "add",
+    "add_peers",
     "automation",
+    "ban_peers",
     "connection",
     "leak_check",
     "manage",
@@ -55,8 +70,10 @@ const ACTED: &[&str] = &[
     "server",
     "set_category",
     "start",
+    "stats_export",
     "stop",
     "tags",
+    "web_seed",
     // keep-sorted end
 ];
 

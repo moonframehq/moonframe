@@ -20,6 +20,7 @@
 // keep-sorted start
 mod config;
 mod leak;
+mod locks;
 mod natpmp;
 // keep-sorted end
 

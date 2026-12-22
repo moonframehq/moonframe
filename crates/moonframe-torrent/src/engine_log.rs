@@ -11,7 +11,7 @@
 //! changes what shows, from any mod.
 
 use {
-    crate::{Provider, format, search::Rows},
+    crate::{Provider, format, indexer_search::Rows},
     moonframe_core::{Data, SharedList},
     serde_json::{Value, json},
     std::{

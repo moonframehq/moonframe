@@ -36,6 +36,21 @@ pub(crate) struct Torrent {
     pub uploaded: i64,
     pub downloaded: i64,
     pub save_path: String,
+    /// Version 1 and 2 info hashes; empty when the torrent has none.
+    pub hash_v1: String,
+    pub hash_v2: String,
+    pub comment: String,
+    /// The file, or the folder of files, the torrent holds.
+    pub content_path: String,
+    /// The place in the queue, from 1; 0 when not queued.
+    pub queue: i64,
+    /// Distributed copies among the peers; -1 when unknown.
+    pub availability: f64,
+    /// -2 the global limit, -1 none, -3 not told (the native engine).
+    pub ratio_limit: f64,
+    /// The share limits in force: ratio, seeding minutes, inactive
+    /// minutes; below 0 none.
+    pub limits: (f64, i64, i64),
 }
 
 impl Torrent {
@@ -87,7 +102,60 @@ impl Torrent {
             seeding_time: int("seeding_time"),
             uploaded: int("uploaded"),
             downloaded: int("downloaded"),
+            hash_v1: Some(text("infohash_v1"))
+                .filter(|h| !h.is_empty())
+                .unwrap_or_else(|| {
+                    if hash.len() == 40 {
+                        hash.to_owned()
+                    } else {
+                        String::new()
+                    }
+                }),
+            hash_v2: Some(text("infohash_v2"))
+                .filter(|h| !h.is_empty())
+                .unwrap_or_else(|| {
+                    if hash.len() == 64 {
+                        hash.to_owned()
+                    } else {
+                        String::new()
+                    }
+                }),
+            comment: text("comment"),
+            content_path: Some(text("content_path"))
+                .filter(|p| !p.is_empty())
+                .unwrap_or_else(|| {
+                    let folder = text("save_path");
+                    let name = text("name");
+                    if folder.is_empty() || name.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{}/{name}", folder.trim_end_matches('/'))
+                    }
+                }),
+            queue: int("priority").max(0),
+            availability: fields
+                .get("availability")
+                .and_then(Value::as_f64)
+                .unwrap_or(-1.0),
+            ratio_limit: fields
+                .get("ratio_limit")
+                .and_then(Value::as_f64)
+                .unwrap_or(-3.0),
             save_path: text("save_path"),
+            limits: (
+                fields
+                    .get("max_ratio")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(-1.0),
+                fields
+                    .get("max_seeding_time")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(-1),
+                fields
+                    .get("max_inactive_seeding_time")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(-1),
+            ),
         }
     }
 
@@ -124,6 +192,7 @@ impl Torrent {
             },
             "completed" => self.progress >= 1.0,
             "stopped" => activity == Activity::Stopped,
+            "queued" => activity == Activity::Queued,
             "active" => self.down > 0 || self.up > 0,
             "stalled" => self.state == "stalledDL" || self.state == "stalledUP",
             "checking" => activity == Activity::Checking,
@@ -178,6 +247,7 @@ pub(crate) const STATUSES: &[(&str, &str, &str)] = &[
     ("seeding", "Seeding", "arrow-up"),
     ("completed", "Completed", "check"),
     ("stopped", "Stopped", "pause"),
+    ("queued", "Queued", "list-ordered"),
     ("active", "Active", "activity"),
     ("stalled", "Stalled", "clock"),
     ("checking", "Checking", "refresh-cw"),

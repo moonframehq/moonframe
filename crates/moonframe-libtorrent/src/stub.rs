@@ -1,9 +1,13 @@
 //! This build has no libtorrent: the engine says so.
 
+mod options;
+
 use crate::{FileInfo, LogLine, PeerInfo, Settings, Status, TrackerInfo};
 
 const MISSING: &str =
     "this build has no libtorrent: install libtorrent-rasterbar 2.x and build again";
+
+mod details;
 
 pub struct Engine;
 
@@ -43,6 +47,8 @@ impl Engine {
     }
 
     pub fn apply(&mut self, _settings: &Settings) {}
+
+    pub fn set_ip_filter(&mut self, _ranges: &[(String, String)]) {}
 
     pub fn add_magnet(
         &mut self,

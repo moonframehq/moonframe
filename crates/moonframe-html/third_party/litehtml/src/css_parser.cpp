@@ -379,6 +379,7 @@ namespace litehtml
         // set to an empty list.
         auto      block_type = css_token_type(-100 - opening_bracket); // see css_token_type
         css_token block(block_type);
+        depth_guard guard(m_depth); // Moonframe: see kMaxNesting
 
         char closing_bracket = mirror(opening_bracket);
 
@@ -403,11 +404,53 @@ namespace litehtml
         }
     }
 
+    // Moonframe: how deep blocks and functions nest before the rest of one
+    // is skipped flat. The parser, and the token tree it builds (its copies
+    // and destructors too), recurse once per level.
+    static constexpr int kMaxNesting = 32;
+
+    // Moonframe: skips what is left of a block or function opened past
+    // kMaxNesting, without recursing.
+    void css_parser::skip_nested()
+    {
+        int open = 1;
+        while(open > 0)
+        {
+            const css_token& token = next_token();
+            switch(token.type)
+            {
+            case EOF:
+                return;
+            case '{':
+            case '[':
+            case '(':
+            case FUNCTION:
+                open++;
+                break;
+            case '}':
+            case ']':
+            case ')':
+                open--;
+                break;
+            default:
+                break;
+            }
+        }
+    }
+
     // https://www.w3.org/TR/css-syntax-3/#consume-component-value
     css_token css_parser::consume_component_value()
     {
         // Consume the next input token.
         const css_token& token = next_token();
+
+        // Moonframe: past kMaxNesting a block or function is dropped.
+        if(m_depth >= kMaxNesting &&
+           (token.type == '{' || token.type == '[' || token.type == '(' || token.type == FUNCTION))
+        {
+            skip_nested();
+            return css_token(WHITESPACE);
+        }
 
         switch(token.type)
         {
@@ -433,6 +476,7 @@ namespace litehtml
         // Create a function with its name equal to the value of the current input token and with its value initially
         // set to an empty list.
         css_token function(CV_FUNCTION, name);
+        depth_guard guard(m_depth); // Moonframe: see kMaxNesting
 
         while(true)
         {

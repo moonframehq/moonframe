@@ -126,7 +126,7 @@ impl ComponentCapture {
 
     // Shared-file review can also include stateful component instances.
     // Replacing a mod VM in place still requires an actual mod source.
-    fn review_slot<'a>(
+    pub(super) fn review_slot<'a>(
         &self,
         ws: &'a Workspace,
         grant: CaptureGrant<'_>,
@@ -215,7 +215,7 @@ impl ComponentCapture {
     }
 }
 
-fn same_data(module: &Module, state: &Data, props: &Data) -> Result<bool, CaptureError> {
+pub(super) fn same_data(module: &Module, state: &Data, props: &Data) -> Result<bool, CaptureError> {
     Ok(
         module.state().map_err(|_| CaptureError::Unsupported)? == *state
             && module.props().map_err(|_| CaptureError::Unsupported)? == *props,

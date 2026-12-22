@@ -44,6 +44,11 @@ impl MoonframeApp {
         cx: &mut Context<Self>,
     ) {
         let started = std::time::Instant::now();
+        // A `ui.luau` component's controls only message it: the workspace
+        // refuses the rest, and no window or page is the component's to drive.
+        if moonframe_core::luau_mount::is_key(from) && !matches!(action, Action::Send { .. }) {
+            return;
+        }
         if let Action::Browser { to, id, command } = action {
             let owner = to.as_deref().unwrap_or(from);
             if let Some(url) = self.browsers.command(owner, id, *command)

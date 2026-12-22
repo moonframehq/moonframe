@@ -506,12 +506,14 @@ impl Moonframe {
 }
 
 /// The views every app has: `ui.diagram`'s, with the `diagram` feature,
-/// and `ui.tracks`'s, with `tracks`.
+/// `ui.html`'s, with `html`, and `ui.tracks`'s, with `tracks`.
 pub(crate) fn built_in_views() -> Registry {
     #[allow(unused_mut)]
     let mut views = Registry::default();
     #[cfg(feature = "diagram")]
     crate::diagram::register(&mut views);
+    #[cfg(feature = "html")]
+    crate::html::register(&mut views);
     #[cfg(feature = "tracks")]
     crate::tracks::register(&mut views);
     views
