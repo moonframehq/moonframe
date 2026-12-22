@@ -186,20 +186,22 @@ moonframe-pi        = { path = "crates/moonframe-pi" }
 moonframe-planner   = { path = "crates/moonframe-planner" }
 moonframe-procs     = { path = "crates/moonframe-procs" }
 # The guest SDK, outside the workspace: provider crates build it alone.
-moonframe-libtorrent       = { path = "crates/moonframe-libtorrent" }
-moonframe-projects         = { path = "crates/moonframe-projects" }
-moonframe-provider         = { path = "crates/moonframe-provider" }
-moonframe-providers        = { path = "crates/moonframe-providers" }
-moonframe-rune             = { path = "crates/moonframe-rune" }
-moonframe-shell            = { path = "crates/moonframe-shell" }
-moonframe-speech           = { path = "crates/moonframe-speech" }
-moonframe-store            = { path = "crates/moonframe-store" }
-moonframe-terminal         = { default-features = false, path = "crates/moonframe-terminal" }
-moonframe-terminals        = { path = "crates/moonframe-terminals" }
-moonframe-torrent          = { path = "crates/moonframe-torrent" }
-moonframe-transcripts      = { path = "crates/moonframe-transcripts" }
-moonframe-usage            = { path = "crates/moonframe-usage" }
-moonframe-voice-core       = { path = "crates/moonframe-voice-core" }
+moonframe-libtorrent  = { path = "crates/moonframe-libtorrent" }
+moonframe-projects    = { path = "crates/moonframe-projects" }
+moonframe-provider    = { path = "crates/moonframe-provider" }
+moonframe-providers   = { path = "crates/moonframe-providers" }
+moonframe-rune        = { path = "crates/moonframe-rune" }
+moonframe-shell       = { path = "crates/moonframe-shell" }
+moonframe-speech      = { path = "crates/moonframe-speech" }
+moonframe-store       = { path = "crates/moonframe-store" }
+moonframe-terminal    = { default-features = false, path = "crates/moonframe-terminal" }
+moonframe-terminals   = { path = "crates/moonframe-terminals" }
+moonframe-torrent     = { path = "crates/moonframe-torrent" }
+moonframe-transcripts = { path = "crates/moonframe-transcripts" }
+moonframe-usage       = { path = "crates/moonframe-usage" }
+moonframe-voice-core  = { path = "crates/moonframe-voice-core" }
+# The interface index a Riptide search is bound to (moonframe-torrent).
+nix                        = { default-features = false, features = ["net"], version = "0.31" }
 notify                     = "9"
 objc2                      = "0.6"
 objc2-app-kit              = { default-features = false, features = ["NSApplication", "NSImage", "NSResponder", "std"], version = "0.3" }
@@ -237,9 +239,11 @@ sha1       = "0.11"
 sha1_smol  = "1"
 sha2       = "0.11"
 similar    = "3"
-sysinfo    = { default-features = false, features = ["network", "system"], version = "0.40" }
-tempfile   = "3"
-thiserror  = "2"
+# Riptide's searches bound to the VPN interface while its guard is on.
+socket2   = { features = ["all"], version = "0.6" }
+sysinfo   = { default-features = false, features = ["network", "system"], version = "0.40" }
+tempfile  = "3"
+thiserror = "2"
 # tokio for `map-vector`, named apart from the optional `tokio`.
 tokio-maps         = { package = "tokio", version = "1.54" }
 toml               = "1"

@@ -1,7 +1,7 @@
 //! One cursor for the provider's sync stream. Standalone Web API reads
 //! never advance it. A stale or missing rid always gets a complete answer.
 use {
-    crate::native::{Native, free_space, global_ratio, state, store::Store},
+    crate::native::{Native, free_space, global_ratio, options::Shown, state, store::Store},
     moonframe_libtorrent::Status,
     serde_json::{Map, Value, json},
     std::{
@@ -27,16 +27,18 @@ struct Previous {
     unreachable: bool,
     category: String,
     tags: Vec<String>,
+    shown: Shown,
     seen: u64,
 }
 
 impl Cursor {
-    fn torrent(
+    pub(super) fn torrent(
         &mut self,
         status: Status,
         store: &Store,
         error: bool,
         unreachable: bool,
+        shown: Shown,
     ) -> Option<Value> {
         if let Some(prev) = self.entries.get_mut(&status.hash) {
             prev.seen = self.rid;
@@ -48,10 +50,17 @@ impl Cursor {
                 && prev.unreachable == unreachable
                 && prev.category == store.category(&status.hash)
                 && prev.tags == store.torrent_tags(&status.hash)
+                && prev.shown == shown
             {
                 return elapsed.then(|| json!({"seeding_time":status.seeding_seconds}));
             }
-            let mut current = fields(store, &status, error, unreachable);
+            let mut current = fields_for(
+                &status,
+                error,
+                unreachable,
+                store.category(&status.hash),
+                store.torrent_tags(&status.hash),
+            );
             let old = fields_for(
                 &prev.status,
                 prev.error,
@@ -61,16 +70,30 @@ impl Cursor {
             );
             if let Some(map) = current.as_object_mut() {
                 map.retain(|k, v| (elapsed && k == "seeding_time") || old.get(k) != Some(v));
+                // The options' fields, only when they may have changed.
+                if prev.shown != shown
+                    || prev.status.options != status.options
+                    || prev.status.paused != status.paused
+                {
+                    let old = super::share::fields(&prev.status, &prev.shown);
+                    map.extend(
+                        super::share::fields(&status, &shown)
+                            .into_iter()
+                            .filter(|(k, v)| old.get(k) != Some(v)),
+                    );
+                }
             }
             prev.status = status;
             prev.error = error;
             prev.unreachable = unreachable;
+            prev.shown = shown;
             prev.category = store.category(&prev.status.hash).to_owned();
             prev.tags = store.torrent_tags(&prev.status.hash).to_vec();
             return (!current.as_object().is_some_and(Map::is_empty)).then_some(current);
         }
-        let row = fields(store, &status, error, unreachable);
+        let row = fields(store, &status, error, unreachable, &shown);
         self.entries.insert(status.hash.clone(), Previous {
+            shown,
             category: store.category(&status.hash).to_owned(),
             tags: store.torrent_tags(&status.hash).to_vec(),
             status,
@@ -102,7 +125,9 @@ impl Native {
         let mut torrents = Map::new();
         let (mut down, mut up, mut peers) = (0i64, 0i64, 0i64);
         let ratio = global_ratio(&statuses);
-        for status in statuses {
+        let now = crate::now();
+        self.share_due.clear();
+        for mut status in statuses {
             let (error, unreachable) = self
                 .trackers
                 .get(&status.hash)
@@ -111,7 +136,15 @@ impl Native {
             up += i64::from(status.upload_rate);
             peers += i64::from(status.num_peers);
             let hash = status.hash.clone();
-            if let Some(fields) = cursor.torrent(status, &self.store, error, unreachable) {
+            let moving = status.download_rate > 0 || status.upload_rate > 0;
+            let shown = self.options.shown(&hash, moving, now);
+            if !shown.torrent.name.is_empty() {
+                status.name.clone_from(&shown.torrent.name);
+            }
+            if let Some(action) = super::share::due(&status, &shown, now) {
+                self.share_due.push((hash.clone(), action));
+            }
+            if let Some(fields) = cursor.torrent(status, &self.store, error, unreachable, shown) {
                 torrents.insert(hash, fields);
             }
         }
@@ -204,14 +237,19 @@ impl Native {
     }
 }
 
-fn fields(store: &Store, s: &Status, error: bool, unreachable: bool) -> Value {
-    fields_for(
+/// A whole row: its status and its options.
+fn fields(store: &Store, s: &Status, error: bool, unreachable: bool, shown: &Shown) -> Value {
+    let mut row = fields_for(
         s,
         error,
         unreachable,
         store.category(&s.hash),
         store.torrent_tags(&s.hash),
-    )
+    );
+    if let Some(map) = row.as_object_mut() {
+        map.extend(super::share::fields(s, shown));
+    }
+    row
 }
 
 fn fields_for(
@@ -221,18 +259,7 @@ fn fields_for(
     category: &str,
     tags: &[String],
 ) -> Value {
-    let downloaded = s.all_time_download;
-    let ratio = if downloaded > 0 {
-        #[allow(clippy::cast_precision_loss)]
-        let r = s.all_time_upload as f64 / downloaded as f64;
-        r
-    } else if s.total_done > 0 {
-        #[allow(clippy::cast_precision_loss)]
-        let r = s.all_time_upload as f64 / s.total_done as f64;
-        r
-    } else {
-        0.0
-    };
+    let ratio = super::share::ratio(s);
     let left = (s.total_wanted - s.total_done).max(0);
     let eta = if s.download_rate > 0 {
         left / i64::from(s.download_rate)

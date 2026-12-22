@@ -105,6 +105,7 @@ local function menu_items(torrent: any, row: any, index: number): { any }
 		{ id = "category", label = "Change category…", icon = "folder", msg = panel("category"), to = "torrents" },
 		{ id = "tags", label = "Edit tags…", icon = "tag", msg = panel("tags"), to = "torrents" },
 		{ id = "move", label = "Move storage…", icon = "folder-open", msg = panel("move"), to = "torrents" },
+		{ id = "queue", label = "Move in queue…", icon = "list-ordered", msg = panel("queue"), to = "torrents" },
 	}
 	local info = torrent.menu
 	if info and info.id == row.id then

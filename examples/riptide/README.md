@@ -4,12 +4,27 @@ Enable the Web UI in qBittorrent. From a Moonframe checkout, link the example
 with `moonframe app link examples/riptide --yes` and launch it with
 `moonframe --profile riptide`.
 
-Open **File → Settings** to connect for this session. Use HTTPS for remote
-servers. For launch defaults see [provider.toml](providers/torrent/provider.toml).
-Set the password in `RIPTIDE_QBITTORRENT_PASSWORD`. Riptide keeps the session
-password out of saved mod state. Download folders refer to the computer
-running the engine. Browse opens a local folder picker. Enter remote paths
-directly. Speed limits use KiB/s, with zero for unlimited.
+Open **File → Settings**, then **Connection to the server**, to connect for
+this session. Use HTTPS for remote servers. For launch defaults see
+[provider.toml](providers/torrent/provider.toml). Set the password in
+`RIPTIDE_QBITTORRENT_PASSWORD`. Riptide keeps the session password out of
+saved mod state.
+
+## Settings
+
+**File → Settings** opens a window of its own with the engine's settings,
+one page per group: Connection, Speed, BitTorrent, Downloads, IP filter,
+Proxy (which links to VPN & Privacy) and the connection to the server.
+Search covers every page. **Changed by you** lists each setting that
+differs from its default, with **Reset**. A change is saved as it is made
+(a text field on Return or as it loses focus), and **Undo** takes back the
+last one. Both engines answer the same settings; a page shows only what the
+engine reports, so the built-in engine leaves out what libtorrent cannot do
+from there, such as peer exchange and an incomplete folder. While
+the VPN guard is on, the listening port it forwards, UPnP and local
+discovery are locked and say why. Anonymous mode stays off: private
+trackers ban it. Folders refer to the computer running the engine. Speed
+limits use KiB/s, with zero for unlimited.
 
 ## Servers
 
@@ -49,6 +64,47 @@ immediately. Unknown privacy or tracker errors prevent automatic stops.
 The pending seeding list persists. Disabling or removing a rule cancels
 its pending stops. Riptide must be running and connected to observe completion.
 
+## Search and the log
+
+**View → Search** asks Torznab indexers (Prowlarr, Jackett). Add one with
+its Torznab address (Prowlarr: `http://localhost:9696/<id>/api`; Jackett:
+`…/api/v2.0/indexers/all/results/torznab/api`) and API key. The key is
+kept in `riptide-search.json` beside the VPN settings, readable by you
+alone, and never shown. Each search opens a tab; filter it by name, seeds
+and size. **Add** fetches the .torrent (or takes the magnet) and opens the
+Add dialog with it, so cross-seed matching and the VPN guard apply.
+While the guard is on, an indexer away from this computer and its network
+is asked only while the default route is the VPN interface, and not at
+all through SOCKS. qBittorrent's Python search plugins are not supported.
+
+**View → Log** shows the engine's main log or its peers log, newest first,
+with levels to show and a find bar. With the native engine it is what
+libtorrent reported. Tracker addresses in it are masked.
+
+## Schedule and desktop
+
+The Automation page also holds what runs by itself. **Alternative speeds on
+a schedule** and **Run a program** are the engine's own settings
+(qBittorrent's `scheduler_*` and `autorun_*`): qBittorrent runs them itself,
+the native engine in Riptide. The native engine runs the program without a
+shell, each `%N`, `%F` and the like one argument, so a torrent's name is
+never read as a command. A command line is confirmed in a dialog the first
+time, and again whenever its arguments change; the Web API for the *arr apps cannot set one.
+
+**Quiet** in the status bar caps upload (both limits, never raising a lower
+one) for the time chosen, then puts the limits back. **Watch folders** add
+each `.torrent` put in them with the folder's save path, category and start
+choice, then rename it `.added` (or `.invalid` when it is no torrent); one the
+server refuses for now stays and is tried again a minute later. They add to
+the selected server, and the VPN guard holds what they add like any other
+add. Riptide must be running to watch them. Quiet mode is each server's own.
+
+Notifications post when a download completes, the VPN guard holds or
+releases torrents, a tracker starts failing or a rule stops a torrent; each
+kind can be turned off, and a click opens the torrent. The Dock icon shows
+the overall download progress and how many are downloading, and **Keep
+awake** stops the computer sleeping while torrents download (or seed).
+
 ## Sonarr and Radarr
 
 In native mode set `RIPTIDE_API_PORT` and a unique `RIPTIDE_API_PASSWORD`
@@ -86,6 +142,25 @@ outside this check.
 - Removing a torrent keeps its files by default. Riptide checks for shared
   content within the connected engine before deleting files, moving storage
   or renaming a file. It cannot see other clients using the same files.
+
+## Options and the queue
+
+- The **Options** tab under the list sets the selected torrent's speed
+  limits, share limits (each global, none or its own) and what happens on
+  reaching them (stop or super seeding: Riptide never removes a torrent on
+  its own), download order (in order, first and last pieces first), super
+  seeding and force start. With rows checked it applies to all of them.
+- A share limit that stops torrents is refused, with the reason, while it
+  could stop one before its trackers' rule (below) is met; on the native
+  engine a limit reached on a protected torrent waits, and **Removal
+  review** shows it held. Each limit fires once, and a restart does not
+  fire it again.
+- **Settings → Queue and share limits** turns queueing on and sets how many
+  torrents download, seed and run at once, and the global share limits.
+  Unfinished torrents then get a place in the `#` column; **Queued** filters
+  the ones waiting. Move them with the toolbar's queue button or **Move in
+  queue…** on a row's right-click menu.
+- The Add dialog can ask for the first and last pieces first.
 
 ## Tracker rules and seeding
 

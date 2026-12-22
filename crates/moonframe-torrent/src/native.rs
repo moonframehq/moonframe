@@ -7,13 +7,19 @@
 //! It announces as `-RT0100-` (Riptide 0.1.0.0), never as another client.
 
 // keep-sorted start
+mod automation;
 mod delta;
 mod details;
 mod feeds;
 mod files;
+mod log;
+mod option_routes;
+mod options;
 mod preferences;
 mod routes;
+mod share;
 mod store;
+mod tuning;
 // keep-sorted end
 
 use {
@@ -30,17 +36,24 @@ use {
     store::Store,
 };
 
+#[cfg(test)]
+mod bench;
+
 /// Riptide's version, as trackers see it in the peer ID and User-Agent.
 const VERSION: &str = "0.1.0";
 /// The peer ID prefix: Riptide 0.1.0.0, Azureus style.
 const FINGERPRINT: &str = "-RT0100-";
 /// How often trackers are read for the error flags (each torrent's list).
 const TRACKERS: Duration = Duration::from_secs(10);
+/// How often a blocklist that could not be read is tried again.
+const FILTER_RETRY: Duration = Duration::from_secs(30);
 /// How often changed torrents save their fast-resume data.
 const RESUME: Duration = Duration::from_secs(60);
 
 pub(crate) struct Native {
+    automation: automation::Automation,
     feeds: feeds::Feeds,
+    options: options::Options,
     engine: Engine,
     store: Store,
     file: PathBuf,
@@ -50,7 +63,15 @@ pub(crate) struct Native {
     trackers_at: Option<Instant>,
     saved_at: Instant,
     problems: Vec<String>,
+    log: log::Ring,
+    /// Share limits the last sync found reached (`share.rs`).
+    share_due: Vec<(String, &'static str)>,
+    /// Torrents to give first and last pieces priority once their metadata
+    /// comes (a magnet's, or any after a restart).
+    first_last_due: Vec<String>,
     dormant: bool,
+    /// When the blocklist last could not be read: tried again until it can.
+    filter_failed: Option<Instant>,
 }
 
 impl Native {
@@ -61,9 +82,13 @@ impl Native {
         let home = env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         let file = folder.join("native.json");
         let store = Store::load(&file, &home.join("Downloads").join("Riptide"));
-        let engine = Engine::start(&settings(&store, &folder.join("resume")), dormant)?;
+        let options = options::Options::load(folder);
+        let engine = Engine::start(&settings(&store, &options, &folder.join("resume")), dormant)?;
         let mut native = Self {
+            automation: automation::Automation::open(folder.join("automation.json")),
             feeds: feeds::Feeds::open(folder.join("rss.json"))?,
+            first_last_due: options.first_last(),
+            options,
             engine,
             store,
             file,
@@ -72,10 +97,26 @@ impl Native {
             trackers_at: None,
             saved_at: Instant::now(),
             problems: Vec::new(),
+            log: log::Ring::started(&Self::version()),
+            share_due: Vec::new(),
             dormant,
+            filter_failed: None,
         };
-        native.restore_bans();
+        native.filter();
         Ok(native)
+    }
+
+    /// Give libtorrent its one IP filter: the peers banned from the details
+    /// pane (`banned.json`), the settings' banned addresses and blocklist.
+    fn filter(&mut self) {
+        let (mut ranges, problem) = self.store.tuning.blocked();
+        ranges.extend(self.banned().into_iter().map(|ip| (ip.clone(), ip)));
+        self.engine.set_ip_filter(&ranges);
+        // Said once, not at every retry.
+        if self.filter_failed.is_none() {
+            self.problems.extend(problem.clone());
+        }
+        self.filter_failed = problem.is_some().then(Instant::now);
     }
 
     pub(crate) fn version() -> String {
@@ -93,14 +134,20 @@ impl Native {
         if self.dormant {
             self.activate();
         }
-        self.engine
-            .bound(&settings(&self.store, &self.file.with_file_name("resume")))
+        self.engine.bound(&settings(
+            &self.store,
+            &self.options,
+            &self.file.with_file_name("resume"),
+        ))
     }
 
     fn activate(&mut self) {
         self.dormant = false;
-        self.engine
-            .apply(&settings(&self.store, &self.file.with_file_name("resume")));
+        self.engine.apply(&settings(
+            &self.store,
+            &self.options,
+            &self.file.with_file_name("resume"),
+        ));
     }
 
     fn apply(&mut self) {
@@ -112,13 +159,23 @@ impl Native {
 
     /// Keep libtorrent's alerts flowing and its resume data saved.
     fn housekeeping(&mut self) {
+        // Everyone stays blocked until the blocklist can be read again.
+        if self
+            .filter_failed
+            .is_some_and(|at| at.elapsed() >= FILTER_RETRY)
+        {
+            self.filter();
+        }
         self.problems.extend(self.engine.poll());
+        self.log.take(self.engine.take_log());
+        self.run_schedule();
         let excess = self.problems.len().saturating_sub(20);
         self.problems.drain(..excess);
         if self.saved_at.elapsed() >= RESUME {
             self.engine.save_changed();
             self.saved_at = Instant::now();
         }
+        self.apply_first_last();
     }
 
     fn read_trackers(&mut self, statuses: &[Status]) {
@@ -181,7 +238,13 @@ impl Native {
         };
         // qBittorrent's `stopCondition=FilesChecked`: check, then stop.
         let check_only = field("stopCondition") == "FilesChecked";
-        let paused = check_only || field("stopped") == "true" || field("paused") == "true";
+        // Neither said: the settings window's "Add stopped".
+        let stopped = match (field("stopped").as_str(), field("paused").as_str()) {
+            ("true", _) | (_, "true") => true,
+            ("false", _) | (_, "false") => false,
+            _ => self.store.tuning.add_stopped,
+        };
+        let paused = check_only || stopped;
         let skip = !check_only && field("skip_checking") == "true";
         let sequential = field("sequentialDownload") == "true";
         let mut added = Vec::new();
@@ -206,6 +269,11 @@ impl Native {
                 .add_torrent(bytes, &save_path, paused, skip, sequential)
                 .map_err(|problem| Failure::Refused(415, problem))?;
             added.push(hash);
+        }
+        if field("firstLastPiecePrio") == "true" {
+            for hash in &added {
+                self.first_last(hash, true);
+            }
         }
         if check_only {
             for hash in &added {
@@ -293,7 +361,7 @@ impl Native {
 
 /// libtorrent's settings from the store: bound to the interface when one
 /// is set, for listening and for every outgoing connection.
-fn settings(store: &Store, resume: &Path) -> Settings {
+fn settings(store: &Store, options: &options::Options, resume: &Path) -> Settings {
     let port = store.listen_port;
     let (listen, outgoing) = if store.interface.is_empty() {
         (format!("0.0.0.0:{port},[::]:{port}"), String::new())
@@ -326,14 +394,26 @@ fn settings(store: &Store, resume: &Path) -> Settings {
         state_dir: resume.display().to_string(),
         proxy_host,
         proxy_port,
+        tuning: store.tuning.libtorrent(),
+        queue: options.queue(),
     }
 }
 
 /// qBittorrent's word for what a torrent is doing.
 fn state(s: &Status) -> &'static str {
     let done = s.progress >= 1.0;
+    // Started past the queue: libtorrent does not manage it.
+    let forced = !s.options.auto_managed;
     if !s.error.is_empty() {
         return "error";
+    }
+    // Stopped by the queue's limits, not by the user.
+    if s.paused && s.options.auto_managed {
+        return if done {
+            "queuedUP"
+        } else {
+            "queuedDL"
+        };
     }
     if s.paused {
         return if done {
@@ -350,7 +430,10 @@ fn state(s: &Status) -> &'static str {
                 "checkingDL"
             }
         },
+        2 if forced => "forcedMetaDL",
         2 => "metaDL",
+        4 | 5 if forced => "forcedUP",
+        3 if forced => "forcedDL",
         4 | 5 => {
             if s.upload_rate > 0 {
                 "uploading"

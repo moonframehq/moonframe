@@ -20,6 +20,7 @@
 // keep-sorted start
 mod config;
 mod leak;
+mod locks;
 mod natpmp;
 // keep-sorted end
 
@@ -149,6 +150,21 @@ impl Guard {
     /// yet, or not looked yet).
     pub(crate) fn holds(&self) -> bool {
         self.config.enabled && self.config.kill_switch && self.state != "protected"
+    }
+
+    /// How Riptide's own requests (searches) may leave: `None` with the
+    /// guard off, else the names of the VPN interface the default route
+    /// must be (none through a proxy).
+    pub(crate) fn exit(&self) -> Option<Vec<String>> {
+        if !self.config.enabled {
+            return None;
+        }
+        Some(match &self.chosen {
+            Some(chosen) if self.config.route != "socks" => {
+                vec![chosen.id.clone(), chosen.name.clone()]
+            },
+            _ => Vec::new(),
+        })
     }
 
     /// A message from a mod: `vpn = { enabled?, interface?, kill_switch?,
@@ -655,7 +671,6 @@ impl Guard {
 }
 
 /// The interface this computer's default route leaves by.
-#[cfg(feature = "native")]
 pub(crate) fn default_route() -> Option<String> {
     leak::default_interface()
 }

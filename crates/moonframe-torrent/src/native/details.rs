@@ -1,7 +1,8 @@
 //! The details pane's Web API on the native engine: peers in full,
 //! properties, piece states, web seeds, adding and banning peers. Banned
 //! addresses are kept in `banned.json` beside the store and given to
-//! libtorrent's IP filter at start and on each change.
+//! libtorrent's IP filter, with the settings' blocklist, at start and on
+//! each change (`Native::filter`).
 
 use {
     super::{
@@ -18,19 +19,11 @@ impl Native {
         self.file.with_file_name("banned.json")
     }
 
-    fn banned(&self) -> Vec<String> {
+    pub(super) fn banned(&self) -> Vec<String> {
         fs::read(self.banned_file())
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Vec<String>>(&bytes).ok())
             .unwrap_or_default()
-    }
-
-    /// Give libtorrent the banned addresses kept from before.
-    pub(super) fn restore_bans(&mut self) {
-        let banned = self.banned();
-        if !banned.is_empty() {
-            self.engine.set_banned(&banned);
-        }
     }
 
     fn private(&self, hash: &str) -> bool {
@@ -216,8 +209,9 @@ pub(super) fn ban_peers(native: &mut Native, form: &Form) -> Result<String, Fail
             banned.push(ip);
         }
     }
-    native.engine.set_banned(&banned);
     let bytes = serde_json::to_vec_pretty(&banned).map_err(|e| Failure::Body(e.to_string()))?;
     fs::write(native.banned_file(), bytes).map_err(|e| invalid(&e.to_string()))?;
+    // One IP filter holds these and the settings' blocklist together.
+    native.filter();
     Ok(String::new())
 }

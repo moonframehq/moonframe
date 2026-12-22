@@ -281,12 +281,59 @@ fn zen_layout_renders_tray_reader_correspondence_and_overlays() -> Result<()> {
         "shell",
         data(json!({"msg": "query", "value": "quarterly"})),
     );
-    let palette_view = format!("{:?}", workspace.shell().view().context("Missing shell")?);
-    assert!(palette_view.contains("zen-palette"));
+    fn find_palette_overlay(node: &moonframe::moonframe_core::Node) -> Option<&moonframe::moonframe_core::Overlay> {
+        use moonframe::moonframe_core::Node;
+        match node {
+            Node::Overlay(overlay)
+                if overlay.open && overlay.look.class.iter().any(|c| c == "zen-palette") =>
+            {
+                Some(overlay)
+            },
+            Node::Overlay(overlay) => find_palette_overlay(&overlay.content),
+            Node::Stack(stack) => stack.children.iter().find_map(find_palette_overlay),
+            Node::Panel(panel) => panel.children.iter().find_map(find_palette_overlay),
+            Node::Split(split) => split
+                .panes
+                .iter()
+                .flat_map(|p| &p.children)
+                .find_map(find_palette_overlay),
+            Node::Popover(popover) => popover
+                .anchor
+                .iter()
+                .find_map(find_palette_overlay)
+                .or_else(|| find_palette_overlay(&popover.content)),
+            _ => None,
+        }
+    }
+
+    let shell_view = workspace.shell().view().context("Missing shell")?;
+    let palette = find_palette_overlay(shell_view).context("Missing open zen-palette overlay")?;
+    assert_eq!(palette.place, moonframe::moonframe_core::Placement::Top);
+    assert_eq!(palette.width, Some(560.0));
+    let moonframe::moonframe_core::Node::Stack(content) = palette.content.as_ref() else {
+        anyhow::bail!("palette overlay content must be a column stack");
+    };
     assert!(
-        palette_view.contains("Search all messages for “quarterly”")
-            && palette_view.contains("\"value\": String(\"quarterly\")")
-            && palette_view.contains("\"scope\": String(\"all\")"),
+        !content.look.class.iter().any(|c| c == "zen-palette"),
+        "palette content must not nest a duplicate .zen-palette card inside ui.overlay"
+    );
+    assert_eq!(
+        content.look.style.margin.top, None,
+        "palette content must rely on ui.overlay place=top rather than an inner 72pt margin"
+    );
+    let Some(moonframe::moonframe_core::Node::Stack(results)) = content.children.get(1) else {
+        anyhow::bail!("palette content missing results column");
+    };
+    assert_eq!(
+        results.look.style.height,
+        Some(49.0),
+        "filtered palette with one search row should hug its content instead of reserving 300pt"
+    );
+    let results_debug = format!("{results:?}");
+    assert!(
+        results_debug.contains("Search all messages for “quarterly”")
+            && results_debug.contains("\"value\": String(\"quarterly\")")
+            && results_debug.contains("\"scope\": String(\"all\")"),
         "palette search row must preserve query value and all-message scope"
     );
     workspace.send("shell", "shell", "zen-close-overlays".into());
@@ -384,10 +431,24 @@ fn zen_layout_renders_tray_reader_correspondence_and_overlays() -> Result<()> {
         "non-Zen list source should not allocate snippet copies"
     );
     workspace.set_host("mail", data(mail.snapshot()?));
+    workspace.send("shell", "shell", data(json!({"msg": "query", "value": ""})));
     workspace.send("shell", "shell", "zen-palette".into());
-    assert!(
-        tree_of(&workspace)?.contains("zen-palette"),
-        "Command Palette must render outside Zen layout"
+    let classic_palette =
+        find_palette_overlay(workspace.shell().view().context("Missing shell")?)
+            .context("Command Palette must render outside Zen layout")?;
+    let moonframe::moonframe_core::Node::Stack(classic_content) = classic_palette.content.as_ref()
+    else {
+        anyhow::bail!("classic palette content must be a column stack");
+    };
+    let Some(moonframe::moonframe_core::Node::Stack(classic_results)) =
+        classic_content.children.get(1)
+    else {
+        anyhow::bail!("classic palette missing results column");
+    };
+    assert_eq!(
+        classic_results.look.style.height,
+        Some(300.0),
+        "unfiltered palette should cap its scrollable results column at 300pt"
     );
     mail.handle(data(json!({"action":"layout","value":"zen"})))?;
     mail.refresh_list_source()?;

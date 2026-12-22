@@ -1,7 +1,9 @@
 //! The engine over the bridge: plain Rust in, plain Rust out.
 
+mod options;
+
 use {
-    crate::{FileInfo, PeerInfo, Settings, Status, TrackerInfo, bridge::ffi},
+    crate::{FileInfo, LogLine, Options, PeerInfo, Settings, Status, TrackerInfo, bridge::ffi},
     cxx::UniquePtr,
 };
 
@@ -26,6 +28,24 @@ fn settings(s: &Settings) -> ffi::Settings {
         state_dir: s.state_dir.clone(),
         proxy_host: s.proxy_host.clone(),
         proxy_port: s.proxy_port,
+        tuning: s
+            .tuning
+            .iter()
+            .map(|t| ffi::Tune {
+                name: t.name.clone(),
+                value: t.value,
+            })
+            .collect(),
+        queue: ffi::Queue {
+            enabled: s.queue.enabled,
+            downloads: s.queue.downloads,
+            seeds: s.queue.seeds,
+            total: s.queue.total,
+            ignore_slow: s.queue.ignore_slow,
+            slow_down: s.queue.slow_down,
+            slow_up: s.queue.slow_up,
+            slow_seconds: s.queue.slow_seconds,
+        },
     }
 }
 
@@ -89,6 +109,18 @@ impl Engine {
     pub fn apply(&mut self, s: &Settings) {
         if let Some(session) = self.session.as_mut() {
             session.apply(&settings(s));
+        }
+    }
+
+    /// Block peers in these ranges, each a first and last address of one
+    /// family; an empty list blocks none.
+    pub fn set_ip_filter(&mut self, ranges: &[(String, String)]) {
+        let flat = ranges
+            .iter()
+            .flat_map(|(first, last)| [first.clone(), last.clone()])
+            .collect();
+        if let Some(session) = self.session.as_mut() {
+            session.set_ip_filter(&flat);
         }
     }
 
@@ -186,6 +218,12 @@ impl Engine {
                 completed_time: s.completed_time,
                 seeding_seconds: s.seeding_seconds,
                 error: s.error,
+                options: Options {
+                    queue_position: s.options.queue_position,
+                    auto_managed: s.options.auto_managed,
+                    sequential: s.options.sequential,
+                    super_seeding: s.options.super_seeding,
+                },
             })
             .collect()
     }
@@ -252,6 +290,23 @@ impl Engine {
     /// Handle what libtorrent reported; returns its problems.
     pub fn poll(&mut self) -> Vec<String> {
         self.session.as_mut().map(|s| s.poll()).unwrap_or_default()
+    }
+
+    /// What libtorrent said since the last call, for the engine log.
+    pub fn take_log(&mut self) -> Vec<LogLine> {
+        let Some(session) = self.session.as_mut() else {
+            return Vec::new();
+        };
+        session
+            .take_log()
+            .into_iter()
+            .map(|l| LogLine {
+                peer: l.peer,
+                level: l.level,
+                message: l.message,
+                ip: l.ip,
+            })
+            .collect()
     }
 
     pub fn save_changed(&mut self) {

@@ -1,4 +1,4 @@
--- Riptide's shell: a strip of pages on the left (Torrents, Trackers, RSS, Library),
+-- Riptide's shell: a strip of pages on the left (Torrents, Trackers, RSS, Search, Library, Log),
 -- the toolbar across the top, and the page. Torrents holds the filters, the
 -- list and the selected torrent's details; the status bar runs along the
 -- bottom of every page. Every mod reads `app.torrent`
@@ -43,9 +43,13 @@ local ACTIONS: { { title: string, items: { any } } } = {
 		{ id = "page-torrents", icon = "layers", label = "Torrents", msg = { activity = "torrents" }, shortcut = "secondary-1" },
 		{ id = "page-trackers", icon = "network", label = "Trackers", msg = { activity = "trackers" }, shortcut = "secondary-2" },
 		{ id = "page-rss", icon = "inbox", label = "RSS", msg = { activity = "rss" }, shortcut = "secondary-3" },
+		{ id = "page-search", icon = "search", label = "Search", msg = { activity = "search" } },
 		{ id = "page-library", icon = "hard-drive", label = "Library", msg = { activity = "library" }, shortcut = "secondary-4" },
 		{ id = "page-automation", icon = "workflow", label = "Automation", msg = { activity = "automation" }, shortcut = "secondary-5" },
 		{ id = "page-servers", icon = "server", label = "Servers", msg = { activity = "servers" }, shortcut = "secondary-6" },
+		{ id = "page-log", icon = "scroll-text", label = "Log", msg = { activity = "log" } },
+		{ id = "page-fixes", icon = "wrench", label = "What to Fix", msg = { activity = "fixes" }, shortcut = "secondary-7" },
+		{ id = "page-statistics", icon = "chart-line", label = "Statistics", msg = { activity = "statistics" }, shortcut = "secondary-8" },
 		"-",
 		{ id = "toggle-left", icon = "panel-left", label = "Show or Hide the Filters", msg = "toggle-left", shortcut = "secondary-s" },
 		{ id = "toggle-bottom", icon = "panel-bottom", label = "Show or Hide the Details", msg = "toggle-bottom", shortcut = "secondary-i" },
@@ -114,10 +118,27 @@ local PAGES = {
 	{ id = "torrents", icon = "layers", tooltip = "Torrents" },
 	{ id = "trackers", icon = "network", tooltip = "Trackers" },
 	{ id = "rss", icon = "inbox", tooltip = "RSS" },
+	{ id = "search", icon = "search", tooltip = "Search" },
 	{ id = "library", icon = "hard-drive", tooltip = "Library" },
 	{ id = "automation", icon = "workflow", tooltip = "Automation" },
 	{ id = "servers", icon = "server", tooltip = "Servers" },
+	{ id = "log", icon = "scroll-text", tooltip = "Log" },
+	{ id = "fixes", icon = "wrench", tooltip = "What to fix" },
+	{ id = "statistics", icon = "chart-line", tooltip = "Statistics" },
 }
+
+-- The pages, with `count` on the one named `id`.
+local function with_count(pages: { any }, id: string, count: number?): { any }
+	local out = {}
+	for _, item in pages do
+		if item.id == id then
+			item = table.clone(item)
+			item.count = count
+		end
+		table.insert(out, item)
+	end
+	return out
+end
 
 type State = {
 	left: boolean,
@@ -261,7 +282,7 @@ return mod<<State>> {
 			ui.row {
 				grow = true,
 				gap = "none",
-				activity_bar { items = PAGES, selected = page },
+				activity_bar { items = with_count(PAGES, "fixes", torrent and torrent.fixes and torrent.fixes.count), selected = page },
 				body,
 			},
 			ui.row { shrink = false, gap = "none", ui.region "status" },
