@@ -475,8 +475,12 @@ fn riptide_draws_the_page_and_the_tab() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn export_refuses_what_is_not_a_plain_csv_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode =
+        |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
     let folder = std::env::temp_dir().join(format!("riptide-export-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let target = folder.join("target.txt");
@@ -489,6 +493,13 @@ fn export_refuses_what_is_not_a_plain_csv_file() {
     let plain = folder.join("out.csv");
     worker::write_csv(&plain, "a,b\n").unwrap();
     assert_eq!(std::fs::read_to_string(&plain).unwrap(), "a,b\n");
+    assert_eq!(mode(&plain), 0o600, "a new export is private");
+    std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o640)).unwrap();
+    worker::write_csv(&plain, "c,d\n").unwrap();
+    assert_eq!(mode(&plain), 0o640, "an export keeps the mode it replaces");
+    let database = folder.join("stats.sqlite3");
+    drop(Store::open(&database).unwrap());
+    assert_eq!(mode(&database), 0o600, "the history is private");
     assert!(worker::write_csv(&folder.join("missing/out.csv"), "x").is_err());
     std::fs::remove_dir_all(&folder).unwrap();
 }

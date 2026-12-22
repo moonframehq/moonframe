@@ -185,6 +185,19 @@ impl Store {
         if let Some(folder) = path.parent() {
             std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
         }
+        // What the user moved is theirs alone, like the crate's other state
+        // files; SQLite gives its journal the database's mode.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            std::fs::OpenOptions::new()
+                .append(true)
+                .create(true)
+                .mode(0o600)
+                .open(path)
+                .and_then(|file| file.set_permissions(std::fs::Permissions::from_mode(0o600)))
+                .map_err(|e| e.to_string())?;
+        }
         Self::with(Connection::open(path).map_err(|e| e.to_string())?)
     }
 

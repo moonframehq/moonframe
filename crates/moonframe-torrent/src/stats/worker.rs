@@ -313,12 +313,22 @@ pub(crate) fn write_csv(path: &Path, text: &str) -> Result<String, String> {
         name.to_string_lossy(),
         std::process::id()
     ));
-    let mut file = std::fs::OpenOptions::new()
+    // Written privately, then given the mode of the file it replaces, so a
+    // private export stays private.
+    let mut options = std::fs::OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
         .write(true)
         .create_new(true)
         .open(&temporary)
         .map_err(|e| e.to_string())?;
+    let kept = std::fs::metadata(folder.join(name)).map(|m| m.permissions());
     let written = std::io::Write::write_all(&mut file, text.as_bytes())
+        .and_then(|()| kept.map_or(Ok(()), |mode| file.set_permissions(mode)))
         .and_then(|()| file.sync_all())
         .and_then(|()| std::fs::rename(&temporary, folder.join(name)));
     if let Err(error) = written {
