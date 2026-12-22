@@ -2,6 +2,9 @@
 //! asking. Such a chat works in its window's folder (`user:mods/<name>`, see
 //! `place`), and each question about these is answered "allow once":
 //! - an edit whose every file is a `.luau` file in that folder;
+//! - a read of the app's own components, which it builds the window from: the
+//!   `.luau` files in the `components` of the app, its packages and the
+//!   toolbox, not of the user's folder;
 //! - the command that checks the app, as the app gives it, or with its output
 //!   cut by `tail` or `head`.
 //!
@@ -40,8 +43,9 @@ pub(crate) fn answers(
         .permissions
         .iter()
         .filter(|asked| {
-            call(transcript, asked)
-                .is_some_and(|tool| edits(tool, &window) || checks(tool, &editable.check))
+            call(transcript, asked).is_some_and(|tool| {
+                edits(tool, &window) || reads(tool, editable) || checks(tool, &editable.check)
+            })
         })
         .filter_map(|asked| {
             let once = asked
@@ -92,9 +96,40 @@ fn edits(tool: &Tool, window: &Path) -> bool {
             .all(|path| holds(window, Path::new(path)))
 }
 
-/// Whether `path` is a Luau file in `window`, wherever links lead. Only a
+/// Whether `tool` only reads components that came with the app, going by the
+/// files it names. They have to be there: a path that leads nowhere asks.
+fn reads(tool: &Tool, editable: &Editable) -> bool {
+    tool.kind == ToolKind::Read
+        && tool.content.is_empty()
+        && !tool.locations.is_empty()
+        && tool.locations.iter().all(|place| {
+            let path = Path::new(file(place));
+            path.is_file()
+                && editable
+                    .layers
+                    .iter()
+                    .filter(|(role, _)| matches!(role.as_str(), "app" | "package" | "toolbox"))
+                    .filter_map(|(_, layer)| layer.join("components").canonicalize().ok())
+                    .any(|components| holds(&components, path))
+        })
+}
+
+/// The file in `place`, which may end in the line a read starts at
+/// (`/a/b.luau:20`).
+fn file(place: &str) -> &str {
+    match place.rsplit_once(':') {
+        Some((path, line))
+            if !line.is_empty() && line.bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
+            path
+        },
+        _ => place,
+    }
+}
+
+/// Whether `path` is a Luau file in `folder`, wherever links lead. Only a
 /// whole path: an agent may read `~/a.luau` as another than this would.
-fn holds(window: &Path, path: &Path) -> bool {
+fn holds(folder: &Path, path: &Path) -> bool {
     if !path.is_absolute()
         || path.components().any(|part| part == Component::ParentDir)
         || path.is_symlink()
@@ -102,13 +137,13 @@ fn holds(window: &Path, path: &Path) -> bool {
         return false;
     }
     // A file or folder being made goes by its nearest folder that exists.
-    let Some(real) = path.ancestors().find_map(|folder| {
-        let rest = path.strip_prefix(folder).ok()?;
-        Some(folder.canonicalize().ok()?.join(rest))
+    let Some(real) = path.ancestors().find_map(|there| {
+        let rest = path.strip_prefix(there).ok()?;
+        Some(there.canonicalize().ok()?.join(rest))
     }) else {
         return false;
     };
-    real.starts_with(window) && real.extension().is_some_and(|kind| kind == "luau")
+    real.starts_with(folder) && real.extension().is_some_and(|kind| kind == "luau")
 }
 
 /// Whether `tool` runs `check` and nothing else but showing part of what it

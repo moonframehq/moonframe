@@ -9,7 +9,7 @@ use {
 const CHECK: &str = "\"/x/moonframe\" --profile simple --check";
 
 struct Rig {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     window: PathBuf,
     editable: Editable,
 }
@@ -20,14 +20,26 @@ fn rig() -> Rig {
     let window = user.join("mods/window-1");
     std::fs::create_dir_all(&window).unwrap();
     std::fs::create_dir_all(user.join("mods/window-2")).unwrap();
+    for layer in ["app", "toolbox", "user"] {
+        let components = dir.path().join(layer).join("components");
+        std::fs::create_dir_all(&components).unwrap();
+        for name in ["card.luau", "notes.txt"] {
+            std::fs::write(components.join(name), "").unwrap();
+        }
+    }
+    std::fs::write(dir.path().join("app/main.luau"), "").unwrap();
     Rig {
         window,
         editable: Editable {
-            layers: vec![("user".to_owned(), user)],
+            layers: vec![
+                ("toolbox".to_owned(), dir.path().join("toolbox")),
+                ("app".to_owned(), dir.path().join("app")),
+                ("user".to_owned(), user),
+            ],
             check: CHECK.to_owned(),
             ..Editable::default()
         },
-        _dir: dir,
+        dir,
     }
 }
 
@@ -75,6 +87,10 @@ impl Rig {
     fn edits(&self, path: &str) -> bool {
         self.answers(edit(path))
     }
+}
+
+fn read(places: &[String]) -> Value {
+    json!({ "kind": "read", "locations": places, "content": [] })
 }
 
 fn edit(path: &str) -> Value {
@@ -132,6 +148,58 @@ fn links_out_of_the_window_ask() {
     std::os::unix::fs::symlink(out.join("new.luau"), rig.window.join("link.luau")).unwrap();
     assert!(!rig.edits(&rig.path("away/main.luau")));
     assert!(!rig.edits(&rig.path("link.luau")));
+}
+
+#[test]
+fn the_apps_own_components_are_read_without_asking() {
+    let rig = rig();
+    let root = rig.dir.path().display().to_string();
+    let reads = |paths: &[&str]| {
+        let places: Vec<_> = paths.iter().map(|path| format!("{root}/{path}")).collect();
+        rig.answers(read(&places))
+    };
+    assert!(reads(&["app/components/card.luau"]));
+    assert!(reads(&["toolbox/components/card.luau:20"]));
+    assert!(reads(&[
+        "app/components/card.luau",
+        "toolbox/components/card.luau"
+    ]));
+    for path in [
+        "app/components/none.luau",
+        "app/components/notes.txt",
+        "app/components",
+        "app/main.luau",
+        "app/components/../main.luau",
+        "user/components/card.luau",
+        "user/mods/window-2/main.luau",
+    ] {
+        assert!(!reads(&[path]), "{path}");
+        assert!(!reads(&["app/components/card.luau", path]), "{path}");
+    }
+    assert!(!rig.answers(read(&[])));
+    assert!(!rig.answers(read(&["app/components/card.luau".to_owned()])));
+    let card = format!("{root}/app/components/card.luau");
+    // Reading them is all it may do.
+    assert!(!rig.edits(&card));
+    for kind in ["search", "execute", "fetch", "other"] {
+        let mut call = read(std::slice::from_ref(&card));
+        call["kind"] = json!(kind);
+        assert!(!rig.answers(call), "{kind}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn links_out_of_the_components_ask() {
+    let rig = rig();
+    let root = rig.dir.path();
+    let link = root.join("app/components/link.luau");
+    std::os::unix::fs::symlink(root.join("app/main.luau"), &link).unwrap();
+    let away = root.join("app/components/away");
+    std::os::unix::fs::symlink(root.join("user/components"), &away).unwrap();
+    for path in [link, away.join("card.luau")] {
+        assert!(!rig.answers(read(&[path.display().to_string()])));
+    }
 }
 
 #[test]

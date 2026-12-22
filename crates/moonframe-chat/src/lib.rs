@@ -24,7 +24,8 @@
 //!   `[settings] asks = true` Claude asks unless a mode is picked, resumed
 //!   chats too, whatever its own settings say, and takes over no chat
 //!   another agent started. With `builds = true` an agent changes the
-//!   window whose folder it works in without asking (see `own`).
+//!   window whose folder it works in, and reads the app's components, without
+//!   asking (see `own`).
 //! - `{ prompt = "<text>", chat, files?, context? }` sends a prompt, or
 //!   queues it behind the running turn; `files` are absolute paths sent
 //!   with it. `context`, a frame the app puts before the prompt (what the

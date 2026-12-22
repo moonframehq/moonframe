@@ -24,7 +24,8 @@ Claude Code, signed in.
   another in the line under the box; the shield beside it says whether
   requests are asked or allowed without asking.
   Its own window an agent changes without asking (`builds` there): Luau
-  files in that window's folder, and the command that checks them. A window
+  files in that window's folder, and the command that checks them. The
+  components that came with the app it reads without asking too. A window
   can show a web page, so this also lets it reach the web.
 - The share button beside a chat's name zips it: the conversation, each tool's
   input and output, the brief, the window's code, pictures, sent files and a
