@@ -254,3 +254,21 @@ fn loading_past_the_limit_pauses_the_oldest() {
     worker.handle(Job::Forget { group: 0 });
     assert_eq!(worker.running(), 0);
 }
+
+#[test]
+fn what_init_sends_its_parent_leaves_as_it_loads() {
+    let (_, outcomes) = load(
+        r#"return mod {
+          init = function() return {}, { send "parent" { watch = "books" }, send "parent" "second", send "shell" "x" } end,
+          view = function() return ui.text("ok") end,
+        }"#,
+    );
+    let sent: Vec<Data> = outcomes
+        .try_iter()
+        .filter_map(|outcome| match outcome {
+            Outcome::Sent { data, .. } => Some(data),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent, [Data::map([("watch", Data::from("books"))])]);
+}

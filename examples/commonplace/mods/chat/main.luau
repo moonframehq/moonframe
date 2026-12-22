@@ -5,6 +5,10 @@
 -- folder; the runs of one conversation share a `thread`, and a follow-up
 -- carries the earlier requests and answers, since each run starts the agent
 -- afresh. The agent asks before it changes anything (providers/acp `allow`).
+-- A ```commonplace fence in an answer is a widget: a live block (see
+-- note-page) run here only once the person presses Run, reading the vault
+-- through the notes provider; it changes nothing (the chat is no writer).
+-- "Save to note" files the answer into the wiki through the wiki mod.
 
 local chat_markdown = use "chat-markdown"
 local composer = use "composer"
@@ -20,10 +24,13 @@ type State = {
 	note: string?,
 	starting: boolean,
 	error: string?,
+	-- Widgets run this session, by id: their source's hash. And saved.
+	ran: { [string]: string },
+	saved: { [string]: boolean },
 }
 
 local INSTRUCTIONS = [==[
-You are the assistant of Commonplace, the user's second brain: a folder of markdown notes (Obsidian-compatible) that is your working folder. Read AGENTS.md at its root first: it says how the vault is laid out (inbox.md, journal/, notes/, raw/ for sources, wiki/ for the pages you keep, index.md, log.md) and how to change it. Keep each note's frontmatter and its `id`. Link notes with [[Title]] wikilinks. When you change the vault, add a line to log.md saying what you did. Do only what the user asks. End with a short answer in Markdown that names the notes you used or changed as [[Title]] links.]==]
+You are the assistant of Commonplace, the user's second brain: a folder of markdown notes (Obsidian-compatible) that is your working folder. Read AGENTS.md at its root first: it says how the vault is laid out (inbox.md, journal/, notes/, raw/ for sources, wiki/ for the pages you keep, index.md, log.md) and how to change it. Keep each note's frontmatter and its `id`. Link notes with [[Title]] wikilinks. When you change the vault, add a line to log.md saying what you did. Do only what the user asks. End with a short answer in Markdown that names the notes you used or changed as [[Title]] links. When a live view of the vault answers better than prose (a table of notes of a type, open tasks, counts), include a ```commonplace widget as AGENTS.md's "Live blocks" describes; the user runs it and may save it to the wiki.]==]
 
 local IN_VIEW = [[
 
@@ -58,13 +65,106 @@ local function wikify(text: string): string
 	return out
 end
 
-local function turn(run: any)
+-- `text` as markdown and widgets, in order: each ```commonplace fence
+-- (closed) a widget's source.
+local function segments(text: string): { { markdown: string?, source: string? } }
+	local out: { { markdown: string?, source: string? } } = {}
+	local prose: { string } = {}
+	local widget: { string }? = nil
+	local fenced = false
+	for _, line in string.split(text, "\n") do
+		if widget then
+			if string.match(line, "^%s*```+%s*$") then
+				table.insert(out, { source = table.concat(widget) })
+				widget = nil
+			else
+				table.insert(widget, (string.gsub(line, "%s+$", "")) .. "\n")
+			end
+		elseif not fenced and string.match(line, "^ ? ? ?```commonplace%s*$") then
+			if #prose > 0 then
+				table.insert(out, { markdown = table.concat(prose, "\n") })
+				prose = {} :: { string }
+			end
+			widget = {} :: { string }
+		else
+			if string.match(line, "^%s*```") then
+				fenced = if fenced then string.match(line, "^%s*```+%s*$") == nil else true
+			end
+			table.insert(prose, line)
+		end
+	end
+	-- An unclosed fence stays text.
+	if widget then
+		table.insert(prose, "```commonplace")
+		for _, line in widget do
+			table.insert(prose, (string.gsub(line, "\n$", "")))
+		end
+	end
+	if #prose > 0 then
+		table.insert(out, { markdown = table.concat(prose, "\n") })
+	end
+	return out
+end
+
+local function widget(state: State, id: string, source: string, run: any)
+	local saved = state.saved[id]
+	return ui.column {
+		class = "chat-widget",
+		ui.luau { id = id, source = source, run = { widget_run = id }, send = { widget = id } },
+		ui.row {
+			class = "chat-widget-foot",
+			align = "center",
+			ui.spacer(),
+			ui.button {
+				label = if saved then "Saved" else "Save to note",
+				icon = if saved then "check" else "book-open",
+				small = true,
+				variant = "ghost",
+				disabled = saved == true,
+				msg = { widget_save = id, question = run.text, answer = run.message },
+			},
+		},
+	}
+end
+
+local function turn(state: State, run: any)
+	local parts: { Element } = {}
+	if run.message then
+		for n, part in segments(run.message) do
+			if part.source then
+				-- Kept by the run and its place, so it keeps its state as the
+				-- transcript draws again.
+				table.insert(parts, widget(state, `w{string.sub(tostring(run.id), 1, 40)}-{n}`, part.source, run))
+			elseif part.markdown and string.match(part.markdown, "%S") then
+				table.insert(parts, chat_markdown { text = wikify(part.markdown), link = "link" })
+			end
+		end
+	end
 	return ui.column {
 		class = "chat-turn",
 		ui.row { justify = "end", ui.column { class = "chat-bubble", max_width = 300, ui.text { run.text, wrap = true } } },
 		agent_run { run = run, lines = 0 },
-		run.message and chat_markdown { text = wikify(run.message), link = "link" },
+		table.unpack(parts),
 	}
+end
+
+-- A widget's message, or the notes provider's answer to one: it may read
+-- the vault and open a note, nothing more.
+local function widget_message(state: State, msg: any): { any }?
+	if type(msg.live) == "string" then
+		local answer = if msg.view ~= nil then { view = msg.view, data = msg.data } else { error = msg.error }
+		return { { to = `luau:{msg.live}`, msg = answer } }
+	end
+	local data = msg.data
+	if type(data) ~= "table" then
+		return nil
+	elseif data.watch ~= nil then
+		return { { to = "provider:notes", msg = { live = { block = msg.widget, note = state.note or "", watch = data.watch } } } }
+	elseif type(data.open) == "string" then
+		local title = string.gsub(string.match(data.open, "([^/]+)$") or data.open, "%.md$", "")
+		return { { to = "shell", msg = { link = { msg = "link", url = `note:{title}` } } } }
+	end
+	return nil
 end
 
 local function empty(vault: string?)
@@ -97,12 +197,17 @@ return mod {
 		[".chat-error"] = { size = "small", color = "danger", padding = { 0, 4 } },
 		[".chat-empty"] = { gap = 8, padding = { 0, 28 } },
 		[".chat-empty-icon"] = { color = "accent", size = "large" },
+		[".chat-widget"] = { gap = 6, padding = { 10, 12 }, radius = 10, border = "all", border_color = "border" },
+		[".chat-widget-foot"] = { gap = 6 },
 	},
 
 	init = function(previous: any): State
-		local state: State = previous or { draft = "", thread = "chat-1", chats = 1, starting = false }
+		local state: State = previous or { draft = "", thread = "chat-1", chats = 1, starting = false, ran = {}, saved = {} }
 		state.starting = false
 		state.error = nil
+		-- A widget's Run lasts the session, as the host's does.
+		state.ran = {}
+		state.saved = state.saved or {}
 		return state
 	end,
 
@@ -116,6 +221,17 @@ return mod {
 			return state, { { to = "shell", msg = { chat = false } } }
 		elseif type(msg) ~= "table" then
 			return
+		elseif msg.widget ~= nil or msg.live ~= nil then
+			local sends = widget_message(state, msg)
+			if sends then
+				return state, sends
+			end
+			return
+		elseif msg.widget_run then
+			state.ran[msg.widget_run] = msg.hash
+		elseif msg.widget_save and type(msg.answer) == "string" then
+			state.saved[msg.widget_save] = true
+			return state, { { to = "wiki", msg = { save_widget = { question = msg.question or "Widget", answer = msg.answer, hash = state.ran[msg.widget_save] } } } }
 		elseif msg.topic == "commonplace/open" then
 			state.note = msg.value and msg.value.path
 		elseif msg.draft then
@@ -168,7 +284,7 @@ return mod {
 		local said = {}
 		local busy = nil
 		for _, run in runs do
-			table.insert(turns, turn(run))
+			table.insert(turns, turn(state, run))
 			table.insert(said, { request = run.text, answer = run.message or run.error or run.status })
 			if going(run) then
 				busy = run.id

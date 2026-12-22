@@ -188,10 +188,14 @@ impl Worker {
                 return;
             },
         };
-        // What `init` sent is dropped: only a click sends.
-        running.module.take_pending();
+        // What `init` sends to `parent` leaves like an update's: how a
+        // component asks its mod for what it shows (a live block's queries).
+        let sends = running.module.take_pending();
         let tree = view(&mut running);
         let failed = tree.is_err();
+        if !failed {
+            to_parent(&running, &key, sends);
+        }
         running.tell(Outcome::Drawn { key, run, tree });
         if !failed {
             self.running.insert(at, running);
@@ -215,25 +219,31 @@ impl Worker {
                 return;
             },
         };
-        // One send per click, to `parent` only: a newer one would bury it,
-        // and nothing else is the component's to reach.
-        if let Some(send) = sends.into_iter().find(|send| send.to == PARENT) {
-            if check::size(&send.msg) <= MAX_DATA {
-                running.tell(Outcome::Sent {
-                    key: key.clone(),
-                    run,
-                    data: send.msg,
-                });
-            } else {
-                tracing::debug!(%key, "a ui.luau send over {MAX_DATA} bytes was dropped");
-            }
-        }
+        to_parent(running, &key, sends);
         let tree = view(running);
         let failed = tree.is_err();
         running.tell(Outcome::Drawn { key, run, tree });
         if failed {
             self.running.remove(at);
         }
+    }
+}
+
+/// Hands on the first of `sends` that goes to `parent`, one per call (load
+/// or message): a newer one would bury it, and nothing else is the
+/// component's to reach.
+fn to_parent(running: &Running, key: &str, sends: Vec<crate::module::Send>) {
+    let Some(send) = sends.into_iter().find(|send| send.to == PARENT) else {
+        return;
+    };
+    if check::size(&send.msg) <= MAX_DATA {
+        running.tell(Outcome::Sent {
+            key: key.to_owned(),
+            run: running.run,
+            data: send.msg,
+        });
+    } else {
+        tracing::debug!(%key, "a ui.luau send over {MAX_DATA} bytes was dropped");
     }
 }
 

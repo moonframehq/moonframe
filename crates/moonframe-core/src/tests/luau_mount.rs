@@ -30,6 +30,7 @@ return mod {{
     if msg.kind == "picked" then state.picked = tostring(msg.data.n) end
     if msg.kind == "ran" then state.hash = msg.hash end
     if msg == "poke" then return state, {{ send "host/luau:c" "add" }} end
+    if msg == "nudge" then return state, {{ send "luau:c" "add" }} end
     return state
   end,
   view = function(state)
@@ -134,6 +135,9 @@ fn an_approved_hash_runs_and_its_controls_reach_only_the_component() {
     // And a send it returns from its update reaches it too.
     workspace.send("host", "host", "poke".into());
     settle(&mut workspace, |workspace| shows(workspace) == "n=3");
+    // `luau:c` is the one it drew, by its id.
+    workspace.send("host", "host", "nudge".into());
+    settle(&mut workspace, |workspace| shows(workspace) == "n=4");
 }
 
 #[test]
