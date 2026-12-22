@@ -202,6 +202,12 @@ fn nothing_it_draws_sends_on_its_own() {
         r#"ui.column { outside = "clicked elsewhere", ui.text "x" }"#,
         r#"ui.column { wheel = "turned", ui.text "x" }"#,
         r#"ui.column { hover = true, pointer = "pressed", ui.text "x" }"#,
+        r##"ui.markdown { "# A", outline = "headings" }"##,
+        r##"ui.markdown { "# A", section = "reading" }"##,
+        r##"ui.markdown { "# A", find = "A", found = "found" }"##,
+        r##"ui.markdown { "# A", scroll = true, scrolled = "scrolled" }"##,
+        r#"ui.overlay { open = true, content = ui.text "over everything" }"#,
+        r#"ui.popover { open = true, keys = { escape = "esc" }, content = ui.text "b", ui.text "a" }"#,
     ] {
         let (_, outcomes) = load(&viewing(&format!("return {body}")));
         let error = drawn(&outcomes).unwrap_err();

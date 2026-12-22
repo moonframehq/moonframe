@@ -321,6 +321,10 @@ return mod {
       return state, { send "parent" { set_prop = { path = state.first, key = "mark", value = "first" } } }
     elseif msg == "last" then
       return state, { send "parent" { set_prop = { path = state.last, key = "mark", value = "last" } } }
+    elseif msg == "other" then
+      return state, { send "parent" { watch = { none = { kind = "query", type = "nothing" } } } }
+    elseif msg == "again" then
+      return state, { send "parent" { set_prop = { path = state.last, key = "mark", value = "again" } } }
     end
     return state
   end,
@@ -369,6 +373,23 @@ return mod {
         "the page it shows"
     );
     assert!(!rig_read(&rig, &first).contains("mark"), "the page it left");
+    // Asking something else instead: what the old query named is not its.
+    let settle = |rig: &mut Rig| {
+        for _ in 0..100 {
+            rig.turn();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    click(&mut rig, "other");
+    settle(&mut rig);
+    click(&mut rig, "again");
+    settle(&mut rig);
+    for book in [&first, &last] {
+        assert!(
+            !rig_read(&rig, book).contains("mark: again"),
+            "a query it dropped"
+        );
+    }
 }
 
 fn rig_read(rig: &Rig, path: &str) -> String {

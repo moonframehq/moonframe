@@ -387,6 +387,15 @@ local function live_message(state: State, msg: any, note: any): { any }?
 	if type(data) ~= "table" then
 		return nil
 	elseif data.watch ~= nil then
+		-- Its queries are these now: answers to any others are forgotten.
+		local answers: { [string]: { [string]: boolean } }? = if state.seen then state.seen[id] else nil
+		if answers then
+			for view in answers do
+				if type(data.watch) ~= "table" or data.watch[view] == nil then
+					answers[view] = nil
+				end
+			end
+		end
 		return { { to = "provider:notes", msg = { live = { block = id, note = note.path, watch = data.watch } } } }
 	elseif msg.person ~= true then
 		return nil

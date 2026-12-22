@@ -163,8 +163,15 @@ fn on_its_own(node: &Node) -> Option<&'static str> {
                     .then_some("reach_end")
             }
         },
-        Node::Popover(popover) => popover.dismiss.is_some().then_some("dismiss"),
-        Node::Overlay(overlay) => overlay.dismiss.is_some().then_some("dismiss"),
+        // It draws over the whole window, past the block, and its keys and
+        // dismiss hear the person anywhere.
+        Node::Overlay(_) => Some("ui.overlay"),
+        Node::Popover(popover) => [
+            (popover.dismiss.is_some(), "dismiss"),
+            (!popover.keys.0.is_empty(), "keys"),
+        ]
+        .into_iter()
+        .find_map(|(uses, what)| uses.then_some(what)),
         Node::Input(input) => [
             (input.focus, "focus"),
             (input.blur.is_some(), "blur"),
@@ -173,6 +180,43 @@ fn on_its_own(node: &Node) -> Option<&'static str> {
         ]
         .into_iter()
         .find_map(|(uses, what)| uses.then_some(what)),
-        _ => None,
+        // Its outline and section as it lays out and scrolls, what a find
+        // found, how far it scrolled.
+        Node::Markdown(markdown) => [
+            (markdown.outline.is_some(), "outline"),
+            (markdown.section.is_some(), "section"),
+            (markdown.found.is_some(), "found"),
+            (markdown.scrolled.is_some(), "scrolled"),
+        ]
+        .into_iter()
+        .find_map(|(uses, what)| uses.then_some(what)),
+        // Each listed so a new element is weighed here: these send only
+        // on a click (button, item, link, a revision picked), or nothing,
+        // or are refused by `walk` already.
+        Node::Panel(_)
+        | Node::Text(_)
+        | Node::Button(_)
+        | Node::Item(_)
+        | Node::Badge(_)
+        | Node::Icon(_)
+        | Node::Image(_)
+        | Node::Line(_)
+        | Node::Paths(_)
+        | Node::RevisionTimeline(_)
+        | Node::Hatch(_)
+        | Node::Map(_)
+        | Node::Terminal(_)
+        | Node::Browser(_)
+        | Node::Document(_)
+        | Node::Video(_)
+        | Node::View(_)
+        | Node::Luau(_)
+        | Node::Divider
+        | Node::Spacer
+        | Node::Region(_)
+        | Node::Mount(_)
+        | Node::Instance(_)
+        | Node::List(_)
+        | Node::Problem(_) => None,
     }
 }
