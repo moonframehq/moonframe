@@ -106,13 +106,10 @@ pub(super) fn trackers(data: &Maindata, torrents: &[Torrent]) -> Vec<Issue> {
             };
             let shown = match torrents.as_slice() {
                 [one] => show(&one.hash),
+                // The Trackers page's review lists errors and warnings both.
                 _ => button(
                     "Show",
-                    json!({
-                        "page": "torrents",
-                        "query": "",
-                        "filter": { "kind": "status", "id": "tracker-error" },
-                    }),
+                    json!({ "page": "trackers", "review": { "group": "error", "offset": 0 } }),
                 ),
             };
             Issue {
@@ -225,8 +222,8 @@ pub(super) fn waiting(
 }
 
 /// Missing files and size changes the last library scan found, one issue
-/// a torrent still there. Checking one again takes it off the report: what
-/// the check finds the engine then says itself ([`errors`]).
+/// a torrent still there. Once a check asked for here finds every piece,
+/// the torrent goes off the report.
 pub(super) fn files(rows: &[Value], data: &Maindata) -> Vec<Issue> {
     let mut by_hash: BTreeMap<&str, (String, BTreeMap<&str, usize>, String)> = BTreeMap::new();
     for row in rows {

@@ -346,6 +346,75 @@ fn only_the_measured_disk_is_judged() {
     );
 }
 
+#[test]
+fn a_file_issue_goes_only_once_its_check_finds_every_piece() {
+    let mut provider = provider();
+    provider
+        .fixes
+        .rechecks
+        .insert(A.to_owned(), (Instant::now(), false));
+    provider
+        .fixes
+        .rechecks
+        .insert(B.to_owned(), (Instant::now(), false));
+    provider.data.apply(&json!({
+        "rid": 2,
+        "torrents": { A: { "state": "checkingUP" }, B: { "state": "checkingDL" } },
+    }));
+    step(&mut provider);
+    assert_eq!(provider.fixes.rechecks.len(), 2, "still checking");
+    // A finds every piece; B ends with pieces missing.
+    provider.data.apply(&json!({
+        "rid": 3,
+        "torrents": { A: { "state": "stalledUP" }, B: { "state": "stoppedDL" } },
+    }));
+    let torrents = {
+        let mut built = provider.built.borrow_mut();
+        built.update(&provider.data);
+        built.torrents().to_vec()
+    };
+    assert_eq!(provider.fixes.finished_rechecks(&torrents), [A]);
+    assert!(provider.fixes.rechecks.is_empty());
+}
+
+#[test]
+fn a_hidden_stall_shows_again_once_it_ended_and_came_back() {
+    let mut provider = provider();
+    provider
+        .fixes
+        .hidden
+        .insert(format!("stalled:{B}"), String::new());
+    step(&mut provider);
+    assert!(provider.fixes.hidden.contains_key(&format!("stalled:{B}")));
+    provider
+        .data
+        .apply(&json!({ "rid": 2, "torrents": { B: { "state": "downloading", "num_seeds": 2 } } }));
+    step(&mut provider);
+    assert!(provider.fixes.hidden.is_empty());
+}
+
+#[test]
+fn show_for_many_torrents_opens_the_review_with_warnings_too() {
+    let mut provider = provider();
+    provider.data.apply(&json!({
+        "rid": 2,
+        "torrents": { B: { "has_tracker_warning": true } },
+        "trackers": { "https://tracker.example/announce/secret": [A, B] },
+    }));
+    step(&mut provider);
+    let issue = provider
+        .fixes
+        .found
+        .iter()
+        .find(|i| i.id == "tracker:tracker.example")
+        .unwrap();
+    assert_eq!(issue.hashes.len(), 2);
+    assert_eq!(
+        issue.actions[1]["action"]["msg"],
+        json!({ "page": "trackers", "review": { "group": "error", "offset": 0 } })
+    );
+}
+
 /// How long finding the issues takes on a large library, one torrent in
 /// fifty failing at its tracker and one in twenty stalled. Ignored: it only
 /// measures.

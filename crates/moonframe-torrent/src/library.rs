@@ -110,7 +110,12 @@ impl Library {
             .as_mut()
             .and_then(|r| r.groups.get_mut("issues"))
         {
+            let before = rows.len();
             rows.retain(|row| row["hash"] != hash);
+            if rows.len() != before {
+                // The Library page reloads what it shows.
+                self.generation = self.generation.wrapping_add(1);
+            }
         }
     }
 

@@ -36,6 +36,8 @@ use {
 const SHOWN: usize = 200;
 /// How often the issues are found again while nothing else asks.
 const EVERY: Duration = Duration::from_secs(2);
+/// How long a check asked for may take to start before its result is read.
+const RECHECK: Duration = Duration::from_secs(10);
 /// How often the feeds are read for failures when the RSS page is not
 /// open (it reads them itself while open).
 const FEEDS: Duration = Duration::from_secs(10 * 60);
@@ -81,6 +83,9 @@ pub(crate) struct Fixes {
     /// The failing feeds, and when they were last read.
     feeds: Vec<(String, String)>,
     feeds_at: Option<Instant>,
+    /// Checks asked for from a file issue: when, and whether the torrent
+    /// was seen checking since.
+    rechecks: BTreeMap<String, (Instant, bool)>,
     /// Whether the feeds were read since this server opened.
     feeds_read: bool,
     /// Every issue found last, hidden ones included, and when.
@@ -143,6 +148,30 @@ impl Fixes {
         }
     }
 
+    /// The torrents whose check asked for here is over and found every
+    /// piece. A check over that left pieces missing keeps its file issue.
+    fn finished_rechecks(&mut self, torrents: &[crate::model::Torrent]) -> Vec<String> {
+        let mut done = Vec::new();
+        self.rechecks.retain(|hash, (at, seen)| {
+            let Some(torrent) = torrents.iter().find(|t| &t.hash == hash) else {
+                return false;
+            };
+            if torrent.activity() == Activity::Checking {
+                *seen = true;
+                return true;
+            }
+            // A quick check can start and end between two looks.
+            if !*seen && at.elapsed() < RECHECK {
+                return true;
+            }
+            if torrent.progress >= 1.0 && torrent.activity() != Activity::Error {
+                done.push(hash.clone());
+            }
+            false
+        });
+        done
+    }
+
     /// The topic's `fixes`, the list only when `listed`.
     pub(crate) fn json(&self, listed: bool) -> Value {
         let shown: Vec<&Issue> = self.found.iter().filter(|i| self.shows(i)).collect();
@@ -193,6 +222,9 @@ impl Provider {
             found.extend(collect::errors(torrents));
             found.extend(collect::files(self.library.issues(), &self.data));
             collect::track(&mut self.fixes.since, torrents);
+            for hash in self.fixes.finished_rechecks(torrents) {
+                self.library.forget(&hash);
+            }
             found.extend(collect::waiting(&self.fixes.since, torrents));
             found.extend(
                 self.fixes
@@ -205,17 +237,25 @@ impl Provider {
         let data = &self.data;
         let scanned = self.library.scanned();
         let feeds = self.fixes.feeds_read;
+        let since = std::mem::take(&mut self.fixes.since);
+        // A stall or a wait for metadata hidden stays hidden while it lasts
+        // (its clock starts again after a restart), and goes once over.
+        let over = |hash: &str, activity: Activity| {
+            complete && since.get(hash).is_none_or(|(a, _)| *a != activity)
+        };
         self.fixes.prune(|id| {
             let (kind, rest) = id.split_once(':').unwrap_or((id, ""));
             match kind {
                 "engine" | "vpn" => true,
                 "disk" | "tracker" | "error" => complete,
-                "stalled" | "metadata" => complete && !data.torrents.contains_key(rest),
+                "stalled" => over(rest, Activity::Stalled),
+                "metadata" => over(rest, Activity::Metadata),
                 "files" => complete && (scanned || !data.torrents.contains_key(rest)),
                 "rss" => complete && feeds,
                 _ => false,
             }
         });
+        self.fixes.since = since;
     }
 
     /// The feeds: from the RSS page's own read while it shows, else read
@@ -273,12 +313,11 @@ impl Provider {
                 Action::Reannounce(hashes.clone())
             };
             if self.act(&action) && recheck {
-                // What the check finds the engine says itself; the scan's
-                // rows for these torrents are out of date.
-                for hash in &hashes {
-                    self.library.forget(hash);
+                // The scan's rows go only once the check finds every piece.
+                let now = Instant::now();
+                for hash in hashes {
+                    self.fixes.rechecks.insert(hash, (now, false));
                 }
-                self.fixes.at = None;
             }
             self.refresh();
             return true;
