@@ -111,21 +111,49 @@ fn rows_that_changed_order_end_in_place(cx: &mut TestAppContext) {
     }
 }
 
-/// Forty keyed rows 20 high in a box 100 high; "Drop" takes out the sixth.
+#[gpui_kit::test]
+fn a_row_taken_out_mid_move_leaves_from_where_it_was_drawn(cx: &mut TestAppContext) {
+    let mut window = open(cx, &rows("slide 10s linear"));
+    let first = top(&mut window, "row-a");
+    window.click("raise");
+    // Raised twice, "d" is second, and still drawn about where it was, last.
+    window.click("raise");
+    let before = top(&mut window, "row-d");
+    assert!(before > first + 40.0, "{before} {first}");
+    window.click("drop");
+    let after = top(&mut window, "row-d");
+    assert!((after - before).abs() < 5.0, "{before} {after}");
+}
+
+#[gpui_kit::test]
+fn a_row_not_built_moved_to_the_front_eases_the_others_down(cx: &mut TestAppContext) {
+    let mut window = open(cx, LONG);
+    let first = top(&mut window, "row-k1");
+    assert!(!window.shows("row-k200"), "the last row is not built");
+    window.click("raise");
+    assert_eq!(top(&mut window, "row-k200"), first);
+    let next = top(&mut window, "row-k1");
+    assert!(next >= first && next < first + 5.0, "{next} {first}");
+}
+
+/// Two hundred keyed rows 20 high in a box 100 high; "Drop" takes out the
+/// sixth and "Raise" moves the last to the top.
 const LONG: &str = r##"
 return mod {
 	init = function()
 		local rows = {}
-		for i = 1, 40 do rows[i] = `k{i}` end
+		for i = 1, 200 do rows[i] = `k{i}` end
 		return { log = "", rows = rows }
 	end,
 	update = function(state, msg)
 		if msg == "drop" then table.remove(state.rows, 6) end
+		if msg == "raise" then table.insert(state.rows, 1, table.remove(state.rows)) end
 	end,
 	styles = { [".leaves"] = { transition = "slide 10s linear" } },
 	view = function(state)
 		return shell(state, ui.column {
 			ui.row { class = "drop", msg = "drop", ui.text { "Drop" } },
+			ui.row { class = "raise", msg = "raise", ui.text { "Raise" } },
 			ui.column { class = "box",
 				ui.list { count = #state.rows, row_height = 20, height = 100, row = function(i)
 					local name = state.rows[i]

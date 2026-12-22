@@ -26,6 +26,8 @@ const KEPT_ROWS: usize = 2 * ListWindow::MAX;
 /// A `ui.list`'s rows as last drawn, and those still leaving.
 pub(crate) struct ListRows {
     pub(crate) rows: Vec<ListRow>,
+    /// How many rows the list had, built or not.
+    pub(crate) count: usize,
     pub(crate) seen: Instant,
 }
 
@@ -42,7 +44,8 @@ pub(crate) struct ListRow {
     /// goes at once.
     pub(crate) leaves: Option<Leaves>,
     pub(crate) leaving: bool,
-    /// How it eases to its place after the rows changed order.
+    /// How it eases to its place after the rows changed order; one leaving
+    /// goes on with the move it was on.
     pub(crate) moving: Option<Moving>,
 }
 
@@ -51,9 +54,9 @@ pub(crate) struct ListRow {
 pub(crate) struct Moving {
     /// How far below its place it started, in pixels; above, when negative.
     pub(crate) from: f32,
-    /// It was not built before the change, so where it came from is not
-    /// known: it fades in.
-    pub(crate) fades: bool,
+    /// How opaque it started, from 0 to 1: 0 when it was not built before
+    /// the change, so where it came from is not known and it fades in.
+    pub(crate) shown: f32,
     pub(crate) started: Instant,
     pub(crate) transition: Transition,
 }
@@ -70,6 +73,13 @@ impl Moving {
     /// How far below its place the row is at `now`.
     pub(crate) fn offset(&self, now: Instant) -> f32 {
         self.done(now).map_or(0.0, |done| self.from * (1.0 - done))
+    }
+
+    /// How opaque the row is at `now`, from 0 to 1.
+    pub(crate) fn opacity(&self, now: Instant) -> f32 {
+        self.done(now).map_or(1.0, |done| {
+            (self.shown + (1.0 - self.shown) * done).clamp(0.0, 1.0)
+        })
     }
 }
 
@@ -126,6 +136,7 @@ mod tests {
                     moving: None,
                 })
                 .collect(),
+            count,
             seen,
         })
     }
