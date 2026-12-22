@@ -203,46 +203,72 @@ fn the_menu_copies_without_passkeys_and_a_query_takes_conditions() {
     assert!(group::known("added"));
 }
 
-/// Against a real qBittorrent holding at least one torrent (see
-/// `tests::live_qbittorrent`): its own fields reach the menu, conditions
-/// and groups list it, and a drop on a category sets it there.
+/// Against a real qBittorrent (see `tests::live_qbittorrent`), on a torrent
+/// made and removed here, so the server's own are left alone: its fields
+/// reach the menu, conditions and groups list it, a drop on a category
+/// sets it there, and the filter's Start all starts it.
 #[test]
 #[ignore = "needs a running qBittorrent"]
 fn live_list() {
+    use crate::creator::{Job, Request};
     let _live = crate::tests::LIVE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let root = std::env::temp_dir().join(format!("riptide-live-list-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut bytes = vec![0u8; 40_000];
+    crate::tests::fill_unique(&mut bytes);
+    std::fs::write(root.join("riptide-live-list.bin"), &bytes).unwrap();
+    let job = Job::start(Request {
+        source: root.join("riptide-live-list.bin"),
+        output: root.join("riptide-live-list.torrent"),
+        trackers: "http://127.0.0.1:9/announce".to_owned(),
+        ..Request::default()
+    });
+    while !job.progress().finished {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let ours = job.progress().hash.expect("the torrent's hash");
     let mut provider = Provider {
         client: Some(crate::qbit::Client::new(crate::account(&Value::Null))),
         ..Provider::default()
     };
     provider.refresh();
     assert!(provider.connected, "{:?}", provider.error);
+    let run = |provider: &mut Provider, message: &Value| {
+        let action = crate::actions::parse(message, Some(&ours)).unwrap();
+        provider.act(&action);
+        let notice = provider.notices.last().unwrap();
+        assert_eq!(notice.level, "success", "{message}: {}", notice.body);
+        // qBittorrent refreshes what sync tells every 1.5 seconds.
+        std::thread::sleep(std::time::Duration::from_millis(1800));
+        provider.refresh();
+    };
+    let file = root.join("riptide-live-list.torrent");
+    run(
+        &mut provider,
+        &json!({ "add": { "files": [file.display().to_string()], "stopped": true } }),
+    );
     let out = published(&provider);
     let total = out["total"].as_u64().unwrap();
-    assert!(total > 0, "add a torrent first");
-    let first = out["rows"][0]["id"].as_str().unwrap().to_owned();
 
-    send(&mut provider, json!({"menu": first}));
+    send(&mut provider, json!({"menu": ours}));
     let menu = published(&provider)["menu"].clone();
-    assert_eq!(menu["id"], first.as_str());
+    assert_eq!(menu["id"], ours.as_str());
     assert!(!menu["content_path"].as_str().unwrap().is_empty(), "{menu}");
     let v1 = menu["hash_v1"].as_str().unwrap();
     let v2 = menu["hash_v2"].as_str().unwrap();
-    assert!(v1 == first || v2 == first, "{menu}");
-    assert!(
-        menu["magnet"]
-            .as_str()
-            .unwrap()
-            .starts_with("magnet:?xt=urn:")
-    );
-    assert!(!menu["magnet"].as_str().unwrap().contains("tr="));
+    assert!(v1 == ours || v2 == ours, "{menu}");
+    let magnet = menu["magnet"].as_str().unwrap();
+    assert!(magnet.starts_with("magnet:?xt=urn:"), "{magnet}");
+    assert!(!magnet.contains("tr="), "no trackers, no passkeys");
 
     provider.receive_json(&json!({"query": "size:>0"}));
     assert_eq!(published(&provider)["shown"].as_u64(), Some(total));
     provider.receive_json(&json!({"query": "size:>1000tb"}));
     assert_eq!(published(&provider)["shown"], 0);
-    provider.receive_json(&json!({"query": first}));
+    provider.receive_json(&json!({"query": ours}));
     assert_eq!(published(&provider)["shown"], 1, "an info hash finds it");
     provider.receive_json(&json!({"query": ""}));
 
@@ -251,37 +277,35 @@ fn live_list() {
     assert_eq!(out["rows"][0]["group"], true);
     assert_eq!(out["shown"].as_u64(), Some(total));
 
-    // A drop on a category sets it in qBittorrent.
-    let category = "riptide-p4-live";
+    // A drop on a category of its own sets it in qBittorrent.
+    let category = format!("riptide-p4-live-{}", std::process::id());
     if let Some(client) = &mut provider.client {
         let _ = client.post_form("torrents/createCategory", &[
-            ("category", category),
+            ("category", category.as_str()),
             ("savePath", ""),
         ]);
     }
-    let mut drop = json!({"drop_on": {"kind": "category", "id": category}, "phase": "drop", "from": "torrents", "carry": {"hash": first}});
+    let mut drop = json!({"drop_on": {"kind": "category", "id": category}, "phase": "drop", "from": "torrents", "carry": {"hash": ours}});
     assert_eq!(provider.receive_list(&mut drop), None);
-    let action = crate::actions::parse(&drop, None).unwrap();
-    assert!(
-        provider.act(&action),
-        "{:?}",
-        provider.notices.last().map(|n| &n.body)
-    );
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    provider.refresh();
-    let out = published(&provider);
-    let row = out["rows"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["id"] == first.as_str())
-        .unwrap()
-        .clone();
-    assert_eq!(row["category"], category);
+    run(&mut provider, &drop);
+    assert_eq!(provider.data.torrents[&ours]["category"], category.as_str());
 
     // Everything in that category, started from the filter's menu.
     let mut start = json!({"start": {"filter": {"kind": "category", "id": category}}});
     assert_eq!(provider.receive_list(&mut start), None);
-    assert_eq!(start["start"], json!([first]));
-    assert!(provider.act(&crate::actions::parse(&start, None).unwrap()));
+    assert_eq!(start["start"], json!([ours]));
+    run(&mut provider, &start);
+
+    run(
+        &mut provider,
+        &json!({ "remove": { "hashes": [ours], "files": true } }),
+    );
+    assert!(!provider.data.torrents.contains_key(&ours));
+    if let Some(client) = &mut provider.client {
+        let _ = client.post_form("torrents/removeCategories", &[(
+            "categories",
+            category.as_str(),
+        )]);
+    }
+    let _ = std::fs::remove_dir_all(&root);
 }

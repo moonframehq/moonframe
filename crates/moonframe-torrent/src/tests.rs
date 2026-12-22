@@ -553,7 +553,7 @@ fn live_actions() {
 
 /// Bytes no other run made, without a dependency: the clock and the
 /// process, stirred.
-fn fill_unique(bytes: &mut [u8]) {
+pub(crate) fn fill_unique(bytes: &mut [u8]) {
     let mut state = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(1, |d| d.as_nanos())
