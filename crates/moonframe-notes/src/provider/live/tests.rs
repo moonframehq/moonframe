@@ -439,3 +439,84 @@ fn a_persons_block_changed_by_another_waits_for_run() {
         hash_of_block(&short)
     ]);
 }
+
+/// What reaches the person's commit without their having written it, an
+/// outside edit merged into their save or an old version they restore,
+/// does not run.
+#[test]
+fn a_block_merged_into_or_restored_by_a_persons_save_waits_for_run() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (host, seen) = host_with(
+        &root,
+        json!({ "writers": ["workspace", "agent"], "editors": ["workspace"] }),
+    );
+    let mut provider = Provider::default();
+    provider.start(&host).unwrap();
+    wait_ready(&mut provider, &host, &seen);
+    let read =
+        |provider: &Provider, path: &str| provider.vault.as_ref().unwrap().read(path).unwrap();
+
+    // An outside editor adds a block; the person saves an unrelated line
+    // before the sweep takes the edit in, and the save merges it.
+    ask(
+        &mut provider,
+        &host,
+        "workspace",
+        json!({ "create": { "path": "notes/Plain.md", "text": "# Plain\n\nA line.\n\nB line.\n\nC line.\n" }, "id": "c" }),
+    );
+    let mine = read(&provider, "notes/Plain.md");
+    let block =
+        "\n```commonplace\nreturn mod { view = function() return ui.text(\"in\") end }\n```\n";
+    std::fs::write(root.join("notes/Plain.md"), format!("{mine}{block}")).unwrap();
+    let typed = mine.replace("A line.", "Another.");
+    ask(
+        &mut provider,
+        &host,
+        "workspace",
+        json!({ "save": { "path": "notes/Plain.md", "text": typed, "base": mine }, "id": "s" }),
+    );
+    super::super::tests::after_typing(&mut provider, &host);
+    let text = read(&provider, "notes/Plain.md");
+    assert!(
+        text.contains("Another.") && text.contains("ui.text(\"in\")"),
+        "{text}"
+    );
+    assert!(runs(&mut provider, &host, &seen, "notes/Plain.md").is_empty());
+
+    // An agent's block the person removed, then brought back by restoring
+    // the agent's version.
+    let theirs = "# Bot\n\n```commonplace\nreturn mod { view = function() return ui.text(\"bot\") end }\n```\n";
+    ask(
+        &mut provider,
+        &host,
+        "agent",
+        json!({ "create": { "path": "wiki/Bot.md", "text": theirs }, "id": "a" }),
+    );
+    let agents = {
+        let history = provider.vault.as_ref().unwrap().history().unwrap();
+        history.head_oid().unwrap().unwrap()
+    };
+    let before = read(&provider, "wiki/Bot.md");
+    let cut = before.replace(
+        "```commonplace\nreturn mod { view = function() return ui.text(\"bot\") end }\n```\n",
+        "",
+    );
+    ask(
+        &mut provider,
+        &host,
+        "workspace",
+        json!({ "save": { "path": "wiki/Bot.md", "text": cut, "base": before }, "id": "e" }),
+    );
+    super::super::tests::after_typing(&mut provider, &host);
+    assert!(!read(&provider, "wiki/Bot.md").contains("commonplace"));
+    ask(
+        &mut provider,
+        &host,
+        "workspace",
+        json!({ "restore": { "path": "wiki/Bot.md", "oid": agents }, "id": "r" }),
+    );
+    let text = read(&provider, "wiki/Bot.md");
+    assert!(text.contains("commonplace"), "{text}");
+    assert!(runs(&mut provider, &host, &seen, "wiki/Bot.md").is_empty());
+}

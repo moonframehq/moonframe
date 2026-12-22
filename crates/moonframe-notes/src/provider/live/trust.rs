@@ -221,31 +221,43 @@ fn introduced_by_you(history: &crate::History, path: &str, candidates: Vec<Strin
             return Vec::new();
         },
     };
-    let hashes_at = |oid: &str| -> BTreeSet<String> {
-        history
-            .read_note_at(path, oid)
-            .ok()
-            .flatten()
-            .map(|text| {
-                fences(&text)
-                    .iter()
-                    .map(|source| moonframe_core::source_hash(source))
-                    .collect()
-            })
-            .unwrap_or_default()
+    // The note's blocks at `oid`: none when it was not there, `None` when
+    // that cannot be told (unreadable), so nothing is credited on a guess.
+    let hashes_at = |oid: &str| -> Option<BTreeSet<String>> {
+        let text = history.read_note_at(path, oid).ok()?;
+        Some(
+            fences(text.as_deref().unwrap_or_default())
+                .iter()
+                .map(|source| moonframe_core::source_hash(source))
+                .collect(),
+        )
     };
     for entry in log {
         if wanted.is_empty() {
             break;
         }
-        if entry.moved || entry.actor != Some(crate::Actor::You) || !history.believes(&entry.oid) {
+        // A rename brings nothing, and a restore brings back what an
+        // earlier commit wrote, whose author is the one that counts.
+        if entry.moved
+            || is_restore(&entry.message)
+            || entry.actor != Some(crate::Actor::You)
+            || !history.believes(&entry.oid)
+        {
             continue;
         }
-        let after = hashes_at(&entry.oid);
+        let Some(after) = hashes_at(&entry.oid) else {
+            continue;
+        };
         if !wanted.iter().any(|hash| after.contains(hash)) {
             continue;
         }
-        let before = entry.parent.as_deref().map(&hashes_at).unwrap_or_default();
+        let before = match entry.parent.as_deref() {
+            Some(parent) => match hashes_at(parent) {
+                Some(before) => before,
+                None => continue,
+            },
+            None => BTreeSet::new(),
+        };
         let brought: Vec<String> = wanted
             .iter()
             .filter(|hash| after.contains(*hash) && !before.contains(*hash))
@@ -260,6 +272,14 @@ fn introduced_by_you(history: &crate::History, path: &str, candidates: Vec<Strin
         .into_iter()
         .filter(|hash| found.contains(hash))
         .collect()
+}
+
+/// Whether a commit's `message` is a restore's, as the notes provider
+/// writes it: `Restore <note> (<short oid>)`, only ever for a person.
+#[cfg(feature = "history")]
+fn is_restore(message: &str) -> bool {
+    let line = message.lines().next().unwrap_or_default();
+    line.starts_with("Restore ") && line.ends_with(')')
 }
 
 /// Whether the person added (in the app) every copy, anywhere in the
