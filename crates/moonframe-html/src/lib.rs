@@ -25,15 +25,15 @@ mod worker;
 pub use {
     engine::{LiteDocument, render_once},
     limits::{
-        HtmlLimitError, MAX_CLIP_DEPTH, MAX_ELEMENT_COUNT, MAX_ELEMENT_DEPTH, MAX_HTML_BYTES,
-        check_html_limits, html_to_plain_text,
+        HtmlLimitError, MAX_CLIP_DEPTH, MAX_CSS_NESTING, MAX_ELEMENT_COUNT, MAX_ELEMENT_DEPTH,
+        MAX_HTML_BYTES, MAX_START_TAGS, check_html_limits, html_to_plain_text, plain_text_document,
     },
     measure::{FallbackMeasurer, ResolvedFontMetrics, TextMeasurer, primary_font_family},
     resources::{LoadPolicy, Resource, Resources},
     types::{
-        BorderSide, BorderStyle, Borders, Color, Corners, DecodedImage, DisplayList, DrawCommand,
-        FontSpec, GradientStop, ImageId, LayoutStats, LinkHitRect, Rect, RenderError, RenderInput,
-        TextRun,
+        BLOCKED_SCHEMES, BorderSide, BorderStyle, Borders, Color, Corners, DecodedImage,
+        DisplayList, DrawCommand, FontSpec, GradientStop, ImageId, LayoutStats, LinkHitRect,
+        LinkSchemes, Rect, RenderError, RenderInput, TextRun,
     },
     worker::{LayoutResult, LayoutWorker, WakeCallback},
 };
@@ -353,10 +353,19 @@ mod tests {
         for _ in 0..100_000 {
             deep.push_str("</div>");
         }
+        // Past the start-tag bound as well as the depth limit.
         let err = render_once(&input(&deep), Arc::new(FallbackMeasurer));
         assert!(matches!(
             err,
-            Err(RenderError::LimitExceeded(HtmlLimitError::Depth { .. }))
+            Err(RenderError::LimitExceeded(
+                HtmlLimitError::Depth { .. } | HtmlLimitError::Elements { .. }
+            ))
+        ));
+        let mut deep = "<div>".repeat(MAX_ELEMENT_DEPTH + 1);
+        deep.push_str("boom");
+        assert!(matches!(
+            check_html_limits(&deep),
+            Err(HtmlLimitError::Depth { .. })
         ));
 
         // More than MAX_ELEMENT_COUNT flat elements must also be rejected.
@@ -378,6 +387,202 @@ mod tests {
         }
         unclosed_p.push_str("</body></html>");
         assert!(render_once(&input(&unclosed_p), Arc::new(FallbackMeasurer)).is_ok());
+    }
+
+    #[test]
+    fn nesting_the_parser_builds_is_counted_as_the_parser_builds_it() {
+        let depth = |result| matches!(result, Err(HtmlLimitError::Depth { .. }));
+        // `<div/>` opens a div in HTML; only SVG and MathML honour the slash.
+        assert!(depth(check_html_limits(&"<div/>".repeat(16_000))));
+        // `<!-->` and `<!--->` are whole comments, `--!>` ends one.
+        for comment in ["<!-->", "<!--->", "<!-- a --!>"] {
+            let html = format!("{comment}{}", "<div>".repeat(1_000));
+            assert!(depth(check_html_limits(&html)), "{comment}");
+        }
+        // CDATA outside SVG ends at the first `>`.
+        let cdata = format!("<![CDATA[ > {} ]]>", "<div>".repeat(1_000));
+        assert!(depth(check_html_limits(&cdata)));
+        // An HTML tag inside SVG breaks out, so its slash means nothing.
+        let breakout = format!("<svg>{}</svg>", "<div/>".repeat(1_000));
+        assert!(depth(check_html_limits(&breakout)));
+        // Under an SVG <foreignObject> it is HTML again.
+        let foreign = format!("<svg><foreignObject>{}", "<span/>".repeat(1_000));
+        assert!(depth(check_html_limits(&foreign)));
+        // Real SVG and MathML still pass.
+        let icons = format!(
+            "<svg>{}</svg><math><mi/></math>",
+            "<path d='M0 0'/>".repeat(1_000)
+        );
+        assert!(check_html_limits(&icons).is_ok());
+        let comments = "<!-- a --><!----><p>x</p>".repeat(500);
+        assert!(check_html_limits(&comments).is_ok());
+    }
+
+    #[test]
+    fn css_nested_past_the_limit_is_refused_before_litehtml_parses_it() {
+        let nesting = |result| matches!(result, Err(HtmlLimitError::CssNesting { .. }));
+        let sheet = format!("<style>a{{{}}}</style><p>x</p>", "(".repeat(200_000));
+        assert!(nesting(check_html_limits(&sheet)));
+        let attribute = format!(r#"<p style="color:{}">x</p>"#, "[".repeat(200_000));
+        assert!(nesting(check_html_limits(&attribute)));
+        assert!(matches!(
+            render_once(&input(&attribute), Arc::new(FallbackMeasurer)),
+            Err(RenderError::LimitExceeded(
+                HtmlLimitError::CssNesting { .. }
+            ))
+        ));
+        let usual = r#"<style>@media (max-width: 500px) { .a { width: calc(var(--w, calc(1px + 2%))); } }</style><p style="margin:calc((1px + 2px) * 2)">x</p>"#;
+        assert!(check_html_limits(usual).is_ok());
+        // Any case, quoted or not.
+        let unquoted = format!("<p STYLE=color:{}>x</p>", "(".repeat(40));
+        assert!(nesting(check_html_limits(&unquoted)));
+        // Brackets that are no CSS, or nest nothing in it, keep the page.
+        let deep = "(".repeat(200_000);
+        for harmless in [
+            format!(r#"<p title="{deep}">x</p>"#),
+            format!(r#"<style>a::after {{ content: "{deep}"; }} /* {deep} */</style><p>x</p>"#),
+            format!(r#"<p style='content:"{deep}"'>x</p>"#),
+            format!(
+                r#"<style>a\{deep}{{}}</style><p>x</p>"#,
+                deep = r"(\".repeat(1_000)
+            ),
+        ] {
+            assert!(check_html_limits(&harmless).is_ok(), "{}", &harmless[..40]);
+            let laid_out = render_once(&input(&harmless), Arc::new(FallbackMeasurer));
+            assert!(laid_out.is_ok_and(|dl| dl.plain_text().contains('x')));
+        }
+    }
+
+    #[test]
+    fn litehtml_refuses_what_the_scanner_misses_without_recursing() -> Result<(), RenderError> {
+        // Brackets as character references: the scanner reads them as text,
+        // litehtml's CSS parser sees the brackets.
+        let encoded = format!(r#"<p style="color:{}">styled</p>"#, "&#40;".repeat(200_000));
+        assert!(check_html_limits(&encoded).is_ok());
+        let dl = render_once(&input(&encoded), Arc::new(FallbackMeasurer))?;
+        assert!(dl.plain_text().contains("styled"));
+
+        // `</div>` inside a cell closes nothing in HTML (the div is outside
+        // the table's scope), so the tree deepens where the scanner thinks
+        // it does not; litehtml's own depth check refuses it.
+        let scoped = format!(
+            "<p>refused page</p>{}",
+            "<div><table><tr><td></div>".repeat(MAX_ELEMENT_COUNT / 4 - 96)
+        );
+        assert!(check_html_limits(&scoped).is_ok());
+        let worker = LayoutWorker::start(Arc::new(FallbackMeasurer), None)?;
+        assert!(matches!(
+            worker.render_blocking(9, 1, 900, input(&scoped)),
+            Err(RenderError::ParseFailed)
+        ));
+        // The view is shown its plain text, not the page before it.
+        let shown = worker.latest(9).ok_or(RenderError::ParseFailed)?;
+        assert_eq!((shown.revision, shown.doc_key), (1, 900));
+        assert!(shown.display_list.plain_text().contains("refused page"));
+        // A quote opens a value only after `=`: these hide nothing.
+        for tag in [r#"<p a=b">"#, r#"<p =">"#, r#"<p a"b>"#] {
+            let html = format!(r#"{tag}{}"#, "<div>".repeat(1_000));
+            assert!(check_html_limits(&html).is_err(), "{tag}");
+        }
+        // Whatever the scanner reads, `<` and a letter count.
+        let hidden = format!("<!--{}-->", "<b>".repeat(MAX_START_TAGS + 1));
+        assert!(matches!(
+            check_html_limits(&hidden),
+            Err(HtmlLimitError::Elements { .. })
+        ));
+        // Chained, doubling and fallback-heavy custom properties stay bounded.
+        let mut vars = String::from("--v0: 1px;");
+        for n in 1..200 {
+            vars.push_str(&format!("--v{n}: var(--v{}) var(--v{});", n - 1, n - 1));
+        }
+        for n in 0..200 {
+            vars.push_str(&format!(
+                "--f{n}: var(--nope, var(--f{m}, 1px) var(--f{m}, 1px));",
+                m = n + 1
+            ));
+        }
+        let laughs =
+            format!(r#"<p style="{vars} margin: var(--v199); padding: var(--f0)">laughs</p>"#);
+        let dl = render_once(&input(&laughs), Arc::new(FallbackMeasurer))?;
+        assert!(dl.plain_text().contains("laughs"));
+        // `</p>` leaves each `<b>` active, and every `<p>` would clone them
+        // all again: quadratic, unless the list of active ones is bounded.
+        let formatting = (0..MAX_ELEMENT_COUNT / 3 - 100)
+            .map(|n| format!(r#"<p><b class="c{n}"></p>"#))
+            .collect::<String>();
+        assert!(check_html_limits(&formatting).is_ok());
+        let started = Instant::now();
+        let result = worker.render_blocking(9, 2, 901, input(&formatting));
+        assert!(
+            matches!(result, Ok(_) | Err(RenderError::ParseFailed)),
+            "{:?}",
+            result.err()
+        );
+        assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
+        // Stopped before it made a root: refused, not dereferenced.
+        let bangs = "<!>".repeat(270_000);
+        let mut bangs_input = input(&bangs);
+        bangs_input.html = Arc::from(bangs.as_str());
+        assert!(matches!(
+            worker.render_blocking(9, 3, 902, bangs_input),
+            Err(RenderError::ParseFailed | RenderError::LimitExceeded(_))
+        ));
+        // One large attribute cloned with every reconstruction.
+        let big = format!(
+            r#"<b title="{}">{}"#,
+            "x".repeat(1_000_000),
+            "<p>x</p>".repeat(4_000)
+        );
+        let started = Instant::now();
+        let result = worker.render_blocking(9, 4, 903, input(&big));
+        assert!(
+            matches!(result, Ok(_) | Err(RenderError::ParseFailed)),
+            "{:?}",
+            result.err()
+        );
+        assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
+        // A large custom property used by every element.
+        let value = "1px ".repeat(10_000);
+        let many = format!(
+            "<style>:root {{ --big: {value}; }} p {{ margin: var(--big); padding: var(--big); }}</style>{}",
+            "<p>x</p>".repeat(8_000)
+        );
+        let started = Instant::now();
+        let result = worker.render_blocking(9, 5, 904, input(&many));
+        assert!(result.is_ok() || matches!(result, Err(RenderError::ParseFailed)));
+        assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
+        // A long number keeps its text only in repr; it costs its bytes too.
+        let digits = "9".repeat(500_000);
+        let numeric = format!(
+            "<style>:root {{ --n: {digits}px; }} p {{ margin: var(--n); padding: var(--n); }}</style>{}",
+            "<p>x</p>".repeat(8_000)
+        );
+        let started = Instant::now();
+        let result = worker.render_blocking(9, 6, 905, input(&numeric));
+        assert!(result.is_ok() || matches!(result, Err(RenderError::ParseFailed)));
+        assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
+        // A foreign <style> is no raw text: what follows is still counted.
+        let svg_style = format!("<svg><style>{}", "<div>".repeat(1_000));
+        assert!(check_html_limits(&svg_style).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn default_css_sits_beneath_the_documents_own() -> Result<(), RenderError> {
+        let html = r#"<p>plain</p><p style="color:#f00">red</p><style>.own{color:#0f0}</style><p class=own>green</p><a href="https://example.org">link</a>"#;
+        let mut with_defaults = input(html);
+        with_defaults.default_css = Arc::from("html { color: #eee; } a:link { color: #8ab4f8; }");
+        let dl = render_once(&with_defaults, Arc::new(FallbackMeasurer))?;
+        let color_of = |text: &str| {
+            dl.text_runs()
+                .find(|run| run.text.contains(text))
+                .map(|run| run.color)
+        };
+        assert_eq!(color_of("plain"), Some(Color::rgba(0xee, 0xee, 0xee, 255)));
+        assert_eq!(color_of("red"), Some(Color::rgba(0xff, 0, 0, 255)));
+        assert_eq!(color_of("green"), Some(Color::rgba(0, 0xff, 0, 255)));
+        assert_eq!(color_of("link"), Some(Color::rgba(0x8a, 0xb4, 0xf8, 255)));
+        Ok(())
     }
 
     #[test]

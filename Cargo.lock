@@ -8340,6 +8340,8 @@ dependencies = [
  "moonframe-fs",
  "moonframe-git",
  "moonframe-history",
+ "moonframe-html",
+ "moonframe-html-view",
  "moonframe-media",
  "moonframe-mux",
  "moonframe-notes",

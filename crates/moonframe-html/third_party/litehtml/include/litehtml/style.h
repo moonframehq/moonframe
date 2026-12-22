@@ -22,6 +22,9 @@
 
 namespace litehtml
 {
+    // Moonframe: resets the per-document var() budget (style.cpp).
+    void reset_var_budget();
+
     struct invalid
     {
     }; // indicates "not found" condition in style::get_property

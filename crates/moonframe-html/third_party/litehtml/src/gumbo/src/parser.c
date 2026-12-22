@@ -440,6 +440,12 @@ typedef struct GumboInternalParserState {
   // flag appropriately.
   bool _closed_body_tag;
   bool _closed_html_tag;
+
+  // Moonframe: nodes made so far, counted against kGumboMaxNodes.
+  size_t _node_count;
+  // Moonframe: attribute bytes copied into clones, against
+  // kGumboMaxCloneBytes.
+  size_t _clone_bytes;
 } GumboParserState;
 
 static bool token_has_attribute(const GumboToken* token, const char* name) {
@@ -483,7 +489,31 @@ static void set_frameset_not_ok(GumboParser* parser) {
   parser->_parser_state->_frameset_ok = false;
 }
 
+// Moonframe: the most nodes one parse makes (clones of formatting elements
+// included) before it stops and marks its output `truncated`, so memory
+// stays bounded whatever the input asks for.
+#define kGumboMaxNodes 262144
+
+// Moonframe: the most formatting elements active at once after the last
+// scope marker; past it the earliest goes, as Noah's Ark removes the
+// earliest of three identical ones. Each is cloned again wherever the
+// list is reconstructed.
+#define kGumboMaxActiveFormatting 32
+
+// Moonframe: the most attribute bytes clones may copy in one parse. Past
+// it a clone gets empty attributes and the parse stops as over
+// kGumboMaxNodes does.
+#define kGumboMaxCloneBytes (8u << 20)
+
+static void count_node(GumboParser* parser) {
+  // The document node is made before the parser state.
+  if (parser->_parser_state) {
+    parser->_parser_state->_node_count++;
+  }
+}
+
 static GumboNode* create_node(GumboParser* parser, GumboNodeType type) {
+  count_node(parser);
   GumboNode* node = gumbo_parser_allocate(parser, sizeof(GumboNode));
   node->parent = NULL;
   node->index_within_parent = -1;
@@ -511,6 +541,7 @@ static GumboNode* new_document_node(GumboParser* parser) {
 static void output_init(GumboParser* parser) {
   GumboOutput* output = gumbo_parser_allocate(parser, sizeof(GumboOutput));
   output->root = NULL;
+  output->truncated = false;
   output->document = new_document_node(parser);
   parser->_output = output;
   gumbo_init_errors(parser);
@@ -537,6 +568,8 @@ static void parser_state_init(GumboParser* parser) {
   parser_state->_current_token = NULL;
   parser_state->_closed_body_tag = false;
   parser_state->_closed_html_tag = false;
+  parser_state->_node_count = 0;
+  parser_state->_clone_bytes = 0;
   parser->_parser_state = parser_state;
 }
 
@@ -1441,6 +1474,18 @@ static void add_formatting_element(GumboParser* parser, const GumboNode* node) {
     gumbo_vector_remove_at(parser, earliest_identical_element, elements);
   }
 
+  // Moonframe: at most kGumboMaxActiveFormatting after the last marker.
+  if (node != &kActiveFormattingScopeMarker) {
+    int first = elements->length;
+    while (first > 0 &&
+           elements->data[first - 1] != &kActiveFormattingScopeMarker) {
+      --first;
+    }
+    if ((int) elements->length - first >= kGumboMaxActiveFormatting) {
+      gumbo_vector_remove_at(parser, first, elements);
+    }
+  }
+
   gumbo_vector_add(parser, (void*) node, elements);
 }
 
@@ -1460,6 +1505,7 @@ static bool is_open_element(GumboParser* parser, const GumboNode* node) {
 GumboNode* clone_node(
     GumboParser* parser, GumboNode* node, GumboParseFlags reason) {
   assert(node->type == GUMBO_NODE_ELEMENT || node->type == GUMBO_NODE_TEMPLATE);
+  count_node(parser);
   GumboNode* new_node = gumbo_parser_allocate(parser, sizeof(GumboNode));
   *new_node = *node;
   new_node->parent = NULL;
@@ -1478,8 +1524,16 @@ GumboNode* clone_node(
     GumboAttribute* attr =
         gumbo_parser_allocate(parser, sizeof(GumboAttribute));
     *attr = *old_attr;
-    attr->name = gumbo_copy_stringz(parser, old_attr->name);
-    attr->value = gumbo_copy_stringz(parser, old_attr->value);
+    // Moonframe: count what is copied; past the budget copy nothing.
+    parser->_parser_state->_clone_bytes +=
+        strlen(old_attr->name) + strlen(old_attr->value);
+    if (parser->_parser_state->_clone_bytes > kGumboMaxCloneBytes) {
+      attr->name = gumbo_copy_stringz(parser, "");
+      attr->value = gumbo_copy_stringz(parser, "");
+    } else {
+      attr->name = gumbo_copy_stringz(parser, old_attr->name);
+      attr->value = gumbo_copy_stringz(parser, old_attr->value);
+    }
     gumbo_vector_add(parser, attr, &element->attributes);
   }
   return new_node;
@@ -4422,6 +4476,8 @@ GumboOutput* gumbo_parse_with_options(
     const GumboOptions* options, const char* buffer, size_t length) {
   GumboParser parser;
   parser._options = options;
+  // Moonframe: count_node reads it before parser_state_init sets it.
+  parser._parser_state = NULL;
   output_init(&parser);
   gumbo_tokenizer_state_init(&parser, buffer, length);
   parser_state_init(&parser);
@@ -4496,6 +4552,13 @@ GumboOutput* gumbo_parse_with_options(
 
     ++loop_count;
     assert(loop_count < 1000000000);
+
+    // Moonframe: stop once the parse has made too many nodes.
+    if (state->_node_count > kGumboMaxNodes ||
+        state->_clone_bytes > kGumboMaxCloneBytes) {
+      parser._output->truncated = true;
+      break;
+    }
 
   } while ((token.type != GUMBO_TOKEN_EOF || state->_reprocess_current_token) &&
            !(options->stop_on_first_error && has_error));

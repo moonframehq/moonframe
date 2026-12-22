@@ -3810,13 +3810,101 @@ namespace litehtml
     // var( <custom-property-name> , <declaration-value>? )
     // The active dependency path detects cycles without rejecting repeated
     // references to the same variable in independent calculation operands.
-    bool subst_var(css_token_vector& tokens, const html_tag* el, std::set<string_id>& used_vars)
+    // Moonframe: what one property's var() substitution may spend: depth
+    // (values within values, variables within variables), steps (every
+    // evaluation, failed ones and fallbacks included) and tokens inserted
+    // (counted with everything nested in them). Spent is a hard stop that
+    // tries no fallback, so chained variables cannot recurse without bound
+    // and doubling ones, or fallbacks, cannot grow exponentially.
+    static constexpr int    kMaxVarDepth  = 64;
+    static constexpr size_t kMaxVarSteps  = 4096;
+    static constexpr size_t kMaxVarTokens = 16384;
+
+    // Moonframe: what all var() substitution in one document may insert,
+    // so the per-property budget cannot be multiplied by the element count.
+    // Layout runs one document at a time per thread.
+    static constexpr size_t kMaxVarDocTokens = 4 << 20;
+    static thread_local size_t doc_var_tokens = kMaxVarDocTokens;
+
+    void reset_var_budget()
     {
+        doc_var_tokens = kMaxVarDocTokens;
+    }
+
+    // Spends `cost` of the document's budget; false once it is gone.
+    static bool spend_doc_tokens(size_t cost)
+    {
+        if(cost > doc_var_tokens)
+        {
+            doc_var_tokens = 0;
+            return false;
+        }
+        doc_var_tokens -= cost;
+        return true;
+    }
+
+    struct var_budget
+    {
+        size_t steps  = kMaxVarSteps;
+        size_t tokens = kMaxVarTokens;
+        bool   spent  = false;
+
+        bool step()
+        {
+            if(spent || steps == 0)
+            {
+                spent = true;
+                return false;
+            }
+            steps--;
+            return true;
+        }
+    };
+
+    // Moonframe: the tokens in `tokens` and all nested in them, counted
+    // without recursion, stopping at `limit`.
+    static size_t count_tokens(const css_token_vector& tokens, size_t limit)
+    {
+        size_t                                count = 0;
+        std::vector<const css_token_vector*> pending = {&tokens};
+        while(!pending.empty() && count <= limit)
+        {
+            const css_token_vector* list = pending.back();
+            pending.pop_back();
+            count += list->size();
+            for(const auto& tok : *list)
+            {
+                // A long string, name or number costs as its bytes do;
+                // a number keeps its text only in repr.
+                count += (tok.str().size() + tok.repr.size()) / 16;
+                if(!tok.value.empty()) pending.push_back(&tok.value);
+            }
+        }
+        return count;
+    }
+
+    bool subst_var(css_token_vector& tokens, const html_tag* el, std::set<string_id>& used_vars, int depth,
+                   var_budget& budget)
+    {
+        if(depth > kMaxVarDepth || doc_var_tokens == 0)
+        {
+            budget.spent = true;
+        }
+        if(!budget.step())
+        {
+            return false;
+        }
         for(int i = 0; i < static_cast<int>(tokens.size()); i++)
         {
             auto& tok = tokens[i];
             if(tok.type == CV_FUNCTION && lowcase(tok.name()) == "var")
             {
+                // Moonframe: the arguments' copy is charged first.
+                if(!spend_doc_tokens(count_tokens(tok.value, kMaxVarDocTokens)))
+                {
+                    budget.spent = true;
+                    return false;
+                }
                 auto args = tok.value; // copy is intentional
                 remove_whitespace(args);
                 if(!check_var_syntax(args))
@@ -3831,11 +3919,21 @@ namespace litehtml
                 }
                 css_token_vector value;
                 bool             available = el->get_custom_property(name, value);
+                // Moonframe: the copy itself is charged, whatever comes of it.
+                if(available && !spend_doc_tokens(count_tokens(value, kMaxVarDocTokens)))
+                {
+                    budget.spent = true;
+                    return false;
+                }
                 if(available)
                 {
                     used_vars.insert(name);
-                    available = subst_var(value, el, used_vars);
+                    available = subst_var(value, el, used_vars, depth + 1, budget);
                     used_vars.erase(name);
+                }
+                if(budget.spent)
+                {
+                    return false;
                 }
                 if(!available)
                 {
@@ -3845,17 +3943,29 @@ namespace litehtml
                     }
                     remove(args, 0, 2);
                     value = std::move(args);
-                    if(!subst_var(value, el, used_vars))
+                    if(!subst_var(value, el, used_vars, depth + 1, budget))
                     {
                         return false;
                     }
+                }
+                size_t cost = std::max<size_t>(1, count_tokens(value, budget.tokens));
+                if(cost > budget.tokens)
+                {
+                    budget.spent = true;
+                    return false;
+                }
+                budget.tokens -= cost;
+                if(!spend_doc_tokens(cost))
+                {
+                    budget.spent = true;
+                    return false;
                 }
                 remove(tokens, i);
                 insert(tokens, i, value);
                 i += static_cast<int>(value.size()) - 1;
                 continue;
             }
-            if(tok.is_component_value() && !subst_var(tok.value, el, used_vars))
+            if(tok.is_component_value() && !subst_var(tok.value, el, used_vars, depth + 1, budget))
             {
                 return false;
             }
@@ -3866,7 +3976,8 @@ namespace litehtml
     bool subst_vars_(string_id name, css_token_vector& tokens, const html_tag* el)
     {
         std::set<string_id> used_vars = {name};
-        return subst_var(tokens, el, used_vars);
+        var_budget          budget;
+        return subst_var(tokens, el, used_vars, 0, budget);
     }
 
     void style::subst_vars(const html_tag* el)
