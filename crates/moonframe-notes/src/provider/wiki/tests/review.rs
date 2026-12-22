@@ -519,7 +519,7 @@ fn only_saves_of_pages_a_run_holds_are_replayed() {
     let held = root.join(".commonplace/wiki/held");
     fs::create_dir_all(&held).unwrap();
     fs::write(
-        held.join("01A.json"),
+        held.join("01AAAAAAAAAAAAAAAAAAAAAAAA.json"),
         json!({ "path": "notes/Welcome.md", "text": "# Gone\n", "base": null, "automated": false })
             .to_string(),
     )
@@ -542,7 +542,7 @@ fn a_held_save_that_cannot_be_read_is_kept_for_later() {
     drop(provider);
     let held = root.join(".commonplace/wiki/held");
     fs::create_dir_all(&held).unwrap();
-    let file = held.join("01A.json");
+    let file = held.join("01AAAAAAAAAAAAAAAAAAAAAAAA.json");
     fs::write(&file, "{}").unwrap();
     fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
     if fs::read(&file).is_ok() {
@@ -552,4 +552,21 @@ fn a_held_save_that_cannot_be_read_is_kept_for_later() {
     let (_provider, _host, _seen) = start(&root);
     assert!(file.exists());
     fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_held_folder_leading_elsewhere_is_left_alone() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (provider, _host, _seen) = start(&root);
+    drop(provider);
+    let elsewhere = temp.path().join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let theirs = elsewhere.join("01AAAAAAAAAAAAAAAAAAAAAAAA.json");
+    fs::write(&theirs, "not a save").unwrap();
+    fs::create_dir_all(root.join(".commonplace/wiki")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, root.join(".commonplace/wiki/held")).unwrap();
+    let (_provider, _host, _seen) = start(&root);
+    assert!(theirs.exists());
 }
