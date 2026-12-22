@@ -285,6 +285,13 @@ fn native_settings_round_trip_and_persist() {
         "ip_filter_enabled": true, "ip_filter_path": blocklist, "banned_IPs": ["198.51.100.4"],
     }}}));
     assert_eq!(provider.window.error, None);
+    // Undo puts back the engine's own bytes, not the KiB/s it shows.
+    provider.settings_message(&json!({"settings":{"set":{"dl_limit": 512}}}));
+    provider.settings_message(&json!({"settings":{"field":"dl_limit"},"value":"2"}));
+    assert_eq!(provider.window.values["dl_limit"], 2048);
+    provider.settings_message(&json!({"settings":"undo"}));
+    assert_eq!(provider.window.error, None);
+    assert_eq!(provider.window.values["dl_limit"], 512);
     drop(provider);
     let provider = start(&root);
     let values = &provider.window.values;

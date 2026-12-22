@@ -42,8 +42,9 @@ pub(crate) struct Window {
     saved: Vec<String>,
     error: Option<String>,
     /// The engine's "Add torrents stopped", read once per server, for the
-    /// Add dialog's default.
+    /// Add dialog's default; and when a read last failed, to try again.
     add_stopped: Option<(String, bool)>,
+    add_stopped_failed: Option<Instant>,
 }
 
 impl Window {
@@ -114,11 +115,21 @@ impl Provider {
             .as_ref()
             .is_none_or(|(read, _)| *read != url)
         {
-            // Once per server: a failed read counts as off, not retried.
-            let stopped = client
-                .get_json("app/preferences")
-                .is_ok_and(|preferences| add_stopped(&preferences));
-            self.window.add_stopped = Some((url.clone(), stopped));
+            // Once per server; a failed read is tried again a while later,
+            // and until then the Add dialog keeps its own default.
+            if self
+                .window
+                .add_stopped_failed
+                .is_none_or(|at| at.elapsed() >= REREAD)
+            {
+                match client.get_json("app/preferences") {
+                    Ok(preferences) => {
+                        self.window.add_stopped = Some((url.clone(), add_stopped(&preferences)));
+                        self.window.add_stopped_failed = None;
+                    },
+                    Err(_) => self.window.add_stopped_failed = Some(Instant::now()),
+                }
+            }
         }
         if !self.window.open {
             return;
@@ -236,15 +247,15 @@ impl Provider {
             .as_ref()
             .filter(|c| self.connected && c.url() == self.window.url)
             .ok_or_else(|| invalid("Nothing to undo on this server"))?;
-        // What the engine had is checked as if typed: bounds, folders.
-        let mut checked = Map::new();
+        // What the engine had is checked as if typed (bounds, folders,
+        // addresses), then sent exactly as it was: a rate of 512 B/s shows
+        // as 0 KiB/s but goes back as 512.
         for (key, value) in &undo {
             let kind =
                 fields::find(key).ok_or_else(|| invalid("Riptide does not change that setting"))?;
-            let engine = fields::engine_value(client, key, kind, &fields::shown(kind, value))?;
-            checked.insert(key.clone(), engine);
+            fields::engine_value(client, key, kind, &fields::shown(kind, value))?;
         }
-        self.send_settings(checked)?;
+        self.send_settings(undo)?;
         // Undo once: what it replaced is not kept for another.
         self.window.undo = None;
         Ok(())

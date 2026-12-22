@@ -36,6 +36,8 @@ const VERSION: &str = "0.1.0";
 const FINGERPRINT: &str = "-RT0100-";
 /// How often trackers are read for the error flags (each torrent's list).
 const TRACKERS: Duration = Duration::from_secs(10);
+/// How often a blocklist that could not be read is tried again.
+const FILTER_RETRY: Duration = Duration::from_secs(30);
 /// How often changed torrents save their fast-resume data.
 const RESUME: Duration = Duration::from_secs(60);
 
@@ -51,6 +53,8 @@ pub(crate) struct Native {
     saved_at: Instant,
     problems: Vec<String>,
     dormant: bool,
+    /// When the blocklist last could not be read: tried again until it can.
+    filter_failed: Option<Instant>,
 }
 
 impl Native {
@@ -73,6 +77,7 @@ impl Native {
             saved_at: Instant::now(),
             problems: Vec::new(),
             dormant,
+            filter_failed: None,
         };
         native.filter();
         Ok(native)
@@ -82,7 +87,11 @@ impl Native {
     fn filter(&mut self) {
         let (ranges, problem) = self.store.tuning.blocked();
         self.engine.set_ip_filter(&ranges);
-        self.problems.extend(problem);
+        // Said once, not at every retry.
+        if self.filter_failed.is_none() {
+            self.problems.extend(problem.clone());
+        }
+        self.filter_failed = problem.is_some().then(Instant::now);
     }
 
     pub(crate) fn version() -> String {
@@ -119,6 +128,13 @@ impl Native {
 
     /// Keep libtorrent's alerts flowing and its resume data saved.
     fn housekeeping(&mut self) {
+        // Everyone stays blocked until the blocklist can be read again.
+        if self
+            .filter_failed
+            .is_some_and(|at| at.elapsed() >= FILTER_RETRY)
+        {
+            self.filter();
+        }
         self.problems.extend(self.engine.poll());
         let excess = self.problems.len().saturating_sub(20);
         self.problems.drain(..excess);
