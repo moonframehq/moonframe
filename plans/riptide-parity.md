@@ -79,12 +79,11 @@ alternative ones in preferences).
   `torrents/setDownloadLimit`.
 - Share limits by ratio, seeding time and inactive seeding time, each
   "global", "none" or its own value, and the action on reaching them
-  (stop, remove, remove with files, super seeding):
+  (stop or super seeding; never remove):
   `torrents/setShareLimits` plus the preferences for the global ones.
   The tracker rules in `policies.rs` stay in charge of hit-and-run: a
-  share-limit action that would stop or remove a torrent still under a
-  tracker's minimum is refused, with the reason, and the Removal review
-  shows it.
+  share-limit action that would stop a torrent still under a tracker's
+  minimum is refused, with the reason shown in the Fix list.
 - Sequential download and first and last pieces first, both toggles on
   an existing torrent: `torrents/toggleSequentialDownload`,
   `torrents/toggleFirstLastPiecePrio`. The Add dialog gets the second
