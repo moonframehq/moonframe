@@ -531,3 +531,25 @@ fn only_saves_of_pages_a_run_holds_are_replayed() {
     );
     assert!(!held.read_dir().unwrap().any(|_| true));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_held_save_that_cannot_be_read_is_kept_for_later() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (provider, _host, _seen) = start(&root);
+    drop(provider);
+    let held = root.join(".commonplace/wiki/held");
+    fs::create_dir_all(&held).unwrap();
+    let file = held.join("01A.json");
+    fs::write(&file, "{}").unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(&file).is_ok() {
+        // Running as root: nothing is unreadable.
+        return;
+    }
+    let (_provider, _host, _seen) = start(&root);
+    assert!(file.exists());
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+}

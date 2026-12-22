@@ -61,11 +61,16 @@ pub(super) fn write_kept(vault: &mut VaultSession) {
     files.sort();
     let stamp = super::super::actions::stamp();
     for file in files {
-        // Only what `keep` writes: a plain file, for a page a run holds.
+        // Only what `keep` writes: a plain file, for a page a run holds. One
+        // that cannot be read now is left for the next opening; one read and
+        // found to be something else is dropped.
         let plain = fs::symlink_metadata(&file).is_ok_and(|meta| meta.is_file());
-        let held = fs::read(&file)
+        let Ok(bytes) = fs::read(&file) else {
+            tracing::warn!(target: "commonplace", file = %file.display(), "a save kept at quit could not be read; left for later");
+            continue;
+        };
+        let held = serde_json::from_slice::<Held>(&bytes)
             .ok()
-            .and_then(|bytes| serde_json::from_slice::<Held>(&bytes).ok())
             .filter(|held| plain && crate::wiki::agent_writes(&held.path));
         let Some(held) = held else {
             tracing::warn!(target: "commonplace", file = %file.display(), "not a save kept at quit; left out");
