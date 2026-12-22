@@ -23,12 +23,13 @@ image                        = { features = ["gif", "jpeg", "png", "webp"], work
 kuchikiki.workspace          = true
 linkify.workspace            = true
 moonframe                    = { default-features = false, features = ["acp", "browser", "chat", "dock", "markdown", "status-item", "studio", "updates"], path = "../../../../crates/moonframe" }
+moonframe-html.workspace     = true
+moonframe-html-view.workspace = true
 moonmail-calendar.workspace  = true
 moonmail-core.workspace      = true
 moonmail-crypto.workspace    = true
 moonmail-mime.workspace      = true
 moonmail-network.workspace   = true
-moonmail-render.workspace    = true
 moonmail-search.workspace    = true
 moonmail-store.workspace     = true
 open.workspace               = true

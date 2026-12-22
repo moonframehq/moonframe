@@ -1,0 +1,18 @@
+[package]
+description            = "A GPUI view for moonframe-html: paints its display list with selection, copy, link clicks and the app's theme, laid out off the UI thread"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-html-view"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[dependencies]
+futures.workspace        = true
+gpui-kit.workspace       = true
+image.workspace          = true
+moonframe-html.workspace = true
+
+[lints]
+workspace = true
