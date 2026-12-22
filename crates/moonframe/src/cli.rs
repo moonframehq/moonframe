@@ -204,7 +204,12 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         },
     };
     #[cfg(all(
-        any(feature = "diagram", feature = "tracks", feature = "fs"),
+        any(
+            feature = "diagram",
+            feature = "tracks",
+            feature = "fs",
+            feature = "location"
+        ),
         any(feature = "acp", feature = "chat")
     ))]
     crate::mcp::offer();

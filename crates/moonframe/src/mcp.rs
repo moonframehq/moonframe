@@ -6,8 +6,14 @@
 //!   moonframe mcp diagrams [--dir FOLDER] [--agent NAME] [--run ID]
 //!   moonframe mcp edit [--dir FOLDER] [--agent NAME]
 //!   moonframe mcp cabinet --dir FOLDER --token TOKEN
+//!   moonframe mcp location --socket PATH
 
-#[cfg(any(feature = "diagram", feature = "tracks", feature = "fs"))]
+#[cfg(any(
+    feature = "diagram",
+    feature = "tracks",
+    feature = "fs",
+    feature = "location"
+))]
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -91,11 +97,31 @@ fn run(words: &[String]) -> ExitCode {
                 },
             }
         },
+        #[cfg(feature = "location")]
+        Some("location") => {
+            let (Some("--socket"), Some(socket), None) = (
+                words.next().map(String::as_str),
+                words.next().map(PathBuf::from),
+                words.next(),
+            ) else {
+                eprintln!("moonframe mcp location: takes `--socket PATH`");
+                return ExitCode::from(2);
+            };
+            let (input, output) = (std::io::stdin(), std::io::stdout());
+            match moonframe_location::mcp::serve(&socket, input.lock(), output.lock()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("moonframe mcp location: {e}");
+                    ExitCode::FAILURE
+                },
+            }
+        },
         other => {
             let has: Vec<&str> = [
                 (cfg!(feature = "diagram"), "diagrams"),
                 (cfg!(feature = "tracks"), "edit"),
                 (cfg!(feature = "fs"), "cabinet"),
+                (cfg!(feature = "location"), "location"),
             ]
             .into_iter()
             .filter_map(|(on, name)| on.then_some(name))
@@ -117,13 +143,19 @@ fn run(words: &[String]) -> ExitCode {
 /// The MCP servers to offer each agent session, `acp`'s runs and `chat`'s
 /// chats alike, as ACP's `mcpServers` lists a stdio server: this
 /// executable serving `diagrams` into the folder the `diagrams` provider
-/// reads, and `edit` through the folder the `edit` provider answers.
+/// reads, `edit` through the folder the `edit` provider answers, and
+/// `location` where the app has that provider.
 #[cfg(all(
-    any(feature = "diagram", feature = "tracks", feature = "fs"),
+    any(
+        feature = "diagram",
+        feature = "tracks",
+        feature = "fs",
+        feature = "location"
+    ),
     any(feature = "acp", feature = "chat")
 ))]
 pub(crate) fn offer() {
-    #[cfg(any(feature = "diagram", feature = "tracks"))]
+    #[cfg(any(feature = "diagram", feature = "tracks", feature = "location"))]
     moonframe_providers::mcp::offer(|| {
         let Ok(exe) = std::env::current_exe() else {
             return Vec::new();
@@ -144,6 +176,16 @@ pub(crate) fn offer() {
             "args": ["mcp", "edit", "--dir", moonframe_edits::mailbox::current_dir(), "--agent", "{agent}"],
             "env": [],
         }));
+        // Only in an app that has the `location` provider, and can answer.
+        #[cfg(feature = "location")]
+        if let Some(socket) = moonframe_location::socket() {
+            servers.push(serde_json::json!({
+                "name": "moonframe-location",
+                "command": exe,
+                "args": ["mcp", "location", "--socket", socket],
+                "env": [],
+            }));
+        }
         servers
     });
     #[cfg(feature = "fs")]

@@ -299,6 +299,14 @@ if [ "$id" = dev.moonframe.app.moonwave ]; then
     mv "$manifest.tmp" "$manifest"
 fi
 
+# An app that ships the `location` provider: what macOS says as it asks.
+location_usage=
+if [ -n "$(find "$bundle/Contents/Resources" -path '*/providers/location/provider.toml' -print -quit)" ]; then
+    location_usage="
+    <key>NSLocationUsageDescription</key><string>$title uses where you are when its agent needs it, such as to start a trip from here.</string>
+    <key>NSLocationWhenInUseUsageDescription</key><string>$title uses where you are when its agent needs it, such as to start a trip from here.</string>"
+fi
+
 cat > "$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -315,7 +323,7 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSMicrophoneUsageDescription</key><string>$title listens only while you dictate.</string>
-    <key>NSSpeechRecognitionUsageDescription</key><string>$title turns what you dictate into text on this Mac.</string>$urls$audio_usage
+    <key>NSSpeechRecognitionUsageDescription</key><string>$title turns what you dictate into text on this Mac.</string>$urls$audio_usage$location_usage
 </dict>
 </plist>
 PLIST

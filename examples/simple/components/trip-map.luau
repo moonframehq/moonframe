@@ -99,6 +99,7 @@ return component {
 				travel = if #props.stops > 1 then props.travel or "car" else nil,
 				selected = state.stop,
 				routed = { leg = true },
+				zoom = 11,
 				grow = true,
 			},
 			#rows > 0 and ui.column {

@@ -8342,6 +8342,7 @@ dependencies = [
  "moonframe-history",
  "moonframe-html",
  "moonframe-html-view",
+ "moonframe-location",
  "moonframe-media",
  "moonframe-mux",
  "moonframe-notes",
@@ -8693,6 +8694,20 @@ dependencies = [
  "cxx-build",
  "pkg-config",
  "sha1_smol",
+]
+
+[[package]]
+name = "moonframe-location"
+version = "1.10.0"
+dependencies = [
+ "dispatch2",
+ "moonframe-core",
+ "moonframe-providers",
+ "objc2 0.6.5",
+ "objc2-core-location 0.3.2",
+ "objc2-foundation 0.3.2",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
