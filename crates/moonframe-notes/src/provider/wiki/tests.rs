@@ -16,6 +16,7 @@ use {
 // keep-sorted start
 mod brief;
 mod review;
+mod spelling;
 // keep-sorted end
 
 const DAY: &str = "2026-12-21";

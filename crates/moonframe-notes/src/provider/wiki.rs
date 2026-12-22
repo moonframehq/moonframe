@@ -51,13 +51,16 @@ use {
     },
 };
 
+// keep-sorted start
 mod brief;
 mod file_back;
-pub(super) mod held;
 mod spelling;
+mod view;
+// keep-sorted end
+
+pub(super) mod held;
 #[cfg(test)]
 mod tests;
-mod view;
 
 pub(super) use view::view;
 
@@ -352,8 +355,8 @@ fn settle(
             wiki::agent_writes(path) && (crate::is_note(path) || briefing::is_html_any(path))
         })
         .collect();
-    let mut spellings = spelling::Spellings::new(vault.root(), history, head)?;
-    let dirty = match &mut spellings {
+    let spellings = spelling::Spellings::new(vault.root(), history, head)?;
+    let dirty = match &spellings {
         Some(spellings) => spellings.recorded(dirty)?,
         None => dirty,
     };
@@ -369,10 +372,18 @@ fn settle(
         }
         // A briefing's HTML is its companion's: a person's when that is.
         let theirs = briefing::is_html_any(&path)
-            && brief::theirs(history, head, spellings.as_mut(), &path)?;
-        if theirs && before.is_none() {
+            && brief::theirs(history, head, spellings.as_ref(), &path)?;
+        // A new HTML spelt otherwise than `.html` may open a person's
+        // companion's pair on some disk: never taken as the agent's.
+        let misnamed = briefing::is_html_any(&path) && !briefing::is_html(&path);
+        if (theirs || misnamed) && before.is_none() {
             if let Some(after) = &after {
-                brief::keep_aside(vault, id, &path, after, warnings)?;
+                let why = if theirs {
+                    "its companion is the person's"
+                } else {
+                    "a briefing's HTML is named `.html`"
+                };
+                brief::keep_aside(vault, id, &path, after, why, warnings)?;
             }
             continue;
         }

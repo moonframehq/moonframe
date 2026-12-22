@@ -2,12 +2,16 @@
 //! `wiki/Page.md` opens `wiki/page.md`, an NFD name its NFC twin. A run
 //! that writes a page under another spelling than history holds it by
 //! changes that page, so it is judged as that page, by its recorded name.
-//! Which recorded path a name opens is asked of the disk (the same file),
-//! not worked out from the name: no folding of ours matches every disk's.
+//! Which recorded path a name opens is asked of the disk (the same file,
+//! never through a link), as well as worked out from the name.
 
 use {
     crate::{Error, History},
-    std::{collections::HashMap, fs, path::Path},
+    std::{
+        collections::{HashMap, HashSet},
+        fs,
+        path::Path,
+    },
     unicode_normalization::UnicodeNormalization,
 };
 
@@ -15,22 +19,25 @@ use {
 /// disk opens.
 pub(super) struct Spellings<'a> {
     root: &'a Path,
-    held: Vec<String>,
-    /// Each held path's file on disk, read once when first needed.
-    files: Option<HashMap<(u64, u64), String>>,
+    held: HashSet<String>,
 }
 
-/// `path` folded for a disk the file identity cannot be asked of.
+/// `path` folded as a case-insensitive, normalizing disk may: decomposed,
+/// cased up then down (`ß` and `ẞ` as `ss`), composed again.
 fn folded(path: &str) -> String {
-    path.nfc().collect::<String>().to_lowercase()
+    let cased = path.nfd().collect::<String>().to_uppercase().to_lowercase();
+    cased.nfc().collect()
 }
 
-/// The file `path` under `root` opens: its device and inode.
+/// The one file `path` under `root` names: its device and inode, when it
+/// is a plain file or folder (not a link) with no other name (a hard link
+/// is another page, not another spelling of one).
 #[cfg(unix)]
 fn file_of(root: &Path, path: &str) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
-    let meta = fs::metadata(root.join(path)).ok()?;
-    Some((meta.dev(), meta.ino()))
+    let meta = fs::symlink_metadata(root.join(path)).ok()?;
+    let plain = meta.is_dir() || (meta.is_file() && meta.nlink() == 1);
+    plain.then(|| (meta.dev(), meta.ino()))
 }
 
 #[cfg(not(unix))]
@@ -50,27 +57,21 @@ impl<'a> Spellings<'a> {
         };
         Ok(Some(Self {
             root,
-            held: history.paths_at(head)?,
-            files: None,
+            held: history.paths_at(head)?.into_iter().collect(),
         }))
     }
 
-    /// The held path that is the file `path` opens on disk, when there is
-    /// one under another name.
-    fn same_file(&mut self, path: &str) -> Option<String> {
-        let file = file_of(self.root, path)?;
-        let (root, held) = (self.root, &self.held);
-        let files = self.files.get_or_insert_with(|| {
-            held.iter()
-                .filter_map(|known| Some((file_of(root, known)?, known.clone())))
-                .collect()
-        });
-        files.get(&file).filter(|known| *known != path).cloned()
+    /// Each held path's file as the disk has it now.
+    fn files(&self) -> HashMap<(u64, u64), &str> {
+        self.held
+            .iter()
+            .filter_map(|known| Some((file_of(self.root, known)?, known.as_str())))
+            .collect()
     }
 
-    /// The held paths a disk may take for `path`: itself, the one it opens
-    /// on disk, and (for a disk that cannot be asked) the same name folded.
-    pub(super) fn of(&mut self, path: &str) -> Vec<String> {
+    /// The held paths a disk may take for `path`: itself, any of the same
+    /// folded name, and the one it opens on disk now.
+    pub(super) fn of(&self, path: &str) -> Vec<String> {
         let want = folded(path);
         let mut out: Vec<String> = self
             .held
@@ -78,30 +79,35 @@ impl<'a> Spellings<'a> {
             .filter(|known| folded(known) == want)
             .cloned()
             .collect();
-        if let Some(known) = self.same_file(path)
-            && !out.contains(&known)
+        if let Some(file) = file_of(self.root, path)
+            && let Some(known) = self.files().get(&file)
+            && !out.iter().any(|held| held == known)
         {
-            out.push(known);
+            out.push((*known).to_string());
         }
         out
     }
 
     /// The run's changed `paths`, each by the name history holds it under:
-    /// one the commit does not hold, that is on disk a file it holds under
-    /// another name, is that page, and every part of its name on disk is
-    /// made the recorded one again, so it is judged (and taken back) as the
-    /// page it changed, never as a new one. A name the disk will not take
-    /// back fails the run rather than leave the agent's for the sweep.
-    pub(super) fn recorded(&mut self, paths: Vec<String>) -> Result<Vec<String>, Error> {
+    /// one the commit does not hold, that is on disk the very file it holds
+    /// under another name, is that page, and every part of its name on disk
+    /// is made the recorded one again, so it is judged (and taken back) as
+    /// the page it changed, never as a new one. A name the disk will not
+    /// take back fails the run rather than leave the agent's for the sweep.
+    pub(super) fn recorded(&self, paths: Vec<String>) -> Result<Vec<String>, Error> {
+        let files = self.files();
         let mut out: Vec<String> = Vec::with_capacity(paths.len());
         for path in paths {
-            let path = if self.held.contains(&path) {
-                path
-            } else if let Some(known) = self.same_file(&path) {
-                respell(self.root, &known)?;
-                known
-            } else {
-                path
+            let known = (!self.held.contains(&path))
+                .then(|| file_of(self.root, &path))
+                .flatten()
+                .and_then(|file| files.get(&file).copied());
+            let path = match known {
+                Some(known) => {
+                    respell(self.root, known)?;
+                    known.to_string()
+                },
+                None => path,
             };
             if !out.contains(&path) {
                 out.push(path);
@@ -112,32 +118,38 @@ impl<'a> Spellings<'a> {
 }
 
 /// Names each part of `known` under `root` on disk as `known` spells it:
-/// the entry each part opens is renamed when spelt otherwise, then checked.
+/// a part spelt otherwise is the entry that is the same plain file or
+/// folder (links are never followed), renamed, then checked.
 fn respell(root: &Path, known: &str) -> Result<(), Error> {
+    let fail = |why: &str| Error::Invalid(format!("{known}: {why}"));
     let mut parent = root.to_path_buf();
     for part in known.split('/') {
         let want = parent.join(part);
-        let file = fs::metadata(&want)?;
-        let mut found = None;
-        for entry in fs::read_dir(&parent)? {
-            let entry = entry?;
-            if same(&fs::metadata(entry.path())?, &file) {
-                found = Some(entry.file_name());
-                break;
-            }
+        let target = fs::symlink_metadata(&want)?;
+        if target.file_type().is_symlink() {
+            return Err(fail("a link on the way"));
         }
-        let Some(name) = found else {
-            return Err(Error::Invalid(format!("{known}: not found on disk")));
-        };
-        if name.to_str() != Some(part) {
-            fs::rename(parent.join(&name), &want)?;
-            let renamed = fs::read_dir(&parent)?
+        let names: Vec<_> = fs::read_dir(&parent)?.filter_map(Result::ok).collect();
+        let spelt = names
+            .iter()
+            .any(|entry| entry.file_name().to_str() == Some(part));
+        if !spelt {
+            let found = names.iter().find(|entry| {
+                entry
+                    .metadata()
+                    .is_ok_and(|meta| !meta.file_type().is_symlink() && same(&meta, &target))
+            });
+            let Some(entry) = found else {
+                return Err(fail("not found on disk"));
+            };
+            fs::rename(entry.path(), &want)?;
+            let now: Vec<_> = fs::read_dir(&parent)?
                 .filter_map(Result::ok)
-                .any(|entry| entry.file_name().to_str() == Some(part));
-            if !renamed {
-                return Err(Error::Invalid(format!(
-                    "{known}: the disk keeps another spelling of it"
-                )));
+                .map(|entry| entry.file_name())
+                .collect();
+            let renamed = now.iter().any(|name| name.to_str() == Some(part));
+            if !renamed || now.contains(&entry.file_name()) {
+                return Err(fail("the disk keeps another spelling of it"));
             }
         }
         parent = want;

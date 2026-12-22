@@ -29,7 +29,7 @@ pub(super) fn place(vault: &VaultSession, op: &str, title: &str, today: &str) ->
 pub(super) fn theirs(
     history: &History,
     head: &Option<String>,
-    spellings: Option<&mut Spellings<'_>>,
+    spellings: Option<&Spellings<'_>>,
     path: &str,
 ) -> Result<bool, Error> {
     let (Some(companion), Some(head), Some(spellings)) =
@@ -48,20 +48,19 @@ pub(super) fn theirs(
     Ok(false)
 }
 
-/// Takes back the briefing HTML `path` a run made beside a person's
-/// companion, and keeps the agent's `text` as a proposal of run `id`.
+/// Takes back the briefing HTML `path` a run made that is not the agent's
+/// to keep (`why`), and keeps its `text` as a proposal of run `id`.
 pub(super) fn keep_aside(
     vault: &VaultSession,
     id: &str,
     path: &str,
     text: &str,
+    why: &str,
     warnings: &mut Vec<String>,
 ) -> Result<(), Error> {
     fs::remove_file(crate::vault_file(vault.root(), path)?)?;
-    let why = "The agent's briefing, kept aside: its companion is marked `owner: human`";
-    proposals::propose_at(vault.root(), path, text, None, why, BY, Some(id))?;
-    warnings.push(format!(
-        "{path}: kept as a proposal, its companion is the person's"
-    ));
+    let reason = format!("The agent's briefing, kept aside: {why}");
+    proposals::propose_at(vault.root(), path, text, None, &reason, BY, Some(id))?;
+    warnings.push(format!("{path}: kept as a proposal, {why}"));
     Ok(())
 }
