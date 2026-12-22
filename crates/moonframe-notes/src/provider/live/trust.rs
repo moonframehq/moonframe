@@ -221,10 +221,11 @@ fn introduced_by_you(history: &crate::History, path: &str, candidates: Vec<Strin
             return Vec::new();
         },
     };
-    // The note's blocks at `oid`: none when it was not there, `None` when
-    // that cannot be told (unreadable), so nothing is credited on a guess.
-    let hashes_at = |oid: &str| -> Option<BTreeSet<String>> {
-        let text = history.read_note_at(path, oid).ok()?;
+    // The note's blocks at `oid`, read at the path the log followed it to:
+    // none when no file is there, `None` when it cannot be read, so
+    // nothing is credited on a guess.
+    let hashes_at = |oid: &str, at: &str| -> Option<BTreeSet<String>> {
+        let text = history.read(oid, at).ok()?;
         Some(
             fences(text.as_deref().unwrap_or_default())
                 .iter()
@@ -236,23 +237,22 @@ fn introduced_by_you(history: &crate::History, path: &str, candidates: Vec<Strin
         if wanted.is_empty() {
             break;
         }
-        // A rename brings nothing, and a restore brings back what an
-        // earlier commit wrote, whose author is the one that counts.
+        let at = entry.path.as_deref().unwrap_or(path);
         if entry.moved
-            || is_restore(&entry.message)
+            || !typed(&entry.message, at)
             || entry.actor != Some(crate::Actor::You)
             || !history.believes(&entry.oid)
         {
             continue;
         }
-        let Some(after) = hashes_at(&entry.oid) else {
+        let Some(after) = hashes_at(&entry.oid, at) else {
             continue;
         };
         if !wanted.iter().any(|hash| after.contains(hash)) {
             continue;
         }
         let before = match entry.parent.as_deref() {
-            Some(parent) => match hashes_at(parent) {
+            Some(parent) => match hashes_at(parent, at) {
                 Some(before) => before,
                 None => continue,
             },
@@ -274,12 +274,17 @@ fn introduced_by_you(history: &crate::History, path: &str, candidates: Vec<Strin
         .collect()
 }
 
-/// Whether a commit's `message` is a restore's, as the notes provider
-/// writes it: `Restore <note> (<short oid>)`, only ever for a person.
+/// Whether a commit's `message` is the one the notes provider gives what
+/// the person typed or made at `path` (`Edit <note>`, `Create <note>`):
+/// a restore, an accepted proposal or wiki run, or a conflict copy saved
+/// beside another note carries text the person did not write there.
 #[cfg(feature = "history")]
-fn is_restore(message: &str) -> bool {
+pub(super) fn typed(message: &str, path: &str) -> bool {
     let line = message.lines().next().unwrap_or_default();
-    line.starts_with("Restore ") && line.ends_with(')')
+    let note = crate::stem(path);
+    [format!("Edit {note}"), format!("Create {note}")]
+        .iter()
+        .any(|made| line == made)
 }
 
 /// Whether the person added (in the app) every copy, anywhere in the

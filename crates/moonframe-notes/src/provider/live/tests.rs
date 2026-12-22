@@ -520,3 +520,66 @@ fn a_block_merged_into_or_restored_by_a_persons_save_waits_for_run() {
     assert!(text.contains("commonplace"), "{text}");
     assert!(runs(&mut provider, &host, &seen, "wiki/Bot.md").is_empty());
 }
+
+/// A conflict copy saved beside a note holds text the person did not write
+/// there: an outside edit's block in either side waits for Run.
+#[test]
+fn a_block_in_a_conflict_copy_waits_for_run() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (host, seen) = host_with(
+        &root,
+        json!({ "writers": ["workspace"], "editors": ["workspace"] }),
+    );
+    let mut provider = Provider::default();
+    provider.start(&host).unwrap();
+    wait_ready(&mut provider, &host, &seen);
+    ask(
+        &mut provider,
+        &host,
+        "workspace",
+        json!({ "create": { "path": "notes/Plain.md", "text": "# Plain\n\nA line.\n" }, "id": "c" }),
+    );
+    let vault = provider.vault.as_ref().unwrap();
+    let mine = vault.read("notes/Plain.md").unwrap();
+    let block = "```commonplace\nreturn mod { view = function() return ui.text(\"in\") end }\n```";
+    std::fs::write(
+        root.join("notes/Plain.md"),
+        mine.replace("A line.", block),
+    )
+    .unwrap();
+    ask(
+        &mut provider,
+        &host,
+        "workspace",
+        json!({ "save": { "path": "notes/Plain.md", "text": mine.replace("A line.", "Another."), "base": mine }, "id": "s" }),
+    );
+    super::super::tests::after_typing(&mut provider, &host);
+    let saved = last(&seen, "workspace", |msg| msg["reply"] == "s").unwrap();
+    assert_eq!(saved["outcome"], "conflict", "{saved}");
+    let copy = saved["copy"].as_str().unwrap().to_string();
+    let mut seen_block = false;
+    for path in ["notes/Plain.md", copy.as_str()] {
+        let text = provider.vault.as_ref().unwrap().read(path).unwrap();
+        if text.contains("ui.text(\"in\")") {
+            seen_block = true;
+            assert!(runs(&mut provider, &host, &seen, path).is_empty(), "{path}");
+        }
+    }
+    assert!(seen_block);
+}
+
+#[cfg(feature = "history")]
+#[test]
+fn only_the_persons_edits_and_creates_bring_blocks_in() {
+    use super::trust::typed;
+    assert!(typed("Edit Plain", "notes/Plain.md"));
+    assert!(typed("Create Plain", "notes/Plain.md"));
+    assert!(!typed(
+        "Edit Plain",
+        "notes/Plain (conflict 2026-12-22 0941).md"
+    ));
+    assert!(!typed("Restore Plain (abc1234)", "notes/Plain.md"));
+    assert!(!typed("Accept proposal for Plain", "notes/Plain.md"));
+    assert!(!typed("Accept file back: Plain", "notes/Plain.md"));
+}
