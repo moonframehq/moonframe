@@ -433,6 +433,12 @@ mod tests {
             last_obs.is_some(),
             "expected Rune interactive pick observation"
         );
+        assert!(crate::launch::agent::has_pick_for_test());
+        window.update(|ui, _| {
+            ui.inspect_for(SHELL);
+            ui.answer_pick(None);
+        });
+        assert!(!crate::launch::agent::has_pick_for_test());
         crate::launch::agent::clear_pick_for_test();
 
         assert_eq!(

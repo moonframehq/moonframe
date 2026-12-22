@@ -70,6 +70,7 @@ pub(super) struct ActiveThresholdReview {
 pub(super) enum ActiveReview {
     Layout(Box<ActiveLayoutReview>),
     Threshold(Box<ActiveThresholdReview>),
+    Weight(Box<super::review::inspector::Pending>),
 }
 
 pub(super) struct ArchivedReceipt {
@@ -97,6 +98,8 @@ pub(super) struct HostState {
     pub(super) archived: Vec<ArchivedReceipt>,
     pub(super) layout_inverse: Option<(LayoutGrant, PathBuf, String)>,
     pub(super) threshold_inverse: Option<(ThresholdMode, PathBuf, String)>,
+    pub(super) weight: Option<super::review::inspector::Offer>,
+    pub(super) last_weight: Option<Value>,
     #[cfg(unix)]
     socket_guard: Option<SocketCleanup>,
 }
@@ -112,6 +115,8 @@ impl HostState {
             archived: Vec::new(),
             layout_inverse: None,
             threshold_inverse: None,
+            weight: None,
+            last_weight: None,
             #[cfg(unix)]
             socket_guard: None,
         }
@@ -132,6 +137,11 @@ impl HostState {
             return;
         };
         let (proposal_id, revision) = match active {
+            ActiveReview::Weight(mut r) => {
+                r.archive(state);
+                self.last_weight = Some(r.receipt());
+                return;
+            },
             ActiveReview::Layout(mut r) => {
                 r.controller.reject();
                 if let Some(inv) = r.undo_backup.take() {
