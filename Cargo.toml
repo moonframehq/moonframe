@@ -276,6 +276,8 @@ windows-sys = { default-features = false, features = ["Win32_Foundation", "Win32
 # wry that renders under GPUI.
 wry        = { default-features = false, package = "lb-wry", version = "=0.53.3" }
 yaml-rust2 = "0.13"
+# A chat exported whole (moonframe-chat).
+zip = { default-features = false, features = ["deflate-flate2-zlib-rs"], version = "9.10" }
 
 # What only the apps in apps/ use, theirs to add to. An app asks for a
 # crate's extra features itself, so none reaches the framework's builds.

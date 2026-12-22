@@ -6,6 +6,7 @@
 -- `tab.props` says. The chat is the shell's, not the window's, so a window
 -- that breaks never takes away the means to mend it.
 
+local chat_export = use "chat-export"
 local icon_button = use "icon-button"
 local simple_chat = use "simple-chat"
 local window_frame = use "window-frame"
@@ -343,6 +344,7 @@ return mod<<State>> {
 				title and ui.text { title, size = "small", tone = "muted", truncate = true },
 				ui.spacer(),
 				there and state.alone and icon_button { icon = "panel-left", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
+				chat and not state.history and chat_export { id = `export-{chat.n}`, chat = chat.chat, title = title_of(app, chat), mac = app.window.platform == "macos" },
 				icon_button { icon = "history", size = "small", tooltip = "Earlier chats (⌘Y)", active = state.history, msg = "history" },
 				icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },
 			},

@@ -46,6 +46,7 @@
 //!   installed agent while the chat is idle (a new chat offers them all).
 //! - `{ resume = chat }` starts an ended chat again on its agent session;
 //!   `{ close = chat }` ends its program and forgets it.
+//! - `{ export = chat, note?, title?, to?, show? }` zips all of it (see `export`).
 //! - `{ focus = chat }` (anyone): the chat a view shows, whose transcript
 //!   is shared whole; the others share their last few entries.
 //! - Anything else looks for agents again and publishes.
@@ -67,6 +68,7 @@
 // keep-sorted start
 mod asks;
 mod commands;
+mod export;
 mod offers;
 mod output;
 #[cfg(unix)]
@@ -441,6 +443,13 @@ impl Chats {
                 .start_chat(host, owner, message)
                 .map(|(chat, cwd)| Some(json!({ "chat": chat, "cwd": cwd }))),
             "resume" => self.resume(host, owner, text("resume").unwrap_or_default()),
+            "export" => export::start(
+                &self.state,
+                host,
+                (from, owner),
+                text("export").unwrap_or_default(),
+                message,
+            ),
             "close" => self.close(host, owner, text("close").unwrap_or_default()),
             _ => {
                 let id = commands::chat_of(action, message).unwrap_or_default();
