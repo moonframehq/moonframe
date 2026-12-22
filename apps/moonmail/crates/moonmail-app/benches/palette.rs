@@ -33,7 +33,10 @@ fn open_workspace() -> Workspace {
         "mail",
         Data::map([
             ("layout", Data::String("mail".into())),
-            ("keymap", Data::map([("platform", Data::String("macOS".into()))])),
+            (
+                "keymap",
+                Data::map([("platform", Data::String("macOS".into()))]),
+            ),
         ]),
     );
     workspace
