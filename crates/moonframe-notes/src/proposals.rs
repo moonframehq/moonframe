@@ -84,6 +84,32 @@ fn proposals_dir(root: &Path) -> PathBuf {
     root.join(STATE).join(FOLDER)
 }
 
+/// Refuses when `.commonplace`, its `proposals` folder or run `run`'s
+/// folder is anything but a plain folder: a link could lead out of the
+/// vault, taking a note's text with it.
+fn plain_folders(root: &Path, run: Option<&str>) -> Result<(), Error> {
+    let mut at = root.join(STATE);
+    let mut parts = vec![FOLDER];
+    parts.extend(run);
+    for (n, part) in std::iter::once("").chain(parts).enumerate() {
+        if n > 0 {
+            at.push(part);
+        }
+        match fs::symlink_metadata(&at) {
+            Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
+                return Err(Error::Invalid(format!(
+                    "{} is not a plain folder",
+                    at.display()
+                )));
+            },
+            Ok(_) => {},
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
+}
+
 /// Every pending proposal in the vault at `root` with its file, `run`'s
 /// only when given, oldest first. The app's own session (which is no
 /// [`Vault`]) reads and applies them through this and [`propose_at`].
@@ -93,12 +119,14 @@ pub(crate) fn proposal_files(
 ) -> Result<Vec<(PathBuf, Proposal)>, Error> {
     let dir = proposals_dir(root);
     let mut out = Vec::new();
+    plain_folders(root, run.map(safe).transpose()?)?;
     match run {
         Some(run) => read_folder(&dir.join(safe(run)?), &mut out)?,
         None => {
             read_folder(&dir, &mut out)?;
             if let Ok(entries) = fs::read_dir(&dir) {
                 for entry in entries.filter_map(Result::ok) {
+                    // `file_type` does not follow links: a linked run is skipped.
                     if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                         read_folder(&entry.path(), &mut out)?;
                     }
@@ -137,7 +165,10 @@ pub(crate) fn propose_at(
         Some(run) => proposals_dir(root).join(run),
         None => proposals_dir(root),
     };
+    plain_folders(root, run)?;
     fs::create_dir_all(&dir)?;
+    // Made just now: checked again, against a link put in its place.
+    plain_folders(root, run)?;
     let json = serde_json::to_string_pretty(&proposal)
         .map_err(|error| Error::Invalid(error.to_string()))?;
     crate::write::atomic_write(&dir.join(format!("{}.json", proposal.id)), json.as_bytes())?;

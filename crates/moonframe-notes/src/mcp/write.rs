@@ -107,10 +107,15 @@ impl Server {
         if text.len() as u64 > MAX_FILE {
             return Err(format!("too large: a note holds at most {MAX_FILE} bytes"));
         }
+        let message = args
+            .optional("message")
+            .map(|message| one_line(&message))
+            .filter(|message| !message.is_empty());
         let Some(current) = current else {
+            let message = message.unwrap_or_else(|| format!("Create {}", stem(path)));
             let created = self
                 .vault
-                .create_as(path, text, Actor::Assistant)
+                .create_committed(path, text, Actor::Assistant, &message)
                 .map_err(|e| e.to_string())?;
             let hash = digest(&created);
             self.remember(path, &created);
@@ -142,11 +147,7 @@ impl Server {
         locks
             .check_edit(path, &current, landing)
             .map_err(|e| format!("{e}: the person wrote that; propose_edit to change it"))?;
-        let message = args
-            .optional("message")
-            .map(|message| one_line(&message))
-            .filter(|message| !message.is_empty())
-            .unwrap_or_else(|| format!("Edit {}", stem(path)));
+        let message = message.unwrap_or_else(|| format!("Edit {}", stem(path)));
         let stamp = chrono::Local::now().format("%Y-%m-%d %H%M").to_string();
         let saved = self
             .vault
@@ -175,16 +176,23 @@ impl Server {
         let reason = args.text("reason")?;
         let (current, owner) = self.owned(path)?;
         match owner {
-            Owner::Llm => return Err(format!("{path} is yours: change it with write")),
+            // A page of yours holding the person's words is changed by
+            // proposal where `write` refuses to rewrite them.
+            Owner::Llm if current.is_some() => {},
+            Owner::Llm => return Err(format!("{path} is new and yours: create it with write")),
             Owner::Source if current.is_some() => {
                 return Err(format!("{path} is a source: sources in raw/ never change"));
             },
             Owner::Source => return Err(format!("{path} is new in raw/: add it with write")),
             Owner::Human => {},
         }
+        // The text the proposal starts from must be what the agent read, so
+        // accepting it later merges the person's edits made since.
         let base = match (&current, args.optional("hash")) {
             (Some(current), Some(hash)) => Some(self.base(path, current, &hash)?),
-            (Some(current), None) => Some(current.clone()),
+            (Some(_), None) => {
+                return Err(format!("{path} exists: read it and pass its `hash`"));
+            },
             (None, _) => None,
         };
         if base.as_deref() == Some(text) {
