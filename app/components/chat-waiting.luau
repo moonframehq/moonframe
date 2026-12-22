@@ -1,6 +1,6 @@
 -- What waits on the user above an agent's composer: the agent's plan
--- (folded to "Plan 2/5 · current item"), its permission questions with
--- the agent's options, questions with choices in full, guests' prompts to
+-- (folded to "Plan 2/5 · current item"), its permission questions one at a
+-- time with the agent's options, questions with choices in full, guests' prompts to
 -- allow or deny, and the prompts queued behind the running turn: each can
 -- be taken back or sent now (steered into the turn when the agent can),
 -- and those held after a Stop wait for one or the other.
@@ -29,6 +29,7 @@ local function marked(icon: any, text: any): any
 	return ui.row {
 		gap = "small",
 		align = "start",
+		shrink = false,
 		ui.row { class = "chat-waiting-mark", icon },
 		ui.column { grow = true, text },
 	}
@@ -55,6 +56,7 @@ local function plan_strip(plan: any, props: Props): any
 	return ui.column {
 		class = "chat-waiting-plan",
 		gap = "small",
+		shrink = false,
 		ui.row {
 			gap = "small",
 			align = "center",
@@ -67,7 +69,8 @@ local function plan_strip(plan: any, props: Props): any
 	}
 end
 
-local function permission_card(permission: any, props: Props): any
+-- `more` is how many questions come after this one.
+local function permission_card(permission: any, more: number, props: Props): any
 	if permission.question then
 		return chat_question { id = `q-{props.chat or "chat"}-{permission.id}`, permission = permission }
 	end
@@ -80,6 +83,7 @@ local function permission_card(permission: any, props: Props): any
 			table.insert(buttons, ui.column {
 				class = "chat-waiting-answer",
 				self_align = "stretch",
+				shrink = false,
 				msg = msg,
 				ui.text { option.name, size = "small", wrap = true },
 			})
@@ -96,6 +100,7 @@ local function permission_card(permission: any, props: Props): any
 	return ui.column {
 		class = "chat-waiting-permission",
 		gap = "small",
+		shrink = false,
 		marked(
 			ui.icon { name = if guest then "user" else "shield", size = "small", class = "chat-waiting-permission-icon" },
 			ui.text {
@@ -108,8 +113,9 @@ local function permission_card(permission: any, props: Props): any
 		not guest and permission.tool and permission.tool ~= permission.title
 			and ui.text { permission.tool, size = "small", class = "chat-waiting-permission-tool", wrap = true },
 		if long
-			then ui.column { gap = "small", align = "start", table.unpack(buttons) }
-			else ui.row { gap = "small", wrap = true, table.unpack(buttons) },
+			then ui.column { gap = "small", align = "start", shrink = false, table.unpack(buttons) }
+			else ui.row { gap = "small", wrap = true, shrink = false, table.unpack(buttons) },
+		more > 0 and ui.text { `{more} more after this`, size = "small", tone = "muted" },
 	}
 end
 
@@ -136,6 +142,7 @@ local function queued_row(queued: any, view: any): any
 		state = if queued.held then "held" else nil,
 		gap = "small",
 		align = "center",
+		shrink = false,
 		ui.icon { name = if queued.steered then "arrow-right" else "clock", size = "small" },
 		label and ui.text { label, size = "small", weight = "medium" },
 		queued.guest and ui.text { queued.guest, size = "small", tone = "muted" },
@@ -207,8 +214,10 @@ return component {
 		if plan then
 			table.insert(children, plan)
 		end
-		for _, permission in view.permissions or {} do
-			table.insert(children, permission_card(permission, props))
+		-- One question at a time: a few at once fill a small chat.
+		local permissions = view.permissions or {}
+		if permissions[1] then
+			table.insert(children, permission_card(permissions[1], #permissions - 1, props))
 		end
 		for _, queued in view.queue or {} do
 			table.insert(children, queued_row(queued, view))
@@ -216,6 +225,7 @@ return component {
 		if #children == 0 then
 			return nil
 		end
-		return ui.column { class = "chat-waiting", table.unpack(children) }
+		-- Where even that is too high, it scrolls and the composer stays whole.
+		return ui.column { class = "chat-waiting", scroll = true, table.unpack(children) }
 	end,
 }
