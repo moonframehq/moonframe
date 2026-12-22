@@ -204,7 +204,9 @@ mod history_journal {
             }
             // Skip the first snapshot of an existing vault (whoever it is
             // credited to: it is not that day's work) and journal self-updates.
-            if entry.message == crate::history::INITIAL_MESSAGE
+            // The snapshot is the root commit: a later commit carrying its
+            // message, such as an agent's, is still that day's work.
+            if (entry.parent.is_none() && entry.message == crate::history::INITIAL_MESSAGE)
                 || (entry.actor == Some(Actor::Seed) && entry.message.starts_with("Journal for "))
             {
                 continue;

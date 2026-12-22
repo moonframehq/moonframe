@@ -532,6 +532,8 @@ fn create_private_dir_all(path: &Path) -> Result<()> {
 }
 
 fn set_private_file(path: &Path) -> Result<()> {
+    #[cfg(not(unix))]
+    let _ = path;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -541,6 +543,8 @@ fn set_private_file(path: &Path) -> Result<()> {
 }
 
 fn sync_directory(path: &Path) -> Result<()> {
+    #[cfg(not(unix))]
+    let _ = path;
     #[cfg(unix)]
     File::open(path)?.sync_all()?;
     Ok(())

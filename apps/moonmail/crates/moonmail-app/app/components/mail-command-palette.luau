@@ -58,14 +58,17 @@ return component {
 				})
 			end
 		end
+		local total_rows = #rows + (if q ~= "" then 1 else 0)
+		local list_height = math.min(300, math.max(1, total_rows) * 37 + 12)
 		return ui.overlay {
 			open = state.zen_palette == true,
 			dismiss = "zen-close-overlays",
 			place = "top",
 			backdrop = true,
 			width = 560,
+			class = "zen-palette",
 			keys = { escape = "zen-close-overlays" },
-			content = ui.column { shrink = false, gap = "none", class = "zen-palette", style = { margin = { 72, 0, 0, 0 } },
+			content = ui.column { shrink = false, gap = "none",
 				ui.row { align = "center", shrink = false, class = "zen-palette-input-row",
 					ui.icon { name = "search", style = { font_size = 15, color = "muted-foreground" } },
 					ui.input {
@@ -81,7 +84,7 @@ return component {
 					},
 					kcap("Esc"),
 				},
-				ui.column { scroll = true, style = { padding = 6, gap = 1, height = 300 },
+				ui.column { scroll = true, style = { padding = 6, gap = 1, height = list_height },
 					if q ~= "" then
 						ui.row {
 							height = 36, shrink = false, align = "center", class = "zen-palette-row", selected = true, cursor = "pointer",

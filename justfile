@@ -132,6 +132,12 @@ idlebench *args:
     cargo build --quiet --release -p moonframe-app --features profiler
     python3 -B scripts/idlebench.py {{args}}
 
+# What an app's Luau views cost per message, publication and frame, as
+# medians over several launches; run on both versions of a view change.
+viewbench *args:
+    cargo build --quiet --release -p moonframe-app
+    python3 -B scripts/viewbench.py {{args}}
+
 # Browse reusable patterns in their own app, alongside the app being built.
 patterns:
     python3 scripts/patterns-data.py
