@@ -1,0 +1,382 @@
+//! The app as its own agents manage it: what mods offer them (`agents` in a
+//! `mod { ... }`), through `moonframe mcp app`, an MCP server each agent
+//! session is given.
+//!
+//! - `look`: what each mod offers and tells, or one mod's view as roles and
+//!   names, each element with a `ref`;
+//! - `act`: a click, typing, a key or a choice in such a view;
+//! - `run`: a mod's command. One that `asks` waits for the user's yes in a
+//!   dialog of the app's own, which says what it is about, however much the
+//!   agent may do unasked.
+//!
+//! An agent asks before each tool as its mode says; the chat provider's
+//! `builds` spares the user that. The server is a program of the agent's, so it asks the running app over a
+//! socket. A mod that offers nothing is out of reach, whatever is asked.
+
+use {
+    crate::{
+        app::{Chosen, Which, Windows},
+        paths,
+    },
+    gpui_kit::PromptLevel,
+    moonframe_core::{AgentOffer, Data, ViewAct, agent_mod},
+    moonframe_providers::mcp::{
+        socket::{self, Listening},
+        stdio::Server,
+    },
+    serde::Deserialize,
+    serde_json::{Value, json},
+    std::{
+        fmt::Write as _,
+        io::{BufRead, Write},
+        path::{Path, PathBuf},
+        sync::{Mutex, mpsc},
+        time::{Duration, Instant},
+    },
+};
+
+/// The server's name, which prefixes its tools' in an agent's questions.
+pub(crate) const SERVER: &str = "moonframe-app";
+/// How long the window has for each step of a call.
+const WAIT: Duration = Duration::from_secs(5);
+/// How long the user has to answer, and how long after a no they are left
+/// alone.
+const ANSWERS: Duration = Duration::from_secs(10 * 60);
+const AGAIN: Duration = Duration::from_secs(10);
+/// Most characters of a question.
+const MAX_QUESTION: usize = 300;
+/// Most bytes of what one mod tells.
+const MAX_TOLD: usize = 32 * 1024;
+
+/// Kept for the life of the app; the next launch takes its name over.
+static LISTENING: Mutex<Option<Listening>> = Mutex::new(None);
+
+/// Where this app's agents ask it: the same at every launch, as chats, and
+/// the tools in them, outlive the app.
+pub(crate) fn address() -> PathBuf {
+    use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+    let mut hasher = DefaultHasher::new();
+    paths::user_folder().or_else(paths::user).hash(&mut hasher);
+    moonframe_providers::profile().hash(&mut hasher);
+    // The system's temporary folder is the user's own on a Mac, and the
+    // socket opens for the user alone anywhere.
+    std::env::temp_dir().join(format!("moonframe-app-{:016x}.sock", hasher.finish()))
+}
+
+/// Answers agents from now on, on threads of its own. Another run of the
+/// same app that answers them already keeps doing so, such as the one the
+/// user has open while a variant or a picture of it is drawn.
+pub(crate) fn listen(windows: Windows) {
+    let start = move || {
+        if socket::answers(&address()) {
+            tracing::info!("another run of this app answers its agents");
+            return;
+        }
+        match socket::serve(&address(), "agents", move |line| {
+            answer(&windows, line).to_string()
+        }) {
+            Ok(listening) => {
+                if let Ok(mut kept) = LISTENING.lock() {
+                    *kept = Some(listening);
+                }
+            },
+            Err(error) => tracing::warn!("agents cannot manage the app: {error}"),
+        }
+    };
+    if let Err(error) = std::thread::Builder::new()
+        .name("agents-start".to_owned())
+        .spawn(start)
+    {
+        tracing::warn!("agents cannot manage the app: {error}");
+    }
+}
+
+/// One call of a tool, as the server passes it on.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "tool", content = "args", rename_all = "snake_case")]
+enum Asked {
+    Act(Act),
+    Look {
+        #[serde(default, rename = "mod")]
+        name: Option<String>,
+    },
+    Run(Run),
+}
+
+#[derive(Debug, Deserialize)]
+struct Act {
+    #[serde(rename = "mod")]
+    name: String,
+    #[serde(rename = "ref")]
+    reference: String,
+    action: String,
+    #[serde(default)]
+    value: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Run {
+    /// The mod whose command it is: the app's own when it names none.
+    #[serde(default, rename = "mod")]
+    name: Option<String>,
+    command: String,
+    #[serde(default)]
+    value: Option<String>,
+}
+
+fn answer(windows: &Windows, line: &str) -> Value {
+    let told = serde_json::from_str::<Asked>(line)
+        .map_err(|error| error.to_string())
+        .and_then(|asked| match asked {
+            Asked::Look { name: None } => offers(windows),
+            Asked::Look { name: Some(name) } => look(windows, Which::Showing(name.clone()), name),
+            Asked::Act(asked) => act(windows, asked),
+            Asked::Run(asked) => run(windows, asked),
+        });
+    match told {
+        Ok(text) => json!({ "text": text }),
+        Err(error) => json!({ "error": error }),
+    }
+}
+
+/// What every mod offers, in words.
+fn offers(windows: &Windows) -> Result<String, String> {
+    let (offers, _) = windows.on(Which::Front, WAIT, |app, _, _| Ok(app.agent_offers()))?;
+    if offers.is_empty() {
+        return Ok("This app offers agents nothing to manage.".to_owned());
+    }
+    Ok(offers.iter().map(described).collect::<Vec<_>>().join("\n"))
+}
+
+fn described(offer: &AgentOffer) -> String {
+    let mut text = format!("# {}\n", offer.name);
+    if offer.view {
+        text.push_str("Its view: `look` at this mod, then `act` on it.\n");
+    }
+    for command in &offer.commands {
+        let _ = write!(text, "- run `{}`", command.name);
+        if let Some(value) = &command.value {
+            let _ = write!(text, ", value: {value}");
+        }
+        let _ = write!(text, ". {}", command.about);
+        text.push_str(if command.asks {
+            " The app asks the user first.\n"
+        } else {
+            "\n"
+        });
+    }
+    match &offer.tells {
+        Ok(Data::Nil) => {},
+        Ok(told) => {
+            let told = moonframe_providers::to_json(told).to_string();
+            if told.len() > MAX_TOLD {
+                text.push_str("Now: more than fits here.\n");
+            } else {
+                let _ = writeln!(text, "Now: {told}");
+            }
+        },
+        Err(error) => {
+            let _ = writeln!(text, "It could not tell how it is: {error}");
+        },
+    }
+    text
+}
+
+/// The view of the mod `asked`, and what the mod reports wrong.
+fn look(windows: &Windows, which: Which, asked: String) -> Result<String, String> {
+    let (text, _) = windows.on(which, WAIT, move |app, _, cx| {
+        let (name, may) = app.agent_view(&asked)?;
+        let tree = app.read_view(&name, &|owner: &str| may.contains(agent_mod(owner)), cx)?;
+        let mut text = tree.lines();
+        for problem in app.view_problems(&tree.owners) {
+            let _ = writeln!(text, "Problem: {problem}");
+        }
+        Ok(text)
+    })?;
+    Ok(text)
+}
+
+fn act(windows: &Windows, asked: Act) -> Result<String, String> {
+    let act = ViewAct::named(&asked.action, asked.value)?;
+    let name = asked.name.clone();
+    let ((), window) = windows.on(
+        Which::Showing(asked.name.clone()),
+        WAIT,
+        move |app, window, cx| {
+            let (name, may) = app.agent_view(&asked.name)?;
+            let reach = |owner: &str| may.contains(agent_mod(owner));
+            app.act_on_view(&name, &reach, &asked.reference, &act, window, cx)
+        },
+    )?;
+    // In a turn of its own, after what the act set off.
+    look(windows, Which::At(window), name)
+}
+
+fn run(windows: &Windows, asked: Run) -> Result<String, String> {
+    let name = asked
+        .name
+        .unwrap_or_else(|| moonframe_core::SHELL.to_owned());
+    let (command, value) = (asked.command, asked.value);
+    let (of, about, with) = (name.clone(), command.clone(), value.clone());
+    let (question, window) = windows.on(Which::Front, WAIT, move |app, _, _| {
+        Ok(app.agent_question(&of, &about, with.as_deref()))
+    })?;
+    let asks = question.is_some();
+    if let Some((question, about)) = question {
+        confirmed(windows, window, &question, about)?;
+    }
+    let of = name.clone();
+    windows.on(Which::At(window), WAIT, move |app, _, cx| {
+        app.run_for_agent(&name, &command, value.as_deref(), asks, cx)
+    })?;
+    let (offers, _) = windows.on(Which::At(window), WAIT, |app, _, _| Ok(app.agent_offers()))?;
+    let told = offers.iter().find(|offer| offer.name == of);
+    Ok(told.map_or_else(
+        || "Done.".to_owned(),
+        |offer| format!("Done.\n{}", described(offer)),
+    ))
+}
+
+/// Asks the user `question` over their window: an error unless they say
+/// yes. One at a time, and not again right after a no, so an agent cannot
+/// hold them in a loop of dialogs.
+fn confirmed(
+    windows: &Windows,
+    window: Chosen,
+    question: &str,
+    about: String,
+) -> Result<(), String> {
+    static REFUSED: Mutex<Option<Instant>> = Mutex::new(None);
+    let Ok(mut refused) = REFUSED.try_lock() else {
+        return Err("the user is being asked something else: wait for their answer".to_owned());
+    };
+    if refused.is_some_and(|at| at.elapsed() < AGAIN) {
+        return Err("the user just said no: talk with them first".to_owned());
+    }
+    let question: String = question.chars().take(MAX_QUESTION).collect();
+    let (tell, told) = mpsc::channel();
+    windows.on(Which::At(window), WAIT, move |_, window, cx| {
+        let detail = format!("The agent in a chat asks for this. {about}");
+        let answers = &["Yes", "No"];
+        let answer = window.prompt(PromptLevel::Warning, &question, Some(&detail), answers, cx);
+        cx.spawn(async move |_, _| {
+            let _ = tell.send(answer.await.ok() == Some(0));
+        })
+        .detach();
+        Ok(())
+    })?;
+    if told.recv_timeout(ANSWERS).unwrap_or(false) {
+        return Ok(());
+    }
+    *refused = Some(Instant::now());
+    Err("the user said no".to_owned())
+}
+
+/// `moonframe mcp app --socket PATH`: the server, until `input` ends.
+pub(crate) fn serve(path: &Path, input: impl BufRead, output: impl Write) -> std::io::Result<()> {
+    let server = Server {
+        name: SERVER,
+        version: env!("CARGO_PKG_VERSION"),
+        tools: tools(),
+    };
+    server.serve(input, output, |tool, args| {
+        let args = if args.is_null() {
+            json!({})
+        } else {
+            args.clone()
+        };
+        let line = json!({ "tool": tool, "args": args }).to_string();
+        let told = socket::ask(path, &line).map_err(|_| "the app is not open".to_owned())?;
+        let told: Value =
+            serde_json::from_str(&told).map_err(|_| "the app gave no answer".to_owned())?;
+        match (told["text"].as_str(), told["error"].as_str()) {
+            (Some(text), _) => Ok(text.to_owned()),
+            (_, error) => Err(error.unwrap_or("the app gave no answer").to_owned()),
+        }
+    })
+}
+
+fn tools() -> Value {
+    let text = |about: &str| json!({ "type": "string", "description": about });
+    let command = json!({
+        "type": "object",
+        "properties": {
+            "command": text("Its name, as `look` lists it"),
+            "value": text("What the command takes, when it says it takes something"),
+            "mod": text("The mod whose command it is; the app's own when left out"),
+        },
+        "required": ["command"],
+    });
+    json!([
+        {
+            "name": "look",
+            "description": "What you can manage in the desktop app you run in, when the user asks for something in the app itself (its chats, panels, or the window beside you) or you want to see what they see. Without `mod`: each part of the app that lets you, its commands, and how it is now. With `mod`: what that part shows, one element a line, each with a [ref] for `act`.",
+            "inputSchema": { "type": "object", "properties": { "mod": text("The part to look at, as the list names it") } },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false },
+        },
+        {
+            "name": "act",
+            "description": "Do to an element of the app what the user would: click it, fill a field, press a key on it, or select an option by its name. Answers with how that part then looks.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "mod": text("The part it is in"),
+                    "ref": text("The element's [ref], from `look`"),
+                    "action": { "type": "string", "enum": ["click", "fill", "press", "select"] },
+                    "value": text("The text to fill, the key to press (`enter`, `cmd-k`), or the option to select"),
+                },
+                "required": ["mod", "ref", "action"],
+            },
+            "annotations": { "readOnlyHint": false, "openWorldHint": false },
+        },
+        {
+            "name": "run",
+            "description": "Run one of the app's commands that `look` lists. For one that deletes, sends or spends the app asks the user itself, so call it only when they asked for it, and the answer may take a while. Answers with how the app then is.",
+            "inputSchema": command,
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+        },
+    ])
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_tool_is_one_the_app_answers() {
+        for tool in tools().as_array().unwrap() {
+            let name = tool["name"].as_str().unwrap();
+            let args = json!({ "mod": "m", "ref": "e0", "action": "click", "command": "c" });
+            let line = json!({ "tool": name, "args": args }).to_string();
+            assert!(serde_json::from_str::<Asked>(&line).is_ok(), "{name}");
+        }
+        let look = json!({ "tool": "look", "args": {} }).to_string();
+        assert!(serde_json::from_str::<Asked>(&look).is_ok());
+    }
+
+    #[test]
+    fn an_offer_says_which_commands_ask_the_user() {
+        let command = |name: &str, asks: bool| moonframe_core::AgentCommand {
+            name: name.to_owned(),
+            about: format!("Does {name}."),
+            msg: Data::Nil,
+            value: asks.then(|| "which one".to_owned()),
+            asks,
+        };
+        let text = described(&AgentOffer {
+            name: "shell".to_owned(),
+            view: true,
+            commands: vec![command("add", false), command("clear", true)],
+            tells: Ok(Data::map([("count", 2.into())])),
+        });
+        assert!(text.contains("- run `add`. Does add."), "{text}");
+        assert!(
+            text.contains(
+                "- run `clear`, value: which one. Does clear. The app asks the user first."
+            ),
+            "{text}"
+        );
+        assert!(text.contains(r#"Now: {"count":2}"#), "{text}");
+    }
+}

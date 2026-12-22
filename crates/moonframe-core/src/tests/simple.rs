@@ -274,3 +274,59 @@ end }"#,
     assert_eq!(ids[0], ids[2]);
     assert_ne!(ids[0], ids[1]);
 }
+
+#[test]
+fn an_agent_manages_the_chats_but_never_what_it_may_do() {
+    let (_user, mut ws) = simple(&[]);
+    ws.set_host(
+        "chat",
+        service(&[("a", "/mods/window-1"), ("b", "/mods/window-2")]),
+    );
+    let told = |ws: &Workspace| {
+        let shell = ws.agent_offers().remove(0);
+        assert_eq!((shell.name.as_str(), shell.view), (SHELL, false));
+        shell.tells.unwrap()
+    };
+    let listed = |ws: &Workspace| match told(ws).get("chats") {
+        Some(Data::List(chats)) => chats.to_vec(),
+        other => panic!("{other:?}"),
+    };
+    let shown = |ws: &Workspace| {
+        let chats = listed(ws);
+        let mut shown = chats
+            .iter()
+            .filter(|chat| chat.get("shown") == Some(&true.into()))
+            .map(|chat| chat.get("id").unwrap().clone());
+        shown.next()
+    };
+    let run = |ws: &mut Workspace, command: &str, value: Option<&str>, asked: bool| {
+        let (to, msg) = ws.agent_command(SHELL, command, value, asked)?;
+        ws.send(&to, &to, msg);
+        Ok::<_, String>(ws.take_outbox())
+    };
+    assert_eq!(shown(&ws), None);
+    run(&mut ws, "show_chat", Some("2:b"), false).unwrap();
+    assert_eq!(shown(&ws), Some("2:b".into()));
+    // Once more is the same chat, not another row for it.
+    run(&mut ws, "show_chat", Some("2:b"), false).unwrap();
+    assert_eq!(listed(&ws).len(), 2);
+    let sent = run(&mut ws, "set_model", Some("opus"), true).unwrap();
+    assert_eq!(sent[0].2.get("chat"), Some(&"b".into()));
+    assert_eq!(sent[0].2.get("setting"), Some(&"model".into()));
+    // What ends a chat, or spends more, waits for the user.
+    for command in ["delete_chat", "set_model", "set_effort"] {
+        assert!(
+            run(&mut ws, command, Some("2:b"), false).is_err(),
+            "{command}"
+        );
+    }
+    let sent = run(&mut ws, "delete_chat", Some("2:b"), true).unwrap();
+    assert_eq!(sent[0].2.get("close"), Some(&"b".into()));
+    assert_eq!(shown(&ws), None);
+    // Nothing answers its questions or changes how much it may do.
+    for command in ["answer", "mode", "set_mode", "auto_accept"] {
+        assert!(run(&mut ws, command, Some("x"), true).is_err(), "{command}");
+    }
+    assert!(ws.agent_view(SHELL).is_err());
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}

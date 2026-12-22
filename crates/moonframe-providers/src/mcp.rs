@@ -3,6 +3,11 @@
 //! its agents, such as `moonframe mcp diagrams`. One list, set once at
 //! launch, read as each session starts.
 
+// keep-sorted start
+pub mod socket;
+pub mod stdio;
+// keep-sorted end
+
 use {serde_json::Value, std::sync::Mutex};
 
 /// What lists the servers, as ACP's `session/new` lists them

@@ -1850,7 +1850,7 @@ Rules that trip agents up:
 - The keys allowed on the `mod { }` table are only `init`, `update`, `view`,
   `region`, `order`, `title`, `styles`, `subscribe` (see "Topics"), `tab`
   (see "Tabs"), `guarded` (no other mod may message it, nor the
-  components it draws) and `window`, plus `menus` and `about` in `main.luau` only
+  components it draws), `agents` (see "Agents that manage the app") and `window`, plus `menus` and `about` in `main.luau` only
   (see "Menus and About"). In `main.luau`, `window` is the main window's
   frame (see "Window and title bar"); in another mod it is the size of the
   mod's own window, `window = { size = { width, height }, min_size = {
@@ -2529,6 +2529,41 @@ return mod {
   elsewhere.
 - The app's name in the menu bar is its title (`title` in moonframe.toml);
   menus and keys change when the shell reloads.
+
+## Agents that manage the app
+
+An agent the app runs (`app.acp`, `app.chat`) can do what the user can, where
+a mod says so with `agents`. It gets three tools: `look`, `act` and
+`run`. Give every mod that shows or does something this field, so "hide
+the sidebar" or "tick the first one" works by asking:
+
+```lua
+return mod {
+	agents = {
+		view = true,     -- it reads what the mod shows, and clicks and fills it
+		commands = {     -- each sends `msg` to this mod's `update`
+			{ name = "new_note", about = "Start an empty note.", msg = "new" },
+			-- `value` says what to pass; it arrives as `{ msg = "open", value = text }`
+			{ name = "open_note", about = "Show a note.", msg = "open", value = "a note's `id` in `notes`" },
+			{ name = "delete_note", about = "Delete a note for good.", msg = "delete", value = "a note's `id`", asks = true },
+		},
+		-- What it should know to choose: plain data, with the ids commands take.
+		tells = function(state, app) return { notes = state.titles } end,
+		-- What the user is asked before a command with `asks`.
+		question = function(state, app, command, id) return `Delete "{state.titles[id]}"?` end,
+	},
+	...
+}
+```
+
+- `agents = true` alone is `{ view = true }`: enough for a mod whose controls
+  have labels. Commands are for what takes several clicks or has no control.
+- `asks = true` for what deletes, sends or spends: the app shows the user a
+  dialog first, whatever the agent may do unasked.
+- Unset, agents can't touch the mod. Leave it unset for one that shows an
+  agent's questions or sets how much it may do, or it would answer itself; such
+  a mod is `guarded`, and may offer commands but not its view.
+- What another mod draws inside this one is that mod's to offer.
 
 ## Words in the user's language
 

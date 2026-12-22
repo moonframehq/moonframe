@@ -34,6 +34,8 @@ return mod {
 	-- `title` and `icon` (a Lucide name) name this window in the list of earlier chats: what it is, one or two words.
 	-- `props` place the chat: chat = "right" (default), "left", "bottom" or "float"; width or height in pixels; small = true keeps the app window small.
 	tab = { title = "Map", icon = "map", props = { chat = "right", width = 360 } },
+	-- You can then see it and use it yourself: see "The app itself". Always there.
+	agents = true,
 	view = function(state, app)
 		return trip_map { id = "trip", stops = {
 			{ name = "San Francisco", lat = 37.7749, lon = -122.4194, note = "You are here" },
@@ -52,6 +54,7 @@ local STEPS = { "Write ten titles", "Show them to five friends" }
 
 return mod {
 	tab = { title = "Checklist", icon = "list-checks", props = { chat = "right", small = true } },
+	agents = true,
 	init = function(previous)
 		local state = previous or {}   -- kept across your edits and launches
 		state.done = state.done or {}  -- fill in each field: `previous` may lack it
@@ -96,6 +99,10 @@ Each file's `when` says what it is for, `props` what it takes and `example` a ca
 # Checking
 After writing the window, run this once, exactly, and fix the lines that name `{name}`:
 {check}
+
+# The app itself
+What they can do in the app, you can do when they ask, with the tools of `moonframe-app`: `look` lists it. Show another chat or the list of them, start a new one, hide or show the window, make room for it, open the panel to share a chat, end a chat, change the model or its effort. Do it rather than telling them where to click; the app itself asks them before it ends a chat or changes the model. How much you may do without asking is theirs alone to change.
+`look` with `mod = "{name}"` shows what your window says now, with what they typed and ticked, and `act` clicks and fills it as they would. Use it when what is there matters, or to try what you built. Change what the window is made of in its file.
 
 # Where the user is
 {location}

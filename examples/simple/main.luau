@@ -110,6 +110,71 @@ local function all_chats(state: State, app: any): { any }
 	return chats
 end
 
+-- What the chat's agent can do for the user besides its own window (the
+-- brief in components/simple-chat says how). How much an agent may do
+-- unasked, and the answers to its questions, are not here: those stay the
+-- user's.
+local COMMANDS: { AgentCommand } = {
+	{ name = "new_chat", about = "Show a new, empty chat. This one goes on in the list.", msg = "new" },
+	{ name = "show_chat", about = "Show another chat.", msg = "show-chat", value = "a chat's `id` in `chats`" },
+	{ name = "show_chats", about = "Show the list of earlier chats.", msg = "show-chats" },
+	{ name = "hide_window", about = "Show only the chat, without its window.", msg = "hide-window" },
+	{ name = "show_window", about = "Show the chat's window beside it again.", msg = "show-window" },
+	{ name = "make_room", about = "Make the app's window larger, if it is smaller than a chat's window needs.", msg = "make-room" },
+	{ name = "share_chat", about = "Open the panel where the user shares or saves the chat shown, with all in it.", msg = "share-chat" },
+	{ name = "delete_chat", about = "End a chat and take it off the list, for good.", msg = "delete-chat", value = "a chat's `id` in `chats`", asks = true },
+	{ name = "set_model", about = "Change the model the chat shown runs on.", msg = "set-model", value = "a choice's `id` in `model.choices`", asks = true },
+	{ name = "set_effort", about = "Change how hard the chat's model thinks.", msg = "set-effort", value = "a choice's `id` in `effort.choices`", asks = true },
+}
+
+-- What an agent is told of the app as it shows.
+local function tells(state: State, app: any): any
+	local chats: { any } = {}
+	for _, chat in all_chats(state, app) do
+		local shown = window_of(app, chat.window)
+		table.insert(chats, {
+			id = `{chat.window}:{chat.chat}`,
+			title = title_of(app, chat),
+			window = `window-{chat.window}`,
+			kind = shown and shown.title,
+			shown = chat.n ~= nil and chat.n == state.current,
+		})
+	end
+	local told: { [string]: any } = { chats = chats, list_open = state.history, window_hidden = state.alone }
+	for _, chat in state.chats do
+		if chat.n == state.current then
+			local live = record(app, chat.chat)
+			for _, name in { "model", "effort" } do
+				local control = live and live.view and live.view[name]
+				if control then
+					local choices: { any } = {}
+					for _, choice in control.choices or {} do
+						table.insert(choices, { id = choice.id, name = choice.name })
+					end
+					told[name] = { current = control.current, choices = choices }
+				end
+			end
+		end
+	end
+	return told
+end
+
+-- What the user is asked before an agent does one of those that ask.
+local function question(state: State, app: any, command: string, value: string?): string?
+	if command == "delete_chat" then
+		for _, chat in all_chats(state, app) do
+			if `{chat.window}:{chat.chat}` == value then
+				return `Delete the chat “{title_of(app, chat)}”?`
+			end
+		end
+	elseif command == "set_model" then
+		return `Switch this chat to the model “{value}”?`
+	elseif command == "set_effort" then
+		return `Set how hard the model thinks to “{value}”?`
+	end
+	return nil
+end
+
 local function past(state: State, app: any): Element
 	local rows: { any } = {}
 	local query = string.lower(state.query)
@@ -219,10 +284,67 @@ local function beside_chat(app: any, n: number, number: number?, talk: any, ther
 	}
 end
 
+-- The chat shown, if it has started.
+local function current(state: State): Chat?
+	for _, chat in state.chats do
+		if chat.n == state.current then
+			return chat
+		end
+	end
+	return nil
+end
+
+-- Shows a chat, taking one that another window of the app started into this
+-- one's list.
+local function open(state: State, chat: any)
+	for _, kept in state.chats do
+		if kept.chat == chat.chat then
+			chat = kept
+		end
+	end
+	if not chat.n then
+		state.last += 1
+		chat = { n = state.last, window = chat.window, chat = chat.chat }
+		table.insert(state.chats, chat)
+	end
+	state.current = chat.n
+	state.history = false
+end
+
+-- Takes a chat off the list, and ends it.
+local function forget(state: State, id: string): (State, { any })
+	for index, chat in state.chats do
+		if chat.chat == id then
+			table.remove(state.chats, index)
+			if state.current == chat.n then
+				state.current = nil
+			end
+			break
+		end
+	end
+	return state, { { to = "provider:chat", msg = { close = id } } }
+end
+
+-- One of `COMMANDS` with a value, as an agent ran it.
+local function run(state: State, command: string, value: string): (State, { any }?)
+	local number, id = string.match(value, "^(%d+):(.+)$")
+	local shown = current(state)
+	if command == "show-chat" and number then
+		open(state, { window = tonumber(number), chat = id })
+	elseif command == "delete-chat" and id then
+		return forget(state, id)
+	elseif (command == "set-model" or command == "set-effort") and shown then
+		return state, { { to = "provider:chat", msg = { chat = shown.chat, setting = string.sub(command, 5), value = value } } }
+	end
+	return state, nil
+end
+
 return mod<<State>> {
 	-- It may start agents (providers/chat), and the windows they write may
 	-- not: those can't message it or its chat.
 	guarded = true,
+
+	agents = { commands = COMMANDS, tells = tells, question = question },
 
 	window = { titlebar = "hidden", traffic_lights = { x = 14, y = 14 }, size = { width = LAUNCHER.width, height = LAUNCHER.height }, min_size = { width = 640, height = LAUNCHER.height }, remember = false },
 
@@ -266,19 +388,29 @@ return mod<<State>> {
 			return state, { { to = "app:grow", msg = CHAT } }
 		elseif msg == "alone" then
 			state.alone = not state.alone
+		elseif msg == "show-chats" then
+			state.history = true
+			state.query = ""
+			return state, { { to = "app:grow", msg = CHAT } }
+		elseif msg == "hide-window" or msg == "show-window" then
+			state.alone = msg == "hide-window"
+			state.history = false
+		elseif msg == "make-room" then
+			return state, { { to = "app:grow", msg = ROOM } }
+		elseif msg == "share-chat" then
+			local shown = current(state)
+			if shown then
+				state.history = false
+				return state, { { to = `chat-export#export-{shown.n}`, msg = "open" } }
+			end
 		elseif type(msg) ~= "table" then
 			return
+		elseif type(msg.msg) == "string" and string.match(msg.msg, "^%l+%-%l+$") then
+			return run(state, msg.msg, msg.value or "")
 		elseif msg.msg == "query" then
 			state.query = msg.value or ""
 		elseif msg.open then
-			local chat = msg.open
-			if not chat.n then
-				state.last += 1
-				chat = { n = state.last, window = chat.window, chat = chat.chat }
-				table.insert(state.chats, chat)
-			end
-			state.current = chat.n
-			state.history = false
+			open(state, msg.open)
 		elseif msg.started then
 			-- The first prompt of the chat of that number started its session.
 			local number = window_number(msg.cwd)
@@ -293,16 +425,7 @@ return mod<<State>> {
 				return state, { { to = "app:open", msg = msg.url } }
 			end
 		elseif msg.forget then
-			for index, chat in state.chats do
-				if chat.chat == msg.forget then
-					table.remove(state.chats, index)
-					if state.current == chat.n then
-						state.current = nil
-					end
-					break
-				end
-			end
-			return state, { { to = "provider:chat", msg = { close = msg.forget } } }
+			return forget(state, msg.forget)
 		end
 	end,
 

@@ -61,6 +61,10 @@ return component {
 			state.open = not state.open
 			state.saved = nil
 			state.problem = nil
+		elseif msg == "open" then
+			state.open = true
+			state.saved = nil
+			state.problem = nil
 		elseif msg == "close" then
 			state.open = false
 		elseif msg == "share" then
