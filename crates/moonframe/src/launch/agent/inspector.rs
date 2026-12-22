@@ -1,6 +1,9 @@
-//! One host-issued edit on an explicitly picked public action.
+//! Reviewed edits on an explicitly picked public action.
 //! The public protocol selects a closed choice. Only the reviewer socket
 //! can issue a grant, reject a preview, or approve its exact token.
+
+#[path = "properties.rs"]
+pub(in crate::launch::agent) mod properties;
 
 use {
     super::{
@@ -16,12 +19,12 @@ use {
     moonframe_providers::window_agent::{
         proposal::patch::PatchGrant,
         review::{
-            ApprovedReview, LabelSource, PatchReviewAdapter, PatchReviewJob, ReviewController,
-            ReviewCopy, ReviewError, ReviewStage, ReviewSummary,
+            ApprovedReview, InspectorEdit, LabelSource, PatchReviewAdapter, PatchReviewJob,
+            ReviewController, ReviewCopy, ReviewError, ReviewStage, ReviewSummary,
         },
     },
     serde_json::{Value, json},
-    std::path::PathBuf,
+    std::{path::PathBuf, sync::Arc},
 };
 
 const SITE: &str = "label_weight";
@@ -53,6 +56,9 @@ fn fresh_pick(owner: &str, revision: &str, target: &SemanticAction) -> bool {
                 .is_some_and(|(r, t)| r == revision && t == target)
             && pick.layout.is_some_and(|obs| {
                 !obs.occluded
+                    && obs.bounds.iter().all(|v| v.is_finite())
+                    && obs.bounds[2] > 0.0
+                    && obs.bounds[3] > 0.0
                     && obs.visible.iter().all(|v| v.is_finite())
                     && obs.visible[2] > 0.0
                     && obs.visible[3] > 0.0
@@ -67,7 +73,8 @@ fn weight(ws: &Workspace, owner: &str, target: &SemanticAction) -> Option<Weight
 
 fn pick(ws: &Workspace, state: &mut HostState, revision: &str) -> Option<Pick> {
     refresh(ws, state);
-    if !state.reviewer_attached
+    if state.properties.is_some()
+        || !state.reviewer_attached
         || publishing(state)
         || state.threshold_inverse.is_some()
         || state
@@ -214,7 +221,7 @@ pub(super) fn refresh(ws: &Workspace, state: &mut HostState) {
         if r.pending() && !r.still_picked() {
             r.archive("denied");
         } else if r.controller.stage() == ReviewStage::Written {
-            r.observe(ws, &mut state.weight);
+            r.observe(ws, &mut state.weight, &mut state.properties);
         }
     }
 }
@@ -248,6 +255,8 @@ pub(in crate::launch::agent) struct Pending {
     revision: String,
     proposal: String,
     undo: bool,
+    visual: Option<Arc<PatchGrant>>,
+    edit: InspectorEdit,
     controller: ReviewController<PatchReviewAdapter>,
     state: &'static str,
     loaded: Option<String>,
@@ -257,6 +266,7 @@ pub(super) struct Work {
     token: u64,
     target: SemanticAction,
     undo: bool,
+    edit: InspectorEdit,
     job: PatchReviewJob,
 }
 
@@ -277,18 +287,44 @@ pub(super) fn prepare(
     {
         return PreparedProposal::Reply(error_json("denied"));
     }
+    let pick = Pick {
+        generation: pick_generation(),
+        source: offer.source.clone(),
+        grant,
+        target: target.clone(),
+        revision: revision.into(),
+    };
+    let patch = offer.patch.clone();
+    start(ws, state, pick, patch, None)
+}
+
+fn start(
+    ws: &Workspace,
+    state: &mut HostState,
+    pick: Pick,
+    patch: PatchGrant,
+    visual: Option<InspectorEdit>,
+) -> PreparedProposal {
+    let Pick {
+        generation,
+        source,
+        grant,
+        target,
+        revision,
+    } = pick;
+    let undo = patch.is_undo();
+    let edit = visual.unwrap_or(InspectorEdit::LabelWeight);
     let copy = ReviewCopy::new(
-        "picked label weight",
-        "Checked preview",
-        if undo {
-            "Semibold → Normal"
-        } else {
-            "Normal → Semibold"
+        match edit {
+            InspectorEdit::LabelWeight => "picked label weight",
+            InspectorEdit::Padding => "picked control padding",
         },
+        "Checked preview",
+        edit.detail(undo),
         "Unchanged",
     );
-    let source = offer.source.clone();
-    let adapter = PatchReviewAdapter::new(offer.patch.clone(), vec![grant], copy)
+    let visual = visual.map(|_| Arc::new(patch.clone()));
+    let adapter = PatchReviewAdapter::new(patch, vec![grant], copy)
         .with_consumer_labels(vec!["Picked control".into()]);
     let mut controller = ReviewController::new(adapter);
     let job = match controller.prepare(ws) {
@@ -299,22 +335,25 @@ pub(super) fn prepare(
     state.archive_active("superseded");
     let token = state.alloc_review_token();
     state.active = Some(ActiveReview::Weight(Box::new(Pending {
-        generation: pick_generation(),
+        generation,
         token,
         source,
         grant,
         target: target.clone(),
-        revision: revision.into(),
+        revision,
         proposal: format!("w{token}"),
         undo,
+        visual,
+        edit,
         controller,
         state: "queued",
         loaded: None,
     })));
     PreparedProposal::Weight(Box::new(Work {
         token,
-        target: target.clone(),
+        target,
         undo,
+        edit,
         job,
     }))
 }
@@ -325,9 +364,15 @@ impl Work {
             token,
             target,
             undo,
+            edit,
             job,
         } = *self;
-        let checked = job.run_inert(|_, old, new| LabelSource::verify(old, new, &target, undo));
+        let mut sample = None;
+        let checked = job.run_inert(|_, old, new| {
+            edit.verify(old, new, &target, undo)?;
+            sample = Some(properties::declared(new, &target));
+            Ok(())
+        });
         bridge
             .call_ws(move |ws, state| {
                 let Some(ActiveReview::Weight(r)) = &mut state.active else {
@@ -345,6 +390,9 @@ impl Work {
                 });
                 match preview {
                     Ok(preview) if preview.changed_consumers == 1 && preview.views.len() == 1 => {
+                        if r.visual.is_some() {
+                            return Ok(json!({"ok":true,"token":token,"sample":sample,"detail":edit.detail(undo),"undo":undo,"property":edit.site()}));
+                        }
                         state.proposal_count += 1;
                         Ok(json!({
                             "proposed":true,"proposal":r.proposal,"revision":r.revision
@@ -446,8 +494,12 @@ impl Pending {
         self.controller.stage() == ReviewStage::Approved
     }
 
+    pub(in crate::launch::agent) fn is_visual(&self) -> bool {
+        self.visual.is_some()
+    }
+
     pub(in crate::launch::agent) fn identifies(&self, proposal: &str, revision: &str) -> bool {
-        self.proposal == proposal && self.revision == revision
+        !self.is_visual() && self.proposal == proposal && self.revision == revision
     }
 
     pub(in crate::launch::agent) fn receipt(&self) -> Value {
@@ -456,7 +508,7 @@ impl Pending {
             "written":matches!(self.state, "written" | "loaded" | "load_failed"),
             "draw":"unobserved","presentation":"unsupported","loaded_revision":self.loaded
         });
-        if self.state == "loaded" {
+        if self.state == "loaded" && self.visual.is_none() {
             reply["confirmation"] = json!({
                 "site":SITE,
                 "change":if self.undo { "normal" } else { "semibold" },
@@ -470,6 +522,7 @@ impl Pending {
         &mut self,
         ws: &Workspace,
         offer: &mut Option<Offer>,
+        history: &mut Option<properties::History>,
     ) -> Value {
         if self.controller.stage() != ReviewStage::Written {
             return self.receipt();
@@ -490,20 +543,23 @@ impl Pending {
         }
         // A user update can advance the revision before the watcher reload.
         // Do not spend the one-shot loaded() check on the old VM.
-        if offer
-            .as_ref()
-            .is_some_and(|o| baseline(ws, self.grant, &revision, &self.source, &o.patch))
+        if self
+            .visual
+            .as_deref()
+            .or_else(|| offer.as_ref().map(|o| &o.patch))
+            .is_some_and(|p| baseline(ws, self.grant, &revision, &self.source, p))
         {
             return self.receipt();
         }
-        let expected = if self.undo {
-            Weight::Normal
-        } else {
-            Weight::Semibold
-        };
         let correct = LabelSource::from_workspace(ws, self.grant.owner)
             .is_ok_and(|source| source == self.source)
-            && weight(ws, self.grant.owner, &self.target) == Some(expected);
+            && ws
+                .query_action(self.grant.owner, READ_SCOPE, &self.target)
+                .is_ok()
+            && ws
+                .slot(self.grant.owner)
+                .and_then(|s| s.view())
+                .is_some_and(|n| self.edit.matches(n, &self.target, !self.undo));
         if !correct {
             self.controller.load_failed();
             self.state = "load_failed";
@@ -514,6 +570,10 @@ impl Pending {
             Ok(inverse) => {
                 self.state = "loaded";
                 self.loaded = Some(revision.clone());
+                if let Some(patch) = &self.visual {
+                    properties::loaded(history, self, patch.clone());
+                    return self.receipt();
+                }
                 *offer = inverse.map(|patch| Offer {
                     generation: pick_generation(),
                     owner: self.grant.owner,

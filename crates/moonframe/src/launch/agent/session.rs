@@ -505,7 +505,7 @@ fn handle_outcome(ws: &Workspace, state: &mut HostState, fields: &Map<String, Va
     }
     match &mut state.active {
         Some(ActiveReview::Weight(r)) if r.identifies(proposal, revision) => {
-            r.observe(ws, &mut state.weight)
+            r.observe(ws, &mut state.weight, &mut state.properties)
         },
         Some(ActiveReview::Layout(r)) if r.proposal_id == proposal && r.revision == revision => {
             if r.controller.stage() == ReviewStage::Written {

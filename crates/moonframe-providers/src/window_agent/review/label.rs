@@ -1,10 +1,10 @@
-//! A narrow host capability for emphasizing one picked action label.
+//! Host capability for editing the typography and spacing of a picked control.
 //! No client-supplied source, path, property name or Luau value.
 
 use {
     super::ReviewError,
     crate::window_agent::proposal::patch::{PatchGrant, PatchOp, PatchTarget},
-    moonframe_core::{CaptureError, Node, SemanticAction, Weight, Workspace},
+    moonframe_core::{CaptureError, Node, SemanticAction, Space, Weight, Workspace},
     std::path::{Path, PathBuf},
 };
 
@@ -149,10 +149,142 @@ impl LabelSource {
             .find_map(|child| Self::weight(child, target))
     }
 
-    /// Compare the entire checked tree after changing only the intended
-    /// property in the old tree. A shared label factory affecting siblings,
-    /// an ambiguous target or a different action/message fails closed.
     pub fn verify(
+        old: Node,
+        new: &Node,
+        target: &SemanticAction,
+        undo: bool,
+    ) -> Result<(), CaptureError> {
+        InspectorEdit::LabelWeight.verify(old, new, target, undo)
+    }
+
+    /// Worker only. Rebuild a selective inverse against the exact last verified
+    /// publication, retaining any other reviewed property. The caller must
+    /// additionally hold a receipt for this property and target.
+    pub fn property_grant(
+        &self,
+        edit: InspectorEdit,
+        undo: bool,
+        published: Option<&PatchGrant>,
+    ) -> Result<PatchGrant, ReviewError> {
+        let before = self.read()?;
+        if published.is_some_and(|patch| {
+            patch.after() != before || patch.target() != &PatchTarget::module(&self.module)
+        }) || (undo && published.is_none())
+        {
+            return Err(ReviewError::Conflict);
+        }
+        let (base, desired) = match edit {
+            InspectorEdit::LabelWeight => (ANCHOR, REPLACEMENT),
+            InspectorEdit::Padding => (r#"padding = "small","#, r#"padding = "large","#),
+        };
+        // Require a unique anchor in both directions so every apply is reversible.
+        let (from, to) = if undo {
+            (desired, base)
+        } else {
+            (base, desired)
+        };
+        if before.matches(from).count() != 1 || before.contains(to) {
+            return Err(ReviewError::Unsupported);
+        }
+        // Padding must be the first literal on a row or column. Do not
+        // match a suffix such as helper_padding or a detached variable.
+        if edit == InspectorEdit::Padding
+            && !before.split_once(from).is_some_and(|(prefix, _)| {
+                let prefix = prefix.trim_end();
+                prefix.ends_with("ui.row {") || prefix.ends_with("ui.column {")
+            })
+        {
+            return Err(ReviewError::Unsupported);
+        }
+        let baseline = if undo {
+            before.replacen(from, to, 1)
+        } else {
+            before
+        };
+        let patch = PatchGrant::new(
+            PatchTarget::module(&self.module),
+            baseline,
+            PatchOp::Anchor {
+                anchor: base.into(),
+                replacement: desired.into(),
+            },
+            edit.site(),
+            edit.detail(false),
+        )?;
+        Ok(if undo {
+            patch.inverse()?
+        } else {
+            patch
+        })
+    }
+}
+
+/// Closed property set. Identity comes from the host's app, capture owner
+/// and picked SemanticAction. This value alone grants no authority.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InspectorEdit {
+    LabelWeight,
+    Padding,
+}
+
+impl InspectorEdit {
+    pub const ALL: &[Self] = &[Self::LabelWeight, Self::Padding];
+
+    pub fn site(self) -> &'static str {
+        match self {
+            Self::LabelWeight => "label_weight",
+            Self::Padding => "padding",
+        }
+    }
+
+    pub fn detail(self, undo: bool) -> &'static str {
+        match (self, undo) {
+            (Self::LabelWeight, false) => "Normal → Semibold",
+            (Self::LabelWeight, true) => "Semibold → Normal",
+            (Self::Padding, false) => "Small → Large",
+            (Self::Padding, true) => "Large → Small",
+        }
+    }
+
+    pub fn weight(edited: bool) -> Weight {
+        if edited {
+            Weight::Semibold
+        } else {
+            Weight::Normal
+        }
+    }
+
+    pub fn padding(edited: bool) -> Space {
+        if edited {
+            Space::Large
+        } else {
+            Space::Small
+        }
+    }
+
+    pub fn matches(self, node: &Node, target: &SemanticAction, edited: bool) -> bool {
+        let Node::Stack(stack) = node else {
+            return false;
+        };
+        if node.semantic_action() != Some(target) {
+            return stack
+                .children
+                .iter()
+                .any(|c| self.matches(c, target, edited));
+        }
+        let [Node::Text(text)] = stack.children.as_slice() else {
+            return false;
+        };
+        match self {
+            Self::LabelWeight => text.weight == Some(Self::weight(edited)),
+            Self::Padding => stack.frame.padding == Some(Self::padding(edited)),
+        }
+    }
+
+    /// Compare the entire replay tree, including siblings and actions.
+    pub fn verify(
+        self,
         mut old: Node,
         new: &Node,
         target: &SemanticAction,
@@ -161,10 +293,13 @@ impl LabelSource {
         fn change(
             node: &mut Node,
             target: &SemanticAction,
-            from: Weight,
-            to: Weight,
+            edit: InspectorEdit,
+            undo: bool,
         ) -> Result<usize, CaptureError> {
             let matched = node.semantic_action() == Some(target);
+            if matched && !edit.matches(node, target, undo) {
+                return Err(CaptureError::Stale);
+            }
             let Node::Stack(stack) = node else {
                 return Ok(0);
             };
@@ -172,25 +307,21 @@ impl LabelSource {
                 let [Node::Text(text)] = stack.children.as_mut_slice() else {
                     return Err(CaptureError::Unsupported);
                 };
-                if text.weight != Some(from) {
-                    return Err(CaptureError::Stale);
+                match edit {
+                    InspectorEdit::LabelWeight => text.weight = Some(InspectorEdit::weight(!undo)),
+                    InspectorEdit::Padding => {
+                        stack.frame.padding = Some(InspectorEdit::padding(!undo))
+                    },
                 }
-                text.weight = Some(to);
                 return Ok(1);
             }
             let mut count = 0;
             for child in &mut stack.children {
-                count += change(child, target, from, to)?;
+                count += change(child, target, edit, undo)?;
             }
             Ok(count)
         }
-
-        let (from, to) = if undo {
-            (Weight::Semibold, Weight::Normal)
-        } else {
-            (Weight::Normal, Weight::Semibold)
-        };
-        if change(&mut old, target, from, to)? != 1 || old != *new {
+        if change(&mut old, target, self, undo)? != 1 || old != *new {
             return Err(CaptureError::Unsupported);
         }
         Ok(())
@@ -224,5 +355,40 @@ mod tests {
         fs::remove_file(&file).unwrap();
         std::os::unix::fs::symlink(other, &file).unwrap();
         assert!(source.grant().is_err());
+    }
+
+    #[test]
+    fn padding_requires_a_unique_reversible_literal_and_exact_publication() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = LabelSource {
+            root: dir.path().canonicalize().unwrap(),
+            module: "card".into(),
+        };
+        let file = source.path();
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let row = r#"ui.row { padding = "small", ui.text "Hello" }"#;
+        let edit = InspectorEdit::Padding;
+        for bad in [
+            format!("{row} {row}"),
+            row.replace("padding", "extra_padding"),
+            row.replace(r#""small""#, "state.size"),
+            format!("{row} {}", row.replace("small", "large")),
+        ] {
+            fs::write(&file, bad).unwrap();
+            assert!(source.property_grant(edit, false, None).is_err());
+        }
+        fs::write(&file, row).unwrap();
+        let apply = source.property_grant(edit, false, None).unwrap();
+        assert_eq!(apply.after(), row.replace("small", "large"));
+        fs::write(&file, apply.after()).unwrap();
+        assert!(source.property_grant(edit, true, None).is_err());
+        let undo = source.property_grant(edit, true, Some(&apply)).unwrap();
+        assert!(undo.is_undo());
+        assert_eq!(undo.after(), row);
+        fs::write(&file, format!("{} -- external", apply.after())).unwrap();
+        assert_eq!(
+            source.property_grant(edit, true, Some(&apply)),
+            Err(ReviewError::Conflict)
+        );
     }
 }

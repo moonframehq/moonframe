@@ -459,3 +459,208 @@ fn failed_or_missing_module_after_write_releases_review() {
         clear_pick();
     }
 }
+
+fn property_request(sheet: &Value, property: &str, undo: bool) -> Value {
+    json!({"review":"preview_property","revision":sheet["revision"],
+        "generation":sheet["generation"],"property":property,"undo":undo})
+}
+
+fn editor_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/property-inspector")
+}
+
+fn render_editor(sheet: &Value, preview: &Value) -> String {
+    let mut editor = Workspace::open(editor_root().as_path(), false);
+    let data = moonframe_providers::from_json(&json!({"screen":1,"sheet":sheet,"preview":preview}))
+        .unwrap();
+    editor.set_host("reviewer", data);
+    assert!(editor.problems().is_empty(), "{:?}", editor.problems());
+    assert!(!editor.has_outgoing());
+    format!(
+        "{:?}",
+        editor.slot(moonframe_core::SHELL).unwrap().view().unwrap()
+    )
+}
+
+#[test]
+fn visual_editor_reviews_two_properties_then_undoes_first_without_losing_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let demo = editor_root().join("demo");
+    let file = root.join("mods/card/main.luau");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::copy(demo.join("main.luau"), root.join("main.luau")).unwrap();
+    fs::copy(demo.join("mods/card/main.luau"), &file).unwrap();
+    let original = fs::read_to_string(&file).unwrap();
+    let mut ws = Workspace::open(root.as_path(), false);
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    let (mut agent, bridge) = connect_in_process(None);
+    let (tx, rx) = mpsc::channel();
+    agent.install(
+        &mut ws,
+        Arc::new(move || {
+            let _ = tx.send(());
+        }),
+    );
+    for (property, undo, expected) in [
+        ("label_weight", false, "semibold"),
+        ("padding", false, "large"),
+        ("label_weight", true, "normal"),
+        ("padding", true, "small"),
+    ] {
+        let rev = record(&ws);
+        let b = bridge.clone();
+        let before = fs::read_to_string(&file).unwrap();
+        let path = file.clone();
+        run_on_worker(&mut ws, &mut agent, &rx, move || {
+            let sheet = b.handle_review_command(&json!({"review":"properties"}));
+            private(&sheet);
+            assert_eq!(sheet["revision"], rev, "{sheet}");
+            assert_eq!(sheet["measured"]["bounds"][2], 180.0);
+            assert!(
+                sheet["choices"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|c| c["property"] == property && c["undo"] == undo),
+                "{sheet}"
+            );
+            let ui = render_editor(&sheet, &Value::Null);
+            assert!(
+                ui.contains("Measured hit")
+                    && ui.contains("Label weight")
+                    && ui.contains("Padding"),
+                "{ui}"
+            );
+            let req = property_request(&sheet, property, undo);
+            assert!(b.handle_wire(&req).get("error").is_some());
+            let bad = property_request(&sheet, property, !undo);
+            assert_eq!(b.handle_review_command(&bad)["ok"], false);
+            let mut extra = req.clone();
+            extra["path"] = json!("other");
+            assert_eq!(b.handle_review_command(&extra)["ok"], false);
+            let first = b.handle_review_command(&req);
+            assert_eq!(first["sample"][property], expected, "{first}");
+            private(&first);
+            let ui = render_editor(&sheet, &first);
+            assert!(
+                ui.contains("Reject")
+                    && ui.contains(if undo {
+                        "Approve undo"
+                    } else {
+                        "Approve change"
+                    }),
+                "{ui}"
+            );
+            assert_eq!(
+                b.handle_review_command(&json!({"review":"reject","token":first["token"]}))["ok"],
+                true
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), before);
+            let again = b.handle_review_command(&req);
+            assert_ne!(first["token"], again["token"]);
+            assert_eq!(
+                b.handle_review_command(&json!({"review":"approve","token":first["token"]}))["ok"],
+                false
+            );
+            let written =
+                b.handle_review_command(&json!({"review":"approve","token":again["token"]}));
+            assert_eq!(written["state"], "written", "{written}");
+        });
+        ws.reload();
+        let b = bridge.clone();
+        run_on_worker(&mut ws, &mut agent, &rx, move || {
+            let sheet = b.handle_review_command(&json!({"review":"properties"}));
+            assert_eq!(sheet["state"], "loaded", "{sheet}");
+            assert_eq!(sheet["choices"], json!([]));
+        });
+        if property == "padding" && !undo {
+            ws.send(
+                "card",
+                "card",
+                Data::map([
+                    ("edit", Data::Bool(true)),
+                    ("value", Data::from("private-later")),
+                ]),
+            );
+        }
+        if undo {
+            assert_eq!(
+                ws.slot("card").unwrap().state_field("draft"),
+                Some(Data::from("private-later"))
+            );
+            if property == "label_weight" {
+                assert_eq!(
+                    fs::read_to_string(&file).unwrap(),
+                    original.replace("padding = \"small\"", "padding = \"large\"")
+                );
+            }
+        }
+    }
+    assert_eq!(fs::read_to_string(file).unwrap(), original);
+    clear_pick();
+}
+
+#[test]
+fn visual_editor_read_only_and_same_revision_repick() {
+    let (_dir, mut ws, file) = fixture();
+    let (mut agent, bridge) = connect_in_process(None);
+    let (tx, rx) = mpsc::channel();
+    agent.install(
+        &mut ws,
+        Arc::new(move || {
+            let _ = tx.send(());
+        }),
+    );
+    let revision = record(&ws);
+    let b = bridge.clone();
+    let old = run_on_worker(&mut ws, &mut agent, &rx, move || {
+        b.handle_review_command(&json!({"review":"properties"}))
+    });
+    assert_eq!(record(&ws), revision);
+    let b = bridge.clone();
+    run_on_worker(&mut ws, &mut agent, &rx, move || {
+        assert_eq!(
+            b.handle_review_command(&property_request(&old, "label_weight", false))["ok"],
+            false
+        );
+    });
+    LAST_PICK.with(|slot| slot.borrow_mut().as_mut().unwrap().action = None);
+    run_on_worker(&mut ws, &mut agent, &rx, move || {
+        let sheet = bridge.handle_review_command(&json!({"review":"properties"}));
+        assert_eq!(sheet["choices"], json!([]));
+        assert!(sheet.get("owner").is_none());
+        assert!(render_editor(&sheet, &Value::Null).contains("Read only"));
+    });
+    assert_eq!(fs::read_to_string(file).unwrap(), SOURCE);
+    clear_pick();
+}
+
+#[test]
+#[ignore = "on-demand property sheet timing, run with --ignored --nocapture"]
+fn property_sheet_cost() {
+    use crate::launch::agent::{
+        discover::{SourceMap, discover},
+        review::inspector::properties::measure_sheet,
+    };
+    let (_dir, ws, _file) = fixture();
+    record(&ws);
+    let mut state = HostState::new(None, true);
+    let sources = SourceMap::new();
+    let mut discovery = Vec::new();
+    let mut sheets = Vec::new();
+    for _ in 0..1000 {
+        let now = Instant::now();
+        std::hint::black_box(discover(&ws, &state, &sources));
+        discovery.push(now.elapsed().as_nanos());
+        let now = Instant::now();
+        let sheet = std::hint::black_box(measure_sheet(&ws, &mut state));
+        sheets.push(now.elapsed().as_nanos());
+        assert_eq!(sheet["declared"]["label_weight"], "normal");
+    }
+    for (name, mut times) in [("discovery", discovery), ("sheet", sheets)] {
+        times.sort_unstable();
+        eprintln!("{name} p50={} ns p95={} ns", times[500], times[950]);
+    }
+    clear_pick();
+}
