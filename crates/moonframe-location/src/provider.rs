@@ -37,6 +37,7 @@ struct Location {
 }
 
 /// Agents' questions being answered, until it is dropped.
+#[cfg_attr(not(unix), allow(dead_code))]
 struct Listening {
     /// Where agents ask, the same at every launch: a link to `own`.
     path: PathBuf,

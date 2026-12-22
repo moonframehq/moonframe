@@ -534,6 +534,20 @@ fn two_views_keep_their_own_project_and_file() {
 }
 
 #[test]
+fn a_restarted_provider_never_gives_a_key_out_again() {
+    let fixture = Fixture::new();
+    let other = beside(&fixture, "other");
+    let mut before = fixture.projects();
+    let old = view(&mut before, "editor#a", &json!({ "view": fixture.path() }));
+    let mut after = fixture.projects();
+    let new = view(&mut after, "editor#b", &json!({ "view": other }));
+    assert_ne!(old, new);
+    // The first editor finds nothing under its key, not the other's project.
+    let out = published(&mut after);
+    assert!(out["views"].get(&old).is_none());
+}
+
+#[test]
 fn a_view_opens_only_a_project_found() {
     let fixture = Fixture::new();
     let elsewhere = outside(&fixture);

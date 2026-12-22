@@ -13,7 +13,8 @@ use {
     std::{
         collections::BTreeMap,
         path::Path,
-        time::{Duration, Instant},
+        sync::atomic::{AtomicU64, Ordering},
+        time::{Duration, Instant, SystemTime, UNIX_EPOCH},
     },
 };
 
@@ -39,10 +40,26 @@ struct View {
     shown: Value,
 }
 
-#[derive(Default)]
 pub(crate) struct Views {
     views: Vec<View>,
+    /// Starts every key, and is no other provider's: a restarted one's keys
+    /// must not name what an editor asked the last for.
+    run: String,
     made: u64,
+}
+
+impl Default for Views {
+    fn default() -> Self {
+        static RUNS: AtomicU64 = AtomicU64::new(0);
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = now.map_or(0, |now| now.as_nanos());
+        let run = RUNS.fetch_add(1, Ordering::Relaxed);
+        Self {
+            views: Vec::new(),
+            run: format!("{now:x}-{}-{run}", std::process::id()),
+            made: 0,
+        }
+    }
 }
 
 /// What a message asks a view to show; what it leaves out stays.
@@ -67,7 +84,7 @@ impl Views {
             None => {
                 self.made += 1;
                 View {
-                    key: format!("v{}", self.made),
+                    key: format!("{}-{}", self.run, self.made),
                     origin,
                     from: from.to_owned(),
                     path: ask.path.clone(),
