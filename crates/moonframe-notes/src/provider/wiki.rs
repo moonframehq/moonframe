@@ -51,8 +51,9 @@ use {
     },
 };
 
+mod brief;
+mod file_back;
 pub(super) mod held;
-mod paired;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -229,7 +230,7 @@ pub(super) fn act(vault: &VaultSession, message: &Value, today: &str) -> Result<
         let _ = vault.absorb_external();
         finished
     } else if let Some(back) = message.get("file_back") {
-        file_back(
+        file_back::file_back(
             vault,
             &mut runs,
             text(back, "question"),
@@ -304,12 +305,7 @@ fn begin(
         start: history(vault)?.head_oid()?,
         ..Run::default()
     });
-    // Where a briefing goes: one is the run's work, or (lint) its report.
-    let briefing = match op {
-        "brief" => Some(briefing::base_path(vault.root(), today, title)),
-        "lint" => Some(briefing::base_path(vault.root(), today, "wiki health")),
-        _ => None,
-    };
+    let briefing = brief::place(vault, op, title, today);
     Ok(json!({ "run": id, "drafts": drafts, "briefing": briefing }))
 }
 
@@ -358,10 +354,14 @@ fn settle(
         };
         let after = read(vault, &path)?;
         // A briefing's HTML is its companion's: a person's when that is.
-        let theirs = briefing::is_html(&path) && paired::theirs(vault, history, head, &path)?;
+        let theirs = briefing::is_html(&path) && brief::theirs(history, head, &path)?;
         if theirs && before.is_none() {
-            if let Some(after) = &after {
-                paired::keep_aside(vault, id, &path, after, warnings)?;
+            if brief::held_as_other(history, head, &path)? {
+                warnings.push(format!(
+                    "{path}: written over a person's briefing; left for you"
+                ));
+            } else if let Some(after) = &after {
+                brief::keep_aside(vault, id, &path, after, warnings)?;
             }
             continue;
         }
@@ -666,101 +666,6 @@ fn propose_drafts(
         count += 1;
     }
     Ok(())
-}
-
-fn file_back(
-    vault: &VaultSession,
-    runs: &mut Vec<Run>,
-    question: &str,
-    answer: &str,
-    today: &str,
-) -> Result<Value, Error> {
-    if question.is_empty() || answer.is_empty() {
-        return Err(Error::Invalid("nothing to file back".to_string()));
-    }
-    if vault.wiki_held() {
-        return Err(Error::Invalid(
-            "a wiki run is going; file it back once it ends".to_string(),
-        ));
-    }
-    vault.absorb_external()?;
-    let title = wiki::title_for(question);
-    let mut path = format!("wiki/{title}.md");
-    let mut n = 2;
-    while vault.root().join(&path).exists() {
-        path = format!("wiki/{title} {n}.md");
-        n += 1;
-    }
-    let page = wiki::answer_page(question, answer, today);
-    vault.write_unrecorded(&path, &page, None)?;
-    let plain = wiki::summary_of(answer);
-    let first_line = if plain.is_empty() {
-        question
-    } else {
-        plain.as_str()
-    };
-    let index = read(vault, "index.md")?;
-    // Listed by the name it got, `Question 2` when the first is taken.
-    let name = path
-        .strip_prefix("wiki/")
-        .and_then(|rest| rest.strip_suffix(".md"))
-        .unwrap_or(&title);
-    let listed = wiki::index_with(index.as_deref().unwrap_or(""), "Answers", name, first_line);
-    vault.write_unrecorded("index.md", &listed, None)?;
-    let mut pages = vec![
-        Touched {
-            path: path.clone(),
-            change: "added".to_string(),
-        },
-        Touched {
-            path: "index.md".to_string(),
-            change: if index.is_some() {
-                "modified"
-            } else {
-                "added"
-            }
-            .to_string(),
-        },
-    ];
-    let entry = wiki::log_entry(today, "query", question, &pages, &[]);
-    let log = read(vault, "log.md")?;
-    vault.write_unrecorded(
-        "log.md",
-        &wiki::append_log(log.as_deref().unwrap_or(""), &entry),
-        None,
-    )?;
-    pages.push(Touched {
-        path: "log.md".to_string(),
-        change: if log.is_some() {
-            "modified"
-        } else {
-            "added"
-        }
-        .to_string(),
-    });
-    let parent = history(vault)?.head_oid()?;
-    let paths: Vec<&str> = pages.iter().map(|page| page.path.as_str()).collect();
-    let commit = vault.commit_run(
-        &paths,
-        Actor::Assistant,
-        &wiki::commit_message("query", question),
-    )?;
-    let run = Run {
-        id: format!("w{}", now_ms()),
-        op: "query".to_string(),
-        title: question.to_string(),
-        day: today.to_string(),
-        started_ms: now_ms(),
-        status: "accepted".to_string(),
-        parent,
-        commit,
-        pages,
-        entry,
-        ..Run::default()
-    };
-    let answer = json!({ "record": summary(&run), "path": path });
-    runs.push(run);
-    Ok(answer)
 }
 
 /// Applies the proposals of run `id` that are in `reviewed` (those the
