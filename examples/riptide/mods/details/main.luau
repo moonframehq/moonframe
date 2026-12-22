@@ -1,10 +1,11 @@
 -- The selected torrent's details, under the list: General, Trackers (their
--- passkeys hidden), Peers, Files, Pieces, HTTP sources (not for private
--- torrents) and the Journal. The torrent provider fetches only the open
--- tab's list, every two seconds while it shows. With several torrents
--- checked, what they come to together instead. This mod keeps only what
--- is being typed and which menu or question is open; every change goes to
--- the provider from the control clicked.
+-- passkeys hidden), Peers, Files, Speed (its graph, from the provider's
+-- statistics), Pieces, HTTP sources (not for private torrents) and the
+-- Journal. The torrent provider fetches only the open tab's list, every two
+-- seconds while it shows. With several torrents checked, what they come to
+-- together instead. This mod keeps only what is being typed and which menu
+-- or question is open; every change goes to the provider from the control
+-- clicked.
 
 local checkbox = use "checkbox"
 local empty_state = use "empty-state"
@@ -16,6 +17,7 @@ local riptide_journal = use "riptide-journal"
 local riptide_peers = use "riptide-peers"
 local riptide_pieces = use "riptide-pieces"
 local riptide_sources = use "riptide-sources"
+local speed = use "riptide-speed"
 local table_view = use "table"
 local tabs = use "tabs"
 
@@ -24,6 +26,7 @@ local TABS = {
 	{ closable = false, id = "trackers", label = "Trackers", icon = "network" },
 	{ closable = false, id = "peers", label = "Peers", icon = "users" },
 	{ closable = false, id = "files", label = "Files", icon = "folder" },
+	{ closable = false, id = "speed", label = "Speed", icon = "activity" },
 	{ closable = false, id = "pieces", label = "Pieces", icon = "grid-3x3" },
 	{ closable = false, id = "sources", label = "HTTP sources", icon = "globe" },
 	{ closable = false, id = "journal", label = "Journal", icon = "scroll-text" },
@@ -269,6 +272,9 @@ return mod {
 			}
 		elseif tab == "journal" then
 			body = riptide_journal { journal = selected.journal }
+		elseif tab == "speed" then
+			local s = selected.speed
+			body = ui.column { grow = true, scroll = true, style = { padding = { 10, 14 } }, speed { chart = s.chart, period = s.period, width = 760, height = 120 } }
 		else
 			body = files(selected.files, selected.id)
 		end

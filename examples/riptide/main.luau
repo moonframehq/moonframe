@@ -47,6 +47,7 @@ local ACTIONS: { { title: string, items: { any } } } = {
 		{ id = "page-automation", icon = "workflow", label = "Automation", msg = { activity = "automation" }, shortcut = "secondary-5" },
 		{ id = "page-servers", icon = "server", label = "Servers", msg = { activity = "servers" }, shortcut = "secondary-6" },
 		{ id = "page-fixes", icon = "wrench", label = "What to Fix", msg = { activity = "fixes" }, shortcut = "secondary-7" },
+		{ id = "page-statistics", icon = "chart-line", label = "Statistics", msg = { activity = "statistics" }, shortcut = "secondary-8" },
 		"-",
 		{ id = "toggle-left", icon = "panel-left", label = "Show or Hide the Filters", msg = "toggle-left", shortcut = "secondary-s" },
 		{ id = "toggle-bottom", icon = "panel-bottom", label = "Show or Hide the Details", msg = "toggle-bottom", shortcut = "secondary-i" },
@@ -119,6 +120,7 @@ local PAGES = {
 	{ id = "automation", icon = "workflow", tooltip = "Automation" },
 	{ id = "servers", icon = "server", tooltip = "Servers" },
 	{ id = "fixes", icon = "wrench", tooltip = "What to fix" },
+	{ id = "statistics", icon = "chart-line", tooltip = "Statistics" },
 }
 
 -- The pages, with `count` on the one named `id`.

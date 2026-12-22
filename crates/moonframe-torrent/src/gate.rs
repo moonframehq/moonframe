@@ -38,6 +38,8 @@ const OPEN: &[&str] = &[
     "select",
     "shift",
     "sort",
+    "stats_period",
+    "stats_pin",
     "tab",
     // keep-sorted end
 ];
@@ -65,6 +67,7 @@ const ACTED: &[&str] = &[
     "server",
     "set_category",
     "start",
+    "stats_export",
     "stop",
     "tags",
     "web_seed",

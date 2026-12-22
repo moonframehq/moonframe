@@ -39,6 +39,7 @@ writers = [
   "rss",
   "servers",
   "shell",
+  "statistics",
   "statusbar",
   "toolbar",
   "torrents",

@@ -41,6 +41,7 @@
 //!   row menu, how many torrents the rows list and what several checked
 //!   ones come to (see `list.rs`; the query takes conditions, see
 //!   `search.rs`)
+//! - `statistics` and `selected.speed`: the speed history (see `stats.rs`)
 //! - `notices`: what the last actions came to, newest last, each `{ id,
 //!   level (success, error), title, body }`; each goes after a few seconds
 //!
@@ -98,6 +99,7 @@ mod qbit;
 mod rss;
 mod search;
 mod servers;
+mod stats;
 mod storage;
 mod summary;
 mod sync;
@@ -188,6 +190,7 @@ struct Provider {
     cross_seeds: Vec<(String, Instant)>,
     /// What happened to each torrent, for the Journal tab.
     journal: details::Journal,
+    stats: stats::Stats,
     #[cfg(feature = "native")]
     migration: Option<migrate::Migration>,
     /// qBittorrent's Web API, served by the native engine for *arr apps.
@@ -200,6 +203,7 @@ impl Provider {
         self.notices.retain(|notice| notice.at.elapsed() < NOTICE);
         self.refresh();
         self.keep_journal();
+        self.record_stats();
         self.guard_tick();
         self.seed_when_created();
         self.finish_cross_seeds();
@@ -435,6 +439,7 @@ impl Native for Provider {
             host.send("automation", Data::String("reset".into()));
         }
         self.step();
+        self.stats.attach(host);
         self.background_notices();
         self.publish(host);
     }
@@ -450,6 +455,9 @@ impl Native for Provider {
             return;
         }
         if self.receive_details(&message) {
+            return self.publish(host);
+        }
+        if self.receive_stats(&message) {
             return self.publish(host);
         }
         if message.get("rss_add_feed").is_some() {

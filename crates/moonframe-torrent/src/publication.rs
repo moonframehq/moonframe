@@ -49,6 +49,7 @@ impl Provider {
                 {
                     out[tab.as_str()] = rows.clone();
                 }
+                out["speed"] = self.stats_speed(&torrent.hash);
                 out
             });
         #[cfg(feature = "native")]
@@ -99,6 +100,7 @@ impl Provider {
             "rss": if self.choice.page=="rss"{&self.rss}else{&Value::Null},
             "servers": if self.choice.page=="servers" {self.server_page()}else{Value::Null},
             "automation": if self.choice.page=="automation" {self.automation.page()}else{Value::Null},
+            "statistics": self.stats_page(),
             "acted": { "seq": self.acted.0, "kind": self.acted.1 },
             "fixes": self.fixes.json(self.choice.page == "fixes"),
             "library": if self.choice.page == "library" { self.library.page(self.client.as_ref()) } else { Value::Null },
