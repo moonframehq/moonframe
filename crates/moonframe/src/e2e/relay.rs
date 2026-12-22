@@ -1,3 +1,5 @@
+#[path = "host_parity_gpui.rs"]
+mod host_parity;
 #[path = "relay_shared.rs"]
 mod shared;
 

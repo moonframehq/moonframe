@@ -34,6 +34,8 @@ members = [
   "crates/moonframe-fs",
   "crates/moonframe-git",
   "crates/moonframe-history",
+  "crates/moonframe-html",
+  "crates/moonframe-html-view",
   "crates/moonframe-libtorrent",
   "crates/moonframe-media",
   "crates/moonframe-mux",
@@ -174,6 +176,8 @@ moonframe-frames    = { path = "crates/moonframe-frames" }
 moonframe-fs        = { path = "crates/moonframe-fs" }
 moonframe-git       = { path = "crates/moonframe-git" }
 moonframe-history   = { path = "crates/moonframe-history" }
+moonframe-html      = { path = "crates/moonframe-html" }
+moonframe-html-view = { path = "crates/moonframe-html-view" }
 moonframe-media     = { path = "crates/moonframe-media" }
 moonframe-mux       = { default-features = false, path = "crates/moonframe-mux" }
 moonframe-notes     = { path = "crates/moonframe-notes" }
@@ -296,7 +300,6 @@ moonmail-core            = { path = "apps/moonmail/crates/moonmail-core" }
 moonmail-crypto          = { path = "apps/moonmail/crates/moonmail-crypto" }
 moonmail-mime            = { path = "apps/moonmail/crates/moonmail-mime" }
 moonmail-network         = { path = "apps/moonmail/crates/moonmail-network" }
-moonmail-render          = { path = "apps/moonmail/crates/moonmail-render" }
 moonmail-search          = { path = "apps/moonmail/crates/moonmail-search" }
 moonmail-store           = { path = "apps/moonmail/crates/moonmail-store" }
 moonmail-test-maild      = { path = "apps/moonmail/crates/moonmail-test-maild" }
@@ -325,8 +328,8 @@ zstd                     = "0.14"
 # GPUI and Luau are unusably slow unoptimised; keep our own crates debuggable.
 opt-level = 2
 
-# Moonmail lays out and paints HTML email with it.
-[profile.dev.package.moonmail-render]
+# Moonmail and other hosts lay out and paint HTML with it.
+[profile.dev.package.moonframe-html]
 opt-level = 2
 
 [profile.release]

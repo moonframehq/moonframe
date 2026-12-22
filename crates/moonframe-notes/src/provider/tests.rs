@@ -9,7 +9,7 @@ use {
     std::{sync::Mutex, thread, time::Duration},
 };
 
-type Seen = Arc<Mutex<Vec<(String, Value)>>>;
+pub(super) type Seen = Arc<Mutex<Vec<(String, Value)>>>;
 
 fn host(vault: &Path) -> (Handle, Seen) {
     host_with(
@@ -19,7 +19,7 @@ fn host(vault: &Path) -> (Handle, Seen) {
 }
 
 /// A host whose settings add `extra` (such as `writers`) to the vault's.
-fn host_with(vault: &Path, extra: Value) -> (Handle, Seen) {
+pub(super) fn host_with(vault: &Path, extra: Value) -> (Handle, Seen) {
     let seen: Seen = Arc::default();
     let sink = Arc::clone(&seen);
     let events: moonframe_providers::Events = Arc::new(move |event| match event {
@@ -43,12 +43,12 @@ fn host_with(vault: &Path, extra: Value) -> (Handle, Seen) {
     (Handle::new("notes", &folder, settings, events), seen)
 }
 
-fn ask(provider: &mut Provider, host: &Handle, from: &str, message: Value) {
+pub(super) fn ask(provider: &mut Provider, host: &Handle, from: &str, message: Value) {
     provider.receive(host, from, from_json(&message).unwrap());
 }
 
 /// The newest message sent to `to` that `pick` accepts.
-fn last(seen: &Seen, to: &str, pick: impl Fn(&Value) -> bool) -> Option<Value> {
+pub(super) fn last(seen: &Seen, to: &str, pick: impl Fn(&Value) -> bool) -> Option<Value> {
     seen.lock()
         .unwrap()
         .iter()
@@ -57,12 +57,12 @@ fn last(seen: &Seen, to: &str, pick: impl Fn(&Value) -> bool) -> Option<Value> {
         .map(|(_, msg)| msg.clone())
 }
 
-fn view(seen: &Seen, to: &str, id: &str) -> Option<Value> {
+pub(super) fn view(seen: &Seen, to: &str, id: &str) -> Option<Value> {
     last(seen, to, |msg| msg["view"] == id).map(|msg| msg["data"].clone())
 }
 
 /// Ticks the provider until its asynchronous initial background scan finishes.
-fn wait_ready(provider: &mut Provider, host: &Handle, seen: &Seen) {
+pub(super) fn wait_ready(provider: &mut Provider, host: &Handle, seen: &Seen) {
     for _ in 0..200 {
         provider.tick(host);
         if last(seen, "app", |msg| msg["status"] == "ready").is_some() {

@@ -30,6 +30,9 @@ local search = use "search-field"
 
 type State = {
 	query: string,
+	-- Find (⌘F) asked the search field to take focus; it lets go once
+	-- the field loses it, so the next Find asks again.
+	finding: boolean,
 	other_page: boolean?,
 	server: string?,
 	adding: boolean,
@@ -388,6 +391,7 @@ return mod<<State>> {
 	init = function(previous)
 		local state = previous or {} :: any
 		state.query = state.query or ""
+		state.finding = false
 		state.category = state.category or ""
 		state.adding = false
 		state.panel = nil
@@ -449,6 +453,8 @@ return mod<<State>> {
 				state.destination = msg.paths[1]
 			elseif msg.reply == "move" and state.panel and msg.paths and msg.paths[1] then
 				state.panel.draft.value = msg.paths[1]
+			elseif msg.msg == "search-blur" then
+				state.finding = false
 			elseif msg.msg == "query" then
 				state.query = msg.value or ""
 				return state, { torrent { query = state.query } }
@@ -501,6 +507,11 @@ return mod<<State>> {
 		if msg == "clear" then
 			state.query = ""
 			return state, { torrent { query = "" } }
+		elseif msg == "find" then
+			state.finding = true
+			if state.other_page then
+				return state, { { to = "shell", msg = { activity = "torrents" } } }
+			end
 		elseif msg == "open-add" then
 			fresh_add(state)
 			state.adding = true
@@ -612,6 +623,8 @@ return mod<<State>> {
 			ui.spacer(),
 			search {
 				id = "riptide-search",
+				focus = state.finding,
+				blur = "search-blur",
 				value = state.query,
 				placeholder = "Filter torrents…",
 				icon = true,

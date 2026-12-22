@@ -62,7 +62,8 @@
 //! skip_check, sequential, cross_from }` (a cross-seed of `cross_from`, a
 //! seeded torrent's hash, goes in that torrent's folder, is checked
 //! where its files are, stopped once checked, and started only when every
-//! piece is there).
+//! piece is there). `pause_all = true` stops what runs and `resume_all =
+//! true` starts those again (`paused`: how many wait).
 
 // keep-sorted start
 mod actions;
@@ -80,6 +81,7 @@ mod model;
 #[cfg(feature = "native")]
 mod native;
 mod options;
+mod pause;
 mod policies;
 mod preferences;
 mod profiles;
@@ -151,6 +153,8 @@ struct Provider {
     /// What was published last.
     last: Option<Data>,
     guard: Option<vpn::Guard>,
+    /// What `pause_all` stopped, for `resume_all` to start.
+    pause: pause::Pause,
     /// What the last .torrent files looked into hold.
     inspected: Value,
     /// The torrent being created, and the category to seed it under once
@@ -518,9 +522,14 @@ impl Native for Provider {
             self.publish(host);
             return;
         }
+        if self.pause_request(&message) {
+            self.publish(host);
+            return;
+        }
         if let Some(guard) = &mut self.guard {
             match guard.receive(&message) {
                 Ok(true) => {
+                    self.acknowledge(&message);
                     self.guard_tick();
                     self.publish(host);
                     return;

@@ -606,3 +606,107 @@ small PR. Nothing is appended to shared files.
 3. The MCP server, and the wiki agent's ingest, ask and lint runs over ACP
    in the Workspace's wiki panel.
 4. Outliner editing keys in the journal.
+
+---
+
+## 7. Review, 2026-12-21: where we stand against the field
+
+### 7.1 What changed out there since this plan
+
+- **Karpathy's "LLM Wiki" gist (2026-04-04)** made raw → wiki → schema,
+  `index.md`, `log.md` and ingest/query/lint the reference pattern. Dozens
+  of clones exist, all a "hacky collection of scripts"; his own line is
+  "there is room here for an incredible new product". No later post from
+  him on the topic.
+- **Every PKM tool grew a CLI or MCP server** (Obsidian 1.12 CLI and
+  kepano/obsidian-skills, Heptabase, Capacities, Anytype, Readwise,
+  Granola). People want *their* agent on their notes.
+- **Typed queryable data** is table stakes: Obsidian Bases, Tana Types,
+  Capacities objects, Notion databases.
+- **Scheduled agents and briefs**: Tana, Mem Agent, Notion Custom Agents,
+  Granola pre-meeting briefs, NotebookLM overviews.
+- **Complaints to design against**: write-only vaults (capture without
+  resurfacing), drift and compounding errors in agent-written wikis, AI
+  outsourcing the thinking, DB lock-in, weak mobile and sync, the global
+  graph as eye candy.
+
+### 7.2 Commonplace against the field
+
+| | Commonplace | Obsidian | Tana / Capacities | Heptabase | NotebookLM |
+| --- | --- | --- | --- | --- | --- |
+| Plain markdown, local, git history per save | ✓ | ✓ (no history) | ✗ | ✗ | ✗ |
+| Agent-safe writes (ownership, authorship locks, per-run undo) | ✓ engine | ✗ | ~ | ~ | n/a |
+| Backlinks, unlinked mentions, rename refactor | ✓ | ✓ | ✓ | ✓ | ✗ |
+| Daily notes, append-and-review inbox | ✓ | ✓ / ✗ | ✓ | ✓ | ✗ |
+| Typed pages and relations | ✓ engine, no table UI | ✓ Bases | ✓ | ~ | ✗ |
+| Live query views in a note | ✗ | ✓ Bases, Dataview | ✓ | ✗ | ✗ |
+| Ingest / ask with file-back / lint | ✗ (chat only) | plugins | ✓ | ✓ | ~ |
+| MCP / CLI for outside agents | CLI only | ✓ | ✓ | ✓ | ✗ |
+| Hybrid semantic search | ✗ (BM25) | plugins | ✓ | ✓ | ✓ |
+| Web clipper, PDF | ✗ | ✓ | ✓ | ✓ | ✓ |
+| Imports | Apple Notes | many | some | some | n/a |
+| Briefings / generated reports | ✗ | ✗ | ~ | ~ | ✓ |
+| Interactive widgets from the agent | ✗ | ✗ | ✗ | ✗ | ✗ |
+| Graph | 1-hop local | ✓ | ~ | whiteboards | mind map |
+| Spaced repetition / resurfacing | ✗ | plugins | ✗ | ✗ | ~ |
+| Mobile | ✗ | ✓ | ✓ | ✓ | ✓ |
+
+The engine is ahead of most of the field (history, authorship locks,
+merges); the app has not caught up with it. The wiki loop, the one thing
+the plan was built around, is not shipped.
+
+### 7.3 Three rendering tiers
+
+Agents and notes need more than markdown:
+
+| Need | Format | Host piece |
+| --- | --- | --- |
+| Text you keep and search | Markdown note or wiki page | `ui.markdown`, note-page |
+| A designed report to read | HTML briefing | `ui.html`: Moonmail's litehtml renderer (`apps/moonmail/crates/moonmail-render`, `native_reader`), lifted into a shared crate behind an `html` feature. No JS, no network, layout off the UI thread, plain text for the index |
+| Interactive: pick, rate, filter, live queries | Luau component in a ` ```commonplace ` fence | an element that mounts a Luau chunk from text in the mod sandbox with tighter budgets, as Sheprd's `sheprd-luau` fences do (`herdr-gpui/crates/sheprd-gpui/src/chat/widgets/luau.rs`) |
+| A full HTML+JS page (rare) | `ui.browser` folder mode | exists; opaque origin, no network, behind Run |
+
+- **Live blocks.** A fence in a note runs a component that reads the vault
+  through a read-only `notes` API built on the provider's live `watch`
+  views (`query`, `tasks`, `backlinks`, `types`). Obsidian shows the fence
+  as code, so the vault stays portable. This is our Dataview and Bases.
+- **Writes from a block** are messages to the notes provider (`set_prop`,
+  `link`, task toggles), so ownership and authorship locks apply.
+- **Trust.** Your own blocks run. Blocks an agent wrote, or that arrived
+  by import or sync, show as code until you press Run once; the approval
+  is kept by the block's hash.
+- **Agent widgets in the chat.** The agent may answer with a fence; "Save
+  to note" files it into the wiki, Karpathy's file-back for interactive
+  answers.
+- **Briefings.** `briefings/YYYY-MM-DD-<topic>.html`, agent-owned, each
+  with a `.md` companion (`type: briefing`, sources, prompt, summary) so
+  search, backlinks and Obsidian see it. Links `note:` and `[[…]]` open
+  notes. Made on demand ("brief me on X"), on a schedule (morning brief,
+  weekly review) or by lint (the health report).
+
+### 7.4 Roadmap, in order
+
+1. **The wiki loop, shipped.** Ingest, ask with file-back, lint in the
+   Workspace's wiki panel; each run one log entry and one commit, with a
+   review screen and undo per run. Provenance on every wiki claim (a link
+   to the `raw/` source) and a confidence or "last checked" property, the
+   answer to drift.
+2. **`commonplace mcp`.** The CLI as an MCP server: search, read,
+   backlinks, query, lint, propose-edit. Ships with an `AGENTS.md` skill
+   so Claude Code or Codex can keep the vault from outside the app.
+3. **Briefings with `ui.html`.** Lift Moonmail's renderer into a shared
+   crate first (its own PR, Moonmail moved onto it), then briefings.
+4. **Live blocks and agent widgets.** The mount-from-source element (a
+   generic host change every app can use), the read-only `notes` API,
+   then the fence in note-page and in the chat.
+5. **Capture.** A global hotkey to the inbox, a URL clipper with local
+   images, PDF import, and a share target later. Meeting and voice capture
+   after that.
+6. **Resurfacing, against write-only vaults.** Today shows things to
+   revisit (old inbox items, notes linked from today's, "on this day"),
+   and inbox review becomes a daily habit; spaced repetition with FSRS
+   over `^block` cards the agent can propose.
+7. **Hybrid search** (stage 2 of 3.4), and "related notes" beside a page.
+8. **Imports**: Obsidian in place, Logseq, Roam, Readwise.
+9. **Later**: table views over `type:` (could be a stock live block),
+   JSON Canvas, a global graph for hubs and orphans, mobile capture.

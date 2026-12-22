@@ -3,9 +3,10 @@
 import os
 from pathlib import Path
 import stat
+import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import apps
 
@@ -179,6 +180,50 @@ class DocumentsTests(unittest.TestCase):
         self.assertEqual(apps.load_note(self.home), retry)
         apps.save_note(self.home, retry, "retried")
         self.assertEqual(self.note.read_bytes(), b"retried")
+
+
+class ShortcutTests(unittest.TestCase):
+    def test_desktop_handler_precedes_app_handler_and_tracks_readiness(self):
+        gtk, gdk, keys = MagicMock(), Mock(), Mock()
+        window = gtk.Window.return_value
+        order = []
+        window.connect.side_effect = lambda signal, *_: order.append(signal)
+        keys.bind.side_effect = lambda *_: order.append("desktop")
+        with patch.dict(sys.modules, keys=keys), \
+                patch.object(apps, "Gtk", gtk, create=True), \
+                patch.object(apps, "Gdk", gdk, create=True), \
+                patch.object(apps, "Pango", MagicMock(), create=True), \
+                patch.object(apps, "ThreadPoolExecutor"):
+            app = apps.Notes.__new__(apps.Notes)
+            apps.Window.__init__(app, "Example", "Save", "Ctrl + S")
+        keys.bind.assert_called_once()
+        bound_window, bound_gdk, ready = keys.bind.call_args.args
+        self.assertIs(bound_window, window)
+        self.assertIs(bound_gdk, gdk)
+        self.assertLess(order.index("desktop"), order.index("key-press-event"))
+        self.assertFalse(ready())
+        app.ready = True
+        self.assertTrue(ready())
+        app.closed = True
+        self.assertFalse(ready())
+
+    def test_save_refresh_escape_and_text_still_reach_app(self):
+        gdk = Mock(KEY_Escape=0xff1b)
+        gdk.ModifierType.CONTROL_MASK = 4
+        gdk.keyval_to_lower.side_effect = lambda key: key
+        with patch.object(apps, "Gdk", gdk, create=True):
+            for kind, shortcut in ((apps.Notes, ord("s")), (apps.Files, ord("r"))):
+                with self.subTest(app=kind.__name__):
+                    app = kind.__new__(kind)
+                    app.shortcut = shortcut
+                    app.activate = Mock()
+                    app.close = Mock(return_value=True)
+                    self.assertFalse(app.key(None, Mock(keyval=shortcut, state=0)))
+                    app.activate.assert_not_called()
+                    self.assertTrue(app.key(None, Mock(keyval=shortcut, state=4)))
+                    app.activate.assert_called_once_with()
+                    self.assertTrue(app.key(None, Mock(keyval=gdk.KEY_Escape, state=0)))
+                    app.close.assert_called_once_with()
 
 
 class RetryTests(unittest.TestCase):
