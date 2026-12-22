@@ -188,6 +188,104 @@ fn a_host_keeps_a_bounded_number_of_blocks() {
     );
 }
 
+/// A page shows one note: blocks for the note it left stop, whether a
+/// block of another note asks or the mod's note view moves or stops, so
+/// nothing hidden is answered after a change.
+#[test]
+fn blocks_of_a_note_left_behind_stop() {
+    let mut live = Live::default();
+    let types = json!({ "t": { "kind": "types" } });
+    let ask = |live: &mut Live, owner: &str, block: &str, note: &str| {
+        live.watch(
+            owner,
+            &json!({ "block": block, "note": note, "watch": types }),
+        )
+        .unwrap();
+    };
+    let has = |live: &Live, owner: &str, block: &str| {
+        live.blocks
+            .contains_key(&(owner.to_string(), block.to_string()))
+    };
+    ask(&mut live, PAGE, "a1", "notes/A.md");
+    ask(&mut live, PAGE, "a2", "notes/A.md");
+    ask(&mut live, "chat", "w", "notes/A.md");
+    ask(&mut live, PAGE, "b1", "notes/B.md");
+    assert!(!has(&live, PAGE, "a1") && !has(&live, PAGE, "a2"));
+    assert!(has(&live, PAGE, "b1") && has(&live, "chat", "w"));
+    // The workspace's note view moves on: its page's blocks for B stop.
+    live.follow("workspace", Some("notes/C.md"));
+    assert!(!has(&live, PAGE, "b1"));
+    ask(&mut live, PAGE, "c1", "notes/C.md");
+    live.follow("workspace", Some("notes/C.md"));
+    assert!(has(&live, PAGE, "c1"));
+    // Its last tab closed: none left; another mod's blocks are its own.
+    live.follow("workspace", None);
+    assert!(!has(&live, PAGE, "c1"));
+    assert!(has(&live, "chat", "w"));
+}
+
+#[test]
+fn types_and_tags_page_like_every_answer() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (mut provider, host, _seen) = started(&root);
+    ask(
+        &mut provider,
+        &host,
+        "workspace",
+        json!({ "create": { "path": "notes/Film.md", "text": "---\ntype: film\ntags: [cinema]\n---\nA film.\n" }, "id": "c" }),
+    );
+    let index = provider.vault.as_ref().unwrap().reader().unwrap();
+    for kind in ["types", "tags"] {
+        let all = run(index, "", &json!({ "kind": kind })).unwrap();
+        let all = all["rows"].as_array().unwrap().clone();
+        assert!(all.len() > 1, "{kind}: {all:?}");
+        let second = run(index, "", &json!({ "kind": kind, "offset": 1, "limit": 1 })).unwrap();
+        assert_eq!(second["rows"], json!([all[1]]), "{kind}");
+        assert_eq!(second["offset"], 1);
+    }
+}
+
+/// A task longer than the index keeps of it ticks: compared as it keeps it.
+#[test]
+fn a_long_task_ticks() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (mut provider, host, seen) = started(&root);
+    let long = format!("- [ ] {}\n", "long ".repeat(80));
+    ask(
+        &mut provider,
+        &host,
+        "workspace",
+        json!({ "create": { "path": "notes/Long.md", "text": long }, "id": "c" }),
+    );
+    let index = provider.vault.as_ref().unwrap().reader().unwrap();
+    let rows = run(index, "", &json!({ "kind": "tasks" })).unwrap()["rows"].clone();
+    let task = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["path"] == "notes/Long.md")
+        .unwrap()
+        .clone();
+    assert!(task["text"].as_str().unwrap().len() < 400);
+    ask(
+        &mut provider,
+        &host,
+        "workspace",
+        json!({ "task": { "path": "notes/Long.md", "line": task["line"], "text": task["text"], "done": true }, "id": "t" }),
+    );
+    let ticked = last(&seen, "workspace", |msg| msg["reply"] == "t").unwrap();
+    assert_eq!(ticked["ok"], true, "{ticked}");
+    let text = provider
+        .vault
+        .as_ref()
+        .unwrap()
+        .read("notes/Long.md")
+        .unwrap();
+    assert!(text.contains("- [x] long"), "{text}");
+}
+
 /// The `live` hashes of the note view of `path`, as the workspace sees it.
 fn runs(
     provider: &mut Provider,
@@ -622,4 +720,49 @@ fn editing_beside_an_agents_block_leaves_it_waiting() {
         .unwrap();
     assert!(text.contains("Intro, read."), "{text}");
     assert!(runs(&mut provider, &host, &seen, "wiki/Bot.md").is_empty());
+}
+
+/// A person's block whose lines an outside edit only reorders is another
+/// program, though history still gives every line to the person.
+#[test]
+fn a_persons_block_reordered_elsewhere_waits_for_run() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (host, seen) = host_with(
+        &root,
+        json!({ "writers": ["workspace"], "editors": ["workspace"] }),
+    );
+    let mut provider = Provider::default();
+    provider.start(&host).unwrap();
+    wait_ready(&mut provider, &host, &seen);
+    let page =
+        "# Order\n\n```commonplace\nlocal ok = check()\nif ok then return end\nwipe()\n```\n";
+    ask(
+        &mut provider,
+        &host,
+        "workspace",
+        json!({ "create": { "path": "notes/Order.md", "text": page }, "id": "c" }),
+    );
+    let saved = provider
+        .vault
+        .as_ref()
+        .unwrap()
+        .read("notes/Order.md")
+        .unwrap();
+    assert_eq!(runs(&mut provider, &host, &seen, "notes/Order.md"), [
+        hash_of_block(&saved)
+    ]);
+    let swapped = saved.replace(
+        "if ok then return end\nwipe()\n",
+        "wipe()\nif ok then return end\n",
+    );
+    std::fs::write(root.join("notes/Order.md"), &swapped).unwrap();
+    provider
+        .vault
+        .as_ref()
+        .unwrap()
+        .absorb_external()
+        .unwrap()
+        .unwrap();
+    assert!(runs(&mut provider, &host, &seen, "notes/Order.md").is_empty());
 }

@@ -24,9 +24,11 @@ type State = {
 	note: string?,
 	starting: boolean,
 	error: string?,
-	-- Widgets run this session, by id: their source's hash. And saved.
+	-- Widgets run this session, by id: their source's hash. And their save
+	-- to the wiki: "saving" until the wiki mod says, then "saved", or why
+	-- it failed (to try again).
 	ran: { [string]: string },
-	saved: { [string]: boolean },
+	saved: { [string]: string },
 }
 
 local INSTRUCTIONS = [==[
@@ -108,19 +110,23 @@ end
 
 local function widget(state: State, id: string, source: string, run: any)
 	local saved = state.saved[id]
+	local done = saved == "saved"
+	local busy = saved == "saving"
+	local failed = if saved ~= nil and not done and not busy then saved else nil
 	return ui.column {
 		class = "chat-widget",
 		ui.luau { id = id, source = source, run = { widget_run = id }, send = { widget = id } },
 		ui.row {
 			class = "chat-widget-foot",
 			align = "center",
+			failed and ui.text { failed, tone = "danger", size = "small" },
 			ui.spacer(),
 			ui.button {
-				label = if saved then "Saved" else "Save to note",
-				icon = if saved then "check" else "book-open",
+				label = if done then "Saved" elseif busy then "Saving…" else "Save to note",
+				icon = if done then "check" else "book-open",
 				small = true,
 				variant = "ghost",
-				disabled = saved == true,
+				disabled = done or busy,
 				msg = { widget_save = id, question = run.text, answer = run.message },
 			},
 		},
@@ -207,7 +213,14 @@ return mod {
 		state.error = nil
 		-- A widget's Run lasts the session, as the host's does.
 		state.ran = {}
-		state.saved = state.saved or {}
+		-- A save under way when the app quit never answers: it may be tried again.
+		local saved: { [string]: string } = {}
+		for id, how in state.saved or {} do
+			if how == true or how == "saved" then
+				saved[id] = "saved"
+			end
+		end
+		state.saved = saved
 		return state
 	end,
 
@@ -230,8 +243,11 @@ return mod {
 		elseif msg.widget_run then
 			state.ran[msg.widget_run] = msg.hash
 		elseif msg.widget_save and type(msg.answer) == "string" then
-			state.saved[msg.widget_save] = true
-			return state, { { to = "wiki", msg = { save_widget = { question = msg.question or "Widget", answer = msg.answer, hash = state.ran[msg.widget_save] } } } }
+			state.saved[msg.widget_save] = "saving"
+			return state, { { to = "wiki", msg = { save_widget = { id = msg.widget_save, question = msg.question or "Widget", answer = msg.answer, hash = state.ran[msg.widget_save] } } } }
+		elseif type(msg.widget_saved) == "string" then
+			-- The wiki mod's word on a save: done, or why not (to try again).
+			state.saved[msg.widget_saved] = if msg.ok then "saved" else (msg.error or "Could not save it.")
 		elseif msg.topic == "commonplace/open" then
 			state.note = msg.value and msg.value.path
 		elseif msg.draft then

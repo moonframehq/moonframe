@@ -217,7 +217,7 @@ fn the_stock_blocks_show_the_vault_and_follow_it() {
     rig.until(|shown| shown[0].contains("read") && !shown[0].contains("reading"));
     // A click on a status in the block: its write goes through the mod, as
     // the person's, and comes back to it.
-    let key = format!("{PAGE}/luau:live-1");
+    let key = format!("{PAGE}/luau:live-1-{}", note_key(STOCK));
     rig.workspace.dispatch(&key, &moonframe_core::Action::Send {
         to: None,
         msg: from_json(&json!({ "status": { "path": "notes/Piranesi.md", "from": "read" } }))
@@ -232,6 +232,14 @@ fn the_stock_blocks_show_the_vault_and_follow_it() {
         .read("notes/Piranesi.md")
         .unwrap();
     assert!(text.contains("status: to read"), "{text}");
+}
+
+/// note-page's key for the note at `path` (djb2, as its `note_key`).
+fn note_key(path: &str) -> String {
+    let hash = path.bytes().fold(5381_u64, |hash, byte| {
+        (hash * 33 + u64::from(byte)) % 4_294_967_296
+    });
+    format!("{hash:08x}")
 }
 
 #[test]

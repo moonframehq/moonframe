@@ -103,6 +103,9 @@ impl Live {
             return Err(format!("a live block keeps at most {MAX_QUERIES} queries"));
         }
         let key = (owner.to_string(), block);
+        // A page shows one note: its blocks for any other one are gone.
+        self.blocks
+            .retain(|(host, _), kept| host != owner || kept.note == note);
         if queries.is_empty() {
             self.blocks.remove(&key);
             return Ok(key);
@@ -128,6 +131,15 @@ impl Live {
             used: self.asked,
         });
         Ok(key)
+    }
+
+    /// The mod `host` shows `note` now (none: no note): the blocks its
+    /// pages drew for any other note stop, so nothing hidden is answered.
+    pub(super) fn follow(&mut self, host: &str, note: Option<&str>) {
+        self.blocks.retain(|(owner, _), block| {
+            let drawn_by = owner.split('/').next().unwrap_or(owner);
+            !(drawn_by == host && owner != host && note != Some(block.note.as_str()))
+        });
     }
 
     /// Runs the blocks' queries (`only` that block's) and gives the answers
@@ -246,9 +258,18 @@ pub(super) fn run(index: &Index, note: &str, query: &Value) -> Result<Value, Err
             json!({ "path": path, "rows": index.backlinks(path, offset, limit)?, "offset": offset })
         },
         "types" => {
-            json!({ "rows": index.types(false)?.into_iter().take(limit).collect::<Vec<_>>() })
+            let rows: Vec<_> = index
+                .types(false)?
+                .into_iter()
+                .skip(offset)
+                .take(limit)
+                .collect();
+            json!({ "rows": rows, "offset": offset })
         },
-        "tags" => json!({ "rows": index.tags()?.into_iter().take(limit).collect::<Vec<_>>() }),
+        "tags" => {
+            let rows: Vec<_> = index.tags()?.into_iter().skip(offset).take(limit).collect();
+            json!({ "rows": rows, "offset": offset })
+        },
         other => {
             return Err(Error::Invalid(format!(
                 "no live query of kind {other:?} (query, tasks, backlinks, types, tags)"
@@ -322,7 +343,8 @@ fn check_task(vault: &mut impl VaultOps, task: &Value, stamp: &str) -> Result<Va
         )));
     };
     if let Some(expected) = text(task, "text")
-        && rest.trim() != expected.trim()
+        // The index keeps a task's text clipped: compared as it keeps it.
+        && crate::text::clip(rest.trim(), crate::parse::CONTEXT) != expected.trim()
     {
         return Err(Error::Invalid(format!(
             "the task on line {line} of {path} changed; look again"
@@ -407,6 +429,20 @@ impl super::Provider {
         }
     }
 
+    /// A mod's `note` view moved to another note or stopped: its pages'
+    /// blocks for the note it left stop too.
+    fn note_shown(&mut self, from: &str, message: &Value) {
+        if message.get("unwatch").and_then(Value::as_str) == Some("note") {
+            self.live.follow(from, None);
+        } else if let Some(watch) = message.get("watch")
+            && watch.get("id").and_then(Value::as_str) == Some("note")
+            && watch.get("kind").and_then(Value::as_str) == Some("note")
+        {
+            self.live
+                .follow(from, watch.get("path").and_then(Value::as_str));
+        }
+    }
+
     /// A save (or create) from the person's editor: the blocks it adds are
     /// ones they typed (in the text the editor sent, measured against the
     /// text it started from, or the note on disk when it gives none).
@@ -437,6 +473,7 @@ impl super::Provider {
     }
 
     fn live_receive(&mut self, host: &Handle, from: &str, message: &Value) -> bool {
+        self.note_shown(from, message);
         if let Some(watch) = message.get("live") {
             match self.live.watch(from, watch) {
                 Ok(key) => {

@@ -207,8 +207,14 @@ fn a_missing_vault_is_made_with_the_starting_layout() {
     wait_ready(&mut provider, &host, &seen);
     assert!(root.join("AGENTS.md").is_file() && root.join("journal").is_dir());
     let summary = last(&seen, "app", |_| true).unwrap();
-    // Welcome, the stock live blocks and the two books they show.
-    assert_eq!(summary["counts"]["notes"], 4);
+    // Welcome, the stock live blocks and the books they show: every one
+    // made, and counted as the notes folder holds them.
+    for (path, _) in live::STARTER {
+        assert!(root.join(path).is_file(), "{path}");
+    }
+    let made = fs::read_dir(root.join("notes")).unwrap().count();
+    assert!(made > live::STARTER.len());
+    assert_eq!(summary["counts"]["notes"], made);
     assert_eq!(summary["vault"]["name"], "New vault");
 }
 

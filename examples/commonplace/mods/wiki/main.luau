@@ -478,7 +478,7 @@ return mod {
 			-- holding it filed back as a wiki page. A widget the person ran
 			-- there runs in the page too (kept by its hash).
 			local widget = msg.save_widget
-			local sends: { any } = { { to = "provider:notes", msg = { wiki = { file_back = { question = widget.question, answer = widget.answer } }, id = "wiki-file-back" } } }
+			local sends: { any } = { { to = "provider:notes", msg = { wiki = { file_back = { question = widget.question, answer = widget.answer } }, id = `wiki-widget:{widget.id or ""}` } } }
 			if type(widget.hash) == "string" then
 				table.insert(sends, 1, { to = "provider:notes", msg = { live_approve = widget.hash } })
 			end
@@ -584,6 +584,14 @@ return mod {
 				return state, { { to = "workspace", msg = { open = msg.path } } }
 			end
 			state.notice = { text = msg.error or "Could not file it back.", tone = "danger" }
+		elseif type(msg.reply) == "string" and string.sub(msg.reply, 1, 12) == "wiki-widget:" then
+			-- A chat widget's save: the chat hears how it went, and the
+			-- page opens once filed.
+			local sends: { any } = { { to = "chat", msg = { widget_saved = string.sub(msg.reply, 13), ok = msg.ok == true, error = msg.error } } }
+			if msg.ok and msg.path then
+				table.insert(sends, { to = "workspace", msg = { open = msg.path } })
+			end
+			return state, sends
 		elseif msg.reply == "wiki-decide" then
 			state.notice = if msg.ok
 				then { text = if #(msg.warnings or {}) > 0 then table.concat(msg.warnings, "; ") else `Run {msg.record.status}`, tone = if #(msg.warnings or {}) > 0 then "warning" else nil }

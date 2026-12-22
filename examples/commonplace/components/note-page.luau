@@ -284,9 +284,20 @@ local function live_source(text: string): string?
 	return table.concat(body)
 end
 
+-- A short key for the note at `path`, so a block's id (and its worker and
+-- queries) belongs to one note: the first block of another note with the
+-- same source is another block, started over.
+local function note_key(path: string?): string
+	local hash = 5381
+	for at = 1, #(path or "") do
+		hash = (hash * 33 + string.byte(path :: string, at)) % 4294967296
+	end
+	return string.format("%08x", hash)
+end
+
 -- A live block: its component, and a button to edit its source.
 local function live_view(index: number?, nth: number, source: string, note: any)
-	local id = `live-{nth}`
+	local id = `live-{nth}-{note_key(note.path)}`
 	return ui.column {
 		class = "note-live",
 		ui.row {
@@ -320,7 +331,8 @@ local WRITES = { "set_prop", "task", "link", "unlink" }
 -- go to the provider, answers back to the block, writes to the drawing mod.
 local function live_message(msg: any, note: any): { any }?
 	local id = msg.live
-	if type(id) ~= "string" then
+	-- A block of the note this page showed before is not answered or heard.
+	if type(id) ~= "string" or string.sub(id, -8) ~= note_key(note.path) then
 		return nil
 	end
 	if msg.view ~= nil or msg.error ~= nil then
