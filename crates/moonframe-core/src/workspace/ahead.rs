@@ -9,12 +9,19 @@ use {
         disk::{self, Answers},
         words::Words,
     },
+    std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 /// The files of some layers, as they were read.
 pub struct ReadAhead {
     roots: Roots,
     answers: Answers,
+    /// The workspace it was read for, and how often that had loaded.
+    generation: Arc<AtomicUsize>,
+    revision: usize,
 }
 
 impl ReadAhead {
@@ -24,11 +31,13 @@ impl ReadAhead {
 }
 
 impl Workspace {
-    /// Reads all that [`Workspace::set_roots`] would for `roots`. Run what
-    /// this returns off the main thread; it runs no Luau.
-    pub fn reader(&self, roots: Roots) -> impl FnOnce() -> ReadAhead + Send + 'static {
+    /// Reads all that [`Workspace::set_roots`] would for the roots given.
+    /// Run what this returns off the main thread; it runs no Luau.
+    pub fn reader(&self) -> impl FnOnce(Roots) -> ReadAhead + Send + 'static {
         let (languages, demos) = (self.languages.clone(), self.demos_shown);
-        move || {
+        let generation = self.shell_generation.clone();
+        let revision = generation.load(Ordering::Relaxed);
+        move |roots| {
             let answers = disk::record(|| {
                 for path in roots.files("style.luau") {
                     let _ = disk::read(&path);
@@ -52,8 +61,20 @@ impl Workspace {
                     scope::revision(entry);
                 }
             });
-            ReadAhead { roots, answers }
+            ReadAhead {
+                roots,
+                answers,
+                generation,
+                revision,
+            }
         }
+    }
+
+    /// Whether nothing was loaded, nor an edit seen, since `ahead` was
+    /// asked for: else its files may be older than those shown.
+    pub fn is_current(&self, ahead: &ReadAhead) -> bool {
+        Arc::ptr_eq(&self.shell_generation, &ahead.generation)
+            && ahead.generation.load(Ordering::Relaxed) == ahead.revision
     }
 
     /// [`Workspace::set_roots`], from files already read.
@@ -97,7 +118,7 @@ mod tests {
         write(
             more.path(),
             "style.luau",
-            "return style { rules = { quiet = { opacity = 0.5 } } }",
+            "return style { rules = { panel = { opacity = 0.5 } } }",
         );
         write(
             more.path(),
@@ -105,18 +126,25 @@ mod tests {
             r#"return mod { region = "right", view = function() return use "c7" {} end }"#,
         );
         let roots = Roots::new([app.path().to_owned(), more.path().to_owned()]);
-        let ahead = workspace.reader(roots.clone())();
+        let ahead = workspace.reader()(roots.clone());
         assert_eq!(ahead.roots(), &roots);
+        assert!(workspace.is_current(&ahead));
         more.close().unwrap();
         workspace.set_roots_read(ahead);
         assert_eq!(workspace.components().len(), 60);
         let late = workspace.slot("late").unwrap();
         assert!(late.error().is_none(), "{:?}", late.error());
         assert!(late.view().is_some());
-        assert!(workspace.problems().is_empty());
+        assert!(
+            workspace.problems().is_empty(),
+            "{:?}",
+            workspace.problems()
+        );
 
         // Only that load: the next one asks the disk, where they are gone.
+        let old = workspace.reader()(roots);
         workspace.reload();
         assert!(workspace.slot("late").is_none());
+        assert!(!workspace.is_current(&old));
     }
 }

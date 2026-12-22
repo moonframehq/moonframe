@@ -4,14 +4,20 @@
 use {
     super::folder,
     crate::{
-        app::{Hub, Launch, MoonframeApp, main_windows},
+        app::{
+            Hub, Launch, MoonframeApp, main_windows,
+            plugins::{lay_over_read, read_ahead},
+        },
         backends::Backends,
         hosted::Registry,
         open_main_window, packages,
         plugins_window::PluginsWindow,
     },
     gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext},
-    moonframe_core::Workspace,
+    moonframe_core::{
+        Workspace,
+        entries::{Entries, RootPolicy},
+    },
     moonframe_packages::paths::Folders,
     moonframe_providers::Natives,
     std::{cell::RefCell, fs, path::Path, rc::Rc, sync::Arc, time::Duration},
@@ -60,17 +66,18 @@ fn until(cx: &mut VisualTestContext, what: &str, done: impl Fn(&mut VisualTestCo
 }
 
 /// Starts the app over `folders`, with one main window.
-fn launch(folders: &Folders, cx: &mut TestAppContext) {
-    cx.update(|cx| {
+fn launch(folders: &Folders, cx: &mut TestAppContext) -> (Entity<Hub>, Entries) {
+    let entries = Entries::default();
+    let hub = cx.update(|cx| {
         gpui_kit::init(cx);
         crate::actions::bind_keys(cx);
         let workspace = Workspace::open(folders.roots(), false);
-        Hub::install(
+        let hub = Hub::install(
             &workspace,
             Natives::default(),
             Launch {
                 view_diagnostics: None,
-                entries: Default::default(),
+                entries: entries.clone(),
                 providers: Default::default(),
                 folders: folders.clone(),
                 backends: Arc::new(Backends::for_app("e2e")),
@@ -81,7 +88,9 @@ fn launch(folders: &Folders, cx: &mut TestAppContext) {
             cx,
         );
         open_main_window(cx);
+        hub
     });
+    (hub, entries)
 }
 
 #[gpui_kit::test]
@@ -225,4 +234,65 @@ fn every_main_window_shares_one_plugins_window(cx: &mut TestAppContext) {
         cx.run_until_parked();
         assert_eq!(cx.windows().len(), before + 1);
     }
+}
+
+#[gpui_kit::test]
+async fn what_was_read_for_a_change_outlives_a_window_but_not_a_permission(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let dir = folder(SHELL);
+    let user = tempfile::tempdir().unwrap();
+    let folders = Folders {
+        builtin: dir.path().to_owned(),
+        host: None,
+        user: Some(user.path().to_owned()),
+        profile: None,
+        bundled: None,
+    };
+    let (hub, entries) = launch(&folders, cx);
+    cx.run_until_parked();
+    cx.update(open_main_window);
+    cx.run_until_parked();
+
+    let plugin = tempfile::tempdir().unwrap();
+    let sample = plugin.path().join("sample");
+    package(&sample, "threads");
+    let provider = sample.join("providers/sample");
+    fs::create_dir_all(&provider).unwrap();
+    let manifest = "kind = 'static'\nfile = 'sample.json'\nstart = 'always'";
+    fs::write(provider.join("provider.toml"), manifest).unwrap();
+    fs::write(provider.join("sample.json"), "{}").unwrap();
+    packages::link(user.path(), sample.to_str().unwrap(), &|_| Ok(())).unwrap();
+
+    // The first window closes while the files are read.
+    let ahead = cx.update(|cx| read_ahead(folders.clone(), cx)).unwrap();
+    let ahead = ahead.await;
+    let first = cx.windows()[0];
+    let _ = first.update(cx, |_, window, _| window.remove_window());
+    cx.run_until_parked();
+    let left = cx.update(|cx| main_windows(cx));
+    assert_eq!(left.len(), 1);
+    let runs = |cx: &mut TestAppContext| {
+        let provider = hub.read_with(cx, |hub, _| hub.runs_provider("sample"));
+        let shown = left[0].read_with(cx, |app, _| app.workspace.slot("threads").is_some());
+        (provider, shown)
+    };
+    assert_eq!(runs(cx), (false, false));
+    assert!(cx.update(|cx| lay_over_read(ahead, cx)));
+    assert_eq!(runs(cx), (true, true));
+
+    // The host changes what it allows while they are read: what was read
+    // under the old terms changes nothing.
+    packages::plugins::set_enabled(user.path(), "local/sample", false).unwrap();
+    let ahead = cx.update(|cx| read_ahead(folders, cx)).unwrap().await;
+    let outside = tempfile::tempdir().unwrap();
+    let policy = RootPolicy::default();
+    entries.add_root("host", outside.path(), policy).unwrap();
+    let notes = outside.path().join("notes");
+    fs::create_dir_all(&notes).unwrap();
+    fs::write(notes.join("main.luau"), SHELL).unwrap();
+    entries.add_entry("host", "notes", &notes).unwrap();
+    assert!(!cx.update(|cx| lay_over_read(ahead, cx)));
+    assert_eq!(runs(cx), (true, true));
 }

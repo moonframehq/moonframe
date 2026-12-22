@@ -318,8 +318,7 @@ impl PluginsWindow {
         let started = std::thread::Builder::new()
             .name("plugins".to_owned())
             .spawn(move || {
-                // The new layers are read here, off the main thread.
-                let done = change(&own, &ask).map(|()| folders.roots());
+                let done = change(&own, &ask);
                 drop(ask);
                 let _ = finish.send((done, read_installed(&own)));
             });
@@ -343,10 +342,8 @@ impl PluginsWindow {
                 let problem = "it stopped before it was done".to_owned();
                 (Err(problem.clone()), Err(problem))
             });
-            if let Ok(roots) = &done {
-                let ahead = cx.update(|cx| crate::app::plugins::read_ahead(roots, cx));
-                let ahead = ahead.await;
-                cx.update(|cx| crate::app::plugins::packages_changed(ahead, cx));
+            if done.is_ok() {
+                crate::app::plugins::packages_changed(folders, cx).await;
             }
             let _ = this.update(cx, |this, cx| {
                 // With the change done, so no row can be clicked as it was.

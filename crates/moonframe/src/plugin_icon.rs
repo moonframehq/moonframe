@@ -155,10 +155,11 @@ mod tests {
         let shell = r#"return mod { view = function() return ui.region "right" end }"#;
         let dir = tempfile::tempdir().unwrap();
         let [builtin, app, parts, plugin, mine, user] =
-            ["builtin", "app", "parts", "plugin", "mine", "user"].map(|name| dir.path().join(name));
+            ["builtin", "app", "app/parts", "plugin", "mine", "user"]
+                .map(|name| dir.path().join(name));
         write(&builtin, "main.luau", shell);
         write(&app, "main.luau", shell);
-        let manifest = "[app]\nname = \"studio\"\nrequires = [\"../parts\"]\n";
+        let manifest = "[app]\nname = \"studio\"\nrequires = [\"./parts\"]\n";
         write(&app, "moonframe.toml", manifest);
         let component = |icon: &str| {
             format!(r#"return component {{ build = function() return ui.icon "{icon}" end }}"#)

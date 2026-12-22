@@ -17,6 +17,14 @@ pub struct Discovery {
     roots: Roots,
     found: Found,
     fingerprints: Fingerprints,
+    /// How often the providers had been looked over when it was asked for.
+    synced: u64,
+}
+
+impl Discovery {
+    pub fn roots(&self) -> &Roots {
+        &self.roots
+    }
 }
 
 pub(crate) fn discover_with(roots: &Roots, capabilities: &Capabilities) -> Found {
@@ -36,11 +44,11 @@ pub(crate) fn discover_with(roots: &Roots, capabilities: &Capabilities) -> Found
 }
 
 impl Providers {
-    /// Finds the providers of `roots`. Run what this returns off the main
-    /// thread.
-    pub fn finder(&self, roots: Roots) -> impl FnOnce() -> Discovery + Send + 'static {
-        let capabilities = self.options.capabilities.clone();
-        move || {
+    /// Finds the providers of the roots given. Run what this returns off
+    /// the main thread.
+    pub fn finder(&self) -> impl FnOnce(Roots) -> Discovery + Send + 'static {
+        let (capabilities, synced) = (self.options.capabilities.clone(), self.synced);
+        move |roots| {
             let found = discover_with(&roots, &capabilities);
             let fingerprints = found
                 .iter()
@@ -50,8 +58,15 @@ impl Providers {
                 roots,
                 found,
                 fingerprints,
+                synced,
             }
         }
+    }
+
+    /// Whether no provider was started, stopped or looked for since
+    /// `discovery` was asked for: else it may be older than what runs.
+    pub fn is_current(&self, discovery: &Discovery) -> bool {
+        self.synced == discovery.synced
     }
 
     /// [`Providers::set_roots`], with the providers already found.
@@ -91,15 +106,18 @@ mod tests {
         );
         assert!(!providers.running("sample"));
         let both = Roots::new([app.path().to_owned(), more.path().to_owned()]);
-        let find = providers.finder(both.clone());
-        let found = std::thread::spawn(find).join().unwrap();
+        let (find, roots) = (providers.finder(), both.clone());
+        let found = std::thread::spawn(move || find(roots)).join().unwrap();
+        assert!(providers.is_current(&found));
         providers.set_discovery(found);
         assert!(providers.running("sample"));
         let first = providers.running["sample"].fingerprint;
         // The same as the disk says now, so a reload leaves it running.
+        let old = providers.finder()(both.clone());
         providers.set_roots(both);
+        assert!(!providers.is_current(&old));
         assert_eq!(providers.running["sample"].fingerprint, first);
-        providers.set_discovery(providers.finder(app.path().into())());
+        providers.set_discovery(providers.finder()(app.path().into()));
         assert!(!providers.running("sample"));
     }
 }

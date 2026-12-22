@@ -350,6 +350,8 @@ pub struct Providers {
     natives: Natives,
     /// Every provider in the roots, as last found.
     found: discovery::Found,
+    /// How often they were looked over: see [`Providers::is_current`].
+    synced: u64,
     /// Which of them run, besides those that always do.
     wanted: Wanted,
     /// State wasm providers hand to their next build.
@@ -516,6 +518,7 @@ impl Providers {
             running: BTreeMap::new(),
             natives,
             found: BTreeMap::new(),
+            synced: 0,
             wanted: wanted.map_or(Wanted::All, Wanted::Names),
             kept: Kept::default(),
             options,
@@ -562,6 +565,7 @@ impl Providers {
     /// Runs the providers found that are wanted, or always run, each from
     /// its folder as it is now, or as `ahead` says it is.
     fn sync(&mut self, mut ahead: discovery::Fingerprints) {
+        self.synced += 1;
         let found = &self.found;
         self.running.retain(|name, _| found.contains_key(name));
         let found: Vec<(String, PathBuf, Result<Manifest, Error>)> = self

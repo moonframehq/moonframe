@@ -62,7 +62,7 @@ type Publication = (Data, Option<moonframe_core::perf::ProviderInput>);
 
 pub(crate) struct Hub {
     /// The app's providers, which publish data as `app.<name>`.
-    providers: Providers,
+    pub(super) providers: Providers,
     /// How each process or socket provider's link stands: `app.links`.
     links: BTreeMap<String, Data>,
     /// How each provider's run stands: `app.providers`.
@@ -134,12 +134,9 @@ impl Hub {
         &self.launch.entries
     }
 
-    /// Finds the providers of `roots`, off the main thread.
-    pub(super) fn finder(
-        &self,
-        roots: Roots,
-    ) -> impl FnOnce() -> moonframe_providers::Discovery + Send + 'static {
-        self.providers.finder(roots)
+    #[cfg(test)]
+    pub(crate) fn runs_provider(&self, name: &str) -> bool {
+        self.providers.running(name)
     }
 
     pub(super) fn entry_roots(&self, roots: Roots) -> Roots {
@@ -412,7 +409,8 @@ impl Hub {
         }
     }
 
-    /// Restarts the providers whose folders `change` finds changed; the names of those that are gone, and `app.providers`
+    /// Restarts the providers whose folders `change` finds changed; the
+    /// names of those that are gone, and `app.providers`
     /// shared again without them.
     pub(super) fn reload_providers(
         &mut self,
