@@ -146,6 +146,7 @@ impl MarkdownPlugin for Sized {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use {
         super::{STEPS, word},

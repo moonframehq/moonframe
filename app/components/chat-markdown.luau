@@ -118,10 +118,7 @@ end
 -- `text` with the marks an agent in a chat writes beside markdown drawn as
 -- markdown: sizes, action buttons as links, and effects left out. Code, and
 -- a name that is none of them, stays as written.
-local function marked(text: string): string
-	if not string.find(text, "::", 1, true) and not string.find(text, ":%l+%[") then
-		return text
-	end
+local function rewritten(text: string): string
 	local lines: { string } = {}
 	local spans: { Span } = {}
 	local fence: string? = nil
@@ -161,6 +158,43 @@ local function marked(text: string): string
 		table.insert(lines, sizes(line, spans))
 	end
 	return table.concat(lines, "\n")
+end
+
+-- Whether `text` may hold any of them: most answers don't, and each view asks
+-- of every answer, so it looks for plain text only.
+local function has_marks(text: string): boolean
+	if string.find(text, "::", 1, true) then
+		return true
+	end
+	for size in SIZES do
+		if string.find(text, `:{size}[`, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+-- What the last answers with marks were rewritten to, as views draw the same
+-- ones again.
+local KEPT = 64
+local kept: { [string]: string } = {}
+local count = 0
+
+local function marked(text: string): string
+	if not has_marks(text) then
+		return text
+	end
+	local found = kept[text]
+	if not found then
+		if count >= KEPT then
+			table.clear(kept)
+			count = 0
+		end
+		found = rewritten(text)
+		kept[text] = found
+		count += 1
+	end
+	return found
 end
 
 -- The marks a paragraph leaves open, closed in order, innermost first.
