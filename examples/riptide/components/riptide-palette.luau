@@ -145,7 +145,16 @@ return component {
 		["torrent"] = "app.torrent",
 	},
 
-	build = function(props: Props)
+	example = {
+		palette = true,
+		actions = {
+			{ id = "start", label = "Start", icon = "play", group = "Torrent", shortcut = "secondary-shift-s", msg = { start = true }, to = PROVIDER },
+			{ id = "find", label = "Find", icon = "search", group = "Torrent", shortcut = "secondary-f", msg = "find", to = "toolbar" },
+		},
+	},
+
+	build = function(given: Props?)
+		local props: Props = given or { actions = {} }
 		return ui.column {
 			gap = "none",
 			shrink = false,

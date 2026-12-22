@@ -189,7 +189,7 @@ local function update(state: State, msg: any): (State, { any }?)
 	elseif type(msg) == "table" and type(msg.run) == "string" then
 		state.palette = false
 		if msg.run == "palette" then
-			return state
+			return state, nil
 		end
 		local action = BY_ID[msg.run]
 		if action and not action.to then
@@ -202,7 +202,7 @@ local function update(state: State, msg: any): (State, { any }?)
 		-- their page.
 		return state, { { to = PROVIDER, msg = { page = state.page } } }
 	end
-	return state
+	return state, nil
 end
 
 return mod<<State>> {
