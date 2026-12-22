@@ -55,27 +55,31 @@ jobs:
         run: |
           set -euo pipefail
           repo=$GITHUB_REPOSITORY
-          # Changes since the main commit the last completed plan looked at,
-          # or since the first parent when there is none.
-          base=$(git rev-parse HEAD^1)
-          runs=$(gh api "repos/$repo/actions/workflows/release-products.yml/runs?branch=main&status=completed&per_page=30" \
+          # Changes since the newest main commit whose whole run succeeded:
+          # a run that failed (a release that never published) leaves its
+          # commits to the next run, and the tag check below skips what did
+          # publish. With no such commit, check every app.
+          base=""
+          runs=$(gh api "repos/$repo/actions/workflows/release-products.yml/runs?branch=main&status=success&per_page=100" \
             --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID) | \"\\(.id) \\(.head_sha)\"")
           while read -r id sha; do
             [[ -n $id ]] || continue
+            # A run whose plan was skipped looked at nothing.
             plan=$(gh api "repos/$repo/actions/runs/$id/jobs" --jq '[.jobs[] | select(.name == "Find changed apps") | .conclusion] | first // ""')
             [[ $plan == success ]] || continue
             status=$(gh api "repos/$repo/compare/$sha...$GITHUB_SHA" --jq .status)
-            case $status in
-              identical) echo "apps=[]" >> "$GITHUB_OUTPUT"; exit 0 ;;
-              ahead) base=$sha ;;
-            esac
+            [[ $status == ahead || $status == identical ]] && base=$sha
             break
           done <<<"$runs"
-          echo "changes since $base"
-          changed=$(gh api --paginate "repos/$repo/compare/$base...$GITHUB_SHA?per_page=100" --jq '.files[].filename')
-          # The API lists at most 300 files: past that, treat every app as changed.
-          all=false
-          (( $(grep -c . <<<"$changed") < 300 )) || all=true
+          all=true
+          if [[ -n $base ]]; then
+            echo "changes since $base"
+            changed=$(gh api --paginate "repos/$repo/compare/$base...$GITHUB_SHA?per_page=100" --jq '(.files // [])[].filename')
+            # The API lists at most 300 files: past that, check every app.
+            (( $(grep -c . <<<"$changed") >= 300 )) || all=false
+          else
+            echo "no earlier successful plan on main's history: checking every app"
+          fi
           apps=()
           for dir in apps/*/; do
             app=$(basename "$dir")
