@@ -113,6 +113,15 @@ fn sessions_share_one_owner_and_the_selected_one_posts_for_all() {
         json!("Download complete"),
         json!("Seeding targets met: stopped")
     ]);
+    // Each says which server it came from, for a click to select it.
+    let first = sent
+        .lock()
+        .unwrap()
+        .iter()
+        .find_map(|m| m.get("notify").cloned())
+        .unwrap();
+    let server = crate::profiles::id("http://127.0.0.1:2");
+    assert_eq!(first["id"], format!("torrent:{server}:aa"));
 
     // A newly selected session sends the Dock and awake state again.
     sent.lock().unwrap().clear();
