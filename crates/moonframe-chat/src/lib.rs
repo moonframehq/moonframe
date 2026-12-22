@@ -23,7 +23,8 @@
 //!   `controls`; what is left out stays as the user last picked it. With
 //!   `[settings] asks = true` Claude asks unless a mode is picked, resumed
 //!   chats too, whatever its own settings say, and takes over no chat
-//!   another agent started.
+//!   another agent started. With `builds = true` an agent changes the
+//!   window whose folder it works in without asking (see `own`).
 //! - `{ prompt = "<text>", chat, files?, context? }` sends a prompt, or
 //!   queues it behind the running turn; `files` are absolute paths sent
 //!   with it. `context`, a frame the app puts before the prompt (what the
@@ -68,6 +69,8 @@ mod asks;
 mod commands;
 mod offers;
 mod output;
+#[cfg(unix)]
+mod own;
 mod place;
 mod program;
 mod project;
@@ -175,6 +178,9 @@ pub(crate) struct State {
     /// The provider was dropped (a reload, the app quitting): connections
     /// end, the chats' programs keep running for the next attach.
     pub(crate) detached: bool,
+    /// Agents change their own windows without asking (`builds`).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) builds: bool,
 }
 
 impl State {
@@ -299,6 +305,7 @@ impl Native for Chats {
         (self.program, self.missing) = (found.program, found.missing);
         let on = |name: &str| settings.get(name).and_then(Value::as_bool) == Some(true);
         (self.raw, self.asks) = (on("raw"), on("asks"));
+        lock(&self.state).builds = on("builds");
         self.cwd = match settings.get("cwd").and_then(Value::as_str) {
             Some(cwd) if cwd.starts_with(place::USER) => {
                 place::own(cwd, moonframe_providers::editable())?

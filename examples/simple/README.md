@@ -23,6 +23,8 @@ Claude Code, signed in.
   do whatever its own settings say (`asks` in `providers/chat`). Pick
   another in the line under the box; the shield beside it says whether
   requests are asked or allowed without asking.
+  Its own window an agent changes without asking (`builds` there): Luau
+  files in that window's folder, and the command that checks them.
 - The windows are the agent's code, so they can't start agents or type in the
   chat: the shell is `guarded`, and so is the project editor, which saves
   files.

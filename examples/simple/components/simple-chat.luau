@@ -125,9 +125,9 @@ end
 
 -- By agent, the mode in which it asks before it acts, where it has one: a
 -- new chat always starts there, whatever the agent's own settings say, and
--- the user may pick another in the line under the box. What an agent writes
--- in its folder runs at once as this app's window, so that is theirs to
--- allow.
+-- the user may pick another in the line under the box. Its own
+-- window it changes without asking, in any mode (`builds` in
+-- providers/chat).
 local function modes_of(app: any): { [string]: string }
 	-- Claude's is known before the agents are listed, or it ever ran.
 	local modes: { [string]: string } = { claude = "default" }
