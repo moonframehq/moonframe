@@ -110,7 +110,8 @@ impl Server {
         let message = args
             .optional("message")
             .map(|message| one_line(&message))
-            .filter(|message| !message.is_empty());
+            // Never the message history's own first commit carries.
+            .filter(|message| !message.is_empty() && message != crate::history::INITIAL_MESSAGE);
         let Some(current) = current else {
             let message = message.unwrap_or_else(|| format!("Create {}", stem(path)));
             let created = self
