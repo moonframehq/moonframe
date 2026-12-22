@@ -508,3 +508,26 @@ fn an_agents_save_kept_at_quit_is_checked_as_an_agents() {
             .any(|_| true)
     );
 }
+
+#[test]
+fn only_saves_of_pages_a_run_holds_are_replayed() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (provider, _host, _seen) = start(&root);
+    let welcome = fs::read_to_string(root.join("notes/Welcome.md")).unwrap();
+    drop(provider);
+    let held = root.join(".commonplace/wiki/held");
+    fs::create_dir_all(&held).unwrap();
+    fs::write(
+        held.join("01A.json"),
+        json!({ "path": "notes/Welcome.md", "text": "# Gone\n", "base": null, "automated": false })
+            .to_string(),
+    )
+    .unwrap();
+    let (_provider, _host, _seen) = start(&root);
+    assert_eq!(
+        fs::read_to_string(root.join("notes/Welcome.md")).unwrap(),
+        welcome
+    );
+    assert!(!held.read_dir().unwrap().any(|_| true));
+}
