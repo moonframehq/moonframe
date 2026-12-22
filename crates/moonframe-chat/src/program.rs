@@ -5,7 +5,7 @@
 //! here runs in none, so its endpoint is the socket its process listens on,
 //! named after the endpoint's id in herdr's private endpoint folder.
 
-mod endpoint;
+pub(crate) mod endpoint;
 
 use {
     crate::offers::{self, Offer},
@@ -259,8 +259,10 @@ pub(crate) fn spawn(
     spawn: &Spawn<'_>,
     cancelled: impl Fn() -> bool,
 ) -> Result<(u32, EndpointId), String> {
-    let folder = herdr_chat_protocol::endpoint_dir()
-        .ok_or_else(|| "herdr's endpoint folder is unknown here".to_owned())?;
+    let folders = endpoint::folders();
+    if folders.is_empty() {
+        return Err("Sheprd's chat folder is unknown here".to_owned());
+    }
     let mut command = Command::new(spawn.program);
     if let Some(path) = spawn.fixture {
         command.args(["mockup", "--headless"]).arg(path);
@@ -319,7 +321,7 @@ pub(crate) fn spawn(
             let _ = child.wait();
             return Err("the recording ended".into());
         }
-        if let Some(endpoint) = endpoint::listening(pid, &folder) {
+        if let Some(endpoint) = endpoint::listening(pid, &folders) {
             // Reap it whenever it ends; it is not waited on otherwise.
             let _ = thread::Builder::new()
                 .name("chat-reap".to_owned())
@@ -345,7 +347,7 @@ pub(crate) fn spawn(
 
 /// Whether the chat at `endpoint` may still be running: its socket is there.
 pub(crate) fn alive(endpoint: &EndpointId) -> bool {
-    herdr_chat_protocol::endpoint_address(endpoint).is_some_and(|address| address.exists())
+    endpoint::address(endpoint).is_some_and(|address| address.exists())
 }
 
 /// Ends the chat program `pid` leads and the agent under it.

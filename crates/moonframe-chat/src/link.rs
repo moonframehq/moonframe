@@ -3,7 +3,7 @@
 //! the cursor it reached, so only what it missed is sent again.
 
 use {
-    crate::{Phase, Shared, lock, send},
+    crate::{Phase, Shared, lock, program, send},
     herdr_chat_protocol::{
         ClientKind, ClientMessage, Command, CommandId, EndpointId, REVISION, ServerMessage,
         VERSION, read_frame, write_frame,
@@ -28,7 +28,7 @@ pub(crate) fn attach(shared: Shared, host: Handle, id: String, endpoint: Endpoin
 }
 
 fn run(shared: &Shared, host: &Handle, id: &str, endpoint: &EndpointId) {
-    let Some(address) = herdr_chat_protocol::endpoint_address(endpoint) else {
+    let Some(address) = program::endpoint::address(endpoint) else {
         return;
     };
     let mut failures = 0;
