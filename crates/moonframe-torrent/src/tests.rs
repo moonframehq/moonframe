@@ -742,24 +742,17 @@ pub(crate) fn draw_riptide(name: &str, torrent: &Value, messages: &[Value]) {
     });
     let app = from_json(&json!({"torrent":torrent})).unwrap();
     let options = CheckOptions {
-        // The shell must be called so to set menus.
-        name: Some(if name == "shell" {
-            name.to_owned()
-        } else {
-            format!("user:{name}")
-        }),
+        name: Some(format!("user:{name}")),
         roots: Some(roots),
         app: vec![app],
         messages: messages.iter().map(|msg| from_json(msg).unwrap()).collect(),
         ..CheckOptions::default()
     };
-    // "shell" is main.luau itself.
-    let folder = if name == "shell" {
-        example.clone()
-    } else {
-        example.join("mods").join(name)
-    };
-    let problems = check_in(&folder, &RootPolicy::default(), &options);
+    let problems = check_in(
+        &example.join("mods").join(name),
+        &RootPolicy::default(),
+        &options,
+    );
     assert!(problems.is_empty(), "{name}: {problems:?}");
 }
 

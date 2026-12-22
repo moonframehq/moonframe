@@ -270,8 +270,10 @@ mod tests {
             ..Provider::default()
         };
         provider.pause.hold(&["b".to_owned()]);
-        let published = provider.published();
-        crate::tests::draw_riptide("shell", &published, &[
+        // The shell (main.luau) draws the palette, as the app loads it.
+        let mut app = crate::bench::workspace();
+        app.set_host("torrent", provider.changed().unwrap().unwrap());
+        for message in [
             json!("palette"),
             json!({ "run": "tab-general" }),
             json!("palette"),
@@ -286,7 +288,15 @@ mod tests {
             json!({ "topic": "provider/torrent", "value": { "acted": { "seq": 1, "kind": "stop" } } }),
             json!({ "run": "stop" }),
             json!({ "topic": "provider/torrent", "value": { "acted": { "seq": 2, "kind": "stop" } } }),
-        ]);
+        ] {
+            app.send(
+                "test",
+                "shell",
+                moonframe_providers::from_json(&message).unwrap(),
+            );
+            assert!(app.problems().is_empty(), "{message}: {:?}", app.problems());
+        }
+        let published = provider.published();
         crate::tests::draw_riptide("toolbar", &published, &[json!("find"), json!("find")]);
     }
 
