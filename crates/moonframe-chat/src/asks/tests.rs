@@ -1,4 +1,4 @@
-use super::arguments;
+use super::{arguments, refused};
 
 #[test]
 fn claude_is_told_the_mode_that_was_picked() {
@@ -25,12 +25,20 @@ fn a_provider_that_asks_asks_without_a_pick() {
 }
 
 #[test]
-fn nothing_is_said_for_other_agents_or_modes_or_without_either() {
+fn nothing_is_said_for_other_agents_or_without_a_mode() {
     let picked = r#"{"agent":"codex","mode":"default"}"#;
     assert!(arguments("codex", Some(picked), true).is_empty());
     assert!(arguments("claude", None, false).is_empty());
     let unknown = r#"{"agent":"claude","mode":"--print"}"#;
-    assert!(arguments("claude", Some(unknown), true).is_empty());
+    assert!(arguments("claude", Some(unknown), false).is_empty());
+    assert_eq!(arguments("claude", Some(unknown), true)[2], "default");
+}
+
+#[test]
+fn a_chat_is_not_handed_to_a_claude_that_may_not_ask() {
+    assert!(refused("claude", true).is_some());
+    assert_eq!(refused("claude", false), None);
+    assert_eq!(refused("codex", true), None);
 }
 
 #[cfg(unix)]

@@ -22,7 +22,8 @@
 //!   and `auto_accept = true` pick what it starts with, from the agent's
 //!   `controls`; what is left out stays as the user last picked it. With
 //!   `[settings] asks = true` Claude asks unless a mode is picked, resumed
-//!   chats too, whatever its own settings say.
+//!   chats too, whatever its own settings say, and takes over no chat
+//!   another agent started.
 //! - `{ prompt = "<text>", chat, files?, context? }` sends a prompt, or
 //!   queues it behind the running turn; `files` are absolute paths sent
 //!   with it. `context`, a frame the app puts before the prompt (what the
@@ -412,6 +413,10 @@ impl Chats {
             return Some((action, Err(why)));
         }
         let owner = owner(from);
+        let refused = text("agent").filter(|_| action == "agent");
+        if let Some(why) = refused.and_then(|agent| asks::refused(agent, self.asks)) {
+            return Some((action, Err(why)));
+        }
         let result = match action {
             "tool_output" => {
                 let page = message.get("page").and_then(Value::as_u64).unwrap_or(0);

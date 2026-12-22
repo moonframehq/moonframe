@@ -21,12 +21,25 @@ pub(crate) fn arguments(agent: &str, settings: Option<&str>, asks: bool) -> Vec<
         .and_then(|settings| serde_json::from_str(settings).ok())
         .unwrap_or_default();
     let picked = settings.get("mode").and_then(Value::as_str);
-    match picked.or(asks.then_some("default")) {
-        Some(mode) if MODES.contains(&mode) => ["--", "--permission-mode", mode]
-            .map(str::to_owned)
-            .to_vec(),
-        _ => Vec::new(),
-    }
+    let known = picked.filter(|mode| MODES.contains(mode));
+    known
+        .or(asks.then_some("default"))
+        .map(|mode| {
+            ["--", "--permission-mode", mode]
+                .map(str::to_owned)
+                .to_vec()
+        })
+        .unwrap_or_default()
+}
+
+/// Why a running chat is not handed to `agent` where the provider `asks`:
+/// the program starts Claude itself then, with no options of ours, and drops
+/// a mode sent meanwhile that it takes to be the one there.
+pub(crate) fn refused(agent: &str, asks: bool) -> Option<String> {
+    (asks && agent == "claude").then(|| {
+        "Claude can't take over a chat here, as it might not ask before it acts. Start a new chat with it."
+            .to_owned()
+    })
 }
 
 #[cfg(test)]
