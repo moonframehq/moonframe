@@ -785,29 +785,3 @@ do {
 
     save(cx, "examples/relay/icon.png")
 }
-
-// Simple: a chat bubble, and in it the pin of a map its agent opened.
-do {
-    let cx = body([0x3f3f46, 0x18181b])
-    cx.saveGState()
-    cx.setShadow(offset: CGSize(width: 0, height: -12), blur: 28, color: color(0x000000, 0.4))
-    let bubble = CGMutablePath()
-    bubble.addPath(rounded(CGRect(x: 236, y: 340, width: 552, height: 400), 120))
-    bubble.move(to: CGPoint(x: 330, y: 400))
-    bubble.addLine(to: CGPoint(x: 318, y: 252))
-    bubble.addLine(to: CGPoint(x: 470, y: 350))
-    bubble.closeSubpath()
-    cx.addPath(bubble)
-    cx.setFillColor(color(0xfafafa))
-    cx.fillPath()
-    cx.restoreGState()
-    let pin = CGMutablePath()
-    pin.addArc(center: CGPoint(x: 512, y: 572), radius: 84, startAngle: -.pi * 0.17, endAngle: .pi * 1.17, clockwise: false)
-    pin.addLine(to: CGPoint(x: 512, y: 418))
-    pin.closeSubpath()
-    cx.addPath(pin)
-    cx.setFillColor(color(0x6366f1))
-    cx.fillPath()
-    fill(cx, CGRect(x: 480, y: 540, width: 64, height: 64), 32, color(0xfafafa))
-    save(cx, "examples/simple/icon.png")
-}
