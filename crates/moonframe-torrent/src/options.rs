@@ -179,7 +179,7 @@ impl Provider {
                 ));
             }
             // A folder shared with a cross-seed would move out from under it.
-            crate::storage::check_remote(self.client()?, ids)?;
+            crate::storage::check_remote(self.client()?, &ids)?;
             self.client()?.post_form("torrents/renameFolder", &[
                 ("hash", &ids[0]),
                 ("oldPath", old),
