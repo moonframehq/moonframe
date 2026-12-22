@@ -288,17 +288,9 @@ fn an_editors_save_of_a_page_the_run_writes_waits_for_the_run_to_end() {
         PAGE
     );
 
+    // Tried again as the run ends, not after the backoff.
     wiki(&mut provider, &host, &seen, json!({ "finish": run }));
-    // Tried again on its own as the wait after each failure ends.
-    let mut saved = Value::Null;
-    for _ in 0..40 {
-        thread::sleep(Duration::from_millis(100));
-        provider.tick(&host);
-        saved = last(&seen, "wiki", |msg| msg["action"] == "save").unwrap();
-        if saved["ok"] == true {
-            break;
-        }
-    }
+    let saved = last(&seen, "wiki", |msg| msg["action"] == "save").unwrap();
     assert_eq!(saved["ok"], true, "{saved}");
     assert_eq!(
         fs::read_to_string(root.join("wiki/Rollei.md")).unwrap(),

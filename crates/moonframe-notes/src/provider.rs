@@ -717,6 +717,11 @@ impl Provider {
             object.insert("reply".to_string(), reply);
         }
         send(host, from, answer);
+        // A run that ended lets go of the saves it held: tried now, so the
+        // editor's "Not saved" clears at once and not after the backoff.
+        if self.vault.as_ref().is_some_and(|vault| !vault.wiki_held()) {
+            self.retry_held(host);
+        }
         self.changed(host);
     }
 
