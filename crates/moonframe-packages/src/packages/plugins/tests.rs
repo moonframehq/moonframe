@@ -2,7 +2,7 @@ use {
     super::*,
     crate::packages::{
         link, link_shipped,
-        tests::{repo, write},
+        tests::{repo, run_git, write},
     },
     std::{
         cell::RefCell,
@@ -123,6 +123,37 @@ fn a_plugin_that_reaches_further_installs_only_once_allowed() {
     install_from(&own, source, false, &|_| true).unwrap();
     assert_eq!(installed(&own).unwrap().len(), 1);
     assert!(own.join("capabilities.toml").exists());
+}
+
+#[test]
+fn a_reviewed_commit_is_never_a_branch_or_tag_of_that_name() {
+    let _turn = turn();
+    let dir = tempfile::tempdir().unwrap();
+    let repo = repo(dir.path(), "swap", &[("mods/swap/main.luau", MOD)]);
+    let head = |repo: &Path| crate::packages::git::head(repo).unwrap();
+    let reviewed = head(&repo);
+    write(&repo, "mods/swap/main.luau", "error 'not reviewed'");
+    run_git(&repo, &["commit", "--quiet", "-am", "Second"]);
+    // Written as files: git itself warns about, or refuses, such names.
+    let other = format!("{}\n", head(&repo));
+    for name in [
+        format!("heads/{reviewed}"),
+        format!("tags/{reviewed}"),
+        format!("tags/origin/{reviewed}"),
+    ] {
+        write(&repo, &format!(".git/refs/{name}"), &other);
+    }
+    let own = dir.path().join("own");
+    let source = format!("{}@{reviewed}", repo.display());
+    install_from(&own, &source, false, &|_| true).unwrap();
+    let installed = own.join("packages/local/swap");
+    assert_eq!(head(&installed), reviewed);
+    let main = fs::read_to_string(installed.join("mods/swap/main.luau")).unwrap();
+    assert_eq!(main, MOD);
+
+    // An update that follows the commit stays there too.
+    crate::packages::update(&own, None, &|_| Ok(())).unwrap();
+    assert_eq!(head(&installed), reviewed);
 }
 
 #[test]

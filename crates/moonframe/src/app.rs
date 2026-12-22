@@ -166,8 +166,6 @@ pub(crate) struct MoonframeApp {
     look: Look,
     system_dark: bool,
     themes: Option<WindowHandle<component::Root>>,
-    /// The Plugins window while it is open.
-    plugins: Option<WindowHandle<component::Root>>,
     /// Mods open in windows of their own (`window = "<mod>"`), by name.
     mod_windows: HashMap<String, WindowHandle<component::Root>>,
     /// The scratch windows open (`app:window` with a folder), by mod.
@@ -410,7 +408,6 @@ impl MoonframeApp {
             look,
             system_dark: is_dark(window.appearance()),
             themes: None,
-            plugins: None,
             mod_windows: HashMap::new(),
             scratch: HashMap::new(),
             window_closed: HashMap::new(),
@@ -931,6 +928,11 @@ impl MoonframeApp {
     /// watched. False if the layers are the same.
     fn reload_packages(&mut self, cx: &mut Context<Self>) -> bool {
         let base = self.layers.clone().unwrap_or_else(|| self.folders.roots());
+        self.lay_over(base, cx)
+    }
+
+    /// [`Self::reload_packages`] over `base`, read from the folders already.
+    fn lay_over(&mut self, base: Roots, cx: &mut Context<Self>) -> bool {
         let roots = self.hub.read(cx).entry_roots(base);
         if &roots == self.workspace.roots() {
             return false;

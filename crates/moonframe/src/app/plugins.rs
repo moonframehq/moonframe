@@ -4,20 +4,26 @@
 use super::*;
 
 impl MoonframeApp {
-    /// Opens the Plugins window, or raises it.
+    /// Opens the app's Plugins window, or raises it, whichever main window
+    /// it was opened from.
     pub(crate) fn show_plugins(&mut self, cx: &mut Context<Self>) {
+        self.show_plugins_in(packages::plugins::list_file(), cx);
+    }
+
+    /// [`Self::show_plugins`], on the plugins in `list` if one is named.
+    pub(crate) fn show_plugins_in(&mut self, list: Option<PathBuf>, cx: &mut Context<Self>) {
+        let (hub, folders) = (self.hub.clone(), self.folders.clone());
         // After this update, as for the component browser.
-        let app = cx.entity();
         windows::after_opening(cx, move |cx| {
-            let open = (app.read(cx).plugins).filter(|plugins| windows::is_open(*plugins, cx));
+            let open = (hub.read(cx).plugins).filter(|plugins| windows::is_open(*plugins, cx));
             match open {
                 Some(plugins) => {
                     let _ = plugins.update(cx, |_, window, _| window.activate_window());
                 },
                 None => crate::plugins_window::PluginsWindow::open(
-                    app.read(cx).folders.clone(),
-                    packages::plugins::list_file(),
-                    move |plugins, cx| app.update(cx, |app, _| app.plugins = plugins),
+                    folders,
+                    list,
+                    move |plugins, cx| hub.update(cx, |hub, _| hub.plugins = plugins),
                     cx,
                 ),
             }
@@ -25,12 +31,14 @@ impl MoonframeApp {
     }
 }
 
-/// Reads the installed packages again in every main window. An installed
-/// app watches no files, so the Plugins window says when they changed.
-pub(crate) fn packages_changed(cx: &mut App) {
+/// Lays every main window over `roots`, the layers read once the installed
+/// packages changed. An installed app watches no files, so the Plugins
+/// window says when they did.
+pub(crate) fn packages_changed(roots: &Roots, cx: &mut App) {
     for app in hub::every(cx) {
         app.update(cx, |app, cx| {
-            app.reload_packages(cx);
+            let base = app.layers.clone().unwrap_or_else(|| roots.clone());
+            app.lay_over(base, cx);
         });
     }
 }

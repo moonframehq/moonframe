@@ -277,12 +277,14 @@ impl PluginsWindow {
         self.busy = Some(id);
         self.problem = None;
         cx.notify();
+        let folders = self.folders.clone();
         let (ask, mut asked) = mpsc::unbounded::<Asked>();
         let (finish, finished) = oneshot::channel();
         let started = std::thread::Builder::new()
             .name("plugins".to_owned())
             .spawn(move || {
-                let done = change(&own, &ask);
+                // The new layers are read here, off the main thread.
+                let done = change(&own, &ask).map(|()| folders.roots());
                 drop(ask);
                 let _ = finish.send((done, plugins::installed(&own)));
             });
@@ -306,8 +308,8 @@ impl PluginsWindow {
                 let problem = "it stopped before it was done".to_owned();
                 (Err(problem.clone()), Err(problem))
             });
-            if done.is_ok() {
-                cx.update(crate::app::plugins::packages_changed);
+            if let Ok(roots) = &done {
+                cx.update(|cx| crate::app::plugins::packages_changed(roots, cx));
             }
             let _ = this.update(cx, |this, cx| {
                 // With the change done, so no row can be clicked as it was.

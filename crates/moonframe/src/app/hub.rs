@@ -82,6 +82,9 @@ pub(crate) struct Hub {
     /// Open scratch windows across all main windows: canonical folder to
     /// `(entry name, owning window)`.
     scratch: HashMap<PathBuf, (String, WeakEntity<MoonframeApp>)>,
+    /// The Plugins window while it is open: one for the app, so no two show
+    /// what is installed differently.
+    pub(super) plugins: Option<WindowHandle<Root>>,
     visible_mods_only: bool,
 }
 
@@ -272,6 +275,7 @@ impl Hub {
                 tailor: None,
                 zoom: zooming::Zoom::default(),
                 scratch: HashMap::new(),
+                plugins: None,
                 visible_mods_only: workspace.visible_mods_only(),
             }
         });

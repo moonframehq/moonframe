@@ -59,25 +59,8 @@ fn until(cx: &mut VisualTestContext, what: &str, done: impl Fn(&mut VisualTestCo
     panic!("still waiting: {what}");
 }
 
-#[gpui_kit::test]
-fn plugins_are_listed_turned_off_and_removed(cx: &mut TestAppContext) {
-    cx.executor().allow_parking();
-    let dir = folder(SHELL);
-    let user = tempfile::tempdir().unwrap();
-    let plugin = tempfile::tempdir().unwrap();
-    let threads = plugin.path().join("threads");
-    package(&threads, "threads");
-    packages::link(user.path(), threads.to_str().unwrap(), &|_| Ok(())).unwrap();
-    let list = plugin.path().join("plugins.json");
-    fs::write(&list, LIST).unwrap();
-    let folders = Folders {
-        builtin: dir.path().to_owned(),
-        host: None,
-        user: Some(user.path().to_owned()),
-        profile: None,
-        bundled: None,
-    };
-    let opened = Rc::new(RefCell::new(None));
+/// Starts the app over `folders`, with one main window.
+fn launch(folders: &Folders, cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::actions::bind_keys(cx);
@@ -99,8 +82,30 @@ fn plugins_are_listed_turned_off_and_removed(cx: &mut TestAppContext) {
         );
         open_main_window(cx);
     });
+}
+
+#[gpui_kit::test]
+fn plugins_are_listed_turned_off_and_removed(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let dir = folder(SHELL);
+    let user = tempfile::tempdir().unwrap();
+    let plugin = tempfile::tempdir().unwrap();
+    let threads = plugin.path().join("threads");
+    package(&threads, "threads");
+    packages::link(user.path(), threads.to_str().unwrap(), &|_| Ok(())).unwrap();
+    let list = plugin.path().join("plugins.json");
+    fs::write(&list, LIST).unwrap();
+    let folders = Folders {
+        builtin: dir.path().to_owned(),
+        host: None,
+        user: Some(user.path().to_owned()),
+        profile: None,
+        bundled: None,
+    };
+    launch(&folders, cx);
     cx.run_until_parked();
     let app = cx.update(|cx| main_windows(cx).pop().unwrap());
+    let opened = Rc::new(RefCell::new(None));
     let then = opened.clone();
     cx.update(|cx| {
         PluginsWindow::open(
@@ -183,4 +188,34 @@ fn plugins_are_listed_turned_off_and_removed(cx: &mut TestAppContext) {
     assert!(!runs(&app, cx, "mine"));
     click(cx, "plugins-yes");
     until(cx, "mine to run", |cx| runs(&app, cx, "mine"));
+}
+
+#[gpui_kit::test]
+fn every_main_window_shares_one_plugins_window(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let dir = folder(SHELL);
+    let user = tempfile::tempdir().unwrap();
+    let list = user.path().join("plugins.json");
+    fs::write(&list, LIST).unwrap();
+    let folders = Folders {
+        builtin: dir.path().to_owned(),
+        host: None,
+        user: Some(user.path().to_owned()),
+        profile: None,
+        bundled: None,
+    };
+    launch(&folders, cx);
+    cx.run_until_parked();
+    cx.update(open_main_window);
+    cx.run_until_parked();
+    let apps = cx.update(|cx| main_windows(cx));
+    let [first, second] = &apps[..] else {
+        panic!("two main windows");
+    };
+    let before = cx.windows().len();
+    for app in [first, second, first] {
+        app.update(cx, |app, cx| app.show_plugins_in(Some(list.clone()), cx));
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), before + 1);
+    }
 }

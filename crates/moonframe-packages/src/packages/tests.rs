@@ -21,7 +21,7 @@ pub(super) fn write(root: &Path, relative: &str, text: &str) {
 }
 
 /// Runs git in `dir` as a test author.
-fn run_git(dir: &Path, args: &[&str]) {
+pub(super) fn run_git(dir: &Path, args: &[&str]) {
     let status = Command::new("git")
         .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
         .args([
