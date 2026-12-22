@@ -91,6 +91,8 @@ impl Provider {
             "summary": table.summary,
             "action_error": self.action_error,
             "preferences":self.preferences,
+            "settings": self.settings_json(),
+            "add_stopped": self.adds_stopped(),
             "queueing":self.queueing,
             "total": all.len(),
             "selected": selected,

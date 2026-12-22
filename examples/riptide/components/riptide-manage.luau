@@ -1,12 +1,11 @@
 -- Actions stay on the controls that authorize them. No mod can send an
 -- update to the toolbar to make it change a server or touch a file.
 local dialog = use "dialog"
-local form_grid = use "form-grid"
 local progress = use "progress"
 
 local PROVIDER = "provider:torrent"
 local TITLES = {
-	settings = "Settings", import = "Import from qBittorrent", manage = "Manage torrents",
+	import = "Import from qBittorrent", manage = "Manage torrents",
 	export = "Export .torrent", category = "Change category", tags = "Edit tags", move = "Move storage", rename = "Rename file",
 }
 
@@ -19,35 +18,6 @@ local function field(draft: any, key: string, hint: string)
 		id = "riptide-" .. key, grow = true, value = draft[key] or "", placeholder = hint,
 		change = { edit = key },
 	}
-end
-
-local function settings(draft: any, data: any)
-	local current = data.preferences or {}
-	local rows: { any } = {}
-	if data.engine.kind == "qbittorrent" then
-		table.insert(rows, { label = "Web UI", control = field(draft, "url", data.engine.url) })
-		table.insert(rows, { label = "Username", control = field(draft, "username", "Blank for no authentication") })
-		table.insert(rows, { label = "Password", control = ui.input {
-			id = "server-secret", secret = true, grow = true, placeholder = "Session only",
-			change = { password_for = draft.url or data.engine.url }, to = PROVIDER,
-		} })
-		table.insert(rows, { label = "Session", hint = "Use HTTPS outside localhost. Plain HTTP sends your password unencrypted.",
-			control = action("Connect", { connection = { url = draft.url or data.engine.url, username = draft.username or "" } }) })
-	end
-	if data.engine.connected then
-		table.insert(rows, { label = "Downloads", control = field(draft, "save_path", current.save_path or "Default download folder") })
-		for _, entry in { { "dl_limit", "Download" }, { "up_limit", "Upload" }, { "alt_dl_limit", "Alt. down" }, { "alt_up_limit", "Alt. up" } } do
-			local key = entry[1]
-			table.insert(rows, { label = entry[2], control = field(draft, key, tostring(current[key] or "Unchanged") .. " KiB/s") })
-		end
-		table.insert(rows, { label = "KiB/s", hint = "0 means unlimited. Empty fields stay unchanged.",
-			control = action("Save downloads and limits", { preferences = {
-				save_path = draft.save_path, dl_limit = draft.dl_limit, up_limit = draft.up_limit,
-				alt_dl_limit = draft.alt_dl_limit, alt_up_limit = draft.alt_up_limit,
-			} }) })
-		table.insert(rows, { label = "Queue", control = ui.button { "Queue and share limits…", small = true, variant = "outline", msg = { panel = "queueing" } } })
-	end
-	return form_grid { label_width = 112, rows = rows }
 end
 
 local function migration(data: any)
@@ -95,9 +65,7 @@ local function editor(panel: any, data: any)
 	local function switch(label: string, next_panel: string)
 		return ui.button { label, small = true, variant = "outline", msg = { panel = next_panel, hashes = hashes, index = panel.index } }
 	end
-	if kind == "settings" then
-		return settings(draft, data)
-	elseif kind == "import" then
+	if kind == "import" then
 		return migration(data)
 	elseif kind == "manage" then
 		return ui.column {
@@ -145,13 +113,13 @@ local function editor(panel: any, data: any)
 end
 
 return component {
-	title = "Riptide settings and torrent actions",
+	title = "Riptide torrent actions",
 	category = "Data",
 	icon = "settings",
-	description = "Connection, downloads, bandwidth, import and file management for Riptide.",
+	description = "Import and file management for Riptide's torrents.",
 	props = { panel = "Open editor and its draft", data = "Torrent provider", subject = "Selection summary" },
 	example = {
-		panel = { kind = "settings", draft = {} },
+		panel = { kind = "import", draft = {} },
 		data = { engine = { kind = "qbittorrent", connected = true, url = "http://localhost:8080" } },
 	},
 	build = function(props: any)

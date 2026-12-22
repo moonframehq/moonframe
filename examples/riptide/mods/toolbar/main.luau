@@ -41,7 +41,9 @@ type State = {
 	files: { string },
 	category: string,
 	tags: { string },
-	start: boolean,
+	-- nil: the engine's "Add torrents stopped" decides.
+	start: boolean?,
+	add_stopped: boolean?,
 	sequential: boolean,
 	first_last: boolean,
 	skip_check: boolean,
@@ -73,13 +75,22 @@ type State = {
 	},
 }
 
+-- Whether the Add dialog starts what it adds: the user's choice, else the
+-- engine's saved "Add torrents stopped".
+local function starts(state: State): boolean
+	if state.start == nil then
+		return not state.add_stopped
+	end
+	return state.start
+end
+
 local function fresh_add(state: State)
 	state.links = ""
 	state.destination = ""
 	state.retry = nil
 	state.files = {}
 	state.tags = {}
-	state.start = true
+	state.start = nil
 	state.sequential = false
 	state.first_last = false
 	state.skip_check = false
@@ -231,7 +242,7 @@ local function add_body(state: State, filters: any, inspected: any)
 					label = "Options",
 					control = ui.column {
 						gap = "small",
-						checkbox { label = "Start now", checked = state.start, msg = "toggle-start" },
+						checkbox { label = "Start now", checked = starts(state), msg = "toggle-start" },
 						checkbox { label = "Download in order (to play while it comes)", checked = state.sequential, msg = "toggle-sequential" },
 						checkbox { label = "First and last pieces first", checked = state.first_last, msg = "toggle-first-last" },
 						checkbox {
@@ -255,7 +266,7 @@ local function adds(state: State, review: boolean?): { any }
 		table.insert(list, {
 			links = link, files = if path then { path } else nil,
 			category = state.category, tags = state.tags, cross_from = from,
-			stopped = review or not state.start, skip_check = not review and state.skip_check, sequential = state.sequential, first_last = state.first_last,
+			stopped = review or not starts(state), skip_check = not review and state.skip_check, sequential = state.sequential, first_last = state.first_last,
 			destination = state.destination,
 		})
 	end
@@ -424,6 +435,7 @@ return mod<<State>> {
 				fresh_create(state)
 			end
 			state.server = url
+			state.add_stopped = msg.value and msg.value.add_stopped == true
 			local acted = msg.value and msg.value.acted
 			if msg.value and msg.value.choice and msg.value.choice.page == "torrents" and state.other_page then
 				state.query = msg.value.choice.query
@@ -539,7 +551,7 @@ return mod<<State>> {
 		elseif msg == "category-close" then
 			state.category_open = false
 		elseif msg == "toggle-start" then
-			state.start = not state.start
+			state.start = not starts(state)
 		elseif msg == "toggle-sequential" then
 			state.sequential = not state.sequential
 		elseif msg == "toggle-first-last" then
@@ -567,12 +579,11 @@ return mod<<State>> {
 			state.create.category_open = false
 		elseif msg == "pick-move" or msg == "pick-destination" then
 			return state, { { to = "app:pick", msg = { kind = "folder", reply = if msg == "pick-move" then "move" else "destination" } } }
-		elseif msg == "remove" or msg == "settings" or msg == "import" then
+		elseif msg == "settings" then
+			return state, { { to = "settings", msg = "open" } }
+		elseif msg == "remove" or msg == "import" then
 			state.panel = { kind = msg, draft = {} }
 			state.delete_files = false
-			if msg == "settings" then
-				return state, { torrent { preferences = "read" } }
-			end
 		elseif msg == "remove-cancel" or msg == "close-panel" then
 			state.panel = nil
 		elseif msg == "toggle-delete" then

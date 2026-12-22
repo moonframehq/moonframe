@@ -58,6 +58,7 @@ const POST: &[(&str, Post)] = &[
         options::queue(native, form, Move::Down)
     }),
     ("torrents/delete", delete),
+    ("torrents/editCategory", super::preferences::edit_category),
     ("torrents/editWebSeed", details::edit_web_seed),
     ("torrents/filePrio", file_priority),
     ("torrents/increasePrio", |native, form| {

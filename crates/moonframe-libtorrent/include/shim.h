@@ -62,6 +62,8 @@ public:
     // The IPv4 address trackers last said they saw us at; empty until one
     // has.
     rust::String external_address() const;
+    // Blocks every address from each pair's first to its second.
+    void set_ip_filter(rust::Vec<rust::String> const& ranges);
     // What src/details.cpp reads and changes.
     lt::torrent_handle handle(rust::Str hash) const { return find(hash); }
     lt::session& lt_session() { return *session_; }

@@ -609,6 +609,7 @@ pub(crate) fn answer(
         || matches!(
             route,
             "app/setPreferences"
+                | "torrents/editCategory"
                 | "torrents/setLocation"
                 | "torrents/renameFile"
                 | "torrents/renameFolder"

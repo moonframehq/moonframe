@@ -4,12 +4,27 @@ Enable the Web UI in qBittorrent. From a Moonframe checkout, link the example
 with `moonframe app link examples/riptide --yes` and launch it with
 `moonframe --profile riptide`.
 
-Open **File → Settings** to connect for this session. Use HTTPS for remote
-servers. For launch defaults see [provider.toml](providers/torrent/provider.toml).
-Set the password in `RIPTIDE_QBITTORRENT_PASSWORD`. Riptide keeps the session
-password out of saved mod state. Download folders refer to the computer
-running the engine. Browse opens a local folder picker. Enter remote paths
-directly. Speed limits use KiB/s, with zero for unlimited.
+Open **File → Settings**, then **Connection to the server**, to connect for
+this session. Use HTTPS for remote servers. For launch defaults see
+[provider.toml](providers/torrent/provider.toml). Set the password in
+`RIPTIDE_QBITTORRENT_PASSWORD`. Riptide keeps the session password out of
+saved mod state.
+
+## Settings
+
+**File → Settings** opens a window of its own with the engine's settings,
+one page per group: Connection, Speed, BitTorrent, Downloads, IP filter,
+Proxy (which links to VPN & Privacy) and the connection to the server.
+Search covers every page. **Changed by you** lists each setting that
+differs from its default, with **Reset**. A change is saved as it is made
+(a text field on Return or as it loses focus), and **Undo** takes back the
+last one. Both engines answer the same settings; a page shows only what the
+engine reports, so the built-in engine leaves out what libtorrent cannot do
+from there, such as peer exchange and an incomplete folder. While
+the VPN guard is on, the listening port it forwards, UPnP and local
+discovery are locked and say why. Anonymous mode stays off: private
+trackers ban it. Folders refer to the computer running the engine. Speed
+limits use KiB/s, with zero for unlimited.
 
 ## Servers
 

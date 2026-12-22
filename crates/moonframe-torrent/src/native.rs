@@ -17,6 +17,7 @@ mod preferences;
 mod routes;
 mod share;
 mod store;
+mod tuning;
 // keep-sorted end
 
 use {
@@ -42,6 +43,8 @@ const VERSION: &str = "0.1.0";
 const FINGERPRINT: &str = "-RT0100-";
 /// How often trackers are read for the error flags (each torrent's list).
 const TRACKERS: Duration = Duration::from_secs(10);
+/// How often a blocklist that could not be read is tried again.
+const FILTER_RETRY: Duration = Duration::from_secs(30);
 /// How often changed torrents save their fast-resume data.
 const RESUME: Duration = Duration::from_secs(60);
 
@@ -63,6 +66,8 @@ pub(crate) struct Native {
     /// comes (a magnet's, or any after a restart).
     first_last_due: Vec<String>,
     dormant: bool,
+    /// When the blocklist last could not be read: tried again until it can.
+    filter_failed: Option<Instant>,
 }
 
 impl Native {
@@ -89,9 +94,23 @@ impl Native {
             problems: Vec::new(),
             share_due: Vec::new(),
             dormant,
+            filter_failed: None,
         };
-        native.restore_bans();
+        native.filter();
         Ok(native)
+    }
+
+    /// Give libtorrent its one IP filter: the peers banned from the details
+    /// pane (`banned.json`), the settings' banned addresses and blocklist.
+    fn filter(&mut self) {
+        let (mut ranges, problem) = self.store.tuning.blocked();
+        ranges.extend(self.banned().into_iter().map(|ip| (ip.clone(), ip)));
+        self.engine.set_ip_filter(&ranges);
+        // Said once, not at every retry.
+        if self.filter_failed.is_none() {
+            self.problems.extend(problem.clone());
+        }
+        self.filter_failed = problem.is_some().then(Instant::now);
     }
 
     pub(crate) fn version() -> String {
@@ -134,6 +153,13 @@ impl Native {
 
     /// Keep libtorrent's alerts flowing and its resume data saved.
     fn housekeeping(&mut self) {
+        // Everyone stays blocked until the blocklist can be read again.
+        if self
+            .filter_failed
+            .is_some_and(|at| at.elapsed() >= FILTER_RETRY)
+        {
+            self.filter();
+        }
         self.problems.extend(self.engine.poll());
         let excess = self.problems.len().saturating_sub(20);
         self.problems.drain(..excess);
@@ -204,7 +230,13 @@ impl Native {
         };
         // qBittorrent's `stopCondition=FilesChecked`: check, then stop.
         let check_only = field("stopCondition") == "FilesChecked";
-        let paused = check_only || field("stopped") == "true" || field("paused") == "true";
+        // Neither said: the settings window's "Add stopped".
+        let stopped = match (field("stopped").as_str(), field("paused").as_str()) {
+            ("true", _) | (_, "true") => true,
+            ("false", _) | (_, "false") => false,
+            _ => self.store.tuning.add_stopped,
+        };
+        let paused = check_only || stopped;
         let skip = !check_only && field("skip_checking") == "true";
         let sequential = field("sequentialDownload") == "true";
         let mut added = Vec::new();
@@ -354,6 +386,7 @@ fn settings(store: &Store, options: &options::Options, resume: &Path) -> Setting
         state_dir: resume.display().to_string(),
         proxy_host,
         proxy_port,
+        tuning: store.tuning.libtorrent(),
         queue: options.queue(),
     }
 }

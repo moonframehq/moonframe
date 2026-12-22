@@ -24,6 +24,7 @@ fn settings(state: &Path, queue: Queue) -> Settings {
         state_dir: state.display().to_string(),
         proxy_host: String::new(),
         proxy_port: 0,
+        tuning: Vec::new(),
         queue,
     }
 }

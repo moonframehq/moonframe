@@ -28,6 +28,14 @@ fn settings(s: &Settings) -> ffi::Settings {
         state_dir: s.state_dir.clone(),
         proxy_host: s.proxy_host.clone(),
         proxy_port: s.proxy_port,
+        tuning: s
+            .tuning
+            .iter()
+            .map(|t| ffi::Tune {
+                name: t.name.clone(),
+                value: t.value,
+            })
+            .collect(),
         queue: ffi::Queue {
             enabled: s.queue.enabled,
             downloads: s.queue.downloads,
@@ -101,6 +109,18 @@ impl Engine {
     pub fn apply(&mut self, s: &Settings) {
         if let Some(session) = self.session.as_mut() {
             session.apply(&settings(s));
+        }
+    }
+
+    /// Block peers in these ranges, each a first and last address of one
+    /// family; an empty list blocks none.
+    pub fn set_ip_filter(&mut self, ranges: &[(String, String)]) {
+        let flat = ranges
+            .iter()
+            .flat_map(|(first, last)| [first.clone(), last.clone()])
+            .collect();
+        if let Some(session) = self.session.as_mut() {
+            session.set_ip_filter(&flat);
         }
     }
 

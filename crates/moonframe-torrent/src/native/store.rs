@@ -3,6 +3,7 @@
 //! network settings the VPN guard and the user change. One JSON file.
 
 use {
+    super::tuning::Tuning,
     serde_json::{Map, Value, json},
     std::{
         collections::{BTreeMap, BTreeSet},
@@ -33,6 +34,8 @@ pub(crate) struct Store {
     pub alt_up: i32,
     /// A SOCKS5 proxy as `host:port`; empty: none.
     pub proxy: String,
+    /// What the settings window changes besides the above.
+    pub tuning: Tuning,
 }
 
 impl Store {
@@ -53,6 +56,7 @@ impl Store {
             alt_down: 1024 * 1024,
             alt_up: 512 * 1024,
             proxy: String::new(),
+            tuning: Tuning::default(),
         }
     }
 
@@ -103,6 +107,7 @@ impl Store {
             "alt_down": self.alt_down,
             "alt_up": self.alt_up,
             "proxy": self.proxy,
+            "tuning": self.tuning.json(),
         })
     }
 
@@ -160,6 +165,7 @@ impl Store {
         store.alt_speeds = flag("alt_speeds").unwrap_or(false);
         store.limits(&value);
         store.proxy = text("proxy").unwrap_or_default();
+        store.tuning = Tuning::load(value.get("tuning"));
         store
     }
 

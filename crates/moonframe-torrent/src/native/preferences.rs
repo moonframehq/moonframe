@@ -11,6 +11,18 @@ use {
 pub(super) fn set(native: &mut Native, form: &Form) -> Result<String, Failure> {
     let preferences: Value =
         serde_json::from_str(&form.field("json")).map_err(|e| Failure::Body(e.to_string()))?;
+    // A blocklist turned on or moved must be readable, so the window says
+    // so instead of saving one that blocks every peer.
+    let before = &native.store.tuning;
+    let mut tuning = before.clone();
+    tuning.set(&preferences);
+    let moved = (tuning.ip_filter_enabled, &tuning.ip_filter_path)
+        != (before.ip_filter_enabled, &before.ip_filter_path);
+    if moved && tuning.ip_filter_enabled && !tuning.ip_filter_path.is_empty() {
+        tuning
+            .read_blocklist()
+            .map_err(|why| Failure::Refused(409, why))?;
+    }
     if preferences.get("rss_processing_enabled").is_some()
         || preferences.get("rss_auto_downloading_enabled").is_some()
     {
@@ -18,6 +30,18 @@ pub(super) fn set(native: &mut Native, form: &Form) -> Result<String, Failure> {
     }
     native.options.set_preferences(&preferences);
     native.set_preferences(&preferences);
+    Ok(String::new())
+}
+
+/// `torrents/editCategory`: a category's folder (empty: its own under the
+/// default folder). The category must exist, as qBittorrent requires.
+pub(super) fn edit_category(native: &mut Native, form: &Form) -> Result<String, Failure> {
+    let category = form.field("category");
+    let Some(folder) = native.store.categories.get_mut(&category) else {
+        return Err(Failure::Refused(409, "no such category".to_owned()));
+    };
+    *folder = form.field("savePath");
+    native.store.save(&native.file);
     Ok(String::new())
 }
 
@@ -45,6 +69,9 @@ impl Native {
         // The queue and the global share limits (native/options.rs).
         if let Some(map) = all.as_object_mut() {
             map.extend(self.options.preferences().clone());
+            if let Value::Object(tuning) = self.store.tuning.json() {
+                map.extend(tuning);
+            }
         }
         all
     }
@@ -107,6 +134,9 @@ impl Native {
             }
         }
         self.store.limits(preferences);
+        if self.store.tuning.set(preferences) {
+            self.filter();
+        }
         if let Some(path) = preferences.get("save_path").and_then(Value::as_str) {
             self.store.save_path = path.to_owned();
         }

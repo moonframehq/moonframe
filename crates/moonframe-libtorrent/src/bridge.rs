@@ -16,6 +16,7 @@ pub(crate) mod ffi {
         state_dir: String,
         proxy_host: String,
         proxy_port: u16,
+        tuning: Vec<Tune>,
         queue: Queue,
     }
 
@@ -35,6 +36,11 @@ pub(crate) mod ffi {
         auto_managed: bool,
         sequential: bool,
         super_seeding: bool,
+    }
+
+    struct Tune {
+        name: String,
+        value: i32,
     }
 
     struct Status {
@@ -150,6 +156,8 @@ pub(crate) mod ffi {
         fn save_changed(self: Pin<&mut Session>);
         fn listen_error(self: &Session) -> String;
         fn external_address(self: &Session) -> String;
+        /// Blocks every address from each pair's first to its second.
+        fn set_ip_filter(self: Pin<&mut Session>, ranges: &Vec<String>);
     }
 }
 

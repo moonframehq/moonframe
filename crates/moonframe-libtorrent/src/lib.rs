@@ -43,6 +43,10 @@ pub struct Settings {
     /// A SOCKS5 proxy every connection goes through; empty: none.
     pub proxy_host: String,
     pub proxy_port: u16,
+    /// More of libtorrent's session settings, by their `settings_pack`
+    /// name (`connections_limit`, `enable_outgoing_utp`): a number, or 0 and
+    /// 1 for a flag. A name libtorrent does not know is left out.
+    pub tuning: Vec<Tune>,
     /// How many torrents run at once.
     pub queue: Queue,
 }
@@ -72,6 +76,13 @@ pub struct Options {
     pub auto_managed: bool,
     pub sequential: bool,
     pub super_seeding: bool,
+}
+
+/// One of libtorrent's settings by name, and its value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tune {
+    pub name: String,
+    pub value: i32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

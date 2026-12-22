@@ -35,6 +35,7 @@
 //! - `selected.general`, `peers`, `pieces`, `sources` and `journal`, and
 //!   banning and adding peers and web seeds: see `details.rs`
 //!
+//! - `settings`: the settings window's, while it is open (see settings.rs)
 //! - `fixes`: what to fix, a count always and the list while its page
 //!   shows (see `fixes.rs`)
 //! - `list`, `menu`, `shown` and `summary`: the list's layout, the open
@@ -100,6 +101,7 @@ mod qbit;
 mod rss;
 mod search;
 mod servers;
+mod settings;
 mod stats;
 mod storage;
 mod summary;
@@ -114,7 +116,7 @@ mod webapi;
 use {
     moonframe_core::Data,
     moonframe_providers::{Handle, Mods, Native, to_json},
-    qbit::{Account, Client, Failure},
+    qbit::{Client, Failure, account},
     serde_json::{Value, json},
     std::{
         env,
@@ -148,6 +150,7 @@ struct Provider {
     password: Option<(String, String)>,
     action_error: Option<String>,
     preferences: Value,
+    window: settings::Window,
     queueing: Value, // The queue and share limits Settings shows (options).
     policies: policies::Policies,
     list: list::List,
@@ -207,6 +210,7 @@ impl Provider {
         self.keep_journal();
         self.record_stats();
         self.guard_tick();
+        self.settings_step();
         self.seed_when_created();
         self.finish_cross_seeds();
         self.read_rss();
@@ -961,24 +965,6 @@ fn engine(settings: &Value) -> Result<Client, String> {
         );
     }
     Ok(Client::new(account(settings)))
-}
-
-/// The account from the settings, each overridden by its environment
-/// variable.
-fn account(settings: &Value) -> Account {
-    let pick = |key: &str, variable: &str, default: &str| {
-        env::var(variable)
-            .ok()
-            .filter(|value| !value.is_empty())
-            .or_else(|| settings.get(key).and_then(Value::as_str).map(str::to_owned))
-            .unwrap_or_else(|| default.to_owned())
-    };
-    let url = pick("url", "RIPTIDE_QBITTORRENT_URL", "http://localhost:8080");
-    Account {
-        url: url.trim_end_matches('/').to_owned(),
-        username: pick("username", "RIPTIDE_QBITTORRENT_USERNAME", ""),
-        password: pick("password", "RIPTIDE_QBITTORRENT_PASSWORD", ""),
-    }
 }
 
 fn now() -> i64 {

@@ -48,6 +48,8 @@ impl Engine {
 
     pub fn apply(&mut self, _settings: &Settings) {}
 
+    pub fn set_ip_filter(&mut self, _ranges: &[(String, String)]) {}
+
     pub fn add_magnet(
         &mut self,
         _uri: &str,
