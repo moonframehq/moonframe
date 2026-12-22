@@ -127,7 +127,6 @@ fn plugins_are_listed_turned_off_and_removed(cx: &mut TestAppContext) {
     });
     assert!(cx.debug_bounds("plugin-install-1").is_none());
 
-    click(cx, "plugins-installed");
     click(cx, "plugin-on-0");
     until(cx, "threads to stop", |cx| !runs(&app, cx, "threads"));
     // The row shows the change in the same step, so the next click undoes it.
@@ -135,21 +134,24 @@ fn plugins_are_listed_turned_off_and_removed(cx: &mut TestAppContext) {
     until(cx, "threads to run again", |cx| runs(&app, cx, "threads"));
 
     // Removing asks; no leaves it, by the button and by Escape.
+    click(cx, "plugin-more-0");
     click(cx, "plugin-remove-0");
     assert!(cx.debug_bounds("plugins-yes").is_some());
     click(cx, "plugins-no");
     assert!(cx.debug_bounds("plugins-yes").is_none());
+    click(cx, "plugin-more-0");
     click(cx, "plugin-remove-0");
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(cx.debug_bounds("plugins-yes").is_none());
     assert!(runs(&app, cx, "threads"));
 
+    click(cx, "plugin-more-0");
     click(cx, "plugin-remove-0");
     click(cx, "plugins-yes");
     until(cx, "threads to go", |cx| !runs(&app, cx, "threads"));
     until(cx, "its row to go", |cx| {
-        cx.debug_bounds("plugin-remove-0").is_none()
+        cx.debug_bounds("plugin-more-0").is_none()
     });
     assert!(cx.debug_bounds("plugins-problem").is_none());
     // A linked folder is the user's: it stays.

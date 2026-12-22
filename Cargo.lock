@@ -8486,6 +8486,7 @@ dependencies = [
  "mlua",
  "qrcode",
  "roxmltree 0.21.2",
+ "serde",
  "serde_json",
  "sha2 0.11.1",
  "sys-locale",
@@ -8750,8 +8751,10 @@ dependencies = [
 name = "moonframe-packages"
 version = "1.10.0"
 dependencies = [
+ "base64 0.23.1",
  "moonframe-core",
  "moonframe-providers",
+ "roxmltree 0.21.2",
  "serde",
  "serde_json",
  "sha2 0.11.1",

@@ -102,11 +102,9 @@ pub(crate) use {
     fonts::list_ahead as list_fonts_ahead,
 };
 
-#[cfg(all(test, unix, feature = "markdown"))]
-pub(crate) use hub::every as main_windows;
 pub use hub::open_main_window;
 pub(crate) use {
-    hub::{Hub, Launch},
+    hub::{Hub, Launch, every as main_windows},
     listeners::display_number,
     main_window::MainWindow,
     window_state::window_state,

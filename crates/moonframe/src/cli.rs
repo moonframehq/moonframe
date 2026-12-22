@@ -356,6 +356,11 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
     if cfg!(feature = "studio")
         && let Some(Command::Packages(words)) = &args.command
     {
+        if let [icon, rest @ ..] = words.as_slice()
+            && icon == "icon"
+        {
+            return crate::plugin_icon::run(&folders, rest);
+        }
         let Some(own) = folders.own() else {
             eprintln!(
                 "{} mod: packages go in the user's folder; drop --no-user",

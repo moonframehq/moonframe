@@ -12,9 +12,12 @@ use {
     gpui_kit::{
         component::{
             ActiveTheme as _, Disableable as _, Icon, Root, Sizable as _,
-            button::{Button, ButtonVariants as _},
+            button::{Button, ButtonCustomVariant, ButtonVariants as _},
             input::{Input, InputEvent, InputState},
+            menu::{DropdownMenu as _, PopupMenuItem},
+            spinner::Spinner,
             switch::Switch,
+            tooltip::Tooltip,
         },
         prelude::FluentBuilder as _,
         *,
@@ -23,16 +26,11 @@ use {
     std::path::PathBuf,
 };
 
+mod tile;
 mod view;
 
 const WIDTH: f32 = 720.;
 const HEIGHT: f32 = 560.;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Tab {
-    Available,
-    Installed,
-}
 
 /// The reviewed list, as far as it has arrived.
 enum Listed {
@@ -61,8 +59,16 @@ enum Question {
     },
 }
 
+/// A plugin being changed.
+struct Busy {
+    id: String,
+    title: String,
+}
+
 /// What a plugin's install asks from its thread.
 type Asked = (Vec<String>, std::sync::mpsc::Sender<bool>);
+/// What is installed, and the pictures it brings.
+type Read = (Vec<Plugin>, tile::Named);
 
 pub(crate) struct PluginsWindow {
     folders: Folders,
@@ -70,11 +76,13 @@ pub(crate) struct PluginsWindow {
     list: Option<PathBuf>,
     /// The folder plugins go in; none with `--no-user`.
     own: Option<PathBuf>,
-    tab: Tab,
     listed: Listed,
     installed: Vec<Plugin>,
-    /// The id of the plugin being changed: one at a time.
-    busy: Option<String>,
+    pictures: tile::Pictures,
+    /// Hears the app draw, while a running plugin has no picture yet.
+    waiting: Option<Subscription>,
+    /// The plugin being changed: one at a time.
+    busy: Option<Busy>,
     question: Option<Question>,
     /// Why the last change failed.
     problem: Option<String>,
@@ -84,7 +92,7 @@ pub(crate) struct PluginsWindow {
     address: Entity<InputState>,
     refused: Option<(String, String)>,
     focus: FocusHandle,
-    _inputs: [Subscription; 2],
+    _heard: [Subscription; 3],
 }
 
 impl PluginsWindow {
@@ -146,13 +154,20 @@ impl PluginsWindow {
             InputEvent::Change => cx.notify(),
             _ => {},
         });
+        // What a plugin draws may have changed behind this window.
+        let raised = cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.draw_pictures(cx);
+            }
+        });
         let mut this = Self {
             own: folders.own(),
             folders,
             list,
-            tab: Tab::Available,
             listed: Listed::Loading,
             installed: Vec::new(),
+            pictures: tile::Pictures::default(),
+            waiting: None,
             busy: None,
             question: None,
             problem: None,
@@ -160,7 +175,7 @@ impl PluginsWindow {
             address,
             refused: None,
             focus: cx.focus_handle(),
-            _inputs: [changes, entered],
+            _heard: [changes, entered, raised],
         };
         this.load(cx);
         this.read_installed(cx);
@@ -172,16 +187,22 @@ impl PluginsWindow {
         self.listed = Listed::Loading;
         cx.notify();
         let (folders, list) = (self.folders.clone(), self.list.clone());
-        let listed = cx
-            .background_executor()
-            .spawn(async move { plugins::listed(&folders.app_name(), list.as_deref()) });
+        let listed = cx.background_executor().spawn(async move {
+            let listed = plugins::listed(&folders.app_name(), list.as_deref())?;
+            let pictures = tile::listed(&listed);
+            Ok((listed, pictures))
+        });
         cx.spawn(async move |this, cx| {
             let listed = listed.await;
             let _ = this.update(cx, |this, cx| {
                 this.listed = match listed {
-                    Ok(listed) => Listed::Ready(listed),
+                    Ok((listed, pictures)) => {
+                        this.pictures.listed = pictures;
+                        Listed::Ready(listed)
+                    },
                     Err(problem) => Listed::Failed(problem),
                 };
+                this.draw_pictures(cx);
                 cx.notify();
             });
         })
@@ -195,18 +216,25 @@ impl PluginsWindow {
         };
         let installed = cx
             .background_executor()
-            .spawn(async move { plugins::installed(&own) });
+            .spawn(async move { read_installed(&own) });
         cx.spawn(async move |this, cx| {
             let installed = installed.await;
             let _ = this.update(cx, |this, cx| {
                 match installed {
-                    Ok(installed) => this.installed = installed,
+                    Ok(installed) => this.show_installed(installed, cx),
                     Err(problem) => this.problem = Some(problem),
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    fn show_installed(&mut self, (installed, pictures): Read, cx: &mut Context<Self>) {
+        self.installed = installed;
+        self.pictures.own = pictures;
+        self.draw_pictures(cx);
+        cx.notify();
     }
 
     fn install(&mut self, listing: Listing, cx: &mut Context<Self>) {
@@ -239,7 +267,6 @@ impl PluginsWindow {
             },
         };
         let name = id.rsplit('/').next().unwrap_or(&id).to_owned();
-        self.tab = Tab::Installed;
         self.change(id, name, Some(address.clone()), cx, move |own, asked| {
             plugins::install_address(own, &address, &|asks| wait_for_answer(asked, asks))
         });
@@ -274,7 +301,10 @@ impl PluginsWindow {
         let Some(own) = self.own.clone().filter(|_| self.busy.is_none()) else {
             return;
         };
-        self.busy = Some(id);
+        self.busy = Some(Busy {
+            id,
+            title: title.clone(),
+        });
         self.problem = None;
         cx.notify();
         let folders = self.folders.clone();
@@ -286,7 +316,7 @@ impl PluginsWindow {
                 // The new layers are read here, off the main thread.
                 let done = change(&own, &ask).map(|()| folders.roots());
                 drop(ask);
-                let _ = finish.send((done, plugins::installed(&own)));
+                let _ = finish.send((done, read_installed(&own)));
             });
         if let Err(error) = started {
             tracing::warn!("cannot start changing a plugin: {error}");
@@ -316,7 +346,7 @@ impl PluginsWindow {
                 this.busy = None;
                 this.question = None;
                 if let Ok(installed) = installed {
-                    this.installed = installed;
+                    this.show_installed(installed, cx);
                 }
                 this.problem = done
                     .err()
@@ -360,15 +390,29 @@ impl PluginsWindow {
             .any(|plugin| plugin.id.eq_ignore_ascii_case(id))
     }
 
+    fn is_busy(&self, id: &str) -> bool {
+        self.busy.as_ref().is_some_and(|busy| busy.id == id)
+    }
+
     /// The reviewed entry the installed `plugin` came from, if it is listed.
     fn listing(&self, plugin: &Plugin) -> Option<&Listing> {
+        self.listing_of(&plugin.id)
+    }
+
+    fn listing_of(&self, id: &str) -> Option<&Listing> {
         let Listed::Ready(listed) = &self.listed else {
             return None;
         };
         listed
             .iter()
-            .find(|listing| listing.id().eq_ignore_ascii_case(&plugin.id))
+            .find(|listing| listing.id().eq_ignore_ascii_case(id))
     }
+}
+
+fn read_installed(own: &std::path::Path) -> Result<Read, String> {
+    let installed = plugins::installed(own)?;
+    let pictures = tile::own(&installed);
+    Ok((installed, pictures))
 }
 
 /// Shows what a plugin asks and waits, on its install's thread, for the

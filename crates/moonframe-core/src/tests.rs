@@ -69,6 +69,7 @@ mod matinee;
 mod menu_avatar_cost;
 mod menu_checks;
 mod messaging;
+mod miniature;
 mod mods;
 mod motion;
 mod orbit;

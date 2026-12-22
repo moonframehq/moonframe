@@ -7,10 +7,12 @@ app you are in.
 
 ## Using them
 
-- **Available** lists what you can install. Each entry says what the plugin
-  reaches and links to its repository.
-- **Installed** turns a plugin on or off, or removes it. A package the app
-  itself needs is shown there and cannot be removed.
+- **Available** lists what you can install. A grey label says what a plugin
+  reaches outside the app; one without it runs only inside the app. Its
+  author's name opens its repository.
+- **Installed**, above it, turns a plugin on or off, or removes it from its
+  **…** menu. A package the app itself needs is shown there and cannot be
+  removed.
 - **Add from Git…** installs any other plugin: type `owner/repo` for GitHub,
   or the address of any git repository, `https://` or SSH. End it with `@` and
   a branch, tag or commit to pick a version. Nobody has reviewed these, so the
@@ -40,7 +42,8 @@ An app built sealed has no Plugins… item.
      "apps": ["moonframe"],
      "title": "Clock",
      "description": "The time in the status bar",
-     "access": "Runs a small shell script as you"
+     "access": "Runs a small shell script as you",
+     "miniature": { "mark": [{ "icon": { "name": "clock", "ink": "foreground" } }] }
    }
    ```
 
@@ -52,19 +55,47 @@ An app built sealed has no Plugins… item.
    | `title` | up to 40 characters |
    | `description` | what it does, up to 160 characters |
    | `access` | what it reaches outside the app's window, up to 160 characters; leave it out if nothing |
+   | `icon` or `miniature` | what `moonframe mod icon` prints (see [Its icon](#its-icon)); a plug if left out |
 
 3. Check it: `python3 website/tools/plugins.py --fetch`. To see your entry in
    the app, start it with `MOONFRAME_PLUGINS=/path/to/plugins.json`.
 4. Open a pull request.
 
-To publish a new version, send another pull request with its commit. People
+To publish a new version, send another pull request with its commit, and its
+icon if that changed. People
 who have the plugin keep the version they installed; to move to the new one,
 they remove it and install it again.
+
+## Its icon
+
+The Plugins window shows a small icon beside each plugin. It is made from the
+plugin's own view: its icons, colors and layout, with text as bars, so it
+follows the light or dark theme. There is nothing to do for an installed one.
+People who have not installed it see the one in its entry:
+
+```sh
+moonframe --profile <app> mod icon <folder>
+moonframe --profile <app> mod icon <folder> --data sample.json
+```
+
+prints the line to add. A view that draws nothing until a provider answers
+needs `--data`: a JSON file with what it reads as `app`, such as
+`{ "clock": { "now": "14:22" } }`. No provider runs for this.
+
+To use a picture of your own instead, put `icon.svg` or `icon.png` at the root
+of the repository; the SVG is used if both are there. Make it square, up to
+16 KB:
+
+- **SVG**: at least 64 wide, with a `viewBox`. It may not use `<image>`,
+  `<use>`, `<style>`, `<script>`, `<filter>` or `<foreignObject>`, nor link to
+  anything outside it.
+- **PNG**: 128 by 128 is plenty; 1024 at most.
 
 ## What a review looks at
 
 - The code at that commit does what the description says.
 - `access` names everything it runs or reaches, in words a user understands.
 - It works in each app under `apps`.
+- Its icon is the one `moonframe mod icon` prints for that commit.
 
 A review reads the code once. It is not a promise that the plugin is safe.

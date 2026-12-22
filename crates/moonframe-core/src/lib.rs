@@ -36,6 +36,7 @@ mod file_drag;
 mod keys;
 pub mod luau_mount;
 mod menus;
+mod miniature;
 mod module;
 mod node;
 mod peaks;
@@ -66,6 +67,7 @@ pub use {
     file_drag::file_drag_paths,
     keys::{Chord, KeyAnswer, Keys, Once, Pressed},
     menus::{About, AppMenu, MenuCommand, MenuEntry},
+    miniature::{Card, Ink, Miniature, Piece},
     module::Meta,
     node::*,
     persist::Persist,

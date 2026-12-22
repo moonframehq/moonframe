@@ -8,7 +8,8 @@
 
 use {
     super::{App, Contents, List, beside, contents::Asking, printable, source::package_name},
-    serde::Deserialize,
+    moonframe_core::Miniature,
+    serde::{Deserialize, Deserializer},
     std::{
         collections::BTreeSet,
         env, fs,
@@ -17,17 +18,21 @@ use {
     },
 };
 
+mod icon;
+
+pub use icon::OwnIcon;
+
 /// Where the reviewed list is published: `website/site/plugins.json`.
 const LIST: &str = "https://moonframe.dev/plugins.json";
 /// A list file to read instead, for an author trying an entry before
 /// sending it.
 const LIST_FILE: &str = "MOONFRAME_PLUGINS";
-/// The most the list may hold, in bytes.
+/// The most the list may hold, in bytes, icons and all.
 #[cfg(feature = "updates")]
-const LARGEST: u64 = 1024 * 1024;
+const LARGEST: u64 = 4 * 1024 * 1024;
 
 /// A plugin on the reviewed list.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Listing {
     /// Its GitHub repository, `owner/repo`.
     repository: String,
@@ -43,6 +48,23 @@ pub struct Listing {
     /// what the package really holds, whatever this says.
     #[serde(default)]
     pub access: Option<String>,
+    /// The icon it brings, and its view in miniature for one that brings
+    /// none, both made at the review. What this app cannot read is as good
+    /// as none: a later Moonframe may have written it.
+    #[serde(default, deserialize_with = "own_icon")]
+    pub icon: Option<OwnIcon>,
+    #[serde(default, deserialize_with = "miniature")]
+    pub miniature: Option<Miniature>,
+}
+
+fn own_icon<'de, D: Deserializer<'de>>(from: D) -> Result<Option<OwnIcon>, D::Error> {
+    let value = serde_json::Value::deserialize(from)?;
+    Ok(value.as_str().and_then(|text| OwnIcon::parse(text).ok()))
+}
+
+fn miniature<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Miniature>, D::Error> {
+    let value = serde_json::Value::deserialize(from)?;
+    Ok(serde_json::from_value(value).ok().filter(Miniature::sound))
 }
 
 impl Listing {
@@ -152,6 +174,10 @@ pub struct Plugin {
     pub needed: bool,
     /// Why it does not load, if it does not.
     pub problem: Option<String>,
+    /// The mods it brings, by the names they run under.
+    pub mods: Vec<String>,
+    /// The icon it brings, if it does and it can be drawn.
+    pub icon: Option<OwnIcon>,
 }
 
 /// What is installed in `own`, the app's own folder, by name.
@@ -165,6 +191,12 @@ pub fn installed(own: &Path) -> Result<Vec<Plugin>, String> {
             enabled: package.enabled,
             link: package.link,
             needed: needed.contains(&package.id),
+            icon: OwnIcon::read(&package.folder)
+                .inspect_err(|problem| tracing::warn!("{}: {problem}", package.id))
+                .unwrap_or_default(),
+            mods: (package.contents.as_ref())
+                .map(|contents| contents.mods.clone())
+                .unwrap_or_default(),
             problem: package.contents.err(),
             id: package.id,
         })

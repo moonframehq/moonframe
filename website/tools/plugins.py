@@ -18,6 +18,8 @@ LIST = Path(__file__).resolve().parents[1] / "site/plugins.json"
 REQUIRED = {"repository", "commit", "apps", "title", "description"}
 LONGEST = {"title": 40, "description": 160, "access": 160}
 REPOSITORY = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*/[A-Za-z0-9_-][A-Za-z0-9._-]*")
+# What `moonframe mod icon` prints: the icon a plugin brings, or its view.
+ICONS = {"icon", "miniature"}
 HOLDS = ("main.luau", "mods/", "providers/", "components/", "style.luau")
 
 
@@ -28,7 +30,7 @@ def problems(entry):
         return
     for field in sorted(REQUIRED - entry.keys()):
         yield f"has no `{field}`"
-    for field in sorted(entry.keys() - REQUIRED - {"access"}):
+    for field in sorted(entry.keys() - REQUIRED - {"access"} - ICONS):
         yield f"has a field `{field}` no app reads"
     if not REPOSITORY.fullmatch(str(entry.get("repository", "a/b"))):
         yield "`repository` is not a GitHub owner/repo"
@@ -41,6 +43,13 @@ def problems(entry):
         text = entry.get(field, "-")
         if not (isinstance(text, str) and text.strip() and len(text) <= longest and text.isprintable()):
             yield f"`{field}` is not 1 to {longest} plain characters"
+    if ICONS <= entry.keys():
+        yield "has both `icon` and `miniature`"
+    if not re.match(r"data:image/png;base64,|\s*<", str(entry.get("icon", "<"))):
+        yield "`icon` is not what `moonframe mod icon` prints"
+    miniature = entry.get("miniature", {"mark": []})
+    if not (isinstance(miniature, dict) and miniature.keys() in ({"mark"}, {"page"})):
+        yield "`miniature` is not what `moonframe mod icon` prints"
 
 
 def fetch(entry):

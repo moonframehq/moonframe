@@ -27,6 +27,8 @@ Commands:
   link <DIR>              use a folder in place as a package, to develop it
   new <DIR>               start a package to publish: a git repository with
                           one mod
+  icon <DIR>              print the icon the Plugins window shows for the
+                          plugin in DIR, for its entry in the reviewed list
 
 NAME is a package's id, as `list` shows it, or its last part.
 

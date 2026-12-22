@@ -43,8 +43,16 @@ fn the_published_list_reads_in_full() {
 #[test]
 fn only_sound_entries_for_the_app_are_listed_by_title() {
     let text = list(&[
-        entry("a/zoo", COMMIT, "simple", "zoo"),
-        entry("a/ant", COMMIT, "simple", "Ant"),
+        entry("a/zoo", COMMIT, "simple", "zoo").replace(
+            r#""later": true"#,
+            r#""icon": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'/>",
+                    "miniature": { "mark": [{ "dot": { "ink": "accent" } }] }"#,
+        ),
+        // Icons this app cannot read are left out, not their entry.
+        entry("a/ant", COMMIT, "simple", "Ant").replace(
+            r#""later": true"#,
+            r#""icon": "../../secret", "miniature": { "film": [] }"#,
+        ),
         entry("A/Zoo", COMMIT, "simple", "Again"),
         entry("a/other", COMMIT, "moonmail", "Other"),
         // A branch can move after the review.
@@ -58,6 +66,8 @@ fn only_sound_entries_for_the_app_are_listed_by_title() {
     let titles: Vec<&str> = found.iter().map(|found| found.title.as_str()).collect();
     assert_eq!(titles, ["Ant", "zoo"]);
     assert_eq!(found[0].id(), "github.com/a/ant");
+    assert_eq!((&found[0].icon, &found[0].miniature), (&None, &None));
+    assert!(found[1].icon.is_some() && found[1].miniature.is_some());
     assert!(parse("<html>", "simple").is_err());
 }
 
@@ -80,6 +90,8 @@ fn a_plugin_of_luau_alone_installs_without_asking() {
         link: false,
         needed: false,
         problem: None,
+        mods: vec!["threads".into()],
+        icon: None,
     }]);
     set_enabled(&own, "local/threads", false).unwrap();
     assert!(!installed(&own).unwrap()[0].enabled);
