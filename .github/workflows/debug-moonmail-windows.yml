@@ -44,10 +44,7 @@ jobs:
           print("cdb", os.path.exists(cdb), exes, flush=True)
           for name, exe, cwd in exes:
               tests = [l[:-6] for l in subprocess.run([exe, "--list"], capture_output=True, text=True, cwd=cwd).stdout.splitlines() if l.endswith(": test")]
-              if name == "moonmail" and os.path.exists(cdb):
-                  test = "native_reader::tests::native_sanitizer_preserves_safe_external_links_and_blocks_active_content"
-                  r = subprocess.run([cdb, "-g", "-G", "-lines", "-c", "sxd ld; .ecxr; r; kn 60; q", exe, test, "--exact", "--test-threads=1", "--nocapture"], capture_output=True, text=True, errors="replace", cwd=cwd, timeout=600)
-                  print("=== CDB", r.stdout[-14000:], r.stderr[-2000:], flush=True)
+              traced = 0
               print("===", name, len(tests), "tests", flush=True)
               for test in tests:
                   try:
@@ -57,5 +54,12 @@ jobs:
                       code, out = "timeout", ""
                   if code != 0:
                       print("=== BAD", test, code if isinstance(code, str) else hex(code & 0xffffffff), out[-2500:], flush=True)
+                  if code not in (0, 101, "timeout") and traced < 4 and os.path.exists(cdb):
+                      traced += 1
+                      try:
+                          r = subprocess.run([cdb, "-g", "-G", "-lines", "-c", "r; kn 60; dv /t; u @rip-20 @rip+10; q", exe, test, "--exact", "--test-threads=1", "--nocapture"], stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", cwd=cwd, timeout=300)
+                          print("=== CDB", r.stdout[-9000:], flush=True)
+                      except subprocess.TimeoutExpired as e:
+                          print("=== CDB timeout", str(e.stdout)[-9000:], flush=True)
           print("=== DONE", flush=True)
           P
