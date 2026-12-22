@@ -91,6 +91,31 @@ fn rows_that_change_order_ease_from_where_they_were() {
 }
 
 #[test]
+fn a_move_holds_until_its_delay_is_over() {
+    let start = Instant::now();
+    let delay = 2 * LENGTH;
+    let delayed = |keys: &[&str]| {
+        let mut rows = rows(keys, 0);
+        for leaves in rows.iter_mut().filter_map(|row| row.leaves.as_mut()) {
+            leaves.transition.delay = delay;
+        }
+        rows
+    };
+    let mut last = delayed(&["a", "b"]);
+    for (after, expected) in [
+        (Duration::ZERO, [20.0, -20.0]),
+        (delay, [20.0, -20.0]),
+        (delay + LENGTH / 2, [10.0, -10.0]),
+        (delay + LENGTH, [0.0, 0.0]),
+    ] {
+        let mut now = delayed(&["b", "a"]);
+        let moves = plan(last, &mut now, start + after);
+        assert_eq!(offsets(&moves, 2), expected, "{after:?}");
+        last = now;
+    }
+}
+
+#[test]
 fn a_change_mid_way_starts_from_where_the_rows_are() {
     let start = Instant::now();
     let mut now = rows(&["b", "a"], 0);
