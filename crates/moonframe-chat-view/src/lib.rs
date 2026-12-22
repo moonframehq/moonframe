@@ -36,8 +36,8 @@ use {
 pub use {
     clock::{clock, ticking},
     controls::{
-        ActivityView, ChoiceView, CommandView, PermissionChoice, PermissionView, Picker, PlanItem,
-        PlanView, QuestionAsked, QuestionChoice, QueuedView, UsageView,
+        ActivityView, ChoiceView, CommandView, Controls, PermissionChoice, PermissionView, Picker,
+        PlanItem, PlanView, QuestionAsked, QuestionChoice, QueuedView, UsageView, controls,
     },
     rows::{DiagramRef, FileChange, QuestionView, Row, ToolGroup, ToolItem, ToolView},
     session::{AgentChoice, PullRequestView},

@@ -73,13 +73,13 @@ ASSISTANT_CHAT = {
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("view", choices=("mail", "security-details", "security-compose", "calendars", "calendars-day", "calendars-week", "calendars-year", "inbox", "scrambled", "list-top", "list-left", "layout-mailmate", "layout-mail", "layout-moonmail", "selection-shift-table", "selection-cmd-card", "selection-all-table", "threads", "thread-warning", "unread-navigation", "correspondence", "search-results", "partitions", "mailbox-chooser", "move-chooser", "copy-chooser", "folders", "tags", "rules", "columns", "column-settings", "export", "compose", "from-menu", "address-pattern-reply", "forward", "drafts", "attachments", "reader-files", "links", "images", "identities", "identity-compose", "settings", "fonts", "junk-settings", "sync-settings", "accounts", "address-pattern-settings", "add-account", "providers", "gmail-setup", "imap-setup", "jmap-setup", "outbox", "outbox-top", "people", "feedback", "assistant", "organize", "operations", "dry-run", "toolbar", "toolbar-custom", "safety-verified", "safety-route", "safety-unsafe", "safety-reader"), default="mail", nargs="?")
+    parser.add_argument("view", choices=("mail", "security-details", "security-compose", "calendars", "calendars-day", "calendars-week", "calendars-year", "inbox", "scrambled", "list-top", "list-left", "layout-mailmate", "layout-mail", "layout-moonmail", "layout-zen", "selection-shift-table", "selection-cmd-card", "selection-all-table", "threads", "thread-warning", "unread-navigation", "correspondence", "search-results", "partitions", "mailbox-chooser", "move-chooser", "copy-chooser", "folders", "tags", "rules", "columns", "column-settings", "export", "compose", "from-menu", "address-pattern-reply", "forward", "drafts", "attachments", "reader-files", "links", "images", "identities", "identity-compose", "settings", "fonts", "junk-settings", "sync-settings", "accounts", "address-pattern-settings", "add-account", "providers", "gmail-setup", "imap-setup", "jmap-setup", "outbox", "outbox-top", "people", "feedback", "assistant", "organize", "operations", "dry-run", "toolbar", "toolbar-custom", "safety-verified", "safety-route", "safety-unsafe", "safety-reader"), default="mail", nargs="?")
     args = parser.parse_args()
     protected_draft = args.view == "security-compose"
     if protected_draft:
         args.view = "compose"
     repo = Path(__file__).resolve().parent.parent
-    binary = Path(os.environ.get("MOONMAIL_CAPTURE_BINARY", repo / "target/debug/moonmail"))
+    binary = Path(os.environ.get("MOONMAIL_CAPTURE_BINARY", repo.parent.parent / "target/debug/moonmail"))
     output = args.output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     # The app's history writer can still be finishing as the folder goes.
@@ -223,7 +223,7 @@ def main():
         if source.count(marker) != 1:
             raise RuntimeError("Update the capture harness for the shell's initial view")
         settings_views = ("settings", "fonts", "junk-settings", "sync-settings", "column-settings", "accounts", "address-pattern-settings", "add-account", "providers", "gmail-setup", "imap-setup", "jmap-setup")
-        pane = "settings" if args.view in settings_views else "mail" if args.view in ("inbox", "security-details", "feedback", "assistant", "scrambled", "list-top", "list-left", "layout-mailmate", "layout-mail", "layout-moonmail", "selection-shift-table", "selection-cmd-card", "selection-all-table", "threads", "thread-warning", "unread-navigation", "images", "correspondence", "search-results", "columns", "toolbar-custom", "safety-reader") else "compose" if args.view in ("forward", "identity-compose") else args.view
+        pane = "settings" if args.view in settings_views else "mail" if args.view in ("inbox", "security-details", "feedback", "assistant", "scrambled", "list-top", "list-left", "layout-mailmate", "layout-mail", "layout-moonmail", "layout-zen", "selection-shift-table", "selection-cmd-card", "selection-all-table", "threads", "thread-warning", "unread-navigation", "images", "correspondence", "search-results", "columns", "toolbar-custom", "safety-reader") else "compose" if args.view in ("forward", "identity-compose") else args.view
         if args.view.startswith("calendars"):
             pane = "calendars"
             folder = root / "Calendars"

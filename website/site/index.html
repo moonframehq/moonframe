@@ -30,9 +30,18 @@
   <header class="mast">
     <span>Open source · MIT</span>
     <a class="name" href="#"><img src="img/icon.png" alt="">Moonframe</a>
-    <nav><a href="#tour">Tour</a><a class="wide" href="#components">Components</a><a href="/apps/">Apps</a><a href="/moondata/">Moondata</a><a href="/docs/">Docs</a><a class="repo" aria-label="GitHub" href="https://github.com/moonframehq/moonframe"><span class="mark" aria-hidden="true"></span><span class="repo-name">GitHub</span></a></nav>
+    <a class="repo" aria-label="GitHub" href="https://github.com/moonframehq/moonframe"><span class="mark" aria-hidden="true"></span><span class="repo-name">GitHub</span></a>
   </header>
-  <div class="sub"><span>Native desktop apps, <b>written in Rust</b></span><span>macOS · Linux · Windows</span></div>
+  <nav class="mast-nav" aria-label="Primary">
+    <a href="/vision/">Vision</a>
+    <a href="#tour">Tour</a>
+    <a class="wide" href="#components">Components</a>
+    <a href="/docs/">Docs</a>
+    <span class="div" aria-hidden="true"></span>
+    <a href="/apps/">Apps</a>
+    <a href="/moonmail/">Moonmail</a>
+    <a href="/moondata/">Moondata</a>
+  </nav>
 
   <section class="hero">
     <div class="head">
@@ -68,6 +77,24 @@
       </div>
     </div>
     <p class="cap"><b>Fig. 1</b> An illustration of the loop. The code the agent writes follows the real status bar mods in <code>app/mods/</code>.</p>
+  </section>
+
+  <section id="vision" class="pillars-teaser">
+    <div class="pillars-head">
+      <div>
+        <p class="kicker">Moonframe v2 · Where it's going</p>
+        <h2>Five ideas <i>we're building toward.</i></h2>
+        <p class="lead">Live reload was only the beginning. Next, we want native apps you can question, edit without losing your place, connect to each other, and arrange on screens you can pull down.</p>
+      </div>
+      <a class="btn" href="/vision/">Read the v2 vision →</a>
+    </div>
+    <div class="pillars-grid">
+      <a class="p-card" href="/vision/#p1"><span>I</span><b>Change the app, keep your work</b><p>Ask why something looks the way it does, preview an edit, and undo the layout without losing open folders or drafts.</p></a>
+      <a class="p-card" href="/vision/#p2"><span>II</span><b>Apps that work together</b><p>Go beyond drag-and-drop: embed one app's live controls inside another window, share a shelf, and restore the session.</p></a>
+      <a class="p-card" href="/vision/#p3"><span>III</span><b>Meridian screens</b><p>Pull one workspace down like a shade to peek at another behind it, or split the screen and use both at once.</p></a>
+      <a class="p-card" href="/vision/#p4"><span>IV</span><b>Local data &amp; Tailor</b><p>Build native dashboards from local files and apps, and let tools quietly suggest fixes for habits you repeat.</p></a>
+      <a class="p-card" href="/vision/#p5"><span>V</span><b>One UI, every native host</b><p>Write the interface once in Luau and run it natively on GPUI, Rune, Swift (MoonKit), and Android (MoonKotlin).</p></a>
+    </div>
   </section>
 
   <section id="tour">
@@ -230,7 +257,7 @@ just rune-app       # list example apps</pre></div>
       <div><b>Or just one app</b><p>Pick a standalone Moonframe app to see its install command and what it needs.</p>
         <div class="gs-pick" id="app-pick" role="group" aria-label="App to install"></div>
         <p class="gs-what" id="app-what"></p>
-        <p class="gs-else">On Linux and Windows, each release's <a href="https://github.com/moonframehq/moonframe/releases?q=apps-v&amp;expanded=true">apps release</a> has a tarball or zip per app: unpack it anywhere and run the app inside.</p></div>
+        <p class="gs-else">Each release's <a href="https://github.com/moonframehq/moonframe/releases?q=apps-v&amp;expanded=true">apps release</a> includes macOS <code>.dmg</code> disk images, Windows <code>.exe</code> installers (and portable zips), and Linux <code>.tar.gz</code> archives—every app checks GitHub releases for updates automatically.</p></div>
       <button class="copy" title="Copy the command"><code id="app-cmd">brew install moonframehq/tap/moonframe-folio</code><span>Copy</span></button>
     </div>
 
@@ -382,14 +409,14 @@ end,</pre></div>
       <div class="exp-text"><img src="img/moonmux-icon.png" width="64" height="64" loading="lazy" alt=""><h3>Moonmux</h3><p>A workspace for terminals and coding agents. Every shell and agent keeps running when the window closes.</p><ul><li>Spaces, split panes and an agents sidebar</li><li>Files and Changes panels</li><li>Terminals kept in herdr-core or tmux</li></ul><a class="exp-link" href="https://github.com/moonframehq/moonmux">github.com/moonframehq/moonmux ↗</a></div>
     </div>
     <div class="exp-row flip" data-id="moonmail">
-      <button class="exp-shot" type="button" aria-label="View the Moonmail screenshot full size"><img src="img/moonmail.webp" width="3000" height="1880" loading="lazy" alt="The Moonmail window with demo mail: mailboxes on the left, a table of messages across the top, and the Correspondence list beside the reader below it"></button>
-      <div class="exp-text"><img src="img/moonmail-icon.png" width="64" height="64" loading="lazy" alt=""><h3>Moonmail</h3><p>A local-first mail client built around a separate Correspondence pane, with search, IMAP sync and SMTP sending.</p><ul><li>Correspondence beside the reader</li><li>Persistent, searchable local mail</li><li>Multi-provider sign-in, IMAP and SMTP</li></ul><a class="exp-link" href="https://github.com/moonframehq/moonmail">github.com/moonframehq/moonmail ↗</a></div>
+      <button class="exp-shot" type="button" aria-label="View the Moonmail screenshot full size"><img src="img/moonmail.webp" width="1100" height="619" loading="lazy" alt="Moonmail with Correspondence, message reader, and human-in-the-loop Send approval card"></button>
+      <div class="exp-text"><img src="img/moonmail-icon.png" width="64" height="64" loading="lazy" alt=""><h3>Moonmail</h3><p>A multi-platform, local-first mail and calendar client built on Moonframe for GPUI and Rune, with Correspondence, native JMAP &amp; IMAP, Message Safety, and built-in agents.</p><ul><li>MailMate, Mail.app and Moonmail layouts with Correspondence</li><li>JMAP, IMAP/SMTP, wildcard *@domain identities and Calendars</li><li>Message Safety header checks and built-in ACP &amp; MCP agents</li></ul><a class="exp-link" href="/moonmail/">Explore Moonmail →</a> &nbsp;·&nbsp; <a class="exp-link" href="https://github.com/moonframehq/moonframe/tree/main/apps/moonmail">GitHub ↗</a></div>
     </div>
   </section>
 
   <footer>
     <div><span class="name"><img src="img/icon.png" alt="">Moonframe</span>Native desktop apps in Rust, shaped live in Luau.<br>MIT licensed.</div>
-    <div><b>Learn</b><a href="/docs/">Docs</a><a href="https://github.com/moonframehq/moonframe#quick-start">Quick start</a><a class="wide" href="#components">Components</a></div>
+    <div><b>Learn</b><a href="/vision/">v2 Vision</a><a href="/docs/">Docs</a><a href="https://github.com/moonframehq/moonframe#quick-start">Quick start</a><a class="wide" href="#components">Components</a></div>
     <div><b>Build</b><a href="https://github.com/moonframehq/moonframe#mods-from-git">Mods from git</a><a href="https://github.com/moonframehq/moonframe#whole-apps-as-profiles">Apps as profiles</a><a href="https://github.com/moonframehq/moonframe/blob/main/docs/library.md">The library</a><a href="/llms.txt">For agents</a></div>
     <div><b>Project</b><a href="https://github.com/moonframehq/moonframe">GitHub</a><a href="https://github.com/moonframehq/moonframe/issues">Issues</a><a href="https://github.com/moonframehq/moonframe/blob/main/LICENSE">License</a></div>
   </footer>

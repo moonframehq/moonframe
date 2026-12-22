@@ -51,6 +51,7 @@ pub(super) fn attach(
     element: Stateful<Div>,
     pointer: &Pointer,
     place: &Place<'_>,
+    _workspace: &moonframe_core::Workspace,
     cx: Cx,
 ) -> Stateful<Div> {
     // `carry` and `accept` are drag and drop's, drawn by `carry`.
@@ -83,12 +84,40 @@ pub(super) fn attach(
         element = gestures(element, pointer, &bounds, &sender);
     }
     if pointer.drop.is_some() {
+        #[cfg(feature = "desktop")]
+        if let Some((generation, command)) = pointer.desktop_drop_target(_workspace, &sender.owner)
+        {
+            use gpui_kit::component::ActiveTheme as _;
+            // Only paint feedback while a native file drag is over the target.
+            // Some platforms withhold paths until release. No hover-time IO.
+            let accent = cx.theme().primary;
+            return element
+                .drag_over::<ExternalPaths>(move |style, _, _, _| {
+                    style.bg(accent.opacity(0.14)).border_color(accent)
+                })
+                .on_drop(move |paths: &ExternalPaths, _, cx| {
+                    let _ = sender.app.update(cx, |app, cx| {
+                        app.desktop_replies(cx, |session, ws, post| {
+                            session.drop_files(
+                                ws,
+                                &sender.owner,
+                                generation,
+                                &command,
+                                paths.paths(),
+                                move |reply| {
+                                    let _ = post.unbounded_send(reply);
+                                },
+                            );
+                        });
+                    });
+                });
+        }
         let pointer = pointer.clone();
         let (bounds, sender) = (bounds.clone(), sender.clone());
         element = element.on_drop(move |paths: &ExternalPaths, window, cx| {
             let at = travel(bounds.get(), window.mouse_position(), point(px(0.), px(0.)));
-            crate::render::images::grant(&sender.owner, paths.paths());
             if let Some(msg) = pointer.drop_message(paths.paths(), &at) {
+                crate::render::images::grant(&sender.owner, paths.paths());
                 sender.send(msg, window, cx);
             }
         });

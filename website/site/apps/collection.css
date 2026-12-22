@@ -15,11 +15,22 @@ h1.long { font-size:min(6.3vw,106px) }
 h2 { font-size:clamp(36px,4vw,60px) }
 header, footer, .brand, nav, .actions, figcaption, .steps { display:flex; align-items:center; gap:22px }
 header, footer { justify-content:space-between; font:500 15px var(--sans); padding:23px 0 16px; border-bottom:2px solid }
-.brand { gap:9px; font:italic bold 29px Georgia; letter-spacing:-.04em }
-.brand img { border-radius:9px }
+.brand { gap:10px; font:italic 600 28px/1 var(--display); letter-spacing:0 }
+.brand img { width:28px; height:28px; border-radius:7px }
+header.mast { display:grid; grid-template-columns:1fr auto 1fr; column-gap:32px; align-items:center; padding:20px 0 14px; border-bottom:2px solid var(--ink); font:500 12.5px var(--sans); letter-spacing:.11em; text-transform:uppercase }
+header.mast .brand { justify-self:center; text-decoration:none; text-transform:none; font:italic 600 28px/1 "Iowan Old Style","Palatino Linotype",Georgia,serif; letter-spacing:0 }
+header.mast .brand:hover { color:var(--ink); text-decoration:none }
+header.mast > .repo { justify-self:end }
+.repo { display:inline-flex; gap:7px; align-items:center; padding:5px 11px 5px 10px; border:1px solid var(--rule); border-radius:7px; background:#eee2c8; color:var(--ink); font:600 12.5px var(--sans); letter-spacing:.02em; text-transform:none; white-space:nowrap }
+.repo:hover { color:var(--ink); border-color:var(--ink); text-decoration:none }
+.repo .mark { width:15px; height:15px; flex:none; background:currentColor; -webkit-mask:url(/img/github.svg) center / contain no-repeat; mask:url(/img/github.svg) center / contain no-repeat }
+.mast-nav { display:flex; justify-content:center; align-items:center; gap:26px; padding:11px 0; border-bottom:1px solid var(--rule); font:500 12.5px var(--sans); letter-spacing:.1em; text-transform:uppercase; flex-wrap:wrap }
+.mast-nav a { text-decoration:none }
+.mast-nav a:hover, .mast-nav a[aria-current="page"] { color:var(--rust); text-decoration:none }
+.mast-nav .div { width:1px; height:12px; background:var(--rule) }
 footer { border:0; color:var(--muted); padding:25px 0 40px }
-nav { gap:30px }
-nav a:last-child, .label, .card span, .heading i { color:var(--rust) }
+nav:not(.mast-nav) { gap:30px }
+nav:not(.mast-nav) a:last-child, .label, .card span, .heading i { color:var(--rust) }
 .label { font:12px/1.5 ui-monospace,Menlo,monospace; text-transform:uppercase; letter-spacing:.12em }
 .seal { position:absolute; right:-4%; top:-12%; width:18%; transform:rotate(14deg); pointer-events:none }
 
@@ -30,11 +41,22 @@ nav a:last-child, .label, .card span, .heading i { color:var(--rust) }
 .cards { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:6% }
 .card, .others { border-top:1px solid; padding:clamp(24px,3vw,48px) 0 }
 .card img { width:100%; aspect-ratio:1.59; object-fit:contain; margin-bottom:20px; filter:drop-shadow(0 10px 14px #39250f20) }
-.card:hover { text-decoration:none; color:inherit }
 .card h2 { margin:9px 0; display:flex; justify-content:space-between }
 .card h2 span { font:.65em var(--sans) }
-.card:hover h2 { color:var(--rust) }
 .card p { font-size:clamp(18px,1.5vw,24px); line-height:1.4; max-width:48ch }
+.card > a { display:block }
+.card > a:hover { text-decoration:none; color:inherit }
+.card > a:hover h2 { color:var(--rust) }
+.get { display:flex; flex-wrap:wrap; gap:10px; font:500 15px var(--sans) }
+.card .get { margin-top:18px; gap:8px 22px; color:var(--rust); font:500 15px var(--sans) }
+.card .get span, .hero .get span { opacity:.75 }
+.card .get .primary { font-weight:700 }
+.hero .get { margin:32px 0 0 }
+.hero .get .button { padding:13px 18px; border:2px solid var(--rust) }
+.hero .get[data-detected] .button:not(.primary) { background:none; color:var(--rust) }
+.hero .get[data-detected] .button:not(.primary):hover { background:#a6371d14 }
+.hero .get .pending { background:none; color:var(--muted); border-color:var(--rule); cursor:default }
+.hero .get + .actions { margin-top:18px }
 .others { border-bottom:1px solid }
 .others p { margin:12px 0 20px }
 .others div { display:flex; gap:14px 25px; flex-wrap:wrap; color:var(--rust); font:500 16px var(--sans) }
@@ -86,13 +108,20 @@ dialog button:hover { color:var(--paper) }
   figcaption .label { display:none }
   .actions { gap:14px }
   .button { padding:12px 16px }
+  .hero .get .button { padding:11px 14px }
   .heading .seal { right:0; top:10% }
 }
 @media (max-width:800px) {
-  header,footer { font-size:13px; gap:14px; flex-wrap:wrap; padding:16px 0 }
+  header:not(.mast), footer { font-size:13px; gap:14px; flex-wrap:wrap; padding:16px 0 }
+  header.mast { grid-template-columns:auto 1fr; column-gap:16px; padding:16px 0 12px }
+  header.mast > span:first-child { display:none }
+  header.mast .brand { justify-self:start; font-size:24px }
+  .mast-nav { gap:12px 16px; font-size:11.5px }
+  .mast-nav .div { display:none }
+  .repo { padding:5px 8px } .repo .repo-name { display:none }
   .brand { font-size:22px }
   .brand img { width:26px; height:26px }
-  nav { gap:16px }
+  nav:not(.mast-nav) { gap:16px }
   .hero, #features, #install, .cards { display:block }
   .hero { padding:34px 0 26px }
   h1 { font-size:18vw }
@@ -114,7 +143,7 @@ dialog button:hover { color:var(--paper) }
   .systems section > code { display:block }
 }
 @media (max-width:510px) {
-  nav { width:100%; justify-content:space-between }
+  nav:not(.mast-nav) { width:100%; justify-content:space-between }
   .heading { text-align:left }
   footer { font-size:12px }
   .steps { font-size:13px }

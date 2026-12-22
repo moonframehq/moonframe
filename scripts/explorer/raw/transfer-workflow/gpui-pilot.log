@@ -1,0 +1,25 @@
+    Blocking waiting for file lock on build directory
+   Compiling moonframe v1.10.0 (~/.herdr/worktrees/moonframe/worktree-green-meadow-3fab/crates/moonframe)
+error[E0277]: the trait bound `moonframe_core::Roots: std::convert::From<&std::path::PathBuf>` is not satisfied
+   --> crates/moonframe/src/e2e/relay.rs:650:55
+    |
+650 |     let mut ws = crate::capabilities::open_for_window(&root,false,None);
+    |                  ------------------------------------ ^^^^^ the trait `std::convert::From<&std::path::PathBuf>` is not implemented for `moonframe_core::Roots`
+    |                  |
+    |                  required by a bound introduced by this call
+    |
+    = help: consider casting the `&std::path::PathBuf` value to `&std::path::Path`
+    = note: required for `&std::path::PathBuf` to implement `Into<moonframe_core::Roots>`
+note: required by a bound in `open_for_window`
+   --> crates/moonframe/src/capabilities.rs:106:17
+    |
+105 | pub(crate) fn open_for_window(
+106 |     roots: impl Into<Roots>,
+    |                 ^^^^^^^^^^^ required by this bound in `open_for_window`
+help: consider dereferencing here
+    |
+650 |     let mut ws = crate::capabilities::open_for_window(&*root,false,None);
+    |                                                        +
+
+For more information about this error, try `rustc --explain E0277`.
+error: could not compile `moonframe` (lib test) due to 1 previous error

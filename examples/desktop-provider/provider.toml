@@ -1,0 +1,7 @@
+capabilities = ["desktop.objects", "desktop.actions"]
+interval     = 60
+kind         = "wasm"
+
+[settings]
+auto   = true
+object = "obj-fixture"

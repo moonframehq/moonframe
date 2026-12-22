@@ -378,6 +378,41 @@ impl Workspace {
         }
     }
 
+    /// Locate the unique node matching `target` inside `owner`'s own built
+    /// view (never crossing mounts), returning the node and its same-owner
+    /// ancestors outermost first. Used on demand by causal introspection.
+    pub(crate) fn semantic_node_with_ancestors<'w>(
+        &'w self,
+        owner: &'w str,
+        target: &crate::SemanticAction,
+    ) -> Option<(&'w Node, Vec<&'w Node>)> {
+        let reaches = |name: &str| name == owner;
+        let reading = Reading::new(&reaches);
+        let root = self.view_root(owner, &reading).ok()?;
+        let mut found: Option<(&'w Node, Vec<&'w Node>)> = None;
+        let mut ambiguous = false;
+        let mut path = Vec::new();
+        let mut around = Vec::new();
+        self.walk(
+            &reading,
+            root,
+            &mut path,
+            &mut around,
+            &mut |_, at, around| {
+                if at.node.semantic_action() == Some(target) {
+                    if found.is_some() {
+                        ambiguous = true;
+                        return Flow::Stop;
+                    }
+                    let ancestors = around.iter().map(|visited| visited.node).collect();
+                    found = Some((at.node, ancestors));
+                }
+                Flow::Into
+            },
+        );
+        (!ambiguous && !reading.spent()).then_some(found).flatten()
+    }
+
     /// The view of the mod `name` (or a mounted copy, or the shell).
     fn view_root<'w>(
         &'w self,

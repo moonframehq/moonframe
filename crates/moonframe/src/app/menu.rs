@@ -125,7 +125,15 @@ impl MoonframeApp {
                 if let Some(key) = key.filter(|_| once) {
                     crate::key_repeat::acted_once(key);
                 }
-                let action = match (action, front) {
+                // Respect the target mod's live `ui.declare_action` availability
+                // guard and invoke verified declared actions as their owning mod
+                // so menu clicks, shortcuts, buttons, and `WindowAgent` stay in sync.
+                let (from, resolved) = match resolve_menu_dispatch(&self.workspace, &action) {
+                    MenuDispatch::Disabled => return true,
+                    MenuDispatch::Declared { owner, action } => (owner, action),
+                    MenuDispatch::Plain(action) => (SHELL.to_owned(), action),
+                };
+                let action = match (resolved, front) {
                     (Action::Send { to, msg }, Some(front)) => Action::Send {
                         to,
                         msg: moonframe_core::with_fields(
@@ -140,7 +148,7 @@ impl MoonframeApp {
                 } else {
                     moonframe_activity::Via::Menu
                 };
-                self.dispatch_via(SHELL, &action, via, key.map(str::to_owned), window, cx);
+                self.dispatch_via(&from, &action, via, key.map(str::to_owned), window, cx);
                 true
             },
             None => false,
@@ -205,4 +213,268 @@ pub(super) fn is_dark(appearance: WindowAppearance) -> bool {
         appearance,
         WindowAppearance::Dark | WindowAppearance::VibrantDark
     )
+}
+
+/// Extract `(owner, SemanticAction)` when a menu item's message matches the
+/// `{ action, id }` shape emitted by `ui.declare_action` / `ui.action`.
+pub(crate) fn declared_action_target(
+    action: &Action,
+) -> Option<(&str, moonframe_core::SemanticAction)> {
+    let Action::Send { to, msg } = action else {
+        return None;
+    };
+    let Data::Map(fields) = msg else {
+        return None;
+    };
+    if fields.len() != 2 {
+        return None;
+    }
+    let name = fields.get("action").and_then(Data::as_str)?;
+    let id = fields.get("id").and_then(Data::as_str)?;
+    Some((
+        to.as_deref().unwrap_or(SHELL),
+        moonframe_core::SemanticAction {
+            action: name.to_owned(),
+            id: id.to_owned(),
+        },
+    ))
+}
+
+/// How a shell menu item or menu shortcut should be dispatched after checking
+/// any matching `ui.declare_action` target on the live workspace.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum MenuDispatch {
+    /// Declared action is currently disabled, ambiguous, unsupported, or unmounted.
+    Disabled,
+    /// Verified enabled declared action, dispatched directly as its owning mod.
+    Declared { owner: String, action: Action },
+    /// Ordinary shell menu command or message.
+    Plain(Action),
+}
+
+/// Resolve a shell menu action against the target owner's live declared-action
+/// catalog so menu clicks and shortcuts share the exact same availability guard
+/// and owner dispatch boundary as buttons and `WindowAgent::invoke_action`.
+pub(crate) fn resolve_menu_dispatch(workspace: &Workspace, action: &Action) -> MenuDispatch {
+    let Some((owner, target)) = declared_action_target(action) else {
+        return MenuDispatch::Plain(action.clone());
+    };
+    let scope = moonframe_core::ActionScope {
+        namespace: None,
+        permission: moonframe_core::ActionPermission::Operate,
+    };
+    let Ok(catalog) = workspace.view_actions(owner, scope) else {
+        return if owner == SHELL {
+            MenuDispatch::Plain(action.clone())
+        } else {
+            MenuDispatch::Disabled
+        };
+    };
+    let Some(item) = catalog.actions.iter().find(|item| item.target == target) else {
+        return if owner == SHELL {
+            MenuDispatch::Plain(action.clone())
+        } else {
+            MenuDispatch::Disabled
+        };
+    };
+    if item.disabled
+        || item.ambiguous
+        || !item.supported
+        || workspace
+            .checked_action_reference(owner, scope, &target, &catalog.revision)
+            .is_err()
+    {
+        return MenuDispatch::Disabled;
+    }
+    let Action::Send { msg, .. } = action else {
+        return MenuDispatch::Disabled;
+    };
+    MenuDispatch::Declared {
+        owner: owner.to_owned(),
+        action: Action::Send {
+            to: None,
+            msg: msg.clone(),
+        },
+    }
+}
+
+/// Query the target owner's live view-action catalog for a menu item targeting
+/// a declared action. Returns `Some(true)` if enabled, `Some(false)` if
+/// currently disabled/ambiguous/unsupported/unmounted, or `None` for plain items.
+#[cfg(test)]
+pub(crate) fn semantic_menu_available(workspace: &Workspace, action: &Action) -> Option<bool> {
+    match resolve_menu_dispatch(workspace, action) {
+        MenuDispatch::Declared { .. } => Some(true),
+        MenuDispatch::Disabled => Some(false),
+        MenuDispatch::Plain(_) => None,
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use {
+        super::{declared_action_target, semantic_menu_available},
+        moonframe_core::{
+            Action, ActionPermission, ActionScope, DEVTOOLS, Data, Devtools, MenuEntry, Request,
+            SHELL, SemanticAction, Workspace, with_fields,
+        },
+        std::{fs, path::Path},
+    };
+
+    #[test]
+    fn declared_action_target_parses_only_exact_action_id_maps() {
+        let valid = Action::Send {
+            to: Some("devtools".into()),
+            msg: Data::map([
+                ("action", Data::from("devtools.save")),
+                ("id", Data::from("source")),
+            ]),
+        };
+        assert_eq!(
+            declared_action_target(&valid),
+            Some(("devtools", SemanticAction {
+                action: "devtools.save".into(),
+                id: "source".into(),
+            }))
+        );
+        let shell_default = Action::Send {
+            to: None,
+            msg: Data::map([
+                ("action", Data::from("shell.toggle_left")),
+                ("id", Data::from("left")),
+            ]),
+        };
+        assert_eq!(declared_action_target(&shell_default).unwrap().0, SHELL);
+        let plain = Action::Send {
+            to: None,
+            msg: Data::from("toggle-left"),
+        };
+        assert_eq!(declared_action_target(&plain), None);
+    }
+
+    #[test]
+    fn shared_declared_actions_sync_menu_shortcut_button_and_semantic_dispatch() {
+        let dir = tempfile::tempdir().unwrap();
+        let sample = dir.path().join("sample.luau");
+        fs::write(
+            &sample,
+            "return mod { view = function() return ui.text 'hi' end }",
+        )
+        .unwrap();
+        let app_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+        let mut ws = Workspace::open(app_dir.as_path(), false);
+        assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+
+        // Check shell's View menu exposes the single-declaration actions cleanly.
+        let view_menu = ws
+            .menus()
+            .iter()
+            .find(|menu| menu.title == "View")
+            .cloned()
+            .expect("View menu in app/main.luau");
+        let find_item = |label: &str| {
+            view_menu
+                .items
+                .iter()
+                .find_map(|entry| match entry {
+                    MenuEntry::Item(item) if item.label == label => Some(item.clone()),
+                    _ => None,
+                })
+                .expect(label)
+        };
+        let toggle_left = find_item("Toggle Left Sidebar");
+        assert!(toggle_left.shortcut.is_some());
+        assert_eq!(
+            semantic_menu_available(&ws, &toggle_left.action),
+            Some(true)
+        );
+        let save_item = find_item("Save Inspected Source");
+        assert_eq!(
+            declared_action_target(&save_item.action).unwrap().0,
+            DEVTOOLS
+        );
+
+        // Open DevTools on the Source tab with a clean file: `devtools.save` is disabled.
+        ws.send(
+            DEVTOOLS,
+            DEVTOOLS,
+            Data::map([("select_tab", Data::from("source"))]),
+        );
+        ws.app_topic(
+            "selection",
+            DEVTOOLS,
+            Data::map([
+                ("mod", Data::from("shell")),
+                ("file", Data::from(sample.to_str().unwrap())),
+                ("element", Data::from("text")),
+            ]),
+        );
+        let reply = ws
+            .take_requests()
+            .into_iter()
+            .find_map(|(owner, req)| match req {
+                Request::Devtools(Devtools::Read { reply, .. }) if owner == DEVTOOLS => Some(reply),
+                _ => None,
+            })
+            .expect("devtools read request");
+        ws.send(
+            DEVTOOLS,
+            DEVTOOLS,
+            with_fields(
+                &reply,
+                [(
+                    "text".into(),
+                    Data::from(fs::read_to_string(&sample).unwrap()),
+                )]
+                .into(),
+            ),
+        );
+        assert_eq!(semantic_menu_available(&ws, &save_item.action), Some(false));
+
+        // Typing into Source makes `devtools.save` available across button, shortcut, menu, and semantic API.
+        ws.send(
+            DEVTOOLS,
+            DEVTOOLS,
+            Data::map([
+                ("msg", Data::from("edit")),
+                (
+                    "value",
+                    Data::from("return mod { view = function() return ui.text 'edited' end }"),
+                ),
+            ]),
+        );
+        assert_eq!(semantic_menu_available(&ws, &save_item.action), Some(true));
+
+        // Explorer's root toggle is also driven by one `ui.declare_action`.
+        ws.set_host(
+            "files",
+            Data::map([
+                ("root", Data::from("demo")),
+                ("path", Data::from("/demo")),
+                ("available", Data::Bool(true)),
+                ("dirs", Data::map([("", Data::List(vec![]))])),
+            ]),
+        );
+        let toggle_root = find_item("Toggle Explorer Root");
+        assert_eq!(
+            semantic_menu_available(&ws, &toggle_root.action),
+            Some(true)
+        );
+        let scope = ActionScope {
+            namespace: None,
+            permission: ActionPermission::Operate,
+        };
+        let rev = ws.view_actions("explorer", scope).unwrap().revision;
+        ws.invoke_action(
+            "explorer",
+            scope,
+            &SemanticAction {
+                action: "explorer.toggle_root".into(),
+                id: "root".into(),
+            },
+            &rev,
+        )
+        .unwrap();
+    }
 }

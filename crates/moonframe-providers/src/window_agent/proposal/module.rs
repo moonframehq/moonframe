@@ -361,6 +361,28 @@ impl LocalPreview {
         self.inert.get(index)?.as_ref().map(InertView::view)
     }
 
+    pub(in crate::window_agent) fn name(&self) -> &str {
+        &self.review.name
+    }
+
+    pub(in crate::window_agent) fn before(&self) -> &str {
+        &self.review.before
+    }
+
+    pub(in crate::window_agent) fn after(&self) -> &str {
+        &self.review.after
+    }
+
+    pub(in crate::window_agent) fn consumer_revisions(
+        &self,
+    ) -> Vec<(CaptureGrant<'static>, String)> {
+        self.review
+            .draws
+            .iter()
+            .map(|(draw, grant)| (*grant, draw.revision().to_owned()))
+            .collect()
+    }
+
     /// Move one view into a separate static shell after rechecking every
     /// consumer. The host retains the approval ticket for the live workspace.
     pub fn take_inert_workspace(
@@ -375,6 +397,27 @@ impl LocalPreview {
             .and_then(Option::take)
             .ok_or(CaptureError::Missing)?;
         Ok(view.into_workspace(ws))
+    }
+
+    /// Transfer the complete set to the trusted review UI in capture order.
+    /// Check freshness once for the group and refuse a partial or repeated
+    /// transfer. Both the owner names and the display trees stay host-only.
+    pub fn take_all_inert_workspaces(
+        &mut self,
+        ws: &Workspace,
+    ) -> Result<Vec<(&'static str, Workspace)>, CaptureError> {
+        self.review.recheck(ws)?;
+        if self.inert.len() != self.review.draws.len() || self.inert.iter().any(Option::is_none) {
+            return Err(CaptureError::Missing);
+        }
+        self.inert
+            .iter_mut()
+            .zip(&self.review.draws)
+            .map(|(view, (_, grant))| {
+                let view = view.take().ok_or(CaptureError::Missing)?;
+                Ok((grant.owner, view.into_workspace(ws)))
+            })
+            .collect()
     }
 
     /// Revalidate again at the explicit decision, including the disk input.

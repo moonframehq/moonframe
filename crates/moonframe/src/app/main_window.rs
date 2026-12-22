@@ -35,7 +35,9 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        moonframe_core::perf::startup::mark("gpui_window_open");
         // A pop-out may keep this workspace alive after the main window closes.
+        crate::input::accessibility::install_focus_forwarder();
         cx.on_release(|main, cx| {
             main.app.update(cx, |app, _| app.cancel_source_files());
         })
@@ -116,6 +118,9 @@ impl MainWindow {
 
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        static FIRST_VIEW: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        moonframe_core::perf::startup::mark_once(&FIRST_VIEW, "gpui_first_view");
         // At another zoom the window's size reads otherwise.
         if self.zoomed != crate::zoom::scale() {
             self.zoomed = crate::zoom::scale();

@@ -13,11 +13,29 @@ pub enum Error {
     #[error("Sync is incomplete: {0} messages exceed the 64 MiB download limit")]
     IncompleteSync(usize),
     #[error(transparent)]
+    Blocked(#[from] crate::BlockedError),
+    #[error(transparent)]
+    Graph(#[from] crate::graph::GraphError),
+    #[error(transparent)]
+    GraphDelivery(
+        #[from] crate::DeliveryError<crate::graph::GraphSubmissionError, moonmail_store::BlobError>,
+    ),
+    #[error(transparent)]
+    FallbackDelivery(
+        #[from] crate::DeliveryError<crate::graph::FallbackError, moonmail_store::BlobError>,
+    ),
+    #[error(transparent)]
     Jmap(#[from] crate::jmap::JmapError),
     #[error(transparent)]
     JmapDelivery(
         #[from]
         crate::DeliveryError<crate::jmap_submission::SubmissionError, moonmail_store::BlobError>,
+    ),
+    #[error(transparent)]
+    GmailRest(#[from] crate::gmail_rest::GmailError),
+    #[error(transparent)]
+    GmailRestDelivery(
+        #[from] crate::DeliveryError<crate::gmail_rest::SubmissionError, moonmail_store::BlobError>,
     ),
     #[error("mail connection failed")]
     Imap(#[from] imap::Error),
@@ -60,13 +78,74 @@ pub enum Error {
 pub type Result<T> = std::result::Result<T, Error>;
 
 impl Error {
-    /// Only transport failures are eligible for background sync reconnect.
-    /// Authentication, TLS validation, local storage and incomplete sync require
-    /// explicit intervention. Submission errors never qualify.
-    pub fn retryable_sync(&self) -> bool {
+    /// Extract a typed service block (e.g. Microsoft `AdminConsent` or
+    /// `SmtpAuthOff`) from any wrapped error variant.
+    pub fn blocked(&self) -> Option<&crate::BlockedError> {
         match self {
+            Self::Blocked(block) => Some(block),
+            Self::Graph(crate::graph::GraphError::Blocked(block)) => Some(block),
+            Self::Auth(crate::AuthError::Blocked(block)) => Some(block),
+            Self::Submission(crate::SubmitError::Blocked(block)) => Some(block),
+            Self::Delivery(crate::DeliveryError::Submission(crate::SubmitError::Blocked(
+                block,
+            ))) => Some(block),
+            Self::GraphDelivery(crate::DeliveryError::Submission(
+                crate::graph::GraphSubmissionError::Blocked(block),
+            )) => Some(block),
+            Self::FallbackDelivery(crate::DeliveryError::Submission(error)) => match error {
+                crate::graph::FallbackError::Smtp(crate::SubmitError::Blocked(block)) => {
+                    Some(block)
+                },
+                crate::graph::FallbackError::Graph(
+                    crate::graph::GraphSubmissionError::Blocked(block),
+                ) => Some(block),
+                crate::graph::FallbackError::Setup(inner) => inner.blocked(),
+                _ => None,
+            },
+            Self::AccountSync { source, .. } => source.blocked(),
+            _ => None,
+        }
+    }
+
+    /// Server-requested retry delay for throttled sync errors, if any.
+    pub fn retry_after(&self) -> Option<std::time::Duration> {
+        match self {
+            Self::Graph(crate::graph::GraphError::Throttled { retry_after }) => *retry_after,
+            Self::AccountSync { source, .. } => source.retry_after(),
+            _ => None,
+        }
+    }
+
+    /// Only transport failures are eligible for background sync reconnect.
+    /// Authentication, blocked services, TLS validation, local storage and
+    /// incomplete sync require explicit intervention. Submission errors never qualify.
+    pub fn retryable_sync(&self) -> bool {
+        if self.blocked().is_some() {
+            return false;
+        }
+        match self {
+            Self::Graph(crate::graph::GraphError::Http(e)) => {
+                e.is_timeout()
+                    || e.is_connect()
+                    || e.status()
+                        .is_some_and(|s| s.is_server_error() || s.as_u16() == 429)
+            },
+            Self::Graph(
+                crate::graph::GraphError::Throttled { .. }
+                | crate::graph::GraphError::ServerFailure(_),
+            ) => true,
             Self::Jmap(crate::jmap::JmapError::Http(e)) => {
                 e.is_timeout()
+                    || e.status()
+                        .is_some_and(|s| s.is_server_error() || s.as_u16() == 429)
+            },
+            Self::GmailRest(
+                crate::gmail_rest::GmailError::RateLimited { .. }
+                | crate::gmail_rest::GmailError::ServerFailure,
+            ) => true,
+            Self::GmailRest(crate::gmail_rest::GmailError::Http(e)) => {
+                e.is_timeout()
+                    || e.is_connect()
                     || e.status()
                         .is_some_and(|s| s.is_server_error() || s.as_u16() == 429)
             },

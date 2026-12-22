@@ -8,3 +8,7 @@ https://docs.moonframe.dev/*      /docs/:splat  200!
 # On the main domain, /docs moves to its own subdomain.
 https://moonframe.dev/docs/*      https://docs.moonframe.dev/:splat  301!
 https://www.moonframe.dev/*       https://moonframe.dev/:splat  301!
+
+# Alias /v2 to /vision/.
+/v2                               /vision/  301!
+/v2/                              /vision/  301!

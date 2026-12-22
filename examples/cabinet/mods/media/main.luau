@@ -7,6 +7,7 @@
 local scrub = use "media-scrub"
 local peaks = use "media-peaks"
 local info = use "media-info"
+local python_missing = use "cabinet-python-missing"
 
 local BUCKETS = 24
 
@@ -94,6 +95,11 @@ return mod<<State>> {
 
 	view = function(state, app)
 		local reading = current(state)
+		-- An optional provider: without Python 3 it ends, and no reading comes.
+		local run = app.providers and app.providers.media
+		if state.path ~= "" and not reading and run and run.why ~= nil then
+			return python_missing { feature = "Media Preview", reason = run.reason }
+		end
 		if state.path == "" or not reading then
 			return ui.column {
 				grow = true,

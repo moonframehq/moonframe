@@ -1,39 +1,32 @@
-//! The UI lends the worker a captured draw. The worker replays both
-//! programs in isolation. Only a fresh decision can obtain a write.
+//! Drives Studio previews and approvals through the shared framework
+//! [ReviewBridge] and [ReviewController<LocalReviewAdapter>].
+//! The window thread never waits on worker replay or disk I/O.
 use {
     crate::edit::Spec,
     moonframe_core::{
         CaptureError, CaptureGrant, Data, FontSize, Node, Paint, SHELL, SemanticAction, Workspace,
     },
-    moonframe_providers::{
-        source_files::commit_reviewed,
-        window_agent::{WindowAgent, proposal::module::LocalReview},
+    moonframe_providers::window_agent::{
+        WindowAgent,
+        review::{
+            LocalReviewAdapter, ReviewBridge, ReviewController, ReviewCopy, ReviewError,
+            ReviewSummary,
+        },
     },
     serde_json::{Value, json},
-    std::{
-        fs,
-        path::PathBuf,
-        sync::{
-            Arc,
-            mpsc::{self, Receiver, SyncSender},
-        },
-        time::Duration,
-    },
+    std::{fs, path::PathBuf},
 };
 
-type Wake = Arc<dyn Fn() + Send + Sync>;
-type Callback = Box<dyn FnOnce(&Workspace, &mut Option<LocalReview>) + Send>;
-const TIMEOUT: Duration = Duration::from_secs(5);
 const GRANT: CaptureGrant<'static> = CaptureGrant {
     owner: SHELL,
     inputs: &["studio"],
 };
 
+type WindowState = Option<ReviewController<LocalReviewAdapter>>;
+
 pub struct Reviewer {
     root: PathBuf,
-    bind: Receiver<Wake>,
-    wake: Option<Wake>,
-    queue: SyncSender<Callback>,
+    bridge: ReviewBridge<WindowState>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -71,8 +64,8 @@ impl Pick {
             .explain_row(SHELL, &self.target(), false)
             .map_err(|_| "The inspected row is no longer visible. Inspect again.")?;
         let decision = row.get("declared").and_then(|v| v.get("layout"));
-        let spec = spec.json();
-        let feature = match spec["layout"].as_str() {
+        let spec_json = spec.json();
+        let feature = match spec_json["layout"].as_str() {
             Some("hide") => "detail",
             Some("adaptive") => "inline_detail",
             _ if decision.is_none() => return Ok(None),
@@ -82,7 +75,7 @@ impl Pick {
         let minimum = actual.get("minimum").and_then(Data::as_i64);
         if actual.get("feature").and_then(Data::as_str) != Some(feature)
             || actual.get("width").and_then(Data::as_i64) != Some(self.width.into())
-            || minimum != spec["minimum"].as_i64()
+            || minimum != spec_json["minimum"].as_i64()
             || actual.get("shown").and_then(Data::as_bool)
                 != minimum.map(|n| i64::from(self.width) >= n)
         {
@@ -157,53 +150,13 @@ fn sample(view: &Node) -> Option<Value> {
 }
 
 pub fn connect(root: PathBuf) -> (WindowAgent, Reviewer) {
-    let (install, bind) = mpsc::sync_channel(1);
-    let (queue, jobs) = mpsc::sync_channel::<Callback>(1);
-    let mut pending = None;
-    let agent = WindowAgent::local_host(
-        move |wake| {
-            let _ = install.try_send(wake);
-        },
-        move |ws| {
-            if let Ok(job) = jobs.try_recv() {
-                job(ws, &mut pending);
-            }
-        },
-    );
-    (agent, Reviewer {
-        root,
-        bind,
-        wake: None,
-        queue,
-    })
+    let (agent, bridge) = ReviewBridge::connect();
+    (agent, Reviewer { root, bridge })
 }
 
 impl Reviewer {
-    fn call<T: Send + 'static>(
-        &mut self,
-        run: impl FnOnce(&Workspace, &mut Option<LocalReview>) -> Result<T, String> + Send + 'static,
-    ) -> Result<T, String> {
-        if self.wake.is_none() {
-            self.wake = Some(
-                self.bind
-                    .recv_timeout(TIMEOUT)
-                    .map_err(|_| "No window connected")?,
-            );
-        }
-        let wake = self.wake.as_ref().ok_or("Window closed")?;
-        let (send, recv) = mpsc::sync_channel(1);
-        self.queue
-            .try_send(Box::new(move |ws, pending| {
-                let _ = send.try_send(run(ws, pending));
-            }))
-            .map_err(|_| "Window is busy")?;
-        wake();
-        recv.recv_timeout(TIMEOUT)
-            .map_err(|_| "Window did not answer")?
-    }
-
     pub fn verify(&mut self, pick: Pick, spec: Spec) -> Result<Option<i64>, String> {
-        self.call(move |ws, _| pick.check(ws, spec, false))
+        self.bridge.call(move |ws, _| pick.check(ws, spec, false))
     }
 
     /// Preview publication changes the shell, so approval checks the same
@@ -212,10 +165,13 @@ impl Reviewer {
         &mut self,
         pick: &Pick,
         spec: Spec,
-        after: String,
+        candidate: Spec,
+        reverse: bool,
+        copy: &ReviewCopy,
         approval: Option<Value>,
-    ) -> Result<Value, String> {
+    ) -> Result<(Value, ReviewSummary), String> {
         let before = spec.source();
+        let after = candidate.source();
         let source = self
             .root
             .join(format!("components/{}.luau", pick.component));
@@ -226,25 +182,32 @@ impl Reviewer {
         }
         let target = pick.clone();
         let approving = approval.is_some();
-        let job = self.call(move |ws, pending| {
+        let copy = copy.clone();
+        let job = self.bridge.call(move |ws, pending| {
             target.check(ws, spec, approving)?;
-            let revision = ws
-                .component_revision(SHELL, GRANT)
-                .map_err(|e| format!("Cannot read the live row ({e:?})"))?;
-            let draw = ws
-                .capture_component(SHELL, &revision, GRANT)
-                .map_err(|e| format!("Cannot capture the live row ({e:?})"))?;
-            let (review, job) =
-                LocalReview::prepare(ws, target.component, before, after, vec![(draw, GRANT)])
-                    .map_err(|e| format!("Cannot stage the component ({e:?})"))?;
-            *pending = Some(review);
+            let adapter = LocalReviewAdapter::new(
+                target.component,
+                before,
+                after,
+                vec![GRANT],
+                spec.feature(),
+                spec.minimum(),
+                candidate.minimum(),
+                reverse,
+                copy,
+            )
+            .with_inert_subtree("studio-label");
+            let mut controller = ReviewController::new(adapter);
+            let job = controller
+                .prepare(ws)
+                .map_err(|e| format!("Cannot stage the component ({e:?})"))?;
+            *pending = Some(controller);
             Ok(job)
         })?;
         // Both full programs come from the closed Spec compiler. Unchanged
         // draws are valid, e.g. moving a breakpoint outside the current pane.
         let target = pick.target();
         let checked = job
-            .inert_subtree("studio-label")
             .run_inert(|_, old, new| {
                 let (mut before, mut after) = (Vec::new(), Vec::new());
                 rows(&old, &mut before);
@@ -255,36 +218,48 @@ impl Reviewer {
                 Ok(())
             })
             .map_err(|e| format!("Preview failed ({e:?})"))?;
-        let (sample, patch) = self.call(move |ws, pending| {
-            let preview = pending
-                .take()
-                .ok_or("Preview expired")?
+        let (sample, summary, approved) = self.bridge.call(move |ws, pending| {
+            let mut controller = pending.take().ok_or("Preview expired")?;
+            let (summary, preview) = controller
                 .finish(ws, checked)
                 .map_err(|_| "View changed. Try again.")?;
+            let summary = summary.clone();
             let label = preview
-                .inert_view(0)
+                .views
+                .first()
+                .and_then(|(_, view)| view.shell().view())
                 .and_then(sample)
                 .ok_or("Unsupported sample")?;
             if let Some(expected) = approval {
                 if expected != label {
+                    controller.reject();
                     return Err("Sample changed. Preview again.".into());
                 }
-                let patch = preview
-                    .approve(ws, &current)
-                    .map_err(|_| "Approval expired")?;
-                return Ok((label, Some(patch)));
+                let approved = controller.approve(ws, &current).map_err(|err| match err {
+                    ReviewError::Conflict => "Source changed. This review has expired.",
+                    _ => "Approval expired",
+                })?;
+                *pending = Some(controller);
+                return Ok((label, summary, Some(approved)));
             }
-            Ok((label, None))
+            controller.reject();
+            Ok((label, summary, None))
         })?;
-        if let Some(patch) = patch {
-            let owner = format!("component:{}", pick.component);
-            let receipt = commit_reviewed(self.root.clone(), &owner, patch, || {})
+        if let Some(approved) = approved {
+            let receipt = approved
+                .commit(self.root.clone(), || {})
                 .map_err(|_| "Could not start the save")?;
             receipt
                 .recv()
                 .map_err(|_| "Save interrupted")?
                 .map_err(|e| format!("Save failed ({e})"))?;
+            self.bridge.call(|_, pending| {
+                if let Some(mut controller) = pending.take() {
+                    let _ = controller.written();
+                }
+                Ok(())
+            })?;
         }
-        Ok(sample)
+        Ok((sample, summary))
     }
 }

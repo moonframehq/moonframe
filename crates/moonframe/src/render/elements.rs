@@ -53,7 +53,7 @@ impl<'w> Draw<'w> for Stack {
         }
         painter.in_drag = in_drag;
         let (handle, revealed, anchoring) = revealing.end(painter);
-        let focus = painter.focus_keys(&self.keys, views, place, cx);
+        let focus = painter.focus_keys(&self.keys, self.keys_to.as_deref(), views, place, cx);
         let theme = cx.theme();
         let element = div()
             .id(place.id())
@@ -149,11 +149,20 @@ impl<'w> Draw<'w> for Stack {
             element
         };
         let element = match &focus {
-            Some(focus) => element.track_focus(focus),
+            Some(focus) => {
+                let captured = focus.clone();
+                element
+                    .track_focus(focus)
+                    .capture_any_mouse_down(move |_, window, cx| {
+                        if !captured.contains_focused(window, cx) {
+                            window.focus(&captured, cx);
+                        }
+                    })
+            },
             None => element,
         };
         let element = match &self.pointer {
-            Some(pointer) => super::pointer::attach(element, pointer, place, cx),
+            Some(pointer) => super::pointer::attach(element, pointer, place, painter.workspace, cx),
             None => element,
         };
         let element = match (&self.outside, inside) {

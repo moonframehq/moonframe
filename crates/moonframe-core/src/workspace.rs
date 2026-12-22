@@ -12,12 +12,15 @@
 // keep-sorted start
 mod capture;
 mod cause;
+mod commands;
 mod context;
 mod diagnose;
 mod explain;
 mod history;
 mod incremental;
 mod load;
+mod look;
+mod luau_mount;
 mod messages;
 mod preview;
 mod render;
@@ -31,12 +34,12 @@ pub(crate) use scope::read_style;
 pub use {
     capture::{
         CaptureError, CaptureGrant, CapturePicker, ComponentCapture, ComponentReplay, EditPreview,
-        EditUndo, ReplayJob, ReplayResult, ReplayedEdit,
+        EditUndo, InteractionPreview, InteractionReplay, ReplayJob, ReplayResult, ReplayedEdit,
     },
     cause::ViewCause,
     context::ViewContext,
     diagnose::ViewDiagnostics,
-    history::{ViewSample, ViewWork},
+    history::{ViewSample, ViewWork, causal},
     incremental::{PreparedCatalogue, PreparedShell, ShellLoader, ShellReload},
     preview::InertView,
 };
@@ -112,11 +115,18 @@ pub struct Workspace {
     components: Vec<Component>,
     shell: Slot,
     mods: BTreeMap<String, Slot>,
+    /// Only live windows may postpone an opted-in external entry. Keep the
+    /// source from this reload so first use never has to reopen its file.
+    defer_entries: bool,
+    deferred: BTreeMap<String, String>,
+    activated: BTreeSet<String>,
     /// Each component's live preview, by its module name: `demo:<name>`.
     demos: BTreeMap<String, Slot>,
     /// Mod and component instances drawn in the last render, by key
     /// ([`Instance::key`]).
     instances: BTreeMap<String, Mounted>,
+    /// `ui.luau` components ([`luau_mount`]).
+    luau: crate::luau_mount::Mounts,
     capture_picker: Option<CapturePicker>,
     stylesheet: Rc<Stylesheet>,
     style_error: Option<Error>,
@@ -150,8 +160,8 @@ pub struct Workspace {
     host: BTreeMap<String, SharedData>,
     /// Why a source of shared data, such as a provider, has nothing to share.
     host_problems: BTreeMap<String, Error>,
-    /// Messages for providers (`to = "provider:<name>"`), for the app to
-    /// forward: providers run outside the workspace.
+    trace: std::rc::Weak<causal::Session>,
+    /// Messages for providers that the app forwards outside this workspace.
     outbox: Vec<(String, String, Data)>,
     /// What modules asked of the app itself (`to = "app:<what>"`), with
     /// who asked, for the app to carry out.
@@ -169,18 +179,24 @@ pub struct Workspace {
     style_generation: u64,
     /// Counts the views run, so a caller can tell whether any was.
     views_run: usize,
-    /// Whether the component demos are drawn (the Components window is
-    /// open); otherwise they are not run.
+    /// Whether the component catalogue previews and demos are drawn (the
+    /// Components window is open); otherwise previews and demos are deferred.
     demos_shown: bool,
-    /// The demos were not loaded with the rest, being hidden: they load
-    /// when shown.
+    /// The catalogue previews and demos were not loaded with the rest, being
+    /// hidden: they load when shown.
     demos_stale: bool,
+    /// When true (live windows), skip rendering mods that are neither mounted
+    /// in a visible view, open in a mod window, nor assigned to a region.
+    visible_mods_only: bool,
 }
 
 /// A count for each key of `app`, raised when its value changes, and one
 /// raised when any does.
 #[derive(Default)]
 struct Versions {
+    /// Same snapshot as Workspace::app, for refining changed key stamps.
+    current: Rc<AppData>,
+    appearance: u64,
     // Native worker revision last installed for a host key. Kept separate
     // from cache invalidation, which compares actual data.
     sources: BTreeMap<String, crate::perf::ProviderInput>,
@@ -192,7 +208,8 @@ impl Versions {
     /// Raises the count of every key whose value differs from `old` to `new`.
     /// Short-circuits in O(1) via [`SharedData::ptr_eq`] for unchanged shared
     /// slices.
-    fn compare(&mut self, old: &AppData, new: &AppData) {
+    fn compare(&mut self, old: &AppData, new: &Rc<AppData>) {
+        self.current = new.clone();
         let gone = old.keys().filter(|key| !new.contains_key(*key));
         let changed = new
             .iter()
@@ -201,6 +218,9 @@ impl Versions {
         let keys: Vec<String> = gone.chain(changed).cloned().collect();
         for key in keys {
             self.any += 1;
+            if key == "appearance" {
+                self.appearance = self.any;
+            }
             self.keys.insert(key, self.any);
         }
     }
@@ -237,6 +257,7 @@ impl Stamp {
 /// What a view was drawn from, besides its state and props.
 #[derive(Debug)]
 struct Drawn {
+    revisions: slot::Revisions,
     style_generation: u64,
     stamp: Stamp,
     window: Option<WindowState>,
@@ -326,6 +347,7 @@ pub struct Slot {
     draws: u64,
     /// Distinguishes a remounted owner even when its counters start over.
     action_key: std::hash::RandomState,
+    desktop_preview: commands::PreviewOwner,
     /// The keys of `app` its last view read.
     reads: Reads,
     /// The state saved from an earlier run, for its first load.
@@ -425,8 +447,12 @@ impl Workspace {
             components: Vec::new(),
             shell: Slot::default(),
             mods: BTreeMap::new(),
+            defer_entries: !demos_shown,
+            deferred: BTreeMap::new(),
+            activated: BTreeSet::new(),
             demos: BTreeMap::new(),
             instances: BTreeMap::new(),
+            luau: crate::luau_mount::Mounts::default(),
             capture_picker: None,
             stylesheet: Rc::default(),
             style_error: None,
@@ -442,6 +468,7 @@ impl Workspace {
             capabilities,
             host: BTreeMap::new(),
             host_problems: BTreeMap::new(),
+            trace: Default::default(),
             outbox: Vec::new(),
             requests: Vec::new(),
             appearance: (Appearance::System, BTreeMap::new()),
@@ -458,6 +485,7 @@ impl Workspace {
             // its Components window opens.
             demos_shown,
             demos_stale: false,
+            visible_mods_only: false,
         }
     }
 
@@ -494,7 +522,7 @@ impl Workspace {
                     .map(|(key, mounted)| (key.as_str(), &mut mounted.slot)),
             );
         for (name, slot) in slots {
-            let state = match slot.module.as_ref().map(Module::state) {
+            let state = match slot.module.as_mut().and_then(Module::state_for_save) {
                 Some(Ok(state)) => state,
                 Some(Err(error)) => {
                     slot.update_error.get_or_insert_with(|| lost_state(error));
@@ -573,13 +601,7 @@ impl Workspace {
         } else {
             self.versions.sources.remove(key);
         }
-        // Pushed to whoever subscribes to `provider/<key>`, then drawn.
-        let topic = format!("{PROVIDER_TOPIC}{key}");
-        let deliveries = self.deliveries(&topic, &value);
-        self.host.insert(key.to_owned(), SharedData::new(value));
-        self.host_problems.remove(key);
-        self.process(deliveries.into());
-        self.settle();
+        self.apply_publication(key, value);
         crate::perf::mark("applied", key);
         let drawn = self.views_run - before;
         if let Some(source) = input {
@@ -690,6 +712,7 @@ impl Workspace {
     /// Messages mods sent to providers since the last call, as
     /// `(provider, sending module, message)`.
     pub fn take_outbox(&mut self) -> Vec<(String, String, Data)> {
+        causal::drained(&self.trace);
         std::mem::take(&mut self.outbox)
     }
 
@@ -712,63 +735,6 @@ impl Workspace {
     /// module, request)`, in the order they asked.
     pub fn take_requests(&mut self) -> Vec<(String, Request)> {
         std::mem::take(&mut self.requests)
-    }
-
-    /// Shares the appearance the user chose as `app.appearance.mode`,
-    /// beside `dark` (what the window is) and the app's `fields`, drawing
-    /// the views again when it changed.
-    pub fn set_appearance(&mut self, mode: Appearance, fields: BTreeMap<String, Data>) {
-        let appearance = (mode, fields);
-        if self.appearance != appearance {
-            self.appearance = appearance;
-            self.redraw();
-        }
-    }
-
-    pub fn set_dark(&mut self, dark: bool) {
-        self.dark = dark;
-        self.redraw();
-    }
-
-    /// Shares whether the system is dark as `app.appearance.system_dark`,
-    /// whatever the window is (a mod cycling system, its opposite, its own
-    /// reads it), drawing the views again when it changed.
-    /// Whether the system is dark, as last told; `None` until then.
-    pub fn system_dark(&self) -> Option<bool> {
-        self.system_dark
-    }
-
-    pub fn set_system_dark(&mut self, dark: bool) {
-        if self.system_dark != Some(dark) {
-            self.system_dark = Some(dark);
-            self.redraw();
-        }
-    }
-
-    /// Shares the page zoom as `app.zoom`, drawing the views again when it
-    /// changed.
-    pub fn set_zoom(&mut self, zoom: f32) {
-        if self.zoom != zoom {
-            self.zoom = zoom;
-            self.redraw();
-        }
-    }
-
-    /// Modifier keys currently held in the active window, as views see them
-    /// in `app.modifiers`.
-    pub fn modifiers(&self) -> Held {
-        self.modifiers
-    }
-
-    /// Updates `app.modifiers` and redraws only views that read it. Returns
-    /// whether the held modifiers changed.
-    pub fn set_modifiers(&mut self, modifiers: Held) -> bool {
-        if self.modifiers == modifiers {
-            return false;
-        }
-        self.modifiers = modifiers;
-        self.redraw();
-        true
     }
 
     /// The menus the shell adds to the menu bar.
@@ -803,24 +769,6 @@ impl Workspace {
             .as_ref()
             .and_then(Module::window)
             .unwrap_or_default()
-    }
-
-    /// Shares the main window's state with the views as `app.window`, and
-    /// lets what they mount for it (a narrow layout's drawer) start in step.
-    /// Each change is told to the modules that subscribe to `app/window`
-    /// (but those drawn in a mod's own window, which hear that window's),
-    /// so one can act as the window comes to the front, not only draw it.
-    pub fn set_window(&mut self, window: WindowState) {
-        if self.window != window {
-            self.window = window;
-            let deliveries: VecDeque<_> = self
-                .deliveries(&format!("{APP_TOPIC}window"), &window.data())
-                .into_iter()
-                .filter(|(_, key, _)| self.window_owner(key).is_none())
-                .collect();
-            self.process(deliveries);
-            self.settle();
-        }
     }
 
     pub fn shell(&self) -> &Slot {

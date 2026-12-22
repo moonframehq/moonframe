@@ -17,7 +17,8 @@ pub struct Audio {
 }
 
 impl Audio {
-    pub(crate) fn seconds(&self) -> f32 {
+    /// How long it is.
+    pub fn seconds(&self) -> f32 {
         if self.rate == 0 {
             return 0.0;
         }
@@ -25,13 +26,18 @@ impl Audio {
     }
 
     /// Whether anything but silence reached the microphone.
-    pub(crate) fn heard(&self) -> bool {
+    pub fn heard(&self) -> bool {
         self.samples.iter().any(|sample| sample.abs() > SILENCE)
     }
 
     /// The take at [`RATE`] as a WAV file's bytes.
-    pub(crate) fn wav(&self) -> Vec<u8> {
+    pub fn wav(&self) -> Vec<u8> {
         wav(&resample(&self.samples, self.rate, RATE), RATE)
+    }
+
+    /// The take at 16 kHz, as every engine and `cloud::transcribe` take it.
+    pub fn to_wav(&self) -> moonframe_voice_core::Wav {
+        moonframe_voice_core::Wav::from_f32(RATE, &resample(&self.samples, self.rate, RATE))
     }
 }
 

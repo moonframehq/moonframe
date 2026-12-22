@@ -108,6 +108,8 @@ tokens! {
         /// A `ui.video`'s box.
         Video = "video",
         View = "view",
+        /// A `ui.luau`'s box, around its code or what it draws.
+        Luau = "luau",
         Input = "input",
         /// An input's placeholder; its `color` colors it.
         InputPlaceholder = "input-placeholder",
@@ -708,6 +710,50 @@ impl Rules {
     /// The `.a:hover <base>` rules, in `Base` order with cached ancestor names.
     fn within_hover(&self, base: &Base) -> Option<&BTreeMap<Base, (String, Style)>> {
         self.within.get(base).filter(|map| !map.is_empty())
+    }
+
+    /// Declared style for an exact part selector and optional state (`selected`,
+    /// `focus`, `disabled`, `hover`, or a named state) without merging resting
+    /// rules. Used on demand by causal style provenance.
+    pub(crate) fn rule_for_part(&self, part: Part, state: Option<&str>) -> Option<&Style> {
+        self.rule_for_base(&Base::Part(part), state)
+    }
+
+    /// Declared style for an exact class selector and optional state without
+    /// merging resting rules. Used on demand by causal style provenance.
+    pub(crate) fn rule_for_class(&self, class: &str, state: Option<&str>) -> Option<&Style> {
+        self.rule_for_base(&Base::Class(class.to_owned()), state)
+    }
+
+    fn rule_for_base(&self, base: &Base, state: Option<&str>) -> Option<&Style> {
+        match state {
+            None => self.get(base, None),
+            Some(name) => match State::parse(name) {
+                Some(known) => self.get(base, Some(known)),
+                None => self.get_named(base, name),
+            },
+        }
+    }
+
+    /// Ancestor selector names (e.g. `".row"`, `"panel"`) for `.a:hover <base>`
+    /// rules matching a part or class, sorted deterministically.
+    pub(crate) fn within_hover_ancestors(
+        &self,
+        part: Option<Part>,
+        class: Option<&str>,
+    ) -> Vec<&str> {
+        let base = match (part, class) {
+            (Some(part), None) => Base::Part(part),
+            (None, Some(class)) => Base::Class(class.to_owned()),
+            _ => return Vec::new(),
+        };
+        let mut names: Vec<&str> = self
+            .within_hover(&base)
+            .into_iter()
+            .flat_map(|map| map.values().map(|(name, _)| name.as_str()))
+            .collect();
+        names.sort_unstable();
+        names
     }
 }
 

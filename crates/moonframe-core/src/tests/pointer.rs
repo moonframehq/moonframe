@@ -458,3 +458,23 @@ fn app_modifiers_redraws_only_views_that_read_it() {
     };
     assert_eq!(text.text, "cmd-on");
 }
+
+#[test]
+fn desktop_drops_never_serialize_native_paths_even_when_malformed() {
+    let paths = [std::env::temp_dir().join("secret.wav")];
+    let at = travel(0.5, 0.);
+    for drop in [
+        Data::map([("desktop_command", "audio.play-object".into())]),
+        Data::map([("desktop_command", Data::Bool(true))]),
+        Data::map([
+            ("desktop_command", "unknown".into()),
+            ("other", Data::Bool(true)),
+        ]),
+    ] {
+        let pointer = Pointer {
+            drop: Some(drop),
+            ..Pointer::default()
+        };
+        assert_eq!(pointer.drop_message(&paths, &at), None);
+    }
+}

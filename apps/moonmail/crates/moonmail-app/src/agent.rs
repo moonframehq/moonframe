@@ -8,12 +8,15 @@
 //! uploads queued remote changes. Without the app they upload on `moonmail sync`.
 
 // keep-sorted start
+pub(crate) mod access;
 mod args;
 pub mod cli;
 pub mod mcp;
 mod read;
 mod requests;
+pub mod scope;
 pub(crate) mod tools;
+pub(crate) mod undo;
 pub mod workspace;
 mod write;
 // keep-sorted end

@@ -19,12 +19,17 @@ mod shell;
 // keep-sorted end
 
 use {
-    crate::{Ui, inspect::Crumb, style::Ink, theme::Palette},
+    crate::{
+        Ui,
+        inspect::{Crumb, InspectBox},
+        style::Ink,
+        theme::Palette,
+    },
     moonframe_core::{
-        Direction, IconName, Look, Node, Part, Resolved, Rules, SHELL, Slot, States, Token,
+        Direction, IconName, Look, Node, Part, Resolved, Rules, SHELL, Scroll, Slot, States, Token,
         Workspace,
     },
-    rune::{Cursor, Drag, El, Phase, col, row, text},
+    rune::{Cursor, Drag, El, Live, Phase, col, row, text},
     std::{cell::RefCell, sync::LazyLock},
 };
 
@@ -73,27 +78,40 @@ pub(crate) struct Painter<'w> {
 pub(crate) struct Place<'w> {
     owner: &'w str,
     path: String,
+    /// Unnamed editor storage follows the row key when motion also depends
+    /// on its action. Otherwise the ordinary path already does both jobs.
+    field_path: Option<String>,
     parent: Direction,
     ink: Ink,
     mounts: usize,
     /// Labels and icons inherit their control, independent controls start afresh.
     picked_action: Option<std::rc::Rc<(String, moonframe_core::SemanticAction)>>,
+    /// Parent box index in `ui.inspecting.boxes` while an inspector pick is active.
+    parent_box: Option<usize>,
 }
 
 impl Place<'_> {
-    fn child(&self, index: usize) -> Self {
+    fn descend(&self, extend: impl Fn(&str) -> String) -> Self {
         Self {
-            path: format!("{}/{index}", self.path),
-            ..self.clone()
+            path: extend(&self.path),
+            field_path: self.field_path.as_deref().map(extend),
+            picked_action: self.picked_action.clone(),
+            ..*self
         }
+    }
+
+    fn child(&self, index: usize) -> Self {
+        self.descend(|path| format!("{path}/{index}"))
     }
 
     /// The place of a child its stack names with `key`.
     fn keyed(&self, key: &str) -> Self {
-        Self {
-            path: format!("{}/:{key}", self.path),
-            ..self.clone()
-        }
+        self.descend(|path| format!("{path}/:{key}"))
+    }
+
+    fn field_key(&self, id: Option<&str>) -> String {
+        let id = id.or(self.field_path.as_deref()).unwrap_or(&self.path);
+        format!("{}:{id}", self.owner)
     }
 }
 
@@ -106,6 +124,7 @@ pub(crate) fn window(ui: &Ui) -> El {
     ui.terminals.shown.borrow_mut().clear();
     ui.videos.frame_began();
     ui.crumbs.borrow_mut().clear();
+    ui.inspecting.boxes.borrow_mut().clear();
     let workspace = ui.workspace();
     let painter = Painter {
         ui,
@@ -125,6 +144,7 @@ pub(crate) fn window(ui: &Ui) -> El {
     let place = Place {
         owner: SHELL,
         path: SHELL.to_owned(),
+        field_path: None,
         parent: Direction::Column,
         ink: Ink {
             color: painter.palette.token(Token::Foreground),
@@ -136,6 +156,7 @@ pub(crate) fn window(ui: &Ui) -> El {
         },
         mounts: 0,
         picked_action: None,
+        parent_box: None,
     };
     let shell = if let Some(name) = &ui.shows {
         // As GPUI's mod window: the mod fills it.
@@ -194,6 +215,18 @@ pub(crate) fn window(ui: &Ui) -> El {
                 }
             }),
     )
+}
+
+fn unnamed_label(node: &Node) -> String {
+    match node {
+        Node::List(_) => "ui.list",
+        Node::Split(_) => "ui.split",
+        Node::Region(_) => "ui.region",
+        Node::Map(_) => "ui.map",
+        Node::Video(_) => "ui.video",
+        _ => "node",
+    }
+    .to_owned()
 }
 
 /// What Inspect Element calls `node`, and the line that built it.
@@ -314,11 +347,10 @@ impl<'w> Painter<'w> {
             Some(Node::Stack(stack)) if stack.spread && place.mounts < MAX_MOUNTS => {
                 let inner = Place {
                     owner: name,
-                    path: format!("{}>{name}", place.path),
                     mounts: place.mounts + 1,
                     picked_action: None,
                     parent: Direction::Row,
-                    ..place.clone()
+                    ..place.descend(|path| format!("{path}>{name}"))
                 };
                 self.nodes(&stack.children, &inner)
             },
@@ -342,10 +374,9 @@ impl<'w> Painter<'w> {
         };
         let inner = Place {
             owner,
-            path: format!("{}>{owner}", place.path),
             mounts: place.mounts + 1,
             picked_action: None,
-            ..place.clone()
+            ..place.descend(|path| format!("{path}>{owner}"))
         };
         let drawn = self.node(view, &inner);
         let Some(error) = slot.error() else {
@@ -406,46 +437,132 @@ impl<'w> Painter<'w> {
             .collect()
     }
 
+    fn inspect_box_flags(&self, node: &Node, place: &Place) -> (bool, bool) {
+        let resolved = node.style_part().and_then(|part| {
+            let look = node.style_look()?;
+            Some(self.look(part, look, node.style_states(None), place).base)
+        });
+        let clips = resolved.as_ref().is_some_and(|s| s.clip == Some(true))
+            || matches!(node, Node::Stack(stack) if stack.frame.scroll != Scroll::No)
+            || matches!(node, Node::Panel(panel) if panel.frame.scroll != Scroll::No
+                || resolved.as_ref().is_some_and(|s| s.radius.is_some()))
+            || matches!(node, Node::Region(region) if region.direction == Direction::Row)
+            || matches!(
+                node,
+                Node::List(_)
+                    | Node::Image(_)
+                    | Node::Markdown(_)
+                    | Node::Browser(_)
+                    | Node::Terminal(_)
+                    | Node::Document(_)
+                    | Node::Map(_)
+                    | Node::Video(_)
+            );
+        let visible_opacity = resolved
+            .as_ref()
+            .is_none_or(|s| s.opacity.is_none_or(|a| a > 0.));
+        let has_surface = visible_opacity
+            && (resolved.as_ref().is_some_and(|s| {
+                s.background
+                    .as_ref()
+                    .is_some_and(|color| self.palette.color(color).a > 0.)
+                    || s.gradient.is_some_and(|gradient| {
+                        self.palette.color(&gradient.from).a > 0.
+                            || self.palette.color(&gradient.to).a > 0.
+                    })
+            }) || matches!(
+                node,
+                Node::Stack(stack)
+                    if stack
+                        .frame
+                        .surface
+                        .is_some_and(|surface| self.palette.surface(surface).a > 0.)
+            ) || matches!(
+                node,
+                Node::Text(_)
+                    | Node::Button(_)
+                    | Node::Input(_)
+                    | Node::Badge(_)
+                    | Node::Panel(_)
+                    | Node::Image(_)
+                    | Node::Terminal(_)
+                    | Node::Browser(_)
+                    | Node::Document(_)
+                    | Node::Map(_)
+                    | Node::Video(_)
+            ));
+        (clips, has_surface)
+    }
+
     pub(crate) fn node(&self, node: &'w Node, place: &Place<'w>) -> El {
         if self.ui.inspecting.asker.is_none() && !self.ui.inspecting.layout_tracking {
             return self.drawn(node, place);
         }
-        let control;
         let boundary = node.blocks_inherited_pick();
-        let place = if boundary {
-            control = Place {
+        let named_info = named(node);
+        let mut live_rect: Option<Live<[f32; 4]>> = None;
+        let mut child_place = if boundary {
+            Place {
                 picked_action: self
                     .ws
                     .inspector_action(place.owner, node)
                     .map(std::rc::Rc::new),
                 ..place.clone()
-            };
-            &control
+            }
         } else {
-            place
+            place.clone()
         };
-        let drawn = self.drawn(node, place);
-        let Some((element, line)) = named(node) else {
-            return drawn;
+        if self.ui.inspecting.asker.is_some() {
+            let (clips, has_surface) = self.inspect_box_flags(node, &child_place);
+            if named_info.is_some() || clips {
+                let rect = Live::new([0.; 4]);
+                let label = named_info
+                    .as_ref()
+                    .map(|(label, _)| label.clone())
+                    .unwrap_or_else(|| unnamed_label(node));
+                let mut boxes = self.ui.inspecting.boxes.borrow_mut();
+                let idx = boxes.len();
+                boxes.push(InspectBox {
+                    key: child_place.path.clone(),
+                    label,
+                    parent: child_place.parent_box,
+                    clips,
+                    is_text: matches!(node, Node::Text(_)),
+                    has_surface,
+                    rect: rect.clone(),
+                });
+                drop(boxes);
+                child_place.parent_box = Some(idx);
+                live_rect = Some(rect);
+            }
+        }
+        let drawn = self.drawn(node, &child_place);
+        let Some((element, line)) = named_info else {
+            return match live_rect {
+                Some(rect) => drawn.drawn_rect_into(&rect),
+                None => drawn,
+            };
         };
         self.ui
             .crumbs
             .borrow_mut()
-            .insert(place.path.clone(), Crumb {
+            .insert(child_place.path.clone(), Crumb {
                 element,
-                owner: place.owner.to_owned(),
+                owner: child_place.owner.to_owned(),
                 line,
                 layout: if self.ui.inspecting.layout_tracking {
-                    moonframe_core::LayoutHit::record(self.ws, place.owner, node)
+                    moonframe_core::LayoutHit::record(self.ws, child_place.owner, node)
                         .map(std::rc::Rc::new)
                 } else {
                     None
                 },
                 boundary,
-                picked_action: place.picked_action.clone(),
+                picked_action: child_place.picked_action.clone(),
             });
-        if self.ui.inspecting.asker.is_some() {
-            drawn.key(place.path.clone())
+        if let Some(rect) = live_rect {
+            drawn.key(child_place.path).drawn_rect_into(&rect)
+        } else if self.ui.inspecting.asker.is_some() {
+            drawn.key(child_place.path)
         } else {
             drawn
         }
@@ -481,6 +598,8 @@ impl<'w> Painter<'w> {
             Node::Browser(browser) => self.browser(browser, place),
             // A sealed document needs a web view this backend has not built.
             Node::Document(_) => self.not_here_named("ui.document", place),
+            // Components from source run on the main host's worker for now.
+            Node::Luau(_) => self.not_here_named("ui.luau", place),
             Node::Map(map) => self.map(map, place),
             Node::Video(video) => self.video(video, place),
             Node::View(view) => match self.ui.views.get(&view.name) {

@@ -3,6 +3,9 @@
 //! innermost row with `accept` under the pointer hears it move over, leave,
 //! and drop, as on GPUI. Targets are found where the last frame drew them.
 
+#[cfg(target_os = "macos")]
+mod files;
+
 use {
     super::{Painter, Place},
     crate::Ui,
@@ -265,6 +268,17 @@ impl<'w> Painter<'w> {
         let armed = pointer.carry_on.is_none_or(|modifier| modifier.held(held));
         if !armed && !is_lifted {
             return element;
+        }
+        // Rune chooses the OS or local gesture on pointer-down. Never
+        // switch an existing carry mid-flight or steal a gated carry.
+        #[cfg(target_os = "macos")]
+        if !active_drag
+            && pointer.carry_on.is_none()
+            && held.alt
+            && held.cmd
+            && files::eligible(&self.ui.workspace(), place.owner, &data)
+        {
+            return files::source(element, place.owner.to_owned(), data);
         }
         let (from, path, source) = (place.owner.to_owned(), place.path.clone(), pointer.clone());
         let drag_handler = move |ui: &mut Ui, drag: &mut Drag, _: &mut Tx| {

@@ -1,6 +1,7 @@
 //! Popovers: content floating beside an anchor, such as a dropdown's menu,
 //! a context menu or a submenu. The content opens on the side the view asks
-//! for unless only the other side has room in the window; while open, a
+//! for, lined up with the edge it asks for, unless only the other side or
+//! edge has room in the window; while open, a
 //! click outside sends `dismiss`, and with `anchor_clicks` the anchor keeps
 //! its own clicks.
 
@@ -76,6 +77,11 @@ impl<'w> Draw<'w> for Popover {
         } else {
             self.side
         };
+        let align = if room.realigned.get() {
+            other_edge(self.align)
+        } else {
+            self.align
+        };
         let content = painter.lifted(|painter| {
             self.content
                 .draw(painter, &content_place.child(0, Direction::Column), cx)
@@ -107,7 +113,7 @@ impl<'w> Draw<'w> for Popover {
         };
         // Above or below, it lines up with the anchor's left or right edge;
         // beside it, with its top or bottom.
-        sheet = match (side, self.align) {
+        sheet = match (side, align) {
             (Side::Top | Side::Bottom, Anchor::Start) => sheet.left_0(),
             (Side::Top | Side::Bottom, Anchor::End) => sheet.right_0(),
             (Side::Left | Side::Right, Anchor::Start) => sheet.top_0(),
@@ -131,7 +137,12 @@ impl<'w> Draw<'w> for Popover {
             .child(content)
             .children(super::outside::recorder(painter))
             .child(crate::browser::cover())
-            .child(measure_content(room.clone(), self.side, self.gap));
+            .child(measure_content(
+                room.clone(),
+                self.side,
+                self.align,
+                self.gap,
+            ));
         container
             .child(measure_anchor(room))
             .child(deferred(sheet).with_priority(painter.layer + POPOVER_CONTENT))
@@ -167,6 +178,30 @@ fn fits(
     }
 }
 
+fn other_edge(align: Anchor) -> Anchor {
+    match align {
+        Anchor::Start => Anchor::End,
+        Anchor::End => Anchor::Start,
+    }
+}
+
+/// Whether content of `size` on `side` of `anchor`, lined up with its
+/// `align` edge, stays inside a window of `viewport` along that edge.
+fn stays(
+    side: Side,
+    align: Anchor,
+    anchor: Bounds<Pixels>,
+    size: Size<Pixels>,
+    viewport: Size<Pixels>,
+) -> bool {
+    match (side, align) {
+        (Side::Top | Side::Bottom, Anchor::Start) => anchor.left() + size.width <= viewport.width,
+        (Side::Top | Side::Bottom, Anchor::End) => anchor.right() - size.width >= px(0.),
+        (Side::Left | Side::Right, Anchor::Start) => anchor.top() + size.height <= viewport.height,
+        (Side::Left | Side::Right, Anchor::End) => anchor.bottom() - size.height >= px(0.),
+    }
+}
+
 /// A layer over the anchor's box that records where it is in the window.
 fn measure_anchor(room: Rc<Room>) -> impl IntoElement {
     canvas(
@@ -177,9 +212,10 @@ fn measure_anchor(room: Rc<Room>) -> impl IntoElement {
     .size_full()
 }
 
-/// A layer over the content's box: it opens on the side asked for unless
-/// only the other has room. A changed side draws again the next frame.
-fn measure_content(room: Rc<Room>, side: Side, gap: f32) -> impl IntoElement {
+/// A layer over the content's box: it opens on the side, and lines up with
+/// the edge, asked for unless only the other has room. A change draws again
+/// the next frame.
+fn measure_content(room: Rc<Room>, side: Side, align: Anchor, gap: f32) -> impl IntoElement {
     canvas(
         move |bounds, window, _| {
             let Some(anchor) = room.anchor.get() else {
@@ -188,8 +224,14 @@ fn measure_content(room: Rc<Room>, side: Side, gap: f32) -> impl IntoElement {
             let viewport = window.viewport_size();
             let flipped = !fits(side, anchor, bounds.size, gap, viewport)
                 && fits(opposite(side), anchor, bounds.size, gap, viewport);
-            if flipped != room.flipped.get() || !room.decided.get() {
+            let realigned = !stays(side, align, anchor, bounds.size, viewport)
+                && stays(side, other_edge(align), anchor, bounds.size, viewport);
+            if flipped != room.flipped.get()
+                || realigned != room.realigned.get()
+                || !room.decided.get()
+            {
                 room.flipped.set(flipped);
+                room.realigned.set(realigned);
                 room.decided.set(true);
                 window.request_animation_frame();
             }
@@ -203,9 +245,9 @@ fn measure_content(room: Rc<Room>, side: Side, gap: f32) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use {
-        super::{fits, opposite},
+        super::{fits, opposite, stays},
         gpui_kit::{Bounds, Pixels, point, px, size},
-        moonframe_core::Side,
+        moonframe_core::{Anchor, Side},
     };
 
     fn anchor(x: f32, y: f32) -> Bounds<Pixels> {
@@ -225,5 +267,55 @@ mod tests {
         assert!(fits(Side::Top, anchor(300., 500.), menu, 4., window));
         assert_eq!(opposite(Side::Right), Side::Left);
         assert_eq!(opposite(Side::Top), Side::Bottom);
+    }
+
+    #[test]
+    fn content_lines_up_with_the_edge_that_keeps_it_in_the_window() {
+        let window = size(px(800.), px(600.));
+        let menu = size(px(200.), px(150.));
+        // Left edges lined up near the window's right edge run past it.
+        assert!(stays(
+            Side::Top,
+            Anchor::Start,
+            anchor(300., 500.),
+            menu,
+            window
+        ));
+        assert!(!stays(
+            Side::Top,
+            Anchor::Start,
+            anchor(650., 500.),
+            menu,
+            window
+        ));
+        assert!(stays(
+            Side::Top,
+            Anchor::End,
+            anchor(650., 500.),
+            menu,
+            window
+        ));
+        assert!(!stays(
+            Side::Bottom,
+            Anchor::End,
+            anchor(20., 100.),
+            menu,
+            window
+        ));
+        // Beside its anchor, the same from top to bottom.
+        assert!(!stays(
+            Side::Right,
+            Anchor::Start,
+            anchor(300., 500.),
+            menu,
+            window
+        ));
+        assert!(stays(
+            Side::Right,
+            Anchor::End,
+            anchor(300., 500.),
+            menu,
+            window
+        ));
     }
 }

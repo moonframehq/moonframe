@@ -82,6 +82,18 @@ impl Default for Spec {
 impl Spec {
     const FIELDS: &[&str] = &["layout", "minimum", "weight", "tone", "gap"];
 
+    pub(crate) fn minimum(&self) -> u32 {
+        self.minimum
+    }
+
+    pub(crate) fn feature(&self) -> &'static str {
+        match self.layout {
+            Layout::Hide => "detail",
+            Layout::Adaptive => "inline_detail",
+            _ => "layout",
+        }
+    }
+
     pub(crate) fn json(&self) -> Value {
         json!({
             "layout": self.layout.word(), "minimum": self.minimum,

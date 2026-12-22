@@ -1,44 +1,101 @@
-//! A speech-to-text service with OpenAI's `audio/transcriptions` request:
-//! OpenAI, Groq, or a server of the user's own. The key stays here, read
+//! A speech-to-text service: any of `moonframe_voice_core`'s (OpenAI, Groq,
+//! Deepgram, ElevenLabs, Mistral, Google), or a server of the user's own
+//! with OpenAI's `audio/transcriptions` request. The key stays here, read
 //! from an environment variable named in the settings, never from a mod.
+//!
+//! Settings: `provider` (the service's name; without it, an OpenAI-style
+//! server at `url`), `url` (that server's API base, or a proxy in place of a
+//! service's own: https, or http on this machine), `model` (the service's
+//! default without it, except a server of the user's own), `key_env`,
+//! `language` (a code such as "fr") and `prompt` (words to expect, for the
+//! services that take them).
 
 use {
     super::Cancel,
+    crate::cloud::{self, CloudError},
+    moonframe_voice_core::{
+        ApiKey, LocalHttp, service_base,
+        stt::{TranscriptionAccount, TranscriptionOptions, TranscriptionProvider},
+        valid_language, valid_model,
+    },
     serde_json::Value,
-    std::{path::Path, time::Duration},
-    ureq::Agent,
+    std::path::Path,
 };
-
-const TIMEOUT: Duration = Duration::from_secs(60);
-const BOUNDARY: &str = "moonframe-speech-7d1f3a9c";
-/// The longest error from a service shown to the user.
-const MAX_ERROR: usize = 300;
 
 #[derive(Clone, Debug)]
 pub(super) struct Remote {
-    url: String,
-    model: String,
+    /// Without its key, which is read for each take.
+    account: TranscriptionAccount,
     key_env: Option<String>,
-    language: Option<String>,
+    prompt: Option<String>,
 }
 
 impl Remote {
     pub(super) fn read(value: &Value) -> Result<Self, String> {
-        let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
-        let url = text("url").ok_or("needs a `url`")?;
-        let url = url.trim_end_matches('/').to_owned();
-        if !secure(&url) {
+        let text = |key: &str| {
+            value
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
+        };
+        let provider = match text("provider") {
+            Some(name) => TranscriptionProvider::from_id(&name)
+                .ok_or_else(|| format!("unknown provider `{name}`"))?,
+            None => TranscriptionProvider::Compatible,
+        };
+        let url = text("url");
+        if let Some(url) = &url
+            && service_base(url, LocalHttp::Loopback).is_none()
+        {
             return Err("`url` must be https, or http on this machine".into());
+        }
+        if url.is_none() && provider.needs_address() {
+            return Err("needs a `url`".into());
+        }
+        let model = match text("model") {
+            Some(model) => model,
+            None if provider == TranscriptionProvider::Compatible => {
+                return Err("needs a `model`".into());
+            },
+            None => provider.default_model().to_owned(),
+        };
+        if !valid_model(&model) {
+            return Err("`model` must be a model's name".into());
+        }
+        if provider.is_realtime(&model) {
+            return Err(format!(
+                "`{model}` streams in real time; name a model that takes a recording"
+            ));
+        }
+        let language = text("language");
+        if language
+            .as_deref()
+            .is_some_and(|code| !valid_language(code))
+        {
+            return Err("`language` must be a code such as \"fr\"".into());
         }
         let key_env = text("key_env");
         if key_env.as_deref().is_some_and(|name| !variable(name)) {
             return Err("`key_env` must be a variable's name".into());
         }
+        if key_env.is_none() && !provider.key_optional() {
+            return Err(format!(
+                "needs a `key_env`: {} takes a key",
+                provider.name()
+            ));
+        }
         Ok(Self {
-            url,
-            model: text("model").ok_or("needs a `model`")?,
+            account: TranscriptionAccount {
+                provider,
+                model,
+                key: ApiKey::default(),
+                address: url,
+                language,
+            },
             key_env,
-            language: text("language"),
+            prompt: text("prompt"),
         })
     }
 
@@ -55,101 +112,24 @@ impl Remote {
         }
         let audio =
             std::fs::read(file).map_err(|error| format!("Could not read the take: {error}"))?;
-        let agent: Agent = Agent::config_builder()
-            .timeout_global(Some(TIMEOUT))
-            .http_status_as_error(false)
-            .build()
-            .into();
-        cancel.http(&agent)?;
-        let mut request = agent
-            .post(format!("{}/audio/transcriptions", self.url))
-            .header(
-                "Content-Type",
-                format!("multipart/form-data; boundary={BOUNDARY}"),
-            );
+        let mut account = self.account.clone();
         if let Some(name) = &self.key_env {
-            let key = key(name).ok_or_else(|| format!("Set {name} to use this engine"))?;
-            request = request.header("Authorization", format!("Bearer {key}"));
+            account.key =
+                ApiKey::new(key(name).ok_or_else(|| format!("Set {name} to use this engine"))?);
         }
-        let mut response = request
-            .send(&self.body(&audio)[..])
-            .map_err(|error| format!("Could not reach the speech service: {error}"))?;
-        let status = response.status();
-        let body = response
-            .body_mut()
-            .read_to_string()
-            .map_err(|error| format!("Could not read the speech service: {error}"))?;
-        if cancel.is_set() {
-            return Err("Cancelled".into());
-        }
-        let answer: Option<Value> = serde_json::from_str(&body).ok();
-        if !status.is_success() {
-            return Err(failure(status.as_u16(), answer.as_ref()));
-        }
-        answer
-            .as_ref()
-            .and_then(|answer| answer.get("text"))
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .ok_or_else(|| "The speech service sent no text".into())
-    }
-
-    fn body(&self, audio: &[u8]) -> Vec<u8> {
-        let mut body = Vec::with_capacity(audio.len() + 512);
-        let mut field = |name: &str, value: &str| {
-            body.extend_from_slice(
-                format!(
-                    "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n\
-                     {value}\r\n"
-                )
-                .as_bytes(),
-            );
+        let options = TranscriptionOptions {
+            language: None,
+            prompt: self.prompt.as_deref(),
         };
-        field("model", &self.model);
-        field("response_format", "json");
-        if let Some(language) = &self.language {
-            field("language", language);
-        }
-        body.extend_from_slice(
-            format!(
-                "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; \
-                 filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n"
-            )
-            .as_bytes(),
-        );
-        body.extend_from_slice(audio);
-        body.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
-        body
-    }
-}
-
-fn failure(status: u16, answer: Option<&Value>) -> String {
-    let message = answer
-        .and_then(|answer| answer.pointer("/error/message"))
-        .and_then(Value::as_str)
-        .map(|message| message.chars().take(MAX_ERROR).collect::<String>());
-    match message {
-        Some(message) => format!("The speech service refused ({status}): {message}"),
-        None => format!("The speech service refused ({status})"),
-    }
-}
-
-/// Voice and key go in the clear over plain http, so only to this machine.
-fn secure(url: &str) -> bool {
-    let Ok(uri) = url.parse::<ureq::http::Uri>() else {
-        return false;
-    };
-    let Some(authority) = uri.authority() else {
-        return false;
-    };
-    // Reject embedded credentials/userinfo (`http://127.0.0.1:80@evil.com`).
-    if authority.as_str().contains('@') {
-        return false;
-    }
-    match uri.scheme_str() {
-        Some("https") => true,
-        Some("http") => matches!(authority.host(), "localhost" | "127.0.0.1" | "[::1]"),
-        _ => false,
+        cloud::transcribe(&account, &audio, &options, cancel).map_err(|error| match error {
+            CloudError::Voice(
+                moonframe_voice_core::Error::NoText | moonframe_voice_core::Error::Json(_),
+            ) => "The speech service sent no text".to_owned(),
+            CloudError::Voice(moonframe_voice_core::Error::InvalidAccount) => {
+                "The key in the environment can't be sent: check it".to_owned()
+            },
+            other => other.to_string(),
+        })
     }
 }
 

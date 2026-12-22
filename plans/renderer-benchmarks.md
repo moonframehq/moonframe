@@ -1177,6 +1177,18 @@ pilots. The [concurrent example suites](unified-review.md) recorded
 the GPUI build and 9.924 / 13.591 for Rune. Both use the same provider.
 This measures provider work separately from the headless click test.
 
+### 81. What happens to the next keystroke?
+
+[Three linked experiments](transfer-integrated.md) · [Pixels](../scripts/explorer/raw/transfer-integrated) · [Guest traces](../scripts/explorer/raw/transfer-native)
+
+Both hosts checked three Relay sidebars at each scripted review decision.
+The independent pixel run confirmed a change at 260 pt and none at 280
+or 320 pt. [Replay](transfer-replay.md) connected all twelve original
+renderer observations to three fresh Luau processes. In a separate
+[Studio guest run](transfer-native.md), Rune required a click to resume
+typing. GPUI received the key even though accessibility reported the
+window. Keep the composition controls separate from ordinary typing.
+
 ## More evidence for the postmortem
 
 | Topic | Studies and controls |

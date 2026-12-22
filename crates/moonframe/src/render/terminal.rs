@@ -14,7 +14,7 @@ use {
     moonframe_core::{MonoFont, Part, Terminal, TerminalBackend, TerminalEngine},
     moonframe_mux::Preference,
     moonframe_terminal::{Cell, Color, Engine, Screen, Size},
-    std::rc::Rc,
+    std::{rc::Rc, time::Duration},
 };
 
 const FONT_SIZE: f32 = 13.;
@@ -30,6 +30,9 @@ const PADDING: f32 = 8.;
 const MIN_HEIGHT: f32 = 80.;
 /// The selection over the text: the accent, light enough to read through.
 const SELECTION_ALPHA: f32 = 0.3;
+/// Wait before opening a link on a plain single click, so the second press of
+/// a double-click selects the word instead of opening the browser.
+const DOUBLE_CLICK_DELAY: Duration = Duration::from_millis(300);
 
 impl<'w> Draw<'w> for Terminal {
     fn draw(&'w self, painter: &mut Painter<'w, '_>, place: &Place<'w>, cx: Cx) -> AnyElement {
@@ -94,6 +97,14 @@ impl<'w> Draw<'w> for Terminal {
         view.on_shell(self.shell.as_ref());
         let press_view = view.clone();
         let scroll_view = view.clone();
+        let hover_view = view.clone();
+        let leave_view = view.clone();
+        // A hand over a link says a click opens it.
+        let cursor = if view.over_link.get() {
+            CursorStyle::PointingHand
+        } else {
+            CursorStyle::IBeam
+        };
         let selection = theme.primary.opacity(SELECTION_ALPHA);
         let hint = hint(view.backend(), theme.muted_foreground);
         let line = typeface.line;
@@ -101,12 +112,30 @@ impl<'w> Draw<'w> for Terminal {
             .relative()
             .key_context("Terminal")
             .track_focus(&view.focus)
-            .cursor(CursorStyle::IBeam)
+            .cursor(cursor)
+            .on_mouse_move(move |event: &MouseMoveEvent, window, _| {
+                let over = event.pressed_button.is_none()
+                    && link_under(&hover_view, event.position).is_some();
+                if hover_view.over_link.replace(over) != over {
+                    window.refresh();
+                }
+            })
+            .on_hover(move |hovered, window, _| {
+                if !*hovered && leave_view.over_link.replace(false) {
+                    window.refresh();
+                }
+            })
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                // Leave Cmd-presses alone so Cmd-dragging a pane (or a
-                // future Cmd-click link) never starts a text selection or
+                press_view.cancel_pending_link();
+                // A Cmd-press opens the link under it (OSC 8, or an
+                // address in the text); otherwise it is left alone so
+                // Cmd-dragging a pane never starts a text selection or
                 // overwrites the clipboard on mouse-up.
                 if event.modifiers.platform {
+                    if let Some(url) = link_under(&press_view, event.position) {
+                        open_link(&url, cx);
+                        cx.stop_propagation();
+                    }
                     return;
                 }
                 press_view.focus.focus(window, cx);
@@ -219,6 +248,70 @@ fn spot_at(view: &TerminalView, screen: &Screen, position: Point<Pixels>) -> Opt
     })
 }
 
+/// The cell directly under `position`, or `None` outside the painted grid
+/// (such as the padding around it).
+fn cell_at(view: &TerminalView, screen: &Screen, position: Point<Pixels>) -> Option<Spot> {
+    let (origin, cell) = view.grid.get()?;
+    if screen.cols == 0 || screen.rows == 0 {
+        return None;
+    }
+    let width = f32::from(cell.width);
+    let height = f32::from(cell.height);
+    if width <= 0. || height <= 0. {
+        return None;
+    }
+    let x = f32::from(position.x - origin.x) / width;
+    let y = f32::from(position.y - origin.y) / height;
+    if !x.is_finite()
+        || !y.is_finite()
+        || x < 0.
+        || y < 0.
+        || x >= f32::from(screen.cols)
+        || y >= f32::from(screen.rows)
+    {
+        return None;
+    }
+    Some(Spot {
+        column: x as u16,
+        row: y as u16,
+    })
+}
+
+/// The web link (`http` or `https`) directly under `position`, if any.
+fn link_under(view: &TerminalView, position: Point<Pixels>) -> Option<String> {
+    let session = view.session()?;
+    let screen = session.screen();
+    let at = cell_at(view, &screen, position)?;
+    screen
+        .link_at(at.column, at.row)
+        .filter(|url| moonframe_core::is_remote_url(url))
+}
+
+/// Opens `url` in the system browser only when it is a web address.
+fn open_link(url: &str, cx: &mut App) {
+    if moonframe_core::is_remote_url(url) {
+        cx.open_url(url);
+    }
+}
+
+/// Schedules a plain-click link open after [`DOUBLE_CLICK_DELAY`], so a second
+/// click in a double-click cancels it and selects text instead.
+fn schedule_link_open(view: &Rc<TerminalView>, url: String, window: &mut Window, cx: &mut App) {
+    view.cancel_pending_link();
+    let seq = view.pending_link_seq.get();
+    let target = view.clone();
+    let task = window.spawn(cx, async move |cx| {
+        cx.background_executor().timer(DOUBLE_CLICK_DELAY).await;
+        let _ = cx.update(|_, cx| {
+            if target.pending_link_seq.get() == seq {
+                target.pending_link.borrow_mut().take();
+                open_link(&url, cx);
+            }
+        });
+    });
+    *view.pending_link.borrow_mut() = Some(task);
+}
+
 /// A left press on the grid starts a selection: one click at a cell, two
 /// its word, three its line.
 fn press(view: &TerminalView, event: &MouseDownEvent, window: &mut Window) {
@@ -229,6 +322,9 @@ fn press(view: &TerminalView, event: &MouseDownEvent, window: &mut Window) {
     let Some(at) = spot_at(view, &screen, event.position) else {
         return;
     };
+    *view.press_link.borrow_mut() = (event.click_count == 1)
+        .then(|| link_under(view, event.position))
+        .flatten();
     *view.selection.borrow_mut() = Some(Selection::press(&screen, at, event.click_count));
     view.selecting.set(true);
     window.refresh();
@@ -245,6 +341,7 @@ fn follow_pointer(view: &Rc<TerminalView>, window: &mut Window) {
         }
         if event.pressed_button != Some(MouseButton::Left) {
             moved.selecting.set(false);
+            moved.press_link.borrow_mut().take();
             return;
         }
         let Some(session) = moved.session() else {
@@ -257,19 +354,32 @@ fn follow_pointer(view: &Rc<TerminalView>, window: &mut Window) {
         let mut selection = moved.selection.borrow_mut();
         if let Some(selection) = selection.as_mut() {
             selection.extend(&screen, to);
+            if !selection.is_empty() {
+                moved.press_link.borrow_mut().take();
+            }
             window.refresh();
         }
     });
     let released = view.clone();
-    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
         if phase != DispatchPhase::Bubble
             || event.button != MouseButton::Left
             || !released.selecting.replace(false)
         {
             return;
         }
+        let pressed_url = released.press_link.borrow_mut().take();
         if let Some(text) = released.selected_text() {
+            released.cancel_pending_link();
             cx.write_to_clipboard(ClipboardItem::new_string(text));
+        } else if event.click_count == 1
+            && let Some(pressed_url) = pressed_url
+            && let Some(url) = link_under(&released, event.position)
+            && url == pressed_url
+        {
+            // A plain single click on a link: delay opening until the
+            // double-click window passes so double-clicking still selects.
+            schedule_link_open(&released, url, window, cx);
         }
     });
 }

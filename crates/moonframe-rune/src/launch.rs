@@ -4,16 +4,21 @@
 //! the same providers; what it lacks are the commands (`mod`, `app`, `init`,
 //! `bundle`), which `moonframe` keeps.
 
+pub(crate) mod agent;
+
 use {
-    crate::{Ui, persist, profiles},
+    crate::{Ui, capture_delay, persist, profiles, provider_events, watch},
     moonframe_core::{AppLayer, Appearance, Data, Roots, Workspace},
     moonframe_mux::Backends,
     moonframe_packages::{
         IDENTITY, Identity, packages,
         paths::{self, Folders},
     },
-    moonframe_providers::{Native, Natives, window_agent::WindowAgent},
-    rune::{App, AppSpec, El, WindowHandle},
+    moonframe_providers::{
+        AsyncHostCapability, HostCallLimits, HostCapability, Native, Natives, ProviderOptions,
+        Providers, window_agent::WindowAgent,
+    },
+    rune::{App, AppSpec, El, ImageCache, Waker, WindowHandle},
     std::{
         cell::RefCell,
         collections::HashMap,
@@ -34,6 +39,8 @@ const SIZE: (f32, f32) = (1200., 800.);
 /// What the command line asks of Moonframe; the rest of it is Rune's.
 #[derive(Debug, Default, PartialEq)]
 struct Given {
+    /// Optional positional app folder `DIR` (mirrors GPUI `moonframe DIR`).
+    builtin: Option<PathBuf>,
     /// `--user DIR`, or `None` inside for `--no-user`.
     user: Option<Option<PathBuf>>,
     profile: Option<String>,
@@ -47,13 +54,18 @@ impl Given {
     fn read(arguments: impl IntoIterator<Item = String>) -> Result<Self, String> {
         let mut given = Self::default();
         let mut arguments = arguments.into_iter();
+        let mut prev_was_flag = false;
         while let Some(argument) = arguments.next() {
             match argument.as_str() {
                 "--user" => {
                     let folder = arguments.next().ok_or("--user needs a folder")?;
                     given.user = Some(Some(PathBuf::from(folder)));
+                    prev_was_flag = false;
                 },
-                "--no-user" => given.user = Some(None),
+                "--no-user" => {
+                    given.user = Some(None);
+                    prev_was_flag = false;
+                },
                 "--profile" => {
                     let profile = arguments.next().ok_or("--profile needs a name")?;
                     if !packages::valid_name(&profile) {
@@ -62,12 +74,24 @@ impl Given {
                         ));
                     }
                     given.profile = Some(profile);
+                    prev_was_flag = false;
                 },
-                "--check" => given.check = true,
-                "app" | "apps" if given.rest.is_empty() => {
+                "--check" => {
+                    given.check = true;
+                    prev_was_flag = false;
+                },
+                "app" | "apps" if given.rest.is_empty() && given.builtin.is_none() => {
                     given.apps = Some(arguments.by_ref().collect());
+                    prev_was_flag = false;
                 },
-                _ => given.rest.push(argument),
+                other if !other.starts_with('-') && !prev_was_flag && given.builtin.is_none() => {
+                    given.builtin = Some(PathBuf::from(argument));
+                    prev_was_flag = false;
+                },
+                _ => {
+                    prev_was_flag = argument.starts_with('-');
+                    given.rest.push(argument);
+                },
             }
         }
         Ok(given)
@@ -96,6 +120,8 @@ pub struct Moonframe {
     app: Option<AppSource>,
     keep: Vec<String>,
     natives: Natives,
+    pub(crate) provider_options: ProviderOptions,
+    pub(crate) errors: Vec<String>,
     views: HashMap<String, View>,
     log: String,
 }
@@ -121,6 +147,59 @@ impl Moonframe {
         }
     }
 
+    /// Bind desktop actions to this trusted host. Disabled by default.
+    /// Mod windows share the main workspace and its single session.
+    #[cfg(feature = "desktop")]
+    #[must_use]
+    pub fn desktop(mut self, host: moonframe_providers::desktop::DesktopHost) -> Self {
+        self.provider_options.desktop = Some(host);
+        self
+    }
+
+    /// Registers a namespaced host capability for Wasm and portable providers.
+    #[must_use]
+    pub fn capability(mut self, name: &str, cap: impl HostCapability) -> Self {
+        if let Err(error) = self.provider_options.capabilities.capability(name, cap) {
+            self.errors.push(error);
+        }
+        self
+    }
+
+    /// Registers an asynchronous namespaced host capability for Wasm and
+    /// portable providers.
+    #[must_use]
+    pub fn capability_async(mut self, name: &str, cap: impl AsyncHostCapability) -> Self {
+        if let Err(error) = self
+            .provider_options
+            .capabilities
+            .capability_async(name, cap)
+        {
+            self.errors.push(error);
+        }
+        self
+    }
+
+    /// Sets size, timeout and concurrency limits for provider host-calls.
+    #[must_use]
+    pub fn host_call_limits(mut self, limits: HostCallLimits) -> Self {
+        self.provider_options.capabilities.limits = limits;
+        self
+    }
+
+    /// Registers the optional `desktop.objects` and `desktop.actions` host
+    /// capabilities for Wasm and portable providers.
+    #[cfg(feature = "desktop")]
+    #[must_use]
+    pub fn desktop_capabilities(
+        mut self,
+        desktop: moonframe_providers::desktop::DesktopCapabilities,
+    ) -> Self {
+        if let Err(error) = self.provider_options.capabilities.register_desktop(desktop) {
+            self.errors.push(error);
+        }
+        self
+    }
+
     /// Arm one authorized Inspect Element capture in the initial workspace.
     /// The host receives the result privately, including a failed selection.
     /// Replaces any earlier picker or window agent.
@@ -134,6 +213,13 @@ impl Moonframe {
     pub fn window_agent(mut self, agent: WindowAgent) -> Self {
         self.capture = Some(Capture::Agent(agent));
         self
+    }
+
+    /// Build a read-only [`WindowAgent`] with Track 3 v2 causal inspection enabled.
+    pub fn causal_window_agent(
+        grant: moonframe_core::CaptureGrant<'_>,
+    ) -> (WindowAgent, moonframe_providers::window_agent::AgentClient) {
+        agent::causal_window_agent(grant)
     }
 
     pub(crate) fn configure_capture(&mut self, ui: &mut Ui) {
@@ -160,6 +246,8 @@ impl Moonframe {
             app: None,
             keep: Vec::new(),
             natives: crate::natives::natives(),
+            provider_options: ProviderOptions::default(),
+            errors: Vec::new(),
             views: HashMap::new(),
         }
     }
@@ -295,6 +383,12 @@ impl Moonframe {
             )
             .with_writer(io::stderr)
             .init();
+        if !self.errors.is_empty() {
+            for error in &self.errors {
+                eprintln!("{error}");
+            }
+            return ExitCode::FAILURE;
+        }
         let name = self.identity.name.clone();
         if !packages::valid_name(&name) {
             eprintln!("`{name}` cannot name an app: use a-z, 0-9, - and _");
@@ -314,14 +408,37 @@ impl Moonframe {
         if let Some(resources) = paths::resources() {
             moonframe_providers::set_payload(&resources.join("payload"));
         }
-        let given = match Given::read(std::env::args().skip(1)) {
+        let argv: Vec<String> = std::env::args().skip(1).collect();
+        let (argv, agent_config) = match agent::parse_cli(argv) {
+            Ok(parsed) => parsed,
+            Err(problem) => {
+                eprintln!("{name}: {problem}");
+                return ExitCode::from(2);
+            },
+        };
+        let given = match Given::read(argv) {
             Ok(given) => given,
             Err(problem) => {
                 eprintln!("{name}: {problem}");
                 return ExitCode::from(2);
             },
         };
+        if agent_config.is_some() && (given.check || given.apps.is_some()) {
+            eprintln!("{name}: --agent requires opening a window");
+            return ExitCode::from(2);
+        }
         let mut folders = self.folders();
+        if let Some(dir) = given.builtin {
+            if cfg!(feature = "sealed") {
+                eprintln!("{name}: a sealed executable only runs its bundled app");
+                return ExitCode::from(2);
+            }
+            if let Some(host) = &mut folders.host {
+                host.path = dir;
+            } else {
+                folders.builtin = dir;
+            }
+        }
         if let Some(user) = given.user {
             folders.user = user;
         }
@@ -347,6 +464,17 @@ impl Moonframe {
         if given.check {
             let roots = folders.roots();
             return on_a_view_stack(move || checked(roots));
+        }
+        if let Some(config) = agent_config
+            && self.capture.is_none()
+        {
+            match agent::attach(config) {
+                Ok(agent) => self.capture = Some(Capture::Agent(agent)),
+                Err(problem) => {
+                    eprintln!("{name}: {problem}");
+                    return ExitCode::from(2);
+                },
+            }
         }
         if let Some(own) = folders.own()
             && let Err(error) = fs::create_dir_all(&own)
@@ -379,7 +507,7 @@ impl Moonframe {
         let icon = ui.icon.clone();
         let size = ui.workspace().chrome().size.unwrap_or(SIZE);
         let mut app = App::new(AppSpec {
-            setup: Some(crate::setup),
+            setup: Some(setup),
             poll: Some(crate::poll),
             on_key: Some(crate::on_key),
             ..AppSpec::new(title, size, crate::unused_init, crate::view)
@@ -401,6 +529,7 @@ impl Moonframe {
         let handle = app.handle();
         self.configure_source_files(&mut ui, move |drain| handle.update_if(drain));
         ui.natives = self.natives;
+        ui.provider_options = Some(self.provider_options);
         ui.views = self.views;
         // A window, hidden until asked for, for each mod to open in.
         crate::windows::add(&mut app, &mut ui);
@@ -424,6 +553,42 @@ impl Moonframe {
             })
             .run();
         ExitCode::SUCCESS
+    }
+}
+
+/// Starts the providers: their events wake the window from their threads.
+pub(crate) fn setup(ui: &mut Ui, waker: Waker) {
+    ui.images = Some(ImageCache::new(Arc::clone(&waker)));
+    ui.waker = Some(Arc::clone(&waker));
+    ui.shared.add_waker(Arc::clone(&waker));
+    // A mod's window draws what the main window's providers said.
+    if let Some(name) = &ui.shows {
+        ui.shared.opening_step(name, "set up");
+        return;
+    }
+    if let Some(handle) = ui.app.clone() {
+        ui.install_agent(move |drain| handle.update_if(drain));
+    }
+    let (notify, events) = provider_events(Arc::clone(&waker));
+    let roots = ui.workspace().roots().clone();
+    let wanted = ui.workspace().wanted_providers();
+    let options = ui.provider_options.take().unwrap_or_default();
+    #[cfg(feature = "desktop")]
+    ui.install_desktop(&options);
+    let providers = Providers::start_configured(
+        roots,
+        paths::builds(),
+        notify,
+        std::mem::take(&mut ui.natives),
+        wanted,
+        options,
+    );
+    ui.providers = Some(providers);
+    ui.watching = watch::watching(ui, Arc::clone(&waker));
+    ui.events = Some(events);
+    ui.settle = capture_delay();
+    if let Some(delay) = ui.settle {
+        std::thread::sleep(delay);
     }
 }
 
@@ -482,5 +647,110 @@ mod tests {
     fn a_profile_name_is_checked_before_a_path_is_made_of_it() {
         assert!(read(&["--profile", "../up"]).is_err());
         assert!(read(&["--user"]).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rune_configured_startup_wires_host_capabilities_and_preserves_default_options() {
+        struct Echo;
+        impl HostCapability for Echo {
+            fn call(
+                &self,
+                caller: &moonframe_providers::Caller,
+                method: &str,
+                args: &str,
+            ) -> Result<String, String> {
+                assert_eq!(caller.provider, "echo");
+                assert_eq!(method, "echo");
+                Ok(args.to_owned())
+            }
+        }
+        let default_app = Moonframe::new("plain");
+        assert!(default_app.errors.is_empty());
+        assert!(
+            !default_app
+                .provider_options
+                .capabilities
+                .contains("acme.echo")
+        );
+
+        let configured = Moonframe::new("configured").capability("acme.echo", Echo);
+        assert!(configured.errors.is_empty());
+        assert!(
+            configured
+                .provider_options
+                .capabilities
+                .contains("acme.echo")
+        );
+
+        let guest_wat = r#"(component
+          (import "moonframe:provider/host" (instance $host
+            (export "host-call" (func (param "capability" string) (param "method" string)
+              (param "args" string) (result (result string (error string)))))))
+          (alias export $host "host-call" (func $call))
+          (core module $mem
+            (memory (export "memory") 1)
+            (global $heap (mut i32) (i32.const 4096))
+            (func (export "realloc") (param i32 i32 i32 i32) (result i32)
+              (local $old i32) (local.set $old (global.get $heap))
+              (global.set $heap (i32.add (global.get $heap) (local.get 3))) (local.get $old)))
+          (core instance $mem (instantiate $mem))
+          (alias core export $mem "memory" (core memory $memory))
+          (alias core export $mem "realloc" (core func $realloc))
+          (core func $call (canon lower (func $call) (memory $memory) (realloc $realloc)))
+          (core module $guest
+            (import "mem" "memory" (memory 1))
+            (import "host" "call" (func $call (param i32 i32 i32 i32 i32 i32 i32)))
+            (data (i32.const 100) "acme.echo")
+            (data (i32.const 120) "echo")
+            (data (i32.const 128) "{\22ok\22:true}")
+            (func (export "start") (param i32 i32) (result i32) (i32.const 0))
+            (func (export "tick") (result i32)
+              (call $call (i32.const 100) (i32.const 9) (i32.const 120) (i32.const 4)
+                (i32.const 128) (i32.const 11) (i32.const 16))
+              (i32.store (i32.const 32) (i32.const 1))
+              (i32.store (i32.const 36) (i32.load (i32.const 20)))
+              (i32.store (i32.const 40) (i32.load (i32.const 24)))
+              (i32.const 32))
+            (func (export "receive") (param i32 i32) (result i32) (i32.const 48)))
+          (core instance $guest (instantiate $guest
+            (with "mem" (instance $mem))
+            (with "host" (instance (export "call" (func $call))))))
+          (func (export "start") (param "settings" string) (result (result (error string)))
+            (canon lift (core func $guest "start") (memory $memory) (realloc $realloc)))
+          (func (export "tick") (result (option string))
+            (canon lift (core func $guest "tick") (memory $memory) (realloc $realloc)))
+          (func (export "receive") (param "message" string) (result (option string))
+            (canon lift (core func $guest "receive") (memory $memory) (realloc $realloc))))"#;
+
+        let dir = crate::tests::folder(
+            r#"return mod { view = function(_, app)
+                return ui.text(app.echo and app.echo.ok and "echo-ok" or "waiting")
+            end }"#,
+        );
+        let provider = dir.path().join("providers/echo");
+        fs::create_dir_all(&provider).unwrap();
+        fs::write(provider.join("provider.wasm"), guest_wat).unwrap();
+        fs::write(
+            provider.join("provider.toml"),
+            "kind = 'wasm'\ninterval = 60\ncapabilities = ['acme.echo']\n",
+        )
+        .unwrap();
+        let mut window = crate::tests::open(dir.path());
+        window.poll = Some(crate::poll);
+        window.state.provider_options = Some(configured.provider_options);
+        setup(&mut window.state, Arc::new(|| {}));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            window.frame(crate::tests::FRAME);
+            if crate::tests::shows(&window, "echo-ok") {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Rune configured capability did not reach Wasm provider"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
     }
 }

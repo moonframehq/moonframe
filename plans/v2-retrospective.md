@@ -14,6 +14,28 @@ agent can establish from public information.
 
 ## The experiment behind the article
 
+The [intent control](framework-progress.md#decision-after-the-live-explorer-trial)
+is worth showing before the success story. Put the two Rune requests
+side by side. The same 232 pt suggestion appeared even when the person
+asked only for an explanation. Then show the separate local command and
+the explanation after a declined suggestion. The captures matched exactly,
+with zero and one outbound request respectively. GPUI also retained its
+rejection, approval and selective undo path. The local archive
+`2026-12-17-v2-intent-5c0950f5.zip` includes the working changes over that
+commit, raw requests, screenshots, tests and `intent_check.py`. The
+client was deterministic. Human review and agent comprehension remain open.
+
+On 17 December, the [live Explorer journey](../examples/live-explorer/README.md)
+separated the choice of a layout rule from permission to write it. The
+client chose the largest offered minimum that fit the pane. At 232 pt it
+showed the missing 12 KB at 239 pt and left the 210 and 280 pt samples
+unchanged. Compare the GPUI preview with the Rune undo capture. Window
+actions were scripted, and Rune replayed the taps from launch for each
+capture. The local archive `2026-12-17-v2-live-explorer-451d5043.zip`
+holds the transcripts, captures, inputs and raw debug round trips. These
+times include worker scheduling and cannot establish display latency or
+rank the renderers. Use the diagram in the example for the review path.
+
 The [palette journey](framework-progress.md#one-session-from-a-click-through-undo)
 exercised this path in test windows with scripted host decisions. The
 [separate client trial](intent-client.md) tested opaque choices. The
@@ -613,6 +635,18 @@ have crossed that boundary. Include the [sequence diagram and four
 click runs](unified-integrated.md), including the change in sign between
 the two final batches. Ask a person what they expect undo to remove
 before describing this as intuitive.
+
+## The draft survived. Where did the next key go?
+
+Use the [Relay diagram and pixel controls](transfer-integrated.md) to show
+why an agent can move a timestamp without permission to read a conversation.
+Show the [two view causes](transfer-replay.md) side by side. Even when the
+geometry agrees, the last recorded cause can differ. In a second panel,
+show the [Studio typing traces](transfer-native.md) immediately after a
+decision and after clicking back into the draft. Distinguish persistence of
+the text, delivery of the next key and what accessibility clients report.
+The guest evidence is scripted. Reserve claims about expectations for
+independent observations.
 
 ## Before publication
 

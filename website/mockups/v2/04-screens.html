@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moonframe v2 · 04 Screens</title>
+<style>
+  :root {
+    --dusk:#151821; --dusk2:#1e2330; --ivory:#f7f2e7; --ivory2:#ebe2cf;
+    --ink:#1e1915; --ink2:#4a4037; --dim:#7a6f63; --rule:#1e19151f;
+    --tab:#f0c64e; --tab-ink:#261c04; --terracotta:#be441c; --teal:#246b68;
+    --serif:"Iowan Old Style","Palatino Linotype",Georgia,serif;
+    --sans:Inter,system-ui,-apple-system,sans-serif;
+    --mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  }
+  * { box-sizing:border-box; margin:0 }
+  body { background:var(--dusk); color:var(--ivory); font:17px/1.6 var(--serif); -webkit-font-smoothing:antialiased }
+  a { color:inherit; text-decoration:none }
+  code { font:.83em var(--mono); padding:1px 5px; border-radius:4px; background:#00000014 }
+  .wrap { max-width:1180px; margin:0 auto; padding:0 28px }
+
+  /* Top chrome */
+  .bar { display:flex; align-items:center; justify-content:space-between; padding:18px 0; font:500 13px var(--sans); color:#b9c2d3 }
+  .brand { display:flex; align-items:center; gap:10px; font:italic 600 22px var(--serif); color:var(--ivory) }
+  .brand i { width:18px; height:18px; border-radius:5px; background:linear-gradient(135deg,#f4b252,#be441c); display:block }
+  .bar nav { display:flex; gap:20px; align-items:center }
+  .bar nav a.pill { background:var(--tab); color:var(--tab-ink); font-weight:700; padding:4px 11px; border-radius:999px; font-size:12px }
+
+  /* Hero: A live pull-down Meridian canvas */
+  .hero-copy { padding:34px 0 28px; display:grid; grid-template-columns:1.3fr 1fr; gap:36px; align-items:end }
+  .kicker { font:600 11.5px var(--mono); letter-spacing:.13em; text-transform:uppercase; color:var(--tab); margin-bottom:10px }
+  h1 { font:500 clamp(40px,5.6vw,68px)/1.02 var(--serif); letter-spacing:-.025em }
+  h1 i { color:var(--tab) }
+  .hero-copy p { font:16px/1.6 var(--sans); color:#bcc5d6 }
+
+  .screen-stage { position:relative; height:430px; border-radius:16px; overflow:hidden; border:1px solid #ffffff24; box-shadow:0 36px 90px -28px #000; user-select:none; background:#0e131b }
+  .rear { position:absolute; inset:0; padding:24px 28px; background:radial-gradient(circle at 75% 20%,#263a56,#0f151f 70%); display:grid; grid-template-columns:1.1fr 1fr; gap:22px; font-family:var(--sans) }
+  .rear-card { background:#111924cc; border:1px solid #8eb8f033; border-radius:12px; padding:18px; display:flex; flex-direction:column; justify-content:space-between }
+  .rear-card .label { font:600 11px var(--mono); letter-spacing:.1em; color:#8eb8f0; text-transform:uppercase }
+  .rear-card h3 { font:500 22px var(--serif); margin:6px 0 }
+  .bars { display:flex; align-items:center; gap:4px; height:64px; margin:12px 0; cursor:pointer }
+  .bars i { flex:1; border-radius:2px; background:#466996; transition:background .15s }
+  .bars i.past { background:var(--tab) }
+
+  .front { position:absolute; inset:0; background:var(--ivory); color:var(--ink); border-top:3px solid var(--tab); box-shadow:0 -20px 60px #00000080; transition:transform .26s cubic-bezier(.22,.8,.24,1); display:flex; flex-direction:column }
+  .front.drag { transition:none }
+  .front-edge { display:flex; align-items:center; gap:12px; padding:10px 18px; background:var(--ivory2); border-bottom:1px solid var(--rule); font:600 12.5px var(--sans); cursor:ns-resize }
+  .front-edge .grip { width:40px; height:10px; background:repeating-linear-gradient(0deg,#1e191555 0 2px,transparent 2px 4px) }
+  .front-edge .hint { margin-left:auto; font:12px var(--mono); color:var(--dim) }
+  .front-desk { padding:20px 24px; display:grid; grid-template-columns:1.05fr 1fr .95fr; gap:16px; flex:1; font-family:var(--sans) }
+  .fwin { background:#fff; border:1px solid var(--rule); border-radius:10px; padding:14px; display:flex; flex-direction:column; gap:10px }
+  .ftab { display:inline-flex; align-items:center; gap:6px; align-self:flex-start; font:700 11px var(--mono); padding:3px 9px; border-radius:5px; background:var(--ivory2); color:var(--ink2); text-transform:uppercase }
+  .ftab.focus { background:var(--tab); color:var(--tab-ink) }
+  .art-proof { flex:1; border-radius:7px; background:linear-gradient(155deg,#1d4a65,#c9813f 62%,#9a2c14); position:relative; min-height:110px }
+  .art-proof span { position:absolute; bottom:8px; left:10px; font:600 11px var(--mono); color:#fff; background:#00000044; padding:2px 7px; border-radius:4px }
+  .rep-mini { border:1px solid var(--rule); border-radius:8px; padding:10px; background:var(--ivory); font-size:12px }
+  .rep-mini .row { display:flex; justify-content:space-between; align-items:center; margin-bottom:6px }
+  .rep-mini button { font:600 11px var(--sans); padding:4px 9px; border-radius:5px; border:1px solid var(--ink); background:#fff; cursor:pointer }
+
+  .stage-bar { display:flex; gap:10px; align-items:center; padding:14px 0 42px; font:13px var(--sans); color:#b9c2d3 }
+  .stage-bar button { font:600 12px var(--mono); padding:7px 13px; border-radius:8px; border:1px solid #ffffff26; background:var(--dusk2); color:var(--ivory); cursor:pointer }
+  .stage-bar button.on { background:var(--tab); color:var(--tab-ink); border-color:var(--tab) }
+  .stage-bar span { margin-left:auto; font:12px var(--mono); color:#8d99ae }
+
+  /* Sheet below: warm ivory physical paper card rising from dusk */
+  .sheet { background:var(--ivory); color:var(--ink); border-radius:20px 20px 0 0; padding:56px 0 72px }
+  .sheet-head { display:flex; justify-content:space-between; align-items:flex-end; border-bottom:2px solid var(--ink); padding-bottom:20px; margin-bottom:36px }
+  .sheet-head h2 { font:500 clamp(30px,4vw,46px)/1.06 var(--serif) }
+  .sheet-head h2 i { color:var(--terracotta) }
+  .sheet-head p { font:14px var(--sans); color:var(--dim); max-width:340px; text-align:right }
+
+  /* 5 Pillars stacked like tabbed screens */
+  .deck-list { display:flex; flex-direction:column; gap:18px }
+  .p-screen { background:#fff; border:1px solid var(--rule); border-radius:12px; overflow:hidden; box-shadow:0 16px 36px -28px #1e191555 }
+  .p-tabbar { display:flex; align-items:center; gap:12px; padding:10px 18px; background:var(--ivory2); border-bottom:1px solid var(--rule); font:600 12px var(--mono) }
+  .p-tabbar .n { background:var(--ink); color:var(--ivory); padding:2px 8px; border-radius:4px }
+  .p-tabbar .n.hi { background:var(--tab); color:var(--tab-ink) }
+  .p-tabbar .where { margin-left:auto; color:var(--dim); font-weight:500 }
+  .p-content { padding:24px 26px; display:grid; grid-template-columns:1.15fr 1fr; gap:28px; align-items:center }
+  .p-content h3 { font:500 28px/1.12 var(--serif); margin-bottom:10px }
+  .p-content h3 i { color:var(--terracotta) }
+  .p-content p { font:15.5px/1.6 var(--sans); color:var(--ink2) }
+  .p-aside { background:var(--ivory); border:1px solid var(--rule); border-radius:8px; padding:16px; font:13px/1.6 var(--sans); color:var(--ink2) }
+  .p-aside b { display:block; font:600 11px var(--mono); letter-spacing:.09em; text-transform:uppercase; color:var(--terracotta); margin-bottom:6px }
+
+  .sheet-foot { margin-top:44px; padding-top:24px; border-top:1px solid var(--rule); display:flex; justify-content:space-between; font:13px var(--sans); color:var(--dim) }
+  @media (max-width:920px) {
+    .hero-copy, .rear, .front-desk, .p-content { grid-template-columns:1fr }
+    .screen-stage { height:560px }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="bar">
+    <a class="brand" href="#"><i></i>Moonframe</a>
+    <nav>
+      <a class="pill" href="#pillars">v2 Vision</a>
+      <a href="#">Apps</a>
+      <a href="#">Moondata</a>
+      <a href="#">Docs</a>
+      <a href="#">GitHub ↗</a>
+    </nav>
+  </header>
+
+  <section class="hero-copy">
+    <div>
+      <p class="kicker">Moonframe v2 &amp; Meridian · The First Ten Minutes</p>
+      <h1>Pull down a screen. <i>Keep your work.</i></h1>
+    </div>
+    <p>A musician is working on a record sleeve. They pull down the artwork screen, borrow a recording from the studio underneath, leave its controls next to their notes, ask why a button vanished, and undo the layout change without losing a word or a beat.</p>
+  </section>
+
+  <!-- Live Hero Meridian + Replicant Canvas -->
+  <div class="screen-stage" id="s-stage">
+    <div class="rear">
+      <div class="rear-card">
+        <div>
+          <span class="label">Screen 02 · Sound Studio (Rear Layer)</span>
+          <h3>Field Recordings · Gulls.wav</h3>
+          <p style="font-size:13.5px;color:#a8bbd4">Click any bar on the envelope to seek. Both this studio and the detached control in Press Notes follow the same isolated audio peer.</p>
+        </div>
+        <div>
+          <div class="bars" id="s-bars"></div>
+          <div style="display:flex;justify-content:space-between;font:12px var(--mono);color:#8eb8f0">
+            <span id="s-time">0:06 / 0:16</span>
+            <span id="s-play-label">PLAYING · SYSTEM OUTPUT</span>
+          </div>
+        </div>
+      </div>
+      <div class="rear-card">
+        <span class="label">Nested River / Wayland Ready</span>
+        <h3>Real Linux clients beside Moonframe apps</h3>
+        <p style="font-size:13.5px;color:#a8bbd4">The same dependency-free <code>meridian-layout</code> model (M01) powers this live workbench (M02) and a standalone River Wayland session (M03) running real Wayland terminals and apps.</p>
+        <div style="font:11.5px var(--mono);color:var(--tab);padding-top:10px;border-top:1px solid #ffffff1a">Cmd/Ctrl+J cycle · Cmd/Ctrl+K split · Escape cancels drag</div>
+      </div>
+    </div>
+
+    <div class="front" id="s-front">
+      <div class="front-edge" id="s-grip">
+        <span class="grip"></span>
+        <span>Low Tide · Artwork Workbench (Screen 01)</span>
+        <span class="hint">↕ Pull down past halfway to reveal Sound Studio</span>
+      </div>
+      <div class="front-desk">
+        <div class="fwin">
+          <span class="ftab focus">Artwork · Focused</span>
+          <div class="art-proof"><span>Lagoon · Sleeve Proof</span></div>
+          <p style="font-size:12.5px;color:var(--dim)">The yellow tab indicates focus. Pulling down never steals it until you click the rear screen.</p>
+        </div>
+        <div class="fwin">
+          <span class="ftab">Press Notes + Borrowed Control</span>
+          <p style="font:14px/1.5 var(--serif);color:var(--ink2)">“Keep the ocean floor warm under track 2. Borrowed the studio transport right next to the sleeve.”</p>
+          <div class="rep-mini">
+            <div class="row"><b>Gulls.wav</b><span style="font:11px var(--mono);color:var(--teal)" id="s-mini-st">Playing · 0:06</span></div>
+            <div style="display:flex;gap:6px"><button id="s-toggle">Pause</button><button id="s-seek">Jump 0:11</button></div>
+          </div>
+        </div>
+        <div class="fwin">
+          <span class="ftab">v2 Review · Safe Malleability</span>
+          <p style="font-size:12.5px;color:var(--ink2)">Picked row at <code>239 pt</code> → asked <i>Why?</i> → previewed <code>220 pt</code> off-thread → undid layout while keeping every note intact.</p>
+          <div style="margin-top:auto;font:600 11px var(--mono);color:var(--terracotta)">UNDO THE EDIT, NOT THE WORK</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="stage-bar">
+    <button class="on" data-sp="0">Workbench (0%)</button>
+    <button data-sp="48">Split Screens (48%)</button>
+    <button data-sp="85">Sound Studio (85%)</button>
+    <span id="s-read">Drag the top bar above, or click Split</span>
+  </div>
+</div>
+
+<div class="sheet" id="pillars">
+  <div class="wrap">
+    <div class="sheet-head">
+      <h2>Five pillars for <i>personal software.</i></h2>
+      <p>What Moonframe v2 is converging toward — built in the open, verified on real native hosts.</p>
+    </div>
+
+    <div class="deck-list">
+      <article class="p-screen">
+        <div class="p-tabbar"><span class="n hi">PILLAR I</span><span>Inspectable &amp; Safely Malleable</span><span class="where">v2 Tracks 1–8 · on main</span></div>
+        <div class="p-content">
+          <div>
+            <h3>Undo the edit, <i>not the work.</i></h3>
+            <p>Start from any running control and ask why it looks or behaves that way. Separate operating an app from changing it: one <code>ui.declare_action</code> feeds buttons, shortcuts, menus, accessibility, and <code>--agent</code>, while edits preview off-thread, verify every consumer, and undo byte-for-byte without rolling back your drafts or open folders.</p>
+          </div>
+          <div class="p-aside"><b>Proved on GPUI &amp; Rune</b>18/18 live populated Relay trials with zero private conversation-ID leaks, plus full Explorer reject → conflict → approve → selective undo journeys.</div>
+        </div>
+      </article>
+
+      <article class="p-screen">
+        <div class="p-tabbar"><span class="n">PILLAR II</span><span>Composable Apps · moonframe-desktop</span><span class="where">Desktop 01–12 main · 13–14 PR</span></div>
+        <div class="p-content">
+          <div>
+            <h3>Every application is a <i>construction kit.</i></h3>
+            <p>Apps exchange scoped objects and commands without exposing paths. Stage typed references on a shared shelf, choose among live receivers, mount detachable live controls across windows, and restore drafts, tabs, and paused playback cleanly across restarts.</p>
+          </div>
+          <div class="p-aside"><b>BeOS + NeXT lineage</b>Select Breakwater.wav in Cabinet while Pacific.wav keeps playing. Pause from Notes, seek from Player — one supervised process, zero hidden redraws.</div>
+        </div>
+      </article>
+
+      <article class="p-screen">
+        <div class="p-tabbar"><span class="n hi">PILLAR III</span><span>Meridian · Spatial Personal Screens</span><span class="where">M01–M03 · active PRs</span></div>
+        <div class="p-content">
+          <div>
+            <h3>Screens with a <i>physical relationship.</i></h3>
+            <p>Pull down one live workspace to reach another underneath, or hold both open in a split. Powered by a dependency-free Rust model (<code>meridian-layout</code>) that runs identically inside a Moonframe window and as a nested River/Wayland window manager.</p>
+          </div>
+          <div class="p-aside"><b>25.5 ns median hit-test</b>Owns screen stacking, clipping, local coordinates, and explicit focus — creating a window can never steal focus from your work.</div>
+        </div>
+      </article>
+
+      <article class="p-screen">
+        <div class="p-tabbar"><span class="n">PILLAR IV</span><span>Moondata, Studio &amp; Tailor</span><span class="where">on main · /moondata/</span></div>
+        <div class="p-content">
+          <div>
+            <h3>Local-first data &amp; <i>living software.</i></h3>
+            <p>Turn CSVs, SQLite, web APIs, and other Moonframe apps into cached, lineage-traced data sources — describe a custom dashboard once and run it natively forever with zero runtime LLM calls. Let Tailor privately mine local habits into opt-in, one-click improvements.</p>
+          </div>
+          <div class="p-aside"><b>Private by default</b>Moondata keeps rows in local SQLite; Tailor logs message field names only (never content) and requires explicit consent before any agent run.</div>
+        </div>
+      </article>
+
+      <article class="p-screen">
+        <div class="p-tabbar"><span class="n">PILLAR V</span><span>One Editable Layer, Every Native Host</span><span class="where">GPUI · Rune · Swift · Kotlin</span></div>
+        <div class="p-content">
+          <div>
+            <h3>120 Hz native craft <i>across platforms.</i></h3>
+            <p>One sandboxed Luau UI layer drives <b>GPUI 0.3</b> and <b>Rune</b> on desktop, <b>MoonKit</b> (SwiftPM + compiled typed Swift layouts) on Apple platforms, and <b>MoonKotlin</b> on Android — backed by Rust &amp; Wasmtime providers, <code>moonframe-voice-core</code>, and strict 8.33 ms budgets.</p>
+          </div>
+          <div class="p-aside"><b>Measured, never guessed</b>Deferred startup, bounded LRU bytecode caching, native virtual lists (Cabinet vs. Finder study), and zero idle redraws.</div>
+        </div>
+      </article>
+    </div>
+
+    <div class="sheet-foot">
+      <span>Moonframe v2 · Open source (MIT)</span>
+      <span>Mockup 04 · Screens (Meridian-First)</span>
+    </div>
+  </div>
+</div>
+
+<script>
+const bars = document.getElementById("s-bars");
+const heights = [18,26,42,58,48,34,22,40,56,62,46,30,24,44,54,36,20,38,48,28];
+let posIdx = 7, playing = true;
+function renderAudio() {
+  bars.innerHTML = "";
+  heights.forEach((h, idx) => {
+    const el = document.createElement("i");
+    el.style.height = h + "px";
+    if (idx <= posIdx) el.className = "past";
+    el.onclick = () => { posIdx = idx; renderAudio(); };
+    bars.appendChild(el);
+  });
+  const sec = Math.round((posIdx / (heights.length - 1)) * 16);
+  const t = `0:${sec < 10 ? "0" + sec : sec}`;
+  document.getElementById("s-time").textContent = `${t} / 0:16`;
+  document.getElementById("s-play-label").textContent = playing ? "PLAYING · SYSTEM OUTPUT" : "PAUSED · SYSTEM OUTPUT";
+  document.getElementById("s-mini-st").textContent = `${playing ? "Playing" : "Paused"} · ${t}`;
+  document.getElementById("s-toggle").textContent = playing ? "Pause" : "Play";
+}
+document.getElementById("s-toggle").onclick = () => { playing = !playing; renderAudio(); };
+document.getElementById("s-seek").onclick = () => { posIdx = 13; renderAudio(); };
+renderAudio();
+
+const sf = document.getElementById("s-front"), sg = document.getElementById("s-grip"), ss = document.getElementById("s-stage"), sr = document.getElementById("s-read");
+let sOff = 0, sDrag = false, sY = 0, sStart = 0;
+function setS(p) {
+  sOff = Math.max(0, Math.min(86, p));
+  sf.style.transform = `translateY(${sOff}%)`;
+  sr.textContent = sOff < 10 ? "Screen 01 (Artwork) on top · pull down to reveal Studio"
+    : sOff > 70 ? "Screen 02 (Sound Studio) revealed · click waveform bars to seek"
+    : `Split open (${Math.round(sOff)}%) · both screens live`;
+  document.querySelectorAll("[data-sp]").forEach(b => b.classList.toggle("on", Math.abs(+b.dataset.sp - sOff) < 16));
+}
+document.querySelectorAll("[data-sp]").forEach(b => b.onclick = () => setS(+b.dataset.sp));
+sg.onpointerdown = e => { sDrag = true; sY = e.clientY; sStart = sOff; sf.classList.add("drag"); sg.setPointerCapture(e.pointerId); };
+sg.onpointermove = e => { if (!sDrag) return; setS(sStart + ((e.clientY - sY) / ss.clientHeight) * 100); };
+sg.onpointerup = () => { sDrag = false; sf.classList.remove("drag"); };
+</script>
+</body>
+</html>

@@ -207,6 +207,9 @@ return mod {
 		elseif msg == "tools" or msg == "dismiss-tools" then
 			state.picker = msg == "tools" and not state.picker
 			return state
+		elseif type(msg) == "table" and msg.action == "desktop.play" and msg.id == "selection" then
+			state.picker = false
+			return state, { { to = "browser", msg = msg } }
 		elseif msg == "toggle-hidden-menu" then
 			state.picker = false
 			return state, { { to = "browser", msg = "toggle-hidden" } }
@@ -315,6 +318,13 @@ return mod {
 		local tool = tool_for(state.tool)
 		local tool_items: { any } = {}
 		if state.picker then
+			if app.desktop and app.desktop.available and app.desktop.features.playback then
+				table.insert(tool_items, {
+					id = "play", label = "Play with Player", icon = "play",
+					shortcut = "alt-cmd-p", msg = { action = "desktop.play", id = "selection" },
+				})
+				table.insert(tool_items, "separator")
+			end
 			for i, option in TOOLS do
 				if i == 4 then
 					table.insert(tool_items, "separator")

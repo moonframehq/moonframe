@@ -188,3 +188,67 @@ fn layout_reply_is_exact_local_current_and_only_for_its_asker() {
     assert_eq!(reply(&ws, SHELL), miss(SHELL));
     assert_eq!(state(&ws, SHELL).get("opened"), Some(&Data::Integer(0)));
 }
+
+#[test]
+fn pick_report_causal_includes_bounds_clip_style_and_cause_for_authorized_readers() {
+    use crate::{LayoutObservation, SHELL};
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("style.luau"),
+        r#"return style {
+            rules = {
+                [".tree-row:selected"] = { background = "accent/20", color = "accent" },
+            },
+        }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("main.luau"),
+        r#"return mod {
+            init = function() return { on = true } end,
+            update = function(s, msg) if msg == "flip" then s.on = not s.on end end,
+            view = function(s)
+                return ui.row {
+                    class = "tree-row",
+                    selected = s.on,
+                    msg = "flip",
+                    semantic = { action = "pick", id = "row-a" },
+                    ui.text "Title",
+                }
+            end,
+        }"#,
+    )
+    .unwrap();
+    let mut ws = Workspace::open(dir.path(), false);
+    assert!(ws.trace_view(SHELL, true));
+    ws.send(SHELL, SHELL, Data::from("flip"));
+    ws.send(SHELL, SHELL, Data::from("flip"));
+
+    let node = ws.slot(SHELL).unwrap().view().unwrap();
+    let hit = ws.inspector_action(SHELL, node).unwrap();
+    let mut obs = LayoutObservation::from_rects("rune", [0., 0., 220., 24.], [0., 0., 160., 24.]);
+    obs.label_clipped = Some(true);
+    obs.focused = Some(false);
+
+    let pick = PickReport {
+        owner: SHELL,
+        element: "row.tree-row",
+        ..PickReport::default()
+    };
+    let report = ws.pick_report_causal(&pick, None, Some(&hit), Some(&obs));
+    assert!(report.contains("layout (rune):"), "{report}");
+    assert!(report.contains("clipped: right"), "{report}");
+    assert!(report.contains("label clipped"), "{report}");
+    assert!(report.contains("winning style:"), "{report}");
+    assert!(report.contains(".tree-row:selected"), "{report}");
+    assert!(report.contains(&hit.0), "{report}");
+    assert!(report.contains("ancestry:"), "{report}");
+    assert!(report.contains("presentation"), "{report}");
+    assert!(!report.contains("allocated_bounds"), "{report}");
+    assert!(!report.contains("winning_style"), "{report}");
+
+    // Unauthorized stranger receives neither causal provenance nor layout details.
+    let denied = ws.pick_report_causal(&pick, Some("stranger"), Some(&hit), Some(&obs));
+    assert!(!denied.contains("winning style:"), "{denied}");
+    assert!(!denied.contains("layout (rune):"), "{denied}");
+}

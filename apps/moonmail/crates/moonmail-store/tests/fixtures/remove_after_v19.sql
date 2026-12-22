@@ -1,4 +1,8 @@
 DROP TRIGGER IF EXISTS jmap_deletion_arrival;
+DROP TRIGGER IF EXISTS graph_deletion_arrival;
+DROP TRIGGER IF EXISTS gmail_rest_deletion_arrival;
+DROP TRIGGER IF EXISTS gmail_rest_draft_cleanup;
+DROP TRIGGER IF EXISTS gmail_rest_draft_account_change;
 DROP TRIGGER invalidate_discarded_keyword;
 DROP TRIGGER invalidate_imap_checkpoint;
 ALTER TABLE mailboxes DROP COLUMN highest_modseq;

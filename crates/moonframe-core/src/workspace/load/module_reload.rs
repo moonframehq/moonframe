@@ -45,6 +45,7 @@ impl Workspace {
                 if let Some(error) = next.load_error.take().or(next.view_error.take()) {
                     slot.load_error = Some(error);
                 } else {
+                    slot.stop_desktop_preview();
                     next.saved = slot.saved.take();
                     *slot = next;
                     installed.push(key);

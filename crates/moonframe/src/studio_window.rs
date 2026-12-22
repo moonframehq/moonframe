@@ -10,6 +10,9 @@ mod project;
 #[path = "../examples/live_studio/review.rs"]
 pub(crate) mod review;
 
+#[path = "../examples/live_explorer/mod.rs"]
+pub(crate) mod journey;
+
 use {
     crate::{
         Moonframe,
@@ -51,6 +54,17 @@ impl Screen {
         let studio = host::Studio::new(reviewer, None);
         let mut providers = Natives::new();
         providers.insert("studio".into(), Arc::new(move || Box::new(studio.clone())));
+        Self::launch(project, providers, agent, dest, (1280., 840.))
+    }
+
+    fn launch(
+        project: TempDir,
+        providers: Natives,
+        agent: moonframe_providers::window_agent::WindowAgent,
+        dest: PathBuf,
+        dimensions: (f32, f32),
+    ) -> Self {
+        let root = project.path().canonicalize().unwrap();
         let launch = Moonframe::new("live-studio").window_agent(agent);
         let mut cx = HeadlessAppContext::with_platform(
             crate::render_entry::window::text_system(),
@@ -90,7 +104,7 @@ impl Screen {
         });
         let mut entity = None;
         let handle = cx
-            .open_window(size(px(1280.), px(840.)), |win, cx| {
+            .open_window(size(px(dimensions.0), px(dimensions.1)), |win, cx| {
                 let app =
                     cx.new(|cx| MoonframeApp::new(ws, chrome, folders, backends, views, win, cx));
                 entity = Some(app.clone());
@@ -232,13 +246,19 @@ impl Screen {
     }
 
     fn approve(&mut self, phase: &str, component: &str) {
+        self.watch(component, |screen| {
+            screen.click(1180., 810.);
+            screen.phase(phase);
+        })
+    }
+
+    fn watch(&mut self, component: &str, trigger: impl FnOnce(&mut Self)) {
         // Test windows disable automatic filesystem watching.
         let source = self.project.path().canonicalize().unwrap().join(component);
         let (events, mut reloads) = self.cx.update_entity(&self.entity, |app, cx| {
             app.watch_source_reload(source.clone(), cx).unwrap()
         });
-        self.click(1180., 810.);
-        self.phase(phase);
+        trigger(self);
         let deadline = Instant::now() + Duration::from_secs(5);
         while events
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
@@ -470,4 +490,107 @@ fn inbox_open_cost() {
         }
         eprintln!("inbox_open,{i},{row},{us}");
     }
+}
+
+#[test]
+#[ignore = "manual GPU capture, set MOONFRAME_STUDIO_SHOTS to an empty directory"]
+fn live_files_review() {
+    let project = journey::stage().unwrap();
+    let connected = std::env::var_os("MOONFRAME_EXPLORER_STDIO").is_some_and(|v| v == "1");
+    let (agent, review) = journey::connect(project.path().canonicalize().unwrap(), connected);
+    let mut providers = Natives::new();
+    providers.insert("files".into(), Arc::new(|| Box::new(journey::Files)));
+    providers.insert("review".into(), Arc::new(move || Box::new(review.clone())));
+    let mut screen = Screen::launch(
+        project,
+        providers,
+        agent,
+        PathBuf::from(std::env::var_os("MOONFRAME_STUDIO_SHOTS").unwrap()),
+        (920., 540.),
+    );
+    let phase = |s: &mut Screen, p: &str| {
+        s.wait(p, |v| {
+            assert_ne!(v["reply"]["phase"], "error", "{v}");
+            v["reply"]["phase"] == p && v["pending"] != true
+        });
+        eprintln!("live_files {p} {}", s.state()["reply"]);
+        let state = s.state();
+        let reply = &state["reply"];
+        if p == "preview" {
+            let reverse = reply["reverse"] == true;
+            let row = &reply["sample"][1];
+            assert_eq!(row["width"], 239);
+            assert_eq!(row["before"]["detail"] == "12 KB", reverse);
+            assert_eq!(row["after"]["detail"] == "12 KB", !reverse);
+            let minimum = reply["next"].as_u64().unwrap();
+            assert_eq!(
+                reply["sample"][0]["after"]["detail"] == "12 KB",
+                minimum <= 210
+            );
+            assert_eq!(reply["sample"][2]["after"]["detail"], "12 KB");
+            s.capture(if reverse {
+                "inverse"
+            } else {
+                "preview"
+            });
+        } else {
+            s.capture(p);
+        }
+    };
+    screen.live_detail("main.rs", "12 KB", false);
+    screen.capture("start");
+    screen.click(70., 152.);
+    screen.click(450., 128.);
+    phase(&mut screen, "explain");
+    let state = screen.state();
+    assert_eq!(state["reply"]["width"], 239);
+    assert_eq!(state["reply"]["minimum"], 240);
+    assert!(state["reply"].get("ticket").is_none());
+    let request = |s: &mut Screen| {
+        s.click(318., 128.);
+        if !connected {
+            phase(s, "inspect");
+            s.click(350., 269.);
+        }
+        phase(s, "preview");
+    };
+    let decision_y = if connected {
+        440.
+    } else {
+        430.
+    };
+    request(&mut screen);
+    screen.click(391., decision_y);
+    phase(&mut screen, "rejected");
+    request(&mut screen);
+    let approve = |s: &mut Screen, expected: &str| {
+        s.watch("mods/explorer/main.luau", |s| {
+            s.click(310., decision_y);
+            phase(s, expected);
+        });
+    };
+    approve(&mut screen, "applied");
+    screen.live_detail("main.rs", "12 KB", true);
+    screen.click(60., 105.);
+    screen.click(60., 153.);
+    screen.click(65., 128.);
+    screen.capture("work");
+    screen.click(450., 128.);
+    phase(&mut screen, "preview");
+    approve(&mut screen, "undone");
+    screen.live_detail("main.rs", "12 KB", false);
+    screen.capture("restored");
+    screen.cx.read_entity(&screen.entity, |app, _| {
+        let state = to_json(
+            &app.workspace
+                .slot("explorer#files")
+                .unwrap()
+                .state()
+                .unwrap()
+                .unwrap(),
+        );
+        assert_eq!(state["open"]["docs"], true);
+        assert_eq!(state["open"]["tests"], true);
+        assert_eq!(state["selected"], "docs/notes.txt");
+    });
 }

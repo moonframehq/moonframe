@@ -103,7 +103,7 @@ fn bundled_logos_are_named_and_others_left_out() {
     assert_eq!(publish::icon("openrouter", None), None);
     assert_eq!(
         publish::icon("kimi", Some("icons/providers/kimi.svg")),
-        None
+        Some("agent-kimi")
     );
 }
 

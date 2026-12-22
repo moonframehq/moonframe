@@ -40,6 +40,7 @@ pub mod bindings {
     wit_bindgen::generate!({ path: "../../wit/provider.wit", world: "stateful-provider", pub_export_macro: true });
 }
 
+pub mod desktop;
 mod host;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native;

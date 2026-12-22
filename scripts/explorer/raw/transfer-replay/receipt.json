@@ -1,0 +1,898 @@
+{
+  "cases": [
+    {
+      "core": {
+        "loaded": {
+          "base": "30c156c84556966a",
+          "cause": "module reloaded",
+          "decision": {
+            "comparison": "<",
+            "feature": "time_inline",
+            "input": "measured",
+            "minimum": 280,
+            "owner_line": 155,
+            "parent": "body-column",
+            "shown": false,
+            "width": 260
+          },
+          "full_tree_equal": true,
+          "revision": "3c769eadddd8f680"
+        },
+        "measure": {
+          "from": "27754a873852a4d2",
+          "pane": 260,
+          "paneWidth": 260,
+          "probe": [
+            1
+          ],
+          "to": "30c156c84556966a"
+        },
+        "pick": {
+          "cause": "message delivered to update",
+          "decision": {
+            "comparison": ">=",
+            "feature": "time_inline",
+            "input": "measured",
+            "minimum": 0,
+            "owner_line": 155,
+            "parent": "name-row",
+            "shown": true,
+            "width": 260
+          },
+          "path": [
+            0,
+            1,
+            0,
+            1
+          ],
+          "revision": "30c156c84556966a"
+        },
+        "preview": {
+          "base": "30c156c84556966a",
+          "decision": {
+            "comparison": "<",
+            "feature": "time_inline",
+            "input": "measured",
+            "minimum": 280,
+            "owner_line": 155,
+            "parent": "body-column",
+            "shown": false,
+            "width": 260
+          },
+          "inert": true
+        },
+        "search_probe": {
+          "delivered": 0,
+          "from": "3c769eadddd8f680",
+          "intercepted": 1
+        },
+        "unmeasured": {
+          "decision": {
+            "comparison": null,
+            "feature": "time_inline",
+            "input": "unknown",
+            "minimum": 0,
+            "owner_line": 155,
+            "parent": "name-row",
+            "shown": true,
+            "width": null
+          },
+          "revision": "27754a873852a4d2"
+        }
+      },
+      "observed": [
+        {
+          "host": "GPUI",
+          "inspection": false,
+          "loaded": {
+            "base": "19494f0bab534968",
+            "cause": "message delivered to update",
+            "draw": 15,
+            "name": [
+              58.0,
+              26.0,
+              22.5
+            ],
+            "revision": "b34f95767d9666e8",
+            "time": [
+              58.0,
+              24.5,
+              185.0,
+              19.5
+            ]
+          },
+          "pick": {
+            "cause": "message delivered to update",
+            "draw": 10,
+            "path": [
+              0,
+              1,
+              0,
+              1
+            ],
+            "point": [
+              70.0,
+              210.0
+            ],
+            "revision": "19494f0bab534968",
+            "width": 260
+          },
+          "preview": {
+            "base": "19494f0bab534968",
+            "draw": 5,
+            "name": [
+              58.0,
+              26.0,
+              22.5
+            ],
+            "time": [
+              58.0,
+              24.5,
+              185.0,
+              19.5
+            ]
+          }
+        },
+        {
+          "host": "GPUI",
+          "inspection": true,
+          "loaded": {
+            "base": "6cac550255604f4a",
+            "cause": "message delivered to update",
+            "draw": 15,
+            "name": [
+              58.0,
+              26.0,
+              22.5
+            ],
+            "revision": "bef9e5211e0194d4",
+            "time": [
+              58.0,
+              24.5,
+              185.0,
+              19.5
+            ]
+          },
+          "pick": {
+            "cause": "message delivered to update",
+            "draw": 10,
+            "path": [
+              0,
+              1,
+              0,
+              1
+            ],
+            "point": [
+              70.0,
+              210.0
+            ],
+            "revision": "6cac550255604f4a",
+            "width": 260
+          },
+          "preview": {
+            "base": "6cac550255604f4a",
+            "draw": 5,
+            "name": [
+              58.0,
+              26.0,
+              22.5
+            ],
+            "time": [
+              58.0,
+              24.5,
+              185.0,
+              19.5
+            ]
+          }
+        },
+        {
+          "host": "Rune",
+          "inspection": false,
+          "loaded": {
+            "base": "f45b4492b9201b7e",
+            "cause": "module reloaded",
+            "draw": 7,
+            "name": [
+              58.0,
+              26.0,
+              23.0
+            ],
+            "revision": "be46b9a506e25b28",
+            "time": [
+              58.0,
+              25.0,
+              185.0,
+              20.0
+            ]
+          },
+          "pick": {
+            "cause": "message delivered to update",
+            "draw": 4,
+            "path": [
+              0,
+              1,
+              0,
+              1
+            ],
+            "point": [
+              70.0,
+              210.0
+            ],
+            "revision": "f45b4492b9201b7e",
+            "width": 260
+          },
+          "preview": {
+            "base": "f45b4492b9201b7e",
+            "draw": 1,
+            "name": [
+              58.0,
+              26.0,
+              23.0
+            ],
+            "time": [
+              58.0,
+              25.0,
+              185.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "host": "Rune",
+          "inspection": true,
+          "loaded": {
+            "base": "d909651967115c76",
+            "cause": "module reloaded",
+            "draw": 6,
+            "name": [
+              58.0,
+              26.0,
+              23.0
+            ],
+            "revision": "9a6f5e803c05136f",
+            "time": [
+              58.0,
+              25.0,
+              185.0,
+              20.0
+            ]
+          },
+          "pick": {
+            "cause": "message delivered to update",
+            "draw": 4,
+            "path": [
+              0,
+              1,
+              0,
+              1
+            ],
+            "point": [
+              70.0,
+              210.0
+            ],
+            "revision": "d909651967115c76",
+            "width": 260
+          },
+          "preview": {
+            "base": "d909651967115c76",
+            "draw": 1,
+            "name": [
+              58.0,
+              26.0,
+              23.0
+            ],
+            "time": [
+              58.0,
+              25.0,
+              185.0,
+              20.0
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "core": {
+        "loaded": {
+          "base": "389a86330f7339d2",
+          "cause": "module reloaded",
+          "decision": {
+            "comparison": ">=",
+            "feature": "time_inline",
+            "input": "measured",
+            "minimum": 280,
+            "owner_line": 155,
+            "parent": "name-row",
+            "shown": true,
+            "width": 280
+          },
+          "full_tree_equal": true,
+          "revision": "f1203e4dbc1b4225"
+        },
+        "measure": {
+          "from": "bd43f9ec0c77698a",
+          "pane": 280,
+          "paneWidth": 280,
+          "probe": [
+            1
+          ],
+          "to": "389a86330f7339d2"
+        },
+        "pick": {
+          "cause": "message delivered to update",
+          "decision": {
+            "comparison": ">=",
+            "feature": "time_inline",
+            "input": "measured",
+            "minimum": 0,
+            "owner_line": 155,
+            "parent": "name-row",
+            "shown": true,
+            "width": 280
+          },
+          "path": [
+            0,
+            1,
+            0,
+            1
+          ],
+          "revision": "389a86330f7339d2"
+        },
+        "preview": {
+          "base": "389a86330f7339d2",
+          "decision": {
+            "comparison": ">=",
+            "feature": "time_inline",
+            "input": "measured",
+            "minimum": 280,
+            "owner_line": 155,
+            "parent": "name-row",
+            "shown": true,
+            "width": 280
+          },
+          "inert": true
+        },
+        "search_probe": {
+          "delivered": 0,
+          "from": "f1203e4dbc1b4225",
+          "intercepted": 1
+        },
+        "unmeasured": {
+          "decision": {
+            "comparison": null,
+            "feature": "time_inline",
+            "input": "unknown",
+            "minimum": 0,
+            "owner_line": 155,
+            "parent": "name-row",
+            "shown": true,
+            "width": null
+          },
+          "revision": "bd43f9ec0c77698a"
+        }
+      },
+      "observed": [
+        {
+          "host": "GPUI",
+          "inspection": false,
+          "loaded": {
+            "base": "f6ef3464625a4e8e",
+            "cause": "message delivered to update",
+            "draw": 15,
+            "name": [
+              58.0,
+              26.0,
+              22.5
+            ],
+            "revision": "674678a853cd6d24",
+            "time": [
+              234.0,
+              1.5,
+              29.0,
+              19.5
+            ]
+          },
+          "pick": {
+            "cause": "message delivered to update",
+            "draw": 10,
+            "path": [
+              0,
+              1,
+              0,
+              1
+            ],
+            "point": [
+              70.0,
+              210.0
+            ],
+            "revision": "f6ef3464625a4e8e",
+            "width": 280
+          },
+          "preview": {
+            "base": "f6ef3464625a4e8e",
+            "draw": 5,
+            "name": [
+              58.0,
+              26.0,
+              22.5
+            ],
+            "time": [
+              234.0,
+              1.5,
+              29.0,
+              19.5
+            ]
+          }
+        },
+        {
+          "host": "GPUI",
+          "inspection": true,
+          "loaded": {
+            "base": "0aa6bd23ba377353",
+            "cause": "message delivered to update",
+            "draw": 15,
+            "name": [
+              58.0,
+              26.0,
+              22.5
+            ],
+            "revision": "efbf1edfbfb104ce",
+            "time": [
+              234.0,
+              1.5,
+              29.0,
+              19.5
+            ]
+          },
+          "pick": {
+            "cause": "message delivered to update",
+            "draw": 10,
+            "path": [
+              0,
+              1,
+              0,
+              1
+            ],
+            "point": [
+              70.0,
+              210.0
+            ],
+            "revision": "0aa6bd23ba377353",
+            "width": 280
+          },
+          "preview": {
+            "base": "0aa6bd23ba377353",
+            "draw": 5,
+            "name": [
+              58.0,
+              26.0,
+              22.5
+            ],
+            "time": [
+              234.0,
+              1.5,
+              29.0,
+              19.5
+            ]
+          }
+        },
+        {
+          "host": "Rune",
+          "inspection": false,
+          "loaded": {
+            "base": "6437f93d79150f70",
+            "cause": "module reloaded",
+            "draw": 6,
+            "name": [
+              58.0,
+              26.0,
+              23.0
+            ],
+            "revision": "fd0d77b5d0ee07f7",
+            "time": [
+              237.0,
+              1.5,
+              26.0,
+              20.0
+            ]
+          },
+          "pick": {
+            "cause": "message delivered to update",
+            "draw": 4,
+            "path": [
+              0,
+              1,
+              0,
+              1
+            ],
+            "point": [
+              70.0,
+              210.0
+            ],
+            "revision": "6437f93d79150f70",
+            "width": 280
+          },
+          "preview": {
+            "base": "6437f93d79150f70",
+            "draw": 1,
+            "name": [
+              58.0,
+              26.0,
+              23.0
+            ],
+            "time": [
+              237.0,
+              1.5,
+              26.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "host": "Rune",
+          "inspection": true,
+          "loaded": {
+            "base": "8b637961f523cdab",
+            "cause": "module reloaded",
+            "draw": 6,
+            "name": [
+              58.0,
+              26.0,
+              23.0
+            ],
+            "revision": "0e1ae6028b2da54d",
+            "time": [
+              237.0,
+              1.5,
+              26.0,
+              20.0
+            ]
+          },
+          "pick": {
+            "cause": "message delivered to update",
+            "draw": 4,
+            "path": [
+              0,
+              1,
+              0,
+              1
+            ],
+            "point": [
+              70.0,
+              210.0
+            ],
+            "revision": "8b637961f523cdab",
+            "width": 280
+          },
+          "preview": {
+            "base": "8b637961f523cdab",
+            "draw": 1,
+            "name": [
+              58.0,
+              26.0,
+              23.0
+            ],
+            "time": [
+              237.0,
+              1.5,
+              26.0,
+              20.0
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "core": {
+        "loaded": {
+          "base": "220aef3102c32b0b",
+          "cause": "module reloaded",
+          "decision": {
+            "comparison": ">=",
+            "feature": "time_inline",
+            "input": "measured",
+            "minimum": 280,
+            "owner_line": 155,
+            "parent": "name-row",
+            "shown": true,
+            "width": 320
+          },
+          "full_tree_equal": true,
+          "revision": "87cf59290004d409"
+        },
+        "measure": {
+          "from": "dbfaa7176f77d26c",
+          "pane": 320,
+          "paneWidth": 320,
+          "probe": [
+            1
+          ],
+          "to": "220aef3102c32b0b"
+        },
+        "pick": {
+          "cause": "message delivered to update",
+          "decision": {
+            "comparison": ">=",
+            "feature": "time_inline",
+            "input": "measured",
+            "minimum": 0,
+            "owner_line": 155,
+            "parent": "name-row",
+            "shown": true,
+            "width": 320
+          },
+          "path": [
+            0,
+            1,
+            0,
+            1
+          ],
+          "revision": "220aef3102c32b0b"
+        },
+        "preview": {
+          "base": "220aef3102c32b0b",
+          "decision": {
+            "comparison": ">=",
+            "feature": "time_inline",
+            "input": "measured",
+            "minimum": 280,
+            "owner_line": 155,
+            "parent": "name-row",
+            "shown": true,
+            "width": 320
+          },
+          "inert": true
+        },
+        "search_probe": {
+          "delivered": 0,
+          "from": "87cf59290004d409",
+          "intercepted": 1
+        },
+        "unmeasured": {
+          "decision": {
+            "comparison": null,
+            "feature": "time_inline",
+            "input": "unknown",
+            "minimum": 0,
+            "owner_line": 155,
+            "parent": "name-row",
+            "shown": true,
+            "width": null
+          },
+          "revision": "dbfaa7176f77d26c"
+        }
+      },
+      "observed": [
+        {
+          "host": "GPUI",
+          "inspection": false,
+          "loaded": {
+            "base": "69ab735327aa4f8e",
+            "cause": "message delivered to update",
+            "draw": 15,
+            "name": [
+              58.0,
+              26.0,
+              22.5
+            ],
+            "revision": "f144d4eb52c04353",
+            "time": [
+              274.0,
+              1.5,
+              29.0,
+              19.5
+            ]
+          },
+          "pick": {
+            "cause": "message delivered to update",
+            "draw": 10,
+            "path": [
+              0,
+              1,
+              0,
+              1
+            ],
+            "point": [
+              70.0,
+              210.0
+            ],
+            "revision": "69ab735327aa4f8e",
+            "width": 320
+          },
+          "preview": {
+            "base": "69ab735327aa4f8e",
+            "draw": 5,
+            "name": [
+              58.0,
+              26.0,
+              22.5
+            ],
+            "time": [
+              274.0,
+              1.5,
+              29.0,
+              19.5
+            ]
+          }
+        },
+        {
+          "host": "GPUI",
+          "inspection": true,
+          "loaded": {
+            "base": "7ad97060af95f71e",
+            "cause": "message delivered to update",
+            "draw": 15,
+            "name": [
+              58.0,
+              26.0,
+              22.5
+            ],
+            "revision": "9d5421ef9432dc2f",
+            "time": [
+              274.0,
+              1.5,
+              29.0,
+              19.5
+            ]
+          },
+          "pick": {
+            "cause": "message delivered to update",
+            "draw": 10,
+            "path": [
+              0,
+              1,
+              0,
+              1
+            ],
+            "point": [
+              70.0,
+              210.0
+            ],
+            "revision": "7ad97060af95f71e",
+            "width": 320
+          },
+          "preview": {
+            "base": "7ad97060af95f71e",
+            "draw": 5,
+            "name": [
+              58.0,
+              26.0,
+              22.5
+            ],
+            "time": [
+              274.0,
+              1.5,
+              29.0,
+              19.5
+            ]
+          }
+        },
+        {
+          "host": "Rune",
+          "inspection": false,
+          "loaded": {
+            "base": "73c5a0c9ac6909ae",
+            "cause": "module reloaded",
+            "draw": 7,
+            "name": [
+              58.0,
+              26.0,
+              23.0
+            ],
+            "revision": "325fe8741140fd5a",
+            "time": [
+              277.0,
+              1.5,
+              26.0,
+              20.0
+            ]
+          },
+          "pick": {
+            "cause": "message delivered to update",
+            "draw": 4,
+            "path": [
+              0,
+              1,
+              0,
+              1
+            ],
+            "point": [
+              70.0,
+              210.0
+            ],
+            "revision": "73c5a0c9ac6909ae",
+            "width": 320
+          },
+          "preview": {
+            "base": "73c5a0c9ac6909ae",
+            "draw": 1,
+            "name": [
+              58.0,
+              26.0,
+              23.0
+            ],
+            "time": [
+              277.0,
+              1.5,
+              26.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "host": "Rune",
+          "inspection": true,
+          "loaded": {
+            "base": "b84345d030fa0185",
+            "cause": "module reloaded",
+            "draw": 6,
+            "name": [
+              58.0,
+              26.0,
+              23.0
+            ],
+            "revision": "d4975d25e315e7df",
+            "time": [
+              277.0,
+              1.5,
+              26.0,
+              20.0
+            ]
+          },
+          "pick": {
+            "cause": "message delivered to update",
+            "draw": 4,
+            "path": [
+              0,
+              1,
+              0,
+              1
+            ],
+            "point": [
+              70.0,
+              210.0
+            ],
+            "revision": "b84345d030fa0185",
+            "width": 320
+          },
+          "preview": {
+            "base": "b84345d030fa0185",
+            "draw": 1,
+            "name": [
+              58.0,
+              26.0,
+              23.0
+            ],
+            "time": [
+              277.0,
+              1.5,
+              26.0,
+              20.0
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "format": "relay-synthetic-v1",
+  "sources": {
+    "avatar": "c717f4ca785b188c3a97c18664d8fc66c29582ad0990ca8e30dd21651c4179c5",
+    "conversation-list": "dbc7e2a52bf22505dd7f72bdbb6921850cdadbb87e886d013480ea79bbb2c1ac",
+    "count-bubble": "1d3056358482d95ff097c7b1e1349fc441e23aa3044bb8cdc289f5f82a39b8e2",
+    "fixture": "a29b0f76c1052e11f603b8f7b4a44262117fdde5daf09eeeab191010a4ed77ae",
+    "kbd": "3c654512516076407ef0604b94b750944738a9f37e1c2a00095163d672dd7c2e",
+    "pill-tabs": "d1248c4646dafba5bc13bd71ebe8fb2363fa34b5beffb103d03d8dabb4430c85",
+    "prelude": "95b0abef7d05317467f76a95f12d286079ce0d0da867e11f28e0fd0c9c3442cd",
+    "search-field": "57252aa91ec42cf0601d541165b55cebe8cc89dcc5b980ff3d341b7e039a0cd1",
+    "sidebar": "c8d1f114fab793d41109d22af7947da5f6a6e04a06e2f3298138c69dee32a5bc",
+    "style": "a014d0bdd1810fc298209614e31e8ca170d4c609c3b62bd77e553bb0feb41960"
+  },
+  "unknown": [
+    "winning_style",
+    "full_measurement_payload",
+    "post_reload_update_message",
+    "native_event_delivery",
+    "presentation",
+    "provider_result"
+  ]
+}

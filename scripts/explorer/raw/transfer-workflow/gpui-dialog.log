@@ -1,0 +1,37 @@
+    Blocking waiting for file lock on build directory
+   Compiling moonframe v1.10.0 (~/.herdr/worktrees/moonframe/worktree-green-meadow-3fab/crates/moonframe)
+    Finished `test` profile [unoptimized] target(s) in 13.90s
+     Running unittests src/lib.rs (target/debug/build/moonframe/4115900a41ef93d6/out/moonframe-4115900a41ef93d6)
+
+running 1 test
+test e2e::relay::private_layout_transfer ... visible_hit,GPUI,draw=5,point=(70,210),miss_rejected=true
+transfer_discovery,{"revision":"16787d22116ffeda","offer":{"method":"propose_site","mode":"apply","field":"threshold","site":"time_inline","next":280,"choices":["threshold"],"intents":{"threshold":"Move time below the name under 280 points"},"request":"Keep the time visible in a narrow sidebar"},"layout":{"feature":"time_inline","width":260.0,"minimum":0,"shown":true,"input":"measured","comparison":">="},"permission":"none"}
+relay,GPUI,260,false,preview,draw=5,name=[58.0, 212.5, 26.0, 22.5],time=[58.0, 237.0, 185.0, 19.5]
+relay_ax,GPUI,preview,[("Button", "user-plus", false), ("Window", "", false)]
+relay,GPUI,280,false,preview,draw=5,name=[58.0, 191.0, 26.0, 22.5],time=[234.0, 192.5, 29.0, 19.5]
+relay_ax,GPUI,preview,[("Button", "user-plus", false), ("Window", "", false)]
+relay,GPUI,320,false,preview,draw=5,name=[58.0, 191.0, 26.0, 22.5],time=[274.0, 192.5, 29.0, 19.5]
+relay_ax,GPUI,preview,[("Button", "user-plus", false), ("Window", "", false)]
+transfer_review,step=reject,scripted=true,consumers=3,activation=false
+visible_hit,GPUI,draw=11,point=(70,210),miss_rejected=true
+transfer_discovery,{"revision":"dbd70631426044bd","offer":{"method":"propose_site","mode":"apply","field":"threshold","site":"time_inline","next":280,"choices":["threshold"],"intents":{"threshold":"Move time below the name under 280 points"},"request":"Keep the time visible in a narrow sidebar"},"layout":{"feature":"time_inline","width":260.0,"minimum":0,"shown":true,"input":"measured","comparison":">="},"permission":"none"}
+relay,GPUI,260,false,preview,draw=5,name=[58.0, 212.5, 26.0, 22.5],time=[58.0, 237.0, 185.0, 19.5]
+relay_ax,GPUI,preview,[("Button", "user-plus", false), ("Window", "", false)]
+relay,GPUI,280,false,preview,draw=5,name=[58.0, 191.0, 26.0, 22.5],time=[234.0, 192.5, 29.0, 19.5]
+relay_ax,GPUI,preview,[("Button", "user-plus", false), ("Window", "", false)]
+relay,GPUI,320,false,preview,draw=5,name=[58.0, 191.0, 26.0, 22.5],time=[274.0, 192.5, 29.0, 19.5]
+relay_ax,GPUI,preview,[("Button", "user-plus", false), ("Window", "", false)]
+
+thread 'e2e::relay::private_layout_transfer' (597708918) panicked at crates/moonframe/src/e2e/relay_shared.rs:809:101:
+called `Result::unwrap()` on an `Err` value: Stale
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    e2e::relay::private_layout_transfer
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 780 filtered out; finished in 0.62s
+
+error: test failed, to rerun pass `-p moonframe --lib`

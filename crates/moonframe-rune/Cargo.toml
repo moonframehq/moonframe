@@ -12,6 +12,7 @@ version.workspace      = true
 workspace = true
 
 [features]
+desktop = ["moonframe-providers/desktop"]
 # As `moonframe/chat-ui` and its sub-features, for the shared `embed.rs`.
 chat-ui = [
   # keep-sorted start

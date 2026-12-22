@@ -204,6 +204,49 @@ fn round_trip(
 }
 
 #[test]
+fn exact_public_request_is_opt_in_and_does_not_replace_the_receipt_intent() {
+    let (_dir, ws) = project();
+    let request = "Keep time visible";
+    for invalid in ["", " title", "a\nb", &"x".repeat(97)] {
+        assert!(offer().with_request(invalid).is_err());
+    }
+    let (mut session, peer) = open(&ws, offer());
+    assert!(matches!(
+        client::propose(request, exchange(&ws, &mut session, &peer)),
+        Err(client::Error::NoMatch)
+    ));
+    let grant = offer().with_request(request).unwrap();
+    let (mut session, peer) = open(&ws, grant);
+    for unmatched in [
+        "Keep time",
+        "Keep  time visible",
+        "Keep time visible please",
+    ] {
+        assert!(matches!(
+            client::propose(unmatched, exchange(&ws, &mut session, &peer)),
+            Err(client::Error::NoMatch)
+        ));
+    }
+    let proposal =
+        client::propose(" KEEP time visible ", exchange(&ws, &mut session, &peer)).unwrap();
+    let site = &proposal.description["edit_site"];
+    assert_eq!(site["request"], request);
+    assert_eq!(site["intents"]["threshold"], INTENT);
+    let job = session.prepare(&ws).unwrap();
+    let checked = thread::spawn(move || job.run_inert(|_, _, _| Ok(())))
+        .join()
+        .unwrap()
+        .unwrap();
+    let preview = session.finish(&ws, checked).unwrap();
+    preview.take_inert_workspace(&ws, 1).unwrap();
+    assert_eq!(
+        preview.take_all_inert_workspaces(&ws).err(),
+        Some(CaptureError::Missing)
+    );
+    assert!(preview.inert_view(0).is_some());
+}
+
+#[test]
 fn fresh_clients_discover_request_and_verify_both_directions() {
     let (dir, mut ws) = project();
     let inverse = round_trip(&mut ws, dir.path(), offer(), false).unwrap();

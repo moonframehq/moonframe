@@ -7,15 +7,15 @@ nightly_toolchain := "nightly-2026-06-20"
 
 # Browse your archive (a `msgvault serve` daemon, else $MSGVAULT_HOME or ~/.msgvault).
 run *args:
-    cargo run --release -- {{args}}
+    cargo run --release -p msgvault-moonframe -- {{args}}
 
 # Open msgvault-core's generated demo archive instead of yours.
 demo:
-    MSGVAULT_DEMO=1 cargo run --release
+    MSGVAULT_DEMO=1 cargo run --release -p msgvault-moonframe
 
 # Load the app headlessly: every mod, component and provider, without a window.
 check:
-    MSGVAULT_DEMO=1 cargo run --locked -- --check
+    MSGVAULT_DEMO=1 cargo run --locked -p msgvault-moonframe -- --check
 
 # Write a synthetic archive (real msgvault schema) into DIR.
 fixture dir="demo-archive":
@@ -34,26 +34,26 @@ format-check:
 # What CI runs.
 ci: format-check
     cargo fetch --locked
-    cargo clippy --locked --workspace --all-targets -- -D warnings
-    cargo test --locked --workspace
+    cargo clippy --locked -p 'msgvault*' --all-targets -- -D warnings
+    cargo test --locked -p 'msgvault*'
     just check
 
 # Licenses, advisories, bans and sources.
 deny:
-    cargo deny check
+    cargo deny --manifest-path ../../Cargo.toml check
 
 # Audit the GitHub workflows (zizmor, actionlint) and the dependency graph
 # (cargo-deny) as CI does.
 audit:
     zizmor ../../.github/
     actionlint
-    cargo deny check advisories bans licenses sources
+    cargo deny --manifest-path ../../Cargo.toml check advisories bans licenses sources
 
 # Build this Mac's release packages, unsigned, as ../../.github/workflows/products.yml
 # does: msgvault.app and its disk image in target/dist.
 package-macos out="target/dist":
-    cargo build --locked --release
-    scripts/release/package-macos.sh {{out}} target/release/msgvault-moonframe
+    cargo build --locked --release -p msgvault-moonframe
+    scripts/release/package-macos.sh {{out}} ../../target/release/msgvault-moonframe
 
 # Render the app icon (assets/icon.png, app/icon.png) from assets/icon.svg.
 icon:

@@ -449,6 +449,9 @@ export type StackProps = {
 	force: Data,
 	-- Sent when files are dropped on it from another app, with `paths`
 	-- (and `x`, `y`). Dropped pictures may then show in this mod's `ui.image`.
+	-- The reserved { desktop_command = "audio.play-object" } target instead
+	-- keeps paths native. Only the configured Player root can use it, without
+	-- `to`, when app.desktop.features.drop_playback is true.
 	drop: Data,
 	-- Dragging it carries this data to a row or column with `accept`: a
 	-- card to another column, a row to another place in its list. A box of
@@ -726,6 +729,7 @@ type IconNameA =
 	| "activity"
 	| "ad"
 	| "agent-amp"
+	| "agent-antigravity"
 	| "agent-claude"
 	| "agent-codex"
 	| "agent-copilot"
@@ -733,8 +737,11 @@ type IconNameA =
 	| "agent-droid"
 	| "agent-gemini"
 	| "agent-grok"
+	| "agent-kimi"
 	| "agent-kiro"
+	| "agent-muse"
 	| "agent-opencode"
+	| "agent-pi"
 	| "agent-qwen"
 	| "air-vent"
 	| "airplay"
@@ -3092,6 +3099,28 @@ export type DiagramProps = {
 	[string]: any,
 }
 
+-- `ui.html` (the `html` feature): an HTML document laid out by litehtml
+-- off the UI thread. No JavaScript, no network (only `data:` images show),
+-- no outside stylesheets; over 2 MiB or nested too deep it shows as plain
+-- text. `http` and `https` links open in the browser; any other (`note:`,
+-- `mailto:`, an app's own scheme) is the `link` message with `url` added.
+export type HtmlProps = {
+	id: string?,
+	class: Class?,
+	style: Style?,
+	-- The document, or a fragment of one.
+	html: string,
+	-- A font family, else the theme's.
+	font: string?,
+	-- The text size in pixels, else 14.
+	size: number?,
+	-- Dark or light whatever the theme; the document's
+	-- `prefers-color-scheme` follows it.
+	dark: boolean?,
+	-- Sent with `url` added when a link that is not a web page is clicked.
+	link: Data,
+}
+
 -- An edit document for `ui.tracks` (moonframe-edit; the format is in
 -- plans/cutaway.md). Times are seconds.
 export type EditClip = {
@@ -3168,6 +3197,24 @@ export type ViewProps = {
 	name: string?,
 	id: string?,
 	props: Data,
+	[number]: string,
+}
+
+-- A Luau component run from `source`, a mod's main chunk, on a worker
+-- thread under tighter budgets, seeing no `app`. It shows as code with a
+-- Run button until `trusted` or its hash (SHA-256 of `source`, hex) is in
+-- `approved`; Run sends `run` with `hash` added. Its `send "parent" (data)`
+-- reaches the mod as `send` with `data` added.
+export type LuauProps = {
+	class: Class?,
+	style: Style?,
+	state: string?,
+	id: string?,
+	source: string?,
+	trusted: boolean?,
+	approved: { string }?,
+	run: Data?,
+	send: Data?,
 	[number]: string,
 }
 
@@ -3602,7 +3649,9 @@ declare ui: {
 	document: (props: string | DocumentProps) -> Element,
 	video: (props: string | VideoProps) -> Element,
 	view: (props: string | ViewProps) -> Element,
+	luau: (props: string | LuauProps) -> Element,
 	diagram: (props: DiagramProps) -> Element,
+	html: (props: HtmlProps) -> Element,
 	tracks: (props: TracksProps) -> Element,
 	input: (props: InputProps) -> Element,
 	markdown: (props: string | MarkdownProps) -> Element,
@@ -4264,7 +4313,7 @@ export type Acp = {
 	app: string?,
 	writable: string?,
 	-- What each mod's runs do without asking (`[settings] allow`), by mod:
-	-- "ask", "read", "app" or "all".
+	-- "ask", "read", "app", "within" or "all".
 	allow: { [string]: string },
 	-- The app as the window says an agent changes it.
 	target: AcpTarget?,
@@ -4333,8 +4382,75 @@ export type Modifiers = {
 -- What draws this build; `swiftui` is what MoonSwift reports.
 export type Renderer = "gpui" | "rune" | "swiftui"
 
+-- A root declaration describes a handler installed and authorized by the host.
+export type DesktopCommand = {
+	id: string,
+	title_key: string,
+	scope: "app" | "document",
+	accepts: { kind: string, representation: string },
+	effect: "preview",
+}
+
+export type DesktopComponentSize = {
+	min_width: number,
+	min_height: number,
+	default_width: number,
+	default_height: number,
+	max_width: number?,
+	max_height: number?,
+}
+
+export type DesktopStateSchema = {
+	name: string,
+	version: number,
+	fields: { string },
+}
+
+export type DesktopComponent = {
+	id: string,
+	version: number,
+	title_key: string,
+	size: DesktopComponentSize,
+	state_schema: DesktopStateSchema,
+	commands: { "pause" | "resume" | "seek" | "stop" },
+}
+
+-- The ticket identifies a selection in the host's current projection.
+export type DesktopMsg =
+	{ method: "choose", request: string, ticket: string, command: string }
+	| { method: "cancel", request: string, op: string }
+	| { method: "mount", component: string, op: string, target: string?, read_only: boolean? }
+	| { method: "unmount", mount: string }
+	| { method: "visibility", mount: string, visible: boolean }
+	| { method: "control", mount: string, command: "pause" | "resume" | "stop" }
+	| { method: "control", mount: string, command: "seek", frame: number }
+
+-- Private operation progress arrives in update as { desktop = ... }.
+export type DesktopProgress = {
+	request: string,
+	op: string,
+	seq: string,
+	state: "accepted" | "running" | "completed" | "failed" | "cancelled" | "unknown",
+	code: string?,
+}
+
+-- Private connected transport projection arrives as { desktop = { transport = ... } }.
+export type DesktopTransport = {
+	mount: string?,
+	op: string,
+	seq: string,
+	version: number,
+	state: "idle" | "playing" | "paused" | "completed" | "cancelled" | "failed" | "unknown" | "unavailable",
+	position: number,
+	duration: number,
+	sample_rate: number,
+	commands: { [string]: boolean },
+	code: string?,
+}
+
 -- What every `view` gets as `app`.
 export type App = {
+	desktop: { available: boolean, features: { [string]: boolean } },
 	dark: boolean,
 	-- Absent where nothing draws, as in `--check`.
 	renderer: Renderer?,
@@ -4751,6 +4867,7 @@ export type DevtoolsMsg =
 -- `"app:icon"` (`msg` `"default"` or an image file's path: the app's icon
 -- in the Dock, changed at once until the app quits; macOS only),
 -- `"app:notify"` (`msg` a `NotifyMsg`), `"app:pick"` (`msg` a `PickMsg`),
+-- `"app:desktop"` (`msg` a `DesktopMsg`),
 -- `"app:pick-block"` (`msg` a `PickBlockMsg`),
 -- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
@@ -5205,6 +5322,8 @@ export type Mod<State> = {
 	-- Only in main.luau: menus after the app menu (a "View" one merges into
 	-- the host's), and what About says.
 	menus: { AppMenu }?,
+	-- Only the root main.luau may register desktop commands or connected components.
+	desktop: { commands: { DesktopCommand }?, components: { DesktopComponent }? }?,
 	about: About?,
 }
 
@@ -5790,6 +5909,12 @@ type UseChatComposerProps = {
 }
 type UseChatComposerFormatTool = any
 type UseChatComposerCandidate = any
+type UseChatControlsProps = {
+	read controls: any,
+	read picks: any,
+	read agent: string?,
+	read open: string?,
+}
 type UseChatMarkdownProps = {
 	read text: string?,
 	read cursor: boolean?,
@@ -6302,6 +6427,7 @@ type UseDropdownProps = {
 	read to: string?,
 	read chevron: string?,
 	read trigger_width: number?,
+	read max_height: number?,
 }
 type UseDropzoneProps = {
 	read title: string?,
@@ -7355,6 +7481,29 @@ type UsePixelIconProps = {
 	read mirror: boolean?,
 	read tooltip: string?,
 }
+type UsePlayerTransportProps = {
+	read version: number?,
+	read state: string?,
+	read position: number?,
+	read duration: number?,
+	read sample_rate: number?,
+	read title: string?,
+	read code: string?,
+	read commands: { [string]: boolean }?,
+	read compact: boolean?,
+	read detached: boolean?,
+	read hidden: boolean?,
+	read pause_msg: any,
+	read resume_msg: any,
+	read seek_msg: any,
+	read seek_back_msg: any,
+	read seek_forward_msg: any,
+	read stop_msg: any,
+	read detach_msg: any,
+	read toggle_visibility_msg: any,
+	read close_msg: any,
+	read to: string?,
+}
 type UsePollCardVoter = any
 type UsePollCardOption = any
 type UsePollCardProps = {
@@ -7699,6 +7848,7 @@ type UseSearchFieldProps = {
 	read next: any,
 	read to: string?,
 	read focus: boolean?,
+	read blur: any,
 	read width: number?,
 	read grow: boolean?,
 	read icon: any,
@@ -7798,6 +7948,7 @@ type UseSelfDockProps = {
 }
 type UseSeriesChartSeries = any
 type UseSeriesChartLabel = any
+type UseSeriesChartBand = any
 type UseSeriesChartProps = {
 	read series: { UseSeriesChartSeries },
 	read width: number?,
@@ -7812,6 +7963,7 @@ type UseSeriesChartProps = {
 	read event: string?,
 	read to: string?,
 	read legend: boolean?,
+	read bands: { UseSeriesChartBand }?,
 }
 type UseSettingsNavItem = any
 type UseSettingsNavGroup = any
@@ -8224,6 +8376,9 @@ type UseTableProps = {
 	read selected: any,
 	read sort: string?,
 	read descending: boolean?,
+	read then_sort: string?,
+	read then_descending: boolean?,
+	read held: boolean?,
 	read sortable: boolean?,
 	read zebra: boolean?,
 	read empty: string?,
@@ -8711,6 +8866,7 @@ type UseProps = {
 	["channel-header"]: UseChannelHeaderProps,
 	["channel-row"]: UseChannelRowProps,
 	["chat-composer"]: UseChatComposerProps,
+	["chat-controls"]: UseChatControlsProps,
 	["chat-markdown"]: UseChatMarkdownProps,
 	["chat-message"]: UseChatMessageProps,
 	["chat-question"]: UseChatQuestionProps,
@@ -8830,6 +8986,7 @@ type UseProps = {
 	["pill"]: UsePillProps,
 	["pinned-banner"]: UsePinnedBannerProps,
 	["pixel-icon"]: UsePixelIconProps,
+	["player-transport"]: UsePlayerTransportProps,
 	["poll-card"]: UsePollCardProps,
 	["pr-badge"]: UsePrBadgeProps,
 	["pr-row"]: UsePrRowProps,

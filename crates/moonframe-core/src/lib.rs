@@ -32,7 +32,9 @@ mod data;
 mod diagnostic;
 pub mod entries;
 mod error;
+mod file_drag;
 mod keys;
+pub mod luau_mount;
 mod menus;
 mod module;
 mod node;
@@ -61,6 +63,7 @@ pub use {
     data::{Data, ListSource, SharedList},
     diagnostic::{ViewDiagnostic, ViewLevel},
     error::Error,
+    file_drag::file_drag_paths,
     keys::{Chord, KeyAnswer, Keys, Once, Pressed},
     menus::{About, AppMenu, MenuCommand, MenuEntry},
     module::Meta,
@@ -70,12 +73,14 @@ pub use {
     read::MAX_DOCUMENT,
     request::{
         APP, AccessibilityRequest, AllowFiles, AllowHttp, AppIcon, Appearance, Awake, Capture,
-        Captured, CornerAt, CornerRequest, Devtools, DevtoolsPlace, Dock, Edit, EditChange,
-        FrontApp, FrontSelection, Guard, Hotkey, ICON_TYPES, MAX_DROPPED, MAX_SELECTION,
-        MAX_SOURCE, MAX_ZOOM, MIN_ZOOM, Notification, NowPlaying, Paper, Pdf, PdfSource, Pick,
-        PickBlock, PickKind, PickedBlock, PrivacyPane, PrivacyRequest, Request, SOUND_TYPES,
-        ScratchWindow, Selected, SelectionRequest, Share, Sound, Splice, StatusEntry, StatusIcon,
-        StatusItem, StatusLook, TextOf, TextRequest, TryVariant, WindowRequest, public_address,
+        Captured, CornerAt, CornerRequest, DesktopCommand, DesktopComponent, DesktopComponentSize,
+        DesktopRequest, DesktopScope, DesktopStateSchema, Devtools, DevtoolsPlace, Dock, Edit,
+        EditChange, FrontApp, FrontSelection, Guard, Hotkey, ICON_TYPES, MAX_DROPPED,
+        MAX_SELECTION, MAX_SOURCE, MAX_ZOOM, MIN_ZOOM, Notification, NowPlaying, Paper, Pdf,
+        PdfSource, Pick, PickBlock, PickKind, PickedBlock, PrivacyPane, PrivacyRequest, Request,
+        SOUND_TYPES, ScratchWindow, Selected, SelectionRequest, Share, Sound, Splice, StatusEntry,
+        StatusIcon, StatusItem, StatusLook, TextOf, TextRequest, TryVariant, WindowRequest,
+        public_address,
     },
     roots::{AppLayer, Roots, mod_name},
     schema::{
@@ -102,9 +107,12 @@ pub use {
         DEVTOOLS, DEVTOOLS_ACTIVITY, EditPreview, EditUndo, FEEDBACK, FEEDBACK_WINDOW, InertView,
         PROVIDER, PreparedCatalogue, PreparedShell, ReplayJob, ReplayResult, ReplayedEdit, SHELL,
         ShellLoader, ShellReload, Slot, TOPIC, ViewCause, ViewContext, ViewDiagnostics, ViewSample,
-        ViewWork, Workspace,
+        ViewWork, Workspace, causal,
     },
 };
+
+/// Jobs and results passed between the host and its interaction replay worker.
+pub use workspace::{InteractionPreview, InteractionReplay};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]

@@ -45,6 +45,48 @@ pub(crate) struct Crumb {
     pub(crate) layout: Option<Rc<moonframe_core::LayoutHit>>,
     /// The innermost public action at this draw, only while a host is armed.
     pub(crate) picked_action: Option<Rc<(String, moonframe_core::SemanticAction)>>,
+    /// Focusability metadata used only during active inspection prepaint.
+    pub(crate) focus: FocusKind,
+}
+
+/// Whether and how a tracked GPUI node can hold keyboard focus.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) enum FocusKind {
+    /// Non-focusable node (rows/columns without `keys`, text, badges, panels, etc.).
+    #[default]
+    None,
+    /// A `ui.input` field identified by its owner and wiring signature.
+    Input {
+        owner: String,
+        to: Option<String>,
+        change: Option<moonframe_core::Data>,
+        submit: Option<moonframe_core::Data>,
+        blur: Option<moonframe_core::Data>,
+    },
+    /// Another focusable control (button, terminal, stack with `keys`, etc.).
+    Other,
+}
+
+impl FocusKind {
+    fn of(node: &Node, owner: &str) -> Self {
+        match node {
+            Node::Input(input) => Self::Input {
+                owner: owner.to_owned(),
+                to: input.to.clone(),
+                change: input.change.clone(),
+                submit: input.submit.clone(),
+                blur: input.blur.clone(),
+            },
+            Node::Stack(stack) if !stack.keys.is_empty() => Self::Other,
+            Node::Button(_)
+            | Node::Terminal(_)
+            | Node::RevisionTimeline(_)
+            | Node::Split(_)
+            | Node::Document(_)
+            | Node::Browser(_) => Self::Other,
+            _ => Self::None,
+        }
+    }
 }
 
 /// A node `app:pick-block` takes whole, or picks a block inside.
@@ -97,6 +139,7 @@ impl Crumb {
             block: Pickable::of(node),
             layout,
             picked_action,
+            focus: FocusKind::of(node, owner),
         })
     }
 
@@ -111,6 +154,7 @@ impl Crumb {
             block: None,
             layout: None,
             picked_action: None,
+            focus: FocusKind::None,
         })
     }
 
@@ -137,6 +181,8 @@ pub(crate) struct Placed {
     /// The node's element path, the same from frame to frame.
     pub(crate) path: String,
     pub(crate) crumb: Rc<Crumb>,
+    /// Observed keyboard focus state for this node when unambiguously known.
+    pub(crate) focused: Option<bool>,
 }
 
 /// What tracked nodes record into, in the order they are prepainted:
@@ -158,6 +204,7 @@ pub(crate) struct Inspector {
     aim: aim::Aim,
     pub(crate) hovered: Option<Target>,
     pub(crate) selected: Option<Placed>,
+    pub(crate) agent_pick: Option<crate::launch::agent::LivePick>,
     /// The deepest node the selection's card offers in its trail: what
     /// was under the pointer, when ↑ picked a node around it.
     pub(crate) leaf: Option<Placed>,
@@ -318,24 +365,35 @@ fn report_for(placed: &Placed, workspace: &Workspace, asker: Option<&str>) -> St
     let (owner, at) = origin(placed, workspace);
     let inside: Vec<&str> = trail.iter().map(|crumb| crumb.label.as_str()).collect();
     let (corner, size) = (placed.bounds.origin, placed.bounds.size);
+    let (v_corner, v_size) = (placed.visible.origin, placed.visible.size);
+    let bounds = [
+        f32::from(corner.x),
+        f32::from(corner.y),
+        f32::from(size.width),
+        f32::from(size.height),
+    ];
+    let visible = [
+        f32::from(v_corner.x),
+        f32::from(v_corner.y),
+        f32::from(v_size.width),
+        f32::from(v_size.height),
+    ];
+    let mut obs = moonframe_core::LayoutObservation::from_rects("gpui", bounds, visible);
+    obs.focused = placed.focused;
     let copy_to = copy_to(workspace.slot(&owner).and_then(|slot| slot.source()));
-    workspace.pick_report_with_action(
+    workspace.pick_report_causal(
         &moonframe_core::PickReport {
             element: &placed.crumb.label,
             owner: &owner,
             at: &at,
             inside: &inside,
-            drawn: Some([
-                f32::from(corner.x),
-                f32::from(corner.y),
-                f32::from(size.width),
-                f32::from(size.height),
-            ]),
+            drawn: Some(bounds),
             sends: placed.crumb.sends.as_ref(),
             copy_to: copy_to.as_deref(),
         },
         asker,
         placed.crumb.picked_action.as_deref(),
+        Some(&obs),
     )
 }
 
@@ -430,6 +488,16 @@ fn describe(node: &Node) -> String {
             quote(&view.name),
             quote(&view.id)
         ),
+        Node::Luau(luau) => format!(
+            "luau{} {} {}",
+            classes(&luau.look),
+            quote(&luau.id),
+            if luau.runs {
+                "trusted"
+            } else {
+                "untrusted"
+            }
+        ),
         Node::Input(input) => {
             let mut name = format!("input{}", classes(&input.look));
             if let Some(id) = &input.id {
@@ -492,6 +560,7 @@ fn line(node: &Node) -> Option<u32> {
         Node::Browser(browser) => browser.look.line,
         Node::Video(video) => video.look.line,
         Node::View(view) => view.look.line,
+        Node::Luau(luau) => luau.look.line,
         Node::Input(input) => input.look.line,
         Node::Markdown(markdown) => markdown.look.line,
         Node::Popover(popover) => popover.look.line,
@@ -583,12 +652,14 @@ impl Element for Tracked {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        let focused = observe_focus(&self.crumb.focus, window, cx);
         self.sink.borrow_mut().push(Placed {
             bounds,
             visible: bounds.intersect(&window.content_mask().bounds),
             corners: self.corners,
             path: self.path.clone(),
             crumb: self.crumb.clone(),
+            focused,
         });
         self.child.prepaint(window, cx);
     }
@@ -605,4 +676,56 @@ impl Element for Tracked {
     ) {
         self.child.paint(window, cx);
     }
+}
+
+/// Observe whether a tracked GPUI element holds keyboard focus in `window`.
+/// Returns `None` when another non-input focus handle is active and this
+/// element's individual handle is not directly observable (strict honesty).
+fn observe_focus(focus: &FocusKind, window: &Window, cx: &App) -> Option<bool> {
+    if window.focused(cx).is_none() {
+        return Some(false);
+    }
+    match focus {
+        FocusKind::None => Some(false),
+        FocusKind::Input {
+            owner,
+            to,
+            change,
+            submit,
+            blur,
+        } => {
+            let app = window_app(window, cx)?;
+            let Some((wiring, _)) = app.read(cx).inputs.focused(window, cx) else {
+                return Some(false);
+            };
+            Some(
+                wiring.owner == *owner
+                    && wiring.to == *to
+                    && wiring.change == *change
+                    && wiring.submit == *submit
+                    && wiring.blur == *blur,
+            )
+        },
+        FocusKind::Other => {
+            let app = window_app(window, cx)?;
+            if app.read(cx).inputs.any_focused(window, cx) {
+                Some(false)
+            } else {
+                None
+            }
+        },
+    }
+}
+
+fn window_app(window: &Window, cx: &App) -> Option<Entity<crate::app::MoonframeApp>> {
+    if let Some(app) = window.root::<crate::app::MoonframeApp>().flatten() {
+        return Some(app);
+    }
+    window.root::<component::Root>().flatten().and_then(|root| {
+        root.read(cx)
+            .view()
+            .clone()
+            .downcast::<crate::app::MoonframeApp>()
+            .ok()
+    })
 }

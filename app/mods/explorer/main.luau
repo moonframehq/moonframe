@@ -15,6 +15,20 @@ local INDENT = 12
 local ROW_HEIGHT = 24
 local SIZE_MIN_WIDTH = 240
 
+-- One declaration for folding/unfolding the workspace root drives the root row
+-- click, the shell View menu item, and WindowAgent semantic dispatch.
+local toggle_root = ui.declare_action {
+	action = "explorer.toggle_root",
+	id = "root",
+	effects = {},
+	available = function(ready: boolean): (boolean, "available" | "unavailable")
+		if not ready then
+			return false, "unavailable"
+		end
+		return true, "available"
+	end,
+}
+
 type State = {
 	-- Open folders, by path from the root.
 	open: { [string]: boolean? },
@@ -361,7 +375,7 @@ return mod {
 		if msg.toggle then
 			state.open[msg.toggle] = if state.open[msg.toggle] then nil else true
 			return state, list_open(state, props)
-		elseif msg.collapse ~= nil then
+		elseif msg.collapse ~= nil or toggle_root.matches(msg) then
 			state.collapsed = not state.collapsed
 		elseif msg.select then
 			state.cursor = nil
@@ -398,11 +412,9 @@ return mod {
 			return frame(column, { ui.text { files.reason or "No files to show.", tone = "muted" } })
 		end
 
-		local root = ui.row {
+		local root = toggle_root.row(files.available, ui.row {
 			class = "tree-root",
 			align = "center",
-			msg = { collapse = true },
-			semantic = { action = if state.collapsed then "explorer.unfold" else "explorer.fold", id = files.path },
 			ui.icon {
 				name = if state.collapsed then "chevron-right" else "chevron-down",
 				class = "tree-chevron",
@@ -410,7 +422,7 @@ return mod {
 			},
 			ui.text { string.upper(files.root), class = "tree-root-label", truncate = true },
 			if files.partial then ui.text { "Partial listing", size = "small", tone = "muted" } else nil,
-		}
+		})
 		if state.collapsed then
 			return frame(column, { root })
 		end

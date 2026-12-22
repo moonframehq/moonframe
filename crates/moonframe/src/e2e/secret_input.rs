@@ -111,3 +111,37 @@ return mod {
         });
     }
 }
+
+#[gpui_kit::test]
+fn multiline_input_exposes_accessible_role_name_value_and_focus(cx: &mut TestAppContext) {
+    let mut w = open(
+        cx,
+        r#"
+return mod {
+    init = function() return { log = "", draft = "" } end,
+    update = function(state, msg) state.draft = msg.value end,
+    view = function(state)
+        return shell(state, ui.input {
+            id = "draft",
+            multiline = true,
+            focus = true,
+            change = "draft",
+            placeholder = "Write a reply",
+        })
+    end,
+}
+"#,
+    );
+    w.cx.simulate_accessibility_activation();
+    w.settle();
+    w.typed("bc");
+    w.cx.update(|win, _| {
+        let raw = win.debug_a11y_tree_json().unwrap();
+        let tree: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let focused_key = tree["gpui_focus"].as_str().expect("focused a11y node");
+        let focused = &tree["nodes"][focused_key]["aria"];
+        assert_eq!(focused["role"], "MultilineTextInput", "{focused}");
+        assert_eq!(focused["label"], "Write a reply", "{focused}");
+        assert_eq!(focused["value"], "bc", "{focused}");
+    });
+}

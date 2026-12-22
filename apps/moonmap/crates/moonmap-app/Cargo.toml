@@ -1,10 +1,11 @@
 [package]
 default-run            = "moonmap"
 edition.workspace      = true
+license.workspace      = true
 name                   = "moonmap-app"
 publish.workspace      = true
 rust-version.workspace = true
-version.workspace      = true
+version                = "1.0.1"
 
 [[bin]]
 name = "moonmap"
@@ -13,20 +14,20 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace       = true
 fs2.workspace          = true
-image.workspace        = true
-moonframe.workspace    = true
+image                  = { features = ["jpeg"], workspace = true }
+moonframe              = { default-features = false, features = ["acp", "map", "map-vector", "studio", "updates"], path = "../../../../crates/moonframe" }
 moonmap-core.workspace = true
 serde.workspace        = true
 serde_json.workspace   = true
 tempfile.workspace     = true
-ureq.workspace         = true
+ureq                   = { features = ["gzip", "json"], workspace = true }
 url.workspace          = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-dispatch2.workspace           = true
+dispatch2                     = { features = ["libc"], workspace = true }
 objc2.workspace               = true
 objc2-core-location.workspace = true
-objc2-foundation.workspace    = true
+objc2-foundation              = { features = ["NSDate", "NSRunLoop"], workspace = true }
 
 [lints]
 workspace = true

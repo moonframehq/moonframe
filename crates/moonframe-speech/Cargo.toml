@@ -12,21 +12,23 @@ version.workspace      = true
 workspace = true
 
 [dependencies]
-cpal                          = "0.18"
-moonframe-core.workspace      = true
-moonframe-providers.workspace = true
-serde.workspace               = true
-serde_json.workspace          = true
-tempfile.workspace            = true
-tracing.workspace             = true
-ureq.workspace                = true
+cpal.workspace                 = true
+moonframe-core.workspace       = true
+moonframe-providers.workspace  = true
+moonframe-voice-core.workspace = true
+serde.workspace                = true
+serde_json.workspace           = true
+tempfile.workspace             = true
+thiserror.workspace            = true
+tracing.workspace              = true
+ureq.workspace                 = true
 
 # Apple's on-device recognizer.
 [target.'cfg(target_os = "macos")'.dependencies]
 block2.workspace = true
 objc2.workspace  = true
 objc2-foundation = { features = ["NSError", "NSLocale", "NSOperation", "NSURL"], workspace = true }
-objc2-speech     = { default-features = false, features = ["SFSpeechRecognitionRequest", "SFSpeechRecognitionResult", "SFSpeechRecognitionTask", "SFSpeechRecognizer", "SFTranscription", "SFTranscriptionSegment", "block2", "std"], version = "0.3" }
+objc2-speech     = { features = ["SFSpeechRecognitionRequest", "SFSpeechRecognitionResult", "SFSpeechRecognitionTask", "SFSpeechRecognizer", "SFTranscription", "SFTranscriptionSegment", "block2", "std"], workspace = true }
 
 [dev-dependencies]
 toml.workspace = true

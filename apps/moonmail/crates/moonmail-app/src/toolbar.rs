@@ -75,6 +75,9 @@ pub fn default_for(layout: Layout) -> Vec<String> {
             "threaded",
             "sync",
         ],
+        Layout::Zen => &[
+            "compose", SEPARATOR, "archive", "junk", "trash", SEPARATOR, "flag", "unread", "sync",
+        ],
         Layout::Mail => &[
             "compose",
             SEPARATOR,
@@ -163,7 +166,12 @@ mod tests {
 
     #[test]
     fn edits_start_from_the_layout_default_and_reject_duplicates_and_stale_indexes() -> Result<()> {
-        for layout in [Layout::Mail, Layout::MailMate, Layout::Moonmail] {
+        for layout in [
+            Layout::Mail,
+            Layout::MailMate,
+            Layout::Moonmail,
+            Layout::Zen,
+        ] {
             let defaults = default_for(layout);
             validate(&defaults)?;
             assert!(defaults.windows(2).any(|pair| pair == ["archive", "junk"]));

@@ -15,7 +15,7 @@ pub use {
 };
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -75,6 +75,7 @@ pub struct Entries(Arc<Mutex<Registry>>);
 struct Registry {
     roots: BTreeMap<String, (PathBuf, RootPolicy)>,
     entries: BTreeMap<String, Entry>,
+    on_mount: BTreeSet<String>,
     changed: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Embedded entries, written once the host knows its cache folder.
     files: files::Pending,
@@ -230,6 +231,16 @@ impl Entries {
             .clone()
     }
 
+    /// Snapshot both registered entries and the `on_mount` deferral set under
+    /// one lock so hosts can detect any change that [`Self::apply`] copies.
+    pub fn state_snapshot(&self) -> (BTreeMap<String, Entry>, BTreeSet<String>) {
+        let registry = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (registry.entries.clone(), registry.on_mount.clone())
+    }
+
     /// Wakes an embedding event loop after registry changes, outside the lock.
     pub fn on_change(&self, callback: impl Fn() + Send + Sync + 'static) {
         self.0
@@ -238,8 +249,37 @@ impl Entries {
             .changed = Some(Arc::new(callback));
     }
 
+    /// Replaces the set of fully qualified entry names (for example
+    /// `acme:notes`) whose singleton loads on first mount, direct message
+    /// or separate window. Applies across removals and replacements. Keyed
+    /// instances load independently. Keep entries with startup work, global
+    /// keys or subscriptions that must hear every event eager. Headless
+    /// checks still load all entries.
+    pub fn set_on_mount(&self, names: impl IntoIterator<Item = String>) {
+        let names = names.into_iter().collect();
+        let changed = {
+            let mut registry = self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if registry.on_mount == names {
+                return;
+            }
+            registry.on_mount = names;
+            registry.changed.clone()
+        };
+        if let Some(changed) = changed {
+            changed();
+        }
+    }
+
     pub fn apply(&self, mut roots: crate::Roots) -> crate::Roots {
-        roots.set_entries(self.snapshot());
+        let registry = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        roots.set_entries(registry.entries.clone());
+        roots.on_mount.clone_from(&registry.on_mount);
         roots
     }
 }

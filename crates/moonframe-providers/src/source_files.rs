@@ -3,7 +3,7 @@
 //! still trusted before delivering each reply.
 //! Only the worker resolves paths or touches the filesystem.
 // keep-sorted start
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod commit;
 mod files;
 // keep-sorted end
@@ -49,9 +49,9 @@ pub enum CommitError {
 /// Supply a canonical app directory below the OS temp
 /// directory and the independently authorized owner. Keep the project
 /// alive through completion, including recovery on a competing save.
-/// On macOS and Linux the worker moves the old file aside, checks its
+/// On macOS, Linux and Windows the worker moves the old file aside, checks its
 /// bytes, and publishes only into a vacant slot. The name is briefly
-/// absent. A private directory beside the file preserves the old inode.
+/// absent. A private directory beside the file preserves the displaced file.
 /// Other platforms return [CommitError::Unsupported].
 ///
 /// This is separate from the editor queue. Once submitted, dropping the
@@ -68,9 +68,9 @@ pub fn commit_reviewed(
     thread::Builder::new()
         .name("reviewed-source".into())
         .spawn(move || {
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
             let outcome = commit::run(&app, &owner, patch);
-            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
             let outcome = {
                 drop((app, owner, patch));
                 Err(CommitError::Unsupported)

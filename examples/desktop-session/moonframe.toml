@@ -1,0 +1,4 @@
+[app]
+name     = "desktop-session"
+requires = []
+title    = "Desktop Session"

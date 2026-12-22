@@ -15,6 +15,16 @@ impl std::fmt::Debug for LayoutHit {
 }
 
 impl LayoutHit {
+    /// Owner that drew this private control.
+    pub fn owner(&self) -> &str {
+        &self.owner
+    }
+
+    /// Action revision of the checked draw this hit belongs to.
+    pub fn revision(&self) -> &str {
+        &self.revision
+    }
+
     /// Record while drawing a row, before any later view can replace it.
     /// Only an inspector should pay for this. Hit testing and clipping stay
     /// with the renderer. Never derive identity from a label or click message.
@@ -40,6 +50,17 @@ impl LayoutHit {
         ws: &'w Workspace,
         grant: CaptureGrant<'_>,
     ) -> Result<(&'w str, &'w Node), CaptureError> {
+        let (revision, node, _) = self.resolve_with_ancestors(ws, grant)?;
+        Ok((revision, node))
+    }
+
+    /// Same as [`Self::resolve`], also returning same-owner ancestor nodes
+    /// (outermost first) for on-demand style inheritance provenance.
+    pub fn resolve_with_ancestors<'w>(
+        &'w self,
+        ws: &'w Workspace,
+        grant: CaptureGrant<'_>,
+    ) -> Result<(&'w str, &'w Node, Vec<&'w Node>), CaptureError> {
         if ws.component_revision(&self.owner, grant)? != self.revision {
             return Err(CaptureError::Stale);
         }
@@ -47,17 +68,27 @@ impl LayoutHit {
             .slot(&self.owner)
             .and_then(|slot| slot.view())
             .ok_or(CaptureError::Missing)?;
-        let node = self.find(root).ok_or(CaptureError::Missing)?;
-        Ok((&self.revision, node))
+        let mut ancestors = Vec::new();
+        let node = self
+            .find(root, &mut ancestors)
+            .ok_or(CaptureError::Missing)?;
+        Ok((&self.revision, node, ancestors))
     }
 
-    fn find<'w>(&self, node: &'w Node) -> Option<&'w Node> {
+    fn find<'w>(&self, node: &'w Node, ancestors: &mut Vec<&'w Node>) -> Option<&'w Node> {
         let Node::Stack(stack) = node else {
             return None;
         };
         if std::ptr::from_ref(node).addr() == self.address {
             return (node.has_public_layout() && node.semantic_action().is_none()).then_some(node);
         }
-        stack.children.iter().find_map(|child| self.find(child))
+        ancestors.push(node);
+        for child in &stack.children {
+            if let Some(found) = self.find(child, ancestors) {
+                return Some(found);
+            }
+        }
+        ancestors.pop();
+        None
     }
 }

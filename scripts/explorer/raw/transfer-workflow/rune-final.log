@@ -1,0 +1,213 @@
+    Blocking waiting for file lock on build directory
+   Compiling moonframe-rune v1.10.0 (~/.herdr/worktrees/moonframe/worktree-green-meadow-3fab/crates/moonframe-rune)
+    Finished `test` profile [unoptimized] target(s) in 10.54s
+     Running unittests src/lib.rs (target/debug/build/moonframe-rune/3d64af8620f5e0cd/out/moonframe_rune-3d64af8620f5e0cd)
+
+running 3 tests
+test tests::relay::clipped_and_stale_picks_are_rejected ... visible_controls,Rune,wrong_owner=denied,copy=missing,reorder=stale,reenable=empty,clipped=rejected
+ok
+test tests::relay::private_layout_transfer ... transfer_discovery,{"revision":"8203af7657359ec5","offer":{"method":"propose_site","mode":"apply","field":"threshold","site":"time_inline","next":280,"choices":["threshold"],"intents":{"threshold":"Move time below the name under 280 points"},"request":"Keep the time visible in a narrow sidebar"},"layout":{"feature":"time_inline","width":260.0,"minimum":0,"shown":true,"input":"measured","comparison":">="},"permission":"none"}
+visible_hit,Rune,draw=4,point=(70,210),miss_rejected=true
+relay,Rune,260,false,preview,draw=1,name=[58.0, 215.0, 26.0, 23.0],time=[58.0, 240.0, 185.0, 20.0]
+relay_ax,Rune,preview,[("user-plus", Button, false)]
+relay,Rune,280,false,preview,draw=1,name=[58.0, 193.0, 26.0, 23.0],time=[237.0, 194.5, 26.0, 20.0]
+relay_ax,Rune,preview,[("user-plus", Button, false)]
+relay,Rune,320,false,preview,draw=1,name=[58.0, 193.0, 26.0, 23.0],time=[277.0, 194.5, 26.0, 20.0]
+relay_ax,Rune,preview,[("user-plus", Button, false)]
+transfer_dialog,260 pt,Time below the name
+transfer_dialog,280 pt,Time inline
+transfer_dialog,320 pt,Time inline
+transfer_review,step=reject,scripted=true,consumers=3,activation=false
+transfer_discovery,{"revision":"8203af7657359ec5","offer":{"method":"propose_site","mode":"apply","field":"threshold","site":"time_inline","next":280,"choices":["threshold"],"intents":{"threshold":"Move time below the name under 280 points"},"request":"Keep the time visible in a narrow sidebar"},"layout":{"feature":"time_inline","width":260.0,"minimum":0,"shown":true,"input":"measured","comparison":">="},"permission":"none"}
+visible_hit,Rune,draw=6,point=(70,210),miss_rejected=true
+relay,Rune,260,false,preview,draw=1,name=[58.0, 215.0, 26.0, 23.0],time=[58.0, 240.0, 185.0, 20.0]
+relay_ax,Rune,preview,[("user-plus", Button, false)]
+relay,Rune,280,false,preview,draw=1,name=[58.0, 193.0, 26.0, 23.0],time=[237.0, 194.5, 26.0, 20.0]
+relay_ax,Rune,preview,[("user-plus", Button, false)]
+relay,Rune,320,false,preview,draw=1,name=[58.0, 193.0, 26.0, 23.0],time=[277.0, 194.5, 26.0, 20.0]
+relay_ax,Rune,preview,[("user-plus", Button, false)]
+transfer_dialog,260 pt,Time below the name
+transfer_dialog,280 pt,Time inline
+transfer_dialog,320 pt,Time inline
+transfer_review,step=stale,scripted=true,consumers=3,activation=false
+transfer_discovery,{"revision":"8203af7657359ec5","offer":{"method":"propose_site","mode":"apply","field":"threshold","site":"time_inline","next":280,"choices":["threshold"],"intents":{"threshold":"Move time below the name under 280 points"},"request":"Keep the time visible in a narrow sidebar"},"layout":{"feature":"time_inline","width":260.0,"minimum":0,"shown":true,"input":"measured","comparison":">="},"permission":"none"}
+visible_hit,Rune,draw=8,point=(70,210),miss_rejected=true
+relay,Rune,260,false,preview,draw=1,name=[58.0, 215.0, 26.0, 23.0],time=[58.0, 240.0, 185.0, 20.0]
+relay_ax,Rune,preview,[("user-plus", Button, false)]
+relay,Rune,280,false,preview,draw=1,name=[58.0, 193.0, 26.0, 23.0],time=[237.0, 194.5, 26.0, 20.0]
+relay_ax,Rune,preview,[("user-plus", Button, false)]
+relay,Rune,320,false,preview,draw=1,name=[58.0, 193.0, 26.0, 23.0],time=[277.0, 194.5, 26.0, 20.0]
+relay_ax,Rune,preview,[("user-plus", Button, false)]
+transfer_dialog,260 pt,Time below the name
+transfer_dialog,280 pt,Time inline
+transfer_dialog,320 pt,Time inline
+transfer_result,{"revision":"8203af7657359ec5","loaded":"5ac106a8c68945b6","confirmation":{"site":"time_inline","change":"threshold","intent":"Move time below the name under 280 points"}}
+relay,Rune,260,false,mounted,draw=11,name=[58.0, 224.0, 26.0, 23.0],time=[58.0, 249.0, 185.0, 20.0]
+relay,Rune,280,false,mounted,draw=11,name=[58.0, 202.0, 26.0, 23.0],time=[237.0, 203.5, 26.0, 20.0]
+relay,Rune,320,false,mounted,draw=11,name=[58.0, 202.0, 26.0, 23.0],time=[277.0, 203.5, 26.0, 20.0]
+transfer_review,step=apply,scripted=true,consumers=3,activation=false
+transfer_discovery,{"revision":"5ac106a8c68945b6","offer":{"method":"propose_site_undo","mode":"undo","field":"threshold","site":"time_inline","next":0},"layout":{"feature":"time_inline","width":260.0,"minimum":280,"shown":false,"input":"measured","comparison":"<"},"permission":"none"}
+visible_hit,Rune,draw=12,point=(70,232),miss_rejected=true
+relay,Rune,260,false,inverse,draw=1,name=[58.0, 193.0, 26.0, 23.0],time=[217.0, 194.5, 26.0, 20.0]
+relay_ax,Rune,inverse,[("user-plus", Button, false)]
+relay,Rune,280,false,inverse,draw=1,name=[58.0, 193.0, 26.0, 23.0],time=[237.0, 194.5, 26.0, 20.0]
+relay_ax,Rune,inverse,[("user-plus", Button, false)]
+relay,Rune,320,false,inverse,draw=1,name=[58.0, 193.0, 26.0, 23.0],time=[277.0, 194.5, 26.0, 20.0]
+relay_ax,Rune,inverse,[("user-plus", Button, false)]
+transfer_dialog,260 pt,Time inline
+transfer_dialog,280 pt,Time inline
+transfer_dialog,320 pt,Time inline
+transfer_result,{"revision":"5ac106a8c68945b6","loaded":"dc9d48fc4f53032b","confirmation":null}
+relay,Rune,260,false,mounted,draw=14,name=[58.0, 202.0, 26.0, 23.0],time=[217.0, 203.5, 26.0, 20.0]
+relay,Rune,280,false,mounted,draw=14,name=[58.0, 202.0, 26.0, 23.0],time=[237.0, 203.5, 26.0, 20.0]
+relay,Rune,320,false,mounted,draw=14,name=[58.0, 202.0, 26.0, 23.0],time=[277.0, 203.5, 26.0, 20.0]
+transfer_review,step=undo,scripted=true,consumers=3,activation=false
+ok
+test tests::relay::relay_workload ... relay,Rune,260,false,initial,draw=3,name=[58.0, 202.0, 26.0, 23.0],time=[217.0, 203.5, 26.0, 20.0]
+relay_ax,Rune,initial,[("Invite a contact", Button, true), ("All", Button, true), ("Unread", Button, true), ("Pinned", Button, true), ("Requests", Button, true), ("E Example 9:41 Hi", Button, true), ("B Bea 9:42 Bye", Button, true)]
+visible_pick,width=260,trace=false,undo=false,point=(70.0, 210.0)
+replay_hit,{"width":260,"point":[70.0,210.0],"revision":"5d9a5c14d1850171","path":[0,1,0,1],"cause":"message delivered to update"}
+transfer_discovery,{"revision":"5d9a5c14d1850171","offer":{"method":"propose_site","mode":"apply","field":"threshold","site":"time_inline","next":280,"choices":["threshold"],"intents":{"threshold":"Move time below the name under 280 points"},"request":"Keep the time visible in a narrow sidebar"},"layout":{"feature":"time_inline","width":260.0,"minimum":0,"shown":true,"input":"measured","comparison":">="},"permission":"none"}
+visible_hit,Rune,draw=4,point=(70,210),miss_rejected=true
+relay,Rune,260,false,preview,draw=1,name=[58.0, 215.0, 26.0, 23.0],time=[58.0, 240.0, 185.0, 20.0]
+relay_ax,Rune,preview,[("user-plus", Button, false)]
+relay,Rune,260,false,apply,draw=6,name=[58.0, 224.0, 26.0, 23.0],time=[58.0, 249.0, 185.0, 20.0]
+relay_ax,Rune,apply,[("Invite a contact", Button, true), ("All", Button, true), ("Unread", Button, true), ("Pinned", Button, true), ("Requests", Button, true), ("E Example 9:41 Hi", Button, true), ("B Bea 9:42 Bye", Button, true)]
+transfer_result,{"revision":"5d9a5c14d1850171","loaded":"8ae05a82f1e61e8f","confirmation":{"site":"time_inline","change":"threshold","intent":"Move time below the name under 280 points"}}
+replay_loaded,{"width":260,"revision":"8ae05a82f1e61e8f","cause":"module reloaded"}
+relay_client,Rune,260,false,undo=false,permission=none,queued=true,loaded=true
+relay_input,Rune,260,false,settled_us=15843
+relay,Rune,260,false,work,draw=13,name=[58.0, 136.0, 26.0, 23.0],time=[58.0, 161.0, 185.0, 20.0]
+relay_ax,Rune,work,[("Invite a contact", Button, true), ("All", Button, true), ("Unread", Button, true), ("Pinned", Button, true), ("Requests", Button, true), ("B Bea 9:42 Bye", Button, true)]
+visible_pick,width=260,trace=false,undo=true,point=(70.0, 145.0)
+transfer_discovery,{"revision":"e521e18ebacb6eb0","offer":{"method":"propose_site_undo","mode":"undo","field":"threshold","site":"time_inline","next":0},"layout":{"feature":"time_inline","width":260.0,"minimum":280,"shown":false,"input":"measured","comparison":"<"},"permission":"none"}
+visible_hit,Rune,draw=15,point=(70,145),miss_rejected=true
+relay,Rune,260,false,inverse,draw=1,name=[58.0, 127.0, 26.0, 23.0],time=[217.0, 128.5, 26.0, 20.0]
+relay_ax,Rune,inverse,[("user-plus", Button, false)]
+relay,Rune,260,false,undo,draw=18,name=[58.0, 136.0, 26.0, 23.0],time=[217.0, 137.5, 26.0, 20.0]
+relay_ax,Rune,undo,[("Invite a contact", Button, true), ("All", Button, true), ("Unread", Button, true), ("Pinned", Button, true), ("Requests", Button, true), ("B Bea 9:42 Bye", Button, true)]
+transfer_result,{"revision":"e521e18ebacb6eb0","loaded":"e8d4bbe9c22db9e7","confirmation":null}
+relay_client,Rune,260,false,undo=true,permission=none,queued=true,loaded=true
+relay_motion,Rune,260,false,untouched=0,focused=1,after_blur=0
+relay_peer,blocked=true,padding=8192,status=waiting
+relay_idle,Rune,260,false,polls=8,frames=8,animating=0,commits=0,views=0,deadline=none
+relay,Rune,260,true,initial,draw=3,name=[58.0, 202.0, 26.0, 23.0],time=[217.0, 203.5, 26.0, 20.0]
+relay_ax,Rune,initial,[("Invite a contact", Button, true), ("All", Button, true), ("Unread", Button, true), ("Pinned", Button, true), ("Requests", Button, true), ("E Example 9:41 Hi", Button, true), ("B Bea 9:42 Bye", Button, true)]
+visible_pick,width=260,trace=true,undo=false,point=(70.0, 210.0)
+replay_hit,{"width":260,"point":[70.0,210.0],"revision":"d05bd54b0e4eb658","path":[0,1,0,1],"cause":"message delivered to update"}
+transfer_discovery,{"revision":"d05bd54b0e4eb658","offer":{"method":"propose_site","mode":"apply","field":"threshold","site":"time_inline","next":280,"choices":["threshold"],"intents":{"threshold":"Move time below the name under 280 points"},"request":"Keep the time visible in a narrow sidebar"},"layout":{"feature":"time_inline","width":260.0,"minimum":0,"shown":true,"input":"measured","comparison":">="},"permission":"none"}
+visible_hit,Rune,draw=4,point=(70,210),miss_rejected=true
+relay,Rune,260,true,preview,draw=1,name=[58.0, 215.0, 26.0, 23.0],time=[58.0, 240.0, 185.0, 20.0]
+relay_ax,Rune,preview,[("user-plus", Button, false)]
+relay,Rune,260,true,apply,draw=7,name=[58.0, 224.0, 26.0, 23.0],time=[58.0, 249.0, 185.0, 20.0]
+relay_ax,Rune,apply,[("Invite a contact", Button, true), ("All", Button, true), ("Unread", Button, true), ("Pinned", Button, true), ("Requests", Button, true), ("E Example 9:41 Hi", Button, true), ("B Bea 9:42 Bye", Button, true)]
+transfer_result,{"revision":"d05bd54b0e4eb658","loaded":"bb1e7d7e02ba62e0","confirmation":{"site":"time_inline","change":"threshold","intent":"Move time below the name under 280 points"}}
+replay_loaded,{"width":260,"revision":"bb1e7d7e02ba62e0","cause":"module reloaded"}
+relay_client,Rune,260,true,undo=false,permission=none,queued=true,loaded=true
+relay_input,Rune,260,true,settled_us=15737
+relay,Rune,260,true,work,draw=14,name=[58.0, 136.0, 26.0, 23.0],time=[58.0, 161.0, 185.0, 20.0]
+relay_ax,Rune,work,[("Invite a contact", Button, true), ("All", Button, true), ("Unread", Button, true), ("Pinned", Button, true), ("Requests", Button, true), ("B Bea 9:42 Bye", Button, true)]
+visible_pick,width=260,trace=true,undo=true,point=(70.0, 145.0)
+transfer_discovery,{"revision":"e2d73b1dbd5f4057","offer":{"method":"propose_site_undo","mode":"undo","field":"threshold","site":"time_inline","next":0},"layout":{"feature":"time_inline","width":260.0,"minimum":280,"shown":false,"input":"measured","comparison":"<"},"permission":"none"}
+visible_hit,Rune,draw=16,point=(70,145),miss_rejected=true
+relay,Rune,260,true,inverse,draw=1,name=[58.0, 127.0, 26.0, 23.0],time=[217.0, 128.5, 26.0, 20.0]
+relay_ax,Rune,inverse,[("user-plus", Button, false)]
+relay,Rune,260,true,undo,draw=18,name=[58.0, 136.0, 26.0, 23.0],time=[217.0, 137.5, 26.0, 20.0]
+relay_ax,Rune,undo,[("Invite a contact", Button, true), ("All", Button, true), ("Unread", Button, true), ("Pinned", Button, true), ("Requests", Button, true), ("B Bea 9:42 Bye", Button, true)]
+transfer_result,{"revision":"e2d73b1dbd5f4057","loaded":"ac52db3c5ddd692d","confirmation":null}
+relay_client,Rune,260,true,undo=true,permission=none,queued=true,loaded=true
+relay_motion,Rune,260,true,untouched=0,focused=1,after_blur=0
+relay_peer,blocked=true,padding=8192,status=waiting
+relay_idle,Rune,260,true,polls=8,frames=8,animating=0,commits=0,views=0,deadline=none
+relay,Rune,280,false,initial,draw=3,name=[58.0, 202.0, 26.0, 23.0],time=[237.0, 203.5, 26.0, 20.0]
+relay_ax,Rune,initial,[("Invite a contact", Button, true), ("All", Button, true), ("Unread", Button, true), ("Pinned", Button, true), ("Requests", Button, true), ("E Example 9:41 Hi", Button, true), ("B Bea 9:42 Bye", Button, true)]
+visible_pick,width=280,trace=false,undo=false,point=(70.0, 210.0)
+replay_hit,{"width":280,"point":[70.0,210.0],"revision":"9b795d5235241337","path":[0,1,0,1],"cause":"message delivered to update"}
+visible_hit,Rune,draw=4,point=(70,210),miss_rejected=true
+relay,Rune,280,false,preview,draw=1,name=[58.0, 193.0, 26.0, 23.0],time=[237.0, 194.5, 26.0, 20.0]
+relay_ax,Rune,preview,[("user-plus", Button, false)]
+relay,Rune,280,false,apply,draw=7,name=[58.0, 202.0, 26.0, 23.0],time=[237.0, 203.5, 26.0, 20.0]
+relay_ax,Rune,apply,[("Invite a contact", Button, true), ("All", Button, true), ("Unread", Button, true), ("Pinned", Button, true), ("Requests", Button, true), ("E Example 9:41 Hi", Button, true), ("B Bea 9:42 Bye", Button, true)]
+replay_loaded,{"width":280,"revision":"cf18ef864045cca2","cause":"module reloaded"}
+relay_input,Rune,280,false,settled_us=14096
+relay,Rune,280,false,work,draw=14,name=[58.0, 136.0, 26.0, 23.0],time=[237.0, 137.5, 26.0, 20.0]
+relay_ax,Rune,work,[("Invite a contact", Button, true), ("All", Button, true), ("Unread", Button, true), ("Pinned", Button, true), ("Requests", Button, true), ("B Bea 9:42 Bye", Button, true)]
+visible_pick,width=280,trace=false,undo=true,point=(70.0, 145.0)
+visible_hit,Rune,draw=16,point=(70,145),miss_rejected=true
+relay,Rune,280,false,inverse,draw=1,name=[58.0, 127.0, 26.0, 23.0],time=[237.0, 128.5, 26.0, 20.0]
+relay_ax,Rune,inverse,[("user-plus", Button, false)]
+relay,Rune,280,false,undo,draw=18,name=[58.0, 136.0, 26.0, 23.0],time=[237.0, 137.5, 26.0, 20.0]
+relay_ax,Rune,undo,[("Invite a contact", Button, true), ("All", Button, true), ("Unread", Button, true), ("Pinned", Button, true), ("Requests", Button, true), ("B Bea 9:42 Bye", Button, true)]
+relay_motion,Rune,280,false,untouched=0,focused=1,after_blur=0
+relay_peer,blocked=true,padding=8192,status=waiting
+relay_idle,Rune,280,false,polls=8,frames=8,animating=0,commits=0,views=0,deadline=none
+relay,Rune,280,true,initial,draw=3,name=[58.0, 202.0, 26.0, 23.0],time=[237.0, 203.5, 26.0, 20.0]
+relay_ax,Rune,initial,[("Invite a contact", Button, true), ("All", Button, true), ("Unread", Button, true), ("Pinned", Button, true), ("Requests", Button, true), ("E Example 9:41 Hi", Button, true), ("B Bea 9:42 Bye", Button, true)]
+visible_pick,width=280,trace=true,undo=false,point=(70.0, 210.0)
+replay_hit,{"width":280,"point":[70.0,210.0],"revision":"3cee19cd47d7c1ff","path":[0,1,0,1],"cause":"message delivered to update"}
+visible_hit,Rune,draw=4,point=(70,210),miss_rejected=true
+relay,Rune,280,true,preview,draw=1,name=[58.0, 193.0, 26.0, 23.0],time=[237.0, 194.5, 26.0, 20.0]
+relay_ax,Rune,preview,[("user-plus", Button, false)]
+relay,Rune,280,true,apply,draw=6,name=[58.0, 202.0, 26.0, 23.0],time=[237.0, 203.5, 26.0, 20.0]
+relay_ax,Rune,apply,[("Invite a contact", Button, true), ("All", Button, true), ("Unread", Button, true), ("Pinned", Button, true), ("Requests", Button, true), ("E Example 9:41 Hi", Button, true), ("B Bea 9:42 Bye", Button, true)]
+replay_loaded,{"width":280,"revision":"2f66b06721fefb59","cause":"module reloaded"}
+relay_input,Rune,280,true,settled_us=14241
+relay,Rune,280,true,work,draw=13,name=[58.0, 136.0, 26.0, 23.0],time=[237.0, 137.5, 26.0, 20.0]
+relay_ax,Rune,work,[("Invite a contact", Button, true), ("All", Button, true), ("Unread", Button, true), ("Pinned", Button, true), ("Requests", Button, true), ("B Bea 9:42 Bye", Button, true)]
+visible_pick,width=280,trace=true,undo=true,point=(70.0, 145.0)
+visible_hit,Rune,draw=15,point=(70,145),miss_rejected=true
+relay,Rune,280,true,inverse,draw=1,name=[58.0, 127.0, 26.0, 23.0],time=[237.0, 128.5, 26.0, 20.0]
+relay_ax,Rune,inverse,[("user-plus", Button, false)]
+relay,Rune,280,true,undo,draw=17,name=[58.0, 136.0, 26.0, 23.0],time=[237.0, 137.5, 26.0, 20.0]
+relay_ax,Rune,undo,[("Invite a contact", Button, true), ("All", Button, true), ("Unread", Button, true), ("Pinned", Button, true), ("Requests", Button, true), ("B Bea 9:42 Bye", Button, true)]
+relay_motion,Rune,280,true,untouched=0,focused=1,after_blur=0
+relay_peer,blocked=true,padding=8192,status=waiting
+relay_idle,Rune,280,true,polls=8,frames=8,animating=0,commits=0,views=0,deadline=none
+relay,Rune,320,false,initial,draw=3,name=[58.0, 202.0, 26.0, 23.0],time=[277.0, 203.5, 26.0, 20.0]
+relay_ax,Rune,initial,[("Invite a contact", Button, true), ("All", Button, true), ("Unread", Button, true), ("Pinned", Button, true), ("Requests", Button, true), ("E Example 9:41 Hi", Button, true), ("B Bea 9:42 Bye", Button, true)]
+visible_pick,width=320,trace=false,undo=false,point=(70.0, 210.0)
+replay_hit,{"width":320,"point":[70.0,210.0],"revision":"0b84497b0e6def03","path":[0,1,0,1],"cause":"message delivered to update"}
+visible_hit,Rune,draw=4,point=(70,210),miss_rejected=true
+relay,Rune,320,false,preview,draw=1,name=[58.0, 193.0, 26.0, 23.0],time=[277.0, 194.5, 26.0, 20.0]
+relay_ax,Rune,preview,[("user-plus", Button, false)]
+relay,Rune,320,false,apply,draw=6,name=[58.0, 202.0, 26.0, 23.0],time=[277.0, 203.5, 26.0, 20.0]
+relay_ax,Rune,apply,[("Invite a contact", Button, true), ("All", Button, true), ("Unread", Button, true), ("Pinned", Button, true), ("Requests", Button, true), ("E Example 9:41 Hi", Button, true), ("B Bea 9:42 Bye", Button, true)]
+replay_loaded,{"width":320,"revision":"604468eb44f9bec7","cause":"module reloaded"}
+relay_input,Rune,320,false,settled_us=14332
+relay,Rune,320,false,work,draw=13,name=[58.0, 136.0, 26.0, 23.0],time=[277.0, 137.5, 26.0, 20.0]
+relay_ax,Rune,work,[("Invite a contact", Button, true), ("All", Button, true), ("Unread", Button, true), ("Pinned", Button, true), ("Requests", Button, true), ("B Bea 9:42 Bye", Button, true)]
+visible_pick,width=320,trace=false,undo=true,point=(70.0, 145.0)
+visible_hit,Rune,draw=15,point=(70,145),miss_rejected=true
+relay,Rune,320,false,inverse,draw=1,name=[58.0, 127.0, 26.0, 23.0],time=[277.0, 128.5, 26.0, 20.0]
+relay_ax,Rune,inverse,[("user-plus", Button, false)]
+relay,Rune,320,false,undo,draw=17,name=[58.0, 136.0, 26.0, 23.0],time=[277.0, 137.5, 26.0, 20.0]
+relay_ax,Rune,undo,[("Invite a contact", Button, true), ("All", Button, true), ("Unread", Button, true), ("Pinned", Button, true), ("Requests", Button, true), ("B Bea 9:42 Bye", Button, true)]
+relay_motion,Rune,320,false,untouched=0,focused=1,after_blur=0
+relay_peer,blocked=true,padding=8192,status=waiting
+relay_idle,Rune,320,false,polls=8,frames=8,animating=0,commits=0,views=0,deadline=none
+relay,Rune,320,true,initial,draw=3,name=[58.0, 202.0, 26.0, 23.0],time=[277.0, 203.5, 26.0, 20.0]
+relay_ax,Rune,initial,[("Invite a contact", Button, true), ("All", Button, true), ("Unread", Button, true), ("Pinned", Button, true), ("Requests", Button, true), ("E Example 9:41 Hi", Button, true), ("B Bea 9:42 Bye", Button, true)]
+visible_pick,width=320,trace=true,undo=false,point=(70.0, 210.0)
+replay_hit,{"width":320,"point":[70.0,210.0],"revision":"e3c48fef33235c83","path":[0,1,0,1],"cause":"message delivered to update"}
+visible_hit,Rune,draw=4,point=(70,210),miss_rejected=true
+relay,Rune,320,true,preview,draw=1,name=[58.0, 193.0, 26.0, 23.0],time=[277.0, 194.5, 26.0, 20.0]
+relay_ax,Rune,preview,[("user-plus", Button, false)]
+relay,Rune,320,true,apply,draw=6,name=[58.0, 202.0, 26.0, 23.0],time=[277.0, 203.5, 26.0, 20.0]
+relay_ax,Rune,apply,[("Invite a contact", Button, true), ("All", Button, true), ("Unread", Button, true), ("Pinned", Button, true), ("Requests", Button, true), ("E Example 9:41 Hi", Button, true), ("B Bea 9:42 Bye", Button, true)]
+replay_loaded,{"width":320,"revision":"0fc82c6704c36a2b","cause":"module reloaded"}
+relay_input,Rune,320,true,settled_us=14625
+relay,Rune,320,true,work,draw=13,name=[58.0, 136.0, 26.0, 23.0],time=[277.0, 137.5, 26.0, 20.0]
+relay_ax,Rune,work,[("Invite a contact", Button, true), ("All", Button, true), ("Unread", Button, true), ("Pinned", Button, true), ("Requests", Button, true), ("B Bea 9:42 Bye", Button, true)]
+visible_pick,width=320,trace=true,undo=true,point=(70.0, 145.0)
+visible_hit,Rune,draw=15,point=(70,145),miss_rejected=true
+relay,Rune,320,true,inverse,draw=1,name=[58.0, 127.0, 26.0, 23.0],time=[277.0, 128.5, 26.0, 20.0]
+relay_ax,Rune,inverse,[("user-plus", Button, false)]
+relay,Rune,320,true,undo,draw=17,name=[58.0, 136.0, 26.0, 23.0],time=[277.0, 137.5, 26.0, 20.0]
+relay_ax,Rune,undo,[("Invite a contact", Button, true), ("All", Button, true), ("Unread", Button, true), ("Pinned", Button, true), ("Requests", Button, true), ("B Bea 9:42 Bye", Button, true)]
+relay_motion,Rune,320,true,untouched=0,focused=1,after_blur=0
+relay_peer,blocked=true,padding=8192,status=waiting
+relay_idle,Rune,320,true,polls=8,frames=8,animating=0,commits=0,views=0,deadline=none
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 265 filtered out; finished in 2.61s
+

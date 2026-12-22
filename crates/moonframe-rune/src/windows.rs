@@ -329,6 +329,8 @@ impl Ui {
         };
         window.handle.update(|ui, _| ui.opened = false);
         window.native.close();
+        #[cfg(feature = "desktop")]
+        self.unmount_desktop_owner(name);
         self.workspace_mut().set_mod_window(name, None);
     }
 
@@ -487,6 +489,11 @@ pub(crate) fn fitted(sizing: &ModWindowSize) -> ((f32, f32), (f32, f32)) {
 pub(crate) fn closed(ui: &mut Ui, _: &mut Tx) {
     ui.opened = false;
     if let Some(name) = ui.shows.clone() {
+        #[cfg(feature = "desktop")]
+        if let Some(main) = ui.shared.main.borrow().clone() {
+            let owner = name.clone();
+            main.update(move |ui, _| ui.unmount_desktop_owner(&owner));
+        }
         ui.workspace_mut().set_mod_window(&name, None);
         ui.changed_workspace();
     }

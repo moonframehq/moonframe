@@ -14,10 +14,52 @@ pub(super) struct OutboxReader {
     documents: DocumentSlot,
 }
 
+#[cfg(test)]
+impl OutboxReader {
+    pub(super) fn document_html(&self) -> Option<String> {
+        self.documents
+            .read(self.revision, false)
+            .map(|doc| doc.html().to_owned())
+    }
+}
+
 impl Mail {
     pub fn with_outbox_documents(mut self, slot: DocumentSlot) -> Self {
         self.outbox_reader.documents = slot;
         self
+    }
+
+    pub(super) fn update_outbox_active(&mut self, action: &str) {
+        if matches!(action, "outbox_open" | "outbox_select") {
+            self.outbox_active = true;
+        } else if matches!(
+            action,
+            "account"
+                | "attachments"
+                | "choose_copy"
+                | "choose_move"
+                | "confirm_delete_message"
+                | "confirm_empty_folder"
+                | "confirm_empty_mailbox"
+                | "draft_discard"
+                | "filter"
+                | "folder"
+                | "history_back"
+                | "history_forward"
+                | "hook_open"
+                | "inbox"
+                | "outbox_sent"
+                | "partition_choose"
+                | "partition_close"
+                | "partition_open"
+                | "related"
+                | "search"
+                | "search_open"
+                | "select"
+                | "toggle_selection"
+        ) {
+            self.outbox_active = false;
+        }
     }
 
     pub(super) fn select_outbox(&mut self, id: i64) -> Result<()> {

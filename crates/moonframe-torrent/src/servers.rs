@@ -208,6 +208,9 @@ impl Provider {
         client: Client,
     ) -> Result<(), String> {
         self.policies = policies::Policies::open();
+        self.list = crate::list::List::open(
+            guard_file.with_file_name(format!("list-{}.json", id(client.url()))),
+        );
         self.load_rules(guard_file, client.url())?;
         self.client = Some(client);
         self.refresh();
@@ -218,6 +221,10 @@ impl Provider {
     fn load_rules(&mut self, guard_file: PathBuf, url: &str) -> Result<(), String> {
         self.automation =
             Automation::open(guard_file.with_file_name(format!("automation-{}.json", id(url))))?;
+        self.open_fixes(&guard_file, url);
+        self.pause = crate::pause::Pause::open(
+            guard_file.with_file_name(format!("paused-{}.json", id(url))),
+        );
         self.guard = Some(vpn::Guard::new(guard_file, url)?);
         Ok(())
     }
@@ -306,6 +313,21 @@ impl Provider {
         }
     }
 
+    /// Select the parked session whose server's id is `server`, if any.
+    pub(crate) fn select_parked(&mut self, server: &str) -> Option<Result<String, Failure>> {
+        // As for any switch: a sign-in under way would switch again.
+        if self.connecting() {
+            return Some(Err(invalid("Wait for the sign-in to finish")));
+        }
+        let url = self
+            .servers
+            .parked
+            .keys()
+            .find(|url| id(url) == server)?
+            .clone();
+        Some(self.switch_to(&url, None))
+    }
+
     fn switch_to(&mut self, url: &str, login: Option<Login>) -> Result<String, Failure> {
         let current = self.client.as_ref().map_or("", Client::url).to_owned();
         if current != url
@@ -314,6 +336,7 @@ impl Provider {
         {
             return Err(invalid("Close a server session first"));
         }
+        let desktop = self.desktop.handle();
         let mut next = if current == url {
             Box::new(std::mem::take(self))
         } else if let Some(session) = self.servers.parked.remove(url) {
@@ -338,6 +361,7 @@ impl Provider {
             next.version = login.version;
             next.data.apply(&login.initial);
             next.automation.observe(&next.data, &login.initial);
+            next.desktop.observe(&next.data, &login.initial);
             next.choice = crate::Choice::default();
             next.checked.clear();
             next.details = None;
@@ -370,6 +394,7 @@ impl Provider {
             next.writers = self.writers.clone();
             next.policies = self.policies.clone();
             next.settings = self.settings.clone();
+            next.window = std::mem::take(&mut self.window).follow();
             next.acted = self.acted;
             next.next_notice = self.next_notice.max(next.next_notice);
             self.password = None;
@@ -396,6 +421,7 @@ impl Provider {
             }
         }
         *self = *next;
+        self.desktop.select(desktop);
         self.password = None;
         self.last = None;
         Ok("Server selected".into())

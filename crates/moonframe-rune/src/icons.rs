@@ -10,8 +10,8 @@ use {
         cell::RefCell,
         collections::{BTreeMap, HashMap},
         sync::{
-            Arc, RwLock,
-            atomic::{AtomicU64, AtomicUsize, Ordering},
+            Arc, Mutex, RwLock,
+            atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         },
     },
 };
@@ -37,6 +37,29 @@ static NEXT_RELOAD: AtomicU64 = AtomicU64::new(0);
 /// Bumped whenever the installed folder icons change so every window knows to
 /// draw again.
 static ICONS_VERSION: AtomicU64 = AtomicU64::new(0);
+
+/// True while the background startup icon load is still running, so windows
+/// that open before it finishes can register their waker once.
+static STARTUP_LOADING: AtomicBool = AtomicBool::new(false);
+static STARTUP_WAKERS: Mutex<Option<Vec<rune::Waker>>> = Mutex::new(None);
+
+/// Registers `waker` to be woken if the background startup icon load finishes
+/// after the first poll and installs new icons. Fast-paths to one atomic load
+/// once startup icon loading has finished.
+pub(crate) fn attach_startup_waker(waker: Option<&rune::Waker>) {
+    if !STARTUP_LOADING.load(Ordering::Acquire) {
+        return;
+    }
+    let Some(waker) = waker else {
+        return;
+    };
+    let mut slot = STARTUP_WAKERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(wakers) = slot.as_mut() {
+        wakers.push(Arc::clone(waker));
+    }
+}
 
 /// Current version of the folder icons map; bumps only when icons change.
 pub(crate) fn version() -> u64 {
@@ -121,12 +144,55 @@ fn install_app_folders(generation: u64, read: BTreeMap<String, Result<Arc<[u8]>,
     true
 }
 
-/// [`set_app_folders`], as the app first loads, before any frame. Not
-/// in a test build: there every test that opens a workspace would replace
+/// [`set_app_folders`], as the app first loads. In live launches this runs on
+/// a background thread so disk reads and SVG validation overlap with AppKit
+/// and Metal initialization instead of delaying the first frame; `--snap`
+/// keeps it synchronous so single-frame captures never race custom icons.
+/// Not in a test build: there every test that opens a workspace would replace
 /// the map the process shares, under the tests that read it.
 pub(crate) fn load_app_folders(roots: &Roots) {
     #[cfg(not(test))]
-    set_app_folders(roots);
+    {
+        let headless_snap = std::env::args_os().any(|arg| arg == "--snap");
+        if headless_snap {
+            set_app_folders(roots);
+            return;
+        }
+        let generation = next_generation();
+        let bg_roots = roots.clone();
+        {
+            let mut slot = STARTUP_WAKERS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *slot = Some(Vec::new());
+            STARTUP_LOADING.store(true, Ordering::Release);
+        }
+        let spawned = std::thread::Builder::new()
+            .name("load-app-icons".to_owned())
+            .spawn(move || {
+                let read = moonframe_core::read_app_icons(&bg_roots);
+                let changed = install_app_folders(generation, read);
+                let wakers = {
+                    let mut slot = STARTUP_WAKERS
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    STARTUP_LOADING.store(false, Ordering::Release);
+                    slot.take().unwrap_or_default()
+                };
+                if changed {
+                    for wake in wakers {
+                        wake();
+                    }
+                }
+            });
+        if spawned.is_err() {
+            STARTUP_LOADING.store(false, Ordering::Release);
+            *STARTUP_WAKERS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            set_app_folders(roots);
+        }
+    }
     #[cfg(test)]
     let _ = roots;
 }
@@ -383,7 +449,7 @@ mod tests {
 
     /// Held by each test that sets the app's folders, a map the process
     /// shares, so two never replace each other's.
-    static FOLDERS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    static FOLDERS: Mutex<()> = Mutex::new(());
 
     #[test]
     fn every_icon_name_has_an_svg() {

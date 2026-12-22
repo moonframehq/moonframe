@@ -132,6 +132,12 @@ fn the_native_engine_runs_the_app() {
     assert_eq!(row["category"], "Archive");
     assert_eq!(row["tags"], json!(["keep"]));
 
+    // Pause everything, then resume exactly what ran.
+    assert!(provider.pause_request(&json!({ "pause_all": true })));
+    assert_eq!(wait_status(&mut provider, &hash, "Stopped")["paused"], 1);
+    assert!(provider.pause_request(&json!({ "resume_all": true })));
+    assert_eq!(wait_status(&mut provider, &hash, "Seeding")["paused"], 0);
+
     // A full info request by another consumer must not steal our cursor.
     let client = provider.client.as_mut().unwrap();
     let rid = provider.data.rid;
@@ -401,6 +407,15 @@ fn the_native_engine_serves_qbittorrents_web_api() {
                     "json",
                     r#"{"current_network_interface":""}"#
                 )])
+                .is_err()
+        );
+        // A category's folder is a save path: changed in Riptide alone.
+        assert!(
+            sonarr
+                .post_form("torrents/editCategory", &[
+                    ("category", "tv"),
+                    ("savePath", "/tmp")
+                ])
                 .is_err()
         );
         // A page in a browser reaching the port by another name (DNS

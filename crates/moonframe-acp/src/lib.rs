@@ -1,5 +1,5 @@
-//! The `acp` native provider: coding agents (Claude, Codex, Gemini,
-//! OpenCode, Copilot) run for mods over the Agent Client Protocol, with
+//! The `acp` native provider: coding agents (every one Sheprd starts: Claude,
+//! Codex, Gemini, OpenCode...) run for mods over the Agent Client Protocol, with
 //! what each run does shared as `app.acp`.
 //!
 //! A mod starts a run with a request; the provider starts the agent's ACP
@@ -19,7 +19,9 @@
 //!   sent as JSON fenced with a tag chosen per run and marked as data, never
 //!   instructions. Permission questions wait on the user, unless the user
 //!   set the mod's entry in provider.toml's `[settings] allow`: `"read"`
-//!   answers those of tools that only look, `"all"` every one; always
+//!   answers those of tools that only look, `"all"` every one, `"within"`
+//!   looks in the run's folder and edits of the paths `[settings] within`
+//!   lists for the mod, refusing the rest without asking; always
 //!   "allow once", never "always". A mod can't ask for more. `cwd`, an
 //!   absolute folder, is where the run works instead of the provider's,
 //!   only for mods in `[settings] folders`. Answered at once with
@@ -52,6 +54,7 @@ mod place;
 mod run;
 mod tree;
 mod verify;
+mod within;
 // keep-sorted end
 
 pub use keeper::{Keeper, set_keeper};
@@ -124,6 +127,8 @@ pub struct Acp {
     /// The permission questions each mod's runs answer themselves
     /// (`[settings] allow`), by mod; the rest ask.
     allow: Vec<(String, Allow)>,
+    /// What each mod's `within` runs may change (`[settings] within`).
+    within: Vec<(String, Vec<String>)>,
     /// The agent a start without `agent` gets (`[settings] agent`).
     default_agent: String,
     /// Where agents work.
@@ -163,6 +168,7 @@ impl Native for Acp {
             .flatten()
             .filter_map(|(name, level)| Some((name.clone(), Allow::parse(level.as_str()?)?)))
             .collect();
+        self.within = within::settings(&settings);
         self.default_agent = settings
             .get("agent")
             .and_then(Value::as_str)
@@ -655,7 +661,10 @@ impl Acp {
                     .map_or(Allow::Ask, |(_, allow)| *allow),
             },
             expected_model,
-            scope: self.scope(&cwd, on_app),
+            scope: Scope {
+                within: within::Within::of(&self.within, moonframe_providers::owner(from), &cwd),
+                ..self.scope(&cwd, on_app)
+            },
             cwd: cwd.clone(),
             installed: self.installed.clone(),
             now,
@@ -725,6 +734,7 @@ impl Acp {
             readable,
             writable,
             commands: check.into_iter().collect(),
+            within: within::Within::default(),
         }
     }
 

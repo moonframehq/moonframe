@@ -1,0 +1,23 @@
+front-restored
+no-studio-or-probe
+app/examples/live-studio/components/chat.luau: OK
+app/examples/live-studio/components/inspector.luau: OK
+app/examples/live-studio/components/playground.luau: OK
+app/examples/live-studio/components/studio-data.luau: OK
+app/examples/live-studio/components/studio-entry.luau: OK
+app/examples/live-studio/components/studio-options.luau: OK
+app/examples/live-studio/components/workspace.luau: OK
+app/examples/live-studio/main.luau: OK
+gpui-parallel: OK
+main.swift: OK
+run.py: OK
+rune-parallel: OK
+d338665a20225e2a1b91d115d7a716bb2ecc9c239e3caf7379906d4dadd50bd8  bundle.jsonl
+e8eebeb574cac87e3ea45f45cba0827f9b2915b00960bc735cd5640a1c2be871  control.jsonl
+e455dc8b9931884e62e821fc46d33f3f562e2a51757008bda51c1788475a0414  keys.jsonl
+edf14670860b2de52c3af321b84ef65b8e0c8b2bee49d5a9d29803f76677430d  marked.jsonl
+fadc551bf79a3c377a53c6fa9ab3e6bed7577e31774f18dad779326192802d47  pilot.jsonl
+1b8684e81f89de1dfb94589fc37df2058e9dca6d634d398e54867042632264e1  ready.jsonl
+scratch-removed
+moonframe-cast	saving	4 CPUs	8 GB	2560x1440	46.2 GB on disk	unreserved
+moonframe-cast	suspended	4 CPUs	8 GB	2560x1440	47.5 GB on disk	unreserved

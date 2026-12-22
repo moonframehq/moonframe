@@ -95,13 +95,13 @@ impl Workspace {
 
         // A sleeping pane can keep its revision even after an update, a
         // window change or a new provider publication. Use the draw cache's
-        // own invalidation check before reading the VM.
+        // whole-key check: an edit may start using a skipped sibling.
         let window = self
             .window_owner(owner)
             .and_then(|home| self.mod_windows.get(home))
             .copied();
         if slot
-            .invalidation(self.style_generation, &self.versions, window)
+            .check_inputs(self.style_generation, &self.versions, window, false)
             .is_some()
         {
             return Err(CaptureError::Stale);
@@ -211,15 +211,15 @@ pub(super) fn check_view_budget(view: &Node) -> Result<(), CaptureError> {
     Budget(MAX_BYTES).node(view)
 }
 
-struct Budget(usize);
+pub(super) struct Budget(pub(super) usize);
 
 impl Budget {
-    fn spend(&mut self, bytes: usize) -> Result<(), CaptureError> {
+    pub(super) fn spend(&mut self, bytes: usize) -> Result<(), CaptureError> {
         self.0 = self.0.checked_sub(bytes).ok_or(CaptureError::Limit)?;
         Ok(())
     }
 
-    fn data(&mut self, data: &Data, depth: usize) -> Result<(), CaptureError> {
+    pub(super) fn data(&mut self, data: &Data, depth: usize) -> Result<(), CaptureError> {
         if depth > MAX_DEPTH {
             return Err(CaptureError::Limit);
         }

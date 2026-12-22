@@ -113,20 +113,34 @@ fi
 # Archives the bundle $1 into $DIST for a release, with its checksum.
 dist() {
     [ -n "${DIST:-}" ] || return 0
-    local bundle=$1 name target archive
+    local bundle=$1 name target archive setup
     name=$(basename "$bundle")
     mkdir -p "$DIST"
+    add_sum() {
+        local file=$1 sum
+        if [ "$(uname)" = Darwin ]; then
+            sum=$(shasum -a 256 "$DIST/$file" | cut -d' ' -f1)
+        else
+            sum=$(sha256sum "$DIST/$file" | cut -d' ' -f1)
+        fi
+        touch "$DIST/SHA256SUMS"
+        # Every line but this archive's (by its exact name), then its own.
+        { awk -v name="$file" '$2 != name && $2 != "*" name' "$DIST/SHA256SUMS"; echo "$sum  $file"; } |
+            sort -k2 > "$DIST/SHA256SUMS.new"
+        mv "$DIST/SHA256SUMS.new" "$DIST/SHA256SUMS"
+        echo "$DIST/$file" >&2
+    }
     if [ "$(uname)" = Darwin ]; then
         case $(lipo -archs "$bundle/Contents/MacOS/$exe") in
             *" "*) target=universal-apple-darwin ;;
             arm64) target=aarch64-apple-darwin ;;
             *) target=$(uname -m)-apple-darwin ;;
         esac
-        archive="${name%.app}-$version-$target.zip"
+        archive="${name%.app}-$version-$target.dmg"
         archive=${archive// /-}
         rm -f "$DIST/$archive"
-        ditto -c -k --sequesterRsrc --keepParent "$bundle" "$DIST/$archive"
-        sum=$(shasum -a 256 "$DIST/$archive" | cut -d' ' -f1)
+        scripts/release/make-app-dmg.sh "$bundle" "$DIST/$archive" >/dev/null
+        add_sum "$archive"
     elif [ "$windows" = true ]; then
         archive="$name-$version-$(uname -m)-pc-windows-msvc.zip"
         archive=${archive// /-}
@@ -136,20 +150,20 @@ dist() {
         "$(command -v python3 || command -v python)" -c \
             'import shutil, sys; shutil.make_archive(sys.argv[1], "zip", sys.argv[2], sys.argv[3])' \
             "$DIST/${archive%.zip}" "$(dirname "$bundle")" "$name"
-        sum=$(sha256sum "$DIST/$archive" | cut -d' ' -f1)
+        add_sum "$archive"
+        setup="${archive%.zip}-setup.exe"
+        rm -f "$DIST/$setup"
+        scripts/release/build-windows-installer.sh \
+            "$bundle" "$name" "$version" "$name.exe" "$id" \
+            "$DIST" "${setup%.exe}" "https://moonframe.dev" >/dev/null
+        add_sum "$setup"
     else
         archive="$name-$version-$(uname -m)-unknown-linux-gnu.tar.gz"
         archive=${archive// /-}
         rm -f "$DIST/$archive"
         tar -C "$(dirname "$bundle")" -czf "$DIST/$archive" "$name"
-        sum=$(sha256sum "$DIST/$archive" | cut -d' ' -f1)
+        add_sum "$archive"
     fi
-    touch "$DIST/SHA256SUMS"
-    # Every line but this archive's (by its exact name), then its own.
-    { awk -v name="$archive" '$2 != name && $2 != "*" name' "$DIST/SHA256SUMS"; echo "$sum  $archive"; } |
-        sort -k2 > "$DIST/SHA256SUMS.new"
-    mv "$DIST/SHA256SUMS.new" "$DIST/SHA256SUMS"
-    echo "$DIST/$archive" >&2
 }
 
 # Copies PAYLOAD under $1, keeping links, as a Python needs.

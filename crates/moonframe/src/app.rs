@@ -16,7 +16,7 @@ use {
         motion::Motion,
         packages, panel,
         paths::{self, Folders},
-        render::{Finished, KeyLayer, ListRequest, Painter, cached::Cached},
+        render::{Finished, KeyLayer, Painter, cached::Cached},
         settings,
         theme_picker::ThemePicker,
         themes::{self, Scheme},
@@ -64,6 +64,7 @@ pub(crate) mod links;
 mod listeners;
 mod live;
 mod live_settings;
+mod luau_mount;
 mod machine;
 mod main_window;
 mod measuring;
@@ -129,6 +130,8 @@ const NOTICE: Duration = Duration::from_secs(5);
 const DEFAULT_FONT_SIZE: Pixels = px(14.);
 
 pub(crate) struct MoonframeApp {
+    #[cfg(feature = "desktop")]
+    desktop: Option<moonframe_providers::desktop::DesktopSession>,
     pub(crate) workspace: Workspace,
     /// What the window was opened with; it can't change while it is open.
     chrome: Chrome,
@@ -177,9 +180,7 @@ pub(crate) struct MoonframeApp {
     /// The layers to lay the app over in place of `folders`', for a window
     /// drawn over layers its caller chose (`render_entry`).
     layers: Option<Roots>,
-    /// Where the theme is saved: `settings.toml` in the user's folder, or
-    /// the profile's, when
-    /// there is one.
+    /// Theme settings in the profile's `settings.toml` or the user's.
     settings: Option<PathBuf>,
     /// A short note at the bottom, such as "Copied", and which one it is,
     /// so an older note's timer does not hide a newer one.
@@ -187,8 +188,7 @@ pub(crate) struct MoonframeApp {
     /// The notification a toast shows in place of the system's (by the
     /// toast's id): who posted it and its `id`, told when it is clicked.
     toast_notice: Option<(u64, String, Option<String>)>,
-    /// How many toasts have shown: each takes the next number as its id,
-    /// never one an earlier toast (or its timer, or its notice) had.
+    /// Monotonic toast ids prevent reuse while older timers are pending.
     toasts: u64,
     /// A bundle is being built (Build App Bundle).
     building: bool,
@@ -197,6 +197,7 @@ pub(crate) struct MoonframeApp {
     updating: bool,
     /// When a mod last asked for a reload (`app:command`).
     requested_reload: Option<std::time::Instant>,
+    first_frame: Option<std::time::Instant>,
     /// The sounds and notifications mods ask for.
     alerts: Alerts,
     focus: FocusHandle,
@@ -273,6 +274,11 @@ impl MoonframeApp {
     ) -> Self {
         #[allow(clippy::expect_used)]
         let hub = hub::hub_of(cx).expect("the hub is installed before a main window opens");
+        #[cfg(feature = "desktop")]
+        let desktop = hub
+            .read(cx)
+            .desktop()
+            .map(|host| host.session(&mut workspace));
         let joined = Hub::join(
             &hub,
             window.window_handle().window_id(),
@@ -329,6 +335,7 @@ impl MoonframeApp {
         })
         .detach();
         let watcher = watching(&workspace, &folders, cx);
+        workspace.set_luau_waker(luau_mount::wake(cx));
         let messages = deliver_from_views(cx);
         crate::video::deliver_to(window.window_handle().window_id(), messages.clone());
         #[cfg(all(feature = "video", target_os = "macos"))]
@@ -386,6 +393,8 @@ impl MoonframeApp {
                 ),
             inputs: Inputs::default(),
             views,
+            #[cfg(feature = "desktop")]
+            desktop,
             workspace,
             chrome,
             asked: chrome,
@@ -412,6 +421,8 @@ impl MoonframeApp {
             #[cfg(feature = "updates")]
             updating: false,
             requested_reload: None,
+            first_frame: tracing::enabled!(target: "moonframe::perf", tracing::Level::DEBUG)
+                .then(std::time::Instant::now),
             alerts: Alerts::default(),
             focus,
             motion: Motion::default(),
@@ -445,7 +456,7 @@ impl MoonframeApp {
         // `app.window` at the zoom just loaded, before the views draw.
         app.workspace
             .set_window(window_state(app.chrome.titlebar, window, cx));
-        live::ticking(cx);
+        cx.observe_self(Self::schedule_report).detach();
         app.load_inspect_shortcut(cx);
         app.apply_theme(cx);
         // What the mods' `init` sent providers as they started.
@@ -673,27 +684,6 @@ impl MoonframeApp {
         self.flush(owner, cx);
     }
 
-    /// Has each mod build the list rows the frame just drawn showed without,
-    /// once the frame is done, and draws again if any changed.
-    fn request_list_rows(&self, requests: Vec<ListRequest>, cx: &mut Context<Self>) {
-        if requests.is_empty() {
-            return;
-        }
-        let this = cx.entity().downgrade();
-        cx.defer(move |cx| {
-            this.update(cx, |this, cx| {
-                let mut changed = false;
-                for (owner, id, window) in &requests {
-                    changed |= this.workspace.set_list_window(owner, id, *window);
-                }
-                if changed {
-                    this.flush("list", cx);
-                }
-            })
-            .ok();
-        });
-    }
-
     /// Passes on what the mods sent providers, and draws again.
     fn flush(&mut self, from: &str, cx: &mut Context<Self>) {
         self.forward(from, cx);
@@ -794,6 +784,8 @@ impl MoonframeApp {
         reloaded: Option<watch::ReloadScope<'_>>,
         cx: &mut Context<Self>,
     ) {
+        // Includes the initial workspace and updates that need no paint.
+        self.schedule_report(cx);
         // What the views read and the mods hear now may want a provider
         // that hasn't started; one a message is for starts as it is sent.
         let wanted = self.workspace.wanted_providers();

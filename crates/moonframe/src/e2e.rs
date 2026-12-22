@@ -17,6 +17,12 @@ mod click_held_bench;
 mod command_palette;
 mod component_capture;
 mod composer_field;
+#[cfg(feature = "desktop")]
+mod desktop_input;
+#[cfg(feature = "desktop")]
+mod desktop_transport;
+#[cfg(all(feature = "desktop", feature = "wasm"))]
+mod desktop_wasm;
 #[cfg(feature = "studio")]
 pub(crate) mod devtools_save;
 mod divider_keys;
@@ -39,6 +45,7 @@ mod list_range;
 mod list_rows;
 mod list_scroll;
 mod list_scrollbar;
+pub(crate) mod list_viewport;
 mod markdown_frame_bench;
 mod markdown_link_held;
 mod markdown_scroll;
@@ -80,6 +87,8 @@ mod stack_anchor_bench;
 mod stack_anchor_steps;
 mod stack_measure;
 mod tab_actions;
+#[cfg(feature = "alacritty")]
+mod terminal_links;
 mod text_sizes;
 mod text_sizes_bench;
 mod view_access;

@@ -1,443 +1,335 @@
-//! Turn a sanitized message into selectable GPUI text and native layout boxes.
-//! Sender URLs never become GPUI resources. Explicit CID loads are memory images.
+//! Native cross-platform HTML email reader: Moonmail's documents shown in a
+//! [`moonframe_html_view::HtmlView`], laid out by `moonframe-html` (`litehtml`).
+//!
+//! Security invariants:
+//! - Sender URLs never become GPUI resources or network fetches.
+//! - Local CID images (and user-approved remote images) are inlined as
+//!   `data:` URIs by `page` and decode strictly in memory.
+//! - Zero JavaScript, zero forms, zero external stylesheets.
+//! - Link clicks validate `http://`/`https://` externally and open in the system browser.
+
 use {
     crate::{fonts::ReaderFont, reader_backend::DocumentSlot},
-    base64::{Engine as _, engine::general_purpose::STANDARD},
-    kuchikiki::{NodeRef, traits::TendrilSink as _},
     moonframe::{
         Data, HostView,
-        gpui_kit::{
-            base::{TextView, text::TextViewStyle},
-            *,
-        },
+        gpui_kit::{AppContext as _, Context, Entity, IntoElement, Render, Subscription, Window},
     },
-    std::{collections::HashMap, sync::Arc},
+    moonframe_html::RenderInput,
+    moonframe_html_view::{HtmlDocument, HtmlView, HtmlViewEvent},
+    std::sync::Arc,
 };
 
-#[derive(Default)]
-struct BoxStyle {
-    background: Option<Rgba>,
-    foreground: Option<Rgba>,
-    border: Option<(f32, Rgba)>,
-    radius: f32,
-    shadow: bool,
-    padding: [f32; 4],
-    max_width: Option<f32>,
-    size: Option<f32>,
-    bold: bool,
-    row: bool,
-    center: bool,
-    inline_box: bool,
-}
+#[cfg(feature = "capture")]
+use moonframe::gpui_kit::App;
+#[cfg(feature = "capture")]
+use moonframe_html::LayoutStats;
 
-fn color(s: &str) -> Option<Rgba> {
-    match s {
-        "black" => Some(rgb(0)),
-        "white" => Some(rgb(0xffffff)),
-        "transparent" => Some(rgba(0)),
-        _ if s.starts_with("rgb") => {
-            let channels = s.split_once('(')?.1.strip_suffix(')')?;
-            let mut parts = channels.split(',');
-            Some(Rgba {
-                r: f32::from(parts.next()?.parse::<u8>().ok()?) / 255.,
-                g: f32::from(parts.next()?.parse::<u8>().ok()?) / 255.,
-                b: f32::from(parts.next()?.parse::<u8>().ok()?) / 255.,
-                a: parts.next().map(str::parse).transpose().ok()?.unwrap_or(1.),
-            })
-        },
-        _ => Rgba::try_from(s).ok(),
-    }
-}
-
-fn pixels(s: &str) -> Option<f32> {
-    s.trim_end_matches("px").parse().ok()
-}
-
-impl BoxStyle {
-    fn read(node: &kuchikiki::ElementData, font: &ReaderFont) -> Self {
-        let attrs = node.attributes.borrow();
-        let mut style = Self {
-            background: attrs.get("bgcolor").and_then(color),
-            max_width: attrs.get("width").and_then(pixels),
-            center: attrs.get("align") == Some("center"),
-            row: node.name.local.as_ref() == "tr",
-            inline_box: node.name.local.as_ref() == "a",
-            ..Default::default()
-        };
-        for (key, value) in attrs
-            .get("style")
-            .unwrap_or("")
-            .split(';')
-            .filter_map(|d| d.split_once(':'))
-        {
-            match key {
-                "background-color" => style.background = color(value),
-                "color" => style.foreground = color(value),
-                "width" | "max-width" => {
-                    if let Some(w) = pixels(value) {
-                        style.max_width = Some(w)
-                    }
-                },
-                "border" => {
-                    let mut words = value.split_whitespace();
-                    style.border = words
-                        .next()
-                        .and_then(pixels)
-                        .zip(words.last().and_then(color));
-                },
-                "border-radius" => {
-                    style.radius = value
-                        .split_whitespace()
-                        .next()
-                        .and_then(pixels)
-                        .unwrap_or_default()
-                },
-                "box-shadow" => style.shadow = true,
-                "font-size" => {
-                    style.size = value
-                        .strip_suffix("rem")
-                        .and_then(|s| s.parse::<f32>().ok())
-                        .map(|n| n * f32::from(font.size))
-                },
-                "font-weight" => style.bold = matches!(value, "bold" | "600" | "700" | "800"),
-                "text-align" => style.center = value == "center",
-                "padding" => {
-                    let values: Vec<_> = value.split_whitespace().filter_map(pixels).collect();
-                    style.padding = match values.as_slice() {
-                        [a] => [*a; 4],
-                        [a, b] => [*a, *b, *a, *b],
-                        [a, b, c] => [*a, *b, *c, *b],
-                        [a, b, c, d] => [*a, *b, *c, *d],
-                        _ => [0.; 4],
-                    };
-                },
-                "padding-top" => style.padding[0] = pixels(value).unwrap_or_default(),
-                "padding-right" => style.padding[1] = pixels(value).unwrap_or_default(),
-                "padding-bottom" => style.padding[2] = pixels(value).unwrap_or_default(),
-                "padding-left" => style.padding[3] = pixels(value).unwrap_or_default(),
-                _ => {},
-            }
-        }
-        style
-    }
-}
-
-enum Block {
-    Text(SharedString),
-    Group(BoxStyle, Vec<Block>),
-}
-
+/// Prepared, immutable HTML email document ready for off-UI-thread layout.
 pub struct NativeDocument {
-    blocks: Vec<Block>,
+    document: Arc<HtmlDocument>,
+    html: Arc<str>,
     font: ReaderFont,
-    images: Arc<HashMap<String, Arc<Image>>>,
-}
-
-fn flush(text: &mut String, blocks: &mut Vec<Block>) {
-    if !text.trim().is_empty() {
-        blocks.push(Block::Text(std::mem::take(text).into()));
-    }
-    text.clear();
-}
-
-fn collect(node: &NodeRef, font: &ReaderFont, blocks: &mut Vec<Block>, inline: &mut String) {
-    let Some(element) = node.as_element() else {
-        inline.push_str(&node.to_string());
-        return;
-    };
-    let tag = element.name.local.as_ref();
-    let style = BoxStyle::read(element, font);
-    let structural = matches!(
-        tag,
-        "table"
-            | "tbody"
-            | "thead"
-            | "tfoot"
-            | "tr"
-            | "td"
-            | "th"
-            | "div"
-            | "section"
-            | "article"
-            | "center"
-    );
-    let decorated = style.background.is_some() || style.border.is_some() || style.size.is_some();
-    if !structural && !decorated {
-        inline.push_str(&node.to_string());
-        return;
-    }
-    flush(inline, blocks);
-    let mut children = Vec::new();
-    let mut text = String::new();
-    for child in node.children() {
-        collect(&child, font, &mut children, &mut text);
-    }
-    flush(&mut text, &mut children);
-    if !children.is_empty() {
-        blocks.push(Block::Group(style, children));
-    }
+    #[cfg(test)]
+    image_count: usize,
 }
 
 impl NativeDocument {
     #[cfg(test)]
     pub(crate) fn image_count(&self) -> usize {
-        self.images.len()
+        self.image_count
+    }
+
+    #[cfg(test)]
+    pub(crate) fn html(&self) -> &str {
+        &self.html
+    }
+
+    /// Approximate memory retained by this document's HTML and font settings.
+    pub fn estimated_bytes(&self) -> usize {
+        size_of::<Self>()
+            .saturating_add(self.html.len())
+            .saturating_add(self.font.family.len())
     }
 
     pub fn plain(source: &str, font: &ReaderFont) -> Self {
-        Self {
-            blocks: vec![Block::Text(crate::page::plain_fragment(source).into())],
-            font: font.clone(),
-            images: Default::default(),
-        }
+        Self::parse(&crate::page::plain_fragment(source), font)
     }
 
     pub fn parse(fragment: &str, font: &ReaderFont) -> Self {
-        let tree = kuchikiki::parse_html().one(fragment).document_node;
-        let mut images = HashMap::new();
-        // Rewrite every image before handing any markup to GPUI's HTML parser.
-        if let Ok(nodes) = tree.select("img") {
-            for image in nodes.collect::<Vec<_>>() {
-                let mut attrs = image.attributes.borrow_mut();
-                let bytes = attrs
-                    .get("src")
-                    .and_then(|s| s.strip_prefix("data:image/png;base64,"))
-                    .and_then(|s| STANDARD.decode(s).ok());
-                if let Some(bytes) = bytes {
-                    let key = format!("moonmail-cid:{}", images.len());
-                    images.insert(
-                        key.clone(),
-                        Arc::new(Image::from_bytes(ImageFormat::Png, bytes)),
-                    );
-                    attrs.insert("src", key);
-                } else {
-                    if let Some(alt) = attrs.get("alt") {
-                        image.as_node().insert_before(NodeRef::new_text(alt));
-                    }
-                    image.as_node().detach();
-                }
-            }
-        }
-        if let Ok(nodes) = tree.select("[style]") {
-            for entry in nodes.collect::<Vec<_>>() {
-                if entry
-                    .attributes
-                    .borrow()
-                    .get("style")
-                    .is_some_and(|s| s.split(';').any(|d| d == "display:none"))
-                {
-                    entry.as_node().detach();
-                }
-            }
-        }
-        let mut blocks = Vec::new();
-        let mut inline = String::new();
-        if let Ok(body) = tree.select_first("body") {
-            // Bound layout depth and element count before recursive serialization
-            // or creation of GPUI entities. Keep the text readable for oversized mail.
-            let complex = body
-                .as_node()
-                .descendants()
-                .filter(|n| n.as_element().is_some())
-                .enumerate()
-                .any(|(i, n)| i >= 1500 || n.ancestors().take(49).count() > 48);
-            if complex {
-                let text = body
-                    .as_node()
-                    .descendants()
-                    .filter_map(|n| n.as_text().map(|t| t.borrow().to_string()))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                inline = crate::page::plain_fragment(&text);
-            } else {
-                for node in body.as_node().children() {
-                    collect(&node, font, &mut blocks, &mut inline);
-                }
-            }
-        }
-        flush(&mut inline, &mut blocks);
-        Self {
-            blocks,
-            font: font.clone(),
-            images: Arc::new(images),
-        }
-    }
-
-    fn text_view(&self, html: &SharedString, index: usize, foreground: Hsla) -> TextView {
-        let images = self.images.clone();
-        TextView::html(("body", index), html.clone())
-            .style(TextViewStyle::default().with_foreground(foreground))
-            .selectable(true)
-            .on_link_click(|_, _, _, _| {})
-            .image_source(move |uri| {
-                images
-                    .get(uri.as_ref())
-                    .cloned()
-                    .map(ImageSource::Image)
-                    .unwrap_or_else(|| ImageSource::Custom(Arc::new(|_, _| None)))
-            })
-    }
-
-    fn block(&self, block: &Block, index: &mut usize, foreground: Hsla) -> AnyElement {
-        *index += 1;
-        match block {
-            Block::Text(html) => self
-                .text_view(html, *index, foreground)
-                .scrollable(false)
-                .into_any_element(),
-            Block::Group(style, children) => {
-                let fg = style.foreground.map(Into::into).unwrap_or(foreground);
-                let [t, r, b, l] = style.padding;
-                let mut el = div()
-                    .flex()
-                    .flex_col()
-                    .min_w_0()
-                    .max_w_full()
-                    .pt(px(t))
-                    .pr(px(r))
-                    .pb(px(b))
-                    .pl(px(l));
-                if style.row {
-                    el = el.flex_row();
-                }
-                if style.center {
-                    el = el.items_center();
-                }
-                if let Some(w) = style.max_width {
-                    el = el.w(px(w));
-                } else if style.inline_box {
-                    el = el.self_start();
-                } else {
-                    el = el.w_full();
-                }
-                if let Some(c) = style.background {
-                    el = el.bg(c);
-                }
-                if let Some((w, c)) = style.border {
-                    el = el.border(px(w)).border_color(c);
-                }
-                if style.radius > 0. {
-                    el = el.rounded(px(style.radius));
-                }
-                if style.shadow {
-                    el = el.shadow_sm();
-                }
-                if let Some(s) = style.size {
-                    el = el.text_size(px(s));
-                }
-                if style.bold {
-                    el = el.font_weight(FontWeight::BOLD);
-                }
-                el.children(children.iter().map(|c| self.block(c, index, fg)))
-                    .into_any_element()
-            },
-        }
-    }
-    fn element(&self, id: u64, theme: &base::Theme) -> AnyElement {
-        let mut index = 0;
-        let canvas = self.blocks.iter().find_map(|block| match block {
-            Block::Group(style, _) => style.background,
-            _ => None,
-        });
-        let (fg, bg) = if let Some(bg) = canvas {
-            (rgb(0x202124).into(), bg.into())
+        let candidate = crate::page::document(fragment, font);
+        let (effective_fragment, full_html) = if moonframe_html::check_html_limits(&candidate)
+            .is_ok()
+        {
+            (None, candidate)
         } else {
-            (
-                theme.tokens.colors.foreground,
-                theme.tokens.colors.background,
-            )
+            // Keep extracted fallback text bounded so HTML escaping + wrapper
+            // always stays comfortably inside MAX_HTML_BYTES and MAX_ELEMENT_DEPTH.
+            let extracted = moonframe_html::html_to_plain_text(fragment, 128_000);
+            let fallback_text = if extracted.is_empty() {
+                "Simplified view: this message exceeded HTML nesting limits.".to_owned()
+            } else {
+                format!(
+                    "[Simplified view: this message exceeded HTML nesting limits.]\n\n{extracted}"
+                )
+            };
+            let plain = crate::page::plain_fragment(&fallback_text);
+            let wrapped = crate::page::document(&plain, font);
+            (Some(plain), wrapped)
         };
-        let root = div()
-            .id(("reader-scroll", id))
-            .size_full()
-            .bg(bg)
-            .text_size(px(f32::from(self.font.size)))
-            .font_family(self.font.family.clone());
-        if let [Block::Text(text)] = self.blocks.as_slice() {
-            // Let GPUI virtualize the visible lines of long text documents.
-            return root
-                .p_3()
-                .child(self.text_view(text, 0, fg).scrollable(true).size_full())
-                .into_any_element();
+        #[cfg(test)]
+        let image_count = count_in_memory_images(effective_fragment.as_deref().unwrap_or(fragment));
+        #[cfg(not(test))]
+        let _ = effective_fragment;
+        let html: Arc<str> = Arc::from(full_html);
+        Self {
+            document: Arc::new(HtmlDocument::new(render_input(&html, font))),
+            html,
+            font: font.clone(),
+            #[cfg(test)]
+            image_count,
         }
-        let mut column = div().w_full().flex().flex_col();
-        if canvas.is_none() {
-            column = column.p_3();
-        }
-        root.overflow_y_scroll()
-            .child(column.children(self.blocks.iter().map(|b| self.block(b, &mut index, fg))))
-            .into_any_element()
     }
 }
 
+/// The engine's input for a reader document: no stylesheet or resources of
+/// its own (`page` inlines both), Moonmail's reader font.
+fn render_input(html: &Arc<str>, font: &ReaderFont) -> RenderInput {
+    let mut input = RenderInput::new(Arc::clone(html));
+    input.default_font_family = crate::fonts::family(&font.family).to_owned();
+    input.default_font_size = f32::from(font.size);
+    input
+}
+
+#[cfg(test)]
+fn count_in_memory_images(fragment: &str) -> usize {
+    let mut count = 0usize;
+    let lower = fragment.to_ascii_lowercase();
+    let mut rest = lower.as_str();
+    while let Some(pos) = rest.find("<img") {
+        rest = &rest[pos + 4..];
+        let Some(end) = rest.find('>') else {
+            break;
+        };
+        let attrs = &rest[..end];
+        if attrs.contains("src=\"data:image/") || attrs.contains("src='data:image/") {
+            count += 1;
+        }
+        rest = &rest[end + 1..];
+    }
+    count
+}
+
+/// Host view showing the document slot's current [`NativeDocument`] in an
+/// [`HtmlView`], and opening the links clicked in it.
 pub struct ReaderView {
     slot: DocumentSlot,
-    document: Option<Arc<NativeDocument>>,
-    scroll_id: u64,
+    html: Entity<HtmlView>,
+    _links: Subscription,
+    doc_revision: u64,
+    rich: bool,
+    has_document: bool,
 }
+
 impl ReaderView {
-    pub fn new(slot: DocumentSlot, props: &Data) -> Self {
+    pub fn new(slot: DocumentSlot, props: &Data, cx: &mut Context<Self>) -> Self {
+        let html = cx.new(HtmlView::new);
+        let links = cx.subscribe(&html, |_, _, event: &HtmlViewEvent, _| {
+            let HtmlViewEvent::LinkClicked(href) = event;
+            if let Some(safe) = crate::reader_resources::external_url(href) {
+                let _ = open::that_detached(safe);
+            }
+        });
         let mut view = Self {
             slot,
-            document: None,
-            scroll_id: 0,
+            html,
+            _links: links,
+            doc_revision: 0,
+            rich: false,
+            has_document: false,
         };
-        view.read(props);
+        view.read(props, cx);
         view
     }
-    fn read(&mut self, props: &Data) {
+
+    #[cfg(feature = "capture")]
+    pub(crate) fn ready_revision_stats(
+        &self,
+        revision: u64,
+        cx: &App,
+    ) -> Option<(LayoutStats, f32, f32)> {
+        let dl = self.html.read(cx).ready(revision)?;
+        Some((dl.stats, dl.content_width, dl.content_height))
+    }
+
+    #[cfg(feature = "capture")]
+    pub(crate) fn ready_feature_counts(&self, revision: u64, cx: &App) -> Option<(usize, usize)> {
+        let dl = self.html.read(cx).ready(revision)?;
+        let gradients = dl
+            .commands
+            .iter()
+            .filter(|cmd| matches!(cmd, moonframe_html::DrawCommand::LinearGradient { .. }))
+            .count();
+        let images = dl
+            .commands
+            .iter()
+            .filter(|cmd| matches!(cmd, moonframe_html::DrawCommand::Image { .. }))
+            .count();
+        Some((gradients, images))
+    }
+
+    fn read(&mut self, props: &Data, cx: &mut Context<Self>) {
         let revision = props
             .get("revision")
             .and_then(Data::as_i64)
             .unwrap_or_default() as u64;
         let rich = props.get("rich").and_then(Data::as_bool) == Some(true);
+        let dark = props.get("dark").and_then(Data::as_bool);
+        self.html
+            .update(cx, |view, cx| view.set_dark_mode(dark, cx));
+
         if revision == 0 {
-            self.scroll_id = 0;
-            self.document = None;
+            self.doc_revision = 0;
+            self.rich = false;
+            self.has_document = false;
+            self.html
+                .update(cx, |view, cx| view.set_document(None, 0, cx));
             return;
         }
+
+        if revision == self.doc_revision && rich == self.rich && self.has_document {
+            return;
+        }
+
         if let Some(doc) = self.slot.read(revision, rich) {
-            self.scroll_id = revision.wrapping_mul(2) | u64::from(rich);
-            self.document = Some(doc);
+            self.doc_revision = revision;
+            self.rich = rich;
+            self.has_document = true;
+            let document = Arc::clone(&doc.document);
+            self.html.update(cx, |view, cx| {
+                view.set_document(Some(document), revision, cx)
+            });
         }
     }
 }
+
 impl HostView for ReaderView {
-    fn set_props(&mut self, props: &Data, _: &mut Context<Self>) {
-        self.read(props);
+    fn set_props(&mut self, props: &Data, cx: &mut Context<Self>) {
+        self.read(props, cx);
     }
 }
+
 impl Render for ReaderView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.document
-            .as_ref()
-            .map(|d| d.element(self.scroll_id, &base::Theme::global(cx)))
-            .unwrap_or_else(|| div().into_any_element())
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.html.clone()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Block, HashMap, NativeDocument, ReaderFont};
+    use {
+        super::{NativeDocument, ReaderFont},
+        moonframe_html::{FallbackMeasurer, RenderInput, render_once},
+        std::{collections::HashMap, sync::Arc},
+    };
+
+    fn test_input(doc: &NativeDocument) -> RenderInput {
+        let mut input = RenderInput::new(Arc::clone(&doc.html));
+        input.default_font_family = doc.font.family.clone();
+        input.default_font_size = f32::from(doc.font.size);
+        input.viewport_width = 640.0;
+        input.viewport_height = 480.0;
+        input
+    }
 
     #[test]
     fn only_decoded_cid_resources_enter_the_native_image_map() {
+        const ONE_BY_ONE_PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
         let source = r#"<img src="https://invalid.example/a" alt="Blocked logo"><img src="file:///never"><img src="data:image/png;base64,YQ=="><img src="cid:logo"><span style="display:none">Preview</span>"#;
         let fragment = crate::page::sanitized(
             source,
-            HashMap::from([("logo".into(), "data:image/png;base64,YQ==".into())]),
+            HashMap::from([("logo".into(), ONE_BY_ONE_PNG.into())]),
         );
         let doc = NativeDocument::parse(&fragment, &ReaderFont::default());
-        assert_eq!(doc.images.len(), 1);
-        let [Block::Text(html)] = doc.blocks.as_slice() else {
-            panic!("expected one text block")
-        };
-        assert!(html.contains("Blocked logo") && html.contains("moonmail-cid:0"));
-        assert!(
-            !html.contains("Preview")
-                && !html.contains("data:image")
-                && !html.contains("file:")
-                && !html.contains("https:")
-        );
+        assert_eq!(doc.image_count(), 1);
+        let input = test_input(&doc);
+        let dl = render_once(&input, Arc::new(FallbackMeasurer));
+        assert!(dl.is_ok(), "litehtml render failed: {:?}", dl.err());
+        if let Ok(dl) = dl {
+            assert_eq!(dl.images.len(), 1);
+            let text = dl.plain_text();
+            assert!(text.contains("Blocked logo"));
+            assert!(!text.contains("Preview"));
+            assert!(!doc.html.contains("file:///"));
+            assert!(!doc.html.contains("invalid.example"));
+        }
+    }
+
+    #[test]
+    fn native_sanitizer_preserves_safe_external_links_and_blocks_active_content() {
+        let source = r#"<script>alert(1)</script><form action="https://evil.example"><input></form><p>Visit <a href="https://example.org/docs">Docs</a> or <a href="javascript:alert(1)">Bad</a> or <a href="file:///etc/passwd">Local</a></p>"#;
+        let native_fragment =
+            crate::page::sanitize_images_for_native(source, Arc::default(), Arc::default());
+        let webkit_fragment = crate::page::sanitize_images(source, Arc::default(), Arc::default());
+        assert!(!webkit_fragment.contains("href="));
+        assert!(native_fragment.contains(r#"href="https://example.org/docs""#));
+        assert!(!native_fragment.contains("<script"));
+        assert!(!native_fragment.contains("<form"));
+        assert!(!native_fragment.contains("javascript:"));
+        assert!(!native_fragment.contains("file:///"));
+
+        let doc = NativeDocument::parse(&native_fragment, &ReaderFont::default());
+        let input = test_input(&doc);
+        let dl = render_once(&input, Arc::new(FallbackMeasurer));
+        assert!(dl.is_ok(), "litehtml render failed: {:?}", dl.err());
+        if let Ok(dl) = dl {
+            assert_eq!(dl.links.len(), 1);
+            assert_eq!(dl.links[0].href, "https://example.org/docs");
+        }
+    }
+
+    #[test]
+    fn deeply_nested_html_falls_back_to_readable_plain_text() {
+        let mut nested = String::with_capacity(600_000);
+        for _ in 0..50_000 {
+            nested.push_str("<div>");
+        }
+        nested.push_str("Important message text");
+        for _ in 0..50_000 {
+            nested.push_str("</div>");
+        }
+        let doc = NativeDocument::parse(&nested, &ReaderFont::default());
+        assert!(doc.html.contains("Simplified view"));
+        assert!(doc.html.contains("Important message text"));
+        let input = test_input(&doc);
+        let dl = render_once(&input, Arc::new(FallbackMeasurer));
+        assert!(dl.is_ok(), "fallback render failed: {:?}", dl.err());
+        if let Ok(dl) = dl {
+            let text = dl.plain_text();
+            assert!(text.contains("Simplified view"));
+            assert!(text.contains("Important message text"));
+        }
+    }
+
+    #[test]
+    fn fragment_near_depth_limit_falls_back_after_document_wrapping() {
+        // Depth MAX_ELEMENT_DEPTH - 1 passes on the bare fragment, but exceeds
+        // MAX_ELEMENT_DEPTH once `page::document` adds `<html><body>`.
+        let depth = moonframe_html::MAX_ELEMENT_DEPTH - 1;
+        let mut near_limit = String::with_capacity(depth * 12 + 32);
+        for _ in 0..depth {
+            near_limit.push_str("<div>");
+        }
+        near_limit.push_str("Near limit payload");
+        for _ in 0..depth {
+            near_limit.push_str("</div>");
+        }
+        assert!(moonframe_html::check_html_limits(&near_limit).is_ok());
+        let doc = NativeDocument::parse(&near_limit, &ReaderFont::default());
+        assert!(moonframe_html::check_html_limits(&doc.html).is_ok());
+        assert!(doc.html.contains("Simplified view"));
+        assert!(doc.html.contains("Near limit payload"));
+        let input = test_input(&doc);
+        let dl = render_once(&input, Arc::new(FallbackMeasurer));
+        assert!(dl.is_ok(), "near-limit fallback failed: {:?}", dl.err());
     }
 }

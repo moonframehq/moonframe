@@ -43,6 +43,9 @@ pub(crate) struct Setup {
     pub(crate) guards_tcp: bool,
     /// Same for `exec`.
     pub(crate) guards_exec: bool,
+    /// Same for `desktop.objects` and `desktop.actions`, captured before
+    /// consent filtering so refused desktop providers still drop forged events.
+    pub(crate) guards_desktop: bool,
     pub(crate) http_grants: HttpGrants,
     pub(crate) file_grants: crate::FileGrants,
     /// Declared `[files] write` roots across all discovered and active workers.
@@ -69,6 +72,12 @@ impl Setup {
         let guards_http = manifest.capabilities.contains(&crate::Capability::Http);
         let guards_tcp = manifest.capabilities.contains(&crate::Capability::Tcp);
         let guards_exec = manifest.capabilities.contains(&crate::Capability::Exec);
+        let guards_desktop = manifest.capabilities.iter().any(|cap| {
+            matches!(
+                cap.name(),
+                crate::capability::DESKTOP_OBJECTS | crate::capability::DESKTOP_ACTIONS
+            )
+        });
         let refused = consent::turned_off(&options.capability_choices, name, dir, manifest);
         consent::apply(manifest, &refused);
         let needs_inbox = manifest.kind == Kind::Wasm
@@ -94,6 +103,7 @@ impl Setup {
             guards_http,
             guards_tcp,
             guards_exec,
+            guards_desktop,
             http_grants: options.http_grants.clone(),
             file_grants: options.file_grants.clone(),
             write_roots: write_roots.clone(),

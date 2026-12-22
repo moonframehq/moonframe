@@ -15,7 +15,7 @@ workspace = true
 default = ["updates"]
 sealed  = []
 # Network release checks and installation, independent of package metadata.
-updates = ["dep:ureq"]
+updates = ["dep:sha2", "dep:ureq"]
 # A bundle prebuilds its Wasm providers only when the app it bundles can
 # run them: set by `moonframe/wasm`.
 wasm = []
@@ -25,6 +25,7 @@ moonframe-core.workspace      = true
 moonframe-providers.workspace = true
 serde.workspace               = true
 serde_json.workspace          = true
+sha2                          = { optional = true, workspace = true }
 tempfile.workspace            = true
 toml.workspace                = true
 tracing.workspace             = true

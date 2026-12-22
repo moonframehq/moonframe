@@ -51,6 +51,7 @@ impl Mail {
             self.clear_checked();
             self.related_focus = false;
         }
+        self.update_outbox_active(&action);
         match action.as_str() {
             "calendar_open" | "calendar_attach" | "calendar_folder" | "calendar_load"
             | "calendar_connect" | "calendar_invite" | "calendar_accept" => {
@@ -76,8 +77,19 @@ impl Mail {
             "partition_open" | "partition_field" | "partition_first" | "partition_next"
             | "partition_choose" => self.handle_partition(&action, &message)?,
             "agent_request" => self.handle_agent_request(&message)?,
+            "agent_access_toggle"
+            | "agent_key_create"
+            | "agent_key_rotate"
+            | "agent_key_revoke"
+            | "agent_key_delete"
+            | "agent_key_dismiss"
+            | "agent_perm_toggle"
+            | "agent_preset_apply"
+            | "agent_undo" => self.handle_agent_settings(&action, &message)?,
             "rule_preview" | "rule_save" | "rule_delete" | "rule_apply" | "rule_first"
             | "rule_next" => self.handle_rule(&action, &message)?,
+            "hook_open" | "hook_preview" | "hook_save" | "hook_delete" | "hook_test"
+            | "hook_pause" | "hook_retry" => self.handle_hook(&action, &message)?,
             "gmail_label_set" | "keyword_set" | "keyword_label" | "keyword_account"
             | "keyword_next" | "keyword_first" | "keyword_retry" | "keyword_discard" => {
                 self.handle_keyword(&action, &message)?
@@ -344,21 +356,7 @@ impl Mail {
                     family: text("family"),
                     size: text("size").parse().context("Enter a font size")?,
                 };
-                let html = crate::fonts::preview(&font)?;
-                self.font_preview_revision = self.font_preview_revision.wrapping_add(1);
-                let path = self
-                    .reader_dir
-                    .as_ref()
-                    .context("Preview directory is missing")?
-                    .path()
-                    .join(format!("font-{}.html", self.font_preview_revision % 2));
-                std::fs::write(&path, html)?;
-                self.font_preview_url = format!(
-                    "{}?revision={}",
-                    url::Url::from_file_path(path)
-                        .map_err(|_| anyhow::anyhow!("Invalid preview path"))?,
-                    self.font_preview_revision
-                );
+                self.preview_font(&font)?;
             },
             "account_discover" => {
                 anyhow::ensure!(
@@ -634,10 +632,16 @@ impl Mail {
             },
             "layout" => {
                 let layout = crate::layout::Layout::parse(&text("value"))?;
+                let zen_changed = (self.preferences.layout == crate::layout::Layout::Zen)
+                    != (layout == crate::layout::Layout::Zen);
                 let mut settings = self.preferences.clone();
                 settings.layout = layout;
                 settings.save(&self.root)?;
                 self.preferences = settings;
+                self.reader_cache.invalidate_all();
+                if zen_changed {
+                    self.mark_list_dirty();
+                }
                 self.status = format!("{} layout", layout.label());
             },
             "settings_save" => {
@@ -677,8 +681,11 @@ impl Mail {
                     },
                     reader_renderer: match text("reader_renderer").as_str() {
                         "" => self.preferences.reader_renderer,
-                        name => serde_json::from_value(json!(name))
-                            .context("Unknown reader renderer")?,
+                        name => {
+                            serde_json::from_value::<crate::reader_backend::Renderer>(json!(name))
+                                .context("Unknown reader renderer")?
+                                .available()
+                        },
                     },
                     trusted_remote_images: message
                         .get("trusted_remote_images")
@@ -733,12 +740,19 @@ impl Mail {
                 {
                     self.image_state.clear_remote();
                 }
+                let zen_changed = (self.preferences.layout == crate::layout::Layout::Zen)
+                    != (settings.layout == crate::layout::Layout::Zen);
                 self.query.threaded = settings.threaded;
                 self.query.before = None;
                 self.collapsed_branches.clear();
                 self.expanded.clear();
                 self.preferences = settings;
+                self.reader_cache.invalidate_all();
+                if zen_changed {
+                    self.mark_list_dirty();
+                }
                 self.configure_workers()?;
+                self.refresh()?;
                 // Re-render without treating a preference change as reading mail.
                 if let Some(id) = self.selected.as_ref().map(|detail| detail.summary.id) {
                     let mark_read = self.preferences.mark_read;
@@ -746,8 +760,6 @@ impl Mail {
                     let result = self.select(id, false);
                     self.preferences.mark_read = mark_read;
                     result?;
-                } else {
-                    self.refresh()?;
                 }
                 if let Some(id) = self.outbox_reader.id {
                     self.select_outbox(id)?;
@@ -781,7 +793,11 @@ impl Mail {
                 }
             },
             "move" => {
-                self.navigate_message(text("value") == "up")?;
+                if self.outbox_active {
+                    self.handle_outbox("outbox_move", &message)?;
+                } else {
+                    self.navigate_message(text("value") == "up")?;
+                }
             },
             "star" | "unread" => {
                 if let Some(detail) = &self.selected {
@@ -820,7 +836,7 @@ impl Mail {
             "reader_zoom" | "reader_source" | "reader_unsubscribe" => {
                 self.handle_reader_view(&action, &message)?
             },
-            "copy_safety_report" => self.copy_safety_report()?,
+            "copy_safety_report" => self.safety_report_copied(),
             "security_unlock_search"
             | "security_clear_search"
             | "security_index"

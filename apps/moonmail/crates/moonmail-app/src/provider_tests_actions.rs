@@ -112,7 +112,11 @@ fn populated_ui_actions_reader_search_draft_and_all_panes() -> Result<()> {
     mail.handle(data(
         json!({"action":"font_preview","family":"Menlo","size":"14"}),
     ))?;
-    assert!(mail.font_preview_url.contains("font-"));
+    if crate::reader_backend::WEB_VIEW {
+        assert!(mail.font_preview_url.contains("font-"));
+    } else {
+        assert!(mail.font_documents.read(1, false).is_some());
+    }
     // Previewing is transient and must not change saved preferences.
     assert_eq!(crate::fonts::Preferences::load(dir.path())?.reader.size, 15);
     workspace.set_host("mail", data(mail.snapshot()?));

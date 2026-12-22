@@ -5,9 +5,9 @@ edition.workspace      = true
 license.workspace      = true
 name                   = "moonbase-app"
 publish.workspace      = true
-repository.workspace   = true
+repository             = "https://github.com/moonframehq/moonbase"
 rust-version.workspace = true
-version.workspace      = true
+version                = "0.1.0"
 
 [lints]
 workspace = true
@@ -18,7 +18,7 @@ path = "src/main.rs"
 
 [dependencies]
 moonbase.workspace = true
-moonframe          = { features = ["acp", "browser", "chat", "docs", "git", "markdown", "math", "notes", "prose", "shell", "studio", "tokio", "updates", "wasm"], workspace = true }
+moonframe          = { default-features = false, features = ["acp", "browser", "chat", "docs", "git", "markdown", "math", "notes", "prose", "shell", "studio", "tokio", "updates", "wasm"], path = "../../../../crates/moonframe" }
 
 [features]
 capture = ["moonframe/capture"]

@@ -5,13 +5,20 @@
 //! lists every component, with a preview drawn from its `example`, so the
 //! user can pick one for an agent to add.
 
+// keep-sorted start
 mod catalogue;
+mod metadata;
+mod sources;
+#[cfg(test)]
+pub(crate) mod startup;
+#[cfg(test)]
+mod tests;
+// keep-sorted end
 
 use {
     crate::{
         Data, Error, IconName, Node, Rules, Stylesheet, TabKind, node,
         read::{Cx, Fields, NO_NAMES, Read as _},
-        style,
         vm::{self, Meter},
         words::{WordSnapshot, Words},
     },
@@ -28,12 +35,13 @@ use {
 /// app's words, which every state they are loaded into is given too.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Library {
-    sources: Arc<BTreeMap<String, Source>>,
+    // Overlays can shadow a component without copying every inherited path.
+    sources: Arc<BTreeMap<String, Arc<Source>>>,
     words: Words,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Source {
+struct Source {
     path: PathBuf,
     text: Result<Arc<str>, Error>,
 }
@@ -62,8 +70,9 @@ pub(crate) fn loaded_names(lua: &Lua) -> Result<Vec<String>, Error> {
     Ok(names)
 }
 
+#[derive(Clone)]
 pub(crate) struct LibrarySnapshot {
-    sources: Arc<BTreeMap<String, Source>>,
+    sources: Arc<BTreeMap<String, Arc<Source>>>,
     words: WordSnapshot,
 }
 
@@ -77,7 +86,8 @@ impl Library {
     pub(crate) fn replacing(&self, name: &str, text: &str) -> Option<Self> {
         self.loaded_source(name)?;
         let mut library = self.clone();
-        Arc::make_mut(&mut library.sources).get_mut(name)?.text = Ok(text.into());
+        let source = Arc::make_mut(&mut library.sources).get_mut(name)?;
+        Arc::make_mut(source).text = Ok(text.into());
         Some(library)
     }
 
@@ -109,7 +119,7 @@ impl Library {
 
     pub(crate) fn read(files: BTreeMap<String, PathBuf>) -> Self {
         Self {
-            sources: Arc::new(sources(files).collect()),
+            sources: Arc::new(sources::read(files)),
             words: Words::default(),
         }
     }
@@ -127,7 +137,7 @@ impl Library {
                 .and_then(|text| feature_of(text))
                 .is_some_and(|feature| capabilities.get(feature) != Some(&true))
         };
-        if self.sources.values().any(left_out) {
+        if self.sources.values().any(|source| left_out(source)) {
             let kept = self
                 .sources
                 .iter()
@@ -152,7 +162,7 @@ impl Library {
             return self.clone();
         }
         let mut all = (*self.sources).clone();
-        all.extend(sources(files));
+        all.extend(sources::serial(files));
         Self {
             sources: Arc::new(all),
             words: self.words.clone(),
@@ -170,24 +180,6 @@ fn feature_of(text: &str) -> Option<&str> {
         .strip_prefix("feature:")?
         .trim();
     (!name.is_empty()).then_some(name)
-}
-
-fn sources(files: BTreeMap<String, PathBuf>) -> impl Iterator<Item = (String, Source)> {
-    files.into_iter().map(|(name, path)| {
-        // The name goes into the demo's and usage's Luau as
-        // `use "name"`, so it keeps to a mod name's letters.
-        let text = if style::valid_name(&name) {
-            std::fs::read_to_string(&path)
-                .map(Arc::from)
-                .map_err(|error| Error::new(format!("cannot read {}: {error}", path.display())))
-        } else {
-            Err(Error::new(format!(
-                "{}: a component's file name is a-z, 0-9, - and _",
-                path.display()
-            )))
-        };
-        (name, Source { path, text })
-    })
 }
 
 impl Library {
@@ -263,7 +255,9 @@ impl Library {
             .as_ref()
             .map_err(|error| mlua::Error::runtime(error.to_string()))?;
         loaded.raw_set(name, false)?;
-        let value = vm::text(lua, text, &format!("components/{name}")).eval::<Value>();
+        let value = vm::text(lua, text, &format!("components/{name}"))
+            .set_environment(vm::own_globals(lua)?)
+            .eval::<Value>();
         let table = match value {
             Ok(Value::Table(table)) if table.get::<Function>("build").is_ok() => Ok(table),
             Ok(_) => Err(mlua::Error::runtime(format!(
@@ -408,6 +402,24 @@ impl Default for About {
     }
 }
 
+/// Fields allowed in a component's returned `component { ... }` table.
+pub(crate) const COMPONENT_FIELDS: &[&str] = &[
+    "title",
+    "description",
+    "category",
+    "when",
+    "props",
+    "styles",
+    "icon",
+    "usage",
+    "example",
+    "build",
+    "init",
+    "update",
+    "tab",
+    "subscribe",
+];
+
 /// Loads the component `name` on its own and draws its example.
 fn describe(
     library: &Library,
@@ -422,22 +434,9 @@ fn describe(
         vm::SMALL_MEMORY,
     )?;
     let table = library.load(&lua, name)?;
-    let fields = Fields::read(&Value::Table(table.clone()), &Cx::root(&NO_NAMES), &[&[
-        "title",
-        "description",
-        "category",
-        "when",
-        "props",
-        "styles",
-        "icon",
-        "usage",
-        "example",
-        "build",
-        "init",
-        "update",
-        "tab",
-        "subscribe",
-    ]])?;
+    let fields = Fields::read(&Value::Table(table.clone()), &Cx::root(&NO_NAMES), &[
+        COMPONENT_FIELDS,
+    ])?;
     let styles = fields.raw("styles").cloned().unwrap_or(Value::Nil);
     let example = fields.raw("example").cloned().unwrap_or(Value::Nil);
     let about = About {

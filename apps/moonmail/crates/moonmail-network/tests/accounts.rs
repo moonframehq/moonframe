@@ -106,24 +106,34 @@ fn legacy_registry_migrates_on_write_and_keeps_registration_order() -> Result {
 #[test]
 fn rejected_registry_updates_preserve_the_previous_file() -> Result {
     let dir = tempfile::tempdir()?;
-    for index in 0..32 {
+    for index in 0..2 {
         Account::fastmail(&format!("account{index}@example.org"))?.save(dir.path())?;
     }
     let path = dir.path().join("account.json");
     let before = std::fs::read(&path)?;
-    assert!(
-        Account::fastmail("overflow@example.org")?
-            .save(dir.path())
-            .is_err()
-    );
-    assert_eq!(std::fs::read(&path)?, before);
     let mut invalid = Account::fastmail("account0@example.org")?;
     invalid.email = "invalid\r\naddress".into();
     assert!(invalid.save(dir.path()).is_err());
     assert_eq!(std::fs::read(&path)?, before);
-    // Updating an existing account still works at capacity.
-    Account::fastmail("account0@example.org")?.save(dir.path())?;
-    assert_eq!(Account::load_all(dir.path())?.len(), 32);
+    Ok(())
+}
+
+#[test]
+fn the_registry_has_no_account_limit() -> Result {
+    let dir = tempfile::tempdir()?;
+    let emails: Vec<_> = (0..100)
+        .map(|index| format!("account{index}@example.org"))
+        .collect();
+    for email in &emails {
+        Account::fastmail(email)?.save(dir.path())?;
+    }
+    // Saving a connected account again updates it in place.
+    Account::fastmail(&emails[0])?.save(dir.path())?;
+    let saved: Vec<_> = Account::load_all(dir.path())?
+        .into_iter()
+        .map(|account| account.email)
+        .collect();
+    assert_eq!(saved, emails);
     Ok(())
 }
 
@@ -134,7 +144,6 @@ fn malformed_or_duplicate_registry_is_never_silently_overwritten() -> Result {
     for bytes in [
         b"{broken".to_vec(),
         serde_json::to_vec(&serde_json::json!({"accounts":[account, account]}))?,
-        serde_json::to_vec(&serde_json::json!({"accounts":vec![&account; 33]}))?,
     ] {
         let path = dir.path().join("account.json");
         std::fs::write(&path, &bytes)?;
@@ -199,5 +208,74 @@ fn generic_jmap_accounts_need_a_session_url_and_round_trip_through_the_registry(
     assert!(!serde_json::to_string(&imap)?.contains("jmap"));
     imap.jmap_url = "https://mail.example.org/.well-known/jmap".into();
     assert!(imap.validate().is_err());
+    Ok(())
+}
+#[test]
+fn gmail_rest_accounts_validate_and_preserve_backward_compatible_serde() -> Result {
+    use moonmail_network::{Provider, SentCopy, Transport};
+    let dir = tempfile::tempdir()?;
+    let mut account = Account::preset(Provider::Google, "me@gmail.com")?;
+    account.transport = Transport::GmailRest;
+    account.sync_window_days = Some(30);
+    account.validate()?;
+    account.save(dir.path())?;
+    let loaded = Account::load_for(dir.path(), "me@gmail.com")?.ok_or("missing")?;
+    assert_eq!(loaded, account);
+    assert_eq!(loaded.transport, Transport::GmailRest);
+    assert_eq!(loaded.sync_window_days, Some(30));
+
+    // Minimal JSON deserialization without IMAP/SMTP hosts succeeds for Gmail REST.
+    let minimal: Account = serde_json::from_str(
+        r#"{"email":"me@gmail.com","provider":"google","transport":"gmail_rest"}"#,
+    )?;
+    minimal.validate()?;
+    assert_eq!(minimal.transport, Transport::GmailRest);
+    assert_eq!(minimal.sent_copy, SentCopy::Server);
+
+    // Non-Google providers, Append sent_copy, and stray JMAP fields are rejected.
+    let mut fastmail = Account::fastmail("me@fastmail.com")?;
+    fastmail.transport = Transport::GmailRest;
+    assert!(fastmail.validate().is_err());
+
+    let mut bad_sent = account.clone();
+    bad_sent.sent_copy = SentCopy::Append;
+    assert!(bad_sent.validate().is_err());
+
+    let mut stray_jmap = account.clone();
+    stray_jmap.jmap_url = "https://mail.example.org/.well-known/jmap".into();
+    assert!(stray_jmap.validate().is_err());
+    Ok(())
+}
+
+#[test]
+fn graph_transport_validates_and_preserves_backward_compatible_serde() -> Result {
+    use moonmail_network::{Provider, SentCopy, Transport};
+    let dir = tempfile::tempdir()?;
+    // Legacy account JSON without a `transport` field continues to deserialize as IMAP.
+    let legacy: Account = serde_json::from_str(
+        r#"{"email":"legacy@outlook.com","provider":"microsoft","imap_host":"outlook.office365.com","imap_port":993,"smtp_host":"smtp-mail.outlook.com","smtp_port":587}"#,
+    )?;
+    assert_eq!(legacy.transport, Transport::Imap);
+    legacy.validate()?;
+
+    // Native Microsoft Graph account round-trips cleanly without needing IMAP/SMTP hosts.
+    let graph: Account = serde_json::from_str(
+        r#"{"email":"me@contoso.test","provider":"microsoft","transport":"graph"}"#,
+    )?;
+    assert_eq!(graph.transport, Transport::Graph);
+    graph.validate()?;
+    graph.save(dir.path())?;
+    let loaded = Account::load_for(dir.path(), "me@contoso.test")?.ok_or("missing graph")?;
+    assert_eq!(loaded.transport, Transport::Graph);
+
+    // Preset for Microsoft defaults to Graph + SentCopy::Server.
+    let preset = Account::preset(Provider::Microsoft, "me@outlook.com")?;
+    assert_eq!(preset.transport, Transport::Graph);
+    assert_eq!(preset.sent_copy, SentCopy::Server);
+
+    // Non-Microsoft providers reject Transport::Graph.
+    let mut fastmail = Account::fastmail("me@fastmail.com")?;
+    fastmail.transport = Transport::Graph;
+    assert!(fastmail.validate().is_err());
     Ok(())
 }

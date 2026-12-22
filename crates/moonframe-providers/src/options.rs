@@ -11,6 +11,8 @@ use {
 
 #[derive(Clone, Default)]
 pub struct ProviderOptions {
+    #[cfg(feature = "desktop")]
+    pub desktop: Option<crate::desktop::DesktopHost>,
     pub capabilities: Capabilities,
     pub on_entry_status: Option<EntryStatuses>,
     /// Durable state for external entries, keyed by namespaced identity.

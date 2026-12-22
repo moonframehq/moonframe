@@ -97,6 +97,7 @@ struct Kept {
     section_msg: Option<Data>,
     colors: Option<Colors>,
     searched: Option<Searched>,
+    matches: Vec<Range<usize>>,
     count: Option<usize>,
     /// The match shown last, so moving on scrolls and a retyped query
     /// doesn't scroll back.
@@ -147,10 +148,9 @@ pub(super) struct Document {
 impl RenderOnce for Document {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let key = SharedString::from(format!("{}", self.id));
-        let text = self.markdown.text.clone();
+        let text = &self.markdown.text;
         let state = window.use_keyed_state(SharedString::from(format!("{key}/state")), cx, {
-            let text = text.clone();
-            move |_, cx| TextViewState::markdown(&text, cx)
+            move |_, cx| TextViewState::markdown(text, cx)
         });
         self.shown.replace(Some(state.downgrade()));
         let shared: SharedRef = Arc::new(Mutex::new(Shared {
@@ -171,8 +171,7 @@ impl RenderOnce for Document {
         }));
         let kept = window.use_keyed_state(SharedString::from(format!("{key}/kept")), cx, {
             let shared = shared.clone();
-            let text = text.clone();
-            move |_, _| Kept::new(shared, text)
+            move |_, _| Kept::new(shared, text.clone())
         });
         // Custom blocks hold the first `Shared`; each frame fills it anew.
         let shared = kept.update(cx, |kept, _| {
@@ -188,8 +187,8 @@ impl RenderOnce for Document {
             current
         });
         let scroll = self.markdown.scroll;
-        kept.update(cx, |kept, cx| kept.hold(&text, scroll, &state, window, cx));
-        state.update(cx, |state, cx| state.set_text(&text, cx));
+        kept.update(cx, |kept, cx| kept.hold(text, scroll, &state, window, cx));
+        state.update(cx, |state, cx| state.set_text(text, cx));
         kept.update(cx, |kept, cx| {
             kept.take(&self.markdown, self.colors, &state, window, cx);
             kept.settle(&state, window, cx);
@@ -269,6 +268,7 @@ impl Kept {
             section_msg: None,
             colors: None,
             searched: None,
+            matches: Vec::new(),
             count: None,
             revealed_match: None,
             reveal: None,
@@ -294,8 +294,9 @@ impl Kept {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.titling
+            .follow(&self.text, &markdown.text, &markdown.tooltips, cx);
         self.text.clone_from(&markdown.text);
-        self.titling.follow(&markdown.text, &markdown.tooltips, cx);
         self.find.clone_from(&markdown.find);
         self.find_index = markdown.find_index;
         self.found.clone_from(&markdown.found);
@@ -509,8 +510,18 @@ impl Kept {
         if query.is_empty() && picked.is_none() && self.searched.is_none() {
             return;
         }
+        if query.is_empty() {
+            self.matches.clear();
+        } else {
+            let previous = self
+                .searched
+                .as_ref()
+                .filter(|old| old.query == query)
+                .map(|old| old.text.as_str());
+            search::update(&mut self.matches, previous, rendered.as_str(), &query);
+        }
         self.searched = Some(wanted);
-        let found = search::matches(rendered.as_str(), &query);
+        let found = &self.matches;
         let current = self
             .find_index
             .and_then(|index| index.checked_sub(1))
@@ -577,4 +588,52 @@ fn place(rendered: &RenderedText, at: usize) -> Option<Range<usize>> {
         .range_for_source(at..end)
         .or_else(|| rendered.range_for_source(at..source.len()))?;
     Some(range.start..range.start)
+}
+
+#[cfg(test)]
+mod tests {
+    use {
+        super::{TextViewState, search},
+        gpui_kit::{AppContext as _, TestAppContext},
+    };
+
+    #[gpui_kit::test]
+    fn search_follows_reparsed_markdown(cx: &mut TestAppContext) {
+        // Fresh GPUI parses, so an append that changes an earlier block
+        // exercises the cache independently of the view's own append logic.
+        let sources = [
+            "# One\n\nZo",
+            "# One\n\nZoë [ref]",
+            "# One\n\nZoë [ref]\n\n[ref]: https://example.test",
+            "a | b\n",
+            "a | b\n--- | ---\nc | d\n",
+            "~~~sh\n[ref]",
+            "~~~sh\n[ref]\n~~~\n\n[ref](url)",
+            "A\n",
+            "A\n===\n",
+            "edit above\n\nA\n===\n",
+            "",
+        ];
+        cx.update(gpui_kit::init);
+        let snapshots = sources.map(|source| {
+            cx.update(|cx| {
+                let state = cx.new(|cx| TextViewState::markdown(source, cx));
+                let snapshot = state.read(cx).rendered_text();
+                assert_eq!(snapshot.source(), source);
+                snapshot
+            })
+        });
+        for query in ["Zoë", "[", "ref", "a", "|", "d", "\n", "ë ref", "A\n"] {
+            let mut found = Vec::new();
+            let mut previous = None;
+            for snapshot in &snapshots {
+                let text = snapshot.as_str();
+                search::update(&mut found, previous, text, query);
+                let mut full = Vec::new();
+                search::update(&mut full, None, text, query);
+                assert_eq!(found, full, "{query:?} in {text:?}");
+                previous = Some(text);
+            }
+        }
+    }
 }

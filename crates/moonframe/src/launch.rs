@@ -1,8 +1,11 @@
 //! [`Moonframe`]: how an app built on this library says who it is and what
 //! it adds, then runs.
 
+// keep-sorted start
+pub(crate) mod agent;
 mod entries;
 mod options;
+// keep-sorted end
 
 pub use options::{AppOptions, OptionTakes, app_options};
 pub(crate) use options::{first_word, take as take_options, this_run};
@@ -40,6 +43,8 @@ pub struct Moonframe {
     pub(crate) errors: Vec<String>,
     /// One instance at a time (see `crate::instance`).
     pub(crate) single_instance: bool,
+    /// Only draw mods mounted in the shell, in open mod windows, or in regions.
+    pub(crate) visible_mods_only: bool,
     /// The app's own command-line options, and what runs with them.
     pub(crate) options: Vec<(String, OptionTakes)>,
     pub(crate) on_options: Option<options::OnOptions>,
@@ -92,6 +97,13 @@ pub(crate) enum InitialCapture {
 }
 
 impl Moonframe {
+    /// Bind an explicitly configured, session-scoped desktop service.
+    #[cfg(feature = "desktop")]
+    pub fn desktop(mut self, host: moonframe_providers::desktop::DesktopHost) -> Self {
+        self.providers.desktop = Some(host);
+        self
+    }
+
     /// Arm one authorized Inspect Element capture in the initial workspace.
     /// The host receives the result privately, including a failed selection.
     /// Replaces any previous picker or [window agent](Self::window_agent).
@@ -105,6 +117,13 @@ impl Moonframe {
     pub fn window_agent(mut self, agent: WindowAgent) -> Self {
         self.capture = Some(InitialCapture::Agent(agent));
         self
+    }
+
+    /// Build a read-only [`WindowAgent`] with Track 3 v2 causal inspection enabled.
+    pub fn causal_window_agent(
+        grant: moonframe_core::CaptureGrant<'_>,
+    ) -> (WindowAgent, moonframe_providers::window_agent::AgentClient) {
+        agent::causal_window_agent(grant)
     }
 
     /// The app `name` (a-z, 0-9, `-` and `_`): its folders are
@@ -142,6 +161,7 @@ impl Moonframe {
             windows,
             errors,
             single_instance: false,
+            visible_mods_only: false,
             options: Vec::new(),
             on_options: None,
             log: format!("error,moonframe=info,{}=info", name.replace('-', "_")),
@@ -168,6 +188,13 @@ impl Moonframe {
     /// command line carried (to `app/url`, as an opened link), and quits.
     pub fn single_instance(mut self) -> Self {
         self.single_instance = true;
+        self
+    }
+
+    /// Only render mods that are mounted in the shell, open in a mod window,
+    /// or placed in a region, keeping closed mods asleep across provider updates.
+    pub fn visible_mods_only(mut self, enabled: bool) -> Self {
+        self.visible_mods_only = enabled;
         self
     }
 
@@ -479,12 +506,14 @@ impl Moonframe {
 }
 
 /// The views every app has: `ui.diagram`'s, with the `diagram` feature,
-/// and `ui.tracks`'s, with `tracks`.
+/// `ui.html`'s, with `html`, and `ui.tracks`'s, with `tracks`.
 pub(crate) fn built_in_views() -> Registry {
     #[allow(unused_mut)]
     let mut views = Registry::default();
     #[cfg(feature = "diagram")]
     crate::diagram::register(&mut views);
+    #[cfg(feature = "html")]
+    crate::html::register(&mut views);
     #[cfg(feature = "tracks")]
     crate::tracks::register(&mut views);
     views

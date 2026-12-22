@@ -2,9 +2,12 @@
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
 // keep-sorted start
+mod capture;
+mod cloud;
 mod host_engine;
 mod http_client;
 mod remote_cancel;
+mod remote_providers;
 // keep-sorted end
 
 use {
@@ -279,13 +282,17 @@ fn a_take_goes_through_a_local_program_to_the_mod_that_asked() {
     let mut rig = Rig::new(settings);
     assert_eq!(rig.state()["available"], true);
     assert_eq!(rig.state()["engine"], "local");
+    rig.until(|rig| !rig.speech.needs_tick());
     rig.tell("editor/dictation#a", json!({ "start": true, "id": "mine" }));
+    assert!(rig.speech.needs_tick());
     assert_eq!(rig.answer("editor/dictation#a", "start")["ok"], true);
     assert_eq!(rig.state()["state"], "recording");
     assert_eq!(rig.state()["owner"], "editor");
     assert_eq!(rig.state()["level"], 0.5);
     rig.tell("editor/dictation#a", json!({ "stop": true }));
+    assert!(rig.speech.needs_tick());
     let answer = rig.answer("editor/dictation#a", "transcript");
+    assert!(!rig.speech.needs_tick());
     assert_eq!(answer["ok"], true);
     assert_eq!(answer["reply"], "mine");
     assert_eq!(answer["text"], "RIFF hello there");

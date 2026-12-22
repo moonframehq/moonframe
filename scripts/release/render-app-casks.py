@@ -34,7 +34,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     for app in apps:
         archive = app["title"].replace(" ", "-")
-        digest = known.get(f"{archive}-{version}-universal-apple-darwin.zip")
+        digest = known.get(f"{archive}-{version}-universal-apple-darwin.dmg")
         if digest is None or not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise SystemExit(f"no checksum for {archive} {version} in {sums}")
         cask = template

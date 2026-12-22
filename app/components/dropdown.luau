@@ -27,6 +27,7 @@ type Props = {
 	to: string?,
 	chevron: string?,
 	trigger_width: number?,
+	max_height: number?,
 }
 
 -- The preview's options, typed loosely: they mix kinds of entries.
@@ -67,6 +68,7 @@ return component {
 		["disabled"] = "greys the button out and ignores clicks",
 		["to"] = "mod to send messages to, if not the drawing one",
 		["chevron"] = "icon at the button's end (default \"chevron-down\"; \"chevrons-up-down\" for a select)",
+		["max_height"] = "cap the menu's height in pixels and scroll it, for a long list",
 		["trigger_width"] = "the button's width in pixels, the chevron pushed to its end (default: as wide as its text)",
 	},
 	styles = {
@@ -162,6 +164,7 @@ dropdown {
 			keys = keys,
 			content = menu {
 				items = items,
+				max_height = props.max_height,
 				highlighted = props.highlighted,
 				event = props.event,
 				expanded = props.expanded,

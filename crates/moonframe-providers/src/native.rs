@@ -17,7 +17,11 @@ use {
         collections::BTreeMap,
         panic::{AssertUnwindSafe, catch_unwind},
         path::{Path, PathBuf},
-        sync::{Arc, atomic::Ordering, mpsc::RecvTimeoutError},
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+            mpsc::{self, RecvTimeoutError},
+        },
         thread,
         time::{Duration, Instant},
     },
@@ -63,7 +67,14 @@ pub trait Native: Send {
     /// Called once, before anything else.
     fn start(&mut self, host: &Handle) -> Result<(), String>;
 
-    /// Called every `interval` seconds of provider.toml.
+    /// Return false when only a message can make work available. The worker
+    /// then sleeps until a message or shutdown. Checked after `start`,
+    /// `receive` and `tick`; keep true while awaiting background results.
+    fn needs_tick(&self) -> bool {
+        true
+    }
+
+    /// Called every `interval` seconds of provider.toml while ticking.
     fn tick(&mut self, host: &Handle);
 
     /// A message from the mod `from`.
@@ -77,6 +88,36 @@ pub type Factory = Arc<dyn Fn() -> Box<dyn Native> + Send + Sync>;
 /// The native providers this build has, by name.
 pub type Natives = BTreeMap<String, Factory>;
 
+#[derive(Clone)]
+struct Wake {
+    inbox: mpsc::Sender<crate::Message>,
+    pending: Arc<AtomicBool>,
+}
+
+impl Wake {
+    fn trigger(&self) {
+        if self
+            .pending
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            let _ = self.inbox.send(crate::Message {
+                from: String::new(),
+                data: Data::Nil,
+                origin: None,
+                desktop_event: None,
+            });
+        }
+    }
+}
+
+fn is_wake(message: &crate::Message) -> bool {
+    message.from.is_empty()
+        && message.data == Data::Nil
+        && message.origin.is_none()
+        && message.desktop_event.is_none()
+}
+
 /// What a native provider can do with the app, from any of its threads.
 #[derive(Clone)]
 pub struct Handle {
@@ -87,6 +128,8 @@ pub struct Handle {
     publisher: crate::Publisher,
     /// The host calls provider.toml grants; none for a handle a test makes.
     access: Option<Arc<access::Access>>,
+    /// Coalescing wake signal to run `tick` immediately on the provider thread.
+    wake: Option<Wake>,
 }
 
 impl Handle {
@@ -112,6 +155,7 @@ impl Handle {
             publisher: crate::Publisher::new(name.to_owned(), Arc::clone(&events), publish),
             events,
             access: None,
+            wake: None,
         }
     }
 
@@ -206,6 +250,15 @@ impl Handle {
             problem: Error::new(problem),
         });
     }
+
+    /// Wakes the provider thread immediately so `Native::tick` runs without
+    /// waiting for `provider.toml`'s polling interval. Multiple concurrent
+    /// wakes coalesce into a single wakeup. Safe to call from any worker thread.
+    pub fn wake(&self) {
+        if let Some(wake) = &self.wake {
+            wake.trigger();
+        }
+    }
 }
 
 pub(crate) fn run(context: &Context, factory: Option<Factory>) {
@@ -217,13 +270,33 @@ pub(crate) fn run(context: &Context, factory: Option<Factory>) {
         context.ended(problem, crate::RunEnd::Failed, false);
         return;
     };
+    // Tie desktop/instance cleanup to this worker's exit rather than the last
+    // `Handle` clone, which background threads may retain past worker exit.
+    struct WorkerExit(Arc<access::Access>);
+    impl WorkerExit {
+        fn detach(&self) {
+            self.0.detach();
+        }
+    }
+    impl Drop for WorkerExit {
+        fn drop(&mut self) {
+            self.detach();
+        }
+    }
+    let access = Arc::new(access::Access::of(context));
+    let exit = WorkerExit(Arc::clone(&access));
+    let wake_pending = Arc::new(AtomicBool::new(false));
     let host = Handle {
         name: context.name.clone(),
         dir: context.dir.clone(),
         settings: json::from_json(&context.manifest.settings).unwrap_or(Data::Nil),
         events: Arc::clone(&context.events),
         publisher: crate::Publisher::of(context),
-        access: Some(Arc::new(access::Access::of(context))),
+        access: Some(access),
+        wake: Some(Wake {
+            inbox: context.inbox.clone(),
+            pending: Arc::clone(&wake_pending),
+        }),
     };
     // A panic in the provider is its own failure; the app goes on.
     let guarded = |call: &mut dyn FnMut() -> Result<(), String>| {
@@ -244,17 +317,59 @@ pub(crate) fn run(context: &Context, factory: Option<Factory>) {
         }
     }
     let mut provider = factory();
-    if let Err(problem) = guarded(&mut || provider.start(&host)) {
+    let mut ticking = true;
+    if let Err(problem) = guarded(&mut || {
+        provider.start(&host)?;
+        ticking = provider.needs_tick();
+        Ok(())
+    }) {
+        exit.detach();
         context.ended(format!("start: {problem}"), crate::RunEnd::Failed, false);
         return;
     }
     tracing::info!(provider = %context.name, "running");
     context.status(moonframe_core::entries::EntryState::Ok, None);
+    let guards_desktop = context.builtin.guards_desktop;
     loop {
         if context.stopped() {
             return;
         }
-        let result = match context.messages.recv_timeout(context.manifest.interval) {
+        // Running::drop wakes either wait even if a callback owns a sender.
+        let next = if ticking {
+            context.messages.recv_timeout(context.manifest.interval)
+        } else {
+            context
+                .messages
+                .recv()
+                .map_err(|_| RecvTimeoutError::Disconnected)
+        };
+        // Neither the shutdown wake nor queued work can reach the provider
+        // once the worker observes cancellation.
+        if context.stopped() {
+            return;
+        }
+        let result = match next {
+            Ok(message) if is_wake(&message) => {
+                // Clear before calling `tick` so a completion arriving while
+                // `tick` runs can schedule another immediate wake.
+                wake_pending.store(false, Ordering::Release);
+                guarded(&mut || {
+                    provider.tick(&host);
+                    ticking = provider.needs_tick();
+                    Ok(())
+                })
+            },
+            Ok(message) if guards_desktop && crate::capability::forged_desktop_event(&message) => {
+                tracing::warn!(provider = %context.name, from = %message.from, "dropped a mod's message shaped as a desktop_event");
+                continue;
+            },
+            Ok(message)
+                if guards_desktop
+                    && crate::capability::stale_desktop_event(&message, context.instance_epoch) =>
+            {
+                tracing::debug!(provider = %context.name, epoch = context.instance_epoch, "dropped stale desktop_event");
+                continue;
+            },
             Ok(message) => {
                 // `guarded` takes an `FnMut`; the message is moved in once.
                 let mut data = Some(message.data);
@@ -266,6 +381,7 @@ pub(crate) fn run(context: &Context, factory: Option<Factory>) {
                             at_us=%moonframe_core::perf::unix_micros(), provider=%host.name().escape_debug(),
                             dispatch=?dispatch_sequence(), "provider dispatch");
                         provider.receive(&host, &message.from, data);
+                        ticking = provider.needs_tick();
                     }
                     Ok(())
                 });
@@ -274,11 +390,13 @@ pub(crate) fn run(context: &Context, factory: Option<Factory>) {
             },
             Err(RecvTimeoutError::Timeout) => guarded(&mut || {
                 provider.tick(&host);
+                ticking = provider.needs_tick();
                 Ok(())
             }),
             Err(RecvTimeoutError::Disconnected) => return,
         };
         if let Err(problem) = result {
+            exit.detach();
             context.ended(problem, crate::RunEnd::Trapped, false);
             return;
         }
@@ -364,5 +482,99 @@ mod tests {
         let seen = published.lock().unwrap();
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0].get("rows"), Some(&Data::VirtualList(list)));
+    }
+
+    #[test]
+    fn wake_runs_tick_immediately_and_coalesces_bursts() {
+        use {
+            crate::{Natives, Providers},
+            std::{
+                sync::{atomic::AtomicUsize, mpsc},
+                time::{Duration, Instant},
+            },
+        };
+
+        struct WakeProvider {
+            ticks: Arc<AtomicUsize>,
+            ready: mpsc::Sender<Handle>,
+            ticked: mpsc::Sender<usize>,
+        }
+
+        impl crate::Native for WakeProvider {
+            fn start(&mut self, host: &Handle) -> Result<(), String> {
+                let _ = self.ready.send(host.clone());
+                Ok(())
+            }
+
+            fn needs_tick(&self) -> bool {
+                // Even when parked without periodic ticking, `wake()` must run `tick()`.
+                false
+            }
+
+            fn tick(&mut self, _host: &Handle) {
+                let n = self.ticks.fetch_add(1, Ordering::SeqCst) + 1;
+                let _ = self.ticked.send(n);
+            }
+
+            fn receive(&mut self, _host: &Handle, _from: &str, _message: Data) {}
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let pdir = dir.path().join("providers/waker");
+        std::fs::create_dir_all(&pdir).unwrap();
+        std::fs::write(
+            pdir.join("provider.toml"),
+            "kind = \"native\"\ninterval = 60\nstart = \"always\"\n",
+        )
+        .unwrap();
+
+        let ticks = Arc::new(AtomicUsize::new(0));
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let (ticked_tx, ticked_rx) = mpsc::channel();
+        let mut natives = Natives::new();
+        {
+            let ticks = Arc::clone(&ticks);
+            natives.insert(
+                "waker".to_owned(),
+                Arc::new(move || {
+                    Box::new(WakeProvider {
+                        ticks: Arc::clone(&ticks),
+                        ready: ready_tx.clone(),
+                        ticked: ticked_tx.clone(),
+                    })
+                }),
+            );
+        }
+        let events: crate::Events = Arc::new(|_| {});
+        let _providers = Providers::start_with(
+            moonframe_core::Roots::from(dir.path()),
+            dir.path().join("build"),
+            events,
+            natives,
+        );
+        let handle = ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        let started = Instant::now();
+        // A burst of concurrent wakes must coalesce and run promptly.
+        for _ in 0..16 {
+            handle.wake();
+        }
+        let first = ticked_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(first, 1);
+        assert!(
+            started.elapsed() < Duration::from_millis(200),
+            "wake took {:?}",
+            started.elapsed()
+        );
+        // A follow-up wake after tick completes must also fire immediately.
+        let started = Instant::now();
+        handle.wake();
+        let second = ticked_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(second >= 2);
+        assert!(
+            started.elapsed() < Duration::from_millis(200),
+            "second wake took {:?}",
+            started.elapsed()
+        );
     }
 }

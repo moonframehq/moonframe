@@ -52,6 +52,8 @@ pub(crate) struct Motion {
 pub(crate) struct Room {
     pub(crate) anchor: Cell<Option<Bounds<Pixels>>>,
     pub(crate) flipped: Cell<bool>,
+    /// The same for the anchor's edge its content lines up with.
+    pub(crate) realigned: Cell<bool>,
     /// The side is known: until then the content is drawn unseen, so it
     /// never shows for a frame past the window's edge.
     pub(crate) decided: Cell<bool>,

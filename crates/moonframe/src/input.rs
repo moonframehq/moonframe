@@ -11,7 +11,7 @@
 //! A multiline field tells and takes how far down it is scrolled (`scrolled`,
 //! `scroll_at`).
 
-mod accessibility;
+pub(crate) mod accessibility;
 mod placeholders;
 #[cfg(feature = "prose")]
 mod prose;
@@ -427,7 +427,7 @@ impl Inputs {
         }
         field.caret = input.caret;
         let placeholder_changed = input.placeholder != field.placeholder;
-        editor.sync_line(input, created || placeholder_changed, window, cx);
+        editor.sync_accessibility(input, created || placeholder_changed, window, cx);
         if placeholder_changed {
             editor.set_placeholder(input.placeholder.as_deref().unwrap_or(""), window, cx);
             field.placeholder = input.placeholder.clone();
@@ -541,6 +541,11 @@ impl Inputs {
     pub(crate) fn text(&self, owner: &str, id: &str, cx: &App) -> Option<String> {
         self.drawn(owner, id)
             .map(|editor| editor.value(cx).to_string())
+    }
+
+    #[cfg(all(test, unix, feature = "markdown", feature = "desktop"))]
+    pub(crate) fn test_field(&self, owner: &str, id: &str) -> Option<Editor> {
+        self.drawn(owner, id)
     }
 
     /// The editor of the field `id` drawn by `owner`, while it is drawn.

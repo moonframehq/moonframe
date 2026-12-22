@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- SpamSieve integration uses AppleEvents under the hardened runtime. -->
+    <key>com.apple.security.automation.apple-events</key>
+    <true/>
+    <!-- Luau may compile to native code, which maps memory executable; the
+         hardened runtime refuses that without this. -->
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+    <!-- Moonframe's dictation: under the hardened runtime a microphone
+         without this delivers only silence. -->
+    <key>com.apple.security.device.audio-input</key>
+    <true/>
+</dict>
+</plist>

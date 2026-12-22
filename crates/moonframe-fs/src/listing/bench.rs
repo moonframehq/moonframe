@@ -67,3 +67,27 @@ fn atlasbench_demand() {
         }
     }
 }
+
+/// Time metadata completion and partial-list copies in a WAV-heavy folder.
+/// Run with the desktop feature in release mode. File creation is untimed.
+#[test]
+#[ignore = "release timing: WAV-heavy directory scan"]
+fn wav_scan_bench() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path();
+    const FILES: usize = 2048;
+    for i in 0..FILES {
+        std::fs::write(path.join(format!("track-{i}.wav")), b"RIFF").unwrap();
+    }
+    let mut samples = Vec::new();
+    for round in 0..22 {
+        let start = Instant::now();
+        let entries = black_box(scan(path, || false).unwrap());
+        assert_eq!(entries.len(), FILES);
+        drop(entries);
+        if round >= 2 {
+            samples.push(start.elapsed().as_nanos());
+        }
+    }
+    eprintln!("wav_scan files={FILES} samples_ns={samples:?}");
+}

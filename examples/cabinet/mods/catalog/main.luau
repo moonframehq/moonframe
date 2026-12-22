@@ -9,6 +9,7 @@ local chips = use "catalog-chips"
 local results = use "catalog-results"
 local treemap = use "catalog-treemap"
 local history = use "catalog-history"
+local python_missing = use "cabinet-python-missing"
 
 local PROVIDER = "provider:catalog"
 local PAGE = 100
@@ -454,6 +455,12 @@ return mod {
 		local cat = app.catalog
 		if not state.active or state.path == "" then
 			return ui.column { grow = true }
+		end
+		-- An optional provider: without Python 3 it ends, and its data goes.
+		local run = app.providers and app.providers.catalog
+		if run and run.why ~= nil then
+			local feature = ({ search = "Search Folder", history = "Recent Changes" })[state.view] or "The catalog"
+			return python_missing { feature = feature, reason = run.reason }
 		end
 		if cat == nil then
 			return ui.column { grow = true, padding = "large", ui.text { "Starting the catalog…", tone = "muted" } }

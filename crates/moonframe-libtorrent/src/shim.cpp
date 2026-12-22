@@ -4,16 +4,20 @@
 #include "moonframe-libtorrent/include/shim.h"
 #include "moonframe-libtorrent/src/bridge.rs.h"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <sstream>
+#include <unordered_map>
+#include <utility>
 
 #include <libtorrent/add_torrent_params.hpp>
 #include <libtorrent/alert_types.hpp>
 #include <libtorrent/announce_entry.hpp>
 #include <libtorrent/error_code.hpp>
+#include <libtorrent/ip_filter.hpp>
 #include <libtorrent/magnet_uri.hpp>
 #include <libtorrent/peer_info.hpp>
 #include <libtorrent/read_resume_data.hpp>
@@ -45,10 +49,7 @@ lt::settings_pack pack(Settings const& s) {
     p.set_bool(lt::settings_pack::announce_to_all_tiers, true);
     p.set_bool(lt::settings_pack::announce_to_all_trackers, true);
     p.set_bool(lt::settings_pack::anonymous_mode, false);
-    // No queue: every torrent the user started runs.
-    p.set_int(lt::settings_pack::active_downloads, -1);
-    p.set_int(lt::settings_pack::active_seeds, -1);
-    p.set_int(lt::settings_pack::active_limit, -1);
+    queue_settings(p, s.queue);
     p.set_int(lt::settings_pack::download_rate_limit, s.download_limit);
     p.set_int(lt::settings_pack::upload_rate_limit, s.upload_limit);
     // A SOCKS5 proxy (a WireGuard tunnel in user space, a VPN's proxy):
@@ -65,8 +66,20 @@ lt::settings_pack pack(Settings const& s) {
     } else {
         p.set_int(lt::settings_pack::proxy_type, lt::settings_pack::none);
     }
+    // The settings window's choices, by name: connection limits, uTP and
+    // TCP, encryption. A name this libtorrent does not know is skipped.
+    for (auto const& tune : s.tuning) {
+        int const name = lt::setting_by_name(std::string(tune.name));
+        if (name < 0) continue;
+        int const type = name & lt::settings_pack::type_mask;
+        if (type == lt::settings_pack::bool_type_base)
+            p.set_bool(name, tune.value != 0);
+        else if (type == lt::settings_pack::int_type_base)
+            p.set_int(name, tune.value);
+    }
     p.set_int(lt::settings_pack::alert_mask,
-        lt::alert_category::error | lt::alert_category::status | lt::alert_category::storage);
+        lt::alert_category::error | lt::alert_category::status | lt::alert_category::storage
+            | lt::alert_category::ip_block);
     return p;
 }
 
@@ -187,6 +200,19 @@ void Session::rename_file(rust::Str hash, int32_t index, rust::Str path) {
 
 void Session::apply(Settings const& settings) {
     session_->apply_settings(pack(settings));
+}
+
+void Session::set_ip_filter(rust::Vec<rust::String> const& ranges) {
+    lt::ip_filter filter;
+    for (std::size_t i = 0; i + 1 < ranges.size(); i += 2) {
+        lt::error_code ec;
+        auto const first = lt::make_address(std::string(ranges[i]), ec);
+        if (ec) continue;
+        auto const last = lt::make_address(std::string(ranges[i + 1]), ec);
+        if (ec || first.is_v4() != last.is_v4() || last < first) continue;
+        filter.add_rule(first, last, lt::ip_filter::blocked);
+    }
+    session_->set_ip_filter(std::move(filter));
 }
 
 lt::torrent_handle Session::find(rust::Str hash) const {
@@ -332,6 +358,10 @@ rust::Vec<Status> Session::statuses() const {
         s.completed_time = int64_t(ts.completed_time);
         s.seeding_seconds = int64_t(std::chrono::duration_cast<std::chrono::seconds>(ts.seeding_duration).count());
         s.error = ts.errc ? ts.errc.message() : std::string();
+        s.options.queue_position = int32_t(static_cast<int>(ts.queue_position));
+        s.options.auto_managed = bool(ts.flags & lt::torrent_flags::auto_managed);
+        s.options.sequential = bool(ts.flags & lt::torrent_flags::sequential_download);
+        s.options.super_seeding = bool(ts.flags & lt::torrent_flags::super_seeding);
         out.push_back(std::move(s));
     }
     return out;
@@ -452,9 +482,26 @@ void Session::write_resume(lt::add_torrent_params const& params) {
 
 void Session::load_resume() {
     std::error_code ec;
+    std::vector<fs::path> files;
     for (auto const& entry : fs::directory_iterator(state_dir_, ec)) {
-        if (entry.path().extension() != ".fastresume") continue;
-        std::ifstream in(entry.path(), std::ios::binary);
+        if (entry.path().extension() == ".fastresume") files.push_back(entry.path());
+    }
+    // Added in the saved queue's order, they take their places again; the
+    // rest after them. Each file's place is looked up once.
+    auto order = read_queue();
+    std::unordered_map<std::string, std::size_t> places;
+    for (std::size_t i = 0; i < order.size(); ++i) places.emplace(order[i], i);
+    std::vector<std::pair<std::size_t, fs::path>> placed;
+    placed.reserve(files.size());
+    for (auto& path : files) {
+        auto at = places.find(path.stem().string());
+        placed.emplace_back(at == places.end() ? order.size() : at->second, std::move(path));
+    }
+    std::stable_sort(placed.begin(), placed.end(), [](auto const& a, auto const& b) { return a.first < b.first; });
+    files.clear();
+    for (auto& entry : placed) files.push_back(std::move(entry.second));
+    for (auto const& path : files) {
+        std::ifstream in(path, std::ios::binary);
         std::vector<char> buffer((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         lt::error_code parse_error;
         lt::add_torrent_params p = lt::read_resume_data(buffer, parse_error);
@@ -469,6 +516,7 @@ rust::Vec<rust::String> Session::poll() {
     session_->post_session_stats();
     session_->pop_alerts(&alerts);
     for (lt::alert* a : alerts) {
+        remember(a);
         if (auto* saved = lt::alert_cast<lt::save_resume_data_alert>(a)) {
             write_resume(saved->params);
         } else if (auto* stats = lt::alert_cast<lt::session_stats_alert>(a)) {
@@ -502,7 +550,35 @@ rust::Vec<rust::String> Session::poll() {
     return problems;
 }
 
+// Keeps what an alert says for the log: qBittorrent's levels, 2 info and
+// 4 warning; a blocked peer goes to the peers log.
+void Session::remember(lt::alert const* a) {
+    if (lt::alert_cast<lt::session_stats_alert>(a) || lt::alert_cast<lt::save_resume_data_alert>(a)) return;
+    if (said_.size() >= 2000) said_.pop_front();
+    if (auto const* blocked = lt::alert_cast<lt::peer_blocked_alert>(a)) {
+        said_.push_back(Said{true, 4, a->message(), blocked->endpoint.address().to_string()});
+        return;
+    }
+    int32_t const level = (a->category() & lt::alert_category::error) ? 4 : 2;
+    said_.push_back(Said{false, level, a->message(), std::string()});
+}
+
+rust::Vec<LogLine> Session::take_log() {
+    rust::Vec<LogLine> out;
+    for (auto const& said : said_) {
+        LogLine line;
+        line.peer = said.peer;
+        line.level = said.level;
+        line.message = rust::String(said.message);
+        line.ip = rust::String(said.ip);
+        out.push_back(std::move(line));
+    }
+    said_.clear();
+    return out;
+}
+
 void Session::save_changed() {
+    write_queue();
     for (auto const& h : session_->get_torrents()) {
         if (h.need_save_resume_data()) h.save_resume_data(lt::torrent_handle::save_info_dict);
     }
@@ -510,6 +586,7 @@ void Session::save_changed() {
 
 void Session::save_all() {
     if (state_dir_.empty() || !session_) return;
+    write_queue();
     int outstanding = 0;
     for (auto const& h : session_->get_torrents()) {
         if (!h.is_valid()) continue;

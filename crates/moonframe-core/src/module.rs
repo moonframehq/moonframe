@@ -1,7 +1,10 @@
 //! One loaded module: its own sealed Luau state, its definition, and its
 //! state between calls.
 
+// keep-sorted start
 mod list_rows;
+mod reads;
+// keep-sorted end
 
 pub(crate) use list_rows::{ListRefresh, find_list, find_list_mut, visit_lists_mut};
 
@@ -48,10 +51,13 @@ struct Lens {
     app: Rc<RefCell<Rc<AppData>>>,
     reads: Rc<RefCell<Reads>>,
     meta: Table,
+    fields: Rc<reads::FieldsRead>,
 }
 
 impl Lens {
-    fn new(lua: &Lua) -> mlua::Result<Self> {
+    fn new(lua: &Lua, source: Option<&str>) -> mlua::Result<Self> {
+        let fields = Rc::new(reads::FieldsRead::new(source));
+        let tracking = fields.clone();
         let app = Rc::new(RefCell::new(Rc::new(AppData::new())));
         let reads = Rc::new(RefCell::new(Reads::Keys(BTreeSet::new())));
         let meta = lua.create_table()?;
@@ -69,6 +75,7 @@ impl Lens {
                 Some(data) => crate::data::proxy::to_lua(&data, lua)?,
                 None => Value::Nil,
             };
+            tracking.observe(&name, &value);
             // Read once per view: the next read finds it in place.
             table.raw_set(key, value.clone())?;
             Ok(value)
@@ -88,12 +95,18 @@ impl Lens {
         meta.raw_set("__index", index)?;
         meta.raw_set("__iter", iter)?;
         meta.set_readonly(true);
-        Ok(Self { app, reads, meta })
+        Ok(Self {
+            app,
+            reads,
+            meta,
+            fields,
+        })
     }
 
     /// A fresh `app` table showing `app`, with no reads yet.
     fn open(&self, lua: &Lua, app: &Rc<AppData>) -> mlua::Result<Table> {
         *self.app.borrow_mut() = app.clone();
+        self.fields.reset();
         *self.reads.borrow_mut() = Reads::Keys(BTreeSet::new());
         let table = lua.create_table()?;
         table.set_metatable(Some(self.meta.clone()))?;
@@ -122,6 +135,7 @@ pub(crate) struct Interface {
     subscribe_where: BTreeMap<String, BTreeMap<String, String>>,
     window: Option<Chrome>,
     menus: Option<Menus>,
+    desktop: Option<crate::request::Desktop>,
     about: Option<About>,
     keys: Keys,
     paste: Option<Data>,
@@ -185,6 +199,7 @@ struct Definition {
     window: Option<Chrome>,
     /// The shell's menus and About panel; `main.luau` only, too.
     menus: Option<Menus>,
+    desktop: Option<crate::request::Desktop>,
     about: Option<About>,
     /// Keys it takes anywhere in the window, while nothing nearer the
     /// keystroke (an overlay, a text field, a terminal) does.
@@ -217,6 +232,7 @@ impl Definition {
             styles: table.get::<Option<Value>>("styles")?,
             window: None,
             menus: None,
+            desktop: None,
             about: None,
             keys: Keys::default(),
             paste: None,
@@ -243,6 +259,7 @@ impl Definition {
             "subscribe_where",
             "tab",
             "menus",
+            "desktop",
             "about",
             "keys",
             "once",
@@ -268,6 +285,7 @@ impl Definition {
                 None
             },
             menus: fields.get("menus")?,
+            desktop: fields.get("desktop")?,
             about: fields.get("about")?,
             keys: Keys::from_fields(&fields, false)?,
             paste: fields.get("paste")?,
@@ -307,6 +325,8 @@ pub(crate) enum Program<'a> {
     // keep-sorted start
     Component(&'a str),
     Mod(&'a str),
+    /// A mod chunk given as text by a `ui.luau`, under its tighter budgets.
+    Source(&'a str),
     // keep-sorted end
 }
 
@@ -328,6 +348,8 @@ pub(crate) struct Module {
     lens: Lens,
     definition: Definition,
     state: Value,
+    /// Only calls into this Lua state can change what persistence sees.
+    needs_save: bool,
     /// What an instance was mounted with; nil for a mod in its own place.
     props: Value,
     /// What `init` sent, for the workspace to deliver once it is loaded.
@@ -398,6 +420,17 @@ impl Module {
         )
     }
 
+    /// A `ui.luau` component from `source`, under [`crate::luau_mount`]'s
+    /// budgets, with no props and nothing restored.
+    pub(crate) fn load_source(name: &str, source: &str, library: &Library) -> Result<Self, Error> {
+        let start = Start::Init {
+            live: true,
+            previous: None,
+            restored: false,
+        };
+        Self::start(name, Program::Source(source), start, None, library)
+    }
+
     /// A reload in a silent VM. Its initializer runs against a private copy
     /// of the current state. The caller checks for sends before installation.
     pub(crate) fn stage(
@@ -430,6 +463,7 @@ impl Module {
             subscribe_where: d.subscribe_where.clone(),
             window: d.window,
             menus: d.menus.clone(),
+            desktop: d.desktop.clone(),
             about: d.about.clone(),
             keys: d.keys.clone(),
             paste: d.paste.clone(),
@@ -458,21 +492,29 @@ impl Module {
     ) -> Result<Self, Error> {
         // Match the source chunk loaded by Library::load for both live and
         // replayed instances. Only logging and peaks use the instance key.
-        let (memory, chunk) = match program {
-            Program::Mod(_) => (vm::MEMORY, Cow::Borrowed(name)),
+        let (memory, chunk, meter) = match program {
+            Program::Mod(_) => (vm::MEMORY, Cow::Borrowed(name), Meter::default()),
+            Program::Source(_) => (
+                crate::luau_mount::MEMORY,
+                Cow::Borrowed(name),
+                Meter::limited(crate::luau_mount::INTERRUPTS),
+            ),
             Program::Component(component) => (
                 vm::SMALL_MEMORY,
                 Cow::Owned(format!("components/{component}")),
+                Meter::default(),
             ),
         };
         let live = matches!(start, Start::Init { live: true, .. });
-        let meter = Meter::default();
         let lua = vm::open_with_log(&chunk, &meter, library, memory, live.then_some(name))?;
         let (definition, capture_source) = match program {
-            Program::Mod(source) => {
+            Program::Mod(source) | Program::Source(source) => {
                 let (chunk, source) = vm::text_with_source(&lua, source, name);
                 let value = chunk.eval::<Value>()?;
                 let definition = Definition::read(&value, &Cx::root(&NO_NAMES), name == SHELL)?;
+                if definition.desktop.is_some() && name != SHELL {
+                    return Err(Error::new("desktop: only the shell (main.luau) sets it"));
+                }
                 if (definition.menus.is_some() || definition.about.is_some()) && name != SHELL {
                     return Err(Error::new(
                         "menus and about: only the shell (main.luau) sets them",
@@ -484,7 +526,7 @@ impl Module {
                 (Definition::component(&lua, library, component)?, None)
             },
         };
-        let peaks = live.then(|| Peaks::new(name, memory, vm::INTERRUPTS));
+        let peaks = live.then(|| Peaks::new(name, memory, meter.limit()));
         let read_peaks = || record_peaks(peaks.as_ref(), &lua, &meter);
         // Loading ran its top level, on a count `init` starts over.
         read_peaks();
@@ -516,14 +558,15 @@ impl Module {
             _ => (previous, Vec::new()),
         };
         let mut module = Self {
+            lens: Lens::new(&lua, capture_source.as_deref())?,
             capture_source,
             pending,
-            lens: Lens::new(&lua)?,
             lua,
             meter,
             peaks,
             definition,
             state,
+            needs_save: true,
             props,
             menus_changed: false,
             lists: list_rows::ListRows::default(),
@@ -641,6 +684,20 @@ impl Module {
         self.definition.window
     }
 
+    pub(crate) fn desktop_commands(&self) -> &[crate::DesktopCommand] {
+        self.definition
+            .desktop
+            .as_ref()
+            .map_or(&[], |desktop| &desktop.commands)
+    }
+
+    pub(crate) fn desktop_components(&self) -> &[crate::DesktopComponent] {
+        self.definition
+            .desktop
+            .as_ref()
+            .map_or(&[], |desktop| &desktop.components)
+    }
+
     /// The menus the shell asks for.
     pub(crate) fn menus(&self) -> &[AppMenu] {
         self.definition.menus.as_ref().map_or(&[], |menus| &menus.0)
@@ -667,6 +724,8 @@ impl Module {
         let Some(update) = &self.definition.update else {
             return Ok(Vec::new());
         };
+        // Even a throwing update can have mutated its table in place.
+        self.needs_save = true;
         self.meter.reset();
         let (state, sends) = update
             .call::<(Value, Value)>((
@@ -696,6 +755,7 @@ impl Module {
         strict: bool,
         previous: Option<&mut Node>,
     ) -> Result<(Node, Vec<Error>, Reads), Error> {
+        self.needs_save = true;
         self.lists.clear();
         let checked = std::mem::take(&mut self.checked);
         let previous = previous.map(|view| (view, checked));
@@ -703,6 +763,7 @@ impl Module {
         // A list's rows are built as it is read, and may read `app` too.
         let read = node::read_view(&tree, sheet, windows, strict, self.scratch, previous)
             .map_err(|error| error.context("view"))?;
+        self.lens.fields.finish(read.lists.is_empty());
         self.checked = read.checked;
         self.read_peaks();
         let problems = self
@@ -730,6 +791,8 @@ impl Module {
         let meter = &self.meter;
         let peaks = &self.peaks;
         let lens = &self.lens;
+        // Retained row closures can capture the state table too.
+        self.needs_save = true;
         let result = self.lists.update(
             id,
             window,
@@ -824,6 +887,12 @@ impl Module {
         self.lens.app.borrow().clone()
     }
 
+    /// Includes reads through retained app tables since the last draw.
+    /// Compare in place before the next Lens::open resets the read set.
+    pub(crate) fn capture_reads_match(&self, expected: &Reads) -> bool {
+        &*self.lens.reads.borrow() == expected
+    }
+
     pub(crate) fn props(&self) -> Result<Data, Error> {
         Data::read(&self.props)
     }
@@ -832,6 +901,17 @@ impl Module {
     pub(crate) fn state_field(&self, key: &str) -> Option<Data> {
         let value = self.state.as_table()?.raw_get::<Value>(key).ok()?;
         Data::read(&value).ok()
+    }
+
+    /// Skip conversion for modules untouched since the previous save. A
+    /// failed read stays pending; inspecting state never consumes this flag.
+    pub(crate) fn state_for_save(&mut self) -> Option<Result<Data, Error>> {
+        if !self.needs_save {
+            return None;
+        }
+        let state = self.state();
+        self.needs_save = state.is_err();
+        Some(state)
     }
 
     /// The state as plain data, to carry over a reload; an error when it

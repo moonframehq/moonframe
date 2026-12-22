@@ -1,5 +1,5 @@
 -- The assistant panel: a conversation with an agent (Claude, Codex,
--- OpenCode, pi, Gemini...) over ACP, run by herdr-acp through the `chat`
+-- OpenCode, Pi, Gemini...) over ACP, run by sheprd-acp through the `chat`
 -- provider and drawn by Moonframe's `agent-chat` component, as Sheprd runs
 -- its chats. The agent works in the archive's agent folder
 -- (`app.mail.agent.dir`), whose configuration gives it Moonmail's MCP tools
@@ -102,8 +102,10 @@ end
 
 local function mail_view(mail)
 	local checked = {}
-	for _, row in mail.rows or {} do
-		if row.checked then table.insert(checked, tostring(row.id)) end
+	if (mail.checked_count or 0) > 0 then
+		for _, id in mail.move_selection or {} do
+			table.insert(checked, tostring(id))
+		end
 	end
 	table.sort(checked)
 	local parts = {}
@@ -239,18 +241,25 @@ local function approval_view(ask, layout)
 	return ui.column { class = "agent-approval", table.unpack(lines) }
 end
 
-local function activity_view(activity)
+local function activity_view(activity, layout)
 	local rows = {}
 	for index = #activity, 1, -1 do
 		local entry = activity[index]
 		local icon = if not entry.ok then "circle-x" elseif entry.writes then "pencil" else "eye"
 		local tone = if not entry.ok then "danger" elseif entry.writes then "accent" else "muted"
+		local meta = `{entry.tool} · {entry.source}`
+		if entry.action_id then meta = `{entry.action_id} · {meta}` end
 		table.insert(rows, ui.row { gap = "small", align = "start", class = "agent-log-row",
 			ui.icon { name = icon, size = "small", tone = tone },
 			ui.column { gap = "none", grow = true,
 				ui.text { entry.summary or "", size = "small", wrap = true, lines = 3 },
-				ui.text { `{entry.tool} · {entry.source}`, class = "agent-hint" },
+				ui.text { meta, class = "agent-hint" },
 			},
+			if entry.action_id and entry.undone then
+				ui.text { "Undone", size = "small", tone = "muted" }
+			elseif entry.action_id and entry.reversible then
+				layout_button { layout = layout, compact = true, label = "Undo", variant = "ghost", msg = { action = "agent_undo", action_id = entry.action_id }, to = "provider:mail" }
+			else nil,
 		})
 	end
 	if #rows == 0 then
@@ -345,7 +354,7 @@ return mod {
 		elseif state.page == "log" then
 			body = ui.column { grow = true, scroll = true, gap = "small", padding = "large",
 				ui.text { "Every Moonmail tool an agent called, newest first.", class = "agent-hint" },
-				activity_view((mail.agent and mail.agent.activity) or {}),
+				activity_view((mail.agent and mail.agent.activity) or {}, layout),
 			}
 		elseif not (mail.agent and mail.agent.dir) then
 			body = ui.column { grow = true, padding = "large",

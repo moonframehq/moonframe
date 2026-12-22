@@ -17,6 +17,7 @@ pub(super) struct Running {
     pub(super) fallback: Arc<Mutex<Option<Box<Running>>>>,
     pub(super) entry: Option<Entry>,
     pub(super) messages: mpsc::Sender<Message>,
+    pub(super) wake_native: bool,
     pub(super) stop: Arc<AtomicBool>,
     pub(super) ready: Arc<AtomicBool>,
     /// None once explicitly asked to restart, whatever the folder holds.
@@ -96,7 +97,17 @@ impl Running {
 
 impl Drop for Running {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.stop.store(true, Ordering::Release);
+        // Desktop callbacks can retain senders. Wake a parked native worker
+        // explicitly rather than relying on channel disconnection.
+        if self.wake_native {
+            let _ = self.messages.send(Message {
+                from: String::new(),
+                data: moonframe_core::Data::Nil,
+                origin: None,
+                desktop_event: None,
+            });
+        }
         self.fallback
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

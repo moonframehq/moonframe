@@ -1,8 +1,18 @@
 use {
-    super::{BACKLOG, Browser, Browsers, Control, Data, Event, folder, press_hits_page, shows},
+    super::{
+        BACKLOG, Browser, Browsers, Control, Data, Event, folder, press_hits_page,
+        room::{CREATE_WINDOW, CREATES_PER_MOD, CREATES_TOTAL, PER_MOD, Retry, TOTAL},
+        shows,
+    },
     gpui_kit::{Bounds, point, px, size},
     moonframe_core::Look,
-    std::{collections::BTreeMap, path::PathBuf, rc::Rc, sync::Arc},
+    std::{
+        collections::BTreeMap,
+        path::PathBuf,
+        rc::Rc,
+        sync::Arc,
+        time::{Duration, Instant},
+    },
 };
 
 fn element(id: &str, url: Option<&str>) -> Browser {
@@ -43,6 +53,285 @@ fn pages_are_kept_by_mod_and_id_and_bounded() {
     }
     let refused = browsers.open("docs", &element("e", None));
     assert!(refused.is_err_and(|error| error.contains("already has")));
+}
+
+#[test]
+fn a_page_no_element_shows_gives_its_place_to_a_new_one() {
+    let mut browsers = browsers();
+    // Four panes, drawn once; then three of them close and the window
+    // draws twice more with only `a`.
+    for id in ["a", "b", "c", "d"] {
+        browsers.open("docs", &element(id, None)).unwrap();
+    }
+    browsers.pages();
+    let shown = browsers.open("docs", &element("a", None)).unwrap();
+    browsers.pages();
+    browsers.open("docs", &element("a", None)).unwrap();
+    browsers.pages();
+    // New panes open in the closed ones' place, as often as asked.
+    for id in ["e", "f", "g", "h", "i"] {
+        browsers.open("docs", &element("a", None)).unwrap();
+        browsers.open("docs", &element(id, None)).unwrap();
+        browsers.pages();
+        browsers.open("docs", &element("a", None)).unwrap();
+        browsers.pages();
+    }
+    assert_eq!(browsers.pages().0.len(), 4);
+    assert!(Rc::ptr_eq(
+        &shown,
+        &browsers.open("docs", &element("a", None)).unwrap()
+    ));
+    // Four on screen at once still leave no room for a fifth, whichever
+    // comes first in the tree.
+    for id in ["i", "j", "k"] {
+        browsers.open("docs", &element(id, None)).unwrap();
+    }
+    browsers.pages();
+    let refused = browsers.open("docs", &element("z", None));
+    assert!(refused.is_err_and(|error| error.contains("already has")));
+}
+
+#[test]
+fn replacing_a_shown_page_schedules_one_retry_and_five_shown_do_not() {
+    let mut browsers = browsers();
+    for id in ["a", "b", "c", "d"] {
+        browsers.open("docs", &element(id, None)).unwrap();
+    }
+    let (_, retry) = browsers.pages();
+    assert_eq!(retry, Retry::None);
+    // Replace `d` with `e` on the very next draw (with `e` drawn first):
+    // frame 1 refuses because `d` was drawn on frame 0, then schedules a retry.
+    assert!(browsers.open("docs", &element("e", None)).is_err());
+    for id in ["a", "b", "c"] {
+        browsers.open("docs", &element(id, None)).unwrap();
+    }
+    let (_, retry) = browsers.pages();
+    assert_eq!(retry, Retry::NextFrame);
+    // Frame 2: `d` is now idle, so `e` takes its slot and no further retry is needed.
+    browsers.open("docs", &element("e", None)).unwrap();
+    for id in ["a", "b", "c"] {
+        browsers.open("docs", &element(id, None)).unwrap();
+    }
+    let (pages, retry) = browsers.pages();
+    assert_eq!(pages.len(), PER_MOD);
+    assert_eq!(retry, Retry::None);
+    // Drawing a fifth page alongside all four shown ones still refuses and
+    // must not schedule another draw.
+    assert!(browsers.open("docs", &element("z", None)).is_err());
+    for id in ["a", "b", "c", "e"] {
+        browsers.open("docs", &element(id, None)).unwrap();
+    }
+    let (_, retry) = browsers.pages();
+    assert_eq!(retry, Retry::None);
+}
+
+#[test]
+fn replacing_a_page_at_the_app_wide_limit_schedules_one_retry() {
+    let mut browsers = browsers();
+    let mods = ["m0", "m1", "m2", "m3"];
+    for owner in mods {
+        for n in 0..PER_MOD {
+            browsers
+                .open(owner, &element(&n.to_string(), None))
+                .unwrap();
+        }
+    }
+    let (pages, retry) = browsers.pages();
+    assert_eq!(pages.len(), TOTAL);
+    assert_eq!(retry, Retry::None);
+    // `m4` asks for a page while `m3` drops one of its four on the same draw.
+    assert!(browsers.open("m4", &element("a", None)).is_err());
+    for owner in ["m0", "m1", "m2"] {
+        for n in 0..PER_MOD {
+            browsers
+                .open(owner, &element(&n.to_string(), None))
+                .unwrap();
+        }
+    }
+    for n in 0..(PER_MOD - 1) {
+        browsers.open("m3", &element(&n.to_string(), None)).unwrap();
+    }
+    let (_, retry) = browsers.pages();
+    assert_eq!(retry, Retry::NextFrame);
+    // Next frame evicts `m3`'s dropped page and settles with no more retries.
+    browsers.open("m4", &element("a", None)).unwrap();
+    for owner in ["m0", "m1", "m2"] {
+        for n in 0..PER_MOD {
+            browsers
+                .open(owner, &element(&n.to_string(), None))
+                .unwrap();
+        }
+    }
+    for n in 0..(PER_MOD - 1) {
+        browsers.open("m3", &element(&n.to_string(), None)).unwrap();
+    }
+    let (pages, retry) = browsers.pages();
+    assert_eq!(pages.len(), TOTAL);
+    assert_eq!(retry, Retry::None);
+    // With all 16 still drawn, another mod's request refuses without retrying.
+    assert!(browsers.open("m5", &element("a", None)).is_err());
+    browsers.open("m4", &element("a", None)).unwrap();
+    for owner in ["m0", "m1", "m2"] {
+        for n in 0..PER_MOD {
+            browsers
+                .open(owner, &element(&n.to_string(), None))
+                .unwrap();
+        }
+    }
+    for n in 0..(PER_MOD - 1) {
+        browsers.open("m3", &element(&n.to_string(), None)).unwrap();
+    }
+    let (_, retry) = browsers.pages();
+    assert_eq!(retry, Retry::None);
+}
+
+#[test]
+fn evicting_and_reopening_a_folder_app_keeps_unsaved_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut browsers = browsers().keeping_storage(Some(dir.path().to_path_buf()));
+    let app = |id: &str| Browser {
+        folder: Some(PathBuf::from("/tmp/acme")),
+        storage: Some("board".to_owned()),
+        ..element(id, None)
+    };
+    let page = browsers.open("notes", &app("board")).unwrap();
+    for id in ["b", "c", "d"] {
+        browsers.open("notes", &element(id, None)).unwrap();
+    }
+    browsers.pages();
+    // Persist an initial value, then queue a newer unsaved change right before
+    // `board` goes off-screen and is evicted.
+    page.folder
+        .as_ref()
+        .unwrap()
+        .keeper
+        .report(r#"{"storage":{"draft":"v1"}}"#.to_owned());
+    browsers.flush();
+    page.folder
+        .as_ref()
+        .unwrap()
+        .keeper
+        .report(r#"{"storage":{"draft":"v2"}}"#.to_owned());
+    drop(page);
+    // Only `c` and `d` stay on screen for frame 1, so both `board` and `b` go idle.
+    browsers.open("notes", &element("c", None)).unwrap();
+    browsers.open("notes", &element("d", None)).unwrap();
+    browsers.pages();
+    // Evict `board` and `b`, then immediately reopen the same folder storage.
+    browsers.open("notes", &element("e", None)).unwrap();
+    browsers.open("notes", &element("f", None)).unwrap();
+    browsers.pages();
+    browsers.open("notes", &element("e", None)).unwrap();
+    browsers.open("notes", &element("f", None)).unwrap();
+    browsers.pages();
+    let reopened = browsers.open("notes", &app("board")).unwrap();
+    assert_eq!(
+        reopened
+            .folder
+            .as_ref()
+            .unwrap()
+            .keeper
+            .current()
+            .get("draft")
+            .map(String::as_str),
+        Some("v2")
+    );
+    browsers.flush();
+    let file = folder::storage::storage_file(dir.path(), "notes", "board");
+    assert_eq!(
+        folder::storage::load(&file)
+            .get("draft")
+            .map(String::as_str),
+        Some("v2")
+    );
+}
+
+#[test]
+fn page_creation_is_rate_limited_per_mod_and_app_wide() {
+    let mut browsers = browsers();
+    let mut now = Instant::now();
+    browsers.room.set_now(now);
+    // Eviction churn: a mod cycling ids cannot exceed CREATES_PER_MOD in CREATE_WINDOW.
+    let mut created = 0;
+    while created < CREATES_PER_MOD {
+        for _ in 0..PER_MOD {
+            if created == CREATES_PER_MOD {
+                break;
+            }
+            browsers
+                .open("churn", &element(&format!("p{created}"), None))
+                .unwrap();
+            created += 1;
+        }
+        // Advance two draws with nothing shown so the previous batch goes idle.
+        browsers.pages();
+        browsers.pages();
+    }
+    let refused = browsers.open("churn", &element("overflow", None));
+    assert!(refused.is_err_and(|error| error.contains("too many pages")));
+    // Rate-limited refusals must not evict idle pages or spin next-frame
+    // retries, and instead schedule one wake when the rate window expires.
+    let (pages, retry) = browsers.pages();
+    assert_eq!(pages.len(), PER_MOD);
+    assert_eq!(retry, Retry::At(now + CREATE_WINDOW));
+    // Existing pages of the mod still update cleanly while rate-limited,
+    // clearing any scheduled wake once nothing is refused.
+    let kept_id = format!("p{}", CREATES_PER_MOD - 1);
+    browsers.open("churn", &element(&kept_id, None)).unwrap();
+    let (_, retry) = browsers.pages();
+    assert_eq!(retry, Retry::None);
+    // Storage-key mismatch churn on one id hits the same per-mod cap without
+    // closing the current page once refused, and schedules one wake.
+    let flipper_start = now + Duration::from_secs(2);
+    browsers.room.set_now(flipper_start);
+    let toggle = |key: &str| Browser {
+        folder: Some(PathBuf::from("/tmp/acme")),
+        storage: Some(key.to_owned()),
+        ..element("flip", None)
+    };
+    let mut last = None;
+    for step in 0..CREATES_PER_MOD {
+        let key = if step.is_multiple_of(2) {
+            "a"
+        } else {
+            "b"
+        };
+        last = Some(browsers.open("flipper", &toggle(key)).unwrap());
+    }
+    let last = last.unwrap();
+    let next_key = if CREATES_PER_MOD.is_multiple_of(2) {
+        "a"
+    } else {
+        "b"
+    };
+    let prev_key = if CREATES_PER_MOD.is_multiple_of(2) {
+        "b"
+    } else {
+        "a"
+    };
+    let refused = browsers.open("flipper", &toggle(next_key));
+    assert!(refused.is_err_and(|error| error.contains("too many pages")));
+    assert!(Rc::ptr_eq(
+        &last,
+        &browsers.open("flipper", &toggle(prev_key)).unwrap()
+    ));
+    let (_, retry) = browsers.pages();
+    assert_eq!(retry, Retry::At(flipper_start + CREATE_WINDOW));
+    // App-wide limit: two mods above already reached CREATES_TOTAL (2 * 12 = 24),
+    // and the oldest creation in the app-wide queue is at `now`.
+    assert_eq!(CREATES_PER_MOD * 2, CREATES_TOTAL);
+    let refused = browsers.open("fresh", &element("x", None));
+    assert!(refused.is_err_and(|error| error.contains("too many pages")));
+    let (_, retry) = browsers.pages();
+    assert_eq!(retry, Retry::At(now + CREATE_WINDOW));
+    // After CREATE_WINDOW elapses from `flipper_start`, all budgets recover.
+    now = flipper_start + CREATE_WINDOW;
+    browsers.room.set_now(now);
+    browsers.open("churn", &element("recovered", None)).unwrap();
+    browsers.open("flipper", &toggle(next_key)).unwrap();
+    browsers.open("fresh", &element("x", None)).unwrap();
+    let (_, retry) = browsers.pages();
+    assert_eq!(retry, Retry::None);
 }
 
 #[test]

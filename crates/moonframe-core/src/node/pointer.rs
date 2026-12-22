@@ -349,9 +349,31 @@ impl Pointer {
         Some(with_fields(msg, fields))
     }
 
-    /// What `drop` sends: `{ paths = { ... }, x, y }`.
+    /// Bind a native drop target to the module that actually drew it.
+    /// A normal message, a forwarding target or a stale view cannot submit paths.
+    pub fn desktop_drop_target(
+        &self,
+        workspace: &crate::Workspace,
+        owner: &str,
+    ) -> Option<(u64, String)> {
+        let Data::Map(fields) = self.drop.as_ref()? else {
+            return None;
+        };
+        let command = fields.get("desktop_command")?.as_str()?;
+        if fields.len() != 1 || self.to.is_some() || owner != crate::SHELL {
+            return None;
+        }
+        let generation = workspace.desktop_generation(owner)?;
+        Some((generation, command.to_owned()))
+    }
+
+    /// What an ordinary `drop` sends: `{ paths = { ... }, x, y }`.
+    /// Reserve desktop targets even when malformed or the host is disabled.
     pub fn drop_message(&self, paths: &[PathBuf], at: &Travel) -> Option<Data> {
         let msg = self.drop.as_ref()?;
+        if msg.get("desktop_command").is_some() {
+            return None;
+        }
         let mut fields = BTreeMap::new();
         fields.insert("x".to_owned(), number(at.x));
         fields.insert("y".to_owned(), number(at.y));

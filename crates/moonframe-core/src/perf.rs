@@ -1,5 +1,7 @@
 //! The perf log (`moonframe::perf`): timings worth seeing only when slow.
 
+pub mod startup;
+
 use std::time::Duration;
 
 /// Work that took this long is logged at `info`; anything quicker only at

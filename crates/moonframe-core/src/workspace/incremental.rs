@@ -92,6 +92,27 @@ impl ShellLoader {
     /// Prepare expensive previews off-thread after a full reload is requested.
     /// Small apps and broken styles stay on the ordinary reload path.
     pub fn prepare_catalogue(&self) -> Option<PreparedCatalogue> {
+        self.previews.as_ref()?;
+        // macOS dispatch workers have a small stack. Debug builds can exhaust
+        // it walking nested Luau preview nodes during a live profile reload.
+        // Keep the recursive walk off that stack. A failed spawn falls back
+        // to the normal full reload, just like an unavailable catalogue.
+        #[cfg(all(target_os = "macos", debug_assertions))]
+        {
+            std::thread::scope(|scope| {
+                std::thread::Builder::new()
+                    .stack_size(8 * 1024 * 1024)
+                    .spawn_scoped(scope, || self.build_catalogue())
+                    .ok()?
+                    .join()
+                    .ok()?
+            })
+        }
+        #[cfg(not(all(target_os = "macos", debug_assertions)))]
+        self.build_catalogue()
+    }
+
+    fn build_catalogue(&self) -> Option<PreparedCatalogue> {
         let previews = self.previews.as_ref()?;
         let stylesheet = Workspace::read_stylesheet(&self.roots).ok()?;
         let (words, _) = Words::read(&self.roots, &self.languages);

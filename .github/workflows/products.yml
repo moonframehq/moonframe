@@ -5,6 +5,11 @@ on:
       matrix:
         required: true
         type: string
+      # Commit to build; the caller's commit when empty.
+      ref:
+        required: false
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       app:
@@ -62,15 +67,21 @@ jobs:
       APP: ${{ matrix.app }}
       TASK: ${{ matrix.task }}
       CARGO_PROFILE_DEV_DEBUG: '0'
+      AWS_LC_SYS_PREBUILT_NASM: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
+      - name: Stop Windows Defender scanning the build
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Set-MpPreference -DisableRealtimeMonitoring $true
       - if: runner.os == 'Linux'
         run: scripts/install-linux-deps.sh
       - if: runner.os == 'Linux' && matrix.app == 'moonmail'
         run: sudo apt-get install -y cmake libssl-dev gnupg
-      - if: runner.os == 'macOS' && matrix.app != 'moonmail' && matrix.task == 'package'
+      - if: runner.os == 'macOS' && matrix.task == 'package'
         run: arch -x86_64 /usr/bin/true || sudo softwareupdate --install-rosetta --agree-to-license
       - if: runner.os == 'Linux' && matrix.app == 'moonmux' && matrix.task == 'test'
         run: sudo apt-get install -y tmux
@@ -85,7 +96,7 @@ jobs:
           rustup toolchain install "$nightly" --profile minimal --component rustfmt
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         if: >-
-          (runner.os == 'macOS' && (matrix.task == 'test' || (matrix.app == 'moonmail' && matrix.task == 'package'))) ||
+          (runner.os == 'macOS' && matrix.task == 'test') ||
           (runner.os == 'Linux' && matrix.app == 'moonmux' && matrix.task == 'test')
         with:
           tool: ${{ runner.os == 'macOS' && matrix.task == 'test' && 'just@1.58.0,taplo@0.10.0' || 'just@1.58.0' }}
@@ -100,5 +111,5 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.app }}-${{ matrix.runner }}
-          path: ${{ matrix.task == 'package' && format('apps/{0}/dist/*', matrix.app) || format('apps/{0}/target/release/{1}{2}', matrix.app, matrix.app == 'msgvault' && 'msgvault-moonframe' || matrix.app, runner.os == 'Windows' && '.exe' || '') }}
+          path: ${{ matrix.task == 'package' && format('apps/{0}/dist/*', matrix.app) || format('target/release/{0}{1}', matrix.app == 'msgvault' && 'msgvault-moonframe' || matrix.app, runner.os == 'Windows' && '.exe' || '') }}
           if-no-files-found: error

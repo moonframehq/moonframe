@@ -31,6 +31,15 @@ pub enum ThresholdMode {
     Undo(ThresholdUndo),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::window_agent) struct ThresholdMeta {
+    pub module: String,
+    pub feature: String,
+    pub from: u32,
+    pub to: u32,
+    pub undo: bool,
+}
+
 pub struct ThresholdGrant {
     module: String,
     source: String,
@@ -181,6 +190,45 @@ pub struct ThresholdEdit {
 }
 
 impl ThresholdMode {
+    /// Clone an undo grant so a host can restore undo capability if an undo
+    /// review is rejected, stale, or fails before publication. Returns `None`
+    /// for forward apply grants.
+    pub fn retry_undo(&self) -> Option<Self> {
+        match self {
+            Self::Apply(_) => None,
+            Self::Undo(undo) => Some(Self::Undo(ThresholdUndo {
+                change: Arc::clone(&undo.change),
+                revision: undo.revision.clone(),
+            })),
+        }
+    }
+
+    pub(in crate::window_agent) fn meta(
+        &self,
+        choice: Option<&str>,
+    ) -> Result<ThresholdMeta, CaptureError> {
+        match (self, choice) {
+            (Self::Apply(site), Some(key)) => {
+                let to = *site.choices.get(key).ok_or(CaptureError::Unsupported)?;
+                Ok(ThresholdMeta {
+                    module: site.module.clone(),
+                    feature: site.feature.clone(),
+                    from: site.minimum,
+                    to,
+                    undo: false,
+                })
+            },
+            (Self::Undo(undo), None) => Ok(ThresholdMeta {
+                module: undo.change.module.clone(),
+                feature: undo.change.feature.clone(),
+                from: undo.change.to,
+                to: undo.change.from,
+                undo: true,
+            }),
+            _ => Err(CaptureError::Unsupported),
+        }
+    }
+
     pub(in crate::window_agent) fn describe(&self, method: &str) -> Value {
         match self {
             Self::Apply(site) => json!({"method":method,"mode":"apply","field":"threshold",
@@ -200,6 +248,44 @@ impl ThresholdMode {
         sender: &SyncSender<ThresholdEdit>,
     ) -> Result<(Receipt, bool), CaptureError> {
         let target = saved.picked_action().ok_or(CaptureError::Denied)?;
+        let (mut edit, confirmation) = self.build(ws, saved, grant, target, choice)?;
+        let (receipt, reporter) =
+            Receipt::new(edit.revision(), edit.before(), edit.after(), confirmation);
+        edit.reporter = Some(reporter);
+        Ok((receipt, sender.try_send(edit).is_ok()))
+    }
+
+    /// Trusted window controller only. Bind a host-selected public row to
+    /// its exact draw. No client request can select the owner or the row.
+    pub fn prepare_local<'a>(
+        &self,
+        ws: &Workspace,
+        owner: &str,
+        revision: &str,
+        choice: Option<&str>,
+        grants: &[CaptureGrant<'a>],
+    ) -> Result<(PendingThreshold<'a>, ThresholdJob), CaptureError> {
+        let target = match self {
+            Self::Apply(site) => &site.target,
+            Self::Undo(undo) => &undo.change.target,
+        };
+        let grant = *grants
+            .iter()
+            .find(|grant| grant.owner == owner)
+            .ok_or(CaptureError::Denied)?;
+        let saved = ws.capture_component(owner, revision, grant)?;
+        let (edit, _) = self.build(ws, &saved, grant, target, choice)?;
+        edit.freeze(ws, grants, Some(saved))
+    }
+
+    fn build(
+        &self,
+        ws: &Workspace,
+        saved: &ComponentCapture,
+        grant: CaptureGrant<'_>,
+        target: &SemanticAction,
+        choice: Option<&str>,
+    ) -> Result<(ThresholdEdit, Option<Confirmation>), CaptureError> {
         let revision = saved.revision();
         let (change, confirmation) = match (self, choice) {
             (Self::Apply(site), Some(key)) => {
@@ -268,15 +354,13 @@ impl ThresholdMode {
         {
             return Err(CaptureError::Unsupported);
         }
-        let mut edit = ThresholdEdit {
+        let edit = ThresholdEdit {
             change,
             revision: revision.into(),
             undo,
             reporter: None,
         };
-        let (receipt, reporter) = Receipt::new(revision, edit.before(), edit.after(), confirmation);
-        edit.reporter = Some(reporter);
-        Ok((receipt, sender.try_send(edit).is_ok()))
+        Ok((edit, confirmation))
     }
 }
 

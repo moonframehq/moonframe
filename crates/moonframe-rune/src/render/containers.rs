@@ -1,8 +1,11 @@
 //! Stacks, panels, splits, regions and lists.
 
+mod identity;
+
 use {
     crate::{
         Ui, Watched,
+        inspect::InspectBox,
         render::{Painter, Place},
         style::{framed, looked},
     },
@@ -10,7 +13,7 @@ use {
         Action, Align, Border, Data, Direction, Justify, List, ListWindow, Look, Panel, Part,
         Region, Resolved, Scroll, Sides, Space, Split, Stack, States, Style, Token, with_fields,
     },
-    rune::{Cursor, Drag, El, Phase, ScrollSpec, Tx, col, el, row, text},
+    rune::{Cursor, Drag, El, Live, Phase, ScrollSpec, Tx, col, el, row, text},
     std::{cell::Cell, collections::HashMap, rc::Rc},
 };
 
@@ -382,10 +385,30 @@ impl<'w> Painter<'w> {
             let inner = place.child(*index);
             let look = self.look(Part::Pane, &pane.look, States::default(), &inner);
             let sized = self.ui.panes.get(&inner.path).copied().or(pane.size);
-            let content = Place {
+            let mut content = Place {
                 parent: Direction::Column,
                 ink: inner.ink.under(&look.base, self.palette),
                 ..inner.clone()
+            };
+            let pane_clips = look.base.clip == Some(true) || pane.frame.scroll != Scroll::No;
+            let pane_rect = if self.ui.inspecting.asker.is_some() && pane_clips {
+                let rect = Live::new([0.; 4]);
+                let mut boxes = self.ui.inspecting.boxes.borrow_mut();
+                let idx = boxes.len();
+                boxes.push(InspectBox {
+                    key: inner.path.clone(),
+                    label: "ui.pane".into(),
+                    parent: content.parent_box,
+                    clips: true,
+                    is_text: false,
+                    has_surface: false,
+                    rect: rect.clone(),
+                });
+                drop(boxes);
+                content.parent_box = Some(idx);
+                Some(rect)
+            } else {
+                None
             };
             // Keyed by its place in the split, not its turn among the panes
             // shown: one hidden before it would make it a new pane, faded
@@ -399,6 +422,10 @@ impl<'w> Painter<'w> {
                 Some(size) if across => body.w(size).h_full(),
                 Some(size) => body.h(size).w_full(),
                 None => body.grow(1.).min_w(0.).min_h(0.),
+            };
+            let body = match pane_rect {
+                Some(rect) => body.drawn_rect_into(&rect),
+                None => body,
             };
             element = element.child(body);
             let Some((next, after)) = shown.get(at + 1) else {
@@ -548,17 +575,13 @@ impl<'w> Painter<'w> {
         let end = list.start + list.rows.len();
         let above = heights.top(list.start);
         let below = heights.total(list.count) - heights.top(end);
-        let rows = self
-            .nodes(&list.rows, place)
-            .into_iter()
-            .enumerate()
-            .map(|(offset, built)| built.h(heights.height(list.start + offset)).w_full());
+        let rows = self.list_rows(list, place);
         let report_end = self.list_ends(list.ends.as_deref(), place);
         let element = col()
             .key(place.path.clone())
             .min_h(0.)
             .child(el().h(above))
-            .children(rows.collect::<Vec<_>>())
+            .children(rows)
             .child(el().h(below))
             .scroll(ScrollSpec {
                 stick_bottom: list.frame.follow,

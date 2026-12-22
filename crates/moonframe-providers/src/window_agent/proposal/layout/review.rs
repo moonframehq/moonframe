@@ -148,6 +148,18 @@ impl LayoutSession {
         Ok(patch)
     }
 
+    pub(in crate::window_agent) fn conflict(&mut self) {
+        if let Stage::Preview(report, ..) = mem::replace(&mut self.session.stage, Stage::Closed) {
+            report.conflict();
+        }
+    }
+
+    pub(in crate::window_agent) fn load_failed(&mut self) {
+        if let Stage::Written(report, ..) = mem::replace(&mut self.session.stage, Stage::Closed) {
+            report.failed();
+        }
+    }
+
     /// Call only after the host's publication worker reports success.
     pub fn written(&mut self) -> Result<(), CaptureError> {
         let Stage::Approved(report, target) = self.advance()? else {
@@ -208,7 +220,8 @@ impl LayoutSession {
             before: grant.after.clone(),
             after: grant.before.clone(),
             intent: String::new(),
-            inverse: Some((s.path.clone(), Box::new(saved))),
+            request: None,
+            inverse: Some((s.path.clone(), std::rc::Rc::new(saved))),
         }))
     }
 }

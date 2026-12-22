@@ -686,6 +686,61 @@ the future; synchronous Rust cannot be forcibly cancelled, so a timed-out call
 may finish later. Until it finishes that instance cannot start another host
 call, and it still counts toward the outstanding-call limit. Host APIs should
 account for this when implementing writes.</p>
+<h3 id="desktop-objects-and-actions">Desktop objects and actions</h3>
+<p>With the optional <code>desktop</code> Cargo feature, a GPUI or Rune host can opt into
+two namespaced capabilities over the unchanged WIT <code>host-call</code> import:</p>
+<ul>
+<li><code>desktop.objects</code>: <code>describe</code> (returns permitted <code>kind</code>, <code>label</code> and <code>representations</code>);</li>
+<li><code>desktop.actions</code>: <code>discover</code>, <code>invoke</code>, <code>status</code>, <code>cancel</code>, <code>watch</code> and <code>unwatch</code>.</li>
+</ul>
+<pre><code class="language-rust">// Host setup (GPUI or Rune, with the `desktop` feature enabled)
+let desktop = moonframe::DesktopCapabilities::new(move |caller| {
+    // Issue a private, per-loaded-instance binding only for authorized callers.
+    if caller.provider != &quot;acme:inspector&quot; {
+        return None;
+    }
+    let client = registry.client();
+    let mut binding = moonframe::DesktopBinding::new(client.clone());
+    binding.bind_object(&quot;obj-1&quot;, &amp;registry, object.clone(), source.clone()).ok()?;
+    let grant = registry.offer(&amp;client, &amp;registration, object.clone(), source.clone()).ok()?;
+    binding.keep_grant(grant);
+    Some(binding)
+});
+
+Moonframe::new(&quot;acme&quot;).desktop_capabilities(desktop)
+</code></pre>
+<p>In the guest, declare <code>capabilities = ["desktop.objects", "desktop.actions"]</code>
+and use the typed wrappers in <code>moonframe_provider::desktop</code>:</p>
+<pre><code class="language-rust">use moonframe_provider::desktop;
+
+let info = desktop::describe(&quot;obj-1&quot;)?;
+let offers = desktop::discover(&quot;obj-1&quot;)?;
+let snap = desktop::invoke(&quot;req-7&quot;, &amp;offers[0].offer, &quot;obj-1&quot;)?;
+let sub = desktop::watch(&amp;snap.op, snap.seq)?;
+</code></pre>
+<ul>
+<li><strong>Strict v1 wire contract.</strong> Every call sends <code>v = 1</code> and returns
+  <code>{"v":1,"ok":true,"value":...}</code> or <code>{"v":1,"ok":false,"code":"..."}</code> within
+  the 64 KiB control limit. Duplicate JSON keys, unknown fields, unsupported
+  versions and over-limit payloads are rejected. Loader denials (undeclared or
+  unregistered capability) and transport/size failures remain WIT errors.</li>
+<li><strong>Scoped per loaded instance.</strong> Each load receives a fresh private epoch and
+  binding. Object, offer, operation and subscription aliases are opaque,
+  never contain paths, raw permits or host identities, and expire immediately
+  on unload, reload or <code>DesktopCapabilities::revoke_all()</code>. Manifest permission
+  alone confers no object or action rights; there is no ambient enumeration.</li>
+<li><strong>Host-only <code>desktop_event</code> notifications.</strong> Active <code>watch</code> subscriptions
+  deliver versioned <code>{ "desktop_event": { "v": 1, "subscription", "op", "seq", "state", ... } }</code>
+  messages to <code>receive</code> through the worker queue with epoch checks before
+  enqueue and delivery. For providers declaring <code>desktop.actions</code>, lookalike
+  <code>desktop_event</code> messages from mods are dropped before delivery; unrelated
+  providers are unaffected. Parse events with <code>desktop::parse_event</code> as hints
+  and call <code>desktop::status</code> for authoritative state.</li>
+<li><strong>Absence and rollback.</strong> Omit <code>.desktop_capabilities(...)</code> to reject desktop
+  manifests completely, or pass <code>DesktopCapabilities::unavailable()</code> when the
+  desktop service is absent so valid v1 calls answer <code>unavailable</code>.
+  <code>examples/desktop-provider</code> is a runnable guest using <code>moonframe_provider::desktop</code>.</li>
+</ul>
 <h2 id="draw-it-and-send-messages">Draw it and send messages</h2>
 <p>Write <code>mods/wasm-counter/main.luau</code>:</p>
 <pre><code class="language-lua">return mod {

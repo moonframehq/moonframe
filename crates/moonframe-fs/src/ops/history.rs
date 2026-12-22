@@ -1,4 +1,7 @@
 //! Session-only undo for relocations. Never delete or overwrite to undo.
+#[cfg(feature = "desktop")]
+pub(crate) mod receipt;
+
 use {
     crate::ops::{entry_exists, transfer::rename_exclusive},
     std::{
@@ -72,27 +75,79 @@ struct Change {
     previous_folder: Folder,
 }
 
+/// Why an item cannot go back without replacing or losing something.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Blocked {
+    // keep-sorted start
+    /// The moved item was edited, replaced or removed.
+    Changed,
+    /// The system refused the move.
+    #[cfg(feature = "desktop")]
+    Failed,
+    /// A folder on either side is no longer the same one.
+    Folder,
+    /// Something else now has the old name.
+    Occupied,
+    // keep-sorted end
+}
+
 impl Change {
-    fn validate(&self) -> Result<(), String> {
+    fn blocked(&self) -> Option<Blocked> {
         if Identity::read(&self.current).as_ref() != Some(&self.identity) {
-            return Err(format!(
-                "Item changed or missing: {}",
-                self.current.display()
-            ));
+            return Some(Blocked::Changed);
         }
         if entry_exists(&self.previous) {
-            return Err(format!("Already exists: {}", self.previous.display()));
+            return Some(Blocked::Occupied);
         }
-        if Folder::of(&self.previous).as_ref() != Some(&self.previous_folder)
-            || Folder::of(&self.current).as_ref() != Some(&self.current_folder)
-        {
-            return Err(format!(
-                "Folder changed: {}",
-                self.previous_folder.path.display()
-            ));
-        }
-        Ok(())
+        (Folder::of(&self.previous).as_ref() != Some(&self.previous_folder)
+            || Folder::of(&self.current).as_ref() != Some(&self.current_folder))
+        .then_some(Blocked::Folder)
     }
+
+    fn validate(&self) -> Result<(), String> {
+        Err(match self.blocked() {
+            None => return Ok(()),
+            Some(Blocked::Occupied) => format!("Already exists: {}", self.previous.display()),
+            Some(Blocked::Folder) => {
+                format!("Folder changed: {}", self.previous_folder.path.display())
+            },
+            #[cfg(feature = "desktop")]
+            Some(Blocked::Failed) => format!("Move failed: {}", self.current.display()),
+            Some(Blocked::Changed) => {
+                format!("Item changed or missing: {}", self.current.display())
+            },
+        })
+    }
+
+    /// Point the change the other way, once its item has moved.
+    fn turn(&mut self) {
+        std::mem::swap(&mut self.current, &mut self.previous);
+        std::mem::swap(&mut self.current_folder, &mut self.previous_folder);
+    }
+}
+
+/// Checkable inverses of moves just made, or none if any is irreversible.
+fn changes(paths: &[(PathBuf, PathBuf)]) -> Option<Vec<Change>> {
+    paths
+        .iter()
+        .map(|(old, new)| {
+            let current_folder = Folder::of(new)?;
+            let previous_folder = Folder::of(old)?;
+            #[cfg(unix)]
+            if current_folder.id.0 != previous_folder.id.0 {
+                return None;
+            }
+            Some(Change {
+                trash: false,
+                identity: Identity::read(new)?,
+                current_folder,
+                previous_folder,
+                current: new.clone(),
+                previous: old.clone(),
+            })
+        })
+        .collect::<Option<Vec<_>>>()
+        .filter(|batch| !batch.is_empty())
 }
 
 #[derive(Default)]
@@ -177,26 +232,7 @@ impl History {
     /// A new write is a history boundary unless we can reverse it safely.
     pub(crate) fn record(&mut self, paths: &[(PathBuf, PathBuf)]) {
         self.redo.clear();
-        let changes: Option<Vec<_>> = paths
-            .iter()
-            .map(|(old, new)| {
-                let current_folder = Folder::of(new)?;
-                let previous_folder = Folder::of(old)?;
-                #[cfg(unix)]
-                if current_folder.id.0 != previous_folder.id.0 {
-                    return None;
-                }
-                Some(Change {
-                    trash: false,
-                    identity: Identity::read(new)?,
-                    current_folder,
-                    previous_folder,
-                    current: new.clone(),
-                    previous: old.clone(),
-                })
-            })
-            .collect();
-        let Some(batch) = changes.filter(|v| !v.is_empty()) else {
+        let Some(batch) = changes(paths) else {
             self.undo.clear();
             return;
         };
@@ -234,8 +270,7 @@ impl History {
                 break;
             }
             if let Some(mut change) = batch.pop() {
-                std::mem::swap(&mut change.current, &mut change.previous);
-                std::mem::swap(&mut change.current_folder, &mut change.previous_folder);
+                change.turn();
                 done.push(change);
             }
         }

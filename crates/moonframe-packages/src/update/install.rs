@@ -1,13 +1,21 @@
-//! Installing a release on macOS: downloading and checking its build,
-//! staging the app beside the running one, and swapping it in on quit.
+//! Installing a release in place on macOS, Linux, and Windows: downloading
+//! and checking its build against `SHA256SUMS` (and its signature where the
+//! platform signs executables), staging it, and swapping/relaunching on quit.
+
+// keep-sorted start
+mod linux;
+mod macos;
+mod windows;
+// keep-sorted end
 
 use {
     super::{
-        Release, Source,
+        Release, Source, Target,
         release::{ANSWER, DOWNLOAD, agent},
     },
-    crate::relaunch::launch_args,
+    sha2::{Digest as _, Sha256},
     std::{
+        fmt::Write as _,
         fs,
         io::{self, Read as _},
         path::{Path, PathBuf},
@@ -16,32 +24,64 @@ use {
     },
 };
 
-/// The new app, copied beside the running one, ready to take its place.
+/// A staged update ready to install and relaunch once the current process quits.
 #[derive(Debug)]
 pub struct Staged {
-    new: PathBuf,
-    target: PathBuf,
+    plan: Plan,
     /// Held until the swap is done: the helper that makes it removes it.
     lock: Lock,
 }
 
-/// One update of an app at a time, whichever copy of it asks: a folder
-/// beside the app, made atomically, which also holds the staged app (so
-/// no two updates share a path). Removed when dropped, unless handed to
-/// the helper that swaps the app in.
 #[derive(Debug)]
-struct Lock(Option<PathBuf>);
+enum Plan {
+    MacApp {
+        new: PathBuf,
+        target: PathBuf,
+    },
+    LinuxPrefix {
+        staged_root: PathBuf,
+        prefix: PathBuf,
+        bin: String,
+    },
+    LinuxFlat {
+        staged_root: PathBuf,
+        root: PathBuf,
+        exe: String,
+    },
+    WindowsInstaller {
+        installer: PathBuf,
+        root: PathBuf,
+        exe: String,
+    },
+    WindowsZip {
+        staged_root: PathBuf,
+        root: PathBuf,
+        exe: String,
+    },
+}
+
+/// One update of an app at a time, whichever copy of it asks: a folder
+/// beside the app (or in cache for a Windows installer), made atomically,
+/// which also holds the staged files. Removed when dropped, unless handed to
+/// the helper that applies the update.
+#[derive(Debug)]
+pub(super) struct Lock(Option<PathBuf>);
 
 /// A lock older than this was left by an update that died half-way.
 const STALE: Duration = Duration::from_secs(60 * 60);
 
 impl Lock {
-    fn take(target: &Path) -> Result<Self, String> {
+    pub(super) fn take(target: &Path) -> Result<Self, String> {
         let parent = target.parent().ok_or("the app has no folder")?;
-        let path = parent.join(format!(
+        let name = format!(
             ".{}.updating",
             target.file_name().unwrap_or_default().to_string_lossy()
-        ));
+        );
+        Self::take_in(parent, &name, target)
+    }
+
+    pub(super) fn take_in(parent: &Path, name: &str, label: &Path) -> Result<Self, String> {
+        let path = parent.join(name);
         for _ in 0..2 {
             match fs::create_dir(&path) {
                 Ok(()) => return Ok(Self(Some(path))),
@@ -59,7 +99,7 @@ impl Lock {
                 Err(error) => {
                     return Err(format!(
                         "cannot write beside {} ({error}); download it from the release page",
-                        target.display()
+                        label.display()
                     ));
                 },
             }
@@ -67,12 +107,12 @@ impl Lock {
         Err(format!("cannot lock {}", path.display()))
     }
 
-    fn path(&self) -> &Path {
+    pub(super) fn path(&self) -> &Path {
         self.0.as_deref().unwrap_or(Path::new(""))
     }
 
     /// Hands the lock to whoever removes it later.
-    fn release_to_helper(mut self) -> PathBuf {
+    pub(super) fn release_to_helper(mut self) -> PathBuf {
         self.0.take().unwrap_or_default()
     }
 }
@@ -85,22 +125,25 @@ impl Drop for Lock {
     }
 }
 
-/// Downloads `release`'s build, checks it, and copies the `.app` inside
-/// beside `source`'s bundle. Blocks for as long as the download takes.
+/// Downloads `release`'s build, checks it against `SHA256SUMS` and platform
+/// signatures, and stages it for relaunch. Blocks while downloading.
 pub fn stage(release: &Release, source: &Source) -> Result<Staged, String> {
     let target = source
-        .bundle
-        .clone()
-        .ok_or("the app does not run from a bundle")?;
+        .target
+        .as_ref()
+        .ok_or("the app does not run from an installed copy")?;
     let asset = release
         .asset
         .as_ref()
-        .ok_or("the release has no download for this Mac")?;
+        .ok_or("the release has no download for this platform")?;
     // Only a plain file name goes into a path.
     if asset.name.contains(['/', '\\']) || asset.name.starts_with('.') {
         return Err(format!("unexpected download name {:?}", asset.name));
     }
-    let lock = Lock::take(&target)?;
+    let sums = release
+        .sums
+        .as_deref()
+        .ok_or("the release has no SHA256SUMS checksums; download it from the release page")?;
     let work = tempfile::Builder::new()
         .prefix("update-")
         .tempdir_in(ensure(crate::paths::cache().join("updates"))?)
@@ -108,147 +151,47 @@ pub fn stage(release: &Release, source: &Source) -> Result<Staged, String> {
     let file = work.path().join(&asset.name);
     tracing::info!("downloading {} to {}", asset.url, file.display());
     download(&asset.url, &file)?;
-    if let Some(sums) = &release.sums {
-        verify(sums, &asset.name, &file)?;
-    } else {
-        tracing::warn!("{} has no SHA256SUMS: not checked", release.page);
+    verify(sums, &asset.name, &file)?;
+    match target {
+        Target::MacApp(bundle) => macos::stage(&file, &asset.name, work.path(), bundle),
+        Target::LinuxPrefix { prefix, bin } => linux::stage_prefix(&file, work.path(), prefix, bin),
+        Target::LinuxFlat { root, exe } => linux::stage_flat(&file, work.path(), root, exe),
+        Target::WindowsDir { root, exe } => {
+            windows::stage(&file, &asset.name, work.path(), root, exe)
+        },
     }
-    let unpacked = work.path().join("unpacked");
-    let app = if asset.name.ends_with(".dmg") {
-        let mount = work.path().join("mount");
-        run(Command::new("hdiutil")
-            .args([
-                "attach",
-                "-nobrowse",
-                "-readonly",
-                "-noautoopen",
-                "-mountpoint",
-            ])
-            .arg(&mount)
-            .arg(&file))?;
-        // Copied out of the image, which is detached whatever happens.
-        let copied = find_app(&mount, &target).and_then(|app| {
-            let to = unpacked.join(app.file_name().unwrap_or_default());
-            run(Command::new("ditto").arg(&app).arg(&to)).map(|()| to)
-        });
-        let _ = run(Command::new("hdiutil")
-            .args(["detach", "-quiet"])
-            .arg(&mount));
-        copied?
-    } else {
-        run(Command::new("ditto")
-            .args(["-x", "-k"])
-            .arg(&file)
-            .arg(&unpacked))?;
-        find_app(&unpacked, &target)?
-    };
-    // The same app, by its id, and intact.
-    let want = bundle_id(&target)?;
-    let got = bundle_id(&app)?;
-    if want != got {
-        return Err(format!("the download is {got}, not {want}"));
-    }
-    // Intact, and from whoever signed the running app: a Developer ID
-    // app takes only an update its own team signed (never one signed ad
-    // hoc). An app signed ad hoc names no signer to hold the update to;
-    // the checksum and bundle id are all it has.
-    let mut signature = Command::new("codesign");
-    signature.args(["--verify", "--deep", "--strict"]);
-    if let Some(team) = team(&target) {
-        signature.arg(format!(
-            "-R=anchor apple generic and certificate leaf[subject.OU] = \"{team}\""
-        ));
-    } else {
-        tracing::warn!(
-            "{} has no Developer ID: the update is not held to its signer",
-            target.display()
-        );
-    }
-    run(signature.arg(&app))
-        .map_err(|problem| format!("the download's signature is refused: {problem}"))?;
-    // Beside the old one (in the lock), on the same volume, so it moves
-    // into place.
-    let new = lock.path().join("new.app");
-    run(Command::new("ditto").arg(&app).arg(&new)).map_err(|problem| {
-        format!(
-            "cannot write beside {} ({problem}); download it from the release page",
-            target.display()
-        )
-    })?;
-    Ok(Staged { new, target, lock })
 }
 
-/// The helper that swaps the app in once this process exits. The old app
-/// is kept until the new one opens; if the new one cannot (a newer macOS
-/// than this one, say), the old one goes back and opens instead. Either
-/// opens with this run's arguments (`--user`, `--profile`), and the lock
-/// goes last. Paths and arguments come in as its arguments, never into its
-/// text.
-const HELPER: &str = r#"
-pid=$1 new=$2 target=$3 lock=$4
-shift 4
-launch() {
-    if [ $# -gt 0 ]; then open "$target" --args "$@"; else open "$target"; fi
-}
-while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
-old="$lock/old.app"
-if mv "$target" "$old"; then
-    if mv "$new" "$target" && launch "$@"; then
-        rm -rf "$old"
-    else
-        rm -rf "$target"
-        mv "$old" "$target"
-        launch "$@"
-    fi
-else
-    launch "$@"
-fi
-rm -rf "$lock"
-"#;
-
-/// Swaps the staged app in once this process exits, then opens it. The
-/// caller quits the app right after.
+/// Swaps or installs the staged update once this process exits, then opens the
+/// updated app. The caller quits right after.
 pub fn relaunch(staged: Staged) -> Result<(), String> {
-    let Staged { new, target, lock } = staged;
-    let spawned = helper(
-        std::process::id(),
-        &new,
-        &target,
-        lock.path(),
-        &launch_args(),
-    )
-    .spawn()
-    .map_err(|error| format!("cannot start the installer: {error}"))?;
-    drop(spawned);
-    // The helper removes it once the app is in place.
-    lock.release_to_helper();
-    Ok(())
+    let Staged { plan, lock } = staged;
+    match plan {
+        Plan::MacApp { new, target } => macos::relaunch(&new, &target, lock),
+        Plan::LinuxPrefix {
+            staged_root,
+            prefix,
+            bin,
+        } => linux::relaunch_prefix(&staged_root, &prefix, &bin, lock),
+        Plan::LinuxFlat {
+            staged_root,
+            root,
+            exe,
+        } => linux::relaunch_flat(&staged_root, &root, &exe, lock),
+        Plan::WindowsInstaller {
+            installer,
+            root,
+            exe,
+        } => windows::relaunch_installer(&installer, &root, &exe, lock),
+        Plan::WindowsZip {
+            staged_root,
+            root,
+            exe,
+        } => windows::relaunch_zip(&staged_root, &root, &exe, lock),
+    }
 }
 
-fn helper(
-    pid: u32,
-    new: &Path,
-    target: &Path,
-    lock: &Path,
-    args: &[std::ffi::OsString],
-) -> Command {
-    let mut command = Command::new("/bin/sh");
-    command
-        .arg("-c")
-        .arg(HELPER)
-        .arg("moonframe-update")
-        .arg(pid.to_string())
-        .arg(new)
-        .arg(target)
-        .arg(lock)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    command
-}
-
-fn ensure(dir: PathBuf) -> Result<PathBuf, String> {
+pub(super) fn ensure(dir: PathBuf) -> Result<PathBuf, String> {
     fs::create_dir_all(&dir)
         .map(|()| dir.clone())
         .map_err(|error| format!("cannot create {}: {error}", dir.display()))
@@ -282,17 +225,34 @@ fn verify(sums: &str, name: &str, file: &Path) -> Result<(), String> {
     let want = expected_sum(&text, name)
         .ok_or_else(|| format!("SHA256SUMS does not list {name}"))?
         .to_ascii_lowercase();
-    let output = Command::new("shasum")
-        .args(["-a", "256"])
-        .arg(file)
-        .output()
-        .map_err(|error| format!("cannot run shasum: {error}"))?;
-    let got = String::from_utf8_lossy(&output.stdout);
-    let got = got.split_whitespace().next().unwrap_or_default();
+    let got = sha256_file(file)?;
     if got != want {
         return Err(format!("{name} does not match its checksum"));
     }
     Ok(())
+}
+
+/// Lowercase hex SHA-256 of `file`, computed in pure Rust on every platform.
+fn sha256_file(path: &Path) -> Result<String, String> {
+    let mut file =
+        fs::File::open(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|error| format!("cannot hash {}: {error}", path.display()))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    Ok(hex)
 }
 
 /// `name`'s checksum in a `sha256sum` listing (`<hex>  <name>`, or
@@ -307,60 +267,7 @@ fn expected_sum<'a>(listing: &'a str, name: &str) -> Option<&'a str> {
     })
 }
 
-/// The `.app` at the top of `folder`: the one named like `target` if there
-/// are several.
-fn find_app(folder: &Path, target: &Path) -> Result<PathBuf, String> {
-    let apps: Vec<PathBuf> = fs::read_dir(folder)
-        .map_err(|error| format!("cannot read {}: {error}", folder.display()))?
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.extension().is_some_and(|ext| ext == "app")
-                && !fs::symlink_metadata(path).is_ok_and(|meta| meta.is_symlink())
-        })
-        .collect();
-    apps.iter()
-        .find(|app| app.file_name() == target.file_name())
-        .or_else(|| apps.first().filter(|_| apps.len() == 1))
-        .cloned()
-        .ok_or_else(|| "the download holds no app".to_owned())
-}
-
-/// The team that signed `app` with a Developer ID, if one did.
-fn team(app: &Path) -> Option<String> {
-    let output = Command::new("codesign")
-        .args(["-d", "--verbose=2"])
-        .arg(app)
-        .output()
-        .ok()?;
-    // codesign describes the signature on stderr.
-    team_in(&String::from_utf8_lossy(&output.stderr)).map(str::to_owned)
-}
-
-/// The `TeamIdentifier` in `codesign -dv`'s description: ten letters and
-/// digits, never "not set".
-fn team_in(description: &str) -> Option<&str> {
-    let team = description
-        .lines()
-        .find_map(|line| line.strip_prefix("TeamIdentifier="))?
-        .trim();
-    (team.len() == 10 && team.chars().all(|c| c.is_ascii_alphanumeric())).then_some(team)
-}
-
-fn bundle_id(app: &Path) -> Result<String, String> {
-    let output = Command::new("/usr/libexec/PlistBuddy")
-        .args(["-c", "Print :CFBundleIdentifier"])
-        .arg(app.join("Contents/Info.plist"))
-        .output()
-        .map_err(|error| format!("cannot read {}: {error}", app.display()))?;
-    let id = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    if !output.status.success() || id.is_empty() {
-        return Err(format!("{} has no bundle id", app.display()));
-    }
-    Ok(id)
-}
-
-fn run(command: &mut Command) -> Result<(), String> {
+pub(super) fn run(command: &mut Command) -> Result<(), String> {
     let output = command
         .output()
         .map_err(|error| format!("cannot run {command:?}: {error}"))?;
@@ -395,13 +302,14 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_signing_team() {
-        let signed =
-            "Executable=/A.app/Contents/MacOS/a\nIdentifier=so.pen.a\nTeamIdentifier=VJAHQVZ96V\n";
-        assert_eq!(team_in(signed), Some("VJAHQVZ96V"));
-        assert_eq!(team_in("Signature=adhoc\nTeamIdentifier=not set\n"), None);
-        assert_eq!(team_in("TeamIdentifier=AB\"CD\" or 1\n"), None);
-        assert_eq!(team_in("code object is not signed at all\n"), None);
+    fn hashes_files_with_sha256() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("hello.txt");
+        fs::write(&path, b"hello\n").expect("write");
+        assert_eq!(
+            sha256_file(&path).expect("hash"),
+            "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03"
+        );
     }
 
     #[test]
@@ -459,83 +367,29 @@ mod tests {
         assert!(path.is_dir());
     }
 
-    /// Runs the helper as the app would, with `open` replaced by a stub
-    /// that notes its arguments and fails while `fail` exists.
-    #[cfg(unix)]
-    fn swap(dir: &Path, fail_open: bool) -> (String, String) {
-        use std::os::unix::fs::PermissionsExt as _;
-        let bin = dir.join("bin");
-        fs::create_dir_all(&bin).expect("bin");
-        let opened = dir.join("opened");
-        let fail = dir.join("fail");
-        let stub = bin.join("open");
-        fs::write(
-            &stub,
-            format!(
-                "#!/bin/sh\nprintf '%s|' \"$@\" >> '{}'\necho >> '{}'\n[ ! -e '{}' ]\n",
-                opened.display(),
-                opened.display(),
-                fail.display()
-            ),
-        )
-        .expect("stub");
-        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("chmod");
-        if fail_open {
-            fs::write(&fail, "").expect("fail");
-        }
-        let target = dir.join("App.app");
-        fs::create_dir_all(&target).expect("old");
-        fs::write(target.join("version"), "old").expect("old");
-        let lock = Lock::take(&target).expect("lock");
-        let new = lock.path().join("new.app");
-        fs::create_dir_all(&new).expect("new");
-        fs::write(new.join("version"), "new").expect("new");
-        // A process that has already exited stands for the app.
-        let mut gone = Command::new("/usr/bin/true").spawn().expect("true");
-        let pid = gone.id();
-        gone.wait().expect("exited");
-        let path = format!("{}:/usr/bin:/bin", bin.display());
-        let args = [
-            "--profile".into(),
-            "notes".into(),
-            "--user".into(),
-            "/a b".into(),
-        ];
-        let status = helper(pid, &new, &target, lock.path(), &args)
-            .env("PATH", path)
-            .status()
-            .expect("the helper runs");
-        assert!(status.success());
-        assert!(
-            !lock.release_to_helper().exists(),
-            "the helper removes the lock"
-        );
-        (
-            fs::read_to_string(target.join("version")).expect("an app is in place"),
-            fs::read_to_string(&opened).unwrap_or_default(),
-        )
-    }
-
-    #[cfg(unix)]
     #[test]
-    fn the_helper_swaps_and_opens_with_the_same_arguments() {
-        let dir = tempfile::tempdir().expect("a folder");
-        let (version, opened) = swap(dir.path(), false);
-        assert_eq!(version, "new");
-        let target = dir.path().join("App.app");
-        assert_eq!(
-            opened,
-            format!("{}|--args|--profile|notes|--user|/a b|\n", target.display())
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_new_app_that_cannot_open_gives_the_old_one_back() {
-        let dir = tempfile::tempdir().expect("a folder");
-        let (version, opened) = swap(dir.path(), true);
-        assert_eq!(version, "old");
-        // Tried the new one, then opened the old one again.
-        assert_eq!(opened.lines().count(), 2, "{opened}");
+    fn refuses_in_place_update_without_checksums() {
+        let source = Source {
+            repo: "owner/app".to_owned(),
+            version: "1.0.0".to_owned(),
+            tag_prefix: None,
+            asset_prefix: None,
+            target: Some(Target::LinuxFlat {
+                root: PathBuf::from("/tmp/app"),
+                exe: "app".to_owned(),
+            }),
+        };
+        let release = Release {
+            version: "1.1.0".to_owned(),
+            page: "https://example.com/release".to_owned(),
+            asset: Some(super::super::release::Asset {
+                name: "app-1.1.0-x86_64-unknown-linux-gnu.tar.gz".to_owned(),
+                url: "https://example.com/app.tar.gz".to_owned(),
+            }),
+            sums: None,
+        };
+        assert!(!release.installable(&source));
+        let err = stage(&release, &source).expect_err("must refuse without SHA256SUMS");
+        assert!(err.contains("SHA256SUMS"), "{err}");
     }
 }

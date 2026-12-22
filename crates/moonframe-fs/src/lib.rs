@@ -7,11 +7,17 @@
 // keep-sorted start
 mod agent;
 mod clipboard;
+#[cfg(all(feature = "desktop", unix))]
+mod collection;
 mod desktop;
 mod dir;
+mod follow;
+mod identity;
 mod listing;
 mod locations;
 mod navigation;
+#[cfg(all(feature = "desktop", unix))]
+pub mod offer;
 mod operations;
 mod ops;
 mod preview;
@@ -20,6 +26,8 @@ mod tests;
 pub mod thumbs;
 #[cfg(test)]
 mod ui_tests;
+#[cfg(feature = "desktop")]
+pub mod undo;
 mod viewport;
 mod watch;
 mod workers;
@@ -46,6 +54,9 @@ pub use {
     clipboard::{ClipboardMoves, FileClipboard},
     desktop::FileServices,
 };
+
+#[cfg(all(feature = "desktop", unix))]
+pub use collection::FolderCollections;
 
 pub use agent::{
     Session as AgentSession, serve_stdio as serve_cabinet_stdio, session as agent_session,
@@ -77,6 +88,28 @@ pub fn with_services(
         images: Some(images),
         board,
         sender: None,
+        #[cfg(all(feature = "desktop", unix))]
+        folders: None,
+    })
+}
+
+/// [`with_services`], also serving the open folder to clients the host grants
+/// it to. See [`FolderCollections`].
+#[cfg(all(feature = "desktop", unix))]
+pub fn with_collections(
+    images: PathBuf,
+    board: Option<Box<dyn FileClipboard>>,
+    services: Option<FileServices>,
+    moves: ClipboardMoves,
+    folders: FolderCollections,
+) -> Box<dyn Native> {
+    Box::new(Runtime {
+        moves,
+        services,
+        images: Some(images),
+        board,
+        folders: Some(folders),
+        sender: None,
     })
 }
 
@@ -98,6 +131,9 @@ struct Provider {
     query: String,
     cache: Cache,
     navigation: navigation::Navigation,
+    follow: follow::Follow,
+    #[cfg(all(feature = "desktop", unix))]
+    folders: collection::Publisher,
     tab: i64,
     viewport: viewport::Viewport,
     agent: agent::Share,
@@ -212,8 +248,10 @@ impl Provider {
         if let Some((_, root)) = dirs.first_mut() {
             self.tree_view(root);
         }
+        let follow = self.follow_view();
         Data::map([
             ("tab", self.tab.into()),
+            ("follow", follow),
             ("jump", self.navigation.jump.clone().unwrap_or_default()),
             (
                 "suggestions",
@@ -292,9 +330,11 @@ impl Provider {
                 Err(e) => self.last_error = Some(e),
             },
             Event::Changed => {
-                if let Some(w) = &self.watcher {
-                    w.acknowledge();
-                }
+                let missed = self.watcher.as_ref().is_some_and(|w| w.acknowledge());
+                #[cfg(all(feature = "desktop", unix))]
+                self.folders.missed(missed);
+                #[cfg(not(all(feature = "desktop", unix)))]
+                let _ = missed;
                 self.refresh();
                 return;
             },
@@ -309,7 +349,12 @@ impl Provider {
                     self.free = free;
                 }
                 let active = path == self.active;
-                if self.cache.store(path, rows) && active {
+                let changed = self.cache.store(path, rows);
+                #[cfg(all(feature = "desktop", unix))]
+                if active {
+                    self.folders.publish(&self.active, &self.cache);
+                }
+                if changed && active {
                     self.viewport.clear();
                     self.share_listing();
                     if self.preview_path.is_some() {
@@ -372,6 +417,9 @@ impl Provider {
         }
         if let Some(request) = obj.get("type_select") {
             return Ok(self.type_select(request));
+        }
+        if let Some(request) = obj.get("follow") {
+            return Ok(self.follow_message(request));
         }
         if let Some(text) = msg["complete"].as_str() {
             self.navigation.suggestions = Some(navigation::suggest(text, &self.home, &self.active));
@@ -437,7 +485,10 @@ impl Provider {
             }
             if self.active != next {
                 self.agent.set_enabled(false);
+                #[cfg(all(feature = "desktop", unix))]
+                self.folders.leave();
             }
+            self.follow.clear();
             self.viewport.clear();
             self.desktop.close();
             self.navigation.expanded.clear();

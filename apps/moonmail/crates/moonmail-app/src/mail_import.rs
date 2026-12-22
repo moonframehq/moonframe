@@ -171,7 +171,10 @@ impl Import<'_> {
                         {
                             let name = entry.file_name();
                             let flags = name.to_string_lossy();
-                            let flags = flags.rsplit_once(":2,").map_or("", |(_, flags)| flags);
+                            let flags = flags
+                                .rsplit_once(":2,")
+                                .or_else(|| flags.rsplit_once(";2,"))
+                                .map_or("", |(_, flags)| flags);
                             self.single(
                                 &entry.path(),
                                 mailbox,
@@ -279,7 +282,8 @@ mod tests {
             fs::create_dir_all(source.path().join(path))?;
         }
         let bytes = b"Subject: Flags\r\n\r\nhello";
-        fs::write(source.path().join("cur/unique:2,FS"), bytes)?;
+        let sep = crate::live_maildir::FLAG_SEPARATOR;
+        fs::write(source.path().join(format!("cur/unique{sep}FS")), bytes)?;
         fs::write(
             source.path().join(".Lists.Rust/new/other"),
             b"Subject: New\n\nbody",

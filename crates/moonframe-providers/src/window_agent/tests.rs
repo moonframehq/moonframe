@@ -25,7 +25,11 @@ use {
 
 // The reviewed writer requires an exclusive rename. Other platforms still
 // exercise proposal, preview, approval and the worker's refusal.
-const REVIEWED_WRITES: bool = cfg!(any(target_os = "macos", target_os = "linux"));
+const REVIEWED_WRITES: bool = cfg!(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "windows"
+));
 
 fn assert_unwritten(result: &Value) {
     assert_eq!(result["state"], "denied");

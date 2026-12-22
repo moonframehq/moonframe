@@ -64,14 +64,37 @@ pub const MOONFRAME_CAPABILITIES: &[&str] = &[
     // keep-sorted end
 ];
 
+/// Private per-load dispatch identity for a running provider instance.
+/// Never exposed on public [`Caller`] or supplied by guest arguments.
+#[derive(Clone)]
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+pub(crate) struct DispatchContext {
+    pub(crate) epoch: u64,
+    pub(crate) stop: Arc<AtomicBool>,
+    pub(crate) alive: Arc<AtomicBool>,
+    pub(crate) inbox: mpsc::Sender<crate::Message>,
+}
+
+impl DispatchContext {
+    pub(crate) fn is_active(&self) -> bool {
+        !self.stop.load(Ordering::Acquire) && self.alive.load(Ordering::Acquire)
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Capabilities {
     handlers: BTreeMap<String, Registered>,
+    detach_hooks: Vec<DetachHook>,
     pub limits: HostCallLimits,
     active: Arc<AtomicUsize>,
 }
 
-type Handler = Arc<dyn Fn(&Caller, &str, &str, Duration) -> Result<String, String> + Send + Sync>;
+type Handler = Arc<
+    dyn Fn(&Caller, Option<&DispatchContext>, &str, &str, Duration) -> Result<String, String>
+        + Send
+        + Sync,
+>;
+type DetachHook = Arc<dyn Fn(u64) + Send + Sync>;
 
 /// A capability's handler, and the bounds its calls have when not the
 /// host's [`HostCallLimits`].
@@ -96,7 +119,7 @@ impl Capabilities {
     pub fn capability(&mut self, name: &str, cap: impl HostCapability) -> Result<(), String> {
         self.insert(
             name,
-            Arc::new(move |caller, method, args, _| cap.call(caller, method, args)),
+            Arc::new(move |caller, _, method, args, _| cap.call(caller, method, args)),
         )
     }
 
@@ -112,9 +135,46 @@ impl Capabilities {
             return Err(format!("`{name}` is not one of Moonframe's capabilities"));
         }
         self.register(name, Registered {
-            handler: Arc::new(move |caller, method, args, _| cap.call(caller, method, args)),
+            handler: Arc::new(move |caller, _, method, args, _| cap.call(caller, method, args)),
             bounds: Some(bounds),
         })
+    }
+
+    #[cfg(feature = "desktop")]
+    pub(crate) fn register_scoped_pair(
+        &mut self,
+        first: (&str, Handler, Bounds),
+        second: (&str, Handler, Bounds),
+        detach: DetachHook,
+    ) -> Result<(), String> {
+        for name in [first.0, second.0] {
+            if !valid_name(name) {
+                return Err(format!(
+                    "capability `{name}` needs a non-reserved namespace, e.g. acme.entities"
+                ));
+            }
+            if self.handlers.contains_key(name) {
+                return Err(format!("capability `{name}` is already registered"));
+            }
+        }
+        self.handlers.insert(first.0.to_owned(), Registered {
+            handler: first.1,
+            bounds: Some(first.2),
+        });
+        self.handlers.insert(second.0.to_owned(), Registered {
+            handler: second.1,
+            bounds: Some(second.2),
+        });
+        self.detach_hooks.push(detach);
+        Ok(())
+    }
+
+    /// Notifies scoped host capabilities that the loaded provider instance for
+    /// `epoch` has stopped or unloaded.
+    pub(crate) fn detach_instance(&self, epoch: u64) {
+        for hook in &self.detach_hooks {
+            hook(epoch);
+        }
     }
 
     fn insert(&mut self, name: &str, handler: Handler) -> Result<(), String> {
@@ -145,7 +205,7 @@ impl Capabilities {
     ) -> Result<(), String> {
         self.insert(
             name,
-            Arc::new(move |caller, method, args, timeout| {
+            Arc::new(move |caller, _, method, args, timeout| {
                 crate::runtime().block_on(async {
                     tokio::time::timeout(timeout, cap.call(caller, method, args))
                         .await
@@ -164,11 +224,26 @@ impl Capabilities {
             || self.handlers.contains_key(name)
     }
 
-    /// Dispatch used by the Wasm import. Each instance has its own `busy`
-    /// flag, so a timed-out guest cannot keep spawning host work.
+    /// Dispatch used by tests and callers without per-instance context.
+    #[cfg(test)]
     pub(crate) fn call(
         &self,
         caller: &Caller,
+        busy: &Arc<AtomicBool>,
+        capability: &str,
+        method: &str,
+        args: &str,
+    ) -> Result<String, String> {
+        self.call_with_context(caller, None, busy, capability, method, args)
+    }
+
+    /// Dispatch used by the Wasm import and portable native adapter. Each
+    /// instance has its own `busy` flag and private [`DispatchContext`], so a
+    /// timed-out guest cannot keep spawning host work.
+    pub(crate) fn call_with_context(
+        &self,
+        caller: &Caller,
+        dispatch: Option<&DispatchContext>,
         busy: &Arc<AtomicBool>,
         capability: &str,
         method: &str,
@@ -211,13 +286,18 @@ impl Capabilities {
             active: self.active.clone(),
             busy: busy.clone(),
         };
-        let (caller, method, args) = (caller.clone(), method.to_owned(), args.to_owned());
+        let (caller, dispatch, method, args) = (
+            caller.clone(),
+            dispatch.cloned(),
+            method.to_owned(),
+            args.to_owned(),
+        );
         let (send, receive) = mpsc::sync_channel(1);
         std::thread::Builder::new()
             .name("host-capability".into())
             .spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    handler(&caller, &method, &args, limits.timeout)
+                    handler(&caller, dispatch.as_ref(), &method, &args, limits.timeout)
                 }))
                 .unwrap_or_else(|_| Err("host capability panicked".into()));
                 let result = match result {
@@ -265,6 +345,68 @@ fn valid_name(name: &str) -> bool {
                     .bytes()
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_".contains(&b))
         })
+}
+
+pub(crate) const DESKTOP_EVENT_KEY: &str = "desktop_event";
+pub(crate) const DESKTOP_OBJECTS: &str = "desktop.objects";
+pub(crate) const DESKTOP_ACTIONS: &str = "desktop.actions";
+
+struct DesktopEventInner {
+    epoch: u64,
+    active: Arc<dyn Fn() -> bool + Send + Sync>,
+    _permit: Option<Arc<dyn std::any::Any + Send + Sync>>,
+}
+
+/// Internal verification and backpressure tag for host-only `desktop_event`
+/// queue notifications. Never serialized or constructible from mods.
+#[derive(Clone)]
+pub(crate) struct DesktopEventTag(Arc<DesktopEventInner>);
+
+impl std::fmt::Debug for DesktopEventTag {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DesktopEventTag")
+            .field("epoch", &self.0.epoch)
+            .finish()
+    }
+}
+
+impl DesktopEventTag {
+    #[cfg(feature = "desktop")]
+    pub(crate) fn new(
+        epoch: u64,
+        active: Arc<dyn Fn() -> bool + Send + Sync>,
+        permit: Option<Arc<dyn std::any::Any + Send + Sync>>,
+    ) -> Self {
+        Self(Arc::new(DesktopEventInner {
+            epoch,
+            active,
+            _permit: permit,
+        }))
+    }
+
+    pub(crate) fn matches(&self, epoch: u64) -> bool {
+        self.0.epoch == epoch && (self.0.active)()
+    }
+}
+
+pub(crate) fn has_desktop_event_key(message: &crate::Message) -> bool {
+    matches!(&message.data, moonframe_core::Data::Map(fields) if fields.contains_key(DESKTOP_EVENT_KEY))
+}
+
+/// Whether `message`, from a mod, looks like a host `desktop_event`:
+/// a provider declaring `desktop.actions` never receives it.
+pub(crate) fn forged_desktop_event(message: &crate::Message) -> bool {
+    !message.from.is_empty() && has_desktop_event_key(message)
+}
+
+/// Whether a host-originated `desktop_event` lacks a live matching epoch tag.
+pub(crate) fn stale_desktop_event(message: &crate::Message, epoch: u64) -> bool {
+    message.from.is_empty()
+        && has_desktop_event_key(message)
+        && !message
+            .desktop_event
+            .as_ref()
+            .is_some_and(|tag| tag.matches(epoch))
 }
 
 #[cfg(test)]

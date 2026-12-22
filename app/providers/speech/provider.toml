@@ -43,21 +43,30 @@ command = [
 kind = "command"
 title = "Whisper (local)"
 
-# Remote services, with OpenAI's audio/transcriptions request. `url` is https,
-# or http on this machine for a server of your own; `key_env` names the
-# variable holding the key, read from the app's environment, then your login
-# shell's; leave it out for a server without one. `language` is a code such
-# as "fr". Add one to `prefer` to use it by default.
+# Remote services. `provider` is one of openai, groq, deepgram, elevenlabs,
+# mistral or google, which brings its own address and default `model`;
+# without it, `url` is a server of your own with OpenAI's
+# audio/transcriptions request, and `model` is required. `url` is https, or
+# http on this machine (with a provider, a proxy in place of its address).
+# `key_env` names the variable holding the key, read from the app's
+# environment, then your login shell's; leave it out only for a server of
+# your own without one. `language` is a code such as "fr", and `prompt`
+# words to expect (names, jargon) for openai, groq and your own server.
+# Add one to `prefer` to use it by default.
 [settings.engines.groq]
-key_env = "GROQ_API_KEY"
-kind    = "remote"
-model   = "whisper-large-v3-turbo"
-title   = "Groq"
-url     = "https://api.groq.com/openai/v1"
+key_env  = "GROQ_API_KEY"
+kind     = "remote"
+provider = "groq"
+title    = "Groq"
 
 [settings.engines.openai]
-key_env = "OPENAI_API_KEY"
-kind    = "remote"
-model   = "gpt-4o-mini-transcribe"
-title   = "OpenAI"
-url     = "https://api.openai.com/v1"
+key_env  = "OPENAI_API_KEY"
+kind     = "remote"
+provider = "openai"
+title    = "OpenAI"
+
+[settings.engines.deepgram]
+key_env  = "DEEPGRAM_API_KEY"
+kind     = "remote"
+provider = "deepgram"
+title    = "Deepgram"

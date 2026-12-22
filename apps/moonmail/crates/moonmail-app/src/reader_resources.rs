@@ -186,7 +186,7 @@ fn collect_deceptive_links(html: &str) -> Vec<DeceptiveLink> {
     found
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct EmbeddedImages {
     pub resources: HashMap<String, String>,
     pub skipped: usize,

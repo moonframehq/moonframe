@@ -12,6 +12,7 @@ version.workspace      = true
 workspace = true
 
 [features]
+desktop = ["moonframe-providers/desktop"]
 # The `acp` native provider (`app.acp`): coding agents run for mods over
 # the Agent Client Protocol.
 acp = ["dep:moonframe-acp"]
@@ -137,6 +138,10 @@ guard = []
 # `app:hotkey`: system-wide shortcuts for mods (macOS). Off by default; the
 # starter turns it on.
 hotkey = []
+# `ui.html`: HTML documents laid out by litehtml (moonframe-html) off the UI
+# thread and painted by moonframe-html-view, with no JavaScript, no network
+# and bounded input. Off by default; the starter turns it on.
+html = ["dep:moonframe-html", "dep:moonframe-html-view"]
 # The `exec` capability: wasm providers run allowlisted external commands
 # listed in `[exec] commands`. Off by default.
 exec = ["moonframe-providers/exec"]
@@ -312,11 +317,11 @@ anstream.workspace = true
 anstyle.workspace  = true
 # Enable export on the same GPUI version as gpui-kit, without its test harness.
 futures.workspace             = true
-gpui-capture                  = { default-features = false, features = ["test-support"], optional = true, package = "gpui", version = "=0.3.0" }
+gpui-capture                  = { features = ["test-support"], optional = true, workspace = true }
 gpui-kit.workspace            = true
 gpui-maps                     = { features = ["sprite_http_fetch"], optional = true, workspace = true }
-gpui-platform-capture         = { default-features = false, features = ["test-support"], optional = true, package = "gpui_platform", version = "=0.3.0" }
-hdrhistogram                  = { default-features = false, optional = true, version = "7" }
+gpui-platform-capture         = { features = ["test-support"], optional = true, workspace = true }
+hdrhistogram                  = { optional = true, workspace = true }
 image                         = { optional = true, workspace = true }
 imagesize.workspace           = true
 keepawake                     = { optional = true, workspace = true }
@@ -338,6 +343,8 @@ moonframe-forge               = { optional = true, workspace = true }
 moonframe-fs                  = { optional = true, workspace = true }
 moonframe-git                 = { optional = true, workspace = true }
 moonframe-history.workspace   = true
+moonframe-html                = { optional = true, workspace = true }
+moonframe-html-view           = { optional = true, workspace = true }
 moonframe-media               = { optional = true, workspace = true }
 moonframe-mux                 = { optional = true, workspace = true }
 moonframe-notes               = { optional = true, workspace = true }
@@ -361,23 +368,23 @@ serde.workspace               = true
 serde_json.workspace          = true
 sha2.workspace                = true
 tempfile.workspace            = true
-tokio-maps                    = { features = ["rt-multi-thread"], optional = true, package = "tokio", version = "1" }
+tokio-maps                    = { features = ["rt-multi-thread"], optional = true, workspace = true }
 toml.workspace                = true
 tracing.workspace             = true
 tracing-subscriber.workspace  = true
 # Menu labels compared as they read: letters and digits, no marks.
-unicode-properties = { default-features = false, features = ["general-category"], version = "0.1" }
+unicode-properties = { features = ["general-category"], workspace = true }
 ureq               = { optional = true, workspace = true }
 url.workspace      = true
 
 [dev-dependencies]
 # Checking a content-blocking rule's filter as WebKit reads it.
-regex = "1"
+regex.workspace = true
 # Real windows, headless: `src/e2e.rs` clicks and types in them. As for
 # `capture`, on GPUI itself: gpui-kit's `test-support` can't resolve with the
 # locked taffy.
-gpui-capture          = { default-features = false, features = ["test-support"], package = "gpui", version = "=0.3.0" }
-gpui-platform-capture = { default-features = false, features = ["test-support"], package = "gpui_platform", version = "=0.3.0" }
+gpui-capture          = { features = ["test-support"], workspace = true }
+gpui-platform-capture = { features = ["test-support"], workspace = true }
 tempfile.workspace    = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -385,7 +392,7 @@ core-graphics-types = { optional = true, workspace = true }
 # `moonframe.page`: a provider's page render goes to the main thread.
 dispatch2 = { optional = true, workspace = true }
 # `render_entry`'s text, shaped off the main thread, unlike the platform's.
-gpui-apple-capture = { features = ["font-kit"], optional = true, package = "gpui_platform_apple", version = "=0.3.0" }
+gpui-apple-capture = { features = ["font-kit"], optional = true, workspace = true }
 metal              = { optional = true, workspace = true }
 moonframe-frames   = { optional = true, workspace = true }
 # `ui.browser`'s keys and clipping: a key monitor and the view a page sits in.

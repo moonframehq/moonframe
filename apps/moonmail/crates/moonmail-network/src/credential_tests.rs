@@ -189,3 +189,21 @@ fn a_background_session_is_named_rather_than_reported_raw() {
         KeychainError::Mac(_)
     ));
 }
+
+/// Needs an unlocked Secret Service on the session bus, for example
+/// `dbus-run-session` with `gnome-keyring-daemon --unlock`.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires a running Secret Service"]
+fn the_desktop_keyring_keeps_replaces_and_removes_a_record() -> Result {
+    let account = format!("test-{}@example.org", std::process::id());
+    assert!(Keychain.load(&account)?.is_none());
+    Keychain.save(&account, &"first".into())?;
+    Keychain.save(&account, &"second".into())?;
+    let saved = Keychain.load(&account)?.ok_or("record was not saved")?;
+    assert_eq!(saved.expose_secret(), "second");
+    Keychain.delete(&account)?;
+    assert!(Keychain.load(&account)?.is_none());
+    Keychain.delete(&account)?;
+    Ok(())
+}

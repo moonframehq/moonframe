@@ -10,6 +10,9 @@ use {
     gpui_kit::*,
 };
 
+#[path = "causal.rs"]
+mod causal;
+
 /// Where the pointer is, and how far out of the deepest node ↑ took it.
 #[derive(Default)]
 pub(crate) struct Aim {
@@ -272,7 +275,7 @@ impl Inspector {
 mod tests {
     use {
         super::{Aim, Target, lineage},
-        crate::inspect::{Crumb, Inspector, Placed},
+        crate::inspect::{Crumb, FocusKind, Inspector, Placed},
         gpui_kit::{Bounds, Corners, Pixels, Point, point, px, size},
         std::rc::Rc,
     };
@@ -288,6 +291,7 @@ mod tests {
             block: None,
             layout: None,
             picked_action: None,
+            focus: FocusKind::None,
         })
     }
 
@@ -309,6 +313,7 @@ mod tests {
             corners: Corners::default(),
             path: path.to_owned(),
             crumb: crumb(label, path, line, parent),
+            focused: None,
         }
     }
 
@@ -336,6 +341,7 @@ mod tests {
             block: None,
             layout: None,
             picked_action: None,
+            focus: FocusKind::None,
         });
         let mut list = placed(
             "list.mail-list",
@@ -354,6 +360,7 @@ mod tests {
             block: None,
             layout: None,
             picked_action: None,
+            focus: FocusKind::None,
         });
         let mut recorded = vec![panel, header, list.clone()];
         for index in 9..12 {

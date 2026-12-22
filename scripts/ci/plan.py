@@ -7,22 +7,36 @@ from pathlib import Path
 import re
 import subprocess
 import tomllib
+from typing import NamedTuple
+
+from workspace import builds
 
 ROOT = Path(__file__).resolve().parents[2]
 MAC = "macos-15"
 LINUX = "ubuntu-24.04"
 DESKTOP = (MAC, LINUX, "ubuntu-24.04-arm", "windows-2025")
+
+
+class Product(NamedTuple):
+    main: str  # the crate with the app's executable
+    runners: tuple[str, ...]
+
+
 # The same registry drives local commands, CI and release packaging.
 PRODUCTS = {
     # keep-sorted start
-    "moonbase": DESKTOP,
-    "moonmail": (MAC, LINUX),
-    "moonmap": DESKTOP,
-    "moonmux": DESKTOP,
-    "msgvault": DESKTOP,
+    "moonbase": Product("moonbase-app", DESKTOP),
+    "moonmail": Product("moonmail-app", DESKTOP),
+    "moonmap": Product("moonmap-app", DESKTOP),
+    "moonmux": Product("moonmux", DESKTOP),
+    "msgvault": Product("msgvault-moonframe", DESKTOP),
     # keep-sorted end
 }
 TYPED = {"moonbase", "moonmux"}
+# Framework crates whose behaviour their products' own tests pin, so a change
+# to one runs those products' full checks rather than a smoke launch
+# (Moonmail's reader and fidelity tests cover the HTML engine and its view).
+PRODUCT_TESTED = {"moonframe-html", "moonframe-html-view"}
 FLAGS = {"t3", "types", "workflows", "build", "features", "rune", "lint", "providers", "site", "guide",
          "kotlin", "aar", "swift", "planner", "ui", "mail", "catalogue", "repository", "pi"}
 PACKAGE = {"macos", "linux", "windows"}
@@ -30,14 +44,10 @@ PACKAGE = {"macos", "linux", "windows"}
 
 @cache
 def consumers():
-    # A workspace lock includes the transitive closure across targets and
-    # features. Reading it needs neither a registry download nor a build.
     graph = {}
     for app in PRODUCTS:
-        lock = tomllib.loads((ROOT / "apps" / app / "Cargo.lock").read_text())
-        for package in lock["package"]:
-            if "source" not in package:
-                graph.setdefault(package["name"], set()).add(app)
+        for package in builds(app):
+            graph.setdefault(package, set()).add(app)
     return graph
 
 
@@ -61,9 +71,7 @@ def plan(files=None, *, nightly=False):
 
     def package(names, platforms=PACKAGE):
         for app in names:
-            for runner in PRODUCTS[app]:
-                if app == "moonmail" and runner != MAC:
-                    continue
+            for runner in PRODUCTS[app].runners:
                 family = "macos" if runner == MAC else "windows" if runner.startswith("windows") else "linux"
                 if family in platforms:
                     packaging.add((app, runner))
@@ -79,7 +87,7 @@ def plan(files=None, *, nightly=False):
         package(PRODUCTS)
         examples.add("*")
         packages.update(PACKAGE)
-        audits.update(["framework", "providers", *PRODUCTS])
+        audits.update(["framework", "providers"])
 
     if files is None:
         full()
@@ -88,8 +96,7 @@ def plan(files=None, *, nightly=False):
         name, _, sub = rest.partition("/")
         base = path.rsplit("/", 1)[-1]
         if base in {"Cargo.lock", "Cargo.toml", "deny.toml"}:
-            audits.add(name if top == "apps" and name in PRODUCTS else
-                       "providers" if "/providers/" in path else "framework")
+            audits.add("providers" if "/providers/" in path else "framework")
         if path.endswith((".rs", ".toml", ".luau", ".sh", ".swift", ".py")):
             flags.add("repository")
         if top == ".github":
@@ -108,7 +115,7 @@ def plan(files=None, *, nightly=False):
                 elif sub in {"package.yml", "release.yml"}:
                     packages.update(PACKAGE)
                 elif sub == "supply-chain.yml":
-                    audits.update(["framework", "providers", *PRODUCTS])
+                    audits.update(["framework", "providers"])
                 elif sub == "site.yml":
                     flags.add("site")
         elif path == ".claude/skills/moonframe-components/SKILL.md":
@@ -234,7 +241,7 @@ def plan(files=None, *, nightly=False):
                 flags.add("rune")
                 continue
             flags.update(["build", "lint"])
-            select(consumers().get(name, ()), "ui")
+            select(consumers().get(name, ()), "test" if name in PRODUCT_TESTED else "ui")
             if name in dependencies("moonframe-rune") or name in {"moonframe", "moonframe-app"}:
                 flags.add("rune")
             if name in {"moonframe", "moonframe-app"} or base == "Cargo.toml":
@@ -248,13 +255,12 @@ def plan(files=None, *, nightly=False):
             if top == "assets":
                 select(PRODUCTS, "ui")
         elif path == "deny.toml":
-            audits.update(["providers", *PRODUCTS])
+            audits.add("providers")
         elif path in {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "justfile"} or top in {".cargo", "wit"}:
             flags.update(["build", "lint", "providers", "features", "rune", "pi", "planner"])
             if path == "justfile":
                 flags.update(["t3", "types"])
-            if path != "Cargo.lock":
-                select(PRODUCTS, "test" if path == "rust-toolchain.toml" else "ui")
+            select(PRODUCTS, "test" if path == "rust-toolchain.toml" else "ui")
         else:
             full()
     if "providers" in flags:
@@ -272,7 +278,7 @@ def plan(files=None, *, nightly=False):
         flags.add("lint")
     smoke = sorted(app for app, mode in apps.items() if mode == "ui")
     rows = [{"app": app, "task": "test", "runner": runner}
-            for app, mode in sorted(apps.items()) if mode == "test" for runner in PRODUCTS[app]]
+            for app, mode in sorted(apps.items()) if mode == "test" for runner in PRODUCTS[app].runners]
     rows.extend({"app": app, "task": "package", "runner": runner}
                 for app, runner in sorted(packaging))
     return {"smoke": smoke, "provider_dirs": sorted(provider_dirs), **{flag: flag in flags for flag in sorted(FLAGS)}, "products": rows,

@@ -26,6 +26,8 @@ mod account_settings;
 mod accounts;
 #[path = "provider_actions.rs"]
 mod actions;
+#[path = "provider_agent_settings.rs"]
+mod agent_settings;
 #[path = "provider_attachments.rs"]
 mod attachments;
 #[path = "provider_background.rs"]
@@ -51,6 +53,8 @@ mod export_tests;
 mod folders;
 #[path = "provider_history.rs"]
 mod history;
+#[path = "provider_hooks.rs"]
+mod hooks;
 #[path = "provider_identities.rs"]
 mod identities;
 #[path = "provider_junk.rs"]
@@ -72,6 +76,8 @@ mod navigation_tests;
 mod outbox;
 #[path = "provider_outside.rs"]
 mod outside;
+#[path = "provider_outside_auth.rs"]
+mod outside_auth;
 #[path = "provider_partitions.rs"]
 mod partitions;
 #[path = "provider_publish.rs"]
@@ -81,6 +87,9 @@ mod reader;
 #[cfg(all(feature = "capture", target_os = "macos"))]
 #[path = "provider_reader_bench.rs"]
 pub(crate) mod reader_bench;
+#[cfg(feature = "capture")]
+#[path = "provider_reader_fidelity.rs"]
+pub(crate) mod reader_fidelity;
 #[path = "provider_reader_view.rs"]
 mod reader_view;
 #[path = "provider_relationships.rs"]
@@ -106,6 +115,9 @@ mod workers;
 // keep-sorted end
 
 // keep-sorted start
+#[cfg(test)]
+#[path = "provider_agent_security_tests.rs"]
+mod agent_security_tests;
 #[cfg(test)]
 #[path = "provider_forward_tests.rs"]
 mod forward_tests;
@@ -238,6 +250,7 @@ pub struct Mail {
     calendar_slot: CalendarSlot,
     cached_snapshot: Option<serde_json::Value>,
     spamsieve: spamsieve::Filter,
+    hooks: hooks::HooksState,
     last_slow_tick: Option<std::time::Instant>,
     last_calendar_mail_publish: Option<std::time::Instant>,
     deferred_mail_refresh: bool,
@@ -251,6 +264,7 @@ pub struct Mail {
     reader_links: crate::reader_resources::ReaderLinks,
     reader_images: String,
     image_state: reader::ImageState,
+    body_fetch: reader::BodyFetchState,
     view: reader_view::ReaderView,
     security: security::SecurityState,
     reader_dir: Option<tempfile::TempDir>,
@@ -258,9 +272,15 @@ pub struct Mail {
     font_config: PathBuf,
     reader_revision: u64,
     documents: crate::reader_backend::DocumentSlot,
+    web_documents: moonframe::WebDocumentSlot,
+    web_documents_attached: bool,
+    wake: Arc<dyn Fn() + Send + Sync>,
+    reader_cache: crate::reader_cache::ReaderCache,
+    outbox_active: bool,
     font_families: Vec<String>,
     font_preview_url: String,
     font_preview_revision: u64,
+    font_documents: crate::reader_backend::DocumentSlot,
     discovery: Option<crate::account_setup::Discovery>,
     discovery_job: Option<Receiver<std::result::Result<crate::account_setup::Discovery, String>>>,
     discovery_error: String,
@@ -304,6 +324,11 @@ pub struct Mail {
     reader_view_dirty: bool,
     snapshot_seq: u64,
     related_cache: relationships::RelatedCache,
+    watchdog: Option<crate::diagnostics::watchdog::WatchdogHandle>,
+    last_watchdog_beat: Option<std::time::Instant>,
+    last_watchdog_activity: Option<std::time::Instant>,
+    watchdog_idle: bool,
+    prior_crash_report: Option<PathBuf>,
 }
 
 impl Mail {
@@ -367,6 +392,7 @@ impl Mail {
             calendar_slot,
             cached_snapshot: None,
             spamsieve: Default::default(),
+            hooks: Default::default(),
             last_slow_tick: None,
             last_calendar_mail_publish: None,
             deferred_mail_refresh: false,
@@ -384,6 +410,7 @@ impl Mail {
             reader_links: crate::reader_resources::ReaderLinks::default(),
             reader_images: String::new(),
             image_state: Default::default(),
+            body_fetch: Default::default(),
             view: Default::default(),
             security: Default::default(),
             reader_dir: None,
@@ -391,9 +418,15 @@ impl Mail {
             font_config: crate::fonts::path(demo),
             reader_revision: 0,
             documents: Default::default(),
+            web_documents: Default::default(),
+            web_documents_attached: false,
+            wake: Arc::new(|| {}),
+            reader_cache: Default::default(),
+            outbox_active: false,
             font_families: Vec::new(),
             font_preview_url: String::new(),
             font_preview_revision: 0,
+            font_documents: Default::default(),
             discovery: None,
             discovery_job: None,
             discovery_error: String::new(),
@@ -426,8 +459,14 @@ impl Mail {
             reader_view_dirty: false,
             snapshot_seq: 0,
             related_cache: Default::default(),
+            watchdog: None,
+            last_watchdog_beat: None,
+            last_watchdog_activity: None,
+            watchdog_idle: true,
+            prior_crash_report: None,
         }
     }
+
     pub fn with_composers(mut self, windows: crate::composer_windows::Windows) -> Self {
         self.composers = Some(windows);
         self
@@ -448,6 +487,34 @@ impl Mail {
         self
     }
 
+    pub(crate) fn with_watchdog(
+        mut self,
+        handle: crate::diagnostics::watchdog::WatchdogHandle,
+    ) -> Self {
+        self.watchdog = Some(handle);
+        self
+    }
+
+    pub(crate) fn with_prior_crash(mut self, path: Option<PathBuf>) -> Self {
+        self.prior_crash_report = path;
+        self
+    }
+
+    pub fn with_web_documents(mut self, slot: moonframe::WebDocumentSlot) -> Self {
+        self.web_documents = slot;
+        self.web_documents_attached = true;
+        self
+    }
+
+    pub(super) fn use_warm_webkit(&self) -> bool {
+        cfg!(target_os = "macos") && self.web_documents_attached && !cfg!(feature = "capture")
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_wake(mut self, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
+        self.wake = wake;
+        self
+    }
     #[cfg(test)]
     pub fn with_page_size(mut self, size: usize) -> Self {
         self.page_size = size.max(1);
@@ -465,6 +532,12 @@ impl Mail {
 #[cfg(test)]
 #[path = "provider_account_setup_tests.rs"]
 mod account_setup_tests;
+#[cfg(test)]
+#[path = "provider_accounts_bench.rs"]
+mod accounts_bench;
+#[cfg(test)]
+#[path = "provider_click_latency_tests.rs"]
+mod click_latency_tests;
 #[cfg(test)]
 #[path = "provider_perf_tests.rs"]
 mod perf_tests;

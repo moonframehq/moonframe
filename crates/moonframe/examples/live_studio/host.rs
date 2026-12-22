@@ -1,18 +1,49 @@
 //! Trusted local shell only. A planner returns editable properties. It
 //! never receives a review ticket or decides which component to write.
+//! Target routing is driven by declarative host [TargetGrant]s rather than
+//! app-specific Rust switches.
 use {
     crate::{
         edit::{self, Spec},
         review::{Pick, Reviewer},
     },
     moonframe_core::{Data, SHELL},
-    moonframe_providers::{Handle, Native, to_json},
-    serde_json::{Value, json},
+    moonframe_providers::{Handle, Native, to_json, window_agent::review::ReviewCopy},
+    serde_json::{Map, Value, json},
     std::{
+        collections::BTreeMap,
         path::PathBuf,
         sync::{Arc, Mutex},
     },
 };
+
+/// Host-authorized editable component target in Studio.
+#[derive(Clone)]
+pub struct TargetGrant {
+    pub app: &'static str,
+    pub component: &'static str,
+    pub copy: ReviewCopy,
+}
+
+fn default_targets() -> Vec<TargetGrant> {
+    vec![
+        TargetGrant {
+            app: "files",
+            component: "file-line",
+            copy: ReviewCopy::new("file sizes", "Checked views", "Size visible", "Size hidden"),
+        },
+        TargetGrant {
+            app: "inbox",
+            component: "message-line",
+            copy: ReviewCopy::new(
+                "message times",
+                "Checked views",
+                "Time visible",
+                "Time hidden",
+            ),
+        },
+    ]
+}
 
 struct Pending {
     pick: Pick,
@@ -30,33 +61,53 @@ struct History {
     previous: Vec<Spec>,
 }
 
+struct TargetSlot {
+    grant: TargetGrant,
+    history: History,
+}
+
 struct Session {
     reviewer: Reviewer,
     model: Option<PathBuf>,
-    files: History,
-    inbox: History,
+    default_app: &'static str,
+    targets: BTreeMap<&'static str, TargetSlot>,
     pending: Option<Pending>,
     seq: u64,
 }
 
 impl Session {
     fn reply(&self, app: &str, phase: &str, answer: &str) -> Value {
-        let undo = json!({"files": !self.files.previous.is_empty(), "inbox": !self.inbox.previous.is_empty()});
-        json!({
-            "phase": phase, "app": app, "answer": answer, "seq": self.seq,
-            "mode": if self.model.is_some() { "model" } else { "local" },
-            "files": self.files.current.json(), "inbox": self.inbox.current.json(),
-            "undo": undo[app], "canUndo": undo, "reverse": false
-        })
+        let mut undo = Map::new();
+        let mut body = Map::new();
+        for (&name, slot) in &self.targets {
+            undo.insert(name.into(), json!(!slot.history.previous.is_empty()));
+            body.insert(name.into(), slot.history.current.json());
+        }
+        let can_undo_app = undo.get(app).cloned().unwrap_or(json!(false));
+        body.insert("phase".into(), json!(phase));
+        body.insert("app".into(), json!(app));
+        body.insert("answer".into(), json!(answer));
+        body.insert("seq".into(), json!(self.seq));
+        body.insert(
+            "mode".into(),
+            json!(if self.model.is_some() {
+                "model"
+            } else {
+                "local"
+            }),
+        );
+        body.insert("undo".into(), can_undo_app);
+        body.insert("canUndo".into(), Value::Object(undo));
+        body.insert("reverse".into(), json!(false));
+        Value::Object(body)
     }
 
     fn receive(&mut self, msg: Value) -> Value {
         self.seq += 1;
-        let app = if msg["app"] == "inbox" {
-            "inbox"
-        } else {
-            "files"
-        };
+        let app = msg["app"]
+            .as_str()
+            .and_then(|name| self.targets.get(name).map(|slot| slot.grant.app))
+            .unwrap_or(self.default_app);
         self.handle(&msg)
             .unwrap_or_else(|reason| self.reply(app, "error", &reason))
     }
@@ -64,11 +115,16 @@ impl Session {
     fn handle(&mut self, msg: &Value) -> Result<Value, String> {
         let op = msg["op"].as_str().ok_or("Missing operation")?;
         let pending = self.pending.take();
-        let (app, component, history) = match msg["app"].as_str() {
-            Some("files") => ("files", "file-line", &mut self.files),
-            Some("inbox") => ("inbox", "message-line", &mut self.inbox),
-            _ => return Err("Unknown app".into()),
+        let app_name = msg["app"].as_str().ok_or("Unknown app")?;
+        let (grant, current, can_undo_last) = {
+            let slot = self.targets.get(app_name).ok_or("Unknown app")?;
+            (
+                slot.grant.clone(),
+                slot.history.current,
+                slot.history.previous.last().copied(),
+            )
         };
+        let app = grant.app;
         if op == "status" {
             return Ok(self.reply(app, "ready", "Select a row to inspect it."));
         }
@@ -82,11 +138,10 @@ impl Session {
             .ok_or("Select a row first")?;
         let pick = Pick {
             app,
-            component,
+            component: grant.component,
             id: id.into(),
             width: width as u32,
         };
-        let current = history.current;
         let pending = || {
             pending
                 .filter(|p| p.pick == pick && p.original == current && msg["ticket"] == p.ticket)
@@ -100,9 +155,12 @@ impl Session {
             self.reviewer.review(
                 &pick,
                 current,
-                change.candidate.source(),
+                change.candidate,
+                change.reverse,
+                &grant.copy,
                 Some(change.sample),
             )?;
+            let history = &mut self.targets.get_mut(app).ok_or("Unknown app")?.history;
             history.current = change.candidate;
             if change.reverse {
                 history.previous.pop();
@@ -123,7 +181,7 @@ impl Session {
             },
             "undo" => (
                 "Review the previous layout with your current selection.".into(),
-                Some(*history.previous.last().ok_or("Nothing to undo")?),
+                Some(can_undo_last.ok_or("Nothing to undo")?),
             ),
             "preview" => (
                 "Review these properties for all rows.".into(),
@@ -153,7 +211,9 @@ impl Session {
         if before == after {
             return Ok(self.reply(app, "answer", "No change to review."));
         }
-        let sample = self.reviewer.review(&pick, current, after.clone(), None)?;
+        let (sample, _) =
+            self.reviewer
+                .review(&pick, current, candidate, reverse, &grant.copy, None)?;
         let ticket = self.seq.to_string();
         let mut reply = self.reply(app, "preview", &answer);
         reply["ticket"] = json!(ticket);
@@ -182,11 +242,29 @@ pub struct Studio(Arc<Mutex<Session>>);
 
 impl Studio {
     pub fn new(reviewer: Reviewer, model: Option<PathBuf>) -> Self {
+        Self::with_targets(reviewer, model, default_targets())
+    }
+
+    pub fn with_targets(
+        reviewer: Reviewer,
+        model: Option<PathBuf>,
+        grants: Vec<TargetGrant>,
+    ) -> Self {
+        let default_app = grants.first().map_or("files", |g| g.app);
+        let targets = grants
+            .into_iter()
+            .map(|grant| {
+                (grant.app, TargetSlot {
+                    grant,
+                    history: History::default(),
+                })
+            })
+            .collect();
         Self(Arc::new(Mutex::new(Session {
             reviewer,
             model,
-            files: History::default(),
-            inbox: History::default(),
+            default_app,
+            targets,
             pending: None,
             seq: 0,
         })))
@@ -196,7 +274,8 @@ impl Studio {
 impl Native for Studio {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         let mut session = self.0.lock().map_err(|_| "Studio is unavailable")?;
-        host.publish_json(&session.receive(json!({"app":"files","op":"status"})));
+        let app = session.default_app;
+        host.publish_json(&session.receive(json!({"app":app,"op":"status"})));
         Ok(())
     }
 

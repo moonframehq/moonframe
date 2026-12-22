@@ -30,7 +30,7 @@ def main():
     parser.add_argument("--appearance", choices=("light", "dark"), help="default: the system's")
     args = parser.parse_args()
     repo = Path(__file__).resolve().parent.parent
-    binary = repo / "target/debug/moonmap"
+    binary = repo.parent.parent / "target/debug/moonmap"
     output = args.output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="moonmap-capture-") as directory:

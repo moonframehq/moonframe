@@ -22,7 +22,31 @@ impl Mail {
         self.scroll_to_row = row;
         if row.is_some() {
             self.scroll_seq = self.scroll_seq.wrapping_add(1);
-            self.list_dirty = true;
+        }
+    }
+
+    /// Flip a single row's `unread` flag in memory in O(1) without rebuilding
+    /// the entire virtual list source.
+    pub(crate) fn patch_row_unread(&mut self, id: MessageId, unread: bool) {
+        let Some(row) = self.page.rows.iter_mut().find(|row| row.id == id) else {
+            return;
+        };
+        if row.unread == unread {
+            return;
+        }
+        row.unread = unread;
+        if !self.list_dirty
+            && !self.query.threaded
+            && moonframe::ListSource::len(self.list_source.as_ref()) == self.page.rows.len()
+        {
+            self.list_version = self.list_version.wrapping_add(1);
+            self.list_source = Arc::new(self.list_source.with_unread(
+                id.0,
+                unread,
+                self.list_version,
+            ));
+        } else {
+            self.mark_list_dirty();
         }
     }
 
@@ -195,6 +219,7 @@ impl Mail {
     }
 
     pub(super) fn build_list_rows(&self) -> Result<Vec<crate::list_source::MailListRow>> {
+        let include_snippet = self.preferences.layout == crate::layout::Layout::Zen;
         let mut rows = Vec::with_capacity(self.page.rows.len());
         for summary in &self.page.rows {
             let expanded = self.query.threaded && self.expanded.contains_key(&summary.id);
@@ -203,6 +228,11 @@ impl Mail {
                     id: summary.id.0,
                     sender: summary.sender.clone().into(),
                     subject: summary.subject.clone().into(),
+                    snippet: if include_snippet && !summary.snippet.is_empty() {
+                        Some(summary.snippet.clone().into())
+                    } else {
+                        None
+                    },
                     recipients: summary.recipients.clone().into(),
                     date: summary.date,
                     unread: summary.unread,
@@ -295,6 +325,7 @@ impl Mail {
                 id: summary.id.0,
                 sender: summary.sender.clone().into(),
                 subject: summary.subject.clone().into(),
+                snippet: None,
                 recipients: summary.recipients.clone().into(),
                 date: summary.date,
                 unread: summary.unread,

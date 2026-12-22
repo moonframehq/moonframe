@@ -26,14 +26,18 @@ mod history;
 mod import;
 mod index;
 mod journal;
+#[cfg(feature = "history")]
+pub mod mcp;
 mod ops;
 mod parse;
+mod proposals;
 #[cfg(feature = "provider")]
 mod provider;
 mod rename;
 mod scan;
 mod text;
 mod visits;
+pub mod wiki;
 mod write;
 mod writer;
 // keep-sorted end
@@ -51,10 +55,10 @@ pub use {
     embed::ResolvedEmbed,
     import::{ImportReport, Progress, SourceNote},
     index::{
-        Backlink, CitationRow, EmbedRef, GlossaryTerm, GraphNode, Hit, Index, KNOWN_RELATIONS,
-        KeptFileRow, Listed, LocalGraph, MATCH_END, MATCH_START, Mention, NoteInfo, Order,
-        Outgoing, RelationGroup, RelationLink, RelationWords, TagCount, TagSuggestion, TaskRow,
-        TypeCount, Unresolved, WalCheckpoint, relation_words,
+        Ambiguous, Backlink, CitationRow, EmbedRef, Filter, GlossaryTerm, GraphNode, Hit, Index,
+        KNOWN_RELATIONS, KeptFileRow, Listed, LocalGraph, MATCH_END, MATCH_START, Mention,
+        NoteInfo, Order, Outgoing, Provenance, RelationGroup, RelationLink, RelationWords,
+        TagCount, TagSuggestion, TaskRow, TypeCount, Unresolved, WalCheckpoint, relation_words,
     },
     journal::{DAY_CHANGES, DaySummary, StandingPoints},
     ops::SectionRenamed,
@@ -66,6 +70,7 @@ pub use {
         rename_section_heading, replace_block, replace_section, section_body, section_key,
         sections, set_property, split_blocks,
     },
+    proposals::Proposal,
     rename::Renamed,
     scan::{MAX_FILE, Report, is_note},
     text::{digest, key, stem, ulid},
@@ -271,11 +276,23 @@ impl Vault {
     /// Creates a note at `path` and commits it under `actor`.
     #[cfg(feature = "history")]
     pub fn create_as(&mut self, path: &str, text: &str, actor: Actor) -> Result<String, Error> {
+        let message = format!("Create {}", stem(path));
+        self.create_committed(path, text, actor, &message)
+    }
+
+    /// Creates a note at `path` and commits it under `actor` with `message`.
+    #[cfg(feature = "history")]
+    pub(crate) fn create_committed(
+        &mut self,
+        path: &str,
+        text: &str,
+        actor: Actor,
+        message: &str,
+    ) -> Result<String, Error> {
         let text = create_note_file(&self.root, &self.journal, path, text)?;
         scan::refresh(&self.root, &mut self.index, path)?;
         if let Some(history) = &self.history {
-            let message = format!("Create {}", stem(path));
-            let _ = history.commit_paths(&[path], actor, &message)?;
+            let _ = history.commit_paths(&[path], actor, message)?;
         }
         Ok(text)
     }
@@ -515,6 +532,12 @@ pub(crate) fn create_note_file(
         return Err(Error::Exists(path.to_string()));
     }
     let text = parse::with_id(text, &ulid());
+    // Past the limit the scan would leave it out of the index.
+    if text.len() as u64 > MAX_FILE {
+        return Err(Error::Invalid(format!(
+            "{path} would be larger than a note may be ({MAX_FILE} bytes)"
+        )));
+    }
     write::write_journaled(root, journal, path, &text, None)?;
     Ok(text)
 }

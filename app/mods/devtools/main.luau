@@ -643,6 +643,7 @@ end
 return mod {
 	title = "Developer",
 	subscribe = { "app/selection", "app/devtools", "provider/acp" },
+	keys = { ["secondary-s"] = save.target },
 	window = { size = { width = 1080, height = 720 }, min_size = { width = 560, height = 400 } },
 
 	init = function(previous: State?): State

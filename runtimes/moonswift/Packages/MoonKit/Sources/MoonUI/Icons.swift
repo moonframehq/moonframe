@@ -18,9 +18,11 @@ enum Icons {
     }
 
     static let symbols: [String: String] = [
+        // keep-sorted start
         "a-large-small": "textformat.size",
         "activity": "waveform.path.ecg",
         "agent-amp": "bolt.fill",
+        "agent-antigravity": "arrow.up.circle",
         "agent-claude": "asterisk",
         "agent-codex": "circle.hexagonpath",
         "agent-copilot": "person.crop.circle.badge",
@@ -28,8 +30,11 @@ enum Icons {
         "agent-droid": "cpu",
         "agent-gemini": "sparkle",
         "agent-grok": "bolt.horizontal",
+        "agent-kimi": "moon.stars",
         "agent-kiro": "wand.and.stars",
+        "agent-muse": "infinity",
         "agent-opencode": "chevron.left.forwardslash.chevron.right",
+        "agent-pi": "function",
         "agent-qwen": "sparkles",
         "archive": "archivebox",
         "arrow-down": "arrow.down",
@@ -269,5 +274,6 @@ enum Icons {
         "zap": "bolt",
         "zoom-in": "plus.magnifyingglass",
         "zoom-out": "minus.magnifyingglass",
+        // keep-sorted end
     ]
 }

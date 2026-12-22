@@ -309,6 +309,149 @@ fn a_window_loads_the_demos_only_once_they_show() {
 }
 
 #[test]
+fn a_window_defers_component_previews_while_keeping_styles_and_tabs() {
+    let shell = r#"
+local chip = use "chip"
+return mod {
+  view = function(_, app)
+    local names = {}
+    for _, kind in ipairs(app.kinds or {}) do
+      table.insert(names, kind.kind)
+    end
+    return ui.column {
+      chip { ok = true },
+      ui.text(table.concat(names, ",")),
+    }
+  end,
+}
+"#;
+    let chip = r#"
+return component {
+  title = "Chip",
+  description = "A small tag.",
+  category = "Display",
+  when = "Show a short label.",
+  tab = { title = "New Chip" },
+  styles = { [".chip"] = { padding = 7 } },
+  example = { from_preview = true },
+  build = function(props)
+    if props and props.from_preview then
+      error("preview ran")
+    end
+    return ui.row { class = "chip", ui.text "live" }
+  end,
+}
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "main.luau", shell);
+    write(dir.path(), "components/chip.luau", chip);
+    write(dir.path(), "components/pill.luau", BADGE_COMPONENT);
+
+    let mut workspace = Workspace::open_for_window(dir.path(), false, None, Default::default());
+    // Preview `build(example)` has not run while the Components window is closed.
+    assert!(
+        workspace.problems().is_empty(),
+        "unexpected problems: {:?}",
+        workspace.problems()
+    );
+    // Component styles and `tab` metadata (`app.kinds`) are still active immediately.
+    let Node::Stack(col) = workspace.shell().view().unwrap() else {
+        panic!("expected shell column");
+    };
+    let Node::Stack(chip_row) = &col.children[0] else {
+        panic!("expected chip row");
+    };
+    let resolved =
+        workspace
+            .stylesheet()
+            .resolve(Part::Row, &chip_row.look, false, workspace.shell().rules());
+    assert_eq!(resolved.base.padding, Sides::all(7.0));
+    let Node::Text(kinds) = &col.children[1] else {
+        panic!("expected kinds text");
+    };
+    assert_eq!(kinds.text, "component:chip");
+
+    // Reloading while still hidden keeps previews deferred.
+    workspace.reload();
+    assert!(workspace.problems().is_empty());
+
+    // Opening the Components window runs full catalogue previews and metadata.
+    workspace.show_demos(true);
+    let chip_entry = workspace
+        .components()
+        .iter()
+        .find(|c| c.name == "chip")
+        .unwrap();
+    assert_eq!(chip_entry.description, "A small tag.");
+    assert_eq!(chip_entry.category, "Display");
+    assert!(
+        chip_entry
+            .preview
+            .as_ref()
+            .unwrap_err()
+            .to_string()
+            .contains("preview ran")
+    );
+    let pill_entry = workspace
+        .components()
+        .iter()
+        .find(|c| c.name == "pill")
+        .unwrap();
+    assert!(matches!(pill_entry.preview, Ok(Node::Stack(_))));
+    assert!(pill_entry.usage.contains("use \"pill\""));
+}
+
+#[test]
+fn deferred_catalogue_isolates_globals_and_errors_between_components() {
+    let loop_comp = r#"
+while true do end
+return component { build = function() return ui.text "never" end }
+"#;
+    let writer = r#"
+leaked_global = "from_writer"
+return component {
+  title = "Writer",
+  styles = { [".writer"] = { padding = 4 } },
+  build = function() return ui.row { class = "writer" } end,
+}
+"#;
+    let reader = r#"
+assert(leaked_global == nil, "global leaked across components")
+return component {
+  title = "Reader",
+  styles = { [".reader"] = { padding = 8 } },
+  build = function() return ui.row { class = "reader" } end,
+}
+"#;
+    let dir = app(&[]);
+    write(dir.path(), "components/a_loop.luau", loop_comp);
+    write(dir.path(), "components/b_writer.luau", writer);
+    write(dir.path(), "components/c_reader.luau", reader);
+
+    let workspace = Workspace::open_for_window(dir.path(), false, None, Default::default());
+    let by_name = |name: &str| {
+        workspace
+            .components()
+            .iter()
+            .find(|c| c.name == name)
+            .unwrap()
+    };
+    assert!(by_name("a_loop").preview.is_err());
+    assert!(
+        by_name("b_writer").preview.is_ok(),
+        "{:?}",
+        by_name("b_writer").preview
+    );
+    assert!(
+        by_name("c_reader").preview.is_ok(),
+        "{:?}",
+        by_name("c_reader").preview
+    );
+    assert_eq!(by_name("b_writer").rules.selectors(), [".writer"]);
+    assert_eq!(by_name("c_reader").rules.selectors(), [".reader"]);
+}
+
+#[test]
 fn component_file_names_are_checked() {
     let dir = app(&[]);
     write(dir.path(), "components/My Card.luau", BADGE_COMPONENT);

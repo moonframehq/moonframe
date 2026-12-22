@@ -1,13 +1,69 @@
 -- Only the foreground tab is mounted in the browser. Inactive tabs keep
 -- navigation data, never virtual lists, previews or active directory watches.
-type Tab = { id: number, path: string, saved: any? }
-type State = { tabs: { Tab }, current: number, serial: number, pending: boolean, folders: { any } }
+--
+-- A host with `provider/desktop_session` also brings tabs back after a restart.
+-- Its session holds only each tab's `key` and their order. The paths stay
+-- here, in this mod's own state, and the fs provider checks them again.
+type Tab = { id: number, path: string, saved: any?, key: string? }
+type State = {
+	tabs: { Tab }, current: number, serial: number, pending: boolean, folders: { any },
+	kept: { Tab }?, epoch: string?, session: boolean?,
+}
 
 local function preference(state: State, path: string): any
 	for _, item in state.folders do
 		if item.path == path then return item end
 	end
 	return nil
+end
+
+local function keyed(previous: State?): { Tab }
+	local kept: { Tab } = {}
+	if previous then
+		for _, tab in previous.tabs or {} do
+			if tab.key and tab.path ~= "" then table.insert(kept, { id = 0, path = tab.path, key = tab.key }) end
+		end
+		if #kept == 0 then return previous.kept or {} end
+	end
+	return kept
+end
+
+-- Tabs and which is in front, once the last session was looked at. The host
+-- refuses a second window, whose tabs last as long as it does.
+local function checkpoint(state: State, sends: { any }): { any }
+	if not state.session then return sends end
+	local anchors: { string } = {}
+	for _, tab in state.tabs do
+		tab.key = tab.key or `{state.epoch}.{tab.id}`
+		table.insert(anchors, tab.key :: string)
+	end
+	table.insert(sends, { to = "provider:desktop_session", msg = { action = "checkpoint", views = {
+		tabs = { component = "cabinet.tabs", anchors = anchors, selected = anchors[state.current] },
+	} } })
+	return sends
+end
+
+local function restore(state: State, reply: any): ...any
+	if not reply.ok then return end
+	state.session = true
+	local view = reply.views.tabs
+	local paths: { [string]: string } = {}
+	for _, tab in state.kept or {} do
+		if tab.key then paths[tab.key] = tab.path end
+	end
+	local tabs: { Tab }, current = {}, 1
+	for _, key in (if view and view.status == "ready" then view.anchors or {} else {}) do
+		if paths[key] then
+			state.serial += 1
+			table.insert(tabs, { id = state.serial, path = paths[key], key = key })
+			if key == view.selected then current = #tabs end
+		end
+	end
+	state.kept = nil
+	-- A tab opened while the session loaded is the person's, and stays.
+	if #tabs == 0 or #state.tabs > 1 or state.pending then return state, checkpoint(state, {}) end
+	state.tabs, state.current, state.pending = tabs, current, true
+	return state, checkpoint(state, { { to = "browser", msg = { switch_tab = tabs[current].id, path = tabs[current].path } } })
 end
 
 local function change(state: State, msg: any): ...any
@@ -29,7 +85,7 @@ local function change(state: State, msg: any): ...any
 		table.remove(tabs, remove)
 		if remove ~= index then
 			if remove < index then state.current -= 1 end
-			return state
+			return state, checkpoint(state, {})
 		end
 		close = true
 		target = math.min(index, #tabs)
@@ -44,19 +100,27 @@ local function change(state: State, msg: any): ...any
 	state.current = target
 	state.pending = true
 	local tab = tabs[target]
-	return state, { { to = "browser", msg = {
+	return state, checkpoint(state, { { to = "browser", msg = {
 		switch_tab = tab.id, path = tab.path, saved = tab.saved, park = if close then nil else active.id,
-	} } }
+	} } })
 end
 
 return mod {
-	subscribe = { "provider/fs" },
+	subscribe = { "provider/desktop_session", "provider/fs" },
 	init = function(previous: State?): State
 		return { tabs = { { id = 0, path = "" } }, current = 1, serial = 0, pending = false,
-			folders = if previous then previous.folders or {} else {} }
+			folders = if previous then previous.folders or {} else {}, kept = keyed(previous) }
 	end,
 	update = function(state: State, msg: any)
-		if type(msg) == "table" and msg.topic == "provider/fs" then
+		if type(msg) == "table" and msg.topic == "provider/desktop_session" then
+			local host = msg.value
+			if type(host) ~= "table" or not host.epoch or host.epoch == state.epoch then return end
+			state.epoch, state.session = host.epoch, false
+			return state, { { to = "provider:desktop_session", msg = { action = "restore" } } }
+		elseif type(msg) == "table" and type(msg.desktop_session) == "table" then
+			if msg.desktop_session.action == "restore" then return restore(state, msg.desktop_session) end
+			return
+		elseif type(msg) == "table" and msg.topic == "provider/fs" then
 			local fs = msg.value
 			local tab = state.tabs[state.current]
 			if not fs or (fs.tab or 0) ~= tab.id then return end

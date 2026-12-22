@@ -10,7 +10,7 @@ use {
 };
 
 const SHELL: &str = include_str!("../../moonframe-core/fixtures/both-backends.luau");
-const FRAME: f64 = 1. / 60.;
+pub(crate) const FRAME: f64 = 1. / 60.;
 
 // keep-sorted start
 mod borders;
@@ -48,7 +48,7 @@ mod windows;
 use terminals::wait;
 
 /// An app folder holding `main`, with the real components and stylesheet.
-fn folder(main: &str) -> TempDir {
+pub(crate) fn folder(main: &str) -> TempDir {
     let dir = tempfile::tempdir().unwrap();
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
     std::fs::write(dir.path().join("main.luau"), main).unwrap();
@@ -57,7 +57,7 @@ fn folder(main: &str) -> TempDir {
     dir
 }
 
-fn open(dir: &Path) -> Runtime<Ui> {
+pub(crate) fn open(dir: &Path) -> Runtime<Ui> {
     let mut window = Runtime::new(
         Ui::open(dir.to_owned(), None),
         view,
@@ -75,7 +75,7 @@ fn settle(window: &mut Runtime<Ui>) {
     }
 }
 
-fn shows(window: &Runtime<Ui>, text: &str) -> bool {
+pub(crate) fn shows(window: &Runtime<Ui>, text: &str) -> bool {
     window
         .elements()
         .iter()

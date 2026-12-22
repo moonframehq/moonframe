@@ -1,4 +1,4 @@
-//! Click the actual tool detail and deliver the provider reply to its chat instance.
+//! The agent chat: its tool details, and what is picked before its first prompt.
 use super::*;
 
 fn detail(node: &Node) -> Option<(&Action, &crate::Text)> {
@@ -177,4 +177,94 @@ return mod {
         ]),
     );
     inspect(&workspace, "complete output", None);
+}
+
+/// The action of the first stack or button whose message carries `key`.
+fn sends<'a>(node: &'a Node, key: &str) -> Option<&'a Action> {
+    let found = |action: Option<&'a Action>| {
+        action.filter(|action| matches!(action, Action::Send { msg, .. } if msg.get(key).is_some()))
+    };
+    match node {
+        Node::Stack(stack) => found(stack.action.as_ref())
+            .or_else(|| stack.children.iter().find_map(|node| sends(node, key))),
+        Node::Button(button) => found(button.action.as_ref()),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_model_picked_before_the_first_prompt_starts_the_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "main.luau",
+        r#"
+local chat = use "agent-chat"
+return mod { view = function() return chat { id = "test", cwd = "/work" } end }
+"#,
+    );
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let mut workspace = Workspace::open(
+        crate::Roots::bundled(root, vec![], crate::AppLayer {
+            path: dir.path().into(),
+            keep: vec![],
+        }),
+        false,
+    );
+    let lua = mlua::Lua::new();
+    let service = lua
+        .load(
+            r#"
+local function pickers(name, model)
+    return { name = name, settings = {}, model = {
+        id = "model", name = "Model", send = "setting", kind = "select", current = model, current_name = model,
+        choices = { { id = model, name = model }, { id = "small", name = "Small One" } } } }
+end
+return { available = true, agents = { "claude", "codex" }, default = "claude", chats = {},
+    controls = { claude = pickers("Claude", "opus"), codex = pickers("Codex", "gpt") } }"#,
+        )
+        .eval()
+        .unwrap();
+    workspace.set_host("chat", Data::read(&service).unwrap());
+    let instance = "shell/agent-chat#test";
+    let drawn =
+        |workspace: &Workspace| format!("{:?}", workspace.slot(instance).unwrap().view().unwrap());
+    assert!(
+        drawn(&workspace).contains("\"opus\""),
+        "{}",
+        drawn(&workspace)
+    );
+
+    let send = |workspace: &mut Workspace, msg: Data| workspace.send(instance, instance, msg);
+    send(
+        &mut workspace,
+        Data::map([("open", "model".into()), ("picks_for", "claude".into())]),
+    );
+    send(
+        &mut workspace,
+        Data::map([("pick:setting:model", "small".into())]),
+    );
+    assert!(drawn(&workspace).contains("Small One"));
+    let slot = workspace.slot(instance).unwrap();
+    let auto = sends(slot.view().unwrap(), "auto_accept").unwrap().clone();
+    workspace.dispatch(instance, &auto);
+    // Another agent has its own picks, and the first keeps the ones made.
+    send(&mut workspace, Data::map([("pick_agent", "codex".into())]));
+    assert!(drawn(&workspace).contains("\"gpt\""));
+    send(&mut workspace, Data::map([("pick_agent", "claude".into())]));
+
+    workspace.take_outbox();
+    send(
+        &mut workspace,
+        Data::map([("msg", "send".into()), ("value", "Hello".into())]),
+    );
+    let outbox = workspace.take_outbox();
+    let (_, _, start) = outbox
+        .iter()
+        .find(|(_, _, msg)| msg.get("start").is_some())
+        .unwrap();
+    assert_eq!(start.get("start"), Some(&"claude".into()));
+    assert_eq!(start.get("auto_accept"), Some(&true.into()));
+    let settings = start.get("settings").unwrap();
+    assert_eq!(settings.get("model"), Some(&"small".into()));
 }

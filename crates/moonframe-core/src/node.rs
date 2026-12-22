@@ -11,6 +11,11 @@ use {
 // keep-sorted start
 mod access;
 mod blocking;
+mod causal;
+mod causal_query;
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod causal_tests;
 mod document;
 mod embed;
 mod ends;
@@ -20,14 +25,17 @@ mod icon;
 mod input;
 mod instance;
 mod layout;
+mod layout_constraints;
 mod layout_hit;
 mod list_scroll;
+mod luau_mount;
 mod map;
 mod pointer;
 mod read;
 mod revision_timeline;
 mod rows;
 mod snapshot;
+mod style_provenance;
 mod text_marks;
 mod tokens;
 mod transition;
@@ -36,10 +44,10 @@ mod width;
 // keep-sorted end
 
 pub use {
-    blocking::*, document::*, embed::*, ends::*, font_size::*, gesture::*, icon::*, input::*,
-    instance::*, layout::*, layout_hit::LayoutHit, list_scroll::*, map::*, pointer::*,
-    revision_timeline::*, rows::*, snapshot::*, tokens::*, transition::*, video::*,
-    width::WidthDecision,
+    blocking::*, causal::*, document::*, embed::*, ends::*, font_size::*, gesture::*, icon::*,
+    input::*, instance::*, layout::*, layout_constraints::*, layout_hit::LayoutHit, list_scroll::*,
+    luau_mount::*, map::*, pointer::*, revision_timeline::*, rows::*, snapshot::*,
+    style_provenance::*, tokens::*, transition::*, video::*, width::WidthDecision,
 };
 
 pub(crate) use read::{
@@ -71,6 +79,8 @@ pub enum Node {
     Video(Video),
     /// A view the app writes in Rust, by name.
     View(View),
+    /// A Luau component run from source text, on a worker thread.
+    Luau(LuauMount),
     Input(Input),
     Markdown(Markdown),
     Divider,
@@ -94,13 +104,22 @@ impl Node {
     /// Calls `found` with each instance in the tree, outermost first. It does
     /// not look inside instances: each draws its own view.
     pub fn instances(&self, found: &mut dyn FnMut(&Instance)) {
-        let all = |nodes: &[Node], found: &mut dyn FnMut(&Instance)| {
+        self.mounts(&mut |node| {
+            if let Self::Instance(instance) = node {
+                found(instance);
+            }
+        });
+    }
+
+    /// Named mounts and instances in the same traversal, excluding sleeping panes.
+    pub(crate) fn mounts(&self, found: &mut dyn FnMut(&Node)) {
+        let all = |nodes: &[Node], found: &mut dyn FnMut(&Node)| {
             for node in nodes {
-                node.instances(found);
+                node.mounts(found);
             }
         };
         match self {
-            Self::Instance(instance) => found(instance),
+            Self::Instance(_) | Self::Mount(_) => found(self),
             Self::Stack(stack) => all(&stack.children, found),
             Self::Panel(panel) => {
                 all(&panel.actions, found);
@@ -113,9 +132,9 @@ impl Node {
             },
             Self::Popover(popover) => {
                 all(&popover.anchor, found);
-                popover.content.instances(found);
+                popover.content.mounts(found);
             },
-            Self::Overlay(overlay) => overlay.content.instances(found),
+            Self::Overlay(overlay) => overlay.content.mounts(found),
             Self::List(list) => all(&list.rows, found),
             Self::Image(image) => all(&image.overlay, found),
             _ => {},

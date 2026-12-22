@@ -49,7 +49,10 @@ mod asynchronous;
 mod builtin;
 #[cfg_attr(not(feature = "wasm"), allow(dead_code))]
 mod capability;
+pub mod collection;
 mod consent;
+#[cfg(feature = "desktop")]
+pub mod desktop;
 mod editable;
 #[cfg(feature = "exec")]
 mod exec;
@@ -138,7 +141,7 @@ use {
         path::{Path, PathBuf},
         sync::{
             Arc, Mutex,
-            atomic::{AtomicBool, Ordering},
+            atomic::{AtomicBool, AtomicU64, Ordering},
             mpsc,
         },
         thread,
@@ -154,6 +157,8 @@ pub(crate) struct Message {
     pub(crate) data: Data,
     /// Internal dispatch metadata. Never serialized into the provider message.
     pub(crate) origin: Option<native::Dispatch>,
+    /// Internal epoch/backpressure tag for host-only `desktop_event` messages.
+    pub(crate) desktop_event: Option<capability::DesktopEventTag>,
 }
 
 /// What a provider reports to the app.
@@ -376,9 +381,14 @@ const SHUTDOWN_SLACK: Duration = Duration::from_millis(200);
 /// programs of its own stops them as it is dropped.
 const NATIVE_GRACE: Duration = Duration::from_secs(2);
 
+/// Monotonic per-load provider instance epoch (starts at 1; never reused).
+static NEXT_INSTANCE_EPOCH: AtomicU64 = AtomicU64::new(1);
+
 /// What a provider's thread gets.
 pub(crate) struct Context {
     ready: Arc<AtomicBool>,
+    pub(crate) instance_epoch: u64,
+    pub(crate) inbox: mpsc::Sender<Message>,
     #[cfg_attr(not(feature = "wasm"), allow(dead_code))]
     pub(crate) capabilities: Capabilities,
     #[cfg_attr(not(feature = "wasm"), allow(dead_code))]
@@ -630,6 +640,7 @@ impl Providers {
                 None
             }));
             tracing::info!(provider = %name, dir = %dir.display(), "starting");
+            let wake_native = matches!(manifest.kind, Kind::Native);
             let follows_project = matches!(manifest.kind, Kind::Process { .. } | Kind::Native);
             let stop = Arc::new(AtomicBool::new(false));
             let ready = Arc::new(AtomicBool::new(false));
@@ -645,8 +656,11 @@ impl Providers {
             .map(|time| (time, left.clone()));
             let publisher = Publisher::new(name.clone(), self.events.clone(), manifest.publish)
                 .until_stopped(&stop);
+            let instance_epoch = NEXT_INSTANCE_EPOCH.fetch_add(1, Ordering::Relaxed);
             let context = Context {
                 ready: ready.clone(),
+                instance_epoch,
+                inbox: sender.clone(),
                 capabilities: self.options.capabilities.clone(),
                 caller: Caller {
                     provider: name.clone(),
@@ -758,6 +772,7 @@ impl Providers {
                         fallback,
                         entry,
                         messages: sender,
+                        wake_native,
                         stop,
                         ready,
                         fingerprint: Some(fingerprint),
@@ -872,6 +887,7 @@ impl Providers {
                 from: from.to_owned(),
                 data: message,
                 origin: Some(dispatch),
+                desktop_event: None,
             })
             .map_err(|_| Error::new(format!("provider `{name}` has stopped")))
     }
@@ -898,6 +914,7 @@ impl Providers {
                 from: String::new(),
                 data: message.clone(),
                 origin: None,
+                desktop_event: None,
             });
         }
     }

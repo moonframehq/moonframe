@@ -3,12 +3,18 @@
 
 use {
     moonframe_core::{Color, Paint, Shade, Surface, Token, Tone},
-    rune::{Color as RuneColor, color::hex},
+    rune::{Color as RuneColor, color::srgb_decode},
 };
 
-/// An `0xRRGGBBAA` color.
+/// An `0xRRGGBBAA` color decoded straight to linear sRGB without formatting.
 fn rgba(value: u32) -> RuneColor {
-    hex(&format!("#{value:08x}")).unwrap_or(RuneColor::WHITE)
+    let channel = |shift: u32| f32::from(((value >> shift) & 0xff) as u8) / 255.0;
+    RuneColor {
+        r: srgb_decode(channel(24)),
+        g: srgb_decode(channel(16)),
+        b: srgb_decode(channel(8)),
+        a: channel(0),
+    }
 }
 
 /// Each role's color, light then dark: what gpui-component's stock themes
@@ -81,5 +87,29 @@ impl Palette<'_> {
             Surface::Muted => Token::Muted,
             Surface::Secondary => Token::Secondary,
         })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use {super::*, rune::color::hex};
+
+    #[test]
+    fn direct_rgba_matches_hex_decoding_for_every_role_and_edge() {
+        let samples = [
+            0x0000_0000,
+            0xffff_ffff,
+            0x0a0a_0aff,
+            0x2626_2699,
+            0xbfdb_fe33,
+            0x1e40_af33,
+            0xef44_44ff,
+            0x22c5_5eff,
+            0x7373_73ff,
+        ];
+        for sample in samples {
+            assert_eq!(rgba(sample), hex(&format!("#{sample:08x}")).unwrap());
+        }
     }
 }

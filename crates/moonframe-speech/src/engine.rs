@@ -40,7 +40,9 @@ struct Cancellation {
 }
 
 impl Cancel {
-    pub(crate) fn set(&self) {
+    /// Throws the take away: a running engine stops waiting, and a request
+    /// under way is shut down.
+    pub fn set(&self) {
         self.0.stopped.store(true, Ordering::SeqCst);
         let agent = crate::lock(&self.0.http).take();
         if let Some(agent) = agent {
@@ -55,7 +57,7 @@ impl Cancel {
 
     /// Register before making a request, including when cancellation won
     /// the race with the worker starting. `set` and registration serialize.
-    pub(super) fn http(&self, agent: &ureq::Agent) -> Result<(), String> {
+    pub(crate) fn http(&self, agent: &ureq::Agent) -> Result<(), String> {
         let mut held = crate::lock(&self.0.http);
         if self.is_set() {
             agent.clone().shutdown();

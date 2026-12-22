@@ -1,0 +1,25 @@
+test tests::relay::clipped_and_stale_picks_are_rejected ... visible_controls,Rune,wrong_owner=denied,copy=missing,reorder=stale,reenable=empty,clipped=rejected
+test tests::relay::relay_workload ... relay,Rune,260,false,initial,draw=3,name=[58.0, 202.0, 26.0, 23.0],time=[217.0, 203.5, 26.0, 20.0]
+relay_ax,Rune,initial,[("Invite a contact", Button, true), ("All", Button, true), ("Unread", Button, true), ("Pinned", Button, true), ("Requests", Button, true), ("E Example 9:41 Hi", Button, true), ("B Bea 9:42 Bye", Button, true)]
+visible_pick,width=260,trace=false,undo=false,point=(70.0, 210.0)
+replay_hit,{"width":260,"point":[70.0,210.0],"revision":"62e4fc11411f6655","path":[0,1,0,1],"cause":"message delivered to update"}
+transfer_discovery,{"revision":"62e4fc11411f6655","offer":{"method":"propose_site","mode":"apply","field":"threshold","site":"time_inline","next":280,"choices":["threshold"],"intents":{"threshold":"Move time below the name under 280 points"},"request":"Keep the time visible in a narrow sidebar"},"layout":{"feature":"time_inline","width":260.0,"minimum":0,"shown":true,"input":"measured","comparison":">="},"permission":"none"}
+visible_hit,Rune,draw=4,point=(70,210),miss_rejected=true
+relay,Rune,260,false,preview,draw=1,name=[58.0, 215.0, 26.0, 23.0],time=[58.0, 240.0, 185.0, 20.0]
+relay_ax,Rune,preview,[("user-plus", Button, false)]
+relay,Rune,260,false,apply,draw=6,name=[58.0, 224.0, 26.0, 23.0],time=[58.0, 249.0, 185.0, 20.0]
+relay_ax,Rune,apply,[("Invite a contact", Button, true), ("All", Button, true), ("Unread", Button, true), ("Pinned", Button, true), ("Requests", Button, true), ("E Example 9:41 Hi", Button, true), ("B Bea 9:42 Bye", Button, true)]
+transfer_result,{"revision":"62e4fc11411f6655","loaded":"82dd0e9366f20007","confirmation":{"site":"time_inline","change":"threshold","intent":"Move time below the name under 280 points"}}
+replay_loaded,{"width":260,"revision":"82dd0e9366f20007","cause":"module reloaded"}
+relay_client,Rune,260,false,undo=false,permission=none,queued=true,loaded=true
+visible_pixels,Rune,260,false,undo=false,pick_changes=0
+relay_pixels,Rune,260,false,undo=false,changed=9259
+relay_input,Rune,260,false,settled_us=15282
+relay,Rune,260,false,work,draw=13,name=[58.0, 136.0, 26.0, 23.0],time=[58.0, 161.0, 185.0, 20.0]
+relay_ax,Rune,work,[("Invite a contact", Button, true), ("All", Button, true), ("Unread", Button, true), ("Pinned", Button, true), ("Requests", Button, true), ("B Bea 9:42 Bye", Button, true)]
+visible_pick,width=260,trace=false,undo=true,point=(70.0, 145.0)
+thread 'tests::relay::relay_workload' (597644514) panicked at crates/moonframe-rune/src/tests/../../../moonframe/src/e2e/relay_shared.rs:558:9:
+assertion `left == right` failed
+  left: String("<")
+ right: ">="
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 265 filtered out; finished in 0.53s

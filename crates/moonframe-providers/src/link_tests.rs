@@ -428,8 +428,14 @@ fn stopping_reaches_what_the_process_started() {
     providers.shutdown();
     // SAFETY: `kill` with signal 0 only asks whether the process exists.
     #[allow(unsafe_code)]
-    let alive = unsafe { libc::kill(engine, 0) } == 0;
-    assert!(!alive, "the engine outlived its launcher");
+    let alive = || unsafe { libc::kill(engine, 0) } == 0;
+    // Nobody here can wait for the launcher's child: once signalled, the
+    // system ends and reaps it when it gets to it. Left alone it runs 60 s.
+    let until = Instant::now() + Duration::from_secs(5);
+    while alive() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!alive(), "the engine outlived its launcher");
 }
 
 #[cfg(unix)]

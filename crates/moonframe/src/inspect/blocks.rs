@@ -187,7 +187,7 @@ pub(crate) fn end(window: WindowId, cx: &mut App) {
 mod tests {
     use {
         super::{Hovered, Pickable, Placed},
-        crate::inspect::Crumb,
+        crate::inspect::{Crumb, FocusKind},
         gpui_kit::{Bounds, Corners, TestAppContext, WindowId, point, px, size},
         std::rc::Rc,
     };
@@ -204,6 +204,7 @@ mod tests {
             block,
             layout: None,
             picked_action: None,
+            focus: FocusKind::None,
         });
         let bounds = Bounds::new(point(px(0.), px(y)), size(px(200.), px(20.)));
         Placed {
@@ -212,6 +213,7 @@ mod tests {
             corners: Corners::default(),
             path: path.to_owned(),
             crumb,
+            focused: None,
         }
     }
 

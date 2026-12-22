@@ -2,10 +2,10 @@
 //! version, compared with the running one, and the build for this platform.
 
 use {
-    super::Source,
+    super::{Source, Target},
     serde::{
         Deserialize, Deserializer,
-        de::{SeqAccess, Visitor},
+        de::{DeserializeSeed, MapAccess, SeqAccess, Visitor},
     },
     std::{
         cmp::Ordering,
@@ -18,7 +18,7 @@ use {
 /// A release newer than the running version.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
-    /// Its version, without the tag's `v`.
+    /// Its version, without the tag's prefix (`v` or `apps-v`).
     pub version: String,
     /// Its page on GitHub, with the notes and every download.
     pub page: String,
@@ -37,14 +37,12 @@ pub struct Asset {
 }
 
 /// What GitHub says of a release.
-#[derive(Deserialize)]
 struct GithubRelease {
     tag_name: String,
     html_url: String,
-    #[serde(default, deserialize_with = "read_assets")]
     assets: Assets,
-    #[serde(default)]
     draft: bool,
+    prerelease: bool,
 }
 
 /// What a check found.
@@ -60,14 +58,24 @@ pub enum Found {
 }
 
 impl Release {
-    /// Whether it can replace the running app: on macOS, from its `.app`,
-    /// with a disk image or zip to install from.
+    /// Whether it can replace the running app in place on this platform.
+    /// Requires a `SHA256SUMS` asset so every in-place update is integrity-checked.
     pub fn installable(&self, source: &Source) -> bool {
-        source.bundle.is_some()
-            && self
-                .asset
-                .as_ref()
-                .is_some_and(|asset| asset.name.ends_with(".dmg") || asset.name.ends_with(".zip"))
+        let Some(asset) = &self.asset else {
+            return false;
+        };
+        if self.sums.is_none() {
+            return false;
+        }
+        let name = asset.name.to_ascii_lowercase();
+        match &source.target {
+            Some(Target::MacApp(_)) => name.ends_with(".dmg") || name.ends_with(".zip"),
+            Some(Target::LinuxPrefix { .. } | Target::LinuxFlat { .. }) => {
+                name.ends_with(".tar.gz") || name.ends_with(".tgz")
+            },
+            Some(Target::WindowsDir { .. }) => name.ends_with(".exe") || name.ends_with(".zip"),
+            None => false,
+        }
     }
 }
 
@@ -103,7 +111,7 @@ pub fn check(source: &Source, beta: bool) -> Result<Found, String> {
 
 const PER_PAGE: usize = 30;
 
-/// How many pages of releases a beta check reads at most: about a thousand
+/// How many pages of releases a scan reads at most: about a thousand
 /// releases, so a repository with years of nightlies still answers.
 const PAGES: usize = 34;
 
@@ -113,10 +121,18 @@ fn check_with(
     mut fetch: impl FnMut(&str) -> Result<Option<ureq::Body>, String>,
 ) -> Result<Found, String> {
     let url = format!("https://api.github.com/repos/{}/releases", source.repo);
-    let release = if beta {
-        // GitHub orders by date. A backport can push a higher version onto
-        // a later page, so carry just the best release across pages.
-        let mut releases = Releases::default();
+    let tag_prefix = source.tag_prefix.as_deref();
+    let asset_prefix = source.asset_prefix.as_deref();
+    let release = if beta || tag_prefix.is_some() {
+        // GitHub orders by date. A backport or another tag stream can push
+        // a higher version onto a later page, so carry just the best release
+        // across pages.
+        let mut releases = Releases {
+            best: None,
+            beta,
+            tag_prefix,
+            asset_prefix,
+        };
         for page in 1..=PAGES {
             let Some(body) = fetch(&format!("{url}?per_page={PER_PAGE}&page={page}"))? else {
                 break;
@@ -133,9 +149,16 @@ fn check_with(
         let Some(body) = fetch(&format!("{url}/latest"))? else {
             return Ok(Found::NoRelease);
         };
-        Some(serde_json::from_reader(BufReader::new(body.into_reader())).map_err(answer_error)?)
+        let mut json = serde_json::Deserializer::from_reader(BufReader::new(body.into_reader()));
+        let release = ReleaseSeed { asset_prefix }
+            .deserialize(&mut json)
+            .map_err(answer_error)?;
+        json.end().map_err(answer_error)?;
+        Some(release)
     };
-    Ok(release.map_or(Found::NoRelease, |release| found(release, &source.version)))
+    Ok(release.map_or(Found::NoRelease, |release| {
+        found(release, &source.version, tag_prefix)
+    }))
 }
 
 fn answer_error(error: serde_json::Error) -> String {
@@ -166,12 +189,14 @@ fn ask(client: &ureq::Agent, url: &str) -> Result<Option<ureq::Body>, String> {
 
 /// Stream both arrays. Neither the page nor a release's entire list of
 /// assets needs to fit in memory.
-#[derive(Default)]
-struct Releases {
+struct Releases<'a> {
     best: Option<GithubRelease>,
+    beta: bool,
+    tag_prefix: Option<&'a str>,
+    asset_prefix: Option<&'a str>,
 }
 
-impl Releases {
+impl Releases<'_> {
     fn read_page(&mut self, reader: impl Read) -> serde_json::Result<usize> {
         let mut json = serde_json::Deserializer::from_reader(BufReader::new(reader));
         let count = json.deserialize_seq(self)?;
@@ -180,7 +205,7 @@ impl Releases {
     }
 }
 
-impl<'de> Visitor<'de> for &mut Releases {
+impl<'de> Visitor<'de> for &mut Releases<'_> {
     type Value = usize;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -189,20 +214,80 @@ impl<'de> Visitor<'de> for &mut Releases {
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut page: A) -> Result<usize, A::Error> {
         let mut count = 0;
-        while let Some(release) = page.next_element::<GithubRelease>()? {
+        let seed = ReleaseSeed {
+            asset_prefix: self.asset_prefix,
+        };
+        while let Some(release) = page.next_element_seed(seed)? {
             // Drafts and non-version tags still take up space on the page.
             count += 1;
-            if !release.draft
-                && parse(&release.tag_name).is_some()
-                && self
-                    .best
-                    .as_ref()
-                    .is_none_or(|best| newer(&release.tag_name, &best.tag_name))
+            if release.draft || (release.prerelease && !self.beta) {
+                continue;
+            }
+            let Some(version) = tag_version(&release.tag_name, self.tag_prefix) else {
+                continue;
+            };
+            if parse(version).is_some()
+                && self.best.as_ref().is_none_or(|best| {
+                    tag_version(&best.tag_name, self.tag_prefix)
+                        .is_none_or(|best_v| newer(version, best_v))
+                })
             {
                 self.best = Some(release);
             }
         }
         Ok(count)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ReleaseSeed<'a> {
+    asset_prefix: Option<&'a str>,
+}
+
+impl<'de> DeserializeSeed<'de> for ReleaseSeed<'_> {
+    type Value = GithubRelease;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_map(self)
+    }
+}
+
+impl<'de> Visitor<'de> for ReleaseSeed<'_> {
+    type Value = GithubRelease;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a GitHub release object")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut tag_name = None;
+        let mut html_url = None;
+        let mut assets = Assets::default();
+        let mut draft = false;
+        let mut prerelease = false;
+        while let Some(key) = map.next_key::<String>()? {
+            match key.as_str() {
+                "tag_name" => tag_name = Some(map.next_value()?),
+                "html_url" => html_url = Some(map.next_value()?),
+                "assets" => {
+                    assets = map.next_value_seed(AssetsSeed {
+                        prefix: self.asset_prefix,
+                    })?;
+                },
+                "draft" => draft = map.next_value()?,
+                "prerelease" => prerelease = map.next_value()?,
+                _ => {
+                    let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                },
+            }
+        }
+        Ok(GithubRelease {
+            tag_name: tag_name.ok_or_else(|| serde::de::Error::missing_field("tag_name"))?,
+            html_url: html_url.ok_or_else(|| serde::de::Error::missing_field("html_url"))?,
+            assets,
+            draft,
+            prerelease,
+        })
     }
 }
 
@@ -213,10 +298,25 @@ struct Assets {
 }
 
 impl Assets {
-    fn consider(&mut self, asset: Asset, score: &impl Fn(&Asset) -> Option<u32>) {
+    fn consider(
+        &mut self,
+        asset: Asset,
+        prefix: Option<&str>,
+        score: &impl Fn(&Asset) -> Option<u32>,
+    ) {
         if asset.name == "SHA256SUMS" {
             self.sums.get_or_insert(asset.url);
-        } else if let Some(rank) = score(&asset)
+            return;
+        }
+        if let Some(prefix) = prefix
+            && !asset
+                .name
+                .to_ascii_lowercase()
+                .starts_with(&prefix.to_ascii_lowercase())
+        {
+            return;
+        }
+        if let Some(rank) = score(&asset)
             && self.build.as_ref().is_none_or(|(best, _)| rank >= *best)
         {
             self.build = Some((rank, asset));
@@ -224,29 +324,40 @@ impl Assets {
     }
 }
 
-fn read_assets<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Assets, D::Error> {
-    deserializer.deserialize_seq(Assets::default())
+struct AssetsSeed<'a> {
+    prefix: Option<&'a str>,
 }
 
-impl<'de> Visitor<'de> for Assets {
-    type Value = Self;
+impl<'de> DeserializeSeed<'de> for AssetsSeed<'_> {
+    type Value = Assets;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_seq(self)
+    }
+}
+
+impl<'de> Visitor<'de> for AssetsSeed<'_> {
+    type Value = Assets;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("a list of release assets")
     }
 
-    fn visit_seq<A: SeqAccess<'de>>(mut self, mut assets: A) -> Result<Self, A::Error> {
+    fn visit_seq<A: SeqAccess<'de>>(self, mut assets: A) -> Result<Assets, A::Error> {
+        let mut selected = Assets::default();
         let score = build_score(std::env::consts::OS, std::env::consts::ARCH);
         while let Some(asset) = assets.next_element::<Asset>()? {
-            self.consider(asset, &score);
+            selected.consider(asset, self.prefix, &score);
         }
-        Ok(self)
+        Ok(selected)
     }
 }
 
 /// What `release` means for a run of `current`.
-fn found(release: GithubRelease, current: &str) -> Found {
-    let version = strip_v(&release.tag_name).to_owned();
+fn found(release: GithubRelease, current: &str, tag_prefix: Option<&str>) -> Found {
+    let version = tag_version(&release.tag_name, tag_prefix)
+        .unwrap_or_else(|| strip_v(&release.tag_name))
+        .to_owned();
     if !newer(&version, current) {
         return Found::UpToDate { latest: version };
     }
@@ -256,6 +367,14 @@ fn found(release: GithubRelease, current: &str) -> Found {
         asset: release.assets.build.map(|(_, asset)| asset),
         sums: release.assets.sums,
     })
+}
+
+fn tag_version<'a>(tag: &'a str, prefix: Option<&str>) -> Option<&'a str> {
+    let tag = tag.trim();
+    match prefix {
+        Some(prefix) => tag.strip_prefix(prefix),
+        None => Some(strip_v(tag)),
+    }
 }
 
 fn strip_v(tag: &str) -> &str {
@@ -361,6 +480,12 @@ fn build_score<'a>(os: &'a str, arch: &'a str) -> impl Fn(&Asset) -> Option<u32>
             "windows" => {
                 let hinted = has(&["windows", "win64", "win32", "msvc"]);
                 match () {
+                    () if name.ends_with(".exe")
+                        && hinted
+                        && (name.contains("setup") || name.contains("installer")) =>
+                    {
+                        (4, true)
+                    },
                     () if name.ends_with(".msi") => (3, hinted),
                     () if name.ends_with(".zip") && hinted => (2, true),
                     () if name.ends_with(".exe") && hinted => (1, true),
@@ -390,10 +515,19 @@ mod tests {
     use super::*;
 
     fn pick(assets: &[Asset], os: &str, arch: &str) -> Option<String> {
+        pick_with_prefix(assets, os, arch, None)
+    }
+
+    fn pick_with_prefix(
+        assets: &[Asset],
+        os: &str,
+        arch: &str,
+        prefix: Option<&str>,
+    ) -> Option<String> {
         let score = build_score(os, arch);
         let mut selected = Assets::default();
         for asset in assets {
-            selected.consider(asset.clone(), &score);
+            selected.consider(asset.clone(), prefix, &score);
         }
         selected.build.map(|(_, asset)| asset.name)
     }
@@ -450,6 +584,35 @@ mod tests {
             Some("Moonframe-0.2.0-x86_64-pc-windows-msvc.zip")
         );
         assert_eq!(name("windows", "aarch64").as_deref(), None);
+
+        // When a Windows setup installer is present alongside the zip, prefer setup.exe.
+        let with_setup = [
+            asset("Moonframe-0.2.0-x86_64-pc-windows-msvc.zip"),
+            asset("Moonframe-0.2.0-x86_64-pc-windows-msvc-setup.exe"),
+        ];
+        assert_eq!(
+            pick(&with_setup, "windows", "x86_64").as_deref(),
+            Some("Moonframe-0.2.0-x86_64-pc-windows-msvc-setup.exe")
+        );
+    }
+
+    #[test]
+    fn filters_shared_apps_release_by_asset_prefix() {
+        let assets = [
+            asset("Commonplace-1.10.0-universal-apple-darwin.dmg"),
+            asset("Commonplace-1.10.0-x86_64-pc-windows-msvc-setup.exe"),
+            asset("Folio-1.10.0-universal-apple-darwin.dmg"),
+            asset("Folio-1.10.0-x86_64-pc-windows-msvc-setup.exe"),
+            asset("SHA256SUMS"),
+        ];
+        assert_eq!(
+            pick_with_prefix(&assets, "macos", "aarch64", Some("Commonplace-")).as_deref(),
+            Some("Commonplace-1.10.0-universal-apple-darwin.dmg")
+        );
+        assert_eq!(
+            pick_with_prefix(&assets, "windows", "x86_64", Some("Folio-")).as_deref(),
+            Some("Folio-1.10.0-x86_64-pc-windows-msvc-setup.exe")
+        );
     }
 
     #[test]
@@ -475,9 +638,18 @@ mod tests {
         );
     }
 
+    fn parse_release(json: &str, prefix: Option<&str>) -> GithubRelease {
+        let mut de = serde_json::Deserializer::from_str(json);
+        ReleaseSeed {
+            asset_prefix: prefix,
+        }
+        .deserialize(&mut de)
+        .expect("a release")
+    }
+
     #[test]
     fn reads_a_release() {
-        let release: GithubRelease = serde_json::from_str(
+        let release = parse_release(
             r#"{
                 "tag_name": "v0.3.0",
                 "html_url": "https://github.com/moonframehq/moonframe/releases/tag/v0.3.0",
@@ -489,9 +661,9 @@ mod tests {
                     {"name": "SHA256SUMS", "browser_download_url": "https://github.com/d/SHA256SUMS"}
                 ]
             }"#,
-        )
-        .expect("a release");
-        let Found::Newer(newer) = found(release, "0.1.0") else {
+            None,
+        );
+        let Found::Newer(newer) = found(release, "0.1.0", None) else {
             panic!("0.3.0 is newer than 0.1.0");
         };
         assert_eq!(newer.version, "0.3.0");
@@ -499,9 +671,8 @@ mod tests {
             newer.sums.as_deref(),
             Some("https://github.com/d/SHA256SUMS")
         );
-        let release: GithubRelease =
-            serde_json::from_str(r#"{"tag_name": "0.1.0", "html_url": "u"}"#).expect("a release");
-        assert_eq!(found(release, "0.1.0"), Found::UpToDate {
+        let release = parse_release(r#"{"tag_name": "0.1.0", "html_url": "u"}"#, None);
+        assert_eq!(found(release, "0.1.0", None), Found::UpToDate {
             latest: "0.1.0".to_owned()
         });
     }
@@ -510,7 +681,9 @@ mod tests {
         Source {
             repo: "owner/app".to_owned(),
             version: "1.0.0".to_owned(),
-            bundle: None,
+            tag_prefix: None,
+            asset_prefix: None,
+            target: None,
         }
     }
 
@@ -530,6 +703,40 @@ mod tests {
         });
     }
 
+    #[test]
+    fn bundled_app_scans_apps_v_releases_and_skips_prereleases_when_stable() {
+        let src = Source {
+            repo: "moonframehq/moonframe".to_owned(),
+            version: "1.9.0".to_owned(),
+            tag_prefix: Some("apps-v".to_owned()),
+            asset_prefix: Some("Folio-".to_owned()),
+            target: None,
+        };
+        let page = r#"[
+            {"tag_name": "v2.0.0", "html_url": "moonframe-itself", "assets": []},
+            {"tag_name": "apps-v1.11.0-beta.1", "html_url": "beta", "prerelease": true, "assets": []},
+            {"tag_name": "apps-v1.10.0", "html_url": "apps-stable", "prerelease": false, "assets": [
+                {"name": "Commonplace-1.10.0-universal-apple-darwin.dmg", "browser_download_url": "c-mac"},
+                {"name": "Folio-1.10.0-universal-apple-darwin.dmg", "browser_download_url": "f-mac"},
+                {"name": "Folio-1.10.0-x86_64-unknown-linux-gnu.tar.gz", "browser_download_url": "f-lin-x64"},
+                {"name": "Folio-1.10.0-aarch64-unknown-linux-gnu.tar.gz", "browser_download_url": "f-lin-arm"},
+                {"name": "Folio-1.10.0-x86_64-pc-windows-msvc-setup.exe", "browser_download_url": "f-win"},
+                {"name": "SHA256SUMS", "browser_download_url": "sums"}
+            ]}
+        ]"#;
+        let result = check_with(&src, false, |_| Ok(Some(ureq::Body::builder().data(page))))
+            .expect("scan apps-v releases");
+        let Found::Newer(release) = result else {
+            panic!("expected apps-v1.10.0");
+        };
+        assert_eq!(release.version, "1.10.0");
+        assert_eq!(release.page, "apps-stable");
+        assert_eq!(release.sums.as_deref(), Some("sums"));
+        if let Some(asset) = release.asset {
+            assert!(asset.name.starts_with("Folio-"), "{}", asset.name);
+        }
+    }
+
     fn full_page(release: &str) -> String {
         format!("[{}]", vec![release; PER_PAGE].join(","))
     }
@@ -547,7 +754,7 @@ mod tests {
         assert!(first.len() > 10 * 1024 * 1024);
         let second = r#"[
             {"tag_name":"v2.0.0","html_url":"draft","draft":true},
-            {"tag_name":"v1.2.0-beta.1","html_url":"beta","assets":[
+            {"tag_name":"v1.2.0-beta.1","html_url":"beta","prerelease":true,"assets":[
                 {"name":"App.dmg","browser_download_url":"macos"},
                 {"name":"App.AppImage","browser_download_url":"linux"},
                 {"name":"App.msi","browser_download_url":"windows"},
@@ -602,7 +809,12 @@ mod tests {
     }
 
     fn newest(page: &str) -> Option<GithubRelease> {
-        let mut releases = Releases::default();
+        let mut releases = Releases {
+            best: None,
+            beta: true,
+            tag_prefix: None,
+            asset_prefix: None,
+        };
         releases.read_page(page.as_bytes()).expect("releases");
         releases.best
     }
@@ -618,7 +830,7 @@ mod tests {
         ]"#;
         let release = newest(all).expect("a release");
         assert_eq!(release.html_url, "b2");
-        let Found::Newer(newer) = found(release, "1.1.0") else {
+        let Found::Newer(newer) = found(release, "1.1.0", None) else {
             panic!("1.2.0-beta.2 is newer than 1.1.0");
         };
         assert_eq!(newer.version, "1.2.0-beta.2");

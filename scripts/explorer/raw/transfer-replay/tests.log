@@ -1,0 +1,27 @@
+test_actual_host_order_and_geometry (__main__.ReplayTests.test_actual_host_order_and_geometry) ... ok
+test_changed_geometry (__main__.ReplayTests.test_changed_geometry) ... ok
+test_changed_point (__main__.ReplayTests.test_changed_point) ... ok
+test_edited_origin_revision (__main__.ReplayTests.test_edited_origin_revision) ... ok
+test_forged_decision (__main__.ReplayTests.test_forged_decision) ... ok
+test_forged_effect (__main__.ReplayTests.test_forged_effect) ... ok
+test_missing_control (__main__.ReplayTests.test_missing_control) ... ok
+test_missing_fixture (__main__.ReplayTests.test_missing_fixture) ... ok
+test_missing_path (__main__.ReplayTests.test_missing_path) ... ok
+test_missing_sidebar (__main__.ReplayTests.test_missing_sidebar) ... ok
+test_missing_width (__main__.ReplayTests.test_missing_width) ... ok
+test_no_fixture_values_or_private_payload (__main__.ReplayTests.test_no_fixture_values_or_private_payload) ... ok
+test_other_private_row (__main__.ReplayTests.test_other_private_row) ... ok
+test_portable_without_renderer_logs_or_sidecar (__main__.ReplayTests.test_portable_without_renderer_logs_or_sidecar) ... ok
+test_size_bound (__main__.ReplayTests.test_size_bound) ... ok
+test_source_drift (__main__.ReplayTests.test_source_drift) ... ok
+test_stale_host_load (__main__.ReplayTests.test_stale_host_load) ... ok
+test_stale_preview (__main__.ReplayTests.test_stale_preview) ... ok
+test_unmodified_after_exit (__main__.ReplayTests.test_unmodified_after_exit) ... ok
+
+----------------------------------------------------------------------
+Ran 19 tests in 0.389s
+
+OK
+260 name-row -> body-column matched 4 host hits
+280 name-row -> name-row matched 4 host hits
+320 name-row -> name-row matched 4 host hits

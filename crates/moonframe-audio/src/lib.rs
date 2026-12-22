@@ -15,6 +15,7 @@
 mod buffer;
 mod device;
 mod files;
+mod preview;
 mod wav;
 // keep-sorted end
 
@@ -31,6 +32,7 @@ pub use {
         MAX_BUFFER_SAMPLES, MAX_HISTORY_SAMPLES, StreamResampler, level_db, peak_db,
     },
     device::{AudioBackend, CaptureStream, DeviceInfo, PlaybackStream, SystemBackend},
+    preview::{PreviewError, PreviewPlayer},
     wav::{BitDepth, DecodedWav, decode as decode_wav, encode as encode_wav},
 };
 

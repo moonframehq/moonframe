@@ -4,7 +4,7 @@
 
 use {
     serde_json::Value,
-    std::{fmt, time::Duration},
+    std::{env, fmt, time::Duration},
 };
 
 /// The largest answer read, in bytes: a full `sync/maindata` of a few
@@ -52,6 +52,24 @@ pub(crate) struct Account {
     pub url: String,
     pub username: String,
     pub password: String,
+}
+
+/// The account from the settings, each overridden by its environment
+/// variable.
+pub(crate) fn account(settings: &Value) -> Account {
+    let pick = |key: &str, variable: &str, default: &str| {
+        env::var(variable)
+            .ok()
+            .filter(|value| !value.is_empty())
+            .or_else(|| settings.get(key).and_then(Value::as_str).map(str::to_owned))
+            .unwrap_or_else(|| default.to_owned())
+    };
+    let url = pick("url", "RIPTIDE_QBITTORRENT_URL", "http://localhost:8080");
+    Account {
+        url: url.trim_end_matches('/').to_owned(),
+        username: pick("username", "RIPTIDE_QBITTORRENT_USERNAME", ""),
+        password: pick("password", "RIPTIDE_QBITTORRENT_PASSWORD", ""),
+    }
 }
 
 /// A signed-in (or not yet) connection to one qBittorrent.

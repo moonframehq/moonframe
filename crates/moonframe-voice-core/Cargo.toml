@@ -1,0 +1,22 @@
+[package]
+description            = "Speech-to-text and text-to-speech providers without I/O: catalogs, accounts, HTTP requests to send and answers to read, WAV, and text to speak, shared by Moonframe, Sheprd and Moltis"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-voice-core"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+# A leaf: no async runtime, no HTTP client, no audio device and no other
+# moonframe crate, so any app executes these requests with its own client.
+[dependencies]
+base64.workspace     = true
+secrecy.workspace    = true
+serde.workspace      = true
+serde_json.workspace = true
+thiserror.workspace  = true
+url.workspace        = true

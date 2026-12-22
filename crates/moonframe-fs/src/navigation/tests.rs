@@ -80,14 +80,7 @@ fn tabs_restore_history_selection_and_scroll_and_close_last_window() {
     assert_eq!(p.active, child);
     dispatch(&mut p, &mut a, "tabs", "prev-tab".into());
     assert_eq!(p.active, root.path());
-    // Without stable file identities a tab must not reselect a possible replacement.
-    let restored = |path: &Path| {
-        if cfg!(unix) {
-            Data::from(path.to_str().unwrap())
-        } else {
-            Data::Nil
-        }
-    };
+    let restored = |path: &Path| Data::from(path.to_str().unwrap());
     assert_eq!(field(&a, "selected"), restored(&child));
     assert_eq!(
         field(&a, "scroll").get("y").and_then(Data::as_i64),

@@ -8,6 +8,7 @@ pub(super) const BUILT: &[&str] = &[
     "appearance",
     "capabilities",
     "dark",
+    "desktop",
     "kinds",
     "looks",
     "modifiers",
@@ -27,10 +28,43 @@ impl Workspace {
     pub(super) fn redraw(&mut self) {
         self.render();
         let moved: VecDeque<_> = self.rehomed().into();
-        if !moved.is_empty() {
+        if !moved.is_empty() || self.listeners().any(|(_, slot)| slot.fresh) {
             self.process(moved);
             self.settle();
         }
+    }
+
+    /// Replay retained topics and current providers exactly once, whether
+    /// a mount or an incoming message first loaded this listener.
+    pub(super) fn take_catch_up(&mut self, key: &str) -> Vec<(String, String, Data)> {
+        let Some(slot) = self.slot_mut(key) else {
+            return Vec::new();
+        };
+        if !std::mem::take(&mut slot.fresh) {
+            return Vec::new();
+        }
+        let Some(module) = self.slot(key).and_then(|slot| slot.module.as_ref()) else {
+            return Vec::new();
+        };
+        let topics = self
+            .topics
+            .iter()
+            .map(|(name, value)| (name.clone(), value));
+        let providers = self
+            .host
+            .iter()
+            .map(|(name, value)| (format!("{PROVIDER_TOPIC}{name}"), value.as_ref()));
+        topics
+            .chain(providers)
+            .filter(|(name, value)| module.accepts_topic(name, value))
+            .map(|(name, value)| {
+                (
+                    format!("{TOPIC}{name}"),
+                    key.to_owned(),
+                    topic_message(&name, value),
+                )
+            })
+            .collect()
     }
 
     pub(super) fn settle(&mut self) {
@@ -38,43 +72,16 @@ impl Workspace {
         for _ in 0..4 {
             self.render();
             // What each module loaded since the last round hears now.
-            let catch_up: VecDeque<(String, String, Data)> =
-                self.listeners()
-                    .filter(|(_, slot)| slot.fresh)
-                    .filter_map(|(key, slot)| Some((key, slot.module.as_ref()?)))
-                    .flat_map(|(key, module)| {
-                        let topics = self
-                            .topics
-                            .iter()
-                            .map(|(name, value)| (name.clone(), value));
-                        let providers = self.host.iter().map(|(name, value)| {
-                            (format!("{PROVIDER_TOPIC}{name}"), value.as_ref())
-                        });
-                        topics
-                            .chain(providers)
-                            .filter(|(name, value)| module.accepts_topic(name, value))
-                            .map(|(name, value)| {
-                                (
-                                    format!("{TOPIC}{name}"),
-                                    key.to_owned(),
-                                    topic_message(&name, value),
-                                )
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                    .collect();
             let fresh: Vec<String> = self
                 .listeners()
                 .filter(|(_, slot)| slot.fresh)
                 .map(|(key, _)| key.to_owned())
                 .collect();
-            for key in fresh {
-                if let Some(slot) = self.slot_mut(&key) {
-                    slot.fresh = false;
-                }
-            }
+            let mut catch_up: VecDeque<_> = fresh
+                .iter()
+                .flat_map(|key| self.take_catch_up(key))
+                .collect();
             // What modules sent from `init`, after the catch-up.
-            let mut catch_up = catch_up;
             catch_up.extend(self.rehomed());
             catch_up.extend(self.take_pending());
             if catch_up.is_empty() {
@@ -138,6 +145,10 @@ impl Workspace {
             );
         }
         let mut app = self.host.clone();
+        // A standalone view can read app.desktop without creating a synthetic
+        // provider event for provider/* listeners on mount or reload.
+        app.entry("desktop".to_owned())
+            .or_insert_with(commands::disabled);
         app.insert("kinds".to_owned(), SharedData::new(self.kinds()));
         app.insert(
             "looks".to_owned(),
@@ -249,13 +260,41 @@ impl Workspace {
         Data::List(kinds.into_iter().map(|(_, kind)| kind).collect())
     }
 
+    pub fn visible_mods_only(&self) -> bool {
+        self.visible_mods_only
+    }
+
+    pub fn set_visible_mods_only(&mut self, enabled: bool) {
+        if self.visible_mods_only != enabled {
+            self.visible_mods_only = enabled;
+            self.redraw();
+        }
+    }
+
     /// Runs every view whose state, props, lists or `app` keys it read
     /// changed since it was last drawn; the others keep their view.
     pub(super) fn render(&mut self) {
-        let app = self.app();
+        // A newly mounted entry can itself mount another. Each extra pass
+        // consumes at least one deferred source, even if compilation fails.
+        loop {
+            let mut needed = BTreeSet::new();
+            self.render_pass(&mut needed);
+            needed.retain(|name| self.deferred.contains_key(name));
+            if needed.is_empty() {
+                break;
+            }
+            for name in needed {
+                self.activate(&name);
+            }
+        }
+        self.report_views();
+        self.publish_views();
+    }
+
+    fn render_pass(&mut self, needed: &mut BTreeSet<String>) {
+        let app = Rc::new(self.app());
         self.versions.compare(&self.app, &app);
-        self.app = Rc::new(app);
-        let app = self.app.clone();
+        self.app = app.clone();
         let style = self.style_generation;
         self.shell.strict = self.strict;
         let mut ran =
@@ -263,21 +302,82 @@ impl Workspace {
                 self.shell
                     .render(&app, &self.versions, &self.stylesheet, style, None),
             );
-        let demos = self.demos.iter_mut().filter(|_| self.demos_shown);
-        for (name, slot) in self.mods.iter_mut().chain(demos) {
-            slot.strict = self.strict;
-            ran += usize::from(slot.render(
-                &app,
-                &self.versions,
-                &self.stylesheet,
-                style,
-                self.mod_windows.get(name).copied(),
-            ));
-        }
+        let active_mods = if self.visible_mods_only {
+            let mut active = BTreeSet::new();
+            let mut queue: Vec<String> = self.mod_windows.keys().cloned().collect();
+            for builtin in ["devtools", "devtools-activity"] {
+                if self.mods.contains_key(builtin) {
+                    queue.push(builtin.to_owned());
+                }
+            }
+            for (name, slot) in &self.mods {
+                if !scratch(name)
+                    && slot
+                        .meta()
+                        .and_then(|meta| meta.region.as_deref())
+                        .is_some()
+                {
+                    queue.push(name.clone());
+                }
+            }
+            if let Some(view) = self.shell.view() {
+                view.mounts(&mut |node| {
+                    if let Node::Mount(name) = node {
+                        queue.push(name.clone());
+                    }
+                });
+            }
+            while let Some(name) = queue.pop() {
+                if !active.insert(name.clone()) {
+                    continue;
+                }
+                if let Some(slot) = self.mods.get_mut(&name) {
+                    slot.strict = self.strict;
+                    ran += usize::from(slot.render(
+                        &app,
+                        &self.versions,
+                        &self.stylesheet,
+                        style,
+                        self.mod_windows.get(&name).copied(),
+                    ));
+                    if let Some(view) = slot.view() {
+                        view.mounts(&mut |node| {
+                            if let Node::Mount(child) = node {
+                                queue.push(child.clone());
+                            }
+                        });
+                    }
+                }
+            }
+            if self.demos_shown {
+                for (name, slot) in &mut self.demos {
+                    slot.strict = self.strict;
+                    ran += usize::from(slot.render(
+                        &app,
+                        &self.versions,
+                        &self.stylesheet,
+                        style,
+                        self.mod_windows.get(name).copied(),
+                    ));
+                }
+            }
+            Some(active)
+        } else {
+            let demos = self.demos.iter_mut().filter(|_| self.demos_shown);
+            for (name, slot) in self.mods.iter_mut().chain(demos) {
+                slot.strict = self.strict;
+                ran += usize::from(slot.render(
+                    &app,
+                    &self.versions,
+                    &self.stylesheet,
+                    style,
+                    self.mod_windows.get(name).copied(),
+                ));
+            }
+            None
+        };
         self.views_run += ran;
-        self.render_instances(&app);
-        self.report_views();
-        self.publish_views();
+        self.render_instances(&app, needed, active_mods);
     }
 
     /// Has the list `id` drawn by `owner` build the rows in `window`, as the
@@ -323,7 +423,7 @@ impl Workspace {
                 ..
             })) => {
                 self.invalidate_entry_snapshot(owner);
-                if instances_changed {
+                if instances_changed || !self.deferred.is_empty() {
                     self.settle();
                 } else {
                     if problems_changed {
@@ -411,7 +511,12 @@ impl Workspace {
     /// state they saved), handing each its props, and following instances
     /// drawn inside instances. Those no longer drawn are dropped; their
     /// state stays saved, so they resume where they were if drawn again.
-    fn render_instances(&mut self, app: &Rc<AppData>) {
+    fn render_instances(
+        &mut self,
+        app: &Rc<AppData>,
+        needed: &mut BTreeSet<String>,
+        mut active_mods: Option<BTreeSet<String>>,
+    ) {
         let mut windows = self.mod_windows.clone();
         // Which mod's own window each draws in, as `windows` holds its state.
         let mut homes: BTreeMap<String, String> = self
@@ -420,20 +525,40 @@ impl Workspace {
             .map(|name| (name.clone(), name.clone()))
             .collect();
         let mut queue: Vec<(String, Instance)> = Vec::new();
-        let collect = |owner: &str, view: Option<&Node>, queue: &mut Vec<(String, Instance)>| {
+        let mut mounted_mods: Vec<String> = Vec::new();
+        let deferred = !self.deferred.is_empty();
+        let mut collect = |owner: &str,
+                           view: Option<&Node>,
+                           queue: &mut Vec<(String, Instance)>,
+                           mounted_mods: &mut Vec<String>| {
             if let Some(view) = view {
-                view.instances(&mut |instance| queue.push((owner.to_owned(), instance.clone())));
+                view.mounts(&mut |node| match node {
+                    Node::Instance(instance) => queue.push((owner.to_owned(), instance.clone())),
+                    Node::Mount(name) => {
+                        if deferred && name.contains(':') {
+                            needed.insert(name.clone());
+                        }
+                        mounted_mods.push(name.clone());
+                    },
+                    _ => {},
+                });
             }
         };
-        collect(SHELL, self.shell.view(), &mut queue);
+        collect(SHELL, self.shell.view(), &mut queue, &mut mounted_mods);
         for (name, slot) in &self.mods {
-            collect(name, slot.view(), &mut queue);
+            if active_mods
+                .as_ref()
+                .is_none_or(|active| active.contains(name))
+            {
+                collect(name, slot.view(), &mut queue, &mut mounted_mods);
+            }
         }
         if self.demos_shown {
             for (name, slot) in &self.demos {
-                collect(name, slot.view(), &mut queue);
+                collect(name, slot.view(), &mut queue, &mut mounted_mods);
             }
         }
+        mounted_mods.clear();
         let mut drawn = BTreeSet::new();
         while let Some((owner, instance)) = queue.pop() {
             let key = instance.key(&owner);
@@ -495,7 +620,29 @@ impl Workspace {
             ) {
                 self.views_run += 1;
             }
-            collect(&key, mounted.slot.view(), &mut queue);
+            collect(&key, mounted.slot.view(), &mut queue, &mut mounted_mods);
+            if let Some(active) = active_mods.as_mut() {
+                while let Some(mod_name) = mounted_mods.pop() {
+                    if !active.insert(mod_name.clone()) {
+                        continue;
+                    }
+                    if let Some(slot) = self.mods.get_mut(&mod_name) {
+                        slot.strict = self.strict;
+                        if slot.render(
+                            app,
+                            &self.versions,
+                            &self.stylesheet,
+                            self.style_generation,
+                            self.mod_windows.get(&mod_name).copied(),
+                        ) {
+                            self.views_run += 1;
+                        }
+                        collect(&mod_name, slot.view(), &mut queue, &mut mounted_mods);
+                    }
+                }
+            } else {
+                mounted_mods.clear();
+            }
         }
         // Instances in hidden `lazy` panes sleep: kept as they are if they
         // were started, with what they mount, but neither drawn nor started.
@@ -507,6 +654,13 @@ impl Workspace {
         };
         doze(SHELL, self.shell.view(), &mut asleep);
         for (name, slot) in &self.mods {
+            if active_mods
+                .as_ref()
+                .is_some_and(|active| !active.contains(name))
+                && let Some(view) = slot.view()
+            {
+                view.instances(&mut |instance| asleep.push((name.clone(), instance.clone())));
+            }
             doze(name, slot.view(), &mut asleep);
         }
         if self.demos_shown {
@@ -527,11 +681,18 @@ impl Workspace {
             }
             if let Some(mounted) = self.instances.get(&key) {
                 // What it mounts, awake or asleep in its own view, sleeps too.
-                collect(&key, mounted.slot.view(), &mut asleep);
-                doze(&key, mounted.slot.view(), &mut asleep);
+                if let Some(view) = mounted.slot.view() {
+                    view.instances(&mut |instance| asleep.push((key.clone(), instance.clone())));
+                    doze(&key, Some(view), &mut asleep);
+                }
             }
         }
-        self.instances
-            .retain(|key, _| drawn.contains(key) || kept.contains(key));
+        self.instances.retain(|key, mount| {
+            let keep = drawn.contains(key) || kept.contains(key);
+            if !keep {
+                mount.slot.stop_desktop_preview();
+            }
+            keep
+        });
     }
 }

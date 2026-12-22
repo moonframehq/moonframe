@@ -15,7 +15,7 @@ local function build(props)
 		ui.text { "Folder-entry rules", class = "title" },
 		ui.text { "Run once when a message enters a physical folder. Saving or enabling a rule leaves existing messages alone. Rules run in creation order; later rules see earlier changes.", tone = "muted" },
 		ui.text { "Conditions support subject:, account:, in:, is:, keyword:, tag:, sender-address:, recipient-address:, after:, before: and Boolean operators. Use subject:invoice to match invoices.", tone = "muted" },
-		ui.row { btn { label = "Back to mail", msg = "mail" }, btn { label = "Tags & recovery", msg = "tags" }, btn { label = "New rule", variant = "primary", msg = { rule_edit = { id = 0, revision = 0, name = "", source = "", keyword = "", value = true, enabled = false, mailbox = mail.mailbox } } } },
+		ui.row { btn { label = "Back to mail", msg = "mail" }, btn { label = "Tags & recovery", msg = "tags" }, btn { label = "AI Hooks", msg = "hooks" }, btn { label = "New rule", variant = "primary", msg = { rule_edit = { id = 0, revision = 0, name = "", source = "", keyword = "", value = true, enabled = false, mailbox = mail.mailbox } } } },
 	}
 	local edit = state.rule_edit
 	if edit then

@@ -1,0 +1,155 @@
+    Blocking waiting for file lock on build directory
+   Compiling moonframe-providers v1.10.0 (~/.herdr/worktrees/moonframe/worktree-green-meadow-3fab/crates/moonframe-providers)
+   Compiling moonframe-docs v1.10.0 (~/.herdr/worktrees/moonframe/worktree-green-meadow-3fab/crates/moonframe-docs)
+   Compiling moonframe-packages v1.10.0 (~/.herdr/worktrees/moonframe/worktree-green-meadow-3fab/crates/moonframe-packages)
+   Compiling moonframe v1.10.0 (~/.herdr/worktrees/moonframe/worktree-green-meadow-3fab/crates/moonframe)
+    Finished `test` profile [unoptimized] target(s) in 1m 38s
+     Running unittests src/lib.rs (target/debug/build/moonframe/4115900a41ef93d6/out/moonframe-4115900a41ef93d6)
+
+running 1 test
+test e2e::relay::relay_workload ... relay,GPUI,260,false,initial,draw=5,name=[58.0, 198.5, 26.0, 22.5],time=[214.0, 200.0, 29.0, 19.5]
+relay_ax,GPUI,initial,[("Button", "Invite a contact", true), ("TextRun", "", false), ("TextInput", "Search people or messages…", false), ("Button", "All", true), ("Button", "Unread", true), ("Button", "Pinned", true), ("Button", "Requests", true), ("Button", "E Example 9:41 Hi", true), ("Button", "B Bea 9:42 Bye", true), ("Window", "", false)]
+visible_pick,width=260,trace=false,undo=false,point=(70.0, 210.0)
+visible_hit,GPUI,draw=10,point=(70,210),miss_rejected=true
+replay_hit,{"width":260,"point":[70.0,210.0],"revision":"19494f0bab534968","path":[0,1,0,1],"cause":"message delivered to update"}
+relay,GPUI,260,false,preview,draw=5,name=[58.0, 212.5, 26.0, 22.5],time=[58.0, 237.0, 185.0, 19.5]
+relay_ax,GPUI,preview,[("Button", "user-plus", false), ("Window", "", false)]
+relay,GPUI,260,false,apply,draw=15,name=[58.0, 220.0, 26.0, 22.5],time=[58.0, 244.5, 185.0, 19.5]
+relay_ax,GPUI,apply,[("Button", "Invite a contact", true), ("TextRun", "", false), ("TextInput", "Search people or messages…", false), ("Button", "All", true), ("Button", "Unread", true), ("Button", "Pinned", true), ("Button", "Requests", true), ("Button", "E Example 9:41 Hi", true), ("Button", "B Bea 9:42 Bye", true), ("Window", "", false)]
+replay_loaded,{"width":260,"revision":"b34f95767d9666e8","cause":"message delivered to update"}
+relay_client,GPUI,260,false,undo=false,permission=none,queued=true,loaded=true
+relay_input,GPUI,260,false,settled_us=14118
+relay,GPUI,260,false,work,draw=20,name=[58.0, 133.5, 26.0, 22.5],time=[58.0, 158.0, 185.0, 19.5]
+relay_ax,GPUI,work,[("Button", "Invite a contact", true), ("TextRun", "", false), ("TextInput", "Search people or messages…", false), ("Button", "All", true), ("Button", "Unread", true), ("Button", "Pinned", true), ("Button", "Requests", true), ("Button", "B Bea 9:42 Bye", true), ("Window", "", false)]
+visible_pick,width=260,trace=false,undo=true,point=(70.0, 145.0)
+visible_hit,GPUI,draw=25,point=(70,145),miss_rejected=true
+relay,GPUI,260,false,inverse,draw=5,name=[58.0, 126.0, 26.0, 22.5],time=[214.0, 127.5, 29.0, 19.5]
+relay_ax,GPUI,inverse,[("Button", "user-plus", false), ("Window", "", false)]
+relay,GPUI,260,false,undo,draw=30,name=[58.0, 133.5, 26.0, 22.5],time=[214.0, 135.0, 29.0, 19.5]
+relay_ax,GPUI,undo,[("Button", "Invite a contact", true), ("TextRun", "", false), ("TextInput", "Search people or messages…", false), ("Button", "All", true), ("Button", "Unread", true), ("Button", "Pinned", true), ("Button", "Requests", true), ("Button", "B Bea 9:42 Bye", true), ("Window", "", false)]
+relay_client,GPUI,260,false,undo=true,permission=none,queued=true,loaded=true
+visible_caret,GPUI,260,false,ticks=[0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0]
+relay_motion,GPUI,260,false,active=true,focus_out=1,untouched=0,focused=2,after_blur=0,second_interval=0
+relay_peer,blocked=true,padding=8192,status=waiting
+relay_idle,GPUI,260,false,default_cursor,drains=16,draws=0,views=0
+relay,GPUI,260,true,initial,draw=5,name=[58.0, 198.5, 26.0, 22.5],time=[214.0, 200.0, 29.0, 19.5]
+relay_ax,GPUI,initial,[("Button", "Invite a contact", true), ("TextRun", "", false), ("TextInput", "Search people or messages…", false), ("Button", "All", true), ("Button", "Unread", true), ("Button", "Pinned", true), ("Button", "Requests", true), ("Button", "E Example 9:41 Hi", true), ("Button", "B Bea 9:42 Bye", true), ("Window", "", false)]
+visible_pick,width=260,trace=true,undo=false,point=(70.0, 210.0)
+visible_hit,GPUI,draw=10,point=(70,210),miss_rejected=true
+replay_hit,{"width":260,"point":[70.0,210.0],"revision":"6cac550255604f4a","path":[0,1,0,1],"cause":"message delivered to update"}
+relay,GPUI,260,true,preview,draw=5,name=[58.0, 212.5, 26.0, 22.5],time=[58.0, 237.0, 185.0, 19.5]
+relay_ax,GPUI,preview,[("Button", "user-plus", false), ("Window", "", false)]
+relay,GPUI,260,true,apply,draw=15,name=[58.0, 220.0, 26.0, 22.5],time=[58.0, 244.5, 185.0, 19.5]
+relay_ax,GPUI,apply,[("Button", "Invite a contact", true), ("TextRun", "", false), ("TextInput", "Search people or messages…", false), ("Button", "All", true), ("Button", "Unread", true), ("Button", "Pinned", true), ("Button", "Requests", true), ("Button", "E Example 9:41 Hi", true), ("Button", "B Bea 9:42 Bye", true), ("Window", "", false)]
+replay_loaded,{"width":260,"revision":"bef9e5211e0194d4","cause":"message delivered to update"}
+relay_client,GPUI,260,true,undo=false,permission=none,queued=true,loaded=true
+relay_input,GPUI,260,true,settled_us=13613
+relay,GPUI,260,true,work,draw=20,name=[58.0, 133.5, 26.0, 22.5],time=[58.0, 158.0, 185.0, 19.5]
+relay_ax,GPUI,work,[("Button", "Invite a contact", true), ("TextRun", "", false), ("TextInput", "Search people or messages…", false), ("Button", "All", true), ("Button", "Unread", true), ("Button", "Pinned", true), ("Button", "Requests", true), ("Button", "B Bea 9:42 Bye", true), ("Window", "", false)]
+visible_pick,width=260,trace=true,undo=true,point=(70.0, 145.0)
+visible_hit,GPUI,draw=25,point=(70,145),miss_rejected=true
+relay,GPUI,260,true,inverse,draw=5,name=[58.0, 126.0, 26.0, 22.5],time=[214.0, 127.5, 29.0, 19.5]
+relay_ax,GPUI,inverse,[("Button", "user-plus", false), ("Window", "", false)]
+relay,GPUI,260,true,undo,draw=30,name=[58.0, 133.5, 26.0, 22.5],time=[214.0, 135.0, 29.0, 19.5]
+relay_ax,GPUI,undo,[("Button", "Invite a contact", true), ("TextRun", "", false), ("TextInput", "Search people or messages…", false), ("Button", "All", true), ("Button", "Unread", true), ("Button", "Pinned", true), ("Button", "Requests", true), ("Button", "B Bea 9:42 Bye", true), ("Window", "", false)]
+relay_client,GPUI,260,true,undo=true,permission=none,queued=true,loaded=true
+visible_caret,GPUI,260,true,ticks=[0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0]
+relay_motion,GPUI,260,true,active=true,focus_out=1,untouched=0,focused=2,after_blur=0,second_interval=0
+relay_peer,blocked=true,padding=8192,status=waiting
+relay_idle,GPUI,260,true,default_cursor,drains=16,draws=0,views=0
+relay,GPUI,280,false,initial,draw=5,name=[58.0, 198.5, 26.0, 22.5],time=[234.0, 200.0, 29.0, 19.5]
+relay_ax,GPUI,initial,[("Button", "Invite a contact", true), ("TextRun", "", false), ("TextInput", "Search people or messages…", false), ("Button", "All", true), ("Button", "Unread", true), ("Button", "Pinned", true), ("Button", "Requests", true), ("Button", "E Example 9:41 Hi", true), ("Button", "B Bea 9:42 Bye", true), ("Window", "", false)]
+visible_pick,width=280,trace=false,undo=false,point=(70.0, 210.0)
+visible_hit,GPUI,draw=10,point=(70,210),miss_rejected=true
+replay_hit,{"width":280,"point":[70.0,210.0],"revision":"f6ef3464625a4e8e","path":[0,1,0,1],"cause":"message delivered to update"}
+relay,GPUI,280,false,preview,draw=5,name=[58.0, 191.0, 26.0, 22.5],time=[234.0, 192.5, 29.0, 19.5]
+relay_ax,GPUI,preview,[("Button", "user-plus", false), ("Window", "", false)]
+relay,GPUI,280,false,apply,draw=15,name=[58.0, 198.5, 26.0, 22.5],time=[234.0, 200.0, 29.0, 19.5]
+relay_ax,GPUI,apply,[("Button", "Invite a contact", true), ("TextRun", "", false), ("TextInput", "Search people or messages…", false), ("Button", "All", true), ("Button", "Unread", true), ("Button", "Pinned", true), ("Button", "Requests", true), ("Button", "E Example 9:41 Hi", true), ("Button", "B Bea 9:42 Bye", true), ("Window", "", false)]
+replay_loaded,{"width":280,"revision":"674678a853cd6d24","cause":"message delivered to update"}
+relay_input,GPUI,280,false,settled_us=12908
+relay,GPUI,280,false,work,draw=20,name=[58.0, 133.5, 26.0, 22.5],time=[234.0, 135.0, 29.0, 19.5]
+relay_ax,GPUI,work,[("Button", "Invite a contact", true), ("TextRun", "", false), ("TextInput", "Search people or messages…", false), ("Button", "All", true), ("Button", "Unread", true), ("Button", "Pinned", true), ("Button", "Requests", true), ("Button", "B Bea 9:42 Bye", true), ("Window", "", false)]
+visible_pick,width=280,trace=false,undo=true,point=(70.0, 145.0)
+visible_hit,GPUI,draw=25,point=(70,145),miss_rejected=true
+relay,GPUI,280,false,inverse,draw=5,name=[58.0, 126.0, 26.0, 22.5],time=[234.0, 127.5, 29.0, 19.5]
+relay_ax,GPUI,inverse,[("Button", "user-plus", false), ("Window", "", false)]
+relay,GPUI,280,false,undo,draw=30,name=[58.0, 133.5, 26.0, 22.5],time=[234.0, 135.0, 29.0, 19.5]
+relay_ax,GPUI,undo,[("Button", "Invite a contact", true), ("TextRun", "", false), ("TextInput", "Search people or messages…", false), ("Button", "All", true), ("Button", "Unread", true), ("Button", "Pinned", true), ("Button", "Requests", true), ("Button", "B Bea 9:42 Bye", true), ("Window", "", false)]
+visible_caret,GPUI,280,false,ticks=[0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0]
+relay_motion,GPUI,280,false,active=true,focus_out=1,untouched=0,focused=2,after_blur=0,second_interval=0
+relay_peer,blocked=true,padding=8192,status=waiting
+relay_idle,GPUI,280,false,default_cursor,drains=16,draws=0,views=0
+relay,GPUI,280,true,initial,draw=5,name=[58.0, 198.5, 26.0, 22.5],time=[234.0, 200.0, 29.0, 19.5]
+relay_ax,GPUI,initial,[("Button", "Invite a contact", true), ("TextRun", "", false), ("TextInput", "Search people or messages…", false), ("Button", "All", true), ("Button", "Unread", true), ("Button", "Pinned", true), ("Button", "Requests", true), ("Button", "E Example 9:41 Hi", true), ("Button", "B Bea 9:42 Bye", true), ("Window", "", false)]
+visible_pick,width=280,trace=true,undo=false,point=(70.0, 210.0)
+visible_hit,GPUI,draw=10,point=(70,210),miss_rejected=true
+replay_hit,{"width":280,"point":[70.0,210.0],"revision":"0aa6bd23ba377353","path":[0,1,0,1],"cause":"message delivered to update"}
+relay,GPUI,280,true,preview,draw=5,name=[58.0, 191.0, 26.0, 22.5],time=[234.0, 192.5, 29.0, 19.5]
+relay_ax,GPUI,preview,[("Button", "user-plus", false), ("Window", "", false)]
+relay,GPUI,280,true,apply,draw=15,name=[58.0, 198.5, 26.0, 22.5],time=[234.0, 200.0, 29.0, 19.5]
+relay_ax,GPUI,apply,[("Button", "Invite a contact", true), ("TextRun", "", false), ("TextInput", "Search people or messages…", false), ("Button", "All", true), ("Button", "Unread", true), ("Button", "Pinned", true), ("Button", "Requests", true), ("Button", "E Example 9:41 Hi", true), ("Button", "B Bea 9:42 Bye", true), ("Window", "", false)]
+replay_loaded,{"width":280,"revision":"efbf1edfbfb104ce","cause":"message delivered to update"}
+relay_input,GPUI,280,true,settled_us=14838
+relay,GPUI,280,true,work,draw=20,name=[58.0, 133.5, 26.0, 22.5],time=[234.0, 135.0, 29.0, 19.5]
+relay_ax,GPUI,work,[("Button", "Invite a contact", true), ("TextRun", "", false), ("TextInput", "Search people or messages…", false), ("Button", "All", true), ("Button", "Unread", true), ("Button", "Pinned", true), ("Button", "Requests", true), ("Button", "B Bea 9:42 Bye", true), ("Window", "", false)]
+visible_pick,width=280,trace=true,undo=true,point=(70.0, 145.0)
+visible_hit,GPUI,draw=25,point=(70,145),miss_rejected=true
+relay,GPUI,280,true,inverse,draw=5,name=[58.0, 126.0, 26.0, 22.5],time=[234.0, 127.5, 29.0, 19.5]
+relay_ax,GPUI,inverse,[("Button", "user-plus", false), ("Window", "", false)]
+relay,GPUI,280,true,undo,draw=30,name=[58.0, 133.5, 26.0, 22.5],time=[234.0, 135.0, 29.0, 19.5]
+relay_ax,GPUI,undo,[("Button", "Invite a contact", true), ("TextRun", "", false), ("TextInput", "Search people or messages…", false), ("Button", "All", true), ("Button", "Unread", true), ("Button", "Pinned", true), ("Button", "Requests", true), ("Button", "B Bea 9:42 Bye", true), ("Window", "", false)]
+visible_caret,GPUI,280,true,ticks=[0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0]
+relay_motion,GPUI,280,true,active=true,focus_out=1,untouched=0,focused=2,after_blur=0,second_interval=0
+relay_peer,blocked=true,padding=8192,status=waiting
+relay_idle,GPUI,280,true,default_cursor,drains=16,draws=0,views=0
+relay,GPUI,320,false,initial,draw=5,name=[58.0, 198.5, 26.0, 22.5],time=[274.0, 200.0, 29.0, 19.5]
+relay_ax,GPUI,initial,[("Button", "Invite a contact", true), ("TextRun", "", false), ("TextInput", "Search people or messages…", false), ("Button", "All", true), ("Button", "Unread", true), ("Button", "Pinned", true), ("Button", "Requests", true), ("Button", "E Example 9:41 Hi", true), ("Button", "B Bea 9:42 Bye", true), ("Window", "", false)]
+visible_pick,width=320,trace=false,undo=false,point=(70.0, 210.0)
+visible_hit,GPUI,draw=10,point=(70,210),miss_rejected=true
+replay_hit,{"width":320,"point":[70.0,210.0],"revision":"69ab735327aa4f8e","path":[0,1,0,1],"cause":"message delivered to update"}
+relay,GPUI,320,false,preview,draw=5,name=[58.0, 191.0, 26.0, 22.5],time=[274.0, 192.5, 29.0, 19.5]
+relay_ax,GPUI,preview,[("Button", "user-plus", false), ("Window", "", false)]
+relay,GPUI,320,false,apply,draw=15,name=[58.0, 198.5, 26.0, 22.5],time=[274.0, 200.0, 29.0, 19.5]
+relay_ax,GPUI,apply,[("Button", "Invite a contact", true), ("TextRun", "", false), ("TextInput", "Search people or messages…", false), ("Button", "All", true), ("Button", "Unread", true), ("Button", "Pinned", true), ("Button", "Requests", true), ("Button", "E Example 9:41 Hi", true), ("Button", "B Bea 9:42 Bye", true), ("Window", "", false)]
+replay_loaded,{"width":320,"revision":"f144d4eb52c04353","cause":"message delivered to update"}
+relay_input,GPUI,320,false,settled_us=13750
+relay,GPUI,320,false,work,draw=20,name=[58.0, 133.5, 26.0, 22.5],time=[274.0, 135.0, 29.0, 19.5]
+relay_ax,GPUI,work,[("Button", "Invite a contact", true), ("TextRun", "", false), ("TextInput", "Search people or messages…", false), ("Button", "All", true), ("Button", "Unread", true), ("Button", "Pinned", true), ("Button", "Requests", true), ("Button", "B Bea 9:42 Bye", true), ("Window", "", false)]
+visible_pick,width=320,trace=false,undo=true,point=(70.0, 145.0)
+visible_hit,GPUI,draw=25,point=(70,145),miss_rejected=true
+relay,GPUI,320,false,inverse,draw=5,name=[58.0, 126.0, 26.0, 22.5],time=[274.0, 127.5, 29.0, 19.5]
+relay_ax,GPUI,inverse,[("Button", "user-plus", false), ("Window", "", false)]
+relay,GPUI,320,false,undo,draw=30,name=[58.0, 133.5, 26.0, 22.5],time=[274.0, 135.0, 29.0, 19.5]
+relay_ax,GPUI,undo,[("Button", "Invite a contact", true), ("TextRun", "", false), ("TextInput", "Search people or messages…", false), ("Button", "All", true), ("Button", "Unread", true), ("Button", "Pinned", true), ("Button", "Requests", true), ("Button", "B Bea 9:42 Bye", true), ("Window", "", false)]
+visible_caret,GPUI,320,false,ticks=[0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0]
+relay_motion,GPUI,320,false,active=true,focus_out=1,untouched=0,focused=2,after_blur=0,second_interval=0
+relay_peer,blocked=true,padding=8192,status=waiting
+relay_idle,GPUI,320,false,default_cursor,drains=16,draws=0,views=0
+relay,GPUI,320,true,initial,draw=5,name=[58.0, 198.5, 26.0, 22.5],time=[274.0, 200.0, 29.0, 19.5]
+relay_ax,GPUI,initial,[("Button", "Invite a contact", true), ("TextRun", "", false), ("TextInput", "Search people or messages…", false), ("Button", "All", true), ("Button", "Unread", true), ("Button", "Pinned", true), ("Button", "Requests", true), ("Button", "E Example 9:41 Hi", true), ("Button", "B Bea 9:42 Bye", true), ("Window", "", false)]
+visible_pick,width=320,trace=true,undo=false,point=(70.0, 210.0)
+visible_hit,GPUI,draw=10,point=(70,210),miss_rejected=true
+replay_hit,{"width":320,"point":[70.0,210.0],"revision":"7ad97060af95f71e","path":[0,1,0,1],"cause":"message delivered to update"}
+relay,GPUI,320,true,preview,draw=5,name=[58.0, 191.0, 26.0, 22.5],time=[274.0, 192.5, 29.0, 19.5]
+relay_ax,GPUI,preview,[("Button", "user-plus", false), ("Window", "", false)]
+relay,GPUI,320,true,apply,draw=15,name=[58.0, 198.5, 26.0, 22.5],time=[274.0, 200.0, 29.0, 19.5]
+relay_ax,GPUI,apply,[("Button", "Invite a contact", true), ("TextRun", "", false), ("TextInput", "Search people or messages…", false), ("Button", "All", true), ("Button", "Unread", true), ("Button", "Pinned", true), ("Button", "Requests", true), ("Button", "E Example 9:41 Hi", true), ("Button", "B Bea 9:42 Bye", true), ("Window", "", false)]
+replay_loaded,{"width":320,"revision":"9d5421ef9432dc2f","cause":"message delivered to update"}
+relay_input,GPUI,320,true,settled_us=13295
+relay,GPUI,320,true,work,draw=20,name=[58.0, 133.5, 26.0, 22.5],time=[274.0, 135.0, 29.0, 19.5]
+relay_ax,GPUI,work,[("Button", "Invite a contact", true), ("TextRun", "", false), ("TextInput", "Search people or messages…", false), ("Button", "All", true), ("Button", "Unread", true), ("Button", "Pinned", true), ("Button", "Requests", true), ("Button", "B Bea 9:42 Bye", true), ("Window", "", false)]
+visible_pick,width=320,trace=true,undo=true,point=(70.0, 145.0)
+visible_hit,GPUI,draw=25,point=(70,145),miss_rejected=true
+relay,GPUI,320,true,inverse,draw=5,name=[58.0, 126.0, 26.0, 22.5],time=[274.0, 127.5, 29.0, 19.5]
+relay_ax,GPUI,inverse,[("Button", "user-plus", false), ("Window", "", false)]
+relay,GPUI,320,true,undo,draw=30,name=[58.0, 133.5, 26.0, 22.5],time=[274.0, 135.0, 29.0, 19.5]
+relay_ax,GPUI,undo,[("Button", "Invite a contact", true), ("TextRun", "", false), ("TextInput", "Search people or messages…", false), ("Button", "All", true), ("Button", "Unread", true), ("Button", "Pinned", true), ("Button", "Requests", true), ("Button", "B Bea 9:42 Bye", true), ("Window", "", false)]
+visible_caret,GPUI,320,true,ticks=[0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0]
+relay_motion,GPUI,320,true,active=true,focus_out=1,untouched=0,focused=2,after_blur=0,second_interval=0
+relay_peer,blocked=true,padding=8192,status=waiting
+relay_idle,GPUI,320,true,default_cursor,drains=16,draws=0,views=0
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 779 filtered out; finished in 4.59s
+

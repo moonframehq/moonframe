@@ -91,7 +91,7 @@ pub(crate) fn run(output: &Path, swift: &Path) -> Result<()> {
     cx.update(kit::init);
     let mut reader = None;
     let handle = cx.open_window(size(px(720.), px(480.)), |window, cx| {
-        let view = cx.new(|_| ReaderView::new(mail.documents.clone(), &Data::Nil));
+        let view = cx.new(|cx| ReaderView::new(mail.documents.clone(), &Data::Nil, cx));
         reader = Some(view.clone());
         cx.new(|cx| Root::new(view, window, cx))
     })?;
@@ -115,6 +115,15 @@ pub(crate) fn run(output: &Path, swift: &Path) -> Result<()> {
                 mail.preferences.reader_renderer = renderer;
                 let start = Instant::now();
                 mail.select(*id, true)?;
+                while mail.reader_pending_gen.is_some() {
+                    if let Some(worker) = &mail.reader_worker {
+                        worker.wait_generation(
+                            mail.reader_generation,
+                            std::time::Duration::from_millis(50),
+                        );
+                    }
+                    mail.poll_reader()?;
+                }
                 let preparation = start.elapsed().as_micros();
                 let name = match renderer {
                     Renderer::Native => "native",
@@ -149,9 +158,11 @@ pub(crate) fn run(output: &Path, swift: &Path) -> Result<()> {
                             .context("WebKit snapshot failed")?
                     },
                     Renderer::Native => {
+                        let revision = mail.reader_revision;
                         let props = Data::map([
-                            ("revision", Data::Integer(mail.reader_revision as i64)),
+                            ("revision", Data::Integer(revision as i64)),
                             ("rich", Data::Bool(true)),
+                            ("dark", Data::Bool(false)),
                         ]);
                         let begin = Instant::now();
                         cx.update_entity(&reader, |reader, cx| {
@@ -164,22 +175,32 @@ pub(crate) fn run(output: &Path, swift: &Path) -> Result<()> {
                                 w.refresh();
                                 w.draw(cx).clear(cx);
                             })?;
-                            let img = cx.capture_screenshot(handle.into())?;
-                            let snapshot_time = begin.elapsed().as_micros();
-                            // Opaque dark glyphs, not the blank shell/background.
-                            if img
-                                .pixels()
-                                .filter(|p| p[3] > 240 && p[0] < 80 && p[1] < 80 && p[2] < 80)
-                                .take(80)
-                                .count()
-                                == 80
-                            {
-                                break (img, snapshot_time);
+                            let ready = cx.read_entity(&reader, |view, cx| {
+                                view.ready_revision_stats(revision, cx).is_some()
+                            });
+                            if ready {
+                                cx.update_window(handle.into(), |_, w, cx| {
+                                    w.refresh();
+                                    w.draw(cx).clear(cx);
+                                })?;
+                                let img = cx.capture_screenshot(handle.into())?;
+                                let snapshot_time = begin.elapsed().as_micros();
+                                // Opaque dark glyphs, not the blank shell/background.
+                                if img
+                                    .pixels()
+                                    .filter(|p| p[3] > 240 && p[0] < 80 && p[1] < 80 && p[2] < 80)
+                                    .take(80)
+                                    .count()
+                                    == 80
+                                {
+                                    break (img, snapshot_time);
+                                }
                             }
                             anyhow::ensure!(
                                 begin.elapsed().as_secs() < 5,
                                 "No native text frame for {case}"
                             );
+                            std::thread::yield_now();
                         };
                         let (image, elapsed) = image;
                         if round == 0 {

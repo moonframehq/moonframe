@@ -50,6 +50,9 @@ case $target in
     python=$(command -v python3 || command -v python)
     (cd "$work" && "$python" -c 'import shutil, sys; shutil.make_archive(sys.argv[1], "zip", ".", sys.argv[2])' "$out/$name" "$name")
     echo "$out/$name.zip"
+    ../../scripts/release/build-windows-installer.sh \
+        "$root" "Moonmap" "$version" "$exe" "dev.moonmap.app" \
+        "$out" "$name-setup" "https://moonframe.dev/moonmap/"
     ;;
 *)
     tar -C "$work" -czf "$out/$name.tar.gz" "$name"

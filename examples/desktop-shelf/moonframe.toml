@@ -1,0 +1,4 @@
+[app]
+name     = "desktop-shelf"
+requires = []
+title    = "Desktop Shelf"

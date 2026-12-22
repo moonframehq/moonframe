@@ -19,7 +19,11 @@
 //! shells that end with it, as two windows keeping the same state would
 //! overwrite each other's.
 
+// keep-sorted start
+mod budget;
 mod files;
+mod scheduler;
+// keep-sorted end
 
 use {
     super::*,
@@ -78,6 +82,7 @@ pub(crate) struct Hub {
     /// Open scratch windows across all main windows: canonical folder to
     /// `(entry name, owning window)`.
     scratch: HashMap<PathBuf, (String, WeakEntity<MoonframeApp>)>,
+    visible_mods_only: bool,
 }
 
 /// A main window, as the hub knows it.
@@ -117,6 +122,11 @@ pub(super) enum Delivery {
 
 impl Hub {
     /// The miniapps outside the app's layers, a scratch window's among them.
+    #[cfg(feature = "desktop")]
+    pub(super) fn desktop(&self) -> Option<&moonframe_providers::desktop::DesktopHost> {
+        self.launch.providers.desktop.as_ref()
+    }
+
     pub(super) fn entries(&self) -> &moonframe_core::entries::Entries {
         &self.launch.entries
     }
@@ -171,7 +181,7 @@ impl Hub {
         cx: &mut App,
     ) -> Entity<Self> {
         let hub = cx.new(|cx| {
-            let (sender, mut events) = futures::channel::mpsc::unbounded();
+            let (sender, events) = futures::channel::mpsc::unbounded();
             // Only those the first views read or the mods hear, and those
             // that always start: the rest wait until something wants them.
             let providers = Providers::start_configured(
@@ -184,16 +194,7 @@ impl Hub {
                 workspace.wanted_providers(),
                 launch.providers.clone(),
             );
-            cx.spawn(async move |hub, cx| {
-                while let Some(event) = events.next().await {
-                    let Ok(deliveries) = hub.update(cx, |hub: &mut Self, _| hub.route(event))
-                    else {
-                        break;
-                    };
-                    cx.update(|cx| deliver(deliveries, cx));
-                }
-            })
-            .detach();
+            scheduler::listen(events, cx);
             // Processes are told to leave as the app quits, and waited for.
             cx.on_app_quit(|hub, cx| {
                 hub.zoom.flush();
@@ -271,6 +272,7 @@ impl Hub {
                 tailor: None,
                 zoom: zooming::Zoom::default(),
                 scratch: HashMap::new(),
+                visible_mods_only: workspace.visible_mods_only(),
             }
         });
         cx.set_global(Installed(hub.clone()));
@@ -721,6 +723,7 @@ fn open_settled(cx: &mut App) {
         cx.theme().is_dark(),
         None,
     );
+    workspace.set_visible_mods_only(hub.read(cx).visible_mods_only);
     if let Some(report) = &launch.providers.on_entry_status {
         workspace.on_entry_status(report.clone());
     }

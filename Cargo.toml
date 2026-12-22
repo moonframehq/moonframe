@@ -7,6 +7,12 @@ exclude = [
   "examples/portable/bench/providers",
 ]
 members = [
+  "apps/moonbase/crates/*",
+  "apps/moonmail/crates/*",
+  "apps/moonmap/crates/*",
+  "apps/moonmux",
+  "apps/msgvault/crates/*",
+  "crates/meridian-layout",
   "crates/moonframe",
   "crates/moonframe-acp",
   "crates/moonframe-activity",
@@ -15,6 +21,7 @@ members = [
   "crates/moonframe-chat",
   "crates/moonframe-chat-view",
   "crates/moonframe-core",
+  "crates/moonframe-desktop",
   "crates/moonframe-diagram",
   "crates/moonframe-diagrams",
   "crates/moonframe-diskmap",
@@ -27,6 +34,8 @@ members = [
   "crates/moonframe-fs",
   "crates/moonframe-git",
   "crates/moonframe-history",
+  "crates/moonframe-html",
+  "crates/moonframe-html-view",
   "crates/moonframe-libtorrent",
   "crates/moonframe-media",
   "crates/moonframe-mux",
@@ -46,6 +55,7 @@ members = [
   "crates/moonframe-torrent",
   "crates/moonframe-transcripts",
   "crates/moonframe-usage",
+  "crates/moonframe-voice-core",
   "examples/host",
   "examples/portable/host",
 ]
@@ -81,8 +91,12 @@ anstyle  = "1"
 block2   = "0.6"
 futures  = "0.3"
 # Pure-Rust git history per note in moonframe-notes (no libgit2 C dependency).
-gix      = { default-features = false, features = ["index", "sha1"], version = "0.91" }
-gpui-kit = "1.0"
+gix = { default-features = false, features = ["index", "sha1"], version = "0.91" }
+# GPUI itself, on the version gpui-kit uses, for capture and headless tests.
+gpui-apple-capture    = { package = "gpui_platform_apple", version = "=0.3.0" }
+gpui-capture          = { default-features = false, package = "gpui", version = "=0.3.0" }
+gpui-kit              = "1.0"
+gpui-platform-capture = { default-features = false, package = "gpui_platform", version = "=0.3.0" }
 # Vector maps drawn on the GPU, for `map-vector`. A fork of 0.8.1
 # on the official GPUI; back to a version once a release is on it.
 gpui-maps = { default-features = false, git = "https://github.com/moonframehq/gpui-maps", rev = "982bcbe5f8d2b02c39859460d3f10beab09bcbec" }
@@ -96,6 +110,8 @@ tokio      = { default-features = false, version = "1.54" }
 #   [patch."https://github.com/penso/herdr-gpui"]
 #   sheprd-core-client = { path = "../herdr-gpui/crates/sheprd-core-client" }
 core-graphics-types = "0.2"
+# Sound in and out (moonframe-audio, moonframe-speech).
+cpal = "0.18"
 # The bridge to libtorrent-rasterbar (moonframe-libtorrent).
 cxx       = "1"
 cxx-build = "1"
@@ -106,6 +122,7 @@ disktree-core    = { git = "https://github.com/tobi/disktree", rev = "8bc10da969
 disktree-scanner = { git = "https://github.com/tobi/disktree", rev = "8bc10da969955e42c5196f79d77853237c7fe22d" }
 # Session IDs for the Web API Riptide serves (moonframe-torrent).
 getrandom           = "0.4"
+hdrhistogram        = { default-features = false, version = "7" }
 herdr-chat-protocol = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-chat-protocol", rev = "d68e0cc74f2d54a6e6db43b9f1f5640718e70942" }
 herdr-core-client   = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-core-client", rev = "d68e0cc74f2d54a6e6db43b9f1f5640718e70942" }
 herdr-credentials   = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-credentials", rev = "d68e0cc74f2d54a6e6db43b9f1f5640718e70942" }
@@ -128,6 +145,7 @@ unic-langid     = "0.9"
 # What GPUI's `RenderImage` is built from, for a turned `ui.map`'s picture.
 image = { default-features = false, version = "0.25" }
 # `ui.image` zooms by the picture's own size, read from its header.
+ignore    = "0.4"
 imagesize = "0.15"
 libc      = "0.2"
 # Unreleased: the Ghostty it pins builds with Zig 0.17, which links on macOS 27.
@@ -135,6 +153,7 @@ keepawake     = { default-features = false, version = "0.6.1" }
 libghostty-vt = { git = "https://github.com/uzaaft/libghostty-rs", rev = "575ed6b8ceb79ffaf247ecf7e34333876b0d5be4" }
 # Riptide's Web API finds multipart boundaries in linear time.
 memchr              = "2"
+meridian-layout     = { path = "crates/meridian-layout" }
 metal               = "0.33"
 mlua                = { features = ["luau"], version = "0.12.2" }
 moonframe           = { path = "crates/moonframe" }
@@ -144,6 +163,7 @@ moonframe-audio     = { path = "crates/moonframe-audio" }
 moonframe-chat      = { path = "crates/moonframe-chat" }
 moonframe-chat-view = { path = "crates/moonframe-chat-view" }
 moonframe-core      = { path = "crates/moonframe-core" }
+moonframe-desktop   = { path = "crates/moonframe-desktop" }
 moonframe-diagram   = { default-features = false, path = "crates/moonframe-diagram" }
 moonframe-diagrams  = { path = "crates/moonframe-diagrams" }
 moonframe-diskmap   = { path = "crates/moonframe-diskmap" }
@@ -156,6 +176,8 @@ moonframe-frames    = { path = "crates/moonframe-frames" }
 moonframe-fs        = { path = "crates/moonframe-fs" }
 moonframe-git       = { path = "crates/moonframe-git" }
 moonframe-history   = { path = "crates/moonframe-history" }
+moonframe-html      = { path = "crates/moonframe-html" }
+moonframe-html-view = { path = "crates/moonframe-html-view" }
 moonframe-media     = { path = "crates/moonframe-media" }
 moonframe-mux       = { default-features = false, path = "crates/moonframe-mux" }
 moonframe-notes     = { path = "crates/moonframe-notes" }
@@ -177,6 +199,9 @@ moonframe-terminals        = { path = "crates/moonframe-terminals" }
 moonframe-torrent          = { path = "crates/moonframe-torrent" }
 moonframe-transcripts      = { path = "crates/moonframe-transcripts" }
 moonframe-usage            = { path = "crates/moonframe-usage" }
+moonframe-voice-core       = { path = "crates/moonframe-voice-core" }
+# The interface index a Riptide search is bound to (moonframe-torrent).
+nix                        = { default-features = false, features = ["net"], version = "0.31" }
 notify                     = "9"
 objc2                      = "0.6"
 objc2-app-kit              = { default-features = false, features = ["NSApplication", "NSImage", "NSResponder", "std"], version = "0.3" }
@@ -184,6 +209,7 @@ objc2-application-services = { default-features = false, features = ["AXError", 
 objc2-core-foundation      = { default-features = false, features = ["CFArray", "CFBase", "CFData", "CFDictionary", "CFNumber", "CFString", "CFURL", "std"], version = "0.3" }
 objc2-core-graphics        = { default-features = false, features = ["CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation", "CGWindow", "libc", "std"], version = "0.3" }
 objc2-foundation           = { default-features = false, features = ["NSArray", "NSAttributedString", "NSBundle", "NSData", "NSDictionary", "NSProcessInfo", "NSString", "std"], version = "0.3" }
+objc2-speech               = { default-features = false, version = "0.3" }
 objc2-user-notifications   = { default-features = false, features = ["UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNUserNotificationCenter", "block2", "std"], version = "0.3" }
 objc2-vision               = { default-features = false, features = ["VNObservation", "VNRecognizeTextRequest", "VNRequest", "VNRequestHandler", "std"], version = "0.3" }
 objc2-web-kit              = { default-features = false, features = ["WKWebView", "objc2-app-kit", "std"], version = "0.3" }
@@ -192,6 +218,7 @@ portable-pty               = "0.9"
 # Checks the qr-code component's Luau encoder in tests (moonframe-core).
 qrcode            = { default-features = false, version = "0.15" }
 raw-window-handle = "0.6"
+regex             = "1"
 # Parses app folder SVGs so only safe shape elements and attributes pass (moonframe-core).
 roxmltree = "0.21"
 # Pre-release: Rune asks apps to pin a revision of `dev`, which is never rewritten.
@@ -202,22 +229,30 @@ rusqlite = { features = ["bundled"], version = "0.41" }
 rust-embed = { features = ["include-exclude"], version = "8.7" }
 # TLS for wasm providers' websockets (moonframe-providers' `http`), with the
 # certificate roots ureq's requests use.
-rustls = { default-features = false, features = ["ring", "std", "tls12"], version = "0.23" }
+rustls = { default-features = false, features = ["std", "tls12"], version = "0.23" }
 # Tokens kept redacted in memory (moonframe-forge), as herdr-credentials reads them.
-rustix             = { default-features = false, features = ["fs", "std"], version = "1.1" }
-secrecy            = "0.10"
-serde              = { features = ["derive"], version = "1" }
-serde_json         = "1"
-sha1               = "0.11"
-sha2               = "0.11"
-sysinfo            = { default-features = false, features = ["network", "system"], version = "0.40" }
-tempfile           = "3"
-thiserror          = "2"
+rustix     = { default-features = false, features = ["fs", "std"], version = "1.1" }
+secrecy    = "0.10"
+serde      = { features = ["derive"], version = "1" }
+serde_json = "1"
+sha1       = "0.11"
+sha1_smol  = "1"
+sha2       = "0.11"
+similar    = "3"
+# Riptide's searches bound to the VPN interface while its guard is on.
+socket2    = { features = ["all"], version = "0.6" }
+sysinfo    = { default-features = false, features = ["network", "system"], version = "0.40" }
+tempfile   = "3"
+thiserror  = "2"
+# tokio for `map-vector`, named apart from the optional `tokio`.
+tokio-maps         = { package = "tokio", version = "1.54" }
 toml               = "1"
 tracing            = "0.1"
 tracing-subscriber = { default-features = false, features = ["ansi", "env-filter", "fmt", "std"], version = "0.3" }
 # Wasm providers' websockets (moonframe-providers' `http`); TLS is rustls's.
-tungstenite = { default-features = false, features = ["handshake"], version = "0.30" }
+tungstenite           = { default-features = false, features = ["handshake"], version = "0.30" }
+unicode-normalization = "0.1"
+unicode-properties    = { default-features = false, version = "0.1" }
 # Check for Updates: GitHub's releases API and the download (moonframe).
 # Without the default `gzip`: on anywhere in a build, ureq decodes every gzip
 # answer for every crate in it and drops its Content-Encoding, with no way to
@@ -227,15 +262,78 @@ ureq = { default-features = false, features = ["rustls"], version = "3.5" }
 url = "2.5"
 # The ids of pi threads, which pi takes as session ids (moonframe-pi).
 uuid          = { features = ["v4"], version = "1" }
+walkdir       = "2"
 wasmtime      = "51"
 wasmtime-wasi = "51"
 webpki-roots  = "1"
+# File identity for Windows document revisions and directory scans.
+winapi-util = "0.1.11"
+# Buffered Windows directory enumeration with file IDs (moonframe-fs).
+windows-sys = { default-features = false, features = ["Win32_Foundation", "Win32_Storage_FileSystem"], version = "0.61.2" }
 # The native web views behind `ui.browser` (WebKit, WebView2): a fork of
 # wry that renders under GPUI.
-wry = { default-features = false, package = "lb-wry", version = "=0.53.3" }
+wry        = { default-features = false, package = "lb-wry", version = "=0.53.3" }
+yaml-rust2 = "0.13"
+
+# What only the apps in apps/ use, theirs to add to. An app asks for a
+# crate's extra features itself, so none reaches the framework's builds.
+# keep-sorted start
+ammonia                  = "4"
+anyhow                   = "1"
+cc                       = "1"
+chrono-tz                = "0.10"
+core-text                = "21"
+criterion                = "0.8"
+css-inline               = { default-features = false, version = "0.25" }
+flate2                   = "1"
+fontdb                   = "0.24"
+fs2                      = "0.4"
+html2text                = "0.16"
+imap                     = "=3.0.0-alpha.15"
+imap-codec               = { default-features = false, features = ["ext_condstore_qresync", "ext_id", "ext_namespace", "starttls"], version = "=2.0.0-alpha.10" }
+imap-proto               = "0.16.7"
+kuchikiki                = "=0.8.8-speedreader"
+linkify                  = "0.10"
+mail-builder             = "2"
+mail-parser              = "1.0.1"
+mail-send                = { default-features = false, features = ["aws_lc_rs", "tls12"], version = "0.7" }
+mailparse                = "0.18"
+moonbase                 = { path = "apps/moonbase/crates/moonbase" }
+moonmail-calendar        = { path = "apps/moonmail/crates/moonmail-calendar" }
+moonmail-core            = { path = "apps/moonmail/crates/moonmail-core" }
+moonmail-crypto          = { path = "apps/moonmail/crates/moonmail-crypto" }
+moonmail-mime            = { path = "apps/moonmail/crates/moonmail-mime" }
+moonmail-network         = { path = "apps/moonmail/crates/moonmail-network" }
+moonmail-search          = { path = "apps/moonmail/crates/moonmail-search" }
+moonmail-store           = { path = "apps/moonmail/crates/moonmail-store" }
+moonmail-test-maild      = { path = "apps/moonmail/crates/moonmail-test-maild" }
+moonmap-core             = { path = "apps/moonmap/crates/moonmap-core" }
+msgvault-core            = { path = "apps/msgvault/crates/msgvault-core" }
+native-tls               = "0.2"
+oauth2                   = { default-features = false, version = "5" }
+objc2-core-location      = { default-features = false, features = ["CLLocation", "CLLocationManager", "std"], version = "0.3" }
+open                     = "5"
+percent-encoding         = "2"
+rcgen                    = { default-features = false, features = ["aws_lc_rs", "pem"], version = "0.14.10" }
+reqwest                  = { default-features = false, features = ["blocking", "json", "rustls-tls"], version = "0.12" }
+rpassword                = "7"
+rustls-platform-verifier = "0.7"
+security-framework       = "=3.7.0"
+security-framework-sys   = "=2.17.0"
+smtp-proto               = "0.2.5"
+time                     = { features = ["formatting", "parsing"], version = "0.3" }
+tokio-rustls             = { default-features = false, features = ["aws_lc_rs", "tls12"], version = "0.26" }
+urlencoding              = "2"
+x509-parser              = { default-features = false, version = "0.18" }
+zstd                     = "0.14"
+# keep-sorted end
 
 [profile.dev.package."*"]
 # GPUI and Luau are unusably slow unoptimised; keep our own crates debuggable.
+opt-level = 2
+
+# Moonmail and other hosts lay out and paint HTML with it.
+[profile.dev.package.moonframe-html]
 opt-level = 2
 
 [profile.release]

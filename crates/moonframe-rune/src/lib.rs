@@ -19,6 +19,8 @@ mod agent_files;
 mod browser;
 #[cfg(all(test, unix))]
 mod coverage;
+#[cfg(feature = "desktop")]
+mod desktop;
 mod devtools;
 #[path = "../../moonframe/src/dock.rs"]
 #[allow(dead_code, reason = "shared with `moonframe`, which uses more of it")]
@@ -38,6 +40,7 @@ mod natives;
 mod opens;
 #[path = "../../moonframe/src/persist.rs"]
 mod persist;
+mod poll;
 #[path = "../../moonframe/src/profiles.rs"]
 #[allow(dead_code, reason = "shared with `moonframe`, which uses more of it")]
 mod profiles;
@@ -63,16 +66,10 @@ mod watch;
 mod windows;
 // keep-sorted end
 
-pub use {
-    launch::{Moonframe, View},
-    moonframe_core::{self, Data, ListSource, SharedList},
-    moonframe_providers::{
-        AsyncNative, Handle, Native,
-        window_agent::{AgentClient, EditPermission, WindowAgent},
-    },
-    rune, rust_embed,
-};
+#[cfg(feature = "desktop")]
+pub use moonframe_providers::desktop::{DesktopBinding, DesktopCapabilities};
 use {
+    launch::setup,
     moonframe_core::{
         APP, Action, Appearance, Command, DEMO, Error, ListWindow, PROVIDER, Persist, Pick,
         PickKind, Platform, Request, Roots, Titlebar, WindowPlace, WindowRequest, WindowState,
@@ -93,6 +90,16 @@ use {
         time::{Duration, Instant},
     },
 };
+pub use {
+    launch::{Moonframe, View},
+    moonframe_core::{self, Data, ListSource, SharedList},
+    moonframe_providers::{
+        AsyncHostCapability, AsyncNative, Caller, Capabilities, Handle, HostCallLimits,
+        HostCapability, Native, Portable,
+        window_agent::{AgentClient, EditPermission, WindowAgent},
+    },
+    rune, rust_embed,
+};
 
 /// Capabilities a mod reads as `app.capabilities`, by the names of the GPUI
 /// build's features, and this backend's own name.
@@ -111,6 +118,7 @@ const COMPILED: &[(&str, bool)] = &[
     ("chat-ui-nav", cfg!(feature = "chat-ui-nav")),
     ("chat-ui-people", cfg!(feature = "chat-ui-people")),
     ("chat-ui-voice", cfg!(feature = "chat-ui-voice")),
+    ("desktop", cfg!(feature = "desktop")),
     ("docs", true),
     ("forge", true),
     ("git", true),
@@ -200,8 +208,12 @@ pub struct Ui {
     /// one shows or hides lands at once.
     pub(crate) splits_shown: RefCell<HashMap<String, Vec<usize>>>,
     /// The same providers the GPUI app runs, started once Rune has a waker.
+    provider_options: Option<moonframe_providers::ProviderOptions>,
+    #[cfg(feature = "desktop")]
+    desktop: Option<moonframe_providers::desktop::DesktopSession>,
     providers: Option<Providers>,
     events: Option<Receiver<Event>>,
+    pending_event: Option<Event>,
     links: BTreeMap<String, Data>,
     /// How each provider's run stands: `app.providers`.
     run_states: BTreeMap<String, Data>,
@@ -301,6 +313,10 @@ impl Ui {
     /// Does what a mod asked of the app; true when the view has to run.
     fn request(&mut self, from: &str, request: Request, tx: &mut Tx) -> bool {
         match request {
+            #[cfg(feature = "desktop")]
+            Request::Desktop(request) => self.desktop_request(from, request),
+            #[cfg(not(feature = "desktop"))]
+            Request::Desktop(_) => false,
             Request::Devtools(request) => self.source_request(from, request),
             Request::Command(command) => {
                 match command {
@@ -493,76 +509,6 @@ impl Ui {
         }
     }
 
-    /// Shares what providers reported, as `start_providers` does for GPUI.
-    /// True when anything arrived.
-    fn take_events(&mut self) -> bool {
-        let events: Vec<Event> = self
-            .events
-            .as_ref()
-            .map(|events| events.try_iter().collect())
-            .unwrap_or_default();
-        let mut changed = false;
-        let mut captured = false;
-        for event in events {
-            match event {
-                Event::Published { provider, data } => {
-                    self.workspace_mut().set_host(&provider, data);
-                },
-                // The newest there is by now, not what was first sent.
-                Event::Newest { provider, newest } => {
-                    tracing::trace!(target: "moonframe::interaction",
-                        at_us=%moonframe_core::perf::unix_micros(), renderer="rune",
-                        stage="mailbox_drain", provider=%provider.escape_debug());
-                    let Some((data, input)) = newest.take_with_input() else {
-                        continue;
-                    };
-                    if !captured && matches!(data, Data::VirtualList(_)) {
-                        let workspace = self.workspace();
-                        for list in self.lists.borrow_mut().values_mut() {
-                            list.anchor = list.top_anchor(&workspace);
-                        }
-                        captured = true;
-                    }
-                    self.workspace_mut().set_host_input(&provider, data, input);
-                },
-                Event::Link { provider, link } => {
-                    self.links.insert(provider, link.data());
-                    self.workspace_mut()
-                        .set_host("links", Data::Map(self.links.clone()));
-                },
-                Event::Failed { provider, problem } => {
-                    tracing::warn!("provider {provider}: {problem}");
-                    let problem = Error::new(format!("provider failed: {problem}"));
-                    self.workspace_mut().clear_host(&provider, Some(problem));
-                },
-                // Shared only as it changes: a static provider's re-read is no news.
-                Event::State { provider, state } => {
-                    let data = state.data();
-                    // One sent before its folder went comes after the reload
-                    // that forgot it: it stays forgotten.
-                    let found = self.providers.as_ref().is_some_and(|providers| {
-                        providers.discovered().any(|name| name == provider)
-                    });
-                    if found && self.run_states.get(&provider) != Some(&data) {
-                        self.run_states.insert(provider, data);
-                        self.workspace_mut()
-                            .set_host("providers", Data::Map(self.run_states.clone()));
-                    }
-                },
-                // Rune has one main window: a reply goes there, whichever
-                // window's message it answers.
-                Event::Sent {
-                    provider, to, msg, ..
-                } => {
-                    self.workspace_mut()
-                        .send(&format!("{PROVIDER}{provider}"), &to, msg);
-                },
-            }
-            changed = true;
-        }
-        changed
-    }
-
     /// Starts what views now want, and passes on what mods sent providers.
     fn flush_outbox(&mut self) {
         let wanted = self.workspace().wanted_providers();
@@ -673,8 +619,11 @@ fn compiled() -> BTreeMap<String, bool> {
 
 impl Ui {
     fn open(roots: impl Into<Roots>, store: Option<Box<dyn Persist>>) -> Self {
+        moonframe_core::perf::startup::mark("rune_ui_open_start");
         let mut workspace = Workspace::open_for_window(roots, true, store, compiled());
+        moonframe_core::perf::startup::mark("rune_icons_start");
         icons::load_app_folders(workspace.roots());
+        moonframe_core::perf::startup::mark("rune_icons_done");
         workspace.set_host("renderer", Data::from("rune"));
         // Rune's default window has macOS's buttons over its content, and a
         // native frame elsewhere: a view has to leave them room only there.
@@ -695,6 +644,7 @@ impl Ui {
         ui.preview = std::env::var("MOONFRAME_RUNE_GALLERY")
             .ok()
             .filter(|name| !name.is_empty() && name != "1");
+        moonframe_core::perf::startup::mark("rune_ui_open_done");
         ui
     }
 
@@ -717,8 +667,12 @@ impl Ui {
             lists: RefCell::default(),
             panes: HashMap::new(),
             splits_shown: RefCell::default(),
+            provider_options: None,
+            #[cfg(feature = "desktop")]
+            desktop: None,
             providers: None,
             events: None,
+            pending_event: None,
             links: BTreeMap::new(),
             run_states: BTreeMap::new(),
             images: None,
@@ -792,38 +746,6 @@ fn provider_events(provider_wake: Waker) -> (Events, Receiver<Event>) {
     (Arc::new(notify), events)
 }
 
-/// Starts the providers: their events wake the window from their threads.
-fn setup(ui: &mut Ui, waker: Waker) {
-    ui.images = Some(ImageCache::new(Arc::clone(&waker)));
-    ui.waker = Some(Arc::clone(&waker));
-    ui.shared.add_waker(Arc::clone(&waker));
-    // A mod's window draws what the main window's providers said.
-    if let Some(name) = &ui.shows {
-        ui.shared.opening_step(name, "set up");
-        return;
-    }
-    if let Some(handle) = ui.app.clone() {
-        ui.install_agent(move |drain| handle.update_if(drain));
-    }
-    let (notify, events) = provider_events(Arc::clone(&waker));
-    let roots = ui.workspace().roots().clone();
-    let wanted = ui.workspace().wanted_providers();
-    let providers = Providers::start_wanting(
-        roots,
-        paths::builds(),
-        notify,
-        std::mem::take(&mut ui.natives),
-        wanted,
-    );
-    ui.providers = Some(providers);
-    ui.watching = watch::watching(ui, Arc::clone(&waker));
-    ui.events = Some(events);
-    ui.settle = capture_delay();
-    if let Some(delay) = ui.settle {
-        std::thread::sleep(delay);
-    }
-}
-
 /// As for the GPUI `capture` feature: a headless `--snap` runs on a virtual
 /// clock, so it waits for what providers and shells take real time to say.
 fn capture_delay() -> Option<Duration> {
@@ -832,7 +754,11 @@ fn capture_delay() -> Option<Duration> {
 }
 
 fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
+    static FIRST_VIEW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static FIRST_VIEW_DONE: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
     if ui.is_main() {
+        moonframe_core::perf::startup::mark_once(&FIRST_VIEW, "rune_first_view_start");
         moonframe_core::perf::mark("build", "rune");
         ui.shared.system_dark.set(cx.system_dark());
     }
@@ -846,6 +772,7 @@ fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
         ui.shared.drew(name, began.elapsed());
     } else {
         moonframe_core::perf::mark("built", "rune");
+        moonframe_core::perf::startup::mark_once(&FIRST_VIEW_DONE, "rune_first_view_done");
     }
     window
 }
@@ -854,13 +781,20 @@ fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
 /// and were sent, lists to refill, and what mods asked of a host this backend
 /// does not have yet.
 fn poll(ui: &mut Ui, _: f64, tx: &mut Tx) -> bool {
+    static FIRST_POLL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static FIRST_POLL_DONE: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
     if ui.is_main() {
+        moonframe_core::perf::startup::mark_once(&FIRST_POLL, "rune_first_poll_start");
         tracing::trace!(target: "moonframe::interaction",
             at_us=%moonframe_core::perf::unix_micros(), renderer="rune", stage="poll_entry");
     }
     ui.polling.set(true);
     let changed = polled(ui, tx);
     ui.polling.set(false);
+    if ui.is_main() {
+        moonframe_core::perf::startup::mark_once(&FIRST_POLL_DONE, "rune_first_poll_done");
+    }
     changed
 }
 
@@ -899,6 +833,7 @@ fn polled(ui: &mut Ui, tx: &mut Tx) -> bool {
         changed = true;
     }
     changed |= ui.reload_changed();
+    icons::attach_startup_waker(ui.waker.as_ref());
     let icons_version = icons::version();
     if ui.icons_version.replace(icons_version) != icons_version {
         changed = true;
@@ -943,6 +878,9 @@ fn polled(ui: &mut Ui, tx: &mut Tx) -> bool {
             ui.about_replaced = menus::drop_system_about();
         }
         changed |= ui.take_events();
+        if ui.pending_event.is_some() {
+            tx.wake_after(Duration::ZERO);
+        }
     }
     changed |= ui.terminal_changed();
     // What a shell said before it ended reaches its tab before the tab

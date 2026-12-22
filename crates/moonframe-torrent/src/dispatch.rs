@@ -18,6 +18,8 @@ impl Provider {
             "set_category",
             "remove",
             "manage",
+            "options",
+            "queue",
         ] {
             let Some(value) = message.get_mut(key) else {
                 continue;
@@ -45,13 +47,11 @@ impl Provider {
     pub(crate) fn visible_hashes(&self, only_checked: bool) -> std::collections::BTreeSet<String> {
         let mut built = self.built.borrow_mut();
         built.update(&self.data);
+        let filter = crate::view::Filter::new(&self.data, &self.choice);
         built
             .torrents()
             .iter()
-            .filter(|row| {
-                (!only_checked || self.checked.contains(&row.hash))
-                    && crate::view::shown(&self.data, &self.choice, row)
-            })
+            .filter(|row| (!only_checked || self.checked.contains(&row.hash)) && filter.shows(row))
             .map(|row| row.hash.clone())
             .collect()
     }

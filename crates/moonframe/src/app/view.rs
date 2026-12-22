@@ -24,6 +24,14 @@ impl Render for MoonframeApp {
         crate::frame_log::schedule(window, cx);
         moonframe_core::perf::mark("build", "gpui");
         let started = std::time::Instant::now();
+        if let Some(created) = self.first_frame.take() {
+            // An event-loop milestone, not proof the compositor displayed
+            // pixels or that the app's first provider has answered.
+            window.on_next_frame(move |_, _| {
+                tracing::debug!(target: "moonframe::perf", wait = ?started.duration_since(created),
+                    render_to_callback = ?started.elapsed(), "first frame callback");
+            });
+        }
         let gallery_open = self.gallery.is_some_and(|gallery| {
             cx.windows()
                 .iter()
@@ -158,6 +166,8 @@ impl Render for MoonframeApp {
                 .is_some_and(|(shown, ..)| shown == id);
             toast(message.clone(), notice, cx)
         });
+        let (pages, retry_browsers) = self.browsers.pages();
+        self.browsers.schedule_retry(retry_browsers, window, cx);
         let theme = cx.theme();
         // Its keys and actions are the window's view's (`MainWindow`), which
         // the host views drawn over it are inside too.
@@ -201,7 +211,7 @@ impl Render for MoonframeApp {
             .children(problems)
             .children(layers)
             .children(toast)
-            .child(crate::browser::presenter(self.browsers.pages()))
+            .child(crate::browser::presenter(pages))
             .child(crate::video::sweep())
     }
 }

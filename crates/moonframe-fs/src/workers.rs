@@ -331,6 +331,8 @@ pub(super) struct Runtime {
     pub(super) services: Option<crate::FileServices>,
     pub(super) moves: crate::ClipboardMoves,
     pub(super) board: Option<Box<dyn crate::FileClipboard>>,
+    #[cfg(all(feature = "desktop", unix))]
+    pub(super) folders: Option<crate::FolderCollections>,
 }
 
 impl Native for Runtime {
@@ -342,6 +344,8 @@ impl Native for Runtime {
         let board = self.board.take();
         let moves = self.moves.clone();
         let services = self.services;
+        #[cfg(all(feature = "desktop", unix))]
+        let folders = self.folders.take();
         thread::Builder::new()
             .name("fs-coordinator".into())
             .spawn(move || {
@@ -349,6 +353,8 @@ impl Native for Runtime {
                 provider.exchange.board = board;
                 provider.exchange.moved = moves;
                 provider.desktop.services = services;
+                #[cfg(all(feature = "desktop", unix))]
+                provider.folders.install(folders);
                 if let Some(images) = images {
                     provider.viewport.configure(images, tx.clone());
                 }

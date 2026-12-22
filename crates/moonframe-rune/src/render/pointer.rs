@@ -50,8 +50,8 @@ fn travel(drag: &Drag) -> Travel {
 }
 
 impl<'w> Painter<'w> {
-    /// `element` with `pointer`'s listeners and cursor. `carry`, `accept`,
-    /// `drop` and `gestures` are not on this backend yet.
+    /// `element` with `pointer`'s listeners and cursor.
+    /// `drop` and `accept` route through separate native and local handlers.
     pub(super) fn pointered(&self, element: El, pointer: &Pointer, place: &Place<'w>) -> El {
         // Trackpad rotation, smart zoom and swipes: Rune hears none of them.
         if !pointer.gestures.is_empty() {
@@ -151,9 +151,16 @@ impl<'w> Painter<'w> {
             element
         };
         let element = if pointer.drop.is_some() {
+            #[cfg(feature = "desktop")]
+            let target = pointer.desktop_drop_target(self.ws, &owner);
             let (dropping, owner, to) = (pointer.clone(), owner.clone(), to.clone());
             element.on_drop_files(
                 move |ui: &mut Ui, files: &[std::path::PathBuf], tx: &mut Tx| {
+                    #[cfg(feature = "desktop")]
+                    if let Some((generation, command)) = &target {
+                        ui.desktop_drop(&owner, *generation, command, files);
+                        return;
+                    }
                     let point = tx.drop_point();
                     let fraction = |at: f32, size: f32| {
                         if size > 0. {

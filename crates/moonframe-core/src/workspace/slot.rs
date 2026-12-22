@@ -5,6 +5,18 @@ use {
     std::{fs, hash::BuildHasher},
 };
 
+// keep-sorted start
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod replay;
+mod revisions;
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests;
+// keep-sorted end
+
+pub(super) use revisions::Revisions;
+
 impl Slot {
     /// Stable across draws. A new slot has a fresh key even for the same owner.
     pub(crate) fn action_lifetime(&self, owner: &str) -> u64 {
@@ -12,7 +24,11 @@ impl Slot {
     }
 
     pub(crate) fn action_revision(&self, owner: &str) -> String {
-        let stamp = self.action_key.hash_one((owner, self.loads, self.draws));
+        self.revision_at(owner, self.loads, self.draws)
+    }
+
+    pub(super) fn revision_at(&self, owner: &str, loads: u64, draws: u64) -> String {
+        let stamp = self.action_key.hash_one((owner, loads, draws));
         format!("{stamp:016x}")
     }
 
@@ -204,6 +220,9 @@ impl Slot {
                 });
                 self.load_error = None;
                 self.update_error = lost;
+                if let Some(history) = &mut self.history {
+                    history.reloaded(self.module.as_ref().and_then(|m| m.state().ok()));
+                }
             },
             Err(error) => {
                 if self.module.is_none() {
@@ -294,6 +313,13 @@ impl Slot {
         if let (Some(history), Some(started)) = (&mut self.history, started)
             && !matches!(&result, Ok((crate::module::ListRefresh::Unchanged, _)))
         {
+            history.chain.draw(
+                self.loads,
+                self.draws + 1,
+                &ViewCause::Rows,
+                result.is_ok(),
+                versions,
+            );
             history.record(
                 started,
                 ViewWork::Draw(ViewCause::Rows),
@@ -309,6 +335,9 @@ impl Slot {
                     ..
                 } = &refresh
                 {
+                    if let Some(drawn) = &mut self.drawn {
+                        drawn.revisions = Revisions::fresh(self.loads, versions);
+                    }
                     self.cause = Some(ViewCause::Rows);
                     self.draws += 1;
                     if *evaluated_lua && reads != self.reads {
@@ -348,8 +377,20 @@ impl Slot {
             return false;
         }
         let Some(cause) = self.invalidation(style, versions, window) else {
+            if let Some(drawn) = &mut self.drawn {
+                drawn.revisions.refresh_appearance(versions);
+            }
             return false;
         };
+        if let Some(history) = &mut self.history
+            && history.has_pending_updates()
+        {
+            if let Some(Ok(state)) = self.module.as_ref().map(Module::state) {
+                history.observe_state(&state);
+            } else {
+                history.lost_state();
+            }
+        }
         let started = self.history.as_ref().map(|_| Instant::now());
         self.dirty = None;
         let scoped;
@@ -378,7 +419,11 @@ impl Slot {
             ))
         }) {
             Ok((rules, (view, problems, reads))) => {
-                self.rollback = None;
+                if self.rollback.take().is_some() || self.desktop_preview.load == 0 {
+                    self.stop_desktop_preview();
+                    self.desktop_preview.load = self.loads;
+                }
+                let revisions = self.rendered_revisions(&view, &rules, &cause, style, versions);
                 self.draws += 1;
                 self.reads = reads.clone();
                 self.rules = self.scoped.clone();
@@ -387,6 +432,7 @@ impl Slot {
                 self.apply_problems(problems);
                 self.view_error = None;
                 self.drawn = Some(Drawn {
+                    revisions,
                     style_generation: style,
                     stamp: versions.stamp(&reads),
                     window,
@@ -411,6 +457,13 @@ impl Slot {
             },
         }
         if let (Some(history), Some(started)) = (&mut self.history, started) {
+            history.chain.draw(
+                self.loads,
+                self.draws,
+                &cause,
+                self.view_error.is_none(),
+                versions,
+            );
             history.record(
                 started,
                 ViewWork::Draw(cause.clone()),

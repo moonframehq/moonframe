@@ -24,6 +24,18 @@ pub fn system_load() -> Result<Value, String> {
     serde_json::from_str(&text).map_err(|e| e.to_string())
 }
 
+/// A raw JSON string call to a capability listed in this provider's manifest.
+pub(crate) fn host_call_raw(capability: &str, method: &str, args: &str) -> Result<String, String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        raw::host_call(capability, method, args)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        crate::native::host_call(capability, method, args)
+    }
+}
+
 /// A serde JSON call to a capability listed in this provider's manifest.
 pub fn host_call<T: serde::Serialize + ?Sized, U: serde::de::DeserializeOwned>(
     capability: &str,
@@ -31,9 +43,6 @@ pub fn host_call<T: serde::Serialize + ?Sized, U: serde::de::DeserializeOwned>(
     args: &T,
 ) -> Result<U, String> {
     let args = serde_json::to_string(args).map_err(|e| e.to_string())?;
-    #[cfg(target_arch = "wasm32")]
-    let result = raw::host_call(capability, method, &args)?;
-    #[cfg(not(target_arch = "wasm32"))]
-    let result = crate::native::host_call(capability, method, &args)?;
+    let result = host_call_raw(capability, method, &args)?;
     serde_json::from_str(&result).map_err(|e| e.to_string())
 }

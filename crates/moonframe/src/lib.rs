@@ -68,6 +68,8 @@ mod history;
 mod host_menus;
 mod hosted;
 mod hotkeys;
+#[cfg(feature = "html")]
+mod html;
 mod init;
 mod input;
 mod inspect;
@@ -143,10 +145,12 @@ mod zoom;
     feature = "capture",
     feature = "markdown"
 ))]
-use studio_window::{edit, review};
+use studio_window::{edit, journey, review};
 
 #[cfg(feature = "tokio")]
 pub use moonframe_providers::AsyncHostCapability;
+#[cfg(feature = "desktop")]
+pub use moonframe_providers::desktop::{DesktopBinding, DesktopCapabilities};
 #[cfg(feature = "tokio")]
 pub use moonframe_providers::{AsyncNative, on_runtime, runtime, tokio};
 /// What an app needs to answer dictation itself ([`Moonframe::speech_engine`]).
@@ -156,6 +160,7 @@ pub use moonframe_speech::{Cancel as SpeechCancel, SpeechEngine};
 pub use render_entry::{ElementBounds, RenderedEntry, render_entry};
 pub use {
     app::open_main_window,
+    browser::{WebDocumentPages, WebDocumentSlot, WebDocumentView},
     gpui_kit,
     host_menus::refresh_menus,
     hosted::{HostView, Messenger, ViewInit},
@@ -178,7 +183,7 @@ pub use {
 
 // Packages, the app's folders, updates and bundles: GPUI-free, in
 // crates/moonframe-packages, used here under their old module names.
-pub(crate) use moonframe_packages::{APP_ID, IDENTITY, Identity, identity};
+pub(crate) use moonframe_packages::{IDENTITY, Identity, identity};
 use {
     moonframe_packages::{bundle, packages, paths, update},
     std::sync::{

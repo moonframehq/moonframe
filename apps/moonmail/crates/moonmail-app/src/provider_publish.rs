@@ -71,6 +71,9 @@ impl Mail {
             "font_families":self.font_families,"font_preview_url":self.font_preview_url,
             "discovery":self.discovery,"discovering":self.discovery_job.is_some(),"discovery_error":self.discovery_error,
         });
+        snapshot["font_preview_revision"] = json!(self.font_preview_revision);
+        snapshot["platform"] = json!(std::env::consts::OS);
+        snapshot["web_view"] = json!(crate::reader_backend::WEB_VIEW);
         if !self.calendar_slot.has_provider() {
             self.calendar_slot.with(|cal| {
                 snapshot["calendar"] = json!(cal.view);
@@ -116,7 +119,8 @@ impl Mail {
         // Outbox messages that still wait for an explicit Send.
         let mut held_back = serde_json::Map::new();
         let mut held_messages = serde_json::Map::new();
-        for account in Account::load_all(&self.root)? {
+        let accounts = Account::load_all(&self.root)?;
+        for account in &accounts {
             if account.read_only {
                 held_back.insert(
                     account.email.clone(),
@@ -155,7 +159,6 @@ impl Mail {
             }
         }
         if let Some(rows) = snapshot["outbox"].as_array_mut() {
-            let accounts = Account::load_all(&self.root)?;
             for row in rows {
                 row["can_verify"] = json!(
                     row["state"] == "sent"
@@ -172,8 +175,16 @@ impl Mail {
             }
         }
         snapshot["outbox_more"] = json!(outbox.next.is_some());
+        static KEYMAP_SNAPSHOT: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+        snapshot["keymap"] = KEYMAP_SNAPSHOT
+            .get_or_init(|| {
+                json!(moonmail_core::keymap::snapshot(
+                    moonmail_core::keymap::Platform::current()
+                ))
+            })
+            .clone();
         laps.lap("inbox+outbox rows");
-        self.outside_snapshot(&mut snapshot)?;
+        self.outside_snapshot(&mut snapshot, &accounts, &mailboxes)?;
         self.sender_snapshot(&mut snapshot)?;
         self.certificates.snapshot(&mut snapshot);
         laps.lap("outside+sender");
@@ -194,9 +205,18 @@ impl Mail {
                 && let Some(role @ (MailboxRole::Trash | MailboxRole::Junk)) = folder.role
                 && archive.role_mailbox(&folder.account, role).ok() == Some(folder.id)
                 && (folder.epoch > 0
-                    || Account::load_for(&self.root, &folder.account)?
-                        .is_some_and(|a| a.transport == moonmail_network::Transport::Jmap)
-                        && archive.is_jmap_folder(folder.id)?)
+                    || (accounts.iter().any(|a| {
+                        a.email == folder.account
+                            && a.transport == moonmail_network::Transport::Jmap
+                    }) && archive.is_jmap_folder(folder.id)?)
+                    || (accounts.iter().any(|a| {
+                        a.email == folder.account
+                            && a.transport == moonmail_network::Transport::GmailRest
+                    }) && archive.is_gmail_rest_folder(folder.id)?)
+                    || (accounts.iter().any(|a| {
+                        a.email == folder.account
+                            && a.transport == moonmail_network::Transport::Graph
+                    }) && archive.is_graph_folder(folder.id)?))
             {
                 let (upper, selected_uid) = archive.deletion_bounds(
                     folder.id,
@@ -220,7 +240,8 @@ impl Mail {
         self.history_snapshot(&mut snapshot);
         laps.lap("junk+toolbar+history");
         self.rule_snapshot(&mut snapshot)?;
-        laps.lap("rules");
+        self.hook_snapshot(&mut snapshot)?;
+        laps.lap("rules+hooks");
         self.partition_snapshot(&mut snapshot)?;
         laps.lap("partitions");
         snapshot["columns_key"] = json!(serde_json::to_string(&self.preferences.columns)?);

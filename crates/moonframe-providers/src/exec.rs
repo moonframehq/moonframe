@@ -229,6 +229,7 @@ impl Reply {
                 from: String::new(),
                 data,
                 origin: None,
+                desktop_event: None,
             })
             .is_ok()
     }

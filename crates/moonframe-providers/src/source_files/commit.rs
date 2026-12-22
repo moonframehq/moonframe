@@ -1,6 +1,14 @@
 //! A move-aside conditional replacement, as in moonframe-docs. Here even
 //! restoration must be exclusive. A swap followed by an unconditional
 //! swap back can displace a second writer racing the rollback.
+
+#[cfg(any(windows, test))]
+mod windows;
+
+#[cfg(windows)]
+pub(super) use windows::run;
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use {
     crate::{
         source_files::{CommitError, files},
@@ -20,10 +28,14 @@ use {
     },
 };
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 const MODULE: &str = "main.luau";
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 const CANDIDATE: &str = "approved";
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 const PREVIOUS: &str = "previous";
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn run(app: &Path, owner: &str, patch: ApprovedPatch) -> Result<(), CommitError> {
     if owner != patch.owner() {
         return Err(CommitError::Denied);
@@ -48,6 +60,7 @@ pub(super) fn run(app: &Path, owner: &str, patch: ApprovedPatch) -> Result<(), C
     Pending::stage(folder, name, before, after)?.publish(app, owner)
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn directory(parent: &OwnedFd, name: &OsStr) -> Result<OwnedFd, CommitError> {
     fs::openat(
         parent,
@@ -60,6 +73,7 @@ fn directory(parent: &OwnedFd, name: &OsStr) -> Result<OwnedFd, CommitError> {
 
 // The host selects a private tree. Pin every component through the module,
 // so a symlink in a disposable copy cannot lead back into the checkout.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn destination(app: &Path, owner: &str) -> Result<OwnedFd, CommitError> {
     let temp = std::env::temp_dir()
         .canonicalize()
@@ -98,6 +112,7 @@ fn destination(app: &Path, owner: &str) -> Result<OwnedFd, CommitError> {
     directory(&mods, OsStr::new(owner))
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn read(folder: &OwnedFd, name: &str) -> Result<String, CommitError> {
     let file = fs::openat(
         folder,
@@ -116,6 +131,7 @@ fn read(folder: &OwnedFd, name: &str) -> Result<String, CommitError> {
     files::read_text(File::from(file)).map_err(|_| CommitError::Conflict)
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn exclusive(from: &OwnedFd, name: &str, to: &OwnedFd, dest: &str) -> Result<(), CommitError> {
     fs::renameat_with(from, name, to, dest, RenameFlags::NOREPLACE).map_err(|error| match error {
         Errno::EXIST | Errno::NOENT => CommitError::Conflict,
@@ -124,6 +140,7 @@ fn exclusive(from: &OwnedFd, name: &str, to: &OwnedFd, dest: &str) -> Result<(),
     })
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 struct Pending {
     target: String,
     folder: OwnedFd,
@@ -132,6 +149,7 @@ struct Pending {
     after: String,
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 impl Pending {
     fn stage(
         folder: OwnedFd,
@@ -197,6 +215,6 @@ impl Pending {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 #[allow(clippy::unwrap_used)]
 mod tests;

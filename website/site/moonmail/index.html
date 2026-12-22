@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moonmail · Local-first mail built on Moonframe</title>
+<meta name="description" content="A multi-platform, local-first mail and calendar client built on Moonframe for GPUI and Rune, with Correspondence, JMAP &amp; IMAP, wildcard *@domain identities, Message Safety header inspection, and built-in agents.">
+<link rel="canonical" href="https://moonframe.dev/moonmail/">
+<meta name="theme-color" content="#f8f2e4">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Moonframe">
+<meta property="og:url" content="https://moonframe.dev/moonmail/">
+<meta property="og:title" content="Moonmail · Local-first mail built on Moonframe">
+<meta property="og:description" content="Local-first mail and calendars with Correspondence, native JMAP &amp; IMAP, wildcard *@domain identities, Message Safety header checks, and built-in ACP &amp; MCP agents.">
+<meta property="og:image" content="https://moonframe.dev/moonmail/send-approval.jpg">
+<meta property="og:image:alt" content="Moonmail desktop window with Correspondence, message reader, and human-in-the-loop Send approval card">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/img/moonmail-icon.png">
+<link rel="stylesheet" href="/apps/collection.css">
+<link rel="stylesheet" href="moonmail.css">
+<body>
+<header class="mast">
+  <span>Flagship · Moonmail</span>
+  <a class="brand" href="/"><img src="/img/icon.png" alt="" width="28" height="28">Moonframe</a>
+  <a class="repo" aria-label="GitHub" href="https://github.com/moonframehq/moonframe/tree/main/apps/moonmail"><span class="mark" aria-hidden="true"></span><span class="repo-name">GitHub</span></a>
+</header>
+<nav class="mast-nav" aria-label="Primary">
+  <a href="/apps/">All apps</a>
+  <a href="#features">Features</a>
+  <a href="#security">Security</a>
+  <a href="#install">Build &amp; Run</a>
+  <span class="div" aria-hidden="true"></span>
+  <a href="/vision/">Vision</a>
+  <a href="/docs/">Docs</a>
+</nav>
+<main>
+<section class="hero">
+  <div class="intro">
+    <p class="label">Moonframe flagship &nbsp; / &nbsp; Local-first mail</p>
+    <h1>Moonmail</h1>
+    <p class="deck">A local-first mail and calendar client built around Correspondence, native JMAP &amp; IMAP, Message Safety, and built-in agents.</p>
+    <div class="actions"><a class="button" href="#install">Try Moonmail ↓</a><a href="tour.mp4" id="watch">▶ Watch 1:41</a></div>
+    <small>Built on Moonframe &nbsp; · &nbsp; GPUI &amp; Rune &nbsp; · &nbsp; Multi-platform</small>
+    <div class="pills">
+      <span>JMAP &amp; IMAP/SMTP</span>
+      <span>*@domain.example</span>
+      <span>Calendars</span>
+      <span>Message Safety</span>
+      <span>ACP &amp; MCP Agents</span>
+    </div>
+  </div>
+  <figure>
+    <a class="frame" href="send-approval.jpg"><img src="send-approval.jpg" alt="Moonmail with Correspondence, message reader, and human-in-the-loop Send approval card" fetchpriority="high"></a>
+    <img class="seal" src="/apps/seal.svg" alt="">
+    <figcaption>
+      <span class="label">Fig. 01</span>
+      <a href="send-approval.jpg" data-alt="Moonmail with Correspondence, message reader, and human-in-the-loop Send approval card" aria-current="true">Agent &amp; Send Card</a>
+      <a href="layouts-settings.jpg" data-alt="Settings Appearance showing MailMate, Mail.app and Moonmail window layouts, Left and Top message lists, and three app icons">Layouts</a>
+      <a href="accounts-wildcard.jpg" data-alt="Settings Internet Accounts showing Fastmail JMAP with wildcard *@domain.example address pattern and Studio IMAP">JMAP &amp; *@domain</a>
+      <a href="mailmate-correspondence.jpg" data-alt="MailMate-style top message list above the pinned Correspondence pane and reader">Correspondence</a>
+      <a href="calendar-assistant.jpg" data-alt="Built-in December 2026 Calendar beside the schedule-aware Assistant panel">Calendars</a>
+      <a href="safety-verified.png" data-alt="Message Safety inspector verifying DMARC, DKIM, SPF, TLS 1.3, BIMI and raw authentication headers">Message Safety</a>
+      <a href="activity-log.jpg" data-alt="Agent activity audit log listing every read and write tool call">Activity Log</a>
+    </figcaption>
+  </figure>
+</section>
+
+<section id="features" aria-label="Features">
+  <div>
+    <span class="label">§ I</span>
+    <h3>Multi-layout &amp; Correspondence</h3>
+    <p>Switch instantly between MailMate, Mail.app, and Moonmail layouts (⌘1–⌘3) with independent Left or Top message lists (⇧⌘L). Correspondence shows every past exchange with a sender separately from the reply thread, paired with fast local structured search.</p>
+  </div>
+  <div>
+    <span class="label">§ II</span>
+    <h3>JMAP, IMAP, wildcards &amp; calendars</h3>
+    <p>Connect up to 32 accounts over native JMAP (Fastmail, Stalwart) or IMAP/SMTP (Gmail, iCloud, Microsoft, custom servers), with wildcard <code>*@domain.example</code> patterns that reply from the exact matching address. Browse Day, Week, Month, and Year calendars via CalDAV, Google Calendar, Work IQ, and local folders.</p>
+  </div>
+  <div>
+    <span class="label">§ III</span>
+    <h3>Built-in ACP &amp; MCP agents</h3>
+    <p>Press ⌘J to run Claude, Codex, OpenCode, pi, or Gemini over ACP beside your mail or calendar, or connect any external agent through stdio <code>moonmail mcp</code> and <code>moonmail agent</code>. Writes ask first, sends always wait for your click, and every call is logged.</p>
+  </div>
+</section>
+
+<section id="security" aria-label="Message safety, mail headers and encryption">
+  <div class="sec-intro">
+    <div>
+      <span class="label">§ IV &nbsp; / &nbsp; Headers, routing &amp; encryption</span>
+      <h2>Message Safety &amp; mail headers</h2>
+    </div>
+    <p>Every incoming message is checked against its authentication headers, SMTP delivery hops, TLS transport, and cryptographic signatures—with raw headers, route traces, S/MIME certificates, and OpenPGP controls one click away.</p>
+  </div>
+
+  <div class="safety-grid">
+    <article class="shot">
+      <a class="shot-frame" href="safety-verified.png" data-zoom="Message Safety showing Authenticated and Encrypted status with DMARC, DKIM, SPF, TLS 1.3 and BIMI checks plus raw headers">
+        <img src="safety-verified.png" alt="Message Safety showing Authenticated and Encrypted status with DMARC, DKIM, SPF, TLS 1.3 and BIMI checks plus raw headers" loading="lazy">
+      </a>
+      <div>
+        <span class="label">Authentication &amp; headers</span>
+        <h3>DMARC, DKIM, SPF &amp; Raw Headers</h3>
+        <p>Verifies <code>Header From</code> alignment (<code>p=reject</code>), DKIM selectors, authorized SPF hosts, ARC chains, and BIMI certificates—with full raw header inspection and copyable safety reports.</p>
+      </div>
+    </article>
+
+    <article class="shot">
+      <a class="shot-frame" href="safety-route.png" data-zoom="Message Safety Route and Gates tab tracing two SMTP hops with TLS versions, rDNS match and stamped Authentication-Results">
+        <img src="safety-route.png" alt="Message Safety Route and Gates tab tracing two SMTP hops with TLS versions, rDNS match and stamped Authentication-Results" loading="lazy">
+      </a>
+      <div>
+        <span class="label">Delivery trace</span>
+        <h3>Route &amp; Host Gates</h3>
+        <p>Traces each SMTP hop from origin sender MTA to your receiving boundary, highlighting TLS versions (<code>TLSv1.3</code> vs. older <code>TLSv1.2</code>), rDNS matches, ARC sealing, and transit timing.</p>
+      </div>
+    </article>
+
+    <article class="shot">
+      <a class="shot-frame" href="safety-unsafe.png" data-zoom="Message Safety Do Not Trust alert flagging failed DMARC, DKIM, SPF, plaintext SMTP hop, deceptive links and Reply-To mismatch">
+        <img src="safety-unsafe.png" alt="Message Safety Do Not Trust alert flagging failed DMARC, DKIM, SPF, plaintext SMTP hop, deceptive links and Reply-To mismatch" loading="lazy">
+      </a>
+      <div>
+        <span class="label">Spoofing &amp; phishing</span>
+        <h3>Do Not Trust warnings</h3>
+        <p>Flags failed DMARC, broken DKIM hashes, unauthorized SPF senders, unencrypted plaintext hops, deceptive mismatched links, and Reply-To spoofing before you trust or reply.</p>
+      </div>
+    </article>
+  </div>
+
+  <div class="safety-grid">
+    <article class="shot wide">
+      <a class="shot-frame" href="safety-reader.png" data-zoom="Mail reader showing Verified DMARC pill in the message header bar with remote images blocked by default">
+        <img src="safety-reader.png" alt="Mail reader showing Verified DMARC pill in the message header bar with remote images blocked by default" loading="lazy">
+      </a>
+      <div>
+        <span class="label">Reader guardrails</span>
+        <h3>Inline verdict &amp; blocked trackers</h3>
+        <p>Every message header shows its live safety verdict beside Raw, Source, and Links inspection—while remote images stay blocked by default so tracking pixels never fire.</p>
+      </div>
+    </article>
+
+    <article class="shot wide">
+      <a class="shot-frame" href="security-details.png" data-zoom="Mail reader showing S/MIME signature verification with certificate subject, issuer, serial, validity dates and SHA-256 fingerprint">
+        <img src="security-details.png" alt="Mail reader showing S/MIME signature verification with certificate subject, issuer, serial, validity dates and SHA-256 fingerprint" loading="lazy">
+      </a>
+      <div>
+        <span class="label">S/MIME &amp; OpenPGP</span>
+        <h3>Cryptographic signature details</h3>
+        <p>Verifies S/MIME (<code>smime.p7m</code>) and PGP/MIME signatures inline, exposing the signer’s certificate chain, issuer, serial number, validity window, and SHA-256 fingerprint.</p>
+      </div>
+    </article>
+
+    <article class="shot wide">
+      <a class="shot-frame" href="security-compose.png" data-zoom="Moonmail composer with OpenPGP Sign and Encrypt toggles and local file attachments">
+        <img src="security-compose.png" alt="Moonmail composer with OpenPGP Sign and Encrypt toggles and local file attachments" loading="lazy">
+      </a>
+      <div>
+        <span class="label">End-to-end compose</span>
+        <h3>Sign &amp; encrypt outgoing mail</h3>
+        <p>Toggle OpenPGP or S/MIME signing and encryption per draft—or configure automatic sender/recipient security rules (including <code>*@domain</code> wildcards)—inside separate composer windows.</p>
+      </div>
+    </article>
+  </div>
+</section>
+
+<section class="band-moonframe" aria-label="Built on Moonframe">
+  <div>
+    <span class="label">Built on Moonframe</span>
+    <h2>Native GPU desktop on GPUI &amp; Rune</h2>
+  </div>
+  <div class="specs">
+    <div><strong>Dual renderers</strong><span>Runs on GPUI by default with Rune native GPU renderer support, built for multi-platform desktop speed.</span></div>
+    <div><strong>Make it yours</strong><span>Restyle in Settings or click ✨ to inspect an element and ask a coding agent to customize Moonmail while it runs.</span></div>
+    <div><strong>Archives &amp; privacy</strong><span>Original MIME kept byte-for-byte, durable outbox, Scramble Mode, Live Maildir with <code>mutt</code>/<code>mbsync</code>, and read-only <code>msgvault</code> mirror.</span></div>
+  </div>
+</section>
+
+<section id="install">
+  <div>
+    <h2>Get Moonmail</h2>
+    <p>Your archive stays on your machine. Installed builds check GitHub releases for verified updates automatically across macOS, Windows, and Linux.</p>
+    <p>Assistant chats run over ACP via Sheprd’s <code>herdr-acp</code>; outside agents get the exact same tools through stdio <code>moonmail mcp</code> or <code>moonmail agent</code>.</p>
+    <a href="https://github.com/moonframehq/moonmail/releases">Release notes &amp; checksums ↗</a>
+  </div>
+  <div class="systems">
+    <section>
+      <h3>macOS</h3>
+      <a href="https://github.com/moonframehq/moonmail/releases/download/v0.1.0/Moonmail-0.1.0-universal-apple-darwin.dmg">Download .dmg ↓</a>
+      <p>Open the disk image and drag Moonmail to Applications. Checks for updates automatically.</p>
+    </section>
+    <section>
+      <h3>Windows</h3>
+      <span><a href="https://github.com/moonframehq/moonmail/releases/download/v0.1.0/Moonmail-0.1.0-x86_64-pc-windows-msvc-setup.exe">Installer (.exe) ↓</a> ·
+      <a href="https://github.com/moonframehq/moonmail/releases/download/v0.1.0/Moonmail-0.1.0-x86_64-pc-windows-msvc.zip">Portable .zip ↓</a></span>
+      <p>Run the installer (no admin required), or extract the zip and open <code>moonmail.exe</code>.</p>
+    </section>
+    <section>
+      <h3>Linux</h3>
+      <span><a href="https://github.com/moonframehq/moonmail/releases/download/v0.1.0/Moonmail-0.1.0-x86_64-unknown-linux-gnu.tar.gz">x86-64 (.tar.gz) ↓</a> ·
+      <a href="https://github.com/moonframehq/moonmail/releases/download/v0.1.0/Moonmail-0.1.0-aarch64-unknown-linux-gnu.tar.gz">ARM64 (.tar.gz) ↓</a></span>
+      <p>Unpack the archive and run <code>bin/moonmail</code> inside it.</p>
+    </section>
+    <section>
+      <h3>From source &amp; demo</h3>
+      <a href="https://github.com/moonframehq/moonframe/tree/main/apps/moonmail">Moonmail guide ↗</a>
+      <p>Launch the 72-message synthetic demo with zero credentials, or connect Claude Code / Codex over stdio MCP.</p>
+      <code>cd apps/moonmail &amp;&amp; just demo</code>
+    </section>
+  </div>
+</section>
+
+<dialog aria-label="Moonmail tour">
+  <button class="close" type="button">Close ×</button>
+  <div class="media"></div>
+  <div class="steps">
+    <button type="button" class="previous">← Previous</button>
+    <span aria-live="polite"></span>
+    <button type="button" class="next">Next →</button>
+  </div>
+</dialog>
+</main>
+<footer>
+  <a href="/">Built with Moonframe ↗</a>
+  <a href="/apps/">Browse all apps →</a>
+</footer>
+<script defer src="/apps/gallery.js"></script>
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  const dialog = document.querySelector("dialog");
+  const media = dialog?.querySelector(".media");
+  const steps = dialog?.querySelector(".steps");
+  document.querySelectorAll(".shot-frame").forEach(link => {
+    link.addEventListener("click", event => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      const img = document.createElement("img");
+      img.src = link.href;
+      img.alt = link.dataset.zoom || "";
+      steps.hidden = true;
+      media.replaceChildren(img);
+      dialog.showModal();
+    });
+  });
+});
+</script>
+</body>
+</html>

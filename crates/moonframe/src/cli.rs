@@ -165,7 +165,9 @@ pub(crate) fn framed(chrome: Chrome) -> WindowOptions {
     let hidden = chrome.titlebar == Titlebar::Hidden;
     WindowOptions {
         titlebar: Some(TitlebarOptions {
-            title: None,
+            // macOS names windows in the menu bar; taskbars and window
+            // switchers elsewhere read it from each window.
+            title: (!cfg!(target_os = "macos")).then(|| crate::title().into()),
             appears_transparent: hidden,
             traffic_light_position: chrome
                 .traffic_lights
@@ -187,6 +189,13 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
     // The app's own options, before logging, the lock or any state: they
     // may choose where those go. The rest is Moonframe's to read.
     let argv = std::env::args().skip(1).collect();
+    let (argv, agent_config) = match crate::launch::agent::parse_cli(argv) {
+        Ok(parsed) => parsed,
+        Err(message) => {
+            eprintln!("{message}");
+            return ExitCode::from(2);
+        },
+    };
     let argv = match crate::launch::take_options(&mut launch, argv) {
         Ok(argv) => argv,
         Err(message) => {
@@ -283,6 +292,10 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             return ExitCode::from(2);
         },
     };
+    if agent_config.is_some() && !args.opens_window() {
+        eprintln!("{name}: --agent requires opening a window");
+        return ExitCode::from(2);
+    }
     if cfg!(feature = "studio")
         && let Some(Command::Init(words)) = &args.command
     {
@@ -471,11 +484,23 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
     // An app that runs once: a second launch hands over and quits (unless
     // it did so already, early: `Moonframe::hand_over_if_running`).
     if launch.single_instance
+        && agent_config.is_none()
         && let Some(user) = &folders.user
         && let Some(code) =
             crate::instance::claim_or_hand_over(user, folders.profile.as_deref(), links.clone())
     {
         return code;
+    }
+    if let Some(config) = agent_config
+        && launch.capture.is_none()
+    {
+        match crate::launch::agent::attach(config) {
+            Ok(agent) => launch.capture = Some(crate::launch::InitialCapture::Agent(agent)),
+            Err(message) => {
+                eprintln!("{name}: {message}");
+                return ExitCode::from(2);
+            },
+        }
     }
     let application =
         gpui_kit::application().with_assets(crate::assets::Assets::new(launch.assets));
@@ -527,6 +552,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             cx.theme().is_dark(),
             persist,
         );
+        workspace.set_visible_mods_only(launch.visible_mods_only);
         workspace.set_host("renderer", moonframe_core::Data::from("gpui"));
         if let Some(report) = &launch.providers.on_entry_status {
             workspace.on_entry_status(report.clone());

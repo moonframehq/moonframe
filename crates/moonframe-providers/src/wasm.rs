@@ -132,6 +132,7 @@ fn serve(context: &Context, started: &mut bool) -> Result<(), String> {
     let guards_http = context.builtin.guards_http;
     let guards_tcp = context.builtin.guards_tcp;
     let guards_exec = context.builtin.guards_exec;
+    let guards_desktop = context.builtin.guards_desktop;
     loop {
         if context.stopped() {
             hand_on(&mut store);
@@ -160,6 +161,17 @@ fn serve(context: &Context, started: &mut bool) -> Result<(), String> {
             },
             Ok(message) if guards_exec && crate::exec_access::forged(&message) => {
                 tracing::warn!(provider = %context.name, from = %message.from, "dropped a mod's message shaped as an exec answer");
+                continue;
+            },
+            Ok(message) if guards_desktop && crate::capability::forged_desktop_event(&message) => {
+                tracing::warn!(provider = %context.name, from = %message.from, "dropped a mod's message shaped as a desktop_event");
+                continue;
+            },
+            Ok(message)
+                if guards_desktop
+                    && crate::capability::stale_desktop_event(&message, context.instance_epoch) =>
+            {
+                tracing::debug!(provider = %context.name, epoch = context.instance_epoch, "dropped stale desktop_event");
                 continue;
             },
             Ok(message) => {
@@ -573,10 +585,20 @@ struct State {
     system: Option<SystemLoad>,
     host: crate::Capabilities,
     caller: crate::Caller,
+    dispatch: crate::capability::DispatchContext,
     host_busy: std::sync::Arc<std::sync::atomic::AtomicBool>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Moonframe's own capabilities (`http`, `storage`, ...).
     builtin: crate::builtin::Builtins,
+}
+
+impl Drop for State {
+    fn drop(&mut self) {
+        self.dispatch
+            .alive
+            .store(false, std::sync::atomic::Ordering::Release);
+        self.host.detach_instance(self.dispatch.epoch);
+    }
 }
 
 impl State {
@@ -592,6 +614,12 @@ impl State {
             system: None,
             host: context.capabilities.clone(),
             caller: context.caller.clone(),
+            dispatch: crate::capability::DispatchContext {
+                epoch: context.instance_epoch,
+                stop: context.stop.clone(),
+                alive: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+                inbox: context.inbox.clone(),
+            },
             host_busy: Default::default(),
             stop: context.stop.clone(),
             builtin: crate::builtin::Builtins::new(context),
@@ -675,8 +703,14 @@ impl moonframe::provider::host::Host for State {
         if let Some(answer) = self.builtin.call(&capability, &method, &args) {
             return answer;
         }
-        self.host
-            .call(&self.caller, &self.host_busy, &capability, &method, &args)
+        self.host.call_with_context(
+            &self.caller,
+            Some(&self.dispatch),
+            &self.host_busy,
+            &capability,
+            &method,
+            &args,
+        )
     }
 
     fn log(&mut self, message: String) {

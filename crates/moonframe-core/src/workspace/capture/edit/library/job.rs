@@ -179,6 +179,49 @@ impl Workspace {
 }
 
 impl ComponentReplay {
+    /// Private counterfactual for a trusted threshold job. Render both programs
+    /// with one existing numeric prop varied, leaving the real draw and its
+    /// approval evidence untouched. This cannot substitute for running the job.
+    pub fn sample_threshold(&self, prop: &str, width: u32) -> Result<(Node, Node), CaptureError> {
+        if !matches!(self.replacement, Replacement::Threshold { .. })
+            || !(1..=100_000).contains(&width)
+        {
+            return Err(CaptureError::Unsupported);
+        }
+        let draw = self.draws.last().ok_or(CaptureError::Missing)?;
+        let mut props = draw.props.clone();
+        let Data::Map(map) = &mut props else {
+            return Err(CaptureError::Unsupported);
+        };
+        let value = map
+            .get_mut(prop)
+            .filter(|v| v.as_f64().is_some())
+            .ok_or(CaptureError::Unsupported)?;
+        *value = Data::Integer(width.into());
+        let library = Library::from_snapshot(draw.library.clone());
+        let app = Rc::new(draw.app.clone());
+        let render = |program| {
+            let (view, reads) = Inputs {
+                owner: &draw.owner,
+                state: &draw.state,
+                props: &props,
+                app: &app,
+                lists: &draw.lists,
+                strict: draw.strict,
+            }
+            .render(program, &library, &draw.sheet)?;
+            if reads != draw.reads {
+                return Err(CaptureError::Unsupported);
+            }
+            check_view_budget(&view)?;
+            Ok(view)
+        };
+        Ok((
+            render(draw.source.program())?,
+            render(Program::Mod(&self.after))?,
+        ))
+    }
+
     /// Verified original and candidate trees in capture order. The trees
     /// are private evidence, never permission to publish.
     pub fn run(self) -> Result<Vec<(Node, Node)>, CaptureError> {

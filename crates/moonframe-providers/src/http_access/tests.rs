@@ -265,6 +265,7 @@ fn only_the_host_answers_as_http() {
         from: from.to_owned(),
         data,
         origin: None,
+        desktop_event: None,
     };
     let answer = moonframe_core::Data::map([("http", moonframe_core::Data::from("x"))]);
     assert!(forged(&message("evil", answer.clone())));

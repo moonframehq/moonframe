@@ -19,7 +19,7 @@
 //! components, and styles, with none of its mods unless the app keeps them.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt, fs,
     path::{Path, PathBuf},
 };
@@ -28,6 +28,7 @@ use std::{
 pub struct Roots {
     layers: Vec<Layer>,
     entries: BTreeMap<String, crate::entries::Entry>,
+    pub(crate) on_mount: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,6 +102,14 @@ impl Layer {
 }
 
 impl Roots {
+    fn from_layers(layers: Vec<Layer>) -> Self {
+        Self {
+            layers,
+            entries: BTreeMap::new(),
+            on_mount: BTreeSet::new(),
+        }
+    }
+
     /// A sealed profile: only the toolbox, required packages and app it ships.
     /// Settings and saved state can still live outside these source layers.
     pub fn bundled(toolbox: PathBuf, packages: Vec<PathBuf>, app: AppLayer) -> Self {
@@ -113,21 +122,17 @@ impl Roots {
             )
             .chain([Layer::new(app.path, Role::App)])
             .collect();
-        Self {
-            layers,
-            entries: BTreeMap::new(),
-        }
+        Self::from_layers(layers)
     }
 
     /// App folders, `layers` lowest first.
     pub fn new(layers: impl IntoIterator<Item = PathBuf>) -> Self {
-        Self {
-            entries: BTreeMap::new(),
-            layers: layers
+        Self::from_layers(
+            layers
                 .into_iter()
                 .map(|path| Layer::new(path, Role::App))
                 .collect(),
-        }
+        )
     }
 
     /// `builtin`, each package over it in order, and `user` on top.
@@ -145,10 +150,7 @@ impl Roots {
             )
             .chain(user.map(|path| Layer::new(path, Role::App)))
             .collect();
-        Self {
-            layers,
-            entries: BTreeMap::new(),
-        }
+        Self::from_layers(layers)
     }
 
     /// A profile: `builtin`, the profile's `packages`, its `app` package
@@ -178,10 +180,7 @@ impl Roots {
             .chain(global.map(|path| Layer::new(path, Role::Style)))
             .chain([Layer::new(profile, Role::App)])
             .collect();
-        Self {
-            layers,
-            entries: BTreeMap::new(),
-        }
+        Self::from_layers(layers)
     }
 
     /// An app built on the library: `toolbox` (the built-in app, which
@@ -207,10 +206,7 @@ impl Roots {
         )
         .chain(user.map(|path| Layer::new(path, Role::App)))
         .collect();
-        Self {
-            layers,
-            entries: BTreeMap::new(),
-        }
+        Self::from_layers(layers)
     }
 
     /// These roots with `top` laid over every layer as an app folder: its
@@ -369,10 +365,15 @@ impl Roots {
 
     pub fn set_entries(&mut self, entries: BTreeMap<String, crate::entries::Entry>) {
         self.entries = entries;
+        self.on_mount.clear();
     }
 
     pub fn external_entries(&self) -> &BTreeMap<String, crate::entries::Entry> {
         &self.entries
+    }
+
+    pub fn on_mount(&self) -> &BTreeSet<String> {
+        &self.on_mount
     }
 
     /// Each file `dir/<name>.<extension>`, by name; a higher layer's file

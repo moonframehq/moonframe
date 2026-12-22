@@ -1,6 +1,9 @@
 //! One opt-in semantic cursor for the picked instance. Only the workspace
 //! resolves a public action and id to a local click.
+// keep-sorted start
+mod causal;
 mod prefix;
+// keep-sorted end
 pub use prefix::{PrefixMode, SiteMode};
 
 use {
@@ -58,6 +61,8 @@ pub(super) struct Actions {
     permission: ActionPermission,
     discover: bool,
     inspect: bool,
+    causal: bool,
+    layout: Option<causal::AttachedLayout>,
     guard_input: Option<(SemanticAction, String)>,
     watch: Option<ActionSubscription>,
     offer: Option<Box<prefix::Offer>>,
@@ -123,6 +128,8 @@ impl Default for Actions {
             permission: ActionPermission::Read,
             discover: false,
             inspect: false,
+            causal: false,
+            layout: None,
             guard_input: None,
             watch: None,
             offer: None,
@@ -185,6 +192,7 @@ impl Actions {
     }
 
     pub(super) fn release(&mut self) {
+        self.layout = None;
         self.guard_input = None;
         self.watch = None;
         self.receipt = None;
@@ -194,6 +202,9 @@ impl Actions {
     pub(super) fn describe(&self, reply: &mut Value, proposals: bool) {
         reply["action_permission"] = json!(self.permission.as_str());
         reply["inspection_enabled"] = json!(self.inspect);
+        if self.causal {
+            reply["causal_inspection"] = json!(true);
+        }
         reply["projection"] = projection_description(self.permission);
         if self.offer.is_some() || self.receipt.is_some() {
             crate::window_agent::outcome::Receipt::describe(reply);
@@ -348,23 +359,49 @@ impl Actions {
                     Ok(snapshot) if snapshot.revision != revision => return error("stale"),
                     Ok(snapshot) => snapshot,
                 };
-                let data = if method == "explain"
+                let permitted_input = if method == "explain"
                     && revision == saved.revision()
                     && saved.picked_action() == Some(&target)
                     && let Some((allowed, name)) = &self.guard_input
                     && *allowed == target
                 {
-                    match ws.explain_action(owner, scope, &target, revision, Some(name)) {
-                        Ok(data) => data,
-                        Err(reason) => return error(reason.code()),
-                    }
+                    Some(name.as_str())
                 } else {
-                    let Ok(data) = ws.explain_row(owner, &target, false) else {
-                        return error("unavailable");
-                    };
-                    data
+                    None
                 };
-                let mut report = to_json(&data);
+                let attached_layout = if method == "explain" {
+                    self.layout
+                        .as_ref()
+                        .filter(|attached| attached.matches(revision, &target))
+                        .map(causal::AttachedLayout::observation)
+                } else {
+                    None
+                };
+                let mut report =
+                    if method == "explain" && (self.causal || attached_layout.is_some()) {
+                        match causal::explain_json(
+                            ws,
+                            owner,
+                            scope,
+                            &target,
+                            revision,
+                            permitted_input,
+                            attached_layout,
+                        ) {
+                            Ok(report) => report,
+                            Err(reason) => return error(reason.code()),
+                        }
+                    } else if let Some(name) = permitted_input {
+                        match ws.explain_action(owner, scope, &target, revision, Some(name)) {
+                            Ok(data) => to_json(&data),
+                            Err(reason) => return error(reason.code()),
+                        }
+                    } else {
+                        let Ok(data) = ws.explain_row(owner, &target, false) else {
+                            return error("unavailable");
+                        };
+                        to_json(&data)
+                    };
                 if let Some(proposals) = proposals
                     && revision == saved.revision()
                     && snapshot.item.supported

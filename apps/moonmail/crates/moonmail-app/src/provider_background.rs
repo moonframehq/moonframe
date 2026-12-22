@@ -105,9 +105,18 @@ pub(super) enum Reply {
     ListsBackfilled,
 }
 
+enum RelatedJob {
+    Foreground {
+        generation: u64,
+        query: RelatedQuery,
+        limit: usize,
+    },
+    Prefetch(u64, Vec<(String, RelatedQuery, usize)>),
+}
+
 pub(super) struct Worker {
     queries: mpsc::Sender<Request>,
-    related: mpsc::Sender<(u64, RelatedQuery, usize)>,
+    related: mpsc::Sender<RelatedJob>,
     related_done: Arc<(Mutex<u64>, Condvar)>,
     pages: mpsc::Sender<(u64, MailQuery, usize)>,
     search: mpsc::Sender<SearchRequest>,
@@ -115,6 +124,7 @@ pub(super) struct Worker {
     smart: mpsc::Sender<()>,
     backfill: mpsc::Sender<()>,
     pub replies: mpsc::Receiver<Reply>,
+    pub related_prefetches: mpsc::Receiver<(u64, String, RelatedPage)>,
 }
 
 impl Worker {
@@ -122,6 +132,7 @@ impl Worker {
         root: PathBuf,
         writer: ArchiveWriterHandle,
         session: super::session_search::SessionSearch,
+        wake: Arc<dyn Fn() + Send + Sync>,
     ) -> std::io::Result<Self> {
         let (queries, query_inbox) = mpsc::channel();
         let (related, related_inbox) = mpsc::channel();
@@ -130,12 +141,14 @@ impl Worker {
         let (smart, smart_inbox) = mpsc::channel();
         let (backfill, backfill_inbox) = mpsc::channel();
         let (outbox, replies) = mpsc::channel();
+        let (prefetch_outbox, related_prefetches) = mpsc::channel();
         let search_latest = Arc::new(AtomicU64::new(0));
         let related_done = Arc::new((Mutex::new(0u64), Condvar::new()));
 
         let related_outbox = outbox.clone();
         let related_root = root.clone();
         let related_done_worker = Arc::clone(&related_done);
+        let related_wake = Arc::clone(&wake);
         std::thread::Builder::new()
             .name("moonmail-related".into())
             .spawn(move || {
@@ -143,26 +156,31 @@ impl Worker {
                     &related_root,
                     &related_inbox,
                     &related_outbox,
+                    &prefetch_outbox,
                     &related_done_worker,
+                    &related_wake,
                 );
             })?;
 
         let pages_outbox = outbox.clone();
         let pages_root = root.clone();
+        let pages_wake = Arc::clone(&wake);
         std::thread::Builder::new()
             .name("moonmail-pages".into())
-            .spawn(move || run_pages(&pages_root, &pages_inbox, &pages_outbox))?;
+            .spawn(move || run_pages(&pages_root, &pages_inbox, &pages_outbox, &pages_wake))?;
 
         let query_outbox = outbox.clone();
         let query_root = root.clone();
+        let query_wake = Arc::clone(&wake);
         std::thread::Builder::new()
             .name("moonmail-queries".into())
-            .spawn(move || run_queries(&query_root, &query_inbox, &query_outbox))?;
+            .spawn(move || run_queries(&query_root, &query_inbox, &query_outbox, &query_wake))?;
 
         let search_session = session.clone();
         let search_outbox = outbox.clone();
         let search_root = root.clone();
         let search_latest_worker = Arc::clone(&search_latest);
+        let search_wake = Arc::clone(&wake);
         std::thread::Builder::new()
             .name("moonmail-search-reader".into())
             .spawn(move || {
@@ -172,18 +190,28 @@ impl Worker {
                     &search_outbox,
                     &search_latest_worker,
                     &search_session,
+                    &search_wake,
                 );
             })?;
 
         let smart_outbox = outbox.clone();
         let smart_root = root.clone();
+        let smart_wake = Arc::clone(&wake);
         std::thread::Builder::new()
             .name("moonmail-smart-counts".into())
-            .spawn(move || run_smart_counts(&smart_root, &smart_inbox, &smart_outbox, &session))?;
+            .spawn(move || {
+                run_smart_counts(
+                    &smart_root,
+                    &smart_inbox,
+                    &smart_outbox,
+                    &session,
+                    &smart_wake,
+                );
+            })?;
 
         std::thread::Builder::new()
             .name("moonmail-backfill".into())
-            .spawn(move || run_backfill(&root, writer, &backfill_inbox, &outbox))?;
+            .spawn(move || run_backfill(&root, writer, &backfill_inbox, &outbox, &wake))?;
 
         Ok(Self {
             queries,
@@ -195,6 +223,7 @@ impl Worker {
             smart,
             backfill,
             replies,
+            related_prefetches,
         })
     }
 
@@ -227,8 +256,22 @@ impl Worker {
                 generation,
                 query,
                 limit,
-            } => self.related.send((generation, query, limit)).is_ok(),
+            } => self
+                .related
+                .send(RelatedJob::Foreground {
+                    generation,
+                    query,
+                    limit,
+                })
+                .is_ok(),
             request => self.queries.send(request).is_ok(),
+        }
+    }
+
+    /// Prefetch Correspondence/Thread pages for nearby rows without waking the UI.
+    pub fn prefetch_related(&self, epoch: u64, items: Vec<(String, RelatedQuery, usize)>) {
+        if !items.is_empty() {
+            let _ = self.related.send(RelatedJob::Prefetch(epoch, items));
         }
     }
 
@@ -276,6 +319,7 @@ fn run_pages(
     root: &Path,
     inbox: &mpsc::Receiver<(u64, MailQuery, usize)>,
     outbox: &mpsc::Sender<Reply>,
+    wake: &Arc<dyn Fn() + Send + Sync>,
 ) {
     let Some(archive) = open_read_only(root, "pages") else {
         return;
@@ -292,41 +336,80 @@ fn run_pages(
         if outbox.send(Reply::Page { generation, result }).is_err() {
             return;
         }
+        wake();
     }
 }
 
-/// Correspondence and Reply Thread pages, latest request only.
+/// Correspondence and Reply Thread pages, latest foreground request first, then
+/// low-priority neighbor prefetch when idle.
 fn run_related(
     root: &Path,
-    inbox: &mpsc::Receiver<(u64, RelatedQuery, usize)>,
+    inbox: &mpsc::Receiver<RelatedJob>,
     outbox: &mpsc::Sender<Reply>,
+    prefetch_outbox: &mpsc::Sender<(u64, String, RelatedPage)>,
     related_done: &(Mutex<u64>, Condvar),
+    wake: &Arc<dyn Fn() + Send + Sync>,
 ) {
     let Some(archive) = open_read_only(root, "related") else {
         return;
     };
-    while let Ok(first) = inbox.recv() {
-        let Some((generation, query, limit)) =
-            std::iter::once(first).chain(inbox.try_iter()).last()
-        else {
+    let mut pending_fg: Option<(u64, RelatedQuery, usize)> = None;
+    let mut pending_prefetch: Vec<(u64, String, RelatedQuery, usize)> = Vec::new();
+    let ingest = |job: RelatedJob,
+                  fg: &mut Option<(u64, RelatedQuery, usize)>,
+                  pf: &mut Vec<(u64, String, RelatedQuery, usize)>| match job {
+        RelatedJob::Foreground {
+            generation,
+            query,
+            limit,
+        } => *fg = Some((generation, query, limit)),
+        RelatedJob::Prefetch(epoch, items) => {
+            *pf = items
+                .into_iter()
+                .rev()
+                .map(|(key, query, limit)| (epoch, key, query, limit))
+                .collect();
+        },
+    };
+    loop {
+        if pending_fg.is_none() && pending_prefetch.is_empty() {
+            match inbox.recv() {
+                Ok(first) => ingest(first, &mut pending_fg, &mut pending_prefetch),
+                Err(_) => return,
+            }
+        }
+        for job in inbox.try_iter() {
+            ingest(job, &mut pending_fg, &mut pending_prefetch);
+        }
+        if let Some((generation, query, limit)) = pending_fg.take() {
+            let start = Instant::now();
+            let result = archive
+                .related_page(&query, limit)
+                .map_err(|e| e.to_string());
+            crate::perf::reader("worker.related", start);
+            if outbox.send(Reply::Related { generation, result }).is_err() {
+                return;
+            }
+            let (lock, cvar) = related_done;
+            let mut done = lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if generation > *done {
+                *done = generation;
+            }
+            cvar.notify_all();
+            wake();
             continue;
-        };
-        let start = Instant::now();
-        let result = archive
-            .related_page(&query, limit)
-            .map_err(|e| e.to_string());
-        crate::perf::reader("worker.related", start);
-        if outbox.send(Reply::Related { generation, result }).is_err() {
-            return;
         }
-        let (lock, cvar) = related_done;
-        let mut done = lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if generation > *done {
-            *done = generation;
+        if let Some((epoch, key, query, limit)) = pending_prefetch.pop() {
+            let start = Instant::now();
+            if let Ok(page) = archive.related_page(&query, limit) {
+                crate::perf::reader("worker.related_prefetch", start);
+                if prefetch_outbox.send((epoch, key, page)).is_err() {
+                    return;
+                }
+            }
         }
-        cvar.notify_all();
     }
 }
 
@@ -339,6 +422,7 @@ fn run_search_reader(
     outbox: &mpsc::Sender<Reply>,
     latest: &AtomicU64,
     session: &super::session_search::SessionSearch,
+    wake: &Arc<dyn Fn() + Send + Sync>,
 ) {
     let mut archive = match Archive::open_read_only_searchable(root) {
         Ok(archive) => archive,
@@ -396,6 +480,7 @@ fn run_search_reader(
                 {
                     return;
                 }
+                wake();
             },
             Ok(None) => {},
             Err(error) => {
@@ -409,13 +494,19 @@ fn run_search_reader(
                 {
                     return;
                 }
+                wake();
             },
         }
     }
 }
 
 /// Sidebar folder counts and list scope counts, strictly read-only.
-fn run_queries(root: &Path, inbox: &mpsc::Receiver<Request>, outbox: &mpsc::Sender<Reply>) {
+fn run_queries(
+    root: &Path,
+    inbox: &mpsc::Receiver<Request>,
+    outbox: &mpsc::Sender<Reply>,
+    wake: &Arc<dyn Fn() + Send + Sync>,
+) {
     let Some(archive) = open_read_only(root, "queries") else {
         return;
     };
@@ -437,6 +528,7 @@ fn run_queries(root: &Path, inbox: &mpsc::Receiver<Request>, outbox: &mpsc::Send
             if outbox.send(Reply::Folders { generation, result }).is_err() {
                 return;
             }
+            wake();
             let start = Instant::now();
             let result =
                 count(&archive, &request.query, request.flagged).map_err(|e| e.to_string());
@@ -453,6 +545,7 @@ fn run_queries(root: &Path, inbox: &mpsc::Receiver<Request>, outbox: &mpsc::Send
             {
                 return;
             }
+            wake();
         }
     }
 }
@@ -463,6 +556,7 @@ fn run_smart_counts(
     inbox: &mpsc::Receiver<()>,
     outbox: &mpsc::Sender<Reply>,
     session: &super::session_search::SessionSearch,
+    wake: &Arc<dyn Fn() + Send + Sync>,
 ) {
     let mut archive = match Archive::open_read_only_searchable(root) {
         Ok(archive) => archive,
@@ -489,6 +583,7 @@ fn run_smart_counts(
                         if outbox.send(Reply::SmartCounts(counts)).is_err() {
                             return;
                         }
+                        wake();
                     }
                 },
                 Err(error) => {
@@ -539,6 +634,7 @@ fn run_backfill(
     writer: ArchiveWriterHandle,
     inbox: &mpsc::Receiver<()>,
     outbox: &mpsc::Sender<Reply>,
+    wake: &Arc<dyn Fn() + Send + Sync>,
 ) {
     let Some(reader) = open_read_only(root, "backfill") else {
         return;
@@ -568,6 +664,7 @@ fn run_backfill(
                 if outbox.send(Reply::ListsBackfilled).is_err() {
                     return;
                 }
+                wake();
             },
             Ok(false) => active = false,
             Err(error) => {

@@ -15,12 +15,12 @@ types:
 
 # Format Rust and TOML.
 format:
-    cargo fmt
+    cargo +nightly-2026-06-20 fmt --all
     taplo fmt
 
 # Check Rust and TOML formatting without writing.
 format-check:
-    cargo fmt -- --check
+    cargo +nightly-2026-06-20 fmt --all -- --check
     taplo fmt --check
 
 lint:
@@ -61,7 +61,7 @@ audit-workflows:
 
 # License, advisory, ban and source checks over the dependency graph.
 audit-deps:
-    cargo deny check
+    cargo deny --manifest-path ../../Cargo.toml check
 
 # Check commit subjects the way CI does; the changelog is generated from them.
 check-commits base="origin/main":
@@ -82,7 +82,7 @@ changelog-release output="target/changelog":
 # does: Moonmux.app and its disk image in OUT.
 package-macos out="target/dist":
     cargo build --locked --release
-    scripts/release/package-macos.sh {{out}} target/release/moonmux
+    scripts/release/package-macos.sh {{out}} ../../target/release/moonmux
 
 # Build a standalone app for this machine: target/bundle/Moonmux.app on macOS.
 bundle:

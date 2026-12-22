@@ -19,7 +19,7 @@ use {
 type Draw<'a> = (ComponentCapture, CaptureGrant<'a>);
 
 pub struct PendingThreshold<'a> {
-    edit: &'a ThresholdEdit,
+    edit: ThresholdEdit,
     draws: Vec<Draw<'a>>,
     ticket: Arc<()>,
 }
@@ -52,6 +52,7 @@ impl ThresholdEdit {
         ws: &Workspace,
         grants: &[CaptureGrant<'a>],
         loaded: bool,
+        mut picked: Option<ComponentCapture>,
     ) -> Result<Vec<Draw<'a>>, CaptureError> {
         ws.check_module_owners(self.name(), self.owner())?;
         let mut draws = Vec::new();
@@ -66,7 +67,13 @@ impl ThresholdEdit {
             if owner == self.owner() && (revision == self.revision) == loaded {
                 return Err(CaptureError::Stale);
             }
-            let draw = ws.capture_component(owner, &revision, grant)?;
+            let draw = if owner == self.owner()
+                && let Some(saved) = picked.take()
+            {
+                saved
+            } else {
+                ws.capture_component(owner, &revision, grant)?
+            };
             let source = if loaded {
                 self.after()
             } else {
@@ -87,7 +94,16 @@ impl ThresholdEdit {
         ws: &Workspace,
         grants: &[CaptureGrant<'a>],
     ) -> Result<(PendingThreshold<'a>, ThresholdJob), CaptureError> {
-        let draws = self.captures(ws, grants, false)?;
+        self.freeze(ws, grants, None)
+    }
+
+    pub(super) fn freeze<'a>(
+        &self,
+        ws: &Workspace,
+        grants: &[CaptureGrant<'a>],
+        picked: Option<ComponentCapture>,
+    ) -> Result<(PendingThreshold<'a>, ThresholdJob), CaptureError> {
+        let draws = self.captures(ws, grants, false, picked)?;
         let evidence: Vec<_> = draws.iter().map(|(draw, grant)| (draw, *grant)).collect();
         let replay = ws.prepare_threshold_change(
             self.name(),
@@ -99,7 +115,12 @@ impl ThresholdEdit {
         let ticket = Arc::new(());
         Ok((
             PendingThreshold {
-                edit: self,
+                edit: ThresholdEdit {
+                    change: self.change.clone(),
+                    revision: self.revision.clone(),
+                    undo: self.undo,
+                    reporter: None,
+                },
                 draws,
                 ticket: ticket.clone(),
             },
@@ -111,9 +132,27 @@ impl ThresholdEdit {
             },
         ))
     }
+
+    pub(in crate::window_agent) fn verify_loaded(
+        &self,
+        ws: &Workspace,
+        grants: &[CaptureGrant<'_>],
+    ) -> Result<String, CaptureError> {
+        let draws = self.captures(ws, grants, true, None)?;
+        let (picked, _) = draws.last().ok_or(CaptureError::Missing)?;
+        Ok(picked.revision().into())
+    }
 }
 
 impl ThresholdJob {
+    /// Worker-only comparison at a neighboring width. The same row and
+    /// allowed delta must survive. A sample confers no approval authority.
+    pub fn sample_width(&self, prop: &str, width: u32) -> Result<(Node, Node), CaptureError> {
+        let (old, new) = self.replay.sample_threshold(prop, width)?;
+        self.change.validate(&mut old.clone(), &new, self.undo)?;
+        Ok((old, new))
+    }
+
     pub fn run(self) -> Result<CheckedThreshold, CaptureError> {
         let mut pairs = self.replay.run()?;
         let (mut original, view) = pairs.pop().ok_or(CaptureError::Missing)?;
@@ -144,6 +183,31 @@ impl<'a> PendingThreshold<'a> {
 impl ThresholdPreview<'_> {
     pub fn view(&self) -> &Node {
         &self.view
+    }
+
+    pub(in crate::window_agent) fn before(&self) -> &str {
+        self.pending.edit.before()
+    }
+
+    pub(in crate::window_agent) fn reload_check(&self) -> ThresholdEdit {
+        ThresholdEdit {
+            change: self.pending.edit.change.clone(),
+            revision: self.pending.edit.revision.clone(),
+            undo: self.pending.edit.undo,
+            reporter: None,
+        }
+    }
+
+    pub(in crate::window_agent) fn recheck(&self, ws: &Workspace) -> Result<(), CaptureError> {
+        let edit = &self.pending.edit;
+        ws.check_module_owners(edit.name(), edit.owner())?;
+        for (draw, grant) in &self.pending.draws {
+            if draw.checked_module_path(ws, *grant, edit.name(), edit.before())? != edit.change.path
+            {
+                return Err(CaptureError::Stale);
+            }
+        }
+        Ok(())
     }
 
     /// Host explicitly approves the whole module against a fresh disk
@@ -190,7 +254,7 @@ impl WrittenThreshold {
         ws: &Workspace,
         grants: &[CaptureGrant<'_>],
     ) -> Result<Loaded, CaptureError> {
-        match self.edit.captures(ws, grants, true) {
+        match self.edit.captures(ws, grants, true, None) {
             Ok(draws) => {
                 let (picked, _) = draws.last().ok_or(CaptureError::Missing)?;
                 Ok(self.report.loaded(picked.revision().into()))

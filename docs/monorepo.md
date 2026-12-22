@@ -2,10 +2,17 @@
 
 The framework lives in `crates/`. The built-in profile and its shared components
 live in `app/`. Keep small profiles and sample hosts in `examples/`. A product
-under `apps/` owns its binary, features, version, Cargo workspace, lockfile,
-packaging and justfile. Its Moonframe dependencies resolve to this checkout.
-Run Cargo in the workspace you want to change. A root Cargo command covers
-the framework and its workspace members.
+under `apps/` owns its binary, features, version, packaging and justfile.
+
+Everything is one Cargo workspace, with one `Cargo.lock` and one `target/`.
+Dependency versions live in the root `Cargo.toml`. A crate that needs more of
+a dependency's features asks for them itself, so they stay out of the others.
+Name the crates to build: `cargo test -p 'moonmap*'` runs an app's tests from
+any folder. Cargo joins the features of all the crates it builds together, so
+`--workspace` mixes the apps' into the framework's. `just lint` and `just test`
+leave the apps out, and `just product NAME test` checks one. The Wasm
+providers, the FFmpeg engines, Chorus's Matrix provider and `meridian/river`
+stay workspaces of their own.
 
 ## Run, test or build one app
 
@@ -17,7 +24,7 @@ From the repository root run any of the following.
 just product moonmap                   # run the app
 just product moonbase ui               # load headlessly, including Luau types on macOS
 just product moonmux test              # test on this machine
-just build-app msgvault                # locked release build in apps/msgvault/target/release
+just build-app msgvault                # locked release build in target/release
 just product moonmail package          # macOS archive in apps/moonmail/dist
 just product moonmail run-read-only    # forward an app-specific recipe
 just check-apps                        # all five on macOS
@@ -73,7 +80,7 @@ workflows. An unexpected skip fails the gate.
 | Plain documentation | Planner and gate |
 | Product Luau | Load the changed product and check types where available |
 | Product Rust | That product's platform matrix and relevant feature checks |
-| Shared Rust | Framework tests and one job loading the affected apps, selected from local packages in their lockfiles |
+| Shared Rust | Framework tests and one job loading the affected apps, selected from the crates and features they build |
 | Shared components | Catalogue, profiles, product loads and MoonSwift |
 | Shared native Luau VM | MoonSwift and MoonKotlin |
 | Kotlin runtime | Host VM tests and Android library build |
@@ -97,14 +104,14 @@ no estimate for new jobs or cache effects.
 
 When adding a product, register its runners in [plan.py](../scripts/ci/plan.py),
 provide its local recipes, and test the selection in
-[test_plan.py](../scripts/ci/test_plan.py). Keep the workspace lock current
+[test_plan.py](../scripts/ci/test_plan.py). Keep the root `Cargo.lock` current
 when changing shared crate versions or dependencies. Check the app with
 `--locked` before committing the change.
 
 ## Releases
 
-The framework keeps its own release workflow. Product versions come from
-`apps/<name>/Cargo.toml`. Published clients still look for releases in
+The framework keeps its own release workflow. A product's version
+is the one all its crates under `apps/<name>` state. Published clients still look for releases in
 `moonframehq/<name>`. Keep those repositories available and writable.
 
 Before enabling product publication, configure the protected `release`
@@ -120,11 +127,20 @@ before shipping. Without the corresponding signing variables the macOS
 and Windows packages lack platform signing. Moonmail uses an ad hoc Mac
 signature.
 
-After merging a version bump and verifying CI on that exact main commit,
-the release owner can run `just release-product moonmap` from that checkout.
-This dispatches a **publishing** workflow. It checks the revision, packages
-one product, creates checksums, Sigstore bundles and provenance, verifies
-the draft downloads, then publishes the product's own version tag.
+Releases are automatic: when CI passes on a main commit that changed
+files under `apps/<name>/`, [release-products.yml](../.github/workflows/release-products.yml)
+releases each such app whose version has no `v<version>` tag yet in
+`moonframehq/<name>`. Bump the version in the same pull request to ship a
+change; without a bump the run only leaves a notice. Each app goes through
+[release-product.yml](../.github/workflows/release-product.yml): a macOS
+`.dmg`, a Windows `.zip` and setup `.exe`, and Linux `.tar.gz` archives.
+
+To release by hand, for example after a push the automatic run missed,
+the release owner can run `just release-product moonmap` from a checkout of
+main's HEAD. This dispatches the same **publishing** workflow. It checks the
+revision, packages one product, creates checksums, Sigstore bundles and
+provenance, verifies the draft downloads, then publishes the product's own
+version tag.
 
 ## Verification
 

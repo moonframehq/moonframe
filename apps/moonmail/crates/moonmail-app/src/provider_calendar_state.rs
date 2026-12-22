@@ -122,17 +122,30 @@ impl CalendarState {
         } else {
             "calendar_load"
         };
-        let anchor = msg
-            .get("anchor")
-            .and_then(Data::as_str)
-            .map(str::to_owned)
-            .unwrap_or_else(|| view.layout.anchor.to_string());
+        let anchor = if msg.get("today").and_then(Data::as_bool) == Some(true) {
+            Local::now().date_naive().to_string()
+        } else {
+            msg.get("anchor")
+                .and_then(Data::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| view.layout.anchor.to_string())
+        };
+        let default_mode = match view.layout.mode {
+            Mode::Day => "day",
+            Mode::Week => "week",
+            Mode::Month => "month",
+            Mode::Year => "year",
+        };
         let refresh = msg.get("refresh").and_then(Data::as_bool).unwrap_or(false);
         let data = Data::map([
             ("anchor", Data::from(anchor)),
             (
                 "mode",
-                Data::from(msg.get("mode").and_then(Data::as_str).unwrap_or("month")),
+                Data::from(
+                    msg.get("mode")
+                        .and_then(Data::as_str)
+                        .unwrap_or(default_mode),
+                ),
             ),
             ("account", Data::from(view.account.clone())),
             (

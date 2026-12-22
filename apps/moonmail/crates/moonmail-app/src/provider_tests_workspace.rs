@@ -1,4 +1,4 @@
-use crate::provider::tests::*;
+use {crate::provider::tests::*, moonframe::ListSource};
 
 #[test]
 fn folder_spacing_updates_live_and_survives_other_settings_saves() -> Result<()> {
@@ -195,6 +195,276 @@ fn layout_switching_persists_validates_and_renders_all_three_modes() -> Result<(
 }
 
 #[test]
+fn zen_layout_renders_tray_reader_correspondence_and_overlays() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    moonmail_store::seed_demo(&mut Archive::open(dir.path())?, &FileBlobs::new(dir.path()))?;
+    let mut mail =
+        Mail::new(dir.path().to_owned(), true).with_font_config(dir.path().join("ui/style.luau"));
+    mail.initialize()?;
+    mail.handle(data(json!({"action":"layout","value":"zen"})))?;
+    assert_eq!(mail.preferences.layout, crate::layout::Layout::Zen);
+    assert_eq!(
+        crate::fonts::Preferences::load(dir.path())?.layout,
+        crate::layout::Layout::Zen
+    );
+
+    let mut workspace = bundled_workspace()?;
+    workspace.set_host("mail", data(mail.snapshot()?));
+    assert!(
+        workspace.problems().is_empty(),
+        "zen initial problems: {:?}",
+        workspace.problems()
+    );
+    let tree_of = |workspace: &Workspace| -> Result<String> {
+        Ok(format!(
+            "{:?}",
+            workspace
+                .shell()
+                .view()
+                .context("Missing shell")?
+                .snapshot()
+                .tree
+        ))
+    };
+
+    // Inbox view: single rounded tray, recessed Split well, floating bottom dock, no classic status bar.
+    let list_tree = tree_of(&workspace)?;
+    assert!(list_tree.contains("zen-window"), "missing zen-window");
+    assert!(list_tree.contains("zen-tray"), "missing zen-tray");
+    assert!(list_tree.contains("zen-well"), "missing zen-well");
+    assert!(list_tree.contains("zen-dock"), "missing zen-dock");
+    assert!(
+        !list_tree.contains("zen-reader-bar"),
+        "reader should not show before opening a message"
+    );
+
+    // Clicking a Zen row transitions in place to the editorial reader and hides the floating dock.
+    let first_id = mail
+        .page
+        .rows
+        .first()
+        .context("demo archive should have rows")?
+        .id
+        .0;
+    workspace.send(
+        "shell",
+        "shell",
+        data(json!({"zen_row_click": first_id, "phase": "down", "button": "left"})),
+    );
+    let reader_tree = tree_of(&workspace)?;
+    assert!(
+        workspace.problems().is_empty(),
+        "zen reader problems: {:?}",
+        workspace.problems()
+    );
+    assert!(
+        reader_tree.contains("zen-reader-bar"),
+        "missing zen-reader-bar after opening row"
+    );
+    assert!(
+        !reader_tree.contains("zen-dock"),
+        "floating dock should hide while reading"
+    );
+
+    // Toggle on-demand Correspondence drawer, then return to list and test Folders & ⌘K overlays.
+    workspace.send("shell", "shell", "zen-correspondence".into());
+    assert!(tree_of(&workspace)?.contains("zen-corr-drawer"));
+    workspace.send("shell", "shell", "zen-back".into());
+    assert!(tree_of(&workspace)?.contains("zen-dock"));
+
+    // ⌥⌘S (toggle-sidebar) opens Folders in Zen; ⌘F (focus-search) opens the Command Palette.
+    workspace.send("shell", "shell", "toggle-sidebar".into());
+    assert!(tree_of(&workspace)?.contains("zen-sheet"));
+    workspace.send("shell", "shell", "focus-search".into());
+    workspace.send(
+        "shell",
+        "shell",
+        data(json!({"msg": "query", "value": "quarterly"})),
+    );
+    fn find_palette_overlay(node: &moonframe::moonframe_core::Node) -> Option<&moonframe::moonframe_core::Overlay> {
+        use moonframe::moonframe_core::Node;
+        match node {
+            Node::Overlay(overlay)
+                if overlay.open && overlay.look.class.iter().any(|c| c == "zen-palette") =>
+            {
+                Some(overlay)
+            },
+            Node::Overlay(overlay) => find_palette_overlay(&overlay.content),
+            Node::Stack(stack) => stack.children.iter().find_map(find_palette_overlay),
+            Node::Panel(panel) => panel.children.iter().find_map(find_palette_overlay),
+            Node::Split(split) => split
+                .panes
+                .iter()
+                .flat_map(|p| &p.children)
+                .find_map(find_palette_overlay),
+            Node::Popover(popover) => popover
+                .anchor
+                .iter()
+                .find_map(find_palette_overlay)
+                .or_else(|| find_palette_overlay(&popover.content)),
+            _ => None,
+        }
+    }
+
+    let shell_view = workspace.shell().view().context("Missing shell")?;
+    let palette = find_palette_overlay(shell_view).context("Missing open zen-palette overlay")?;
+    assert_eq!(palette.place, moonframe::moonframe_core::Placement::Top);
+    assert_eq!(palette.width, Some(560.0));
+    let moonframe::moonframe_core::Node::Stack(content) = palette.content.as_ref() else {
+        anyhow::bail!("palette overlay content must be a column stack");
+    };
+    assert!(
+        !content.look.class.iter().any(|c| c == "zen-palette"),
+        "palette content must not nest a duplicate .zen-palette card inside ui.overlay"
+    );
+    assert_eq!(
+        content.look.style.margin.top, None,
+        "palette content must rely on ui.overlay place=top rather than an inner 72pt margin"
+    );
+    let Some(moonframe::moonframe_core::Node::Stack(results)) = content.children.get(1) else {
+        anyhow::bail!("palette content missing results column");
+    };
+    assert_eq!(
+        results.look.style.height,
+        Some(49.0),
+        "filtered palette with one search row should hug its content instead of reserving 300pt"
+    );
+    let results_debug = format!("{results:?}");
+    assert!(
+        results_debug.contains("Search all messages for “quarterly”")
+            && results_debug.contains("\"value\": String(\"quarterly\")")
+            && results_debug.contains("\"scope\": String(\"all\")"),
+        "palette search row must preserve query value and all-message scope"
+    );
+    workspace.send("shell", "shell", "zen-close-overlays".into());
+
+    // Unsubscribe action in Zen reader opens the confirmation notice.
+    let mut unsub_snap = mail.snapshot()?;
+    unsub_snap["unsubscribe"] = json!({"available": true, "web": true, "mail": false, "one_click": false, "host": "lists.example.org", "running": false, "status": ""});
+    workspace.set_host("mail", data(unsub_snap));
+    workspace.send(
+        "shell",
+        "shell",
+        data(json!({"zen_row_click": first_id, "phase": "down", "button": "left"})),
+    );
+    let reader_unsub = tree_of(&workspace)?;
+    assert!(
+        reader_unsub.contains("Unsubscribe…"),
+        "Zen reader missing Unsubscribe trigger"
+    );
+    workspace.send(
+        "shell",
+        "shell",
+        data(json!({"unsubscribe_prompt": first_id})),
+    );
+    assert!(
+        tree_of(&workspace)?.contains("Unsubscribe from this list"),
+        "Zen reader did not open unsubscribe confirmation row"
+    );
+    workspace.send("shell", "shell", "zen-back".into());
+
+    // Thread pager in Zen keeps both First (thread_first) and Next 100 (thread_next).
+    let mut pager_snap = mail.snapshot()?;
+    pager_snap["rows"] = json!([
+        {"id": 9001, "thread_pager": true, "thread_more": true, "thread_cursor": 42}
+    ]);
+    pager_snap["list_key"] = json!("zen-pager-test");
+    workspace.set_host("mail", data(pager_snap));
+    let pager_list = format!(
+        "{:?}",
+        workspace
+            .list("shell", "zen-rows-zen-pager-test")
+            .context("missing zen pager list")?
+            .rows
+    );
+    assert!(
+        pager_list.contains("thread_first") && pager_list.contains("thread_next"),
+        "Zen thread pager must offer both First and Next controls"
+    );
+
+    // Outbox in Zen: clicking an outgoing row transitions to the Outbox reader with actions.
+    let blobs = FileBlobs::new(dir.path());
+    let frozen = blobs.put(
+        b"From: you@example.com\r\nTo: peer@example.org\r\nSubject: Queued note\r\n\r\nQueued body",
+    )?;
+    let queued_id = mail.write_high("zen_outbox_test", move |archive| {
+        archive.queue(
+            &Draft {
+                id: "zen-outbox-1".into(),
+                subject: "Queued note".into(),
+                ..Default::default()
+            },
+            "you@example.com",
+            &frozen,
+            &["peer@example.org".into()],
+        )
+    })?;
+    mail.handle(data(json!({"action":"outbox_open"})))?;
+    workspace.set_host("mail", data(mail.snapshot()?));
+    workspace.send("shell", "shell", "outbox".into());
+    workspace.take_outbox();
+    workspace.send(
+        "shell",
+        "shell",
+        data(json!({"zen_outbox_click": queued_id, "phase": "down", "button": "left"})),
+    );
+    assert!(
+        workspace
+            .take_outbox()
+            .iter()
+            .any(|(_, _, msg)| msg.get("action").and_then(Data::as_str) == Some("outbox_select")),
+        "clicking a Zen outbox row must send outbox_select"
+    );
+    let outbox_reader = tree_of(&workspace)?;
+    assert!(
+        outbox_reader.contains("Send queued message") && outbox_reader.contains("Cancel"),
+        "Zen outbox reader must expose Outbox actions"
+    );
+    workspace.send("shell", "shell", "zen-back".into());
+    assert!(tree_of(&workspace)?.contains("zen-dock"));
+
+    // Command Palette also renders in Classic layouts, and non-Zen layouts skip snippet copies.
+    mail.handle(data(json!({"action":"layout","value":"mail"})))?;
+    mail.refresh_list_source()?;
+    assert!(
+        mail.list_source.field(0, "snippet").is_none(),
+        "non-Zen list source should not allocate snippet copies"
+    );
+    workspace.set_host("mail", data(mail.snapshot()?));
+    workspace.send("shell", "shell", data(json!({"msg": "query", "value": ""})));
+    workspace.send("shell", "shell", "zen-palette".into());
+    let classic_palette =
+        find_palette_overlay(workspace.shell().view().context("Missing shell")?)
+            .context("Command Palette must render outside Zen layout")?;
+    let moonframe::moonframe_core::Node::Stack(classic_content) = classic_palette.content.as_ref()
+    else {
+        anyhow::bail!("classic palette content must be a column stack");
+    };
+    let Some(moonframe::moonframe_core::Node::Stack(classic_results)) =
+        classic_content.children.get(1)
+    else {
+        anyhow::bail!("classic palette missing results column");
+    };
+    assert_eq!(
+        classic_results.look.style.height,
+        Some(300.0),
+        "unfiltered palette should cap its scrollable results column at 300pt"
+    );
+    mail.handle(data(json!({"action":"layout","value":"zen"})))?;
+    mail.refresh_list_source()?;
+    assert!(
+        mail.list_source.field(0, "snippet").is_some(),
+        "switching to Zen must refresh list source with snippets"
+    );
+    assert!(
+        workspace.problems().is_empty(),
+        "zen final problems: {:?}",
+        workspace.problems()
+    );
+    Ok(())
+}
+
+#[test]
 fn connect_live_maildir_from_picker_and_resume_on_launch() -> Result<()> {
     let store = tempfile::tempdir()?;
     let tree = tempfile::tempdir()?;
@@ -237,7 +507,8 @@ fn connect_live_maildir_from_picker_and_resume_on_launch() -> Result<()> {
     mail.handle(data(json!({"action":"select","id":id})))?;
     mail.handle(data(json!({"action":"star"})))?;
     wait(&mail)?;
-    assert!(tree.path().join("cur/synthetic:2,FS").exists());
+    let sep = crate::live_maildir::FLAG_SEPARATOR;
+    assert!(tree.path().join(format!("cur/synthetic{sep}FS")).exists());
     assert!(mail.archive()?.detail(id)?.summary.starred);
     Ok(())
 }
@@ -304,7 +575,7 @@ fn unified_inbox_switches_between_accounts_and_files_each_messages_inbox_occurre
         workspace
             .take_outbox()
             .iter()
-            .all(|(target, _, _)| target != "mail")
+            .all(|(target, ..)| target != "mail")
     );
     workspace.send("shell", "shell", data(json!({"action":"inbox"})));
     assert!(
@@ -385,20 +656,23 @@ fn scramble_masks_rendered_mail_and_restores_the_original_view() -> Result<()> {
     moonmail_store::seed_demo(&mut Archive::open(dir.path())?, &FileBlobs::new(dir.path()))?;
     let mut mail = Mail::new(dir.path().to_owned(), true);
     mail.initialize()?;
+    mail.preferences.reader_renderer = crate::reader_backend::Renderer::Webkit;
+    mail.rebuild_reader()?;
     let mut workspace = ui_workspace()?;
     let toggle = || data(json!({"action":"toggle_scramble"}));
     for layout in ["mail", "mailmate", "moonmail"] {
         mail.handle(data(json!({"action":"layout","value":layout})))?;
+        mail.preferences.reader_renderer = if layout == "mailmate" {
+            crate::reader_backend::Renderer::Native
+        } else {
+            crate::reader_backend::Renderer::Webkit
+        };
+        mail.rebuild_reader()?;
         for enabled in [false, true, false] {
             if mail.scrambled != enabled {
                 mail.handle(toggle())?;
             }
             let mut snapshot = mail.snapshot()?;
-            snapshot["preferences"]["reader_renderer"] = json!(if layout == "mailmate" {
-                "native"
-            } else {
-                "webkit"
-            });
             snapshot["selected"]["summary"]["address"] = json!("private@hidden.test");
             snapshot["selected"]["summary"]["subject"] = json!("Private selected subject");
             snapshot["reader_selected"]["summary"]["address"] = json!("private@hidden.test");
@@ -473,21 +747,33 @@ fn outbox_browses_frozen_messages_without_touching_the_inbox_selection() -> Resu
             )
         })?);
     }
+    mail.preferences.reader_renderer = crate::reader_backend::Renderer::Webkit;
+    mail.rebuild_reader()?;
     mail.handle(data(json!({"action":"outbox_open"})))?;
     let snapshot = mail.snapshot()?;
     let preview = &snapshot["outbox_reader"];
     assert_eq!(preview["id"], ids[50]);
-    let url = url::Url::parse(preview["url"].as_str().context("Missing Outbox URL")?)?;
-    let path = url
-        .to_file_path()
-        .map_err(|_| anyhow::anyhow!("Invalid URL"))?;
-    assert!(std::fs::read_to_string(path)?.contains("Frozen review body"));
+    let rendered = match mail.preferences.reader_renderer {
+        crate::reader_backend::Renderer::Webkit => {
+            let url = url::Url::parse(preview["url"].as_str().context("Missing Outbox URL")?)?;
+            let path = url
+                .to_file_path()
+                .map_err(|_| anyhow::anyhow!("Invalid URL"))?;
+            std::fs::read_to_string(path)?
+        },
+        crate::reader_backend::Renderer::Native => mail
+            .outbox_reader
+            .document_html()
+            .context("Missing native Outbox document")?,
+    };
+    assert!(rendered.contains("Frozen review body"));
     assert!(!snapshot.to_string().contains("Frozen review body"));
     mail.handle(data(json!({"action":"outbox_select","id":ids[1]})))?;
     let stale = mail.snapshot()?;
     assert_eq!(stale["outbox_reader"]["id"], ids[1]);
     assert_eq!(stale["outbox_reader"]["unavailable"], true);
     assert_eq!(stale["outbox_reader"]["url"], "");
+    assert!(mail.outbox_reader.document_html().is_none());
 
     mail.handle(data(json!({"action":"outbox_move","value":"down"})))?;
     assert_eq!(mail.outbox_reader.id, Some(ids[0]));

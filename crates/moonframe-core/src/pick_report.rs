@@ -6,8 +6,8 @@
 
 use {
     crate::{
-        Action, ActionPermission, ActionScope, Data, Input, Node, SemanticAction, ViewContext,
-        Workspace,
+        Action, ActionPermission, ActionScope, Data, Input, LayoutObservation, Node,
+        SemanticAction, ViewContext, Workspace,
     },
     std::{fmt::Write as _, path::Path},
 };
@@ -177,44 +177,70 @@ fn width_reason(layout: &Data) -> Option<String> {
 }
 
 impl Workspace {
-    /// While recording inspector hits, retain the exact draw of a public
-    /// layout decision even without a connected agent. Never resolve it
+    /// While recording inspector hits, retain the exact draw revision of a
+    /// semantic control even without a connected agent. Never resolve it
     /// by matching text against a later frame.
     pub fn inspector_action(&self, owner: &str, node: &Node) -> Option<(String, SemanticAction)> {
         let action = node.semantic_action()?;
-        let revision = if node.has_public_layout() {
-            self.slot(owner)?.action_revision(owner)
-        } else {
-            self.capture_pick_revision(owner)?
-        };
+        let revision = self.slot(owner)?.action_revision(owner);
         Some((revision, action.clone()))
     }
 
-    /// Extend an inspector report with the public rule that the picked
-    /// control evaluated. Never infer visibility, clipping or presentation.
+    /// Extend an inspector report with the public rule and on-demand causal
+    /// provenance (winning style, draw revision and cause ancestry) that the
+    /// picked control evaluated. Never infer visibility, clipping or presentation.
     pub fn pick_report_with_action(
         &self,
         pick: &PickReport,
         asker: Option<&str>,
         action: Option<&(String, SemanticAction)>,
     ) -> String {
+        self.pick_report_causal(pick, asker, action, None)
+    }
+
+    /// Extend an inspector report with revision-bound causal provenance:
+    /// actual renderer-observed layout allocation & clipping (`layout`),
+    /// winning style rules, draw cause ancestry, and explicit unknowns.
+    pub fn pick_report_causal(
+        &self,
+        pick: &PickReport,
+        asker: Option<&str>,
+        action: Option<&(String, SemanticAction)>,
+        layout: Option<&LayoutObservation>,
+    ) -> String {
         let mut out = self.pick_report(pick, asker);
-        if let Some((revision, target)) = action
-            && self.may_read_context(pick.owner, asker)
-            && let Ok(report) = self.explain_action(
-                pick.owner,
-                ActionScope {
-                    permission: ActionPermission::Read,
-                    namespace: None,
-                },
-                target,
-                revision,
-                None,
-            )
-            && let Some(layout) = report.get("declared").and_then(|d| d.get("layout"))
-            && let Some(reason) = width_reason(layout)
-        {
-            let _ = writeln!(out, "- {reason}");
+        let may_read = self.may_read_context(pick.owner, asker);
+        let include_private = asker.is_none();
+        if let Some((revision, target)) = action {
+            if may_read
+                && let Ok(explanation) = self.explain_causal(
+                    pick.owner,
+                    ActionScope {
+                        permission: ActionPermission::Read,
+                        namespace: None,
+                    },
+                    target,
+                    revision,
+                    None,
+                    include_private,
+                    layout,
+                )
+            {
+                if let Some(rule) = explanation
+                    .base
+                    .get("declared")
+                    .and_then(|d| d.get("layout"))
+                    && let Some(reason) = width_reason(rule)
+                {
+                    let _ = writeln!(out, "- {reason}");
+                }
+                for line in explanation.summary_lines() {
+                    let _ = writeln!(out, "- {line}");
+                }
+            }
+        } else if may_read && let Some(obs) = layout {
+            let _ = writeln!(out, "- {}", obs.summary(include_private));
+            let _ = writeln!(out, "- unknown: presentation");
         }
         out
     }

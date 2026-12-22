@@ -4,6 +4,7 @@ use {
     crate::{
         Provider,
         dir::{Entry, expand_path},
+        identity::{Anchor, locate},
         listing::Rows,
         workers::Transfer,
     },
@@ -39,7 +40,7 @@ pub(crate) struct Navigation {
 }
 
 #[derive(Debug)]
-struct Tree {
+pub(crate) struct Tree {
     revision: u64,
     sources: Vec<(PathBuf, Option<Arc<Rows>>)>,
     // directory slot, row within it, depth, expanded
@@ -69,6 +70,14 @@ impl Tree {
         }
     }
 
+    pub(crate) fn locate(&self, anchor: &Anchor) -> Option<usize> {
+        locate((0..self.order.len()).filter_map(|i| self.entry(i)), anchor)
+    }
+
+    pub(crate) fn loading(&self) -> bool {
+        self.sources.iter().any(|(_, rows)| rows.is_none())
+    }
+
     fn entry(&self, i: usize) -> Option<&Entry> {
         let &(slot, index, ..) = self.order.get(i)?;
         self.sources.get(slot)?.1.as_ref()?.entry(index)
@@ -82,6 +91,21 @@ impl ListSource for Tree {
 
     fn revision(&self) -> u64 {
         self.revision
+    }
+
+    #[cfg(all(feature = "desktop", unix))]
+    fn field(&self, i: usize, key: &str) -> Option<Data> {
+        // Resolve private offer fields through the exact source and filtered
+        // index used by get(). Neither field belongs in the visible row.
+        if matches!(key, "wav_revision" | "wav_source") {
+            let &(slot, index, ..) = self.order.get(i)?;
+            let (dir, rows) = self.sources.get(slot)?;
+            if key == "wav_source" {
+                return Some(dir.to_str().map_or(Data::Nil, Data::from));
+            }
+            return rows.as_ref()?.field(index, key);
+        }
+        self.get(i)?.get(key).cloned()
     }
 
     fn get(&self, i: usize) -> Option<Data> {
@@ -136,7 +160,7 @@ impl Provider {
             nav.tree = Some(Arc::new(tree));
         }
         if let Some(tree) = &nav.tree {
-            if tree.sources.iter().any(|(_, source)| source.is_none()) {
+            if tree.loading() {
                 fields.insert("partial".into(), true.into());
             }
             fields.insert("revision".into(), (tree.revision as i64).into());
@@ -267,6 +291,10 @@ impl Provider {
 }
 
 impl Navigation {
+    pub fn tree(&self) -> Option<&Tree> {
+        self.tree.as_deref()
+    }
+
     pub fn waiting(&self) -> Option<Duration> {
         self.deadline
             .map(|t| t.saturating_duration_since(Instant::now()))

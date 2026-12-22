@@ -17,11 +17,20 @@ moonframe --profile cabinet
   listing, natural filename ordering, filtering across the full directory,
   hidden-files toggle, live OS directory watching, bounded file previews, and
   opening files with the OS default app (`⌘O` or `⌘↓`). Return renames.
+- **Optional Player preview:** When a host connects Player, select one regular
+  WAV file and choose **Play with Player** in the browser or Actions & Tools.
+  The shortcut is ⌥⌘P on macOS or Ctrl+Alt+P elsewhere. The playback bar
+  shows the original file and offers Stop even if a folder fails to open.
+  Reloading the browser stops its preview. Closing the source window lets
+  Player finish a preview that already started. Opening a file still uses
+  your ordinary file handler.
 - **Tabs and windows:** ⌘T opens the same folder in a new tab. Control-Tab
   and Control-Shift-Tab cycle tabs. ⌘W closes the active tab or the window
   when it is the last tab. ⌘N opens an independent window. Each tab keeps
   its history, filter, scroll position and selection. Cabinet drops stale
-  selections when the listing changes. Tabs last for the window session.
+  selections when the listing changes. Tabs last for the window session,
+  or come back after a restart in a host that keeps a
+  [desktop session](../desktop-session/README.md).
 - **Navigation:** type the start of a filename to select it. Use ⇧⌘G to
   enter a path or choose a folder suggestion. In an unfiltered List,
   click a disclosure arrow or use → and ← to expand and collapse folders
@@ -64,6 +73,11 @@ moonframe --profile cabinet
   app offers a copy. Hover over a folder for 650 ms to open it during
   a drag. The status bar shows the operation and destination. Escape
   cancels the drag and returns to the starting folder.
+- To preview a WAV in a separate window, drag it onto the
+  [configured Player](../player/README.md). Use a normal drag in GPUI on
+  macOS or Wayland. In Rune on macOS, hold **Option–Command** before
+  starting an external drag. A plain drag or Option alone stays local.
+  Rune on Wayland still requires **Play with Player**.
 - On macOS with GPUI, drag a promised attachment (for example, from a
   mail client) onto **Drop attachments** in the status bar. Each promise
   gets a new private Received Files folder inside the displayed directory.
@@ -148,7 +162,11 @@ listing while a worker checks the disk. Cold discovery still enumerates names
 first. Large folders can show provisional rows while metadata is filled in.
 
 Sorting, filtering, and toggling hidden files reuse the scanned entries.
-Selection stays local unless a preview or active tool needs it. Previews and directory scans skip superseded requests;
+Selection stays local unless a preview or active tool needs it. When files are
+added, sorted or renamed, a single selection stays on the same file. If that
+file was deleted or replaced, even under the same name, the selection clears.
+On a volume that records no creation times, it also clears when its row moves.
+Several selected files are cleared by any change to the folder. Previews and directory scans skip superseded requests;
 transfers run on a separate FIFO worker. The status bar shows pending file
 operations. The filter searches filenames in the current folder, not subfolders.
 

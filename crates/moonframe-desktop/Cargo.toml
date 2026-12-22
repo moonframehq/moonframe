@@ -1,0 +1,32 @@
+[package]
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-desktop"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace      = true
+serde_json.workspace = true
+thiserror.workspace  = true
+uuid.workspace       = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+rustix         = { features = ["process"], workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+winapi-util.workspace = true
+
+[dev-dependencies]
+moonframe-audio.workspace = true
+moonframe-core.workspace  = true
+moonframe-fs              = { features = ["desktop"], workspace = true }
+moonframe-providers       = { features = ["desktop"], workspace = true }
+serde_json.workspace      = true
+tempfile.workspace        = true

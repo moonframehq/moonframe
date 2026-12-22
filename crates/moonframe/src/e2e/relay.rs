@@ -1,3 +1,5 @@
+#[path = "host_parity_gpui.rs"]
+mod host_parity;
 #[path = "relay_shared.rs"]
 mod shared;
 
@@ -325,26 +327,9 @@ fn run(case: Case) {
             preview(ws, case, undo)
         });
         assert!(requests.try_recv().is_err());
-        let path = w._folder.path().join(shared::FILE);
-        let (events, mut reports) = w.app.update(w.cx, |app, cx| {
-            app.watch_source_reload(path.clone(), cx).unwrap()
-        });
         let before = paints.get();
-        let written = patch.write(w._folder.path());
-        let until = Instant::now() + WAIT;
-        while events
-            .recv_timeout(until.saturating_duration_since(Instant::now()))
-            .unwrap()
-            != path
-        {}
-        let foreground = w.cx.foreground_executor().clone();
-        assert_eq!(
-            foreground.block_test(reports.next()).unwrap().4,
-            moonframe_core::ShellReload::Full
-        );
-        w.cx.run_until_parked();
+        let written = shared::ReviewHost::publish(&mut w, &root, patch);
         assert!(paints.get() > before);
-        w.settle();
         w.read(|ws| case.live(ws, !undo, undo));
         let (_, actual) = observe(
             &mut w,
@@ -359,6 +344,9 @@ fn run(case: Case) {
         );
         assert_eq!(projected, actual);
         next = written.loaded(&mut w);
+        if !undo {
+            w.read(|ws| shared::replay_loaded(ws, case));
+        }
         assert_eq!(next.is_some(), !undo && case.width < 280);
         if case.width < 280 {
             eprintln!(
@@ -597,4 +585,201 @@ fn pixels(
         .join()
         .unwrap(),
     )
+}
+
+impl shared::ReviewHost for Window<'_> {
+    fn rendered(&mut self, edited: bool) -> shared::MountedRows {
+        track(self, true);
+        let result = self.cx.read_entity(&self.app, |app, _| {
+            let sink = app.inspector.recorded();
+            let nodes = sink.borrow();
+            shared::mounted_rows("GPUI", app.inspector.frame(), edited, |text| {
+                nodes
+                    .iter()
+                    .filter(|n| matches!(&n.crumb.block, Some(Pickable::Text(t)) if t == text))
+                    .map(|n| {
+                        assert_eq!(n.bounds, n.visible);
+                        let b = n.bounds;
+                        [
+                            b.left().into(),
+                            b.top().into(),
+                            b.size.width.into(),
+                            b.size.height.into(),
+                        ]
+                    })
+                    .collect()
+            })
+        });
+        track(self, false);
+        result
+    }
+
+    fn update_peer(&mut self, change: impl FnOnce(&mut Workspace)) {
+        // Deliver the peer update between the review draw and approval.
+        // A full window refresh can also remeasure the picked owner.
+        self.app
+            .update(self.cx, |app, _| change(&mut app.workspace));
+    }
+
+    fn publish(&mut self, root: &std::path::Path, patch: shared::Approved) -> shared::Written {
+        let w = self;
+        let path = root.join(shared::FILE);
+        let (events, mut reports) = w.app.update(w.cx, |app, cx| {
+            app.watch_source_reload(path.clone(), cx).unwrap()
+        });
+        let written = patch.write(root);
+        let until = Instant::now() + WAIT;
+        while events
+            .recv_timeout(until.saturating_duration_since(Instant::now()))
+            .unwrap()
+            != path
+        {}
+        let foreground = w.cx.foreground_executor().clone();
+        assert_eq!(
+            foreground.block_test(reports.next()).unwrap().4,
+            moonframe_core::ShellReload::Full
+        );
+        w.cx.run_until_parked();
+        w.settle();
+        written
+    }
+
+    fn decide(review: Data, accept: bool) -> bool {
+        let mut cx = TestAppContext::single();
+        cx.executor().allow_parking();
+        let dir = shared::transfer::dialog();
+        let mut ws = Workspace::open(dir.path(), false);
+        ws.set_host("review", review.clone());
+        let mut w = open_with_root(
+            &mut cx,
+            ws,
+            dir,
+            Registry::default(),
+            Natives::default(),
+            Root::new,
+        );
+        w.cx.update(|win, _| win.activate_window());
+        w.cx.simulate_resize(size(px(800.), px(600.)));
+        track(&mut w, true);
+        w.cx.read_entity(&w.app, |app, _| {
+            let sink = app.inspector.recorded();
+            let nodes = sink.borrow();
+            shared::transfer::verify_summary(&review, |label| {
+                nodes
+                    .iter()
+                    .filter(|n| {
+                        matches!(&n.crumb.block, Some(Pickable::Text(t)) if t == label)
+                            && n.bounds == n.visible
+                            && n.visible.size.width > px(0.)
+                    })
+                    .map(|n| f32::from(n.bounds.center().y))
+                    .collect()
+            });
+        });
+        track(&mut w, false);
+        w.keys(if !accept {
+            "escape"
+        } else if cfg!(target_os = "macos") {
+            "cmd-enter"
+        } else {
+            "ctrl-enter"
+        });
+        w.read(shared::transfer::decision)
+    }
+}
+
+#[test]
+fn private_layout_transfer() {
+    let mut cx = TestAppContext::single();
+    cx.executor().allow_parking();
+    let dir = shared::project(260);
+    let root = dir.path().to_owned();
+    shared::transfer::mount(&root);
+    let mut ws = crate::capabilities::open_for_window(root.as_path(), false, None);
+    feed(&mut ws, "", "fake");
+    let (providers, requests) = relay();
+    let mut w = open_with_root(&mut cx, ws, dir, Registry::default(), providers, Root::new);
+    w.cx.update(|win, _| win.activate_window());
+    w.cx.simulate_resize(size(px(1000.), px(600.)));
+    w.settle();
+    shared::transfer_review(&mut w, &root, preview);
+    assert!(requests.try_recv().is_err());
+}
+
+impl shared::explorer::ExplorerHost for Window<'_> {
+    fn read<R>(&mut self, f: impl FnOnce(&Workspace) -> R) -> R {
+        self.cx.read_entity(&self.app, |app, _| f(&app.workspace))
+    }
+
+    fn mutate(&mut self, f: impl FnOnce(&mut Workspace)) {
+        self.app.update(self.cx, |app, cx| {
+            f(&mut app.workspace);
+            cx.notify();
+        });
+        self.settle();
+    }
+
+    fn publish(
+        &mut self,
+        root: &std::path::Path,
+        approved: moonframe_providers::window_agent::review::ApprovedReview,
+    ) {
+        let path = root.join(shared::explorer::FILE);
+        let (events, mut reports) = self.app.update(self.cx, |app, cx| {
+            app.watch_source_reload(path.clone(), cx).unwrap()
+        });
+        shared::explorer::publish_approved(root, approved);
+        let until = Instant::now() + WAIT;
+        while events
+            .recv_timeout(until.saturating_duration_since(Instant::now()))
+            .unwrap()
+            != path
+        {}
+        let foreground = self.cx.foreground_executor().clone();
+        assert_eq!(
+            foreground.block_test(reports.next()).unwrap().4,
+            moonframe_core::ShellReload::Full
+        );
+        self.cx.run_until_parked();
+        self.settle();
+    }
+
+    fn decide(review: Data, accept: bool) -> bool {
+        <Self as shared::ReviewHost>::decide(review, accept)
+    }
+
+    fn detail_visible(&mut self, label: &str) -> bool {
+        track(self, true);
+        let visible = self.cx.read_entity(&self.app, |app, _| {
+            app.inspector.recorded().borrow().iter().any(|n| {
+                n.bounds.left() < px(239.)
+                    && n.bounds == n.visible
+                    && matches!(&n.crumb.block, Some(Pickable::Text(t)) if t == label)
+            })
+        });
+        track(self, false);
+        visible
+    }
+}
+
+#[test]
+fn reusable_explorer_threshold_review() {
+    let mut cx = TestAppContext::single();
+    cx.executor().allow_parking();
+    let dir = shared::explorer::project();
+    let root = dir.path().to_owned();
+    let mut ws = crate::capabilities::open_for_window(root.as_path(), false, None);
+    shared::explorer::feed(&mut ws);
+    let mut w = open_with_root(
+        &mut cx,
+        ws,
+        dir,
+        Registry::default(),
+        Natives::default(),
+        Root::new,
+    );
+    w.cx.update(|win, _| win.activate_window());
+    w.cx.simulate_resize(size(px(800.), px(600.)));
+    w.settle();
+    shared::explorer::run_reusable_review(&mut w, &root);
 }

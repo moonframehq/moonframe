@@ -427,8 +427,10 @@ fn opening_next_email_keeps_previous_reader_and_correspondence_until_loaded() ->
     );
     let initial_rev = mail.reader_revision;
 
-    // Click second email, then immediately publish BEFORE polling workers:
+    // Click an uncached second email, then immediately publish BEFORE polling workers:
     // reader_selected and related_rows MUST keep first email intact (no blanking).
+    mail.reader_cache.invalidate_all();
+    mail.related_cache.invalidate();
     mail.select(second_id, true)?;
     let mid = mail.publish_data()?;
     assert_eq!(
@@ -691,5 +693,98 @@ fn a_background_write_reads_the_page_on_a_worker_and_a_click_overrides_it() -> R
         mail.page.rows.iter().map(|row| row.id).collect::<Vec<_>>(),
         [elsewhere]
     );
+    Ok(())
+}
+
+/// Benchmarks `build_list_rows` and full Luau workspace view evaluation across
+/// layouts on a 2,000-message synthetic inbox:
+/// `cargo test --locked --release -p moonmail-app bench_list_build_and_layout_render -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn bench_list_build_and_layout_render() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut archive = Archive::open(dir.path())?;
+    let blobs = FileBlobs::new(dir.path());
+    let parser = moonmail_mime::StalwartParser::default();
+    let inbox = archive.mailbox("you@example.com", "INBOX")?;
+    for n in 1..=2_000u32 {
+        let raw = format!(
+            "From: Peer {n} <peer{n}@example.org>\r\nTo: you@example.com\r\nSubject: Synthetic status update #{n}\r\nMessage-ID: <bench-{n}@example.org>\r\n\r\nSynthetic preview snippet line for message {n} covering release notes and action items."
+        );
+        archive.ingest(
+            &parser,
+            &blobs,
+            moonmail_store::IncomingMessage {
+                account: "you@example.com",
+                mailbox: inbox,
+                origin: &format!("bench:{n}"),
+                epoch: 0,
+                uid: Some(n),
+                seen: n % 3 != 0,
+                starred: n % 17 == 0,
+                received_at: 1_700_000_000 + i64::from(n) * 600,
+                raw: raw.as_bytes(),
+            },
+        )?;
+    }
+    drop(archive);
+
+    let mut mail = Mail::new(dir.path().to_owned(), true);
+    mail.initialize()?;
+    let mut workspace = tests::bundled_workspace()?;
+
+    let report = |label: &str, mut samples: Vec<Duration>| {
+        samples.sort_unstable();
+        let median = samples[samples.len() / 2];
+        let p95 = samples[(samples.len() * 95) / 100];
+        eprintln!(
+            "BENCH {label}: median={:.3}ms p95={:.3}ms (n={})",
+            median.as_secs_f64() * 1000.0,
+            p95.as_secs_f64() * 1000.0,
+            samples.len()
+        );
+    };
+
+    for layout in ["mail", "mailmate", "moonmail", "zen"] {
+        mail.handle(tests::data(json!({"action": "layout", "value": layout})))?;
+        let mut build_samples = Vec::with_capacity(60);
+        for _ in 0..60 {
+            let t0 = Instant::now();
+            let rows = mail.build_list_rows()?;
+            std::hint::black_box(rows.len());
+            build_samples.push(t0.elapsed());
+        }
+        report(&format!("build_list_rows[{layout}]"), build_samples);
+
+        mail.mark_list_dirty();
+        mail.refresh_list_source()?;
+        let published = mail.publish_data()?;
+        let mut view_samples = Vec::with_capacity(60);
+        let views_start = workspace.views_run();
+        for i in 0..60u64 {
+            let mut frame = published.clone();
+            if let Data::Map(ref mut map) = frame {
+                map.insert("status".into(), Data::String(format!("Bench frame {i}")));
+            }
+            let before = workspace.views_run();
+            let t0 = Instant::now();
+            workspace.set_host("mail", frame);
+            view_samples.push(t0.elapsed());
+            assert!(
+                workspace.views_run() > before,
+                "benchmark sample {i} for {layout} must rerun the shell view"
+            );
+        }
+        assert!(
+            workspace.views_run() >= views_start + 60,
+            "every timed sample for {layout} must execute view()"
+        );
+        assert!(
+            workspace.problems().is_empty(),
+            "{:?}",
+            workspace.problems()
+        );
+        report(&format!("shell_view[{layout}]"), view_samples);
+    }
     Ok(())
 }

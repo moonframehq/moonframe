@@ -10,10 +10,11 @@
 // keep-sorted start
 pub(super) mod budget;
 mod cache;
+mod reads;
 mod stdlib;
 // keep-sorted end
 
-pub(crate) use stdlib::install;
+pub(crate) use {reads::RootReads, stdlib::install};
 
 use {
     self::budget::RootLease,
@@ -63,6 +64,7 @@ pub(crate) struct DataProxy {
     lease: Arc<RootLease>,
     root: SharedData,
     path: Vec<Segment>,
+    reads: std::rc::Weak<RootReads>,
 }
 
 impl DataProxy {
@@ -74,11 +76,19 @@ impl DataProxy {
             lease,
             root,
             path: Vec::new(),
+            reads: Default::default(),
         })
     }
 
     /// Resolves this proxy to the underlying [`Data`] node.
     pub(crate) fn data(&self) -> Option<&Data> {
+        if let Some(reads) = self.reads.upgrade() {
+            reads.whole();
+        }
+        self.resolve()
+    }
+
+    fn resolve(&self) -> Option<&Data> {
         let mut current = self.root.as_data();
         for segment in &self.path {
             current = match (current, segment) {
@@ -97,6 +107,7 @@ impl DataProxy {
         Self {
             lease: Arc::clone(&self.lease),
             root: self.root.clone(),
+            reads: Default::default(),
             path,
         }
     }
@@ -148,7 +159,7 @@ impl DataProxy {
 
     /// Reads `key` out of this proxy (`__index` and `rawget`).
     pub(super) fn index(&self, lua: &Lua, key: &Value) -> mlua::Result<Value> {
-        let Some(data) = self.data() else {
+        let Some(data) = self.resolve() else {
             return Ok(Value::Nil);
         };
         match (data, key) {
@@ -163,6 +174,9 @@ impl DataProxy {
             },
             (Data::Map(entries), Value::String(name)) => {
                 let name = name.to_string_lossy();
+                if let Some(reads) = self.reads.upgrade() {
+                    reads.index(&name);
+                }
                 let Some(value) = entries.get(&name) else {
                     return Ok(Value::Nil);
                 };
@@ -201,6 +215,9 @@ impl DataProxy {
 
     /// Generalized / `pairs` iterator: `(next_fn, nil, nil)`.
     pub(super) fn pairs(&self, lua: &Lua) -> mlua::Result<(Function, Value, Value)> {
+        if let Some(reads) = self.reads.upgrade() {
+            reads.whole();
+        }
         let proxy = self.clone();
         let next =
             lua.create_function(move |lua, (_state, prev): (Value, Value)| proxy.next(lua, prev))?;
@@ -266,6 +283,9 @@ impl DataProxy {
 
     /// `ipairs` iterator: 1-based over a `Data::List`, stopping at the first `nil`.
     pub(super) fn ipairs(&self, lua: &Lua) -> mlua::Result<(Function, Value, Value)> {
+        if let Some(reads) = self.reads.upgrade() {
+            reads.whole();
+        }
         let proxy = self.clone();
         let next = lua.create_function(move |lua, (_state, prev): (Value, Value)| {
             let Some(Data::List(items)) = proxy.data() else {
@@ -763,6 +783,7 @@ fn create_proxy_value(
         lease,
         root: root.clone(),
         path: path.to_vec(),
+        reads: Default::default(),
     })?))
 }
 

@@ -349,13 +349,28 @@ impl History {
     /// (respecting `.gitignore` / hidden folders / `attachments/`) and commits
     /// them as [`Actor::External`]. Returns `(oid, changed_paths)` if anything changed.
     pub fn absorb_external(&self) -> Result<Option<(String, Vec<ChangedPath>)>, Error> {
+        self.absorb_external_except(&|_| false)
+    }
+
+    /// [`History::absorb_external`], leaving the paths `held` names for the
+    /// change still writing them (an agent's run) to commit as its own.
+    pub fn absorb_external_except(
+        &self,
+        held: &dyn Fn(&str) -> bool,
+    ) -> Result<Option<(String, Vec<ChangedPath>)>, Error> {
         let _lock = repo::WriteLock::acquire(&self.git_dir)?;
         let repo = self.open_repo()?;
-        let absorbed = repo::absorb_external(&repo, &self.root, now_secs())?;
+        let absorbed = repo::absorb_external(&repo, &self.root, now_secs(), held)?;
         if let Some((oid, _)) = &absorbed {
             self.made.record(oid)?;
         }
         Ok(absorbed)
+    }
+
+    /// The vault paths whose files differ from `HEAD`, sorted.
+    pub fn dirty_paths(&self) -> Result<Vec<String>, Error> {
+        let repo = self.open_repo()?;
+        repo::dirty_paths(&repo, &self.root)
     }
 
     /// Per-node commit log, following renames across commits by frontmatter `id:`.

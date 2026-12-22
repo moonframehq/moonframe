@@ -19,7 +19,8 @@ def cargo(*args, capture=False):
 
 def selection(feature, minimal=None):
     """Only `feature`; with none, `minimal`, as the starter has to name a renderer."""
-    chosen = feature or minimal
+    # Desktop forwards to an already selected renderer so Rune stays GPUI-free.
+    chosen = f"{minimal},desktop" if feature == "desktop" and minimal else feature or minimal
     return ["--no-default-features", *(["--features", chosen] if chosen else [])]
 
 
@@ -64,10 +65,14 @@ def main():
         expected = [f"moonframe/{name}"]
         if name in rune_shared:
             expected.append(f"moonframe-rune?/{name}")
+        if name == "desktop":
+            # Both renderers support a private helper. Do not enable GPUI in a Rune build.
+            expected = ["moonframe?/desktop", "moonframe?/fs", "moonframe-rune?/desktop",
+                        *(f"dep:moonframe-{dep}" for dep in ("audio", "core", "desktop", "fs", "providers"))]
         assert sorted(starter[name]) == sorted(expected), name
     # Off in the library, on in the starter: Ghostty needs Zig, and few apps
     # need a street map, LaTeX, live video or what long runs ask of the machine.
-    opt_in = {"audio", "awake", "chat-ui", "crash", "diagram", "diskmap", "displays", "dock", "documents", "exec", "files", "fs", "ghostty", "guard", "hotkey", "http", "map", "math", "media", "messaging", "notes", "pi", "planner", "procs", "projects", "restart",
+    opt_in = {"audio", "awake", "chat-ui", "crash", "diagram", "diskmap", "displays", "dock", "documents", "exec", "files", "fs", "ghostty", "guard", "hotkey", "html", "http", "map", "math", "media", "messaging", "notes", "pi", "planner", "procs", "projects", "restart",
               "secrets", "share", "socket", "speech", "status-item", "storage", "tcp", "terminals", "torrent", "tracks", "transcripts", "video", "words"}
     expected_defaults = set(library["default"]) | opt_in | {"gpui"}
     assert set(starter["default"]) == expected_defaults, set(starter["default"]) ^ expected_defaults

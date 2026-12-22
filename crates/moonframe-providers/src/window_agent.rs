@@ -9,6 +9,7 @@ mod edit;
 mod host;
 mod outcome;
 pub mod proposal;
+pub mod review;
 mod transport;
 // keep-sorted end
 

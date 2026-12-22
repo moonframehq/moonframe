@@ -1,3 +1,5 @@
+#[path = "host_parity_rune.rs"]
+mod host_parity;
 #[path = "../../../moonframe/src/e2e/relay_shared.rs"]
 mod shared;
 use {
@@ -211,23 +213,7 @@ fn run(case: Case, gpu: Option<&Gpu>) {
                 preview(ws, case, undo)
             });
         let before = renderer.as_mut().map(|(gpu, r)| rgba(&mut w, gpu, r));
-        let (send, wakes) = mpsc::channel();
-        w.state.watching = Some(
-            watch::watching(
-                &w.state,
-                Arc::new(move || {
-                    let _ = send.send(());
-                }),
-            )
-            .unwrap(),
-        );
-        let written = patch.write(dir.path());
-        w.state.watching.as_ref().unwrap().wait_for_full(&wakes);
-        let commits = w.stats.commits;
-        w.frame(FRAME);
-        assert!(w.stats.commits > commits);
-        settle(&mut w);
-        w.state.watching = None;
+        let written = shared::ReviewHost::publish(&mut w, dir.path(), patch);
         case.live(&w.state.workspace(), !undo, undo);
         let (_, actual) = observe(
             &w,
@@ -242,6 +228,9 @@ fn run(case: Case, gpu: Option<&Gpu>) {
         );
         assert_eq!(projected, actual);
         next = written.loaded(&mut w);
+        if !undo {
+            w.read(|ws| shared::replay_loaded(ws, case));
+        }
         assert_eq!(next.is_some(), !undo && case.width < 280);
         if case.width < 280 {
             eprintln!(
@@ -384,4 +373,152 @@ fn relay_workload() {
             run(Case { width, inspect }, gpu.as_ref());
         }
     }
+}
+
+impl shared::ReviewHost for Runtime<Ui> {
+    fn rendered(&mut self, edited: bool) -> shared::MountedRows {
+        let elements = self.elements();
+        shared::mounted_rows("Rune", self.stats.commits, edited, |text| {
+            elements
+                .iter()
+                .filter(|el| el.text.as_deref() == Some(text) && el.opacity > 0. && !el.exiting)
+                .map(|el| {
+                    assert_eq!(el.visible, el.rect);
+                    el.rect
+                })
+                .collect()
+        })
+    }
+
+    fn update_peer(&mut self, change: impl FnOnce(&mut Workspace)) {
+        change(&mut self.state.workspace_mut());
+    }
+
+    fn publish(&mut self, root: &std::path::Path, patch: shared::Approved) -> shared::Written {
+        let w = self;
+        let (send, wakes) = mpsc::channel();
+        w.state.watching = Some(
+            watch::watching(
+                &w.state,
+                Arc::new(move || {
+                    let _ = send.send(());
+                }),
+            )
+            .unwrap(),
+        );
+        let written = patch.write(root);
+        w.state.watching.as_ref().unwrap().wait_for_full(&wakes);
+        let commits = w.stats.commits;
+        w.frame(FRAME);
+        assert!(w.stats.commits > commits);
+        settle(w);
+        w.state.watching = None;
+        written
+    }
+
+    fn decide(review: moonframe_core::Data, accept: bool) -> bool {
+        let dir = shared::transfer::dialog();
+        let ui = Ui::open(dir.path().to_owned(), None);
+        ui.workspace_mut().set_host("review", review.clone());
+        let mut w = Runtime::new(ui, view, (800., 600.), Env::new(true, 1.));
+        w.on_key = Some(on_key);
+        settle(&mut w);
+        let elements = w.elements();
+        shared::transfer::verify_summary(&review, |label| {
+            elements
+                .iter()
+                .filter(|el| {
+                    el.text.as_deref() == Some(label)
+                        && el.visible == el.rect
+                        && el.opacity > 0.
+                        && !el.exiting
+                        && el.rect[2] > 0.
+                })
+                .map(|el| el.rect[1] + el.rect[3] / 2.)
+                .collect()
+        });
+        let caption = if accept {
+            review.get("approve").unwrap().as_str().unwrap()
+        } else {
+            "Reject"
+        };
+        let button = rect_of(&w, |el| {
+            el.text.as_deref() == Some(caption) && el.visible == el.rect
+        });
+        click_at(&mut w, button);
+        shared::transfer::decision(&w.state.workspace())
+    }
+}
+
+#[test]
+fn private_layout_transfer() {
+    let dir = shared::project(260);
+    shared::transfer::mount(dir.path());
+    let ui = Ui::open(dir.path().to_owned(), None);
+    feed(&mut ui.workspace_mut(), "", "fake");
+    let mut w = Runtime::new(ui, view, (1000., 600.), Env::new(true, 1.));
+    w.poll = Some(poll);
+    settle(&mut w);
+    shared::transfer_review(&mut w, dir.path(), preview);
+    assert!(!w.state.workspace().has_outgoing());
+}
+
+impl shared::explorer::ExplorerHost for Runtime<Ui> {
+    fn read<R>(&mut self, f: impl FnOnce(&Workspace) -> R) -> R {
+        f(&self.state.workspace())
+    }
+
+    fn mutate(&mut self, f: impl FnOnce(&mut Workspace)) {
+        self.update(|ui, _| f(&mut ui.workspace_mut()));
+        settle(self);
+    }
+
+    fn publish(
+        &mut self,
+        root: &std::path::Path,
+        approved: moonframe_providers::window_agent::review::ApprovedReview,
+    ) {
+        let (send, wakes) = mpsc::channel();
+        self.state.watching = Some(
+            watch::watching(
+                &self.state,
+                Arc::new(move || {
+                    let _ = send.send(());
+                }),
+            )
+            .unwrap(),
+        );
+        shared::explorer::publish_approved(root, approved);
+        self.state.watching.as_ref().unwrap().wait_for_full(&wakes);
+        let commits = self.stats.commits;
+        self.frame(FRAME);
+        assert!(self.stats.commits > commits);
+        settle(self);
+        self.state.watching = None;
+    }
+
+    fn decide(review: moonframe_core::Data, accept: bool) -> bool {
+        <Self as shared::ReviewHost>::decide(review, accept)
+    }
+
+    fn detail_visible(&mut self, label: &str) -> bool {
+        self.elements().iter().any(|el| {
+            el.text.as_deref() == Some(label)
+                && el.rect[0] < 239.
+                && el.visible == el.rect
+                && el.opacity > 0.
+                && !el.exiting
+        })
+    }
+}
+
+#[test]
+fn reusable_explorer_threshold_review() {
+    let dir = shared::explorer::project();
+    let ui = Ui::open(dir.path().to_owned(), None);
+    shared::explorer::feed(&mut ui.workspace_mut());
+    let mut w = Runtime::new(ui, view, (800., 600.), Env::new(true, 1.));
+    w.poll = Some(poll);
+    settle(&mut w);
+    shared::explorer::run_reusable_review(&mut w, dir.path());
 }

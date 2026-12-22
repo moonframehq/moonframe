@@ -228,7 +228,7 @@ name to `writers` there (in this repository, edit `app/providers/git`
 itself); otherwise it is refused with a reply saying so. `mods/status` is the full example (a commit sheet on the branch).
 
 **Have a coding agent do something.** The `acp` provider runs Claude,
-Codex, Gemini, OpenCode or Copilot over the Agent Client Protocol in the
+Codex, Gemini, OpenCode, Copilot, Antigravity, Kimi, Muse or Pi over the Agent Client Protocol in the
 app's repository and publishes each run as `app.acp.runs`; draw one with
 `use "agent-run"` (status, plan, tool calls, its permission question, its
 answer), whose buttons talk to the provider directly:
@@ -254,7 +254,10 @@ Every tool the agent wants waits on the user in `agent-run`, unless the
 user set the mod in `providers/acp`'s `[settings] allow`: `"read"` lets
 tools that only look go without asking, `"app"` those plus edits inside the
 app's own folder (never its `providers/`, `moonframe.toml` or
-`packages.toml`) and the app's check command, `"all"` every tool, each
+`packages.toml`) and the app's check command, `"within"` looks inside the
+run's folder and edits of the paths `[settings] within` lists for the mod
+(`within = { wiki = ["wiki/", "index.md"] }`; a trailing `/` is a folder),
+refusing everything else without asking, `"all"` every tool, each
 allowed once, never always. A mod can't ask for more; leave that setting
 to the user (as shipped, `feedback = "app"`). Like git's
 `writers`, a new mod goes in `starters` of a copy of `app/providers/acp`.
@@ -1566,6 +1569,20 @@ A row or column hears more than clicks:
   way to do the same.
 - `drop = <msg>` gets files dropped from other apps (`paths`); the mod's
   `ui.image` may show them from then on.
+- In the trusted Player root, gate a WAV target on
+  `app.desktop.features.drop_playback == true`. Use
+  `drop = { desktop_command = "audio.play-object" }` without `to` or other
+  fields. The native drop starts the operation. Track `msg.desktop` by
+  request, operation and sequence. Never send a path to `app:desktop`.
+  See `examples/player` for cancellation and handling a second drop.
+- A trusted Rust host can review a layout edit of one component and undo it
+  later (`docs/desktop-commands.md`). Luau has no undo call. Return `previous`
+  from `init` so that typing and selection survive the reload.
+- Only a trusted file manager configured as the `fs.file_exchange` writer
+  may offer native file copies with
+  `carry = { file_drag = true, move_path = path, directory = isDir }`.
+  Use regular `carry` and `accept` for local data. See `docs/desktop-commands.md`
+  for platform support.
 - `cursor = "crosshair"` (`grab`, `grabbing`, `ew-resize`, `move`, ...).
 - `area = { left, top, width, height }` places any row, column or panel at
   fractions of its parent: handles, markers, a crop frame. In a
@@ -1868,7 +1885,7 @@ Text-like elements take their main value positionally:
 | `ui.document { html = state.html }` | `id`, `html` or `src`, `link`, `scroll`, `scroll_to`, `select`, `editable`, `change`, `done`, `app_keys`, `find`, `find_index`, `found`, `class`, `style` | HTML shown sealed (no script, no network, light or dark as the app), or edited in place; see "Documents" |
 | `ui.markdown "# Notes"` | `text`, `size`, `tone`, `link`, `tooltips`, `to`, `grow`, `scroll`, `width`, `height`, `max_width`, `class`, `style` | markdown the host renders (headings, emphasis, lists, task lists, tables, quotes, highlighted code), up to 1 MiB; `size` (a step or pixels, else the inherited size) is the body's, and headings, code and the gaps between blocks scale from it; a `line_height` style spaces the body's lines; its body text takes the color around it, as a `ui.text` does (a `color` from its rules or `style`, an ancestor's, or `tone`, which outranks them), while code, quotes and alerts keep their parts' colors and links the `markdown-link` part's; a link click sends `link` with `url` added, nothing opens by itself; pictures load only with `images` (from files a `ui.image` could show), except a picture titled `emoji` (`![:party:](~/.cache/moonframe/images/emoji/party.png "emoji")`), drawn inline at the line's height from the image cache alone, its alt text standing in until it loads. A link shows its title (`[text](url "title")`) on hover while every link to that address has the same one, or what `tooltips = { [url] = text }` gives for its address: where a wrapped (scanned) address really leads |
 | `ui.input { id = "q", value = state.q, change = "q" }` | `id`, `value`, `placeholder`, `change`, `submit`, `keys`, `to`, `multiline`, `rows`, `disabled`, `focus`, `mono`, `secret`, `paste`, `width`, `grow`, `browser`, `class`, `style` | a text field the host edits (caret, selection, IME, undo); see "Text input" |
-| `ui.icon "cpu"` | `name`, `tone`, `size`, `spin`, extras | a bundled icon at the text's size and color: Lucide glyphs (`git-branch`, `git-pull-request`, `circle-dot`, `terminal`, `pin`, `trash-2`, ...), agent logos `agent-claude` `agent-codex` `agent-gemini` `agent-cursor` `agent-copilot` `agent-opencode` `agent-amp` `agent-droid` `agent-kiro` `agent-qwen` `agent-grok`, and brands `brand-anthropic` `brand-openai` `brand-mistral` `brand-ollama` `brand-github` `brand-gitlab` `brand-linkedin` `brand-x` `brand-slack` `brand-wikipedia` `brand-google-scholar`. An unknown name is an error that lists them all (also in `types/moonframe.d.luau` as `IconName`). An app's own icon is `app-NAME`: the file `icons/app-NAME.svg` beside its Luau (in the app's folder, a package's, or the user's, a higher one winning) or in a host app's assets, a single-colour 24x24 SVG with `stroke="currentColor"` (or `fill`) so it takes the text's color; one nothing ships draws a dashed placeholder, and `--check` names it. `spin = true` turns it, for loaders |
+| `ui.icon "cpu"` | `name`, `tone`, `size`, `spin`, extras | a bundled icon at the text's size and color: Lucide glyphs (`git-branch`, `git-pull-request`, `circle-dot`, `terminal`, `pin`, `trash-2`, ...), agent logos `agent-claude` `agent-codex` `agent-gemini` `agent-cursor` `agent-copilot` `agent-opencode` `agent-amp` `agent-droid` `agent-kiro` `agent-qwen` `agent-grok` `agent-antigravity` `agent-kimi` `agent-muse` `agent-pi`, and brands `brand-anthropic` `brand-openai` `brand-mistral` `brand-ollama` `brand-github` `brand-gitlab` `brand-linkedin` `brand-x` `brand-slack` `brand-wikipedia` `brand-google-scholar`. An unknown name is an error that lists them all (also in `types/moonframe.d.luau` as `IconName`). An app's own icon is `app-NAME`: the file `icons/app-NAME.svg` beside its Luau (in the app's folder, a package's, or the user's, a higher one winning) or in a host app's assets, a single-colour 24x24 SVG with `stroke="currentColor"` (or `fill`) so it takes the text's color; one nothing ships draws a dashed placeholder, and `--check` names it. `spin = true` turns it, for loaders |
 | `ui.image "avatar.png"` | `src`, `width`, `height`, `fit` (`contain` `cover` `fill` `scale-down` `none`), extras, `class`, `style` | a picture from a file: `src` is relative to the drawing mod's folder, `~/...`, or absolute, but must be inside the app's folders (`app/`, `~/.config/moonframe`) or the image cache `$XDG_CACHE_HOME/Moonframe/images` (default `~/.cache/moonframe/images`), at most 16 MB. Not a URL (the host has no HTTP client and views must not fetch): have a provider download into the image cache and pass the path. A missing or disallowed file draws an empty box of `width` x `height`, not an error. A `radius` rule rounds it (avatars); `fit = "cover"` fills a square |
 | `ui.line { points = { 3, 5, 2, 8 } }` | `points`, `min`, `max`, `baseline`, `area`, `dots` (`last` `all`), `stroke`, `dashed`, `width`, `height`, `class`, `style` | a line through values evenly spaced across its box (fills its parent without `width`/`height`): trends, curves in tables, forecasts. Style `color` strokes it, `background` fills the area to `baseline` (with `area = true`), `border_color` draws the baseline dashed. Use it for any line or curve, a dashed rule (two equal points with `dashed = true`) included |
 | `ui.hatch { width = 40, height = 12 }` | `gap`, `width`, `height`, `grow`, `class`, `style` | diagonal stripes in style `color` over `background`: what is held back, pending or still missing (in a stacked bar, under a floor) |
@@ -2817,8 +2834,13 @@ terminal log. There are four kinds:
     `clear`), `"secrets"` (its own sign-in secrets in the system's keyring:
     `get`, `set`, `delete`, `names`), `"files"` (reads files the user
     picked, once a mod its `[files] grants` names hands them over with
-    `app:allow-files`: `read`, `list`), and namespaced APIs the embedding host
-    registers with `Moonframe::capability` (or `capability_async`, on `.tokio`).
+    `app:allow-files`: `read`, `list`), namespaced APIs the embedding host
+    registers with `Moonframe::capability` (or `capability_async`, on `.tokio`),
+    and optional `desktop.objects` / `desktop.actions`
+    (`Moonframe::desktop_capabilities` with the `desktop` feature on GPUI and
+    Rune; typed wrappers in `moonframe_provider::desktop`, strict 64 KiB JSON
+    v1 envelopes, per-load epoch bindings, host-only `desktop_event` queue
+    notifications, no WIT change).
     Installing a package asks the user about each capability but `system`,
     `storage` and `secrets` (again when its reach changes), and `on = false`
     in the profile's `capabilities.toml` takes it away: its calls answer that
@@ -2834,8 +2856,8 @@ terminal log. There are four kinds:
     dependencies minimal. Something from elsewhere should come as
     `provider.wasm` alone.
     The host refuses to build a folder with a `build.rs` or a `.cargo/`.
-  - `examples/portable` (both builds), `app/providers/system` and
-    `examples/capability-provider` and `examples/http-provider` are examples. For a complete walkthrough,
+  - `examples/portable` (both builds), `app/providers/system`,
+    `examples/capability-provider`, `examples/desktop-provider` and `examples/http-provider` are examples. For a complete walkthrough,
     read [Building WebAssembly (WASM) providers](https://docs.moonframe.dev/wasm-providers/)
     ([Markdown for agents](https://raw.githubusercontent.com/moonframehq/moonframe/main/docs/wasm-providers.md)):
     crate setup, the WIT interface, JSON messages, a Luau view, checks and packaging.
@@ -3195,8 +3217,8 @@ Protocol (crates/moonframe-acp), each in the app's repository (else
 published as it goes (every 0.25 s while something changed). Only mods in
 `[settings] starters` (`feedback` as shipped) may start runs, and a run
 obeys only the mod that started it. Agents are found as Sheprd's
-`sheprd-acp` finds them: `claude-agent-acp`, `codex-acp` (each else through `npx`),
-`gemini --acp`, `opencode acp`, `copilot --acp`; `[settings] commands`
+`sheprd-acp` finds them: `claude-agent-acp`, `codex-acp`, `pi-acp` (each else through `npx`),
+`gemini --acp`, `opencode acp`, `copilot --acp`, `agy acp`, `kimi acp`, `muse acp`; `[settings] commands`
 replaces one (`{ claude = ["my-acp"] }`). At most 4 run at once; finished
 runs are kept (30) across launches.
 
@@ -3213,7 +3235,7 @@ for a run on the app itself, above), `{ cancel = run }`, `{ forget = run }`
 | `agents` | `{ name, title, installed, fetched }` (`fetched`: only `npx` can start it) |
 | `agent`, `workdir`, `running` | the default agent, where agents work, how many runs go |
 | `app`, `writable` | the folder agents change, from `workdir` (`app`, `examples/ledger`; nil when outside it) and whole |
-| `allow` | each mod's `[settings] allow`: `"ask" "read" "app" "all"` |
+| `allow` | each mod's `[settings] allow`: `"ask" "read" "app" "within" "all"` |
 | `target` | the app as the window says an agent changes it: `{ title, app, writable, workdir, overlay, check, layers = { { role, path } } }` |
 | `pid` | this app's process, for an agent to screenshot the window (`just screenshot OUT PID`) |
 | `runs` | newest first: `{ id, owner, agent, agent_title, text, thread?, cwd?, status, started, finished?, error?, stop_reason?, message?, tools, tool_count, plan, question? }`; `status` is `"starting" "running" "waiting" "done" "failed" "cancelled" "stopped"`; `tools` the latest 12 `{ id, title, kind, status }`; `parts` everything said in order, `{ kind = "text", text }` or `{ kind = "tools", tools = { { id, title, kind, status } } }`; `agent_info` `{ name, title?, version? }` as the agent names itself; `model` the model its session says it uses, by name; `plan` `{ content, status }`; `question` `{ title, options = { { id, name, kind } } }`; `changed`, `undone`, `warning?`, `checking`; `timing` milliseconds from its start `{ spawned, initialized, session, first_token, ended, check, baseline, warm }`, and each tool's `ms` |
@@ -3225,7 +3247,9 @@ Sheprd.app; `[settings] program`) and attached over its chat protocol, so
 Sheprd's agents, memory, pull request tracking and handoffs come with it.
 A chat takes prompt after prompt and outlives the app: the next launch
 attaches again. Only `[settings] starters` drive chats, each obeying the
-mod that started it: `{ start = "<agent>", cwd?, load?, context? }`, `{
+mod that started it: `{ start = "<agent>", cwd?, load?, context?, mode?,
+settings? = { [id] = value }, auto_accept? }` (the model, effort and mode
+it opens with, ids from `controls`; the rest stays as last picked), `{
 prompt, chat, files?, context? }`, `{ cancel = chat }`, `{ answer = chat,
 permission, option }` (or `answers = { ... }`, option labels or the user's
 own words, for a permission carrying a `question`), `{ mode, chat }`, `{
@@ -3238,8 +3262,10 @@ none), `{ auto_accept, chat }`, `{ resume = chat }`, `{ close = chat }`,
 each answered `{ reply, action, ok, error? }`; anyone may send `{ focus =
 chat }`, the chat whose whole recent transcript is shared (the others
 share their last few rows). It publishes `{ available, reason?, warning?,
-program, agents, default, cwd, chats }`, a chat being `{ id, owner, agent,
-cwd, created, status ("starting" "live" "reconnecting" "ended" "failed"),
+program, agents, default, cwd, chats, controls }`, `controls[agent]` being
+the pickers of a chat not started yet, `{ name, mode?, model?, effort?,
+settings }` as in `view` (none before that agent first ran here), a chat
+being `{ id, owner, agent, cwd, created, status ("starting" "live" "reconnecting" "ended" "failed"),
 error?, session?, view? }`, `view` what a view draws (`ChatView` in
 crates/moonframe-chat-view: `rows` (`user`, `answer`, `thought`, `tools`,
 `image`, `notice`, `handoff`, `turn`), `permissions` (with `question` or
@@ -3248,7 +3274,8 @@ crates/moonframe-chat-view: `rows` (`user`, `answer`, `thought`, `tools`,
 `pull_requests`, `clients`, `continued`, `can_steer`, `title`, `last`).
 `[settings] raw = true` adds the protocol's own `transcript` beside it
 (see crates/moonframe-chat/src/project.rs). The `agent-chat` component
-draws a view whole; `examples/switchyard` is the whole example.
+draws a view whole, and `chat-controls` the pickers alone;
+`examples/switchyard` is the whole example.
 For native captures, the `chat-recording` test build accepts a Sheprd chat
 fixture in the provider settings and lists Mockup alongside installed agents. See `scripts/screencast/chat/README.md`.
 
@@ -3265,8 +3292,10 @@ engines, state ("idle" "recording" "transcribing"), owner?, level, seconds
 remote, ready, reason? }`; what was said goes only to the mod that asked. Engines are
 `[settings.engines.<name>]`: `kind = "apple"` (macOS, on device, the bundled
 app only), `"command"` (`command = { ..., "{file}" }`, run without a shell,
-its output is the text), `"remote"` (`url`, `model`, `key_env`: OpenAI's
-`audio/transcriptions` request, https or http on this machine). `prefer`
+its output is the text), `"remote"` (`provider`: openai, groq, deepgram,
+elevenlabs, mistral or google, with its own address and default `model`; or
+without it `url` and `model`, a server with OpenAI's `audio/transcriptions`
+request, https or http on this machine; `key_env`, `language`, `prompt`). `prefer`
 lists those picked by themselves, best first; a remote one is used by default
 only if the user lists it there. An app on the library adds its own engine
 in Rust (`Moonframe::speech_engine`, kind `host`, see docs/library.md): a
@@ -3496,6 +3525,52 @@ For that:
 
 ## Extending the host
 
+**Desktop commands.** In Rust hosts using `moonframe-desktop`, keep registrations
+alive across redraws and grant one selected revision to one receiver. Call
+`DesktopClient` methods on a worker. Keep grants through transfer. Never put
+clients, permits or paths into Luau messages as proof of authorization. Reuse
+the request ID on retries and inspect unknown outcomes before starting new work.
+For multi-app discovery and staging, use host-scoped `AppDirectory` (explicit
+choice when multiple players match, authenticated identity policy, atomic
+reloads), `Shelf` (ordered display references only, independent `ShelfOwner`
+leases, explicit offline/expired/revoked states and relink), and `ExportRegistry`
+(deliberate standard representations with sanitized basenames for foreign
+consumers). Keep Cabinet's local path shelf and #465 native file handoff intact.
+For editable files use `Documents` (two revisions: `saved` for `save`, `edit`
+for typing and undo; conflicts keep the draft; `recover` before `open`). For
+restoring after a restart use `SessionFile` with a `SessionPolicy` naming every
+provider and view schema, or `DesktopSessionHost::provider(mod)` to give one mod
+both as `app.desktop_session`. From Luau, send `restore` when `epoch` changes,
+then `checkpoint` opaque IDs, flags, numbers and declared words only. Never put
+paths, labels, text, grants or operations in a checkpoint, and never start
+playback or ask for access while restoring: show a placeholder with a button
+that sends `authorize`. See `examples/desktop-session`.
+
+For several Rust apps use `AppSessions` on the host worker. Bind each trusted
+app identity and live `DesktopRuntime` instance to its own private `SessionFile`
+and `RestoreHost`. Restore with primary-first `SessionDisplay` work areas,
+place without activation, and authorize only the exact document shown on a
+fresh user action. Save before stopping. Unbind on reload or exit. See
+`crates/moonframe-desktop/examples/app_sessions.rs`.
+
+To list another app's collection, grant a `CollectionScope` to one
+`CollectionClient` and show it with `CollectionProvider` (docs/desktop-commands.md,
+"Collections from another app"). Rows are nil until loaded: send `show` for the
+visible range with the list's own `revision`. Page only at the current revision.
+Keep a selection by item ID, read its row from each snapshot, and select nothing
+when it is lost. Only `CollectionAnchor` may be persisted, and it grants nothing.
+
+**Scoped desktop search.** On a worker, build one `DesktopSearch` per
+audience from the current `DesktopRuntime`. Explicitly include admitted
+apps, staged objects, commands the recipient already holds and bounded
+windows of search-enabled collections. For a host that already owns the
+visible rows, `search_projection` ranks just those rows. Its caller must
+remove revoked entries and revalidate targets. Keep identities in Rust.
+Send display text and short-lived selection keys to Luau. Drop outdated
+query replies, clear results on revocation and recheck the exact selection
+before activation. A result never grants permission. See
+[desktop search](../../../docs/desktop-search.md).
+
 **Cargo features: keep every default.** An app on the library (a Rust
 crate depending on `moonframe`) keeps Moonframe's default features: they
 are how its users change it, with Developer Mode (`studio`), Make it yours
@@ -3655,3 +3730,31 @@ instead.
 | `just bundle` | builds `target/bundle/Moonframe.app` (binary, staged app, icon) |
 | `just install` | builds the app and installs it in `/Applications`; use it to try mods in `~/.config/moonframe` against the app as users get it |
 | `just ci` | format check, lint, tests, types, providers, check |
+
+For optional Player integration see `docs/desktop-commands.md`. Gate UI
+on `app.desktop.available` and the playback flag (`playback`, `drop_playback`,
+`transport`). Use a local selection ticket, never a path. Route each new user
+action through a checked control. When `app.desktop.features.transport` is true,
+use the bundled `player-transport` component for inline and detached mod-window
+controls (`mount`, `control`, `visibility`, `unmount`), keeping unknown schema
+versions in a safe unavailable state.
+
+For a host-defined local control, use `moonframe_desktop::LocalComponent<C>`
+on a worker with a small scalar projection and a typed `LocalCommand` enum.
+Intersect the descriptor with a host-created mount policy, authenticate the
+sender outside the message and dispatch against the delivered revision.
+Drain only visible updates, revoke on close and remount after reload.
+See [Listening Room](../../../examples/desktop-workbench/README.md) and the
+local component section of `docs/desktop-commands.md`. No extra provider
+capabilities or WIT changes are needed.
+
+For a reversible local setting, see Listening Room's
+[review controller](../../../crates/moonframe-app/examples/desktop_workbench/review.rs).
+Keep the review decision in the host. Give Luau a projection for the preview.
+Check the proposal against the live shell and the owner's revision, then
+verify the resulting view. Retain the inverse in the setting owner's
+`UndoHistory`. Never restore an entire workspace to undo one layout edit.
+
+The paired [Player example](../../../examples/player/README.md) exercises
+the same command on GPUI and Rune. Keep the ordinary Open route available
+when there is no bound player. Never choose a helper executable in Luau.

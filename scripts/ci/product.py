@@ -1,4 +1,4 @@
-"""One checkout, independent product workspaces and release binaries."""
+"""One workspace, and each product's own checks and release binaries."""
 import argparse
 import json
 import os
@@ -6,7 +6,7 @@ import platform
 import subprocess
 import sys
 
-from plan import MAC, PRODUCTS, ROOT, TYPED
+from plan import PRODUCTS, ROOT, TYPED
 
 
 def run(*args):
@@ -14,19 +14,14 @@ def run(*args):
 
 
 def package():
-    if app == "moonmail":
-        run("just", "bundle")
-        (directory / "dist").mkdir(exist_ok=True)
-        run("ditto", "-c", "-k", "--keepParent", "target/bundle/Moonmail.app", "dist/Moonmail-macos-arm64.zip")
-        return
     binary = "msgvault-moonframe" if app == "msgvault" else app
     if sys.platform == "darwin":
         targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
         run("rustup", "target", "add", *targets)
         for target in targets:
-            run("cargo", "build", "--release", "--locked", "--target", target)
+            run("cargo", "build", "--release", "--locked", "-p", PRODUCTS[app].main, "--target", target)
         run("bash", "scripts/release/package-macos.sh", "dist",
-            *(f"target/{t}/release/{binary}" for t in targets))
+            *(f"../../target/{t}/release/{binary}" for t in targets))
     else:
         win = sys.platform == "win32"
         arch = "aarch64" if platform.machine() in ("arm64", "aarch64") else "x86_64"
@@ -36,9 +31,9 @@ def package():
         bash = "bash"
         if win:
             bash = subprocess.check_output(["cygpath", "-w", "/usr/bin/bash.exe"], text=True).strip()
-        run("cargo", "build", "--release", "--locked", "--target", target)
+        run("cargo", "build", "--release", "--locked", "-p", PRODUCTS[app].main, "--target", target)
         run(bash, "scripts/release/package-archive.sh", target,
-            f"target/{target}/release/{binary}" + (".exe" if win else ""), "dist")
+            f"../../target/{target}/release/{binary}" + (".exe" if win else ""), "dist")
 
 
 def execute():
@@ -49,7 +44,7 @@ def execute():
             parser.error("unsupported platform for this product")
         print(json.dumps(rows))
     elif task == "build":
-        run("cargo", "build", "--release", "--locked")
+        run("cargo", "build", "--release", "--locked", "-p", PRODUCTS[app].main)
     elif task == "package":
         package()
     elif task in ("test", "ui"):
@@ -59,11 +54,11 @@ def execute():
             if task == "test":
                 run("just", "format-check")
         if task == "test":
-            run("cargo", "clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings")
+            run("cargo", "clippy", "--locked", "-p", f"{app}*", "--all-targets", "--", "-D", "warnings")
             # Moonmail times calendar renders and archive writes. Run one test
             # at a time on shared runners, keeping each test's own workers.
             test_args = ["--", "--test-threads=1"] if app == "moonmail" else []
-            run("cargo", "test", "--locked", "--workspace", *test_args)
+            run("cargo", "test", "--locked", "-p", f"{app}*", *test_args)
             if app == "moonmux" and sys.platform in ("darwin", "linux"):
                 run("just", "features")
             if app == "moonbase":
@@ -77,9 +72,9 @@ def execute():
                     "moonmail-calendar", "--lib", "--features", "read-only")
         if app == "msgvault":
             os.environ["MSGVAULT_DEMO"] = "1"
-        # Only the shared UI job overrides the workspaces' graphics optimizations.
+        # Only the shared UI job overrides the workspace's graphics optimizations.
         config = ["--config", 'profile.dev.package."*".opt-level=0'] if task == "ui" else []
-        run("cargo", *config, "run", "--locked", "--", "--check", "--no-user")
+        run("cargo", *config, "run", "--locked", "-p", PRODUCTS[app].main, "--", "--check", "--no-user")
     else:
         run("just", task, *args.extra)
 
@@ -94,9 +89,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     app, task = args.app, args.task
     directory = ROOT / "apps" / app
-    runners = PRODUCTS[app]
-    if app == "moonmail" and args.mode == "package":
-        runners = (MAC,)
+    runners = PRODUCTS[app].runners
     try:
         execute()
     except subprocess.CalledProcessError as error:

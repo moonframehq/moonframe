@@ -11,9 +11,10 @@ use {
     },
     std::{
         cell::{Cell, RefCell},
-        collections::HashMap,
+        collections::{HashMap, VecDeque},
         rc::Rc,
         sync::Arc,
+        time::{Duration, Instant},
     },
 };
 
@@ -47,11 +48,22 @@ const REMOVED: &[&str] = &[
 struct OutOfInstructions;
 
 /// Counts interrupt checks; reset before each call so each gets the whole
-/// budget.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Meter(Rc<Cell<u64>>);
+/// budget, [`INTERRUPTS`] unless made [`limited`](Self::limited).
+#[derive(Clone, Debug)]
+pub(crate) struct Meter(Rc<Cell<u64>>, u64);
+
+impl Default for Meter {
+    fn default() -> Self {
+        Self::limited(INTERRUPTS)
+    }
+}
 
 impl Meter {
+    /// A meter that stops a call after `limit` checks.
+    pub(crate) fn limited(limit: u64) -> Self {
+        Self(Rc::default(), limit)
+    }
+
     pub(crate) fn reset(&self) {
         self.0.set(0);
     }
@@ -59,6 +71,11 @@ impl Meter {
     /// The checks used since the last [`reset`](Self::reset).
     pub(crate) fn used(&self) -> u64 {
         self.0.get()
+    }
+
+    /// The checks one call may use.
+    pub(crate) fn limit(&self) -> u64 {
+        self.1
     }
 }
 
@@ -95,11 +112,11 @@ pub(crate) fn open_with_log(
         globals.raw_set("warn", Value::Nil)?;
     }
     lua.set_memory_limit(memory)?;
-    let count = meter.0.clone();
+    let (count, limit) = (meter.0.clone(), meter.1);
     lua.set_interrupt(move |_| {
         let used = count.get().saturating_add(1);
         count.set(used);
-        if used > INTERRUPTS {
+        if used > limit {
             return Err(mlua::Error::external(OutOfInstructions));
         }
         Ok(VmState::Continue)
@@ -268,16 +285,138 @@ fn compiler() -> Compiler {
     ])
 }
 
-/// Sources whose bytecode is kept; past it, the cache starts over.
-pub(crate) const MAX_COMPILED: usize = 512;
+/// Sources whose bytecode is kept in the per-thread LRU cache.
+pub(crate) const MAX_COMPILED: usize = 2048;
 
-type BytecodeCache = HashMap<Rc<str>, Arc<[u8]>>;
+/// Maximum combined source and bytecode bytes kept in the per-thread cache.
+const MAX_COMPILED_BYTES: usize = 32 * 1024 * 1024;
+
+struct CachedBytecode {
+    key: Rc<str>,
+    bytecode: Arc<[u8]>,
+    bytes: usize,
+    stamp: u64,
+}
+
+/// Bounded LRU cache of compiled Luau bytecode keyed by source text.
+/// Evicts least-recently-used entries individually when either the entry count
+/// or byte budget is exceeded, rather than clearing the whole cache at once.
+struct CompiledCache {
+    entries: HashMap<Rc<str>, CachedBytecode>,
+    order: VecDeque<(Rc<str>, u64)>,
+    bytes: usize,
+    tick: u64,
+    max_entries: usize,
+    max_bytes: usize,
+}
+
+impl CompiledCache {
+    fn new(max_entries: usize, max_bytes: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+            bytes: 0,
+            tick: 0,
+            max_entries,
+            max_bytes,
+        }
+    }
+
+    fn peek(&self, source: &str) -> Option<Arc<[u8]>> {
+        self.entries.get(source).map(|entry| entry.bytecode.clone())
+    }
+
+    fn contains(&self, source: &str) -> bool {
+        self.entries.contains_key(source)
+    }
+
+    fn get(&mut self, source: &str) -> Option<(Rc<str>, Arc<[u8]>)> {
+        let entry = self.entries.get_mut(source)?;
+        let key = entry.key.clone();
+        let bytecode = entry.bytecode.clone();
+        let already_newest = self
+            .order
+            .back()
+            .is_some_and(|(last, stamp)| Rc::ptr_eq(last, &entry.key) && *stamp == entry.stamp);
+        if !already_newest {
+            self.tick = self.tick.wrapping_add(1);
+            let stamp = self.tick;
+            entry.stamp = stamp;
+            self.order.push_back((key.clone(), stamp));
+            self.compact_order();
+        }
+        Some((key, bytecode))
+    }
+
+    fn insert(&mut self, source: Rc<str>, bytecode: Arc<[u8]>) {
+        let entry_bytes = source.len().saturating_add(bytecode.len());
+        if self.max_entries == 0 || entry_bytes > self.max_bytes {
+            return;
+        }
+        if let Some(old) = self.entries.remove(source.as_ref()) {
+            self.bytes = self.bytes.saturating_sub(old.bytes);
+        }
+        while self.entries.len() >= self.max_entries
+            || self.bytes.saturating_add(entry_bytes) > self.max_bytes
+        {
+            if !self.evict_one() {
+                break;
+            }
+        }
+        self.tick = self.tick.wrapping_add(1);
+        let stamp = self.tick;
+        self.bytes = self.bytes.saturating_add(entry_bytes);
+        self.entries.insert(source.clone(), CachedBytecode {
+            key: source.clone(),
+            bytecode,
+            bytes: entry_bytes,
+            stamp,
+        });
+        self.order.push_back((source, stamp));
+        self.compact_order();
+    }
+
+    fn evict_one(&mut self) -> bool {
+        while let Some((old_key, old_stamp)) = self.order.pop_front() {
+            if self
+                .entries
+                .get(&old_key)
+                .is_some_and(|current| current.stamp == old_stamp)
+                && let Some(removed) = self.entries.remove(&old_key)
+            {
+                self.bytes = self.bytes.saturating_sub(removed.bytes);
+                return true;
+            }
+        }
+        false
+    }
+
+    fn compact_order(&mut self) {
+        let limit = self.entries.len().max(64).saturating_mul(4);
+        if self.order.len() <= limit {
+            return;
+        }
+        let entries = &self.entries;
+        self.order.retain(|(key, stamp)| {
+            entries
+                .get(key)
+                .is_some_and(|current| current.stamp == *stamp)
+        });
+    }
+}
 
 thread_local! {
     /// Bytecode by the source text it was compiled from, with [`compiler`]:
     /// every state compiles the prelude, and every instance of a mod its
     /// file, so a tab switch would compile both again.
-    static COMPILED: RefCell<BytecodeCache> = RefCell::new(HashMap::new());
+    static COMPILED: RefCell<CompiledCache> =
+        RefCell::new(CompiledCache::new(MAX_COMPILED, MAX_COMPILED_BYTES));
+    static COMPILE_TIME: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+}
+
+/// Time spent compiling cache misses on this thread, not running chunks.
+pub(crate) fn compile_time() -> Duration {
+    COMPILE_TIME.get()
 }
 
 /// Only this module can pair compiler output with its exact source.
@@ -292,47 +431,57 @@ impl<'a> CachedChunk<'a> {
         COMPILED.with_borrow(|cache| {
             Some(Self {
                 source,
-                bytecode: cache.get(source)?.clone(),
+                bytecode: cache.peek(source)?,
             })
         })
     }
 
     pub(crate) fn install(self) {
         COMPILED.with_borrow_mut(|cache| {
-            if !cache.contains_key(self.source) {
-                remember(cache, self.source.into(), self.bytecode);
+            if !cache.contains(self.source) {
+                cache.insert(self.source.into(), self.bytecode);
             }
         });
     }
 }
 
-fn remember(cache: &mut BytecodeCache, source: Rc<str>, bytecode: Arc<[u8]>) {
-    if cache.len() >= MAX_COMPILED {
-        cache.clear();
-    }
-    cache.insert(source, bytecode);
-}
-
 /// Live instances and captures retain the same source allocation as the
-/// cache key, even when a later load clears the cache.
+/// cache key, even when a later load evicts the entry.
 struct Compiled {
     source: Rc<str>,
     bytecode: Arc<[u8]>,
 }
 
+/// `source`'s bytecode, compiled once; `None` when it does not compile, so
+/// the error comes from loading the text as before.
 fn compiled(source: &str) -> Option<Compiled> {
+    if let Some((source, bytecode)) = COMPILED.with_borrow_mut(|cache| cache.get(source)) {
+        return Some(Compiled { source, bytecode });
+    }
+    let started = Instant::now();
+    let result = compiler().compile(source);
+    COMPILE_TIME.set(compile_time() + started.elapsed());
+    let bytecode: Arc<[u8]> = result.ok()?.into();
+    let source: Rc<str> = source.into();
+    COMPILED.with_borrow_mut(|cache| cache.insert(source.clone(), bytecode.clone()));
+    Some(Compiled { source, bytecode })
+}
+
+#[cfg(test)]
+pub(crate) fn clear_compiled_cache() {
     COMPILED.with_borrow_mut(|cache| {
-        if let Some((source, bytecode)) = cache.get_key_value(source) {
-            return Some(Compiled {
-                source: source.clone(),
-                bytecode: bytecode.clone(),
-            });
-        }
-        let bytecode: Arc<[u8]> = compiler().compile(source).ok()?.into();
-        let source: Rc<str> = source.into();
-        remember(cache, source.clone(), bytecode.clone());
-        Some(Compiled { source, bytecode })
-    })
+        *cache = CompiledCache::new(MAX_COMPILED, MAX_COMPILED_BYTES);
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn compiled_cache_stats() -> (usize, usize) {
+    COMPILED.with_borrow(|cache| (cache.entries.len(), cache.bytes))
+}
+
+#[cfg(test)]
+pub(crate) fn compile_only(source: &str) -> Option<usize> {
+    compiler().compile(source).ok().map(|bytes| bytes.len())
 }
 
 /// A watcher can seed a fresh worker from code compiled at registration.
@@ -345,7 +494,7 @@ impl PreviewCache {
     pub(crate) fn capture<'a>(sources: impl Iterator<Item = &'a Arc<str>>) -> Self {
         COMPILED.with_borrow(|cache| {
             let entries = sources
-                .filter_map(|source| Some((source.clone(), cache.get(source.as_ref())?.clone())))
+                .filter_map(|source| Some((source.clone(), cache.peek(source.as_ref())?)))
                 .collect();
             Self(Arc::new(entries))
         })
@@ -394,12 +543,18 @@ pub(crate) fn text_with_source<'a>(lua: &Lua, source: &'a str, name: &str) -> (C
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
-    use crate::{
-        Data,
-        component::Library,
-        data::{SharedData, proxy::DataProxy},
-        vm::{self, Meter},
+    use {
+        super::{CompiledCache, compiled},
+        crate::{
+            Data,
+            component::Library,
+            data::{SharedData, proxy::DataProxy},
+            vm::{self, Meter},
+        },
+        mlua::Lua,
+        std::{rc::Rc, sync::Arc},
     };
 
     #[test]
@@ -493,5 +648,106 @@ assert(not pcall(ui.action, "doc.save", "id", ui.text("Save")))
 assert(not pcall(ui.action, "doc.save", 42, shared))
 "#;
         vm::text(&lua, source, "actions").call(())
+    }
+
+    fn bytes(data: &[u8]) -> Arc<[u8]> {
+        Arc::from(data)
+    }
+
+    #[test]
+    fn lru_evicts_coldest_entry_and_preserves_hot_entries() {
+        let mut cache = CompiledCache::new(3, 1024);
+        let a = bytes(b"aa");
+        let b = bytes(b"bb");
+        let c = bytes(b"cc");
+        let d = bytes(b"dd");
+
+        cache.insert(Rc::from("a"), a.clone());
+        cache.insert(Rc::from("b"), b.clone());
+        cache.insert(Rc::from("c"), c.clone());
+        // Touch `a` so `b` becomes the least-recently-used entry.
+        let (_, hit) = cache.get("a").unwrap();
+        assert!(Arc::ptr_eq(&hit, &a));
+
+        cache.insert(Rc::from("d"), d.clone());
+        assert_eq!(cache.entries.len(), 3);
+        assert!(cache.get("b").is_none(), "coldest entry must be evicted");
+        assert!(Arc::ptr_eq(&cache.get("a").unwrap().1, &a));
+        assert!(Arc::ptr_eq(&cache.get("c").unwrap().1, &c));
+        assert!(Arc::ptr_eq(&cache.get("d").unwrap().1, &d));
+    }
+
+    #[test]
+    fn byte_budget_evicts_lru_and_skips_oversized_entries() {
+        // Each entry is 1 byte key + 4 bytes value = 5 bytes; budget fits two.
+        let mut cache = CompiledCache::new(16, 10);
+        cache.insert(Rc::from("a"), bytes(b"1111"));
+        cache.insert(Rc::from("b"), bytes(b"2222"));
+        assert_eq!(cache.bytes, 10);
+
+        // Touch `a` so `b` is evicted when `c` arrives.
+        assert!(cache.get("a").is_some());
+        cache.insert(Rc::from("c"), bytes(b"3333"));
+        assert_eq!(cache.entries.len(), 2);
+        assert_eq!(cache.bytes, 10);
+        assert!(cache.get("b").is_none());
+        assert!(cache.get("a").is_some());
+        assert!(cache.get("c").is_some());
+
+        // An oversized entry must not evict existing cached entries.
+        cache.insert(Rc::from("huge"), bytes(&[0u8; 32]));
+        assert_eq!(cache.entries.len(), 2);
+        assert_eq!(cache.bytes, 10);
+        assert!(cache.get("huge").is_none());
+        assert!(cache.get("a").is_some());
+        assert!(cache.get("c").is_some());
+
+        // Replacing an existing key updates tracked bytes without leaking.
+        cache.insert(Rc::from("a"), bytes(b"99"));
+        assert_eq!(cache.bytes, 8);
+    }
+
+    #[test]
+    fn repeated_hits_compact_order_queue() {
+        let mut cache = CompiledCache::new(4, 1024);
+        cache.insert(Rc::from("a"), bytes(b"1"));
+        cache.insert(Rc::from("b"), bytes(b"2"));
+        cache.insert(Rc::from("c"), bytes(b"3"));
+        for _ in 0..1000 {
+            assert!(cache.get("a").is_some());
+            assert!(cache.get("b").is_some());
+        }
+        assert!(cache.order.len() <= 256, "order len {}", cache.order.len());
+        // `c` was never touched, so inserting two more evicts `c` first.
+        cache.insert(Rc::from("d"), bytes(b"4"));
+        cache.insert(Rc::from("e"), bytes(b"5"));
+        assert!(cache.get("c").is_none());
+        assert!(cache.get("a").is_some());
+        assert!(cache.get("b").is_some());
+    }
+
+    #[test]
+    fn compiled_keeps_past_512_sources_hot_and_leaves_errors_to_text_mode() {
+        let hot = "return 42 -- hot_cache_test";
+        let first = compiled(hot).unwrap();
+        for i in 0..600 {
+            let src = format!("return {i} -- cache_pressure_test");
+            assert!(compiled(&src).is_some());
+        }
+        let second = compiled(hot).unwrap();
+        assert!(
+            Arc::ptr_eq(&first.bytecode, &second.bytecode),
+            "hot entry should survive 600 distinct sources without a cache wipe"
+        );
+        assert!(compiled("return (").is_none());
+
+        // Raw bytecode disguised as source text must never be accepted.
+        let lua = Lua::new();
+        let raw_bytecode = String::from_utf8_lossy(&first.bytecode);
+        assert!(
+            vm::text(&lua, &raw_bytecode, "untrusted")
+                .eval::<mlua::Value>()
+                .is_err()
+        );
     }
 }

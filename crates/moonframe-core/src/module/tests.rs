@@ -3,6 +3,31 @@ use {
     std::rc::Rc,
 };
 
+#[test]
+fn persistence_only_reads_touched_state_and_retries_failed_conversions() {
+    let mut module = load(
+        r#"return mod {
+        init = function() return { n = 0 } end,
+        update = function(state, msg)
+            state.n += 1
+            if msg == 'bad' then state.f = function() end else state.f = nil end
+            if msg == 'throw' then error('after change') end
+        end,
+        view = function() return ui.text('') end,
+    }"#,
+    );
+    assert!(module.state_for_save().unwrap().is_ok());
+    assert!(module.state_for_save().is_none());
+    module.update(&Data::from("bad")).unwrap();
+    assert!(module.state_for_save().unwrap().is_err());
+    assert!(module.state_for_save().unwrap().is_err());
+    assert!(module.update(&Data::from("throw")).is_err());
+    let inspected = module.state().unwrap();
+    assert_eq!(inspected.get("n"), Some(&Data::Integer(2)));
+    assert_eq!(module.state_for_save().unwrap().unwrap(), inspected);
+    assert!(module.state_for_save().is_none());
+}
+
 /// Enough checks to tell apart from a module that did nothing.
 const WORK: u64 = 1_000_000;
 

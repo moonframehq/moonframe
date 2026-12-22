@@ -1,8 +1,35 @@
-//! Window state for mods opened in windows of their own.
+//! Window state for the main window and mods opened in their own windows.
 
 use super::*;
 
 impl Workspace {
+    /// Shares the main window's state with the views as `app.window`, and
+    /// lets what they mount for it (a narrow layout's drawer) start in step.
+    /// Each change is told to the modules that subscribe to `app/window`
+    /// (but those drawn in a mod's own window, which hear that window's),
+    /// so one can act as the window comes to the front, not only draw it.
+    pub fn set_window(&mut self, window: WindowState) {
+        if self.window != window {
+            self.window = window;
+            let deliveries: VecDeque<_> = self
+                .deliveries(&format!("{APP_TOPIC}window"), &window.data())
+                .into_iter()
+                .filter(|(_, key, _)| self.window_owner(key).is_none())
+                .collect();
+            self.process(deliveries);
+            self.settle();
+        }
+    }
+
+    /// Load a deferred mod before the host reads its title and window
+    /// settings, even when the open request carries no message.
+    pub fn prepare_mod_window(&mut self, name: &str) -> Option<&Slot> {
+        if self.activate(name) {
+            self.settle();
+        }
+        self.slot(name)
+    }
+
     /// Shares a mod's own window state with its view and the instances it
     /// draws, and tells those that subscribe to `app/window`. `None` closes
     /// that context, returning them to the main window's state, which they
@@ -14,6 +41,7 @@ impl Workspace {
         }
         let value = match window {
             Some(window) => {
+                self.prepare_mod_window(name);
                 self.mod_windows.insert(name.to_owned(), window);
                 window.data()
             },

@@ -16,6 +16,7 @@ mod range;
 mod scroll;
 mod scrollbar;
 mod sync;
+mod viewport;
 // keep-sorted end
 
 pub(crate) use sync::{closed as sync_closed, sync as sync_lists};
@@ -25,6 +26,22 @@ pub(crate) use sync::{closed as sync_closed, sync as sync_lists};
 const OVERSCAN: usize = 16;
 /// The height assumed before the list has been laid out once.
 const FIRST_HEIGHT: f32 = 800.;
+
+/// Both paths use the same containing block, including clipping each row
+/// independently of the list's own scroll mask.
+fn row(child: AnyElement, top: f32, height: f32) -> Div {
+    div()
+        .absolute()
+        .top(crate::zoom::px(top))
+        .left_0()
+        .right_0()
+        .h(crate::zoom::px(height))
+        .flex()
+        .flex_col()
+        .justify_center()
+        .overflow_hidden()
+        .child(child)
+}
 
 impl<'w> Draw<'w> for List {
     fn draw(&'w self, painter: &mut Painter<'w, '_>, place: &Place<'w>, cx: Cx) -> AnyElement {
@@ -127,6 +144,13 @@ impl<'w> Draw<'w> for List {
         // that changed order, easing to their new places.
         let (leaving, moves) = leaving::Leaving::plan(painter, place, self, showed, shifted);
         let rows: Vec<AnyElement> = painter.faded(look.base.opacity, |painter| {
+            if !leaving.animated
+                && let Some(rows) = viewport::defer(self, painter, place, cx)
+            {
+                return vec![rows];
+            }
+            #[cfg(all(test, unix, feature = "markdown"))]
+            crate::e2e::list_viewport::record(self.rows.len(), self.rows.len(), false);
             let mut rows: Vec<(f32, AnyElement)> = self
                 .rows
                 .iter()
@@ -141,22 +165,13 @@ impl<'w> Draw<'w> for List {
                         })
                     });
                     let step = step.unwrap_or(moving::REST);
-                    let row = div()
-                        .absolute()
-                        .top(crate::zoom::px(
-                            rows_of.top(index) + leaving.offset(index) + step.offset,
-                        ))
-                        .left_0()
-                        .right_0()
-                        .h(crate::zoom::px(rows_of.height(index)))
-                        .flex()
-                        .flex_col()
-                        .justify_center()
-                        .overflow_hidden()
-                        .when(step.shows < 1.0, |row| row.opacity(step.shows))
-                        .child(child)
-                        .into_any_element();
-                    (step.offset.abs(), row)
+                    let row = row(
+                        child,
+                        rows_of.top(index) + leaving.offset(index) + step.offset,
+                        rows_of.height(index),
+                    )
+                    .when(step.shows < 1.0, |row| row.opacity(step.shows));
+                    (step.offset.abs(), row.into_any_element())
                 })
                 .collect();
             // The row with the furthest to go passes over the others.

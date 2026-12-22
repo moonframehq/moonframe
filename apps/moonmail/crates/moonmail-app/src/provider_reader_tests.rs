@@ -25,6 +25,7 @@ fn reader_actions_bind_links_to_selection_and_rebuild_html_without_remote_fetche
     mail.index = Some(crate::local::open_index(dir.path(), &archive)?);
     mail.attach_test_archive(archive)?;
     mail.reader_dir = Some(tempfile::tempdir_in(dir.path())?);
+    mail.preferences.reader_renderer = crate::reader_backend::Renderer::Webkit;
     mail.select(id, true)?;
     assert_eq!(mail.reader_link_target(id, 0)?, "https://example.org/docs");
     assert!(mail.reader_link_target(MessageId(id.0 + 1), 0).is_err());
@@ -33,17 +34,31 @@ fn reader_actions_bind_links_to_selection_and_rebuild_html_without_remote_fetche
         mail.handle(data(json!({"action":"reader_remote_images","message":id})))
             .is_err()
     ); // offline demo
-    let before = mail.html_url.clone();
+    let before_revision = mail.reader_revision;
+    let before_url = mail.html_url.clone();
     mail.handle(data(json!({"action":"reader_images","message":id})))?;
-    assert_ne!(mail.html_url, before);
+    assert_ne!(mail.reader_revision, before_revision);
     assert!(mail.reader_images.starts_with("0 embedded images"));
-    let mut url = url::Url::parse(&mail.html_url)?;
-    url.set_query(None);
-    let html = std::fs::read_to_string(
-        url.to_file_path()
-            .map_err(|_| anyhow::anyhow!("invalid URL"))?,
-    )?;
-    assert!(!html.contains("tracker.example") && !html.contains("href="));
+    let html = match mail.preferences.reader_renderer {
+        crate::reader_backend::Renderer::Webkit => {
+            assert_ne!(mail.html_url, before_url);
+            let mut url = url::Url::parse(&mail.html_url)?;
+            url.set_query(None);
+            let html = std::fs::read_to_string(
+                url.to_file_path()
+                    .map_err(|_| anyhow::anyhow!("invalid URL"))?,
+            )?;
+            assert!(!html.contains("href="));
+            html
+        },
+        crate::reader_backend::Renderer::Native => mail
+            .documents
+            .read(mail.reader_revision, true)
+            .context("missing native reader document")?
+            .html()
+            .to_owned(),
+    };
+    assert!(!html.contains("tracker.example"));
     mail.select(id, true)?;
     assert!(mail.reader_images.is_empty());
     Ok(())
@@ -73,7 +88,7 @@ fn settings_switch_the_selected_reader_and_survive_restart() -> Result<()> {
         }
         data(request)
     };
-    assert_eq!(mail.preferences.reader_renderer, Renderer::Webkit);
+    assert_eq!(mail.preferences.reader_renderer, Renderer::default());
     mail.handle(save(Some("native")))?;
     assert!(mail.plain_url.is_empty() && mail.html_url.is_empty());
     let revision = mail.reader_revision;
@@ -102,6 +117,17 @@ fn settings_switch_the_selected_reader_and_survive_restart() -> Result<()> {
         0
     );
     restarted.handle(save(Some("webkit")))?;
+    if !crate::reader_backend::WEB_VIEW {
+        // Nothing here can show a page, so the choice never leaves the reader blank.
+        assert!(restarted.plain_url.is_empty());
+        assert!(
+            restarted
+                .documents
+                .read(restarted.reader_revision, true)
+                .is_some()
+        );
+        return Ok(());
+    }
     assert!(restarted.plain_url.starts_with("file:"));
     assert!(
         restarted
@@ -242,5 +268,140 @@ fn remote_image_consent_follows_selection_and_saved_settings_in_both_readers() -
         assert_eq!(visible(&mail)?, 0);
         assert!(mail.handle(load(id)).is_err());
     }
+    Ok(())
+}
+
+#[test]
+fn opening_headers_only_gmail_rest_message_hydrates_body_on_demand() -> Result<()> {
+    use {
+        base64::Engine,
+        std::{
+            io::{Read, Write},
+            net::TcpListener,
+            sync::Arc,
+        },
+    };
+
+    let raw = b"From: sender@example.com\r\nTo: alice@gmail.com\r\nSubject: On Demand\r\nDate: Thu, 14 May 2026 10:00:00 +0000\r\nMessage-ID: <ondemand@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nDownloaded on demand from Gmail REST!\r\n";
+    let raw_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(raw);
+    let body_json = json!({
+        "id": "gm_1",
+        "threadId": "th_1",
+        "labelIds": ["INBOX"],
+        "snippet": "Downloaded on demand",
+        "internalDate": "1778752800000",
+        "raw": raw_b64,
+    })
+    .to_string();
+
+    let listener = TcpListener::bind(("127.0.0.1", 0))?;
+    let addr = listener.local_addr()?;
+    let server = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body_json.len(),
+                body_json
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+
+    let dir = tempfile::tempdir()?;
+    let account = Account::gmail_rest("alice@gmail.com")?;
+    account.save(dir.path())?;
+
+    let mut archive = Archive::open(dir.path())?;
+    archive.gmail_rest_labels(
+        "alice@gmail.com",
+        &[moonmail_store::GmailRestLabel {
+            remote: "INBOX".into(),
+            path: "INBOX".into(),
+            role: Some(MailboxRole::Inbox),
+            label_type: "system".into(),
+        }],
+    )?;
+    let inbox = archive.role_mailbox("alice@gmail.com", MailboxRole::Inbox)?;
+    let handles = archive.gmail_rest_handles("alice@gmail.com", &["gm_1"])?;
+    let ids = archive.upsert_gmail_rest_metadata(
+        "alice@gmail.com",
+        &[moonmail_store::GmailRestMetadata {
+            remote_id: "gm_1".into(),
+            thread_id: "th_1".into(),
+            uid: handles[0].uid,
+            subject: "On Demand".into(),
+            sender: "sender@example.com".into(),
+            address: "sender@example.com".into(),
+            recipients: "alice@gmail.com".into(),
+            from: vec![],
+            to: vec![],
+            cc: vec![],
+            reply_to: vec![],
+            date: 1_778_752_800,
+            header_date: Some(1_778_752_800),
+            received_at: 1_778_752_800,
+            snippet: "Downloaded on demand".into(),
+            rfc_id: Some("ondemand@example.com".into()),
+            in_reply_to: None,
+            references: vec![],
+            labels: vec!["INBOX".into()],
+            folders: vec![inbox],
+            seen: true,
+            flagged: false,
+        }],
+    )?;
+    let id = ids[0];
+    assert!(archive.detail(id)?.blob.is_empty());
+
+    let base_url = format!("http://{addr}/gmail/v1/users/me");
+    let mut mail = Mail::new(dir.path().to_owned(), false);
+    mail.reader_dir = Some(tempfile::tempdir_in(dir.path())?);
+    mail.index = Some(crate::local::open_index(dir.path(), &archive)?);
+    mail.attach_test_archive(archive)?;
+    mail.body_fetch.test_client = Some(Arc::new(move |_| {
+        Ok(moonmail_network::gmail_rest::Client::with_components(
+            &base_url,
+            Arc::new(
+                moonmail_network::gmail_rest::SingleFlightToken::from_static(
+                    moonmail_network::SecretString::from("test-tok"),
+                ),
+            ),
+            Arc::new(moonmail_network::gmail_rest::QuotaLimiter::with_rate(
+                6_000.0, 6_000.0,
+            )),
+        )?)
+    }));
+
+    // Selecting the headers-only message triggers background fetch without blocking.
+    mail.select(id, true)?;
+    assert_eq!(mail.view.notice(), "Loading message body…");
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !mail.poll_body_fetch()? {
+        anyhow::ensure!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for Gmail REST on-demand body fetch"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+
+    let selected = mail
+        .selected
+        .as_ref()
+        .context("message should be selected after body hydration")?;
+    assert!(
+        !selected.blob.is_empty(),
+        "hydrated Gmail REST message must have a non-empty blob"
+    );
+    assert!(
+        selected
+            .text
+            .contains("Downloaded on demand from Gmail REST!"),
+        "hydrated body text missing: {:?}",
+        selected.text
+    );
+    let _ = server.join();
     Ok(())
 }

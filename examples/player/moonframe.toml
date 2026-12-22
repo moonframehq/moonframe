@@ -1,0 +1,4 @@
+[app]
+name     = "player"
+requires = []
+title    = "Player"

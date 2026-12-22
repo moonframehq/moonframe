@@ -4,6 +4,7 @@
 // keep-sorted start
 pub mod layout;
 pub mod module;
+pub mod patch;
 pub mod prefix;
 pub mod site;
 pub mod threshold;
@@ -117,7 +118,7 @@ impl HintReview {
 }
 
 impl ApprovedPatch {
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     pub(crate) fn source(&self) -> Option<&std::path::Path> {
         self.source.as_deref()
     }

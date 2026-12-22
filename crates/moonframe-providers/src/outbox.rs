@@ -186,6 +186,7 @@ mod tests {
             from: "ui".into(),
             data,
             origin: None,
+            desktop_event: None,
         }
     }
 
@@ -210,6 +211,7 @@ mod tests {
             from: "herdr".into(),
             data: Data::from("install"),
             origin: None,
+            desktop_event: None,
         };
         assert_eq!(line(&message), r#"{"from":"herdr","message":"install"}"#);
     }

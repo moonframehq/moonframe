@@ -4,17 +4,17 @@ edition.workspace      = true
 license.workspace      = true
 name                   = "msgvault-moonframe"
 publish.workspace      = true
-repository.workspace   = true
+repository             = "https://github.com/moonframehq/msgvault"
 rust-version.workspace = true
-version.workspace      = true
+version                = "0.1.0"
 
 [lints]
 workspace = true
 
 [dependencies]
 ammonia.workspace       = true
-chrono.workspace        = true
-moonframe.workspace     = true
+chrono                  = { features = ["std"], workspace = true }
+moonframe               = { default-features = false, features = ["acp", "alacritty", "tokio", "updates"], path = "../../../../crates/moonframe" }
 msgvault-core.workspace = true
 regex.workspace         = true
 serde_json.workspace    = true

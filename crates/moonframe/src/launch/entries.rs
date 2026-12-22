@@ -32,6 +32,19 @@ impl Moonframe {
         self
     }
 
+    /// Registers the optional `desktop.objects` and `desktop.actions` host
+    /// capabilities for Wasm and portable providers.
+    #[cfg(feature = "desktop")]
+    pub fn desktop_capabilities(
+        mut self,
+        desktop: moonframe_providers::desktop::DesktopCapabilities,
+    ) -> Self {
+        if let Err(error) = self.providers.capabilities.register_desktop(desktop) {
+            self.errors.push(error);
+        }
+        self
+    }
+
     /// Registers policy for a namespace. The host selects entries explicitly
     /// with `entry` or `entry_handle().add_entry`, after its own filtering.
     pub fn root(mut self, namespace: &str, path: impl Into<PathBuf>, policy: RootPolicy) -> Self {

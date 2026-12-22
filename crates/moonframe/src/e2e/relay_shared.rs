@@ -1,4 +1,9 @@
-//! One real Relay mount, private data and a disposable component edit on both hosts.
+//! Real Relay mounts, synthetic conversations and disposable edits on both hosts.
+#[path = "relay_explorer.rs"]
+pub mod explorer;
+#[path = "relay_transfer.rs"]
+pub mod transfer;
+
 use {
     moonframe_core::{CaptureGrant, Data, Node, Workspace},
     moonframe_providers::{
@@ -7,8 +12,11 @@ use {
             AgentClient, client,
             proposal::{
                 ApprovedPatch,
-                layout::{LayoutGrant, LayoutPick, LayoutSession},
+                layout::{LayoutGrant, LayoutJob, LayoutPick, LayoutSession},
                 module::LocalReview,
+            },
+            review::{
+                ApprovedReview, LayoutReviewAdapter, ReviewController, ReviewError, ReviewSummary,
             },
         },
     },
@@ -379,7 +387,7 @@ pub trait Host {
 
 // Only the trusted host binds the wording to a local component and allowed
 // change. A new client on each visit has the connection and public request.
-const INTENT: &str = "Move time below the name under 280 points";
+const REQUEST: &str = "Keep the time visible in a narrow sidebar";
 
 pub fn initial_grant() -> LayoutGrant {
     LayoutGrant::new(
@@ -389,13 +397,15 @@ pub fn initial_grant() -> LayoutGrant {
         "TIME_BELOW_MINIMUM",
         0,
         280,
-        INTENT,
+        "Move time below the name under 280 points",
     )
+    .unwrap()
+    .with_request("Keep the time visible in a narrow sidebar")
     .unwrap()
 }
 
 struct Visit {
-    session: LayoutSession,
+    controller: ReviewController<LayoutReviewAdapter>,
     client: AgentClient,
     proposal: client::Proposal,
 }
@@ -406,12 +416,23 @@ fn exchange<'a>(
     ws: &'a Workspace,
 ) -> impl FnMut(Value) -> Value + 'a {
     move |request| {
+        for key in request.as_object().unwrap().keys() {
+            assert!(matches!(key.as_str(), "method" | "proposal" | "revision"));
+        }
         let reply = client.submit(request).unwrap();
         session.drain(ws);
         let public = reply.try_recv().unwrap();
         let raw = public.to_string();
         for private in [
             FILE,
+            "conversation-list",
+            "sidebar#",
+            "select_chat",
+            "\"owner\"",
+            "\"id\"",
+            "\"action\"",
+            "\"source\"",
+            "\"path\"",
             "TIME_BELOW_MINIMUM",
             "Bea",
             "Example",
@@ -426,24 +447,29 @@ fn exchange<'a>(
     }
 }
 
+enum PatchKind {
+    Review(ApprovedReview),
+    Local(ApprovedPatch),
+}
+
 pub struct Approved {
-    patch: ApprovedPatch,
+    patch: PatchKind,
     visit: Option<Visit>,
 }
 
 impl Approved {
     pub fn write(self, root: &Path) -> Written {
-        let receipt = commit_reviewed(
-            root.canonicalize().unwrap(),
-            "component:conversation-list",
-            self.patch,
-            || {},
-        )
-        .unwrap();
+        let canonical = root.canonicalize().unwrap();
+        let receipt = match self.patch {
+            PatchKind::Review(approved) => approved.commit(canonical, || {}).unwrap(),
+            PatchKind::Local(patch) => {
+                commit_reviewed(canonical, "component:conversation-list", patch, || {}).unwrap()
+            },
+        };
         assert_eq!(receipt.recv_timeout(WAIT).unwrap(), Ok(()));
         let mut visit = self.visit;
         if let Some(v) = &mut visit {
-            v.session.written().unwrap();
+            v.controller.written().unwrap();
         }
         Written(visit)
     }
@@ -454,20 +480,133 @@ pub struct Written(Option<Visit>);
 impl Written {
     pub fn loaded(self, host: &mut impl Host) -> Option<LayoutGrant> {
         let Visit {
-            mut session,
+            mut controller,
             client,
             proposal,
         } = self.0?;
         host.read(|ws| {
-            let next = session.loaded(ws).unwrap();
+            let next = controller.loaded(ws).unwrap();
             let outcome = proposal
-                .outcome(exchange(&mut session, &client, ws))
+                .outcome(exchange(
+                    controller.adapter_mut().session_mut(),
+                    &client,
+                    ws,
+                ))
                 .unwrap();
             assert_eq!(outcome["state"], "loaded");
+            eprintln!(
+                "transfer_result,{}",
+                json!({"revision":outcome["revision"],
+                "loaded":outcome["loaded_revision"],"confirmation":outcome["confirmation"]})
+            );
             assert_eq!(outcome["presentation"], "unsupported");
             next
         })
     }
+}
+
+fn replay_hit(ws: &Workspace, row: &Node, rev: &str, at: (f32, f32), case: Case) {
+    fn locate(node: &Node, row: &Node, path: &mut Vec<usize>) -> bool {
+        if std::ptr::eq(node, row) {
+            return true;
+        }
+        if let Node::Stack(stack) = node {
+            for (i, child) in stack.children.iter().enumerate() {
+                path.push(i);
+                if locate(child, row, path) {
+                    return true;
+                }
+                path.pop();
+            }
+        }
+        false
+    }
+    let slot = ws.slot(GRANT.owner).unwrap();
+    let mut path = Vec::new();
+    assert!(locate(slot.view().unwrap(), row, &mut path));
+    eprintln!(
+        "replay_hit,{}",
+        json!({"width":case.width,"point":at,"revision":rev,
+        "path":path,"cause":slot.view_cause().unwrap().to_string()})
+    );
+}
+
+pub fn replay_loaded(ws: &Workspace, case: Case) {
+    eprintln!(
+        "replay_loaded,{}",
+        json!({"width":case.width,
+        "revision":ws.component_revision(GRANT.owner,GRANT).unwrap(),
+        "cause":ws.slot(GRANT.owner).unwrap().view_cause().unwrap().to_string()})
+    );
+}
+
+fn open_visit(
+    ws: &Workspace,
+    rev: &str,
+    row: &Node,
+    grants: &[CaptureGrant<'static>],
+    grant: LayoutGrant,
+    undo: bool,
+) -> (Visit, LayoutJob) {
+    let (mut session, client) = LayoutSession::open(
+        ws,
+        LayoutPick {
+            owner: GRANT.owner,
+            revision: rev,
+            row,
+        },
+        grants,
+        grant,
+        Arc::new(|| {}),
+    )
+    .unwrap();
+    let proposal = if undo {
+        client::undo(exchange(&mut session, &client, ws))
+    } else {
+        client::propose(REQUEST, exchange(&mut session, &client, ws))
+    }
+    .unwrap();
+    assert_eq!(proposal.description["action_permission"], "none");
+    let layout = &proposal.explanation["declared"]["layout"];
+    let (from, to, comparison) = if undo {
+        (280, 0, "<")
+    } else {
+        (0, 280, ">=")
+    };
+    assert_eq!(layout["width"].as_f64(), Some(260.0));
+    assert_eq!(layout["minimum"], from);
+    assert_eq!(layout["shown"], !undo);
+    assert_eq!(layout["comparison"], comparison);
+    assert_eq!(layout["input"], "measured");
+    assert_eq!(proposal.picked["permission"], "none");
+    assert_eq!(proposal.picked["revision"], rev);
+    let site = &proposal.description["edit_site"];
+    assert_eq!(site["next"], to);
+    if undo {
+        assert!(site.get("request").is_none());
+    } else {
+        assert_eq!(site["request"], REQUEST);
+    }
+    eprintln!(
+        "transfer_discovery,{}",
+        json!({"revision":rev,"offer":site,"layout":layout,
+            "permission":proposal.picked["permission"]})
+    );
+    let queued = proposal
+        .outcome(exchange(&mut session, &client, ws))
+        .unwrap();
+    assert_eq!(queued["state"], "queued");
+    let mut controller =
+        ReviewController::new(LayoutReviewAdapter::new(session, transfer::relay_copy()));
+    let job = controller.prepare(ws).unwrap();
+    (
+        Visit {
+            controller,
+            client,
+            proposal,
+        },
+        job,
+    )
 }
 
 pub fn review(
@@ -497,48 +636,10 @@ pub fn review(
         case.live(ws, undo, undo);
         let (rev, row) = hit.resolve(ws, GRANT).unwrap();
         assert!(matches!(row, Node::Stack(s) if s.selected == undo));
-        let (mut session, client) = LayoutSession::open(
-            ws,
-            LayoutPick {
-                owner: GRANT.owner,
-                revision: rev,
-                row,
-            },
-            &[GRANT],
-            grant,
-            Arc::new(|| {}),
-        )
-        .unwrap();
-        let proposal = if undo {
-            client::undo(exchange(&mut session, &client, ws))
-        } else {
-            client::propose(INTENT, exchange(&mut session, &client, ws))
+        if !undo {
+            replay_hit(ws, row, rev, at, case);
         }
-        .unwrap();
-        assert_eq!(proposal.description["action_permission"], "none");
-        let layout = &proposal.explanation["declared"]["layout"];
-        assert_eq!(layout["width"].as_f64(), Some(f64::from(case.width)));
-        assert_eq!(
-            layout["minimum"],
-            if undo {
-                280
-            } else {
-                0
-            }
-        );
-        let queued = proposal
-            .outcome(exchange(&mut session, &client, ws))
-            .unwrap();
-        assert_eq!(queued["state"], "queued");
-        let job = session.prepare(ws).unwrap();
-        (
-            Visit {
-                session,
-                client,
-                proposal,
-            },
-            job,
-        )
+        open_visit(ws, rev, row, &[GRANT], grant, undo)
     });
     let checked = thread::spawn(move || {
         job.run_inert(|_, old, new| {
@@ -551,18 +652,20 @@ pub fn review(
     .unwrap()
     .unwrap();
     let inert = host.read(|ws| {
-        let preview = visit.session.finish(ws, checked).unwrap();
-        case.check(preview.inert_view(0).unwrap(), !undo, undo, true);
-        preview.take_inert_workspace(ws, 0).unwrap()
+        let (_, mut preview) = visit.controller.finish(ws, checked).unwrap();
+        assert_eq!(preview.views.len(), 1);
+        let (_, view) = preview.views.pop().unwrap();
+        case.check(view.shell().view().unwrap(), !undo, undo, true);
+        view
     });
     assert!(inert.shell().keys().is_none());
     assert!(inert.slot("sidebar").is_none());
     let row = draw(inert);
     let current = fs::read_to_string(root.join(FILE)).unwrap();
-    let patch = host.read(|ws| visit.session.approve(ws, &current).unwrap());
+    let approved = host.read(|ws| visit.controller.approve(ws, &current).unwrap());
     (
         Approved {
-            patch,
+            patch: PatchKind::Review(approved),
             visit: Some(visit),
         },
         row,
@@ -591,6 +694,9 @@ fn control(
         case.live(ws, undo, undo);
         let (rev, row) = hit.resolve(ws, GRANT).unwrap();
         assert!(matches!(row, Node::Stack(s) if s.selected == undo));
+        if !undo {
+            replay_hit(ws, row, rev, at, case);
+        }
         if let Some(grant) = grant {
             let pick = LayoutPick {
                 owner: GRANT.owner,
@@ -623,9 +729,218 @@ fn control(
     let row = draw(inert);
     let current = fs::read_to_string(root.join(FILE)).unwrap();
     let patch = host.read(|ws| preview.approve(ws, &current).unwrap());
-    (Approved { patch, visit: None }, row)
+    (
+        Approved {
+            patch: PatchKind::Local(patch),
+            visit: None,
+        },
+        row,
+    )
 }
 
 pub fn restored(root: &Path) {
     assert_eq!(fs::read_to_string(root.join(FILE)).unwrap(), ORIGINAL);
+}
+
+pub type MountedRows = std::collections::BTreeMap<u32, Row>;
+
+pub fn mounted_rows(
+    host: &str,
+    draw: u64,
+    edited: bool,
+    boxes: impl Fn(&str) -> Vec<[f32; 4]>,
+) -> MountedRows {
+    let sorted = |text| {
+        let mut hits = boxes(text);
+        assert_eq!(hits.len(), transfer::MOUNTS.len());
+        hits.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        hits
+    };
+    let mut left = 0.;
+    let mut result = MountedRows::new();
+    for ((&(_, width), mut name), mut time) in transfer::MOUNTS
+        .iter()
+        .zip(sorted("Bea"))
+        .zip(sorted("9:42"))
+    {
+        name[0] -= left;
+        time[0] -= left;
+        let case = Case {
+            width,
+            inspect: false,
+        };
+        let row = case.observe(host, "mounted", name, time, edited, draw);
+        assert!(result.insert(width, row).is_none());
+        left += width as f32;
+    }
+    result
+}
+
+// Each scripted decision gets a fresh private shell. The client receives
+// neither the projected windows nor access to the trusted review VM.
+pub trait ReviewHost: Host {
+    fn rendered(&mut self, edited: bool) -> MountedRows;
+    fn update_peer(&mut self, change: impl FnOnce(&mut Workspace));
+    fn publish(&mut self, root: &Path, patch: Approved) -> Written;
+    fn decide(review: Data, accept: bool) -> bool;
+}
+
+fn verify_mounts(ws: &Workspace, edited: bool) {
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    assert!(!ws.has_outgoing());
+    for &(owner, width) in transfer::MOUNTS {
+        let case = Case {
+            width,
+            inspect: false,
+        };
+        case.check(
+            ws.slot(owner).unwrap().view().unwrap(),
+            edited,
+            false,
+            false,
+        );
+    }
+}
+
+fn preview_mounts(
+    summary: &ReviewSummary,
+    views: Vec<(&str, Workspace)>,
+    undo: bool,
+    draw: impl Fn(Workspace, Case, bool) -> Row,
+) -> (MountedRows, Data) {
+    let mut projected = MountedRows::new();
+    let mut remaining = transfer::MOUNTS.to_vec();
+    for (owner, view) in views {
+        assert!(view.shell().keys().is_none() && view.slot(owner).is_none());
+        let index = remaining
+            .iter()
+            .position(|(name, _)| *name == owner)
+            .unwrap();
+        let (_, width) = remaining.remove(index);
+        let case = Case {
+            width,
+            inspect: false,
+        };
+        let tree = view.shell().view().unwrap();
+        case.check(tree, !undo, false, true);
+        projected.insert(width, draw(view, case, undo));
+    }
+    assert!(remaining.is_empty());
+    (projected, summary.to_data())
+}
+
+pub fn transfer_review<H: ReviewHost>(
+    host: &mut H,
+    root: &Path,
+    draw: impl Fn(Workspace, Case, bool) -> Row,
+) {
+    let grants: Vec<_> = transfer::MOUNTS
+        .iter()
+        .map(|&(owner, _)| CaptureGrant { owner, ..GRANT })
+        .collect();
+    let mut inverse = None;
+    for step in ["reject", "conflict", "stale", "apply", "undo"] {
+        let undo = step == "undo";
+        let grant = if undo {
+            inverse.take().unwrap()
+        } else {
+            initial_grant()
+        };
+        let (mut visit, job) = host.pick(
+            (
+                70.,
+                if undo {
+                    232.
+                } else {
+                    210.
+                },
+            ),
+            |ws, hit| {
+                verify_mounts(ws, undo);
+                let (rev, row) = hit.resolve(ws, GRANT).unwrap();
+                assert!(matches!(row, Node::Stack(s) if !s.selected));
+                assert!(contains(row, "Bea"));
+                open_visit(ws, rev, row, &grants, grant, undo)
+            },
+        );
+        let checked = thread::spawn(move || {
+            job.run_inert(|_, old, new| {
+                // Preserve every private row's action, order and selection.
+                let mut before = Vec::new();
+                let mut after = Vec::new();
+                rows(&old, &mut before);
+                rows(new, &mut after);
+                assert_eq!(before.len(), after.len());
+                for (a, b) in before.into_iter().zip(after) {
+                    assert!(matches!((a,b),(Node::Stack(a),Node::Stack(b))
+                    if a.action.is_some() && a.action == b.action && a.selected == b.selected));
+                }
+                Ok(())
+            })
+        })
+        .join()
+        .unwrap()
+        .unwrap();
+        let (summary, views) = host.read(|ws| {
+            let (summary, preview) = visit.controller.finish(ws, checked).unwrap();
+            (summary.clone(), preview.views)
+        });
+        let (projected, review) = preview_mounts(&summary, views, undo, &draw);
+        if step == "stale" {
+            host.update_peer(|ws| {
+                transfer::remeasure_peer(ws, GRANT);
+                assert_eq!(
+                    ws.component_revision(GRANT.owner, GRANT).unwrap(),
+                    visit.proposal.picked["revision"]
+                );
+            });
+        }
+        let accepted = H::decide(review, step != "reject");
+        assert_eq!(accepted, step != "reject");
+        let current = if step == "conflict" {
+            "-- external edit\n".to_owned()
+        } else {
+            fs::read_to_string(root.join(FILE)).unwrap()
+        };
+        if !accepted {
+            visit.controller.reject();
+        }
+        let result = host.read(|ws| visit.controller.approve(ws, &current));
+        if matches!(step, "reject" | "conflict" | "stale") {
+            let (expected_err, expected_state) = match step {
+                "reject" => (ReviewError::Denied, "denied"),
+                "conflict" => (ReviewError::Conflict, "conflict"),
+                "stale" => (ReviewError::Stale, "denied"),
+                _ => unreachable!(),
+            };
+            assert_eq!(result.err(), Some(expected_err));
+            host.read(|ws| {
+                let outcome = visit
+                    .proposal
+                    .outcome(exchange(
+                        visit.controller.adapter_mut().session_mut(),
+                        &visit.client,
+                        ws,
+                    ))
+                    .unwrap();
+                assert_eq!(outcome["state"], expected_state);
+                verify_mounts(ws, false);
+            });
+            restored(root);
+        } else {
+            let written = host.publish(root, Approved {
+                patch: PatchKind::Review(result.unwrap()),
+                visit: Some(visit),
+            });
+            inverse = written.loaded(host);
+            assert_eq!(inverse.is_some(), !undo);
+            host.read(|ws| verify_mounts(ws, !undo));
+            assert_eq!(host.rendered(!undo), projected);
+        }
+        eprintln!(
+            "transfer_review,step={step},scripted=true,consumers={},activation=false",
+            grants.len()
+        );
+    }
+    restored(root);
 }

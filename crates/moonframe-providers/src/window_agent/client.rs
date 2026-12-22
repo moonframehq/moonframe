@@ -6,6 +6,23 @@
 //! the UI thread. Return an error object with an `error.code` on transport
 //! failure. Never retry a proposal automatically after a lost reply.
 
+// keep-sorted start
+mod causal;
+mod diagnosis;
+#[cfg(test)]
+mod tests;
+// keep-sorted end
+
+pub use {
+    causal::{
+        AllocatedBounds, CausalSummary, CauseAncestry, CauseStep, Rect, StyleProvenance,
+        StyleWinner,
+    },
+    diagnosis::{
+        EditOffer, LayoutDiagnosis, LoadedVerification, OfferMode, OutcomeStatus, PublicChoice,
+    },
+};
+
 use {
     serde_json::{Value, json},
     std::collections::BTreeSet,
@@ -31,6 +48,44 @@ pub struct Inspection {
     pub status: Value,
     pub picked: Value,
     pub explanation: Value,
+}
+
+impl Inspection {
+    /// Current revision token observed during inspection.
+    pub fn revision(&self) -> Result<&str, Error> {
+        field(&self.picked, "revision")
+    }
+
+    /// Public layout diagnosis derived strictly from the inspected explanation.
+    pub fn layout_diagnosis(&self) -> LayoutDiagnosis {
+        diagnosis::diagnose_layout(&self.explanation)
+    }
+
+    /// Structured causal explanation summary (`allocated_bounds`, `winning_style`,
+    /// `cause` ancestry, and explicit `unknown` list), compatible with v1 and v2.
+    pub fn causal_summary(&self) -> CausalSummary {
+        causal::parse_causal(&self.explanation)
+    }
+
+    /// Public edit offer advertised by the host, if any.
+    pub fn edit_offer(&self) -> Result<Option<EditOffer>, Error> {
+        diagnosis::parse_offer(&self.description)
+    }
+
+    /// Propose one advertised choice key on this inspected revision without
+    /// re-inspecting blindly. Call only after deciding an edit is warranted.
+    pub fn propose_choice(
+        &self,
+        choice_key: &str,
+        send: impl FnMut(Value) -> Value,
+    ) -> Result<Proposal, Error> {
+        submit_proposal(self, ProposalKind::ChoiceKey(choice_key), send)
+    }
+
+    /// Propose the host-authorized undo for this inspected revision.
+    pub fn propose_undo(&self, send: impl FnMut(Value) -> Value) -> Result<Proposal, Error> {
+        submit_proposal(self, ProposalKind::Undo, send)
+    }
 }
 
 /// Public evidence from discovery through queueing. Acknowledgement alone
@@ -151,10 +206,7 @@ pub fn inspect(mut send: impl FnMut(Value) -> Value) -> Result<Inspection, Error
     request["method"] = json!("explain");
     request["revision"] = json!(revision);
     let explanation = ask(request)?;
-    if explanation["version"] != 1
-        || !explanation["observed"].is_object()
-        || !explanation["declared"].is_object()
-    {
+    if !diagnosis::valid_explanation(&explanation) {
         return Err(Error::Invalid("explanation"));
     }
     Ok(Inspection {
@@ -165,7 +217,8 @@ pub fn inspect(mut send: impl FnMut(Value) -> Value) -> Result<Inspection, Error
     })
 }
 
-/// Request one choice by its complete public description. Ignore surrounding
+/// Request one choice by its complete public description or the host's
+/// exact public request on a single picked layout. Ignore surrounding
 /// whitespace and ASCII case. Never infer intent from a key or its position.
 pub fn propose(intent: &str, send: impl FnMut(Value) -> Value) -> Result<Proposal, Error> {
     request(Some(intent), send)
@@ -210,15 +263,63 @@ fn choice(site: &Value, intent: &str) -> Result<Value, Error> {
     selected.ok_or(Error::NoMatch)
 }
 
+enum ProposalKind<'a> {
+    Intent(&'a str),
+    ChoiceKey(&'a str),
+    Undo,
+}
+
+fn choice_by_key(site: &Value, key: &str) -> Result<Value, Error> {
+    let intents = site["intents"].as_object().ok_or(Error::NoMatch)?;
+    let choices = site["choices"]
+        .as_array()
+        .ok_or(Error::Invalid("choices"))?;
+    let mut seen = BTreeSet::new();
+    let mut selected = None;
+    for entry in choices {
+        let change = entry
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or(Error::Invalid("choice"))?;
+        let purpose = intents
+            .get(change)
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .ok_or(Error::Invalid("intent"))?;
+        if !seen.insert(change) {
+            return Err(Error::Ambiguous);
+        }
+        if change == key {
+            selected = Some(json!({"site":site["site"],"change":change,"intent":purpose}));
+        }
+    }
+    if choices.len() != intents.len() {
+        return Err(Error::Invalid("intents"));
+    }
+    selected.ok_or(Error::NoMatch)
+}
+
 fn request(intent: Option<&str>, mut send: impl FnMut(Value) -> Value) -> Result<Proposal, Error> {
-    let Inspection {
-        description,
-        status,
-        picked,
-        explanation,
-    } = inspect(&mut send)?;
+    let inspection = inspect(&mut send)?;
+    let kind = match intent {
+        Some(goal) => ProposalKind::Intent(goal),
+        None => ProposalKind::Undo,
+    };
+    submit_proposal(&inspection, kind, send)
+}
+
+fn submit_proposal(
+    inspection: &Inspection,
+    kind: ProposalKind<'_>,
+    mut send: impl FnMut(Value) -> Value,
+) -> Result<Proposal, Error> {
+    let description = inspection.description.clone();
+    let status = inspection.status.clone();
+    let picked = inspection.picked.clone();
+    let explanation = inspection.explanation.clone();
     let site = &description["edit_site"];
-    let (mode, method) = if intent.is_some() {
+    let is_apply = !matches!(kind, ProposalKind::Undo);
+    let (mode, method) = if is_apply {
         ("apply", "propose_site")
     } else {
         ("undo", "propose_site_undo")
@@ -228,7 +329,26 @@ fn request(intent: Option<&str>, mut send: impl FnMut(Value) -> Value) -> Result
     }
     field(site, "site")?;
     field(site, "field")?;
-    let confirmation = intent.map(|goal| choice(site, goal)).transpose()?;
+    let layout = description["scope"] == "picked_layout";
+    let confirmation = match kind {
+        ProposalKind::Undo => None,
+        ProposalKind::Intent(goal) => {
+            // A picked layout has exactly one threshold. Even for its alternate
+            // wording, bind the receipt to the canonical advertised intent.
+            let matched = if layout
+                && site.get("request").is_some()
+                && field(site, "request")?
+                    .trim()
+                    .eq_ignore_ascii_case(goal.trim())
+            {
+                choice(site, field(&site["intents"], "threshold")?)?
+            } else {
+                choice(site, goal)?
+            };
+            Some(matched)
+        },
+        ProposalKind::ChoiceKey(key) => Some(choice_by_key(site, key)?),
+    };
     if !description["outcome"]["states"]
         .as_array()
         .is_some_and(|states| states.iter().any(|v| v == "loaded"))
@@ -240,11 +360,10 @@ fn request(intent: Option<&str>, mut send: impl FnMut(Value) -> Value) -> Result
     }
     // On a private layout connection the pick and the single numeric
     // alternative are fixed by the host. No target identifiers are sent.
-    let layout = description["scope"] == "picked_layout";
     let query = if layout {
         if site["field"] != "threshold"
             || site["site"] != explanation["declared"]["layout"]["feature"]
-            || (intent.is_some() && site["choices"] != json!(["threshold"]))
+            || (is_apply && site["choices"] != json!(["threshold"]))
         {
             return Err(Error::Invalid("layout offer"));
         }
@@ -281,11 +400,10 @@ fn request(intent: Option<&str>, mut send: impl FnMut(Value) -> Value) -> Result
 }
 
 impl Proposal {
-    /// Read once on the original connection. Refusal after queueing is a
-    /// receipt state (`denied`, `conflict`, `superseded` or `load_failed`).
-    /// Only `loaded` checks the live target and, for apply, its exact public
-    /// confirmation. A draw observation still cannot establish presentation.
-    pub fn outcome(&self, mut send: impl FnMut(Value) -> Value) -> Result<Value, Error> {
+    fn check_receipt(
+        &self,
+        mut send: impl FnMut(Value) -> Value,
+    ) -> Result<(Value, Option<Value>), Error> {
         let result = reply(send(self.receipt.clone()))?;
         if result["proposal"] != self.receipt["proposal"]
             || result["revision"] != self.receipt["revision"]
@@ -323,29 +441,54 @@ impl Proposal {
                 if live["revision"] != revision || !same_pick {
                     return Err(Error::Stale);
                 }
-                return Ok(result);
+                return Ok((result, Some(live)));
             },
             _ => return Err(Error::Invalid("outcome state")),
         }
         if result.get("confirmation").is_some() || !result["loaded_revision"].is_null() {
             return Err(Error::Invalid("premature confirmation"));
         }
-        Ok(result)
+        Ok((result, None))
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use {
-        crate::window_agent::client::{Error, choice},
-        serde_json::json,
-    };
+    /// Read once on the original connection. Refusal after queueing is a
+    /// receipt state (`denied`, `conflict`, `superseded` or `load_failed`).
+    /// Only `loaded` checks the live target and, for apply, its exact public
+    /// confirmation. A draw observation still cannot establish presentation.
+    pub fn outcome(&self, send: impl FnMut(Value) -> Value) -> Result<Value, Error> {
+        self.check_receipt(send).map(|(result, _)| result)
+    }
 
-    #[test]
-    fn ambiguous_or_incomplete_intent_tables_have_no_winner() {
-        let site = json!({"choices":["one","two"],"intents":{"one":"Same","two":"SAME"}});
-        assert_eq!(choice(&site, "same"), Err(Error::Ambiguous));
-        let site = json!({"choices":["one","two"],"intents":{"one":"Same"}});
-        assert_eq!(choice(&site, "same"), Err(Error::Invalid("intent")));
+    /// Check the receipt and, when `loaded`, also fetch and validate `explain`
+    /// on the newly loaded revision through the same public connection.
+    pub fn check_outcome(
+        &self,
+        mut send: impl FnMut(Value) -> Value,
+    ) -> Result<OutcomeStatus, Error> {
+        let (result, live) = self.check_receipt(&mut send)?;
+        let Some(live) = live else {
+            return Ok(match field(&result, "state")? {
+                "queued" | "written" => OutcomeStatus::Pending(result),
+                _ => OutcomeStatus::Rejected(result),
+            });
+        };
+        let revision = field(&result, "loaded_revision")?;
+        let mut explain = if self.query == json!({"method":"query"}) {
+            json!({})
+        } else {
+            self.query.clone()
+        };
+        explain["method"] = json!("explain");
+        explain["revision"] = json!(revision);
+        advertised(&self.description, &explain)?;
+        let explanation = reply(send(explain))?;
+        if !diagnosis::valid_explanation(&explanation) {
+            return Err(Error::Invalid("explanation"));
+        }
+        Ok(OutcomeStatus::Loaded(LoadedVerification {
+            outcome: result,
+            live,
+            explanation,
+        }))
     }
 }

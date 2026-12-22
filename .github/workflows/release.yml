@@ -265,8 +265,14 @@ jobs:
       contents: read
       id-token: write # exchanged for an Azure token by azure/login (OIDC)
     env:
+      VERSION: ${{ needs.validate.outputs.version }}
       NAME: Moonframe-${{ needs.validate.outputs.version }}-x86_64-pc-windows-msvc
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+          path: repo
       # No token or run-id: artifacts can only come from this workflow run.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -296,7 +302,7 @@ jobs:
           exclude-environment-credential: true
           exclude-azure-cli-credential: false
           cache-dependencies: false
-      - name: Verify every signature, then zip the folder again
+      - name: Verify inner signatures, rebuild zip and build installer
         shell: pwsh
         env:
           SUBJECT: ${{ vars.WINDOWS_SIGNING_SUBJECT }}
@@ -318,10 +324,47 @@ jobs:
           [IO.Compression.ZipFile]::CreateFromDirectory(
             (Resolve-Path "work/$env:NAME").Path, "$PWD/signed/$env:NAME.zip",
             [IO.Compression.CompressionLevel]::Optimal, $true)
+          & repo/scripts/release/make-windows-installer.ps1 `
+            -SourceDir "work/$env:NAME" `
+            -AppName 'Moonframe' `
+            -AppVersion $env:VERSION `
+            -AppExe 'moonframe.exe' `
+            -AppId 'dev.moonframe.app' `
+            -OutputDir signed `
+            -OutputBaseFilename "$env:NAME-setup" `
+            -AppURL 'https://moonframe.dev'
+      - uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\signed\${{ env.NAME }}-setup.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: Moonframe installer
+          exclude-environment-credential: true
+          exclude-azure-cli-credential: false
+          cache-dependencies: false
+      - name: Verify installer signature
+        shell: pwsh
+        env:
+          SUBJECT: ${{ vars.WINDOWS_SIGNING_SUBJECT }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = "signed/$env:NAME-setup.exe"
+          $s = Get-AuthenticodeSignature -LiteralPath $installer
+          if ($s.Status -ne 'Valid' -or -not $s.TimeStamperCertificate -or
+              $s.SignerCertificate.Subject -ne $env:SUBJECT) {
+            throw "bad signature on ${installer}: $($s.Status)"
+          }
+          "signed: $installer ($($s.SignerCertificate.Subject))"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signed-windows
-          path: signed/*.zip
+          path: |
+            signed/*.zip
+            signed/*-setup.exe
           if-no-files-found: error
           retention-days: 7
 
@@ -389,10 +432,11 @@ jobs:
             mv "packages/Moonframe-$VERSION-$target.tar.gz" dist/
           done
           zip="Moonframe-$VERSION-x86_64-pc-windows-msvc.zip"
+          setup="Moonframe-$VERSION-x86_64-pc-windows-msvc-setup.exe"
           if [[ "$WINDOWS_SIGNED" == true ]]; then
-            mv "signed/$zip" dist/
+            mv "signed/$zip" "signed/$setup" dist/
           else
-            mv "packages/$zip" dist/
+            mv "packages/$zip" "packages/$setup" dist/
           fi
           test -s "dist/Moonframe-$VERSION.cdx.json"
           (cd dist && sha256sum -- * > SHA256SUMS)
@@ -561,13 +605,13 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signed-apps
-          path: signed/*.zip
+          path: signed/*.dmg
           if-no-files-found: error
           retention-days: 7
 
   # As sign-windows does for Moonframe: signs each app's tested executable
-  # inside Azure, checks every signature, and zips each folder up again.
-  # Nothing is built or run, and there is no checkout.
+  # inside Azure, checks every signature, zips each folder up again, and builds
+  # + signs each app's Inno Setup installer (.exe).
   sign-apps-windows:
     name: Sign the apps for Windows
     needs: [validate, publish]
@@ -580,7 +624,14 @@ jobs:
     permissions:
       contents: read
       id-token: write # exchanged for an Azure token by azure/login (OIDC)
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+          path: repo
       # No token or run-id: artifacts can only come from this workflow run.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -622,7 +673,7 @@ jobs:
           exclude-environment-credential: true
           exclude-azure-cli-credential: false
           cache-dependencies: false
-      - name: Verify every signature, then zip each folder again
+      - name: Verify inner signatures, rebuild zips and build installers
         shell: pwsh
         env:
           SUBJECT: ${{ vars.WINDOWS_SIGNING_SUBJECT }}
@@ -646,11 +697,54 @@ jobs:
             [IO.Compression.ZipFile]::CreateFromDirectory(
               $folder.FullName, "$PWD/signed/$($archive.Name).zip",
               [IO.Compression.CompressionLevel]::Optimal, $true)
+            $slug = ($folder.Name.ToLower() -replace '[^a-z0-9]+', '-').Trim('-')
+            & repo/scripts/release/make-windows-installer.ps1 `
+              -SourceDir $folder.FullName `
+              -AppName $folder.Name `
+              -AppVersion $env:VERSION `
+              -AppExe "$($folder.Name).exe" `
+              -AppId "dev.moonframe.app.$slug" `
+              -OutputDir signed `
+              -OutputBaseFilename "$($archive.Name)-setup" `
+              -AppURL 'https://moonframe.dev/apps/'
+          }
+      - uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}\signed
+          files-folder-filter: exe
+          files-folder-recurse: false
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: Moonframe app installer
+          exclude-environment-credential: true
+          exclude-azure-cli-credential: false
+          cache-dependencies: false
+      - name: Verify installer signatures
+        shell: pwsh
+        env:
+          SUBJECT: ${{ vars.WINDOWS_SIGNING_SUBJECT }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installers = @(Get-ChildItem -LiteralPath signed -Filter '*-setup.exe')
+          if ($installers.Count -eq 0) { throw 'no Windows installer to verify' }
+          foreach ($file in $installers) {
+            $s = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            if ($s.Status -ne 'Valid' -or -not $s.TimeStamperCertificate -or
+                $s.SignerCertificate.Subject -ne $env:SUBJECT) {
+              throw "bad signature on $($file.FullName): $($s.Status)"
+            }
+            "signed: $($file.Name) ($($s.SignerCertificate.Subject))"
           }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signed-apps-windows
-          path: signed/*.zip
+          path: |
+            signed/*.zip
+            signed/*-setup.exe
           if-no-files-found: error
           retention-days: 7
 
@@ -699,14 +793,14 @@ jobs:
           mkdir dist
           mv packages/*.tar.gz dist/
           if [[ "$MACOS_SIGNED" == true ]]; then
-            mv signed/macos/*-universal-apple-darwin.zip dist/
+            mv signed/macos/*-universal-apple-darwin.dmg dist/
           else
-            mv packages/*-universal-apple-darwin.zip dist/
+            mv packages/*-universal-apple-darwin.dmg dist/
           fi
           if [[ "$WINDOWS_SIGNED" == true ]]; then
-            mv signed/windows/*-x86_64-pc-windows-msvc.zip dist/
+            mv signed/windows/*-x86_64-pc-windows-msvc.zip signed/windows/*-x86_64-pc-windows-msvc-setup.exe dist/
           else
-            mv packages/*-x86_64-pc-windows-msvc.zip dist/
+            mv packages/*-x86_64-pc-windows-msvc.zip packages/*-x86_64-pc-windows-msvc-setup.exe dist/
           fi
           (cd dist && sha256sum -- * > SHA256SUMS)
           cat dist/SHA256SUMS

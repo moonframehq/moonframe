@@ -2,7 +2,11 @@ use {
     super::*,
     moonframe_providers::{Event, Events, from_json},
     serde_json::json,
-    std::{fs, path::Path, sync::atomic::AtomicBool},
+    std::{
+        fs,
+        path::Path,
+        sync::atomic::{AtomicBool, AtomicUsize},
+    },
 };
 
 struct MockCapture {
@@ -49,6 +53,7 @@ impl CaptureStream for MockCapture {
 }
 
 struct MockPlayback {
+    stops: Arc<AtomicUsize>,
     frame: usize,
     looping: Arc<AtomicBool>,
     done: Arc<AtomicBool>,
@@ -76,7 +81,9 @@ impl PlaybackStream for MockPlayback {
         None
     }
 
-    fn stop(self: Box<Self>) {}
+    fn stop(self: Box<Self>) {
+        self.stops.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 struct MockBackend {
@@ -84,6 +91,7 @@ struct MockBackend {
     rate: u32,
     devices: Vec<DeviceInfo>,
     play_done: Arc<AtomicBool>,
+    stops: Arc<AtomicUsize>,
     play_looping: Arc<AtomicBool>,
 }
 
@@ -111,6 +119,7 @@ impl MockBackend {
                 },
             ],
             play_done: Arc::new(AtomicBool::new(false)),
+            stops: Arc::default(),
             play_looping: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -144,6 +153,7 @@ impl AudioBackend for MockBackend {
         let mid = start_frame + (end_frame - start_frame) / 2;
         Ok(Box::new(MockPlayback {
             frame: mid,
+            stops: self.stops.clone(),
             looping: Arc::clone(&self.play_looping),
             done: Arc::clone(&self.play_done),
             channels: channels.len(),
@@ -756,4 +766,38 @@ fn stop_recording_reports_error_when_final_tail_hits_sample_limit() {
         provider.error.as_deref(),
         Some("Recording reached maximum length")
     );
+}
+
+#[test]
+fn preview_is_independent_of_selected_edits_and_live_capture() {
+    let backend = Arc::new(MockBackend::stereo(48_000, 32, 0.5));
+    let mut editor = AudioProvider::new(backend.clone());
+    editor.buffer = AudioBuffer::from_channels(vec![vec![0.2; 80]], 48_000, BitDepth::Pcm16);
+    assert!(editor.buffer.delete_range(0, 10));
+    editor.selection = Some((4, 8));
+    let revision = editor.buffer.revision();
+    let wave = encode_wav(&[vec![0.6; 20]], 44_100, BitDepth::Pcm16).unwrap();
+    let mut preview = PreviewPlayer::start(&*backend, &wave).unwrap();
+    assert_eq!(preview.playhead_frame(), 10);
+    assert_eq!(preview.finished(), Ok(false));
+    assert_eq!(backend.stops.load(Ordering::Relaxed), 0);
+    preview.pause();
+    assert_eq!(backend.stops.load(Ordering::Relaxed), 1);
+    preview.seek(&*backend, 4).unwrap();
+    assert_eq!(preview.playhead_frame(), 4);
+    assert_eq!(preview.finished(), Ok(false));
+    preview.resume(&*backend).unwrap();
+    assert_eq!(editor.selection, Some((4, 8)));
+    assert_eq!(editor.buffer.revision(), revision);
+    assert!(editor.buffer.is_edited() && editor.buffer.can_undo());
+    editor.start_recording().unwrap();
+    assert!(matches!(
+        PreviewPlayer::start(&*backend, b"bad"),
+        Err(PreviewError::Invalid)
+    ));
+    backend.play_done.store(true, Ordering::Relaxed);
+    assert_eq!(preview.finished(), Ok(true));
+    drop(preview);
+    assert_eq!(backend.stops.load(Ordering::Relaxed), 2);
+    assert!(matches!(editor.phase, Phase::Recording { .. }));
 }

@@ -36,6 +36,18 @@ impl Workspace {
         if self.inert {
             return false;
         }
+        static FIRST_LOAD: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        let trace_startup = crate::perf::startup::enabled()
+            && !FIRST_LOAD.swap(true, std::sync::atomic::Ordering::Relaxed);
+        let startup_mark = |stage: &'static str| {
+            if trace_startup {
+                crate::perf::startup::mark(stage);
+            }
+        };
+        startup_mark("workspace_load_start");
+        let started = Instant::now();
+        let before = vm::compile_time();
         self.shell_generation
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.reloading = true;
@@ -45,25 +57,39 @@ impl Workspace {
         self.words = words;
         self.words_errors = problems;
         mark("style_words");
-        self.library = Library::read(self.roots.entries("components", "luau"))
+        startup_mark("workspace_style_words");
+        let component_files = self.roots.entries("components", "luau");
+        let component_names: Vec<String> = component_files.keys().cloned().collect();
+        startup_mark("workspace_component_discovery");
+        self.library = Library::read(component_files)
             .with_features(&self.capabilities)
             .with_words(self.words.clone());
         mark("sources");
+        startup_mark("workspace_sources");
         let ready = prepared.and_then(|candidate| candidate.take_if_current(self));
         let reused = ready.is_some();
-        self.components = ready.unwrap_or_else(|| self.library.catalogue(&self.stylesheet));
-        let mut rules = Rules::default();
-        for component in &self.components {
-            rules.layer(&component.rules);
-        }
-        Rc::make_mut(&mut self.stylesheet).components = rules;
+        self.components = ready.unwrap_or_else(|| {
+            if self.demos_shown {
+                self.library.catalogue(&self.stylesheet)
+            } else {
+                parallel_meta::catalogue_without_previews(
+                    &self.library,
+                    &self.stylesheet,
+                    &component_names,
+                )
+            }
+        });
+        startup_mark("workspace_component_metadata");
+        self.apply_component_rules();
         mark("catalogue");
+        startup_mark("workspace_catalogue");
         self.load_scopes();
         self.demos_stale = !self.demos_shown;
         if self.demos_shown {
             self.load_demos();
         }
         mark("scopes_demos");
+        startup_mark("workspace_scopes_demos");
         match self.roots.file("main.luau") {
             Some(_) => {
                 let candidates = self.roots.candidates("main.luau");
@@ -74,7 +100,10 @@ impl Workspace {
             },
         }
         mark("shell");
+        startup_mark("workspace_shell");
+        self.deferred.clear();
         let found = self.roots.folders("mods", "main.luau");
+        startup_mark("workspace_mod_discovery");
         for name in found.keys() {
             if !self.mods.contains_key(name) {
                 let restored = self.restore(name);
@@ -88,37 +117,82 @@ impl Workspace {
             if valid_name(name) {
                 // Highest layer first, so the folder found above leads.
                 let candidates = self.roots.mod_candidates(name);
-                slot.load_layered(name, &candidates, &library);
+                if self.defer_entries
+                    && !self.strict
+                    && slot.module.is_none()
+                    && self.roots.on_mount.contains(name)
+                    && self.roots.external_entries().contains_key(name)
+                    && !scratch(name)
+                    && !self.mod_windows.contains_key(name)
+                    && let [path] = candidates.as_slice()
+                    && let Ok(source) = fs::read_to_string(path)
+                {
+                    slot.source = Some(path.clone());
+                    slot.load_error = None;
+                    self.deferred.insert(name.clone(), source);
+                } else {
+                    slot.load_layered(name, &candidates, &library);
+                }
             } else {
                 slot.load_error = Some(Error::new(format!(
                     "`{name}` is not a mod name: use a-z, 0-9, - and _, and not `{SHELL}`"
                 )));
             }
         }
-        self.mods.retain(|name, _| found.contains_key(name));
+        self.mods.retain(|name, slot| {
+            let keep = found.contains_key(name);
+            if !keep {
+                slot.stop_desktop_preview();
+            }
+            keep
+        });
         // Instances run the new source too, keeping their state.
         let keys: Vec<String> = self.instances.keys().cloned().collect();
         for key in keys {
             self.load_instance(&key);
         }
         mark("mods_instances");
+        startup_mark("workspace_mods_instances");
         self.settle();
         self.reloading = false;
         self.report_entries();
         mark("settle_report");
+        startup_mark("workspace_load_done");
+        tracing::debug!(target: "moonframe::perf", elapsed = ?started.elapsed(),
+            compile = ?(vm::compile_time() - before), deferred = self.deferred.len(), "workspace loaded");
         reused
+    }
+
+    /// Returns true when this demand consumed a deferred source.
+    pub(super) fn activate(&mut self, name: &str) -> bool {
+        let Some(source) = self.deferred.remove(name) else {
+            return false;
+        };
+        let started = Instant::now();
+        let before = vm::compile_time();
+        let (library, _) = self.scoped(name);
+        if let Some(slot) = self.mods.get_mut(name) {
+            let path = slot.source.clone();
+            slot.load_source(name, &source, path.as_deref(), &library);
+            self.activated.insert(name.to_owned());
+            tracing::debug!(target: "moonframe::perf", name, elapsed = ?started.elapsed(),
+                compile = ?(vm::compile_time() - before), "entry loaded");
+        }
+        true
     }
 
     /// Starts the mod `name` again from `state`, as `init(previous)` gets
     /// it, or from its own `init`, and draws: what a check or a headless
     /// render starts a mod from.
     pub fn restart(&mut self, name: &str, state: Option<Data>) {
+        self.deferred.remove(name);
         let (library, scoped) = self.scoped(name);
         let candidates = self.roots.mod_candidates(name);
         let strict = self.strict;
         let Some(slot) = self.mods.get_mut(name) else {
             return;
         };
+        slot.stop_desktop_preview();
         *slot = Slot {
             restored: state,
             scoped,
@@ -225,6 +299,23 @@ impl Workspace {
         &self.stylesheet
     }
 
+    /// Layers every component's default `styles` into `self.stylesheet`.
+    fn apply_component_rules(&mut self) {
+        let mut rules = Rules::default();
+        for component in &self.components {
+            rules.layer(&component.rules);
+        }
+        Rc::make_mut(&mut self.stylesheet).components = rules;
+    }
+
+    /// Builds every component's full catalogue entry (with its preview) and
+    /// loads its live demo when the Components window opens.
+    pub(super) fn load_catalogue_and_demos(&mut self) {
+        self.components = self.library.catalogue(&self.stylesheet);
+        self.apply_component_rules();
+        self.load_demos();
+    }
+
     /// Loads every component's demo, its file or one made from its example,
     /// keeping each one's state across reloads.
     pub(super) fn load_demos(&mut self) {
@@ -306,6 +397,7 @@ pub(super) fn valid_name(name: &str) -> bool {
 }
 
 mod module_reload;
+mod parallel_meta;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]

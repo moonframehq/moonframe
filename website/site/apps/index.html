@@ -18,10 +18,12 @@
 <link rel="icon" href="/img/icon.png">
 <link rel="stylesheet" href="/apps/collection.css">
 <body>
-<header>
-  <a class="brand" href="/"><img src="/img/icon.png" alt="" width="33" height="33">Moonframe</a>
-  <nav><a href="/#apps">Examples</a><a href="/docs/">Docs</a></nav>
+<header class="mast">
+  <span>The collection</span>
+  <a class="brand" href="/"><img src="/img/icon.png" alt="" width="28" height="28">Moonframe</a>
+  <a class="repo" aria-label="GitHub" href="https://github.com/moonframehq/moonframe"><span class="mark" aria-hidden="true"></span><span class="repo-name">GitHub</span></a>
 </header>
+<nav class="mast-nav" aria-label="Primary"><a href="/">Home</a><a href="/vision/">Vision</a><a href="/docs/">Docs</a><span class="div" aria-hidden="true"></span><a href="/apps/" aria-current="page">Apps</a><a href="/moonmail/">Moonmail</a><a href="/moondata/">Moondata</a></nav>
 <main>
 <div class="heading">
   <h1>The <i>collection</i></h1>
@@ -29,30 +31,58 @@
   <img class="seal" src="/apps/seal.svg" alt="">
 </div>
 <div class="cards">
-  <a class="card" href="/moonmap/">
-    <img src="/img/moonmap.webp" alt="">
-    <span class="label">Nº 01 &nbsp; / &nbsp; Desktop maps</span>
-    <h2>Moonmap <span>↗</span></h2>
-    <p>A desktop atlas for finding new places, tracing routes and wandering at street level.</p>
-  </a>
-  <a class="card" href="/commonplace/">
-    <img src="/img/commonplace.webp" alt="">
-    <span class="label">Nº 02 &nbsp; / &nbsp; Notes &amp; research</span>
-    <h2>Commonplace <span>↗</span></h2>
-    <p>Keep your journal, sources and linked notes in a folder of Markdown files you can open anywhere.</p>
-  </a>
-  <a class="card" href="/daybook/">
-    <img src="/img/daybook.webp" alt="">
-    <span class="label">Nº 03 &nbsp; / &nbsp; Daily planner</span>
-    <h2>Daybook <span>↗</span></h2>
-    <p>Give today a little shape. Keep tasks, events and notes together, with an inbox for everything else.</p>
-  </a>
-  <a class="card" href="/folio/">
-    <img src="/img/folio.webp" alt="">
-    <span class="label">Nº 04 &nbsp; / &nbsp; Markdown editor</span>
-    <h2>Folio <span>↗</span></h2>
-    <p>Write in plain Markdown. Keep a sentence, a paragraph or the whole page in focus.</p>
-  </a>
+  <article class="card">
+    <a href="/moonmap/">
+      <img src="/img/moonmap.webp" alt="">
+      <span class="label">Nº 01 &nbsp; / &nbsp; Desktop maps</span>
+      <h2>Moonmap <span>↗</span></h2>
+      <p>A desktop atlas for finding new places, tracing routes and wandering at street level.</p>
+    </a>
+    <p class="get"><a href="https://github.com/moonframehq/moonmap/releases/download/v1.0.1/Moonmap-1.0.1-universal-apple-darwin.dmg" data-os="mac">macOS <span>.dmg ↓</span></a> <a href="https://github.com/moonframehq/moonmap/releases/download/v1.0.1/Moonmap-1.0.1-x86_64-pc-windows-msvc.zip" data-os="exe">Windows <span>.zip ↓</span></a> <a href="https://github.com/moonframehq/moonmap/releases/download/v1.0.1/Moonmap-1.0.1-x86_64-unknown-linux-gnu.tar.gz" data-os="linux">Linux <span>.tar.gz ↓</span></a></p>
+  </article>
+  <article class="card">
+    <a href="/commonplace/">
+      <img src="/img/commonplace.webp" alt="">
+      <span class="label">Nº 02 &nbsp; / &nbsp; Notes &amp; research</span>
+      <h2>Commonplace <span>↗</span></h2>
+      <p>Keep your journal, sources and linked notes in a folder of Markdown files you can open anywhere.</p>
+    </a>
+    <p class="get"><a href="https://github.com/moonframehq/moonframe/releases/download/apps-v1.10.0/Commonplace-1.10.0-universal-apple-darwin.zip" data-os="mac">macOS <span>.zip ↓</span></a> <a href="https://github.com/moonframehq/moonframe/releases/download/apps-v1.10.0/Commonplace-1.10.0-x86_64-pc-windows-msvc.zip" data-os="exe">Windows <span>.zip ↓</span></a> <a href="https://github.com/moonframehq/moonframe/releases/download/apps-v1.10.0/Commonplace-1.10.0-x86_64-unknown-linux-gnu.tar.gz" data-os="linux">Linux <span>.tar.gz ↓</span></a></p>
+  </article>
+  <article class="card">
+    <a href="/daybook/">
+      <img src="/img/daybook.webp" alt="">
+      <span class="label">Nº 03 &nbsp; / &nbsp; Daily planner</span>
+      <h2>Daybook <span>↗</span></h2>
+      <p>Give today a little shape. Keep tasks, events and notes together, with an inbox for everything else.</p>
+    </a>
+    <p class="get"><a href="https://github.com/moonframehq/moonframe/releases/download/apps-v1.10.0/Daybook-1.10.0-universal-apple-darwin.zip" data-os="mac">macOS <span>.zip ↓</span></a> <a href="https://github.com/moonframehq/moonframe/releases/download/apps-v1.10.0/Daybook-1.10.0-x86_64-pc-windows-msvc.zip" data-os="exe">Windows <span>.zip ↓</span></a> <a href="https://github.com/moonframehq/moonframe/releases/download/apps-v1.10.0/Daybook-1.10.0-x86_64-unknown-linux-gnu.tar.gz" data-os="linux">Linux <span>.tar.gz ↓</span></a></p>
+  </article>
+  <article class="card">
+    <a href="/folio/">
+      <img src="/img/folio.webp" alt="">
+      <span class="label">Nº 04 &nbsp; / &nbsp; Markdown editor</span>
+      <h2>Folio <span>↗</span></h2>
+      <p>Write in plain Markdown. Keep a sentence, a paragraph or the whole page in focus.</p>
+    </a>
+    <p class="get"><a href="https://github.com/moonframehq/moonframe/releases/download/apps-v1.10.0/Folio-1.10.0-universal-apple-darwin.zip" data-os="mac">macOS <span>.zip ↓</span></a> <a href="https://github.com/moonframehq/moonframe/releases/download/apps-v1.10.0/Folio-1.10.0-x86_64-pc-windows-msvc.zip" data-os="exe">Windows <span>.zip ↓</span></a> <a href="https://github.com/moonframehq/moonframe/releases/download/apps-v1.10.0/Folio-1.10.0-x86_64-unknown-linux-gnu.tar.gz" data-os="linux">Linux <span>.tar.gz ↓</span></a></p>
+  </article>
+  <article class="card">
+    <a href="/cabinet/">
+      <img src="/img/cabinet.webp" alt="">
+      <span class="label">Nº 05 &nbsp; / &nbsp; File browser</span>
+      <h2>Cabinet <span>↗</span></h2>
+      <p>Browse your files in icons, a list, columns or a gallery. Press Space to preview a file.</p>
+    </a>
+  </article>
+  <article class="card">
+    <a href="/moonmail/">
+      <img src="/img/moonmail.webp" alt="">
+      <span class="label">Nº 06 &nbsp; / &nbsp; Local-first mail</span>
+      <h2>Moonmail <span>↗</span></h2>
+      <p>A local-first mail and calendar client built around Correspondence, native JMAP &amp; IMAP, Message Safety, and built-in agents.</p>
+    </a>
+  </article>
 </div>
 <section class="others">
   <h2>More desktop apps</h2>
@@ -75,6 +105,6 @@
   <a href="/">Built with Moonframe ↗</a>
   <a href="/#apps">Browse all examples →</a>
 </footer>
-
+<script defer src="/apps/gallery.js"></script>
 </body>
 </html>

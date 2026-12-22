@@ -67,6 +67,8 @@ impl Gone<'_> {
 /// This frame's leaving rows, in the order they sit.
 pub(super) struct Leaving<'w> {
     gone: Vec<Gone<'w>>,
+    /// Includes an exit even after the last animated row was removed.
+    pub(super) animated: bool,
 }
 
 impl<'w> Leaving<'w> {
@@ -164,7 +166,9 @@ impl<'w> Leaving<'w> {
         }
         // A leaving row sits under those leaving above it.
         gone.sort_by_key(|(order, _, _, _, at, ..)| (*at, *order));
+        let animated = !gone.is_empty() || rows.iter().any(|row| row.leaves.is_some());
         let leaving = Self {
+            animated,
             gone: gone
                 .into_iter()
                 .map(|(_, key, leaves, height, at, place, shown)| Gone {
@@ -203,7 +207,6 @@ impl<'w> Leaving<'w> {
             });
             above += gone.height();
         }
-        let animated = rows.iter().any(|row| row.leaves.is_some());
         tracing::trace!(
             target: "moonframe::list",
             path = %place.path,

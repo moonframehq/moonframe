@@ -18,17 +18,20 @@
 <link rel="icon" href="/img/icon.png">
 <link rel="stylesheet" href="/apps/collection.css">
 <body>
-<header>
-  <a class="brand" href="/"><img src="/img/icon.png" alt="" width="33" height="33">Moonframe</a>
-  <nav><a href="/apps/">All apps</a><a href="#features">Features</a><a href="#install">Install</a><a href="https://github.com/moonframehq/moonframe/tree/main/examples/daybook">GitHub ↗</a></nav>
+<header class="mast">
+  <span>Daybook · App</span>
+  <a class="brand" href="/"><img src="/img/icon.png" alt="" width="28" height="28">Moonframe</a>
+  <a class="repo" aria-label="GitHub" href="https://github.com/moonframehq/moonframe/tree/main/examples/daybook"><span class="mark" aria-hidden="true"></span><span class="repo-name">GitHub</span></a>
 </header>
+<nav class="mast-nav" aria-label="Primary"><a href="/apps/">All apps</a><a href="#features">Features</a><a href="#install">Install</a><span class="div" aria-hidden="true"></span><a href="/vision/">Vision</a><a href="/docs/">Docs</a></nav>
 <main>
 <section class="hero">
   <div class="intro">
     <p class="label">Nº 03 &nbsp; / &nbsp; Daily planner</p>
     <h1>Daybook</h1>
     <p class="deck">Give today a little shape. Keep tasks, events and notes together, with an inbox for everything else.</p>
-    <div class="actions"><a class="button" href="#install">Get Daybook ↓</a><a href="/daybook/today.png" id="tour">Take the tour →</a></div>
+    <p class="get"><a class="button" href="https://github.com/moonframehq/moonframe/releases/download/apps-v1.10.0/Daybook-1.10.0-universal-apple-darwin.zip" data-os="mac">macOS <span>.zip ↓</span></a><a class="button" href="https://github.com/moonframehq/moonframe/releases/download/apps-v1.10.0/Daybook-1.10.0-x86_64-pc-windows-msvc.zip" data-os="exe">Windows <span>.zip ↓</span></a><a class="button" href="https://github.com/moonframehq/moonframe/releases/download/apps-v1.10.0/Daybook-1.10.0-x86_64-unknown-linux-gnu.tar.gz" data-os="linux">Linux <span>.tar.gz ↓</span></a></p>
+    <div class="actions"><a href="#install">More downloads &amp; Homebrew</a><a href="/daybook/today.png" id="tour">Take the tour →</a></div>
     <small>Version 1.10.0 &nbsp; · &nbsp; macOS, Windows &amp; Linux</small>
   </div>
   <figure>
@@ -55,19 +58,19 @@
   <div class="systems">
     <section>
       <h3>macOS 13+</h3>
-      <a href="https://github.com/moonframehq/moonframe/releases/download/apps-v1.10.0/Daybook-1.10.0-universal-apple-darwin.zip">Download for Mac ↓</a>
-      <p>Unzip the archive and drag Daybook to Applications.</p>
+      <a href="https://github.com/moonframehq/moonframe/releases/download/apps-v1.10.0/Daybook-1.10.0-universal-apple-darwin.zip">Download .zip ↓</a>
+      <p>Unzip it and move Daybook to Applications. Checks for updates automatically.</p>
       <p>Or use Homebrew</p><code>brew install moonframehq/tap/moonframe-daybook</code>
     </section>
     <section>
       <h3>Windows</h3>
-      <a href="https://github.com/moonframehq/moonframe/releases/download/apps-v1.10.0/Daybook-1.10.0-x86_64-pc-windows-msvc.zip">Download for x64 ↓</a>
-      <p>Extract the whole folder and open <code>Daybook.exe</code> inside it.</p>
+      <a href="https://github.com/moonframehq/moonframe/releases/download/apps-v1.10.0/Daybook-1.10.0-x86_64-pc-windows-msvc.zip">Portable .zip ↓</a>
+      <p>Extract the zip and open <code>Daybook.exe</code>.</p>
     </section>
     <section>
       <h3>Linux</h3>
-      <span><a href="https://github.com/moonframehq/moonframe/releases/download/apps-v1.10.0/Daybook-1.10.0-x86_64-unknown-linux-gnu.tar.gz">x86-64 ↓</a> ·
-      <a href="https://github.com/moonframehq/moonframe/releases/download/apps-v1.10.0/Daybook-1.10.0-aarch64-unknown-linux-gnu.tar.gz">ARM64 ↓</a></span>
+      <span><a href="https://github.com/moonframehq/moonframe/releases/download/apps-v1.10.0/Daybook-1.10.0-x86_64-unknown-linux-gnu.tar.gz">x86-64 (.tar.gz) ↓</a> ·
+      <a href="https://github.com/moonframehq/moonframe/releases/download/apps-v1.10.0/Daybook-1.10.0-aarch64-unknown-linux-gnu.tar.gz">ARM64 (.tar.gz) ↓</a></span>
       <p>Unpack the archive and run <code>bin/moonframe-daybook</code> inside it.</p>
     </section>
   </div>

@@ -318,14 +318,16 @@ fn live_qbittorrent() {
     let value = provider.published();
     assert!(value["total"].as_u64().unwrap() > 0, "add a torrent first");
     let first = value["rows"][0]["id"].as_str().unwrap().to_owned();
-    for tab in ["trackers", "files", "peers"] {
+    for tab in [
+        "trackers", "files", "peers", "general", "pieces", "sources", "journal",
+    ] {
         provider.receive_json(&json!({ "select": first, "tab": tab }));
         provider.fetched = None;
         provider.refresh();
         assert!(provider.connected, "{tab}: {:?}", provider.error);
         let value = provider.published();
         assert!(
-            value["selected"][tab].is_array(),
+            value["selected"][tab].is_array() || value["selected"][tab].is_object(),
             "{tab}: {}",
             value["selected"]
         );
@@ -515,6 +517,22 @@ fn live_actions() {
         "{}",
         state(&provider)
     );
+    // Pause everything (whatever else this qBittorrent runs too), then
+    // resume exactly what ran.
+    for (message, stopped) in [("pause_all", true), ("resume_all", false)] {
+        assert!(provider.pause_request(&json!({ message: true })));
+        let notice = provider.notices.last().unwrap();
+        assert_eq!(notice.level, "success", "{message}: {}", notice.body);
+        std::thread::sleep(Duration::from_millis(1800));
+        provider.refresh();
+        let now = state(&provider);
+        assert_eq!(
+            now.starts_with("stopped") || now.starts_with("paused"),
+            stopped,
+            "{message}: {now}"
+        );
+    }
+    assert_eq!(provider.pause.count(), 0);
     run(&mut provider, json!({ "stop": true }));
     assert!(
         state(&provider).starts_with("stopped") || state(&provider).starts_with("paused"),
@@ -553,7 +571,7 @@ fn live_actions() {
 
 /// Bytes no other run made, without a dependency: the clock and the
 /// process, stirred.
-fn fill_unique(bytes: &mut [u8]) {
+pub(crate) fn fill_unique(bytes: &mut [u8]) {
     let mut state = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(1, |d| d.as_nanos())
