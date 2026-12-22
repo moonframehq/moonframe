@@ -22,7 +22,6 @@ local tabs = use "tabs"
 
 type State = {
 	name: string,
-	url: string,
 	-- Bumped to clear the indexer form once the provider added one.
 	generation: number,
 	acted: number?,
