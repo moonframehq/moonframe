@@ -34,6 +34,7 @@ pub mod entries;
 mod error;
 mod file_drag;
 mod keys;
+pub mod luau_mount;
 mod menus;
 mod module;
 mod node;

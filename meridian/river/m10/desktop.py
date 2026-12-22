@@ -147,7 +147,7 @@ def visible(rgb, name):
     return True
 
 
-def capture(monitor, folder, name):
+def capture(monitor, folder, name, *, view=None):
     # A mapped GTK surface can precede scanout. Wait for the landscape
     # and paper, and in app views for ink across the fixture's first line.
     path = folder / (name + ".ppm")
@@ -156,7 +156,7 @@ def capture(monitor, folder, name):
         time.sleep(0.2)
         monitor.execute("screendump", filename=path.name, format="ppm")
         rgb = boot.read_frame(path)
-        if visible(rgb, name):
+        if visible(rgb, view or name):
             break
         if time.monotonic() >= end:
             raise TimeoutError(f"missing desktop or text in {name}")

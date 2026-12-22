@@ -1,4 +1,4 @@
-"""Drive the guest supervisor with fake processes and the plain WM's wire traces."""
+"""Drive the guest supervisor with fake processes and desktop WM traces."""
 
 from contextlib import ExitStack, redirect_stdout
 import importlib.util
@@ -40,6 +40,20 @@ TASKS = b'{"action":"launch","app":"tasks"}'
 CONVERT = b'{"action":"launch","app":"convert"}'
 TALLY = b'{"action":"launch","app":"tally"}'
 QUIT = b'{"action":"shutdown"}'
+DESK1 = b'{"action":"desk","desk":1}'
+DESK2 = b'{"action":"desk","desk":2}'
+NEXT = b'{"action":"cycle","direction":1}'
+PREV = b'{"action":"cycle","direction":-1}'
+HOME = b'{"action":"home"}'
+
+
+def focus(name):
+    return json.dumps(dict(action="focus", app=name)).encode()
+
+
+def snapshot(running=(), other=(), desk=1, focused=None, notice=""):
+    return dict(running=list(running), other=list(other), desk=desk,
+                focused=focused, notice=notice)
 
 
 class Contract(unittest.TestCase):
@@ -85,6 +99,29 @@ class Contract(unittest.TestCase):
         self.assertEqual(app.argv, ["/usr/bin/python3", "-Bu", "/opt/meridian/render.py", "timer-2"])
         self.assertEqual(app.markers, (b"UPDATED",))
 
+    def test_exact_desktop_packets(self):
+        for packet, expected in [
+                (DESK1, ("desk", 1)), (DESK2, ("desk", 2)),
+                (NEXT, ("cycle", 1)), (PREV, ("cycle", -1)),
+                (HOME, ("home", None)), (focus("tasks"), ("focus", "tasks"))]:
+            with self.subTest(packet=packet):
+                self.assertEqual(session.request(packet), expected)
+        for packet in [
+                b'{"action":"desk","desk":true}', b'{"action":"desk","desk":1.0}',
+                b'{"action":"desk","desk":"2"}', b'{"action":"desk","desk":3}',
+                b'{"action":"desk","desk":0}', b'{"action":"desk","desk":1,"desk":2}',
+                b'{"action":"desk","desk":1,"app":"tasks"}',
+                b'{"action":"cycle","direction":false}',
+                b'{"action":"cycle","direction":1.0}',
+                b'{"action":"cycle","direction":0}', b'{"action":"cycle","direction":2}',
+                b'{"action":"cycle","direction":-1,"desk":1}',
+                b'{"action":"home","app":null}', b'{"action":"home","action":"home"}',
+                b'{"action":"focus","app":["tasks"]}', focus("shell"), focus("unknown"),
+                b'{"action":"focus","app":"tasks","desk":2}',
+                b'{"action":"move","app":"tasks","desk":2}', DESK2.ljust(1024)]:
+            with self.subTest(packet=packet):
+                self.assertIsNone(session.request(packet))
+
     @patch.object(session.os, "killpg")
     def test_cleanup_skips_reaped_pid_and_bounds_stubborn_child(self, kill):
         done = Mock(pid=71, returncode=1)
@@ -118,10 +155,14 @@ class Supervisor(unittest.TestCase):
                                          return_value=("wayland-2", self.stream)))
         self.control = Mock()
         self.control.send.side_effect = len
+        self.desktop = Mock()
+        self.desktop.send.side_effect = len
+        self.wm_peer = MagicMock()
         peer = MagicMock()
         peer.fileno.return_value = 17
         self.pair = stack.enter_context(patch.object(session.socket, "socketpair",
-                                                    return_value=(self.control, peer)))
+                                                    side_effect=[(self.desktop, self.wm_peer),
+                                                                 (self.control, peer)]))
         self.s = session.Session(ROOT, Mock())
         self.s.boot()
 
@@ -147,7 +188,32 @@ class Supervisor(unittest.TestCase):
         self.s.progress()
 
     def state(self):
-        return json.loads(self.control.send.call_args.args[0])
+        packet = self.control.send.call_args.args[0]
+        self.assertLess(len(packet), 1024)
+        state = json.loads(packet)
+        self.assertEqual(state.keys(), snapshot().keys())
+        self.assertIn(state["desk"], (1, 2))
+        self.assertLessEqual(len(state["running"]), session.MAX_APPS)
+        self.assertLessEqual(len(state["other"]), session.MAX_APPS)
+        self.assertFalse(set(state["running"]) & set(state["other"]))
+        if state["focused"] is not None:
+            self.assertIn(state["focused"], state["running"])
+        return state
+
+    def rendered(self, window, applied=None):
+        if applied is None:
+            applied = self.s.sent_views
+        self.data("wm", f"view_applied count={applied}\n".encode())
+        count = len(self.s.windows.live)
+        self.data("wm", (f"focus id={window}\nmanage_finish windows={count}\n"
+                         f"render_finish windows={count}\n").encode())
+
+    def view(self, expected):
+        self.desktop.send.assert_called_with(expected)
+
+    def launch_app(self, name, window):
+        self.send(json.dumps(dict(action="launch", app=name)).encode())
+        self.mapped(name, window, len(self.s.windows.live) + 1)
 
     def mapped(self, name, window, count):
         self.data(name, b"REA")
@@ -161,21 +227,26 @@ class Supervisor(unittest.TestCase):
         self.assertEqual(self.serial.getvalue(), "M10 READY\n")
         self.assertIsNone(self.s.timeout())
 
-    def test_plain_wm_and_private_descriptor_only_for_shell(self):
+    def test_desktop_wm_and_private_descriptors(self):
         self.data("wm", BOOT[:-1])
         self.assertNotIn("shell", self.s.children)
         self.data("wm", b"\n")
-        self.assertEqual(self.state(), {"running": [], "notice": ""})
+        self.assertEqual(self.state(), snapshot())
         self.data("shell", b"READY\n")
         self.assertFalse(self.serial.getvalue())
         self.mapped("shell", 1, 1)
         self.send(NOTES)
         river, wm, shell, app = self.spawn.call_args_list
         self.assertIn("-no-xwayland", river.args[0])
-        self.assertEqual(wm.args[0], ["/usr/bin/meridian-river"])
+        self.assertEqual(wm.args[0], ["/usr/bin/meridian-river", "--desktop"])
         self.assertIs(wm.kwargs["stdin"], self.stream)
+        self.assertIs(wm.kwargs["stderr"], self.wm_peer)
+        self.desktop.setblocking.assert_called_once_with(False)
+        self.wm_peer.__exit__.assert_called_once()
         self.assertNotIn("WAYLAND_DISPLAY", wm.kwargs["env"])
-        self.pair.assert_called_once_with(session.socket.AF_UNIX, session.socket.SOCK_SEQPACKET)
+        self.assertEqual(self.pair.call_args_list, [
+            call(session.socket.AF_UNIX, session.socket.SOCK_DGRAM),
+            call(session.socket.AF_UNIX, session.socket.SOCK_SEQPACKET)])
         self.assertEqual(shell.kwargs["pass_fds"], (17,))
         self.assertEqual(shell.kwargs["env"]["MERIDIAN_FD"], "17")
         self.assertEqual(app.args[0], ["/usr/bin/python3", "-Bu", "/opt/meridian/apps.py", "notes"])
@@ -191,8 +262,325 @@ class Supervisor(unittest.TestCase):
             self.assertEqual(env["NO_AT_BRIDGE"], "1")
             self.assertNotIn("DISPLAY", env)
             self.assertNotIn("WAYLAND_SOCKET", env)
-        for process in self.spawn.call_args_list:
+        for process in (river, shell, app):
             self.assertEqual(process.kwargs["stderr"], subprocess.DEVNULL)
+
+    def test_pointer_focus_waits_for_stable_render_and_remembers_last_app(self):
+        self.ready()
+        self.launch_app("tasks", 2)
+        self.launch_app("notes", 3)
+        self.assertEqual(self.state(), snapshot(["notes", "tasks"], focused="notes"))
+        before = self.control.send.call_count
+        self.data("wm", b"focus id=2\nmanage_finish windows=3\n")
+        self.assertEqual(self.control.send.call_count, before)
+        self.data("wm", b"render_finish windows=3\n")
+        self.assertEqual(self.state()["focused"], "tasks")
+        self.assertEqual(self.control.send.call_count, before + 1)
+        self.rendered(2)
+        self.assertEqual(self.control.send.call_count, before + 1)
+        self.rendered(1)
+        self.assertIsNone(self.state()["focused"])
+        self.send(DESK2)
+        self.view(b"view 1 3 2")
+        self.assertEqual(self.state(), snapshot([], ["notes", "tasks"], 2))
+        self.rendered(1)
+        self.send(DESK1)
+        self.view(b"view 2")
+        self.assertIsNone(self.state()["focused"])
+        self.rendered(2)
+        self.assertEqual(self.state()["focused"], "tasks")
+
+    def test_cross_desk_focus_launch_and_global_duplicates(self):
+        self.ready()
+        self.launch_app("tasks", 2)
+        tasks = self.s.children["tasks"]
+        self.send(DESK2)
+        self.view(b"view 1 2")
+        self.rendered(1)
+        self.launch_app("convert", 3)
+        self.assertEqual(self.state(), snapshot(["convert"], ["tasks"], 2, "convert"))
+        self.send(TASKS)
+        self.assertEqual(self.state()["notice"], "Already open")
+        self.assertIs(self.s.children["tasks"], tasks)
+        self.send(focus("tasks"))
+        self.view(b"view 2 3")
+        self.assertEqual(self.state(), snapshot(["tasks"], ["convert"]))
+        self.rendered(2)
+        self.assertEqual(self.state(), snapshot(["tasks"], ["convert"], 1, "tasks"))
+        self.send(focus("convert"))
+        self.view(b"view 3 2")
+        self.rendered(3)
+        self.assertEqual(self.state(), snapshot(["convert"], ["tasks"], 2, "convert"))
+        self.assertIs(self.s.children["tasks"], tasks)
+        self.assertEqual(self.serial.getvalue(),
+                         "M10 READY\nM10 TASKS READY\nM10 CONVERT READY\n")
+
+    def test_launch_waits_for_latest_view_to_finish_rendering(self):
+        self.ready()
+        self.send(DESK2)
+        self.send(TASKS)
+        self.assertEqual(self.state()["running"], ["tasks"])
+        self.assertNotIn("tasks", self.s.children)
+        self.rendered(1, applied=0)
+        self.assertNotIn("tasks", self.s.children)
+        self.data("wm", b"view_applied count=1\nfocus id=1\nmanage_finish windows=1\n")
+        self.assertNotIn("tasks", self.s.children)
+        self.data("wm", b"render_finish windows=1\n")
+        self.assertIn("tasks", self.s.children)
+        self.mapped("tasks", 2, 2)
+        self.assertEqual(self.state()["focused"], "tasks")
+
+    def test_old_frame_does_not_consume_a_newer_cycle(self):
+        self.ready()
+        for window, name in enumerate(("notes", "files", "tasks"), 2):
+            self.launch_app(name, window)
+        self.send(NEXT)
+        self.view(b"view 2")
+        self.send(NEXT)
+        self.view(b"view 3")
+        self.rendered(2, applied=1)
+        self.send(NEXT)
+        self.view(b"view 4")
+        self.rendered(4, applied=3)
+        self.assertEqual(self.state()["focused"], "tasks")
+
+    def test_each_desk_has_three_reservations_and_shutdown_is_global(self):
+        self.ready()
+        for window, name in enumerate(("tasks", "files", "notes"), 2):
+            self.launch_app(name, window)
+        self.send(CONVERT)
+        self.assertIn("Close an app", self.state()["notice"])
+        self.send(DESK2)
+        self.view(b"view 1 4 3 2")
+        self.rendered(1)
+        self.send(QUIT)
+        self.assertFalse(self.s.closing)
+        self.assertIn("Close open apps", self.state()["notice"])
+        self.send(b'{"action":"launch","app":"split"}')
+        self.send(TALLY)
+        self.send(CONVERT)
+        self.assertEqual(self.state(), snapshot(
+            ["convert", "tally", "split"], ["notes", "files", "tasks"], 2))
+        self.assertEqual(self.s.queued, ["tally", "convert"])
+        self.send(QUIT)
+        self.assertFalse(self.s.closing)
+        self.kill.assert_not_called()
+        self.mapped("split", 5, 5)
+        self.mapped("tally", 6, 6)
+        self.mapped("convert", 7, 7)
+        self.send(DESK1)
+        self.view(b"view 4 7 6 5")
+        self.rendered(4)
+        self.assertEqual(self.state(), snapshot(
+            ["notes", "files", "tasks"], ["convert", "tally", "split"], 1, "notes"))
+
+    def test_invalid_or_unavailable_navigation_always_replies(self):
+        self.ready()
+        self.launch_app("notes", 2)
+        for packet in (focus("tasks"), focus("unknown"), b'{"action":"desk","desk":true}',
+                       b'{"action":"cycle","direction":0}', b'{"action":"home","extra":1}'):
+            before = self.control.send.call_count
+            self.send(packet)
+            self.assertEqual(self.control.send.call_count, before + 1)
+            self.assertTrue(self.state()["notice"])
+            self.assertEqual(self.state()["desk"], 1)
+            self.assertEqual(self.state()["focused"], "notes")
+        self.desktop.send.assert_not_called()
+
+    def test_cycle_wraps_in_catalog_order_and_excludes_other_desk(self):
+        self.ready()
+        self.launch_app("convert", 2)
+        self.send(DESK2)
+        self.rendered(1)
+        self.launch_app("tasks", 3)
+        self.launch_app("notes", 4)
+        self.send(HOME)
+        self.view(b"view 1 2")
+        self.rendered(1)
+        for packet, window in ((NEXT, 4), (NEXT, 3), (NEXT, 4),
+                               (PREV, 3), (HOME, 1), (PREV, 3)):
+            self.send(packet)
+            self.view(f"view {window} 2".encode())
+            self.rendered(window)
+        self.assertEqual(self.state(), snapshot(["notes", "tasks"], ["convert"], 2, "tasks"))
+
+    def test_empty_desk_cycle_and_home_stay_on_launcher(self):
+        self.ready()
+        for packet in (NEXT, PREV, HOME, DESK1):
+            before = self.control.send.call_count
+            self.send(packet)
+            self.assertEqual(self.control.send.call_count, before + 1)
+            self.view(b"view 1")
+            self.assertEqual(self.state(), snapshot())
+
+    def test_navigation_during_serialized_startup_cannot_move_reservations(self):
+        self.ready()
+        self.send(TASKS)
+        self.send(NOTES)
+        self.data("tasks", b"READY\nDESK 2\nNEXT\n")
+        for packet in (DESK2, NEXT, PREV, HOME, focus("tasks"), focus("notes")):
+            before = self.control.send.call_count
+            self.send(packet)
+            self.assertEqual(self.control.send.call_count, before + 1)
+            self.assertTrue(self.state()["notice"])
+            self.assertEqual(self.state()["running"], ["notes", "tasks"])
+            self.assertEqual(self.state()["other"], [])
+        self.desktop.send.assert_not_called()
+        self.mapped("tasks", 2, 2)
+        self.mapped("notes", 3, 3)
+        self.send(DESK2)
+        self.view(b"view 1 3 2")
+
+    def test_only_exact_shortcuts_from_focused_ready_live_app(self):
+        self.ready()
+        self.launch_app("tasks", 2)
+        self.launch_app("notes", 3)
+        self.data("tasks", b"DESK 2\nHOME\nNEXT\n")
+        self.data("shell", b"DESK 2\n")
+        self.data("notes", b"DESK 02\nDESK 2 \nNEXT\r\nPREV extra\n" + b"x" * 257)
+        self.data("notes", b"HOME\n")
+        self.desktop.send.assert_not_called()
+        self.data("notes", b"NE")
+        self.data("notes", b"XT\n")
+        self.view(b"view 2")
+        self.rendered(2)
+        self.data("tasks", b"PREV\n")
+        self.view(b"view 3")
+        self.rendered(3)
+        self.data("notes", b"HOME\n")
+        self.view(b"view 1")
+        self.rendered(1)
+        before = self.desktop.send.call_count
+        self.data("notes", b"DESK 2\n")
+        self.assertEqual(self.desktop.send.call_count, before)
+        self.rendered(2)
+        self.data("tasks", b"DESK 2\n")
+        self.view(b"view 1 3 2")
+        self.rendered(1)
+        self.launch_app("convert", 4)
+        self.data("convert", b"DESK 1\n")
+        self.view(b"view 2 4")
+        self.rendered(2)
+        before = self.desktop.send.call_count
+        self.s.children["tasks"].process.returncode = 1
+        self.data("tasks", b"HOME\n")
+        self.assertEqual(self.desktop.send.call_count, before)
+        self.assertNotIn("DESK", self.serial.getvalue())
+
+    def test_render_before_ready_does_not_authorize_early_shortcut(self):
+        self.ready()
+        self.send(TASKS)
+        self.data("wm", b"new id=2\nfocus id=2\nmanage_finish windows=2\n"
+                        b"map id=2 at=0,0\nrender_finish windows=2\n")
+        self.data("tasks", b"DESK 2\nREADY\n")
+        self.desktop.send.assert_not_called()
+        self.assertEqual(self.state()["focused"], "tasks")
+        self.data("tasks", b"DESK 2\n")
+        self.view(b"view 1 2")
+
+    def test_busy_wm_coalesces_and_rebuilds_ids_after_close(self):
+        self.ready()
+        self.launch_app("tasks", 2)
+        self.launch_app("notes", 3)
+        self.desktop.send.side_effect = BlockingIOError
+        self.send(DESK2)
+        self.s.events.register.assert_called_with(self.desktop, session.WRITE, "desktop")
+        self.assertEqual(self.state()["desk"], 1)
+        self.send(focus("tasks"))
+        self.send(DESK2)
+        self.assertEqual(self.s.pending_view, (2, None))
+        self.send(FILES)
+        self.assertNotIn("files", self.s.children)
+        self.assertTrue(self.state()["notice"])
+        self.exit("notes")
+        self.data("wm", b"closed id=3 mapped=true\nfocus id=2\nmanage_finish windows=2\n"
+                        b"render_finish windows=2\n")
+        self.desktop.send.side_effect = len
+        self.s.retry_view()
+        self.view(b"view 1 2")
+        self.assertIsNone(self.s.pending_view)
+        self.s.events.unregister.assert_called_with(self.desktop)
+        self.assertEqual(self.state(), snapshot([], ["tasks"], 2))
+        before = self.desktop.send.call_count
+        self.s.retry_view()
+        self.assertEqual(self.desktop.send.call_count, before)
+
+    def test_busy_cycle_composes_and_closed_target_falls_back_to_launcher(self):
+        self.ready()
+        self.launch_app("notes", 2)
+        self.launch_app("files", 3)
+        self.launch_app("tasks", 4)
+        self.desktop.send.side_effect = BlockingIOError
+        self.send(NEXT)
+        self.view(b"view 2")
+        self.send(NEXT)
+        self.view(b"view 3")
+        self.exit("files")
+        self.data("wm", b"closed id=3 mapped=true\nfocus id=4\nmanage_finish windows=3\n"
+                        b"render_finish windows=3\n")
+        self.desktop.send.side_effect = len
+        self.s.retry_view()
+        self.view(b"view 1")
+        self.rendered(1)
+        self.assertEqual(self.state(), snapshot(["notes", "tasks"]))
+
+    def test_failed_switch_replies_and_preserves_previous_desk(self):
+        self.ready()
+        self.launch_app("tasks", 2)
+        self.desktop.send.side_effect = ConnectionRefusedError
+        before = self.control.send.call_count
+        self.send(DESK2)
+        self.assertEqual(self.control.send.call_count, before + 1)
+        self.assertEqual(self.state(), snapshot(
+            ["tasks"], focused="tasks", notice="Could not switch windows"))
+        self.assertIsNone(self.s.pending_view)
+        self.desktop.send.side_effect = BlockingIOError
+        self.send(DESK2)
+        self.desktop.send.side_effect = BrokenPipeError
+        self.s.retry_view()
+        self.assertEqual(self.state()["desk"], 1)
+        self.assertTrue(self.state()["notice"])
+        self.assertIsNone(self.s.pending_view)
+        self.desktop.send.side_effect = len
+        self.send(DESK2)
+        self.assertEqual(self.state(), snapshot([], ["tasks"], 2))
+
+    def test_closing_hidden_app_keeps_reservation_until_reap_and_render(self):
+        self.ready()
+        self.launch_app("tasks", 2)
+        self.send(DESK2)
+        self.rendered(1)
+        self.data("wm", b"closed id=2 mapped=true\nfocus id=1\nmanage_finish windows=1\n")
+        self.send(focus("tasks"))
+        self.assertTrue(self.state()["notice"])
+        self.assertEqual(self.state()["desk"], 2)
+        self.send(QUIT)
+        self.assertFalse(self.s.closing)
+        self.exit("tasks")
+        self.assertEqual(self.state()["other"], ["tasks"])
+        self.data("wm", b"render_finish windows=1\n")
+        self.assertEqual(self.state(), snapshot([], [], 2))
+        self.launch_app("tasks", 3)
+        self.assertEqual(self.state(), snapshot(["tasks"], [], 2, "tasks"))
+        self.send(DESK1)
+        self.view(b"view 1 3")
+
+    def test_target_closes_between_send_and_focus_confirmation(self):
+        self.ready()
+        self.launch_app("tasks", 2)
+        self.send(DESK2)
+        self.rendered(1)
+        self.launch_app("notes", 3)
+        self.send(focus("tasks"))
+        self.view(b"view 2 3")
+        self.exit("tasks")
+        self.data("wm", b"closed id=2 mapped=true\nfocus id=1\nmanage_finish windows=2\n"
+                        b"render_finish windows=2\n")
+        self.assertEqual(self.state(), snapshot([], ["notes"]))
+        self.send(QUIT)
+        self.assertFalse(self.s.closing)
+        self.send(DESK2)
+        self.view(b"view 3")
 
     def test_marker_isolation_and_reap_before_focus(self):
         self.ready()
@@ -258,10 +646,10 @@ class Supervisor(unittest.TestCase):
         self.data("tasks", b"SAVED\nSAVED\nSAV")
         self.data("tasks", b"ED\nCLOSED\n")
         self.exit("tasks")
-        self.assertEqual(self.state(), {"running": ["tasks"], "notice": ""})
+        self.assertEqual(self.state(), snapshot(["tasks"]))
         self.data("wm", b"closed id=2 mapped=true\nfocus id=1\nmanage_finish windows=1\n"
                         b"render_finish windows=1\n")
-        self.assertEqual(self.state(), {"running": [], "notice": ""})
+        self.assertEqual(self.state(), snapshot())
         self.assertEqual(self.serial.getvalue(), "M10 READY\nM10 TASKS RESTORED\n"
                          "M10 TASKS READY\nM10 TASKS SAVED\nM10 TASKS SAVED\nM10 TASKS CLOSED\n")
         self.send(QUIT)
@@ -347,7 +735,7 @@ class Supervisor(unittest.TestCase):
         self.send(CONVERT)
         self.assertEqual(self.state()["notice"], "Already open")
         self.send(NOTES)
-        self.assertEqual(self.state(), {"running": ["notes", "convert", "tally"], "notice": ""})
+        self.assertEqual(self.state(), snapshot(["notes", "convert", "tally"]))
         self.send(FILES)
         self.assertIn("Close an app", self.state()["notice"])
         self.send(QUIT)
@@ -390,7 +778,7 @@ class Supervisor(unittest.TestCase):
         self.kill.assert_not_called()
         self.s.children["convert"].process.returncode = 1
         self.s.progress()
-        self.assertEqual(self.state(), {"running": [], "notice": "Convert stopped unexpectedly"})
+        self.assertEqual(self.state(), snapshot(notice="Convert stopped unexpectedly"))
         self.assertEqual(self.serial.getvalue(), "M10 READY\nM10 CONVERT READY\nM10 CONVERT CLOSED\n")
         self.send(QUIT)
         self.assertTrue(self.s.closing)
@@ -417,8 +805,8 @@ class Supervisor(unittest.TestCase):
         self.assertNotIn("CLOSED", self.serial.getvalue())
         tasks.process.returncode = -signal.SIGSEGV
         self.s.progress()
-        self.assertEqual(self.state(), {"running": ["notes", "files"],
-                                        "notice": "Tasks stopped unexpectedly"})
+        self.assertEqual(self.state(), snapshot(
+            ["notes", "files"], focused="files", notice="Tasks stopped unexpectedly"))
         self.assertTrue(self.serial.getvalue().endswith("M10 TASKS CLOSED\n"))
         self.send(TASKS)
         self.mapped("tasks", 5, 4)
@@ -451,7 +839,7 @@ class Supervisor(unittest.TestCase):
 
         self.spawn.side_effect = spawn
         self.mapped("notes", 2, 2)
-        self.assertEqual(self.state(), {"running": ["notes", "tasks"], "notice": ""})
+        self.assertEqual(self.state(), snapshot(["notes", "tasks"], focused="notes"))
         self.mapped("tasks", 3, 3)
         self.assertIsNone(self.s.timeout())
         self.assertNotIn("private diagnostic", self.serial.getvalue())
@@ -461,7 +849,10 @@ class Supervisor(unittest.TestCase):
         self.ready()
         self.control.send.side_effect = BlockingIOError
         self.send(NOTES)
-        self.s.events.modify.assert_called_with(self.control, session.READ | session.WRITE, "control")
+        self.s.events.modify.assert_called_with(self.control, session.WRITE, "control")
+        before = self.control.recv.call_count
+        self.s.receive()
+        self.assertEqual(self.control.recv.call_count, before)
         self.exit("notes", 1)
         self.control.send.side_effect = len
         self.s.flush()

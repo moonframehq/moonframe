@@ -528,15 +528,7 @@ impl Guard {
         api: Api,
         why: &str,
     ) -> Option<(&'static str, String, String)> {
-        let running: Vec<String> = data
-            .torrents
-            .iter()
-            .filter(|(_, fields)| {
-                let state = fields.get("state").and_then(Value::as_str).unwrap_or("");
-                !state.starts_with("stopped") && !state.starts_with("paused")
-            })
-            .map(|(hash, _)| hash.clone())
-            .collect();
+        let running = crate::pause::running(data);
         if running.is_empty() {
             return None;
         }

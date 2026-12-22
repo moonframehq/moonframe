@@ -108,6 +108,8 @@ tokens! {
         /// A `ui.video`'s box.
         Video = "video",
         View = "view",
+        /// A `ui.luau`'s box, around its code or what it draws.
+        Luau = "luau",
         Input = "input",
         /// An input's placeholder; its `color` colors it.
         InputPlaceholder = "input-placeholder",

@@ -1,3 +1,5 @@
+#[path = "host_parity_rune.rs"]
+mod host_parity;
 #[path = "../../../moonframe/src/e2e/relay_shared.rs"]
 mod shared;
 use {

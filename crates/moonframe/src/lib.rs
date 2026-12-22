@@ -68,6 +68,8 @@ mod history;
 mod host_menus;
 mod hosted;
 mod hotkeys;
+#[cfg(feature = "html")]
+mod html;
 mod init;
 mod input;
 mod inspect;

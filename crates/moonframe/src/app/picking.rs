@@ -59,6 +59,7 @@ impl MoonframeApp {
         }
         if layout_only {
             // Leave an earlier agent selection on disk entirely alone.
+            self.release_agent_pick();
             self.inspector.selected = None;
             self.inspector.leaf = None;
         } else {
@@ -110,8 +111,18 @@ impl MoonframeApp {
             .app_topic("inspect", &asker, Data::Map(fields));
     }
 
+    fn release_agent_pick(&mut self) {
+        if let Some(pick) = self.inspector.agent_pick.take()
+            && !pick.is_current()
+        {
+            // The newer window may have saved byte-for-byte the same report.
+            self.inspector.superseded = true;
+        }
+    }
+
     /// Drops the current selection, on screen and where agents read it.
     fn forget_selection(&mut self) {
+        self.release_agent_pick();
         self.inspector.leaf = None;
         if self.inspector.selected.take().is_some() {
             self.save_selection(None);
@@ -120,6 +131,9 @@ impl MoonframeApp {
 
     /// Selects `picked` (or nothing) and saves it where agents read it.
     pub(crate) fn select(&mut self, picked: Option<Placed>, cx: &mut Context<Self>) {
+        if picked.is_none() {
+            self.release_agent_pick();
+        }
         if self.inspector.layout_only {
             self.inspector.picking = false;
             self.inspector.unhover();
@@ -154,11 +168,13 @@ impl MoonframeApp {
             ];
             let mut obs = moonframe_core::LayoutObservation::from_rects("gpui", bounds, visible);
             obs.focused = node.focused;
-            crate::launch::agent::record_pick(crate::launch::agent::RecordedPick {
-                owner,
-                action: node.crumb.picked_action.as_deref().cloned(),
-                layout: Some(obs),
-            });
+            self.inspector.agent_pick = Some(crate::launch::agent::LivePick::record(
+                crate::launch::agent::RecordedPick {
+                    owner,
+                    action: node.crumb.picked_action.as_deref().cloned(),
+                    layout: Some(obs),
+                },
+            ));
         }
         self.inspector.leaf = picked.as_ref().map(|picked| self.inspector.deepest(picked));
         self.inspector.picking = false;
@@ -186,6 +202,7 @@ impl MoonframeApp {
     /// Hands the card's selection to the mod that asked for a pick, and
     /// closes the card.
     pub(crate) fn use_selection(&mut self, cx: &mut Context<Self>) {
+        self.release_agent_pick();
         let picked = self.inspector.selected.take();
         self.inspector.leaf = None;
         self.answer_asker(picked.as_ref());
@@ -280,8 +297,15 @@ impl MoonframeApp {
             return false;
         }
         // Another window picked since: its pick is the one agents read.
-        if self.inspector.saved.is_some() && !holds(self.inspector.saved.as_deref()) {
+        if self
+            .inspector
+            .agent_pick
+            .as_ref()
+            .is_some_and(|pick| !pick.is_current())
+            || (self.inspector.saved.is_some() && !holds(self.inspector.saved.as_deref()))
+        {
             self.inspector.superseded = true;
+            self.release_agent_pick();
             self.inspector.saved = None;
             return false;
         }
@@ -309,6 +333,7 @@ impl MoonframeApp {
     /// file stays, so an agent told "here" still finds it.
     pub(crate) fn copy_selection(&mut self, cx: &mut Context<Self>) {
         if let Some(selected) = self.inspector.selected.take() {
+            self.release_agent_pick();
             let report = inspect::report(&selected, &self.workspace);
             self.copy(report, cx);
         }

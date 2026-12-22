@@ -223,6 +223,24 @@ pub(crate) fn ago(then: i64, now: i64) -> String {
     }
 }
 
+/// A moment (Unix seconds) as the local date and time, `2026-12-20
+/// 14:03`; nothing for "never" (-1 or 0).
+pub(crate) fn date(at: i64) -> String {
+    local(at).map_or_else(String::new, |at| at.format("%Y-%m-%d %H:%M").to_string())
+}
+
+/// The local day of a moment, `2026-12-20`; nothing for "never".
+pub(crate) fn day(at: i64) -> String {
+    local(at).map_or_else(String::new, |at| at.format("%Y-%m-%d").to_string())
+}
+
+fn local(at: i64) -> Option<chrono::DateTime<chrono::Local>> {
+    use chrono::TimeZone;
+    (at > 0)
+        .then(|| chrono::Local.timestamp_opt(at, 0).single())
+        .flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::mask_tracker;

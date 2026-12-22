@@ -26,6 +26,7 @@ tokens! {
         Document = "document",
         Video = "video",
         View = "view",
+        Luau = "luau",
         Input = "input",
         Markdown = "markdown",
         Divider = "divider",

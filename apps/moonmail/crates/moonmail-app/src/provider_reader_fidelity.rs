@@ -168,7 +168,7 @@ pub(crate) fn run(manifest_path: &Path, results_path: &Path) -> Result<()> {
                 window.draw(cx).clear(cx);
             })?;
             if let Some(info) =
-                cx.read_entity(&reader, |view, _| view.ready_revision_stats(revision))
+                cx.read_entity(&reader, |view, cx| view.ready_revision_stats(revision, cx))
             {
                 break info;
             }
@@ -186,7 +186,7 @@ pub(crate) fn run(manifest_path: &Path, results_path: &Path) -> Result<()> {
             window.draw(cx).clear(cx);
         })?;
         if let Some((gradients, images)) =
-            cx.read_entity(&reader, |view, _| view.ready_feature_counts(revision))
+            cx.read_entity(&reader, |view, cx| view.ready_feature_counts(revision, cx))
         {
             if expects_gradient {
                 anyhow::ensure!(

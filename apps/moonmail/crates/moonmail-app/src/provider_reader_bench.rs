@@ -175,8 +175,8 @@ pub(crate) fn run(output: &Path, swift: &Path) -> Result<()> {
                                 w.refresh();
                                 w.draw(cx).clear(cx);
                             })?;
-                            let ready = cx.read_entity(&reader, |view, _| {
-                                view.ready_revision_stats(revision).is_some()
+                            let ready = cx.read_entity(&reader, |view, cx| {
+                                view.ready_revision_stats(revision, cx).is_some()
                             });
                             if ready {
                                 cx.update_window(handle.into(), |_, w, cx| {

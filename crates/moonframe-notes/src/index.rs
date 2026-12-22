@@ -5,14 +5,18 @@
 //! rebuilt, never migrated.
 
 // keep-sorted start
+mod filter;
 mod graph;
+mod provenance;
 mod query;
 mod relations;
 mod resolve;
 // keep-sorted end
 
 pub use {
+    filter::{Ambiguous, Filter},
     graph::{GraphNode, LocalGraph},
+    provenance::Provenance,
     query::{
         Backlink, Hit, Listed, MATCH_END, MATCH_START, Mention, NoteInfo, Order, Outgoing,
         TagCount, TaskRow, Unresolved,

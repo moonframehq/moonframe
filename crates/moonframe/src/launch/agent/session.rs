@@ -8,7 +8,7 @@ use {
             discover, read_sources_off_thread, redact_private_causal, threshold_choices,
         },
     },
-    moonframe_core::{SemanticAction, Workspace},
+    moonframe_core::{CaptureError, SemanticAction, Workspace},
     moonframe_providers::{
         to_json,
         window_agent::review::{ReviewBridge, ReviewStage},
@@ -165,6 +165,7 @@ impl SharedBridge {
     pub(crate) fn disconnect_peer(&self) {
         let _ = self.call_ws(|_, state| {
             let pending = match &state.active {
+                Some(ActiveReview::Weight(r)) => r.pending(),
                 Some(ActiveReview::Layout(r)) => matches!(
                     r.controller.stage(),
                     ReviewStage::Ready | ReviewStage::Checking | ReviewStage::Previewing
@@ -241,7 +242,8 @@ fn handle_sync(ws: &Workspace, state: &mut HostState, input: &Value, sources: &S
 }
 
 fn handle_describe(ws: &Workspace, state: &HostState, sources: &SourceMap) -> Value {
-    let has_receipt = state.active.is_some() || !state.archived.is_empty();
+    let has_receipt =
+        state.active.is_some() || !state.archived.is_empty() || state.last_weight.is_some();
     match discover(ws, state, sources) {
         Discovery::PrivateLayout { rule, offer, .. } => {
             let mut requests = vec![
@@ -293,6 +295,9 @@ fn handle_describe(ws: &Workspace, state: &HostState, sources: &SourceMap) -> Va
             reply
         },
         Discovery::PublicAction {
+            grant,
+            revision,
+            target,
             layout,
             has_apply_offer,
             ..
@@ -321,6 +326,24 @@ fn handle_describe(ws: &Workspace, state: &HostState, sources: &SourceMap) -> Va
                     reply["edit_site"] = json!({
                         "method": "propose_site_undo", "mode": "undo",
                         "field": "threshold", "site": feature,
+                    });
+                } else if layout.is_none()
+                    && let Some(site) =
+                        super::review::inspector::describe(ws, state, grant, &revision, &target)
+                {
+                    let mut request = json!({
+                        "method":site["method"],"owner":"string","action":"string",
+                        "id":"string","revision":"string"
+                    });
+                    if site["mode"] == "apply" {
+                        request["change"] = json!("string");
+                    }
+                    requests.push(request);
+                    include_outcome = true;
+                    reply["edit_site"] = site;
+                    reply["outcome"] = json!({
+                        "states":OUTCOME_STATES,
+                        "confirmation":"Verify the label weight after reload."
                     });
                 } else if has_apply_offer
                     && let Some(rule) = layout
@@ -463,6 +486,12 @@ fn handle_outcome(ws: &Workspace, state: &mut HostState, fields: &Map<String, Va
     ) else {
         return error_json("invalid_request");
     };
+    if let Some(receipt) = &state.last_weight
+        && receipt["proposal"] == proposal
+        && receipt["revision"] == revision
+    {
+        return receipt.clone();
+    }
     if let Some(a) = state
         .archived
         .iter()
@@ -475,20 +504,25 @@ fn handle_outcome(ws: &Workspace, state: &mut HostState, fields: &Map<String, Va
         });
     }
     match &mut state.active {
+        Some(ActiveReview::Weight(r)) if r.identifies(proposal, revision) => {
+            r.observe(ws, &mut state.weight)
+        },
         Some(ActiveReview::Layout(r)) if r.proposal_id == proposal && r.revision == revision => {
-            if r.controller.stage() == ReviewStage::Written
-                && ws
-                    .component_revision(r.owner, r.grant)
-                    .is_ok_and(|rev| rev != r.revision)
-            {
-                let path = r.component_path.clone();
-                if let Ok(inverse) = r.controller.loaded(ws) {
-                    let name = path
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or_default()
-                        .to_owned();
-                    state.layout_inverse = inverse.map(|inv| (inv, path, name));
+            if r.controller.stage() == ReviewStage::Written {
+                match ws.component_revision(r.owner, r.grant) {
+                    Ok(rev) if rev != r.revision => {
+                        let path = r.component_path.clone();
+                        if let Ok(inverse) = r.controller.loaded(ws) {
+                            let name = path
+                                .file_stem()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or_default()
+                                .to_owned();
+                            state.layout_inverse = inverse.map(|inv| (inv, path, name));
+                        }
+                    },
+                    Ok(_) | Err(CaptureError::Stale) => {},
+                    Err(_) => r.controller.load_failed(),
                 }
             }
             let req = json!({"method": "outcome", "proposal": proposal, "revision": revision});
@@ -508,19 +542,28 @@ fn handle_outcome(ws: &Workspace, state: &mut HostState, fields: &Map<String, Va
             reply
         },
         Some(ActiveReview::Threshold(r)) if r.proposal_id == proposal && r.revision == revision => {
-            if r.controller.stage() == ReviewStage::Written
-                && let Ok(current_rev) = ws.component_revision(r.owner, r.grant)
-                && current_rev != r.revision
-                && let Ok(inverse) = r.controller.loaded(ws)
-            {
-                r.state = "loaded";
-                r.loaded_revision = Some(current_rev);
-                let feature = r
-                    .summary
-                    .as_ref()
-                    .map(|s| s.feature.clone())
-                    .unwrap_or_default();
-                state.threshold_inverse = inverse.map(|inv| (inv, r.module_path.clone(), feature));
+            if r.controller.stage() == ReviewStage::Written {
+                match ws.component_revision(r.owner, r.grant) {
+                    Ok(rev) if rev != r.revision => match r.controller.loaded(ws) {
+                        Ok(inverse) => {
+                            r.state = "loaded";
+                            r.loaded_revision = Some(rev);
+                            let feature = r
+                                .controller
+                                .summary()
+                                .map(|s| s.feature.clone())
+                                .unwrap_or_default();
+                            state.threshold_inverse =
+                                inverse.map(|inv| (inv, r.module_path.clone(), feature));
+                        },
+                        Err(_) => r.state = "load_failed",
+                    },
+                    Ok(_) | Err(CaptureError::Stale) => {},
+                    Err(_) => {
+                        r.controller.load_failed();
+                        r.state = "load_failed";
+                    },
+                }
             }
             let mut reply = json!({
                 "proposal": r.proposal_id, "revision": r.revision, "state": r.state,
