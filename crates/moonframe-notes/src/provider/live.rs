@@ -407,6 +407,35 @@ impl super::Provider {
         }
     }
 
+    /// A save (or create) from the person's editor: the blocks it adds are
+    /// ones they typed (in the text the editor sent, measured against the
+    /// text it started from, or the note on disk when it gives none).
+    fn note_typed(&mut self, from: &str, message: &Value) {
+        // A note the editor creates with text in it starts from nothing.
+        let Some(save) = message.get("save").or_else(|| message.get("create")) else {
+            return;
+        };
+        let created = message.get("save").is_none();
+        let Some(text) = save.get("text").and_then(Value::as_str) else {
+            return;
+        };
+        if self.automated(from) || !text.contains("```commonplace") {
+            return;
+        }
+        let base = match save.get("base").and_then(Value::as_str) {
+            Some(base) => base.to_string(),
+            None if created => String::new(),
+            None => save
+                .get("path")
+                .and_then(Value::as_str)
+                .and_then(|path| self.vault.as_ref()?.read(path).ok())
+                .unwrap_or_default(),
+        };
+        if let Err(problem) = self.live.trust.typed(text, &base) {
+            tracing::warn!(%problem, "live blocks: could not keep typed blocks");
+        }
+    }
+
     fn live_receive(&mut self, host: &Handle, from: &str, message: &Value) -> bool {
         if let Some(watch) = message.get("live") {
             match self.live.watch(from, watch) {
@@ -426,6 +455,7 @@ impl super::Provider {
             return true;
         }
         let Some(hash) = message.get("live_approve") else {
+            self.note_typed(from, message);
             return false;
         };
         // A component's key starts with the mod that drew it.

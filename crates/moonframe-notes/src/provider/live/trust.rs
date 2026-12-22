@@ -1,10 +1,12 @@
-//! Which live blocks run without asking: those the person wrote, by the
-//! vault's history (the whole fence brought in by a save of `you`'s in the
-//! app, every line of it theirs, and the note on disk as history holds it),
-//! the app's own stock blocks, and those the person ran once, kept by their
-//! source's hash in the app's cache folder, never in the note (VAULT.md 1).
-//! A block an agent wrote, or that came by import, sync or an outside
-//! editor, shows as code with Run until then.
+//! Which live blocks run without asking: the app's own stock blocks;
+//! those the person ran once; and those the person typed: a block their
+//! editor's save added (in the text it sent, not in the text it started
+//! from), every line of which the vault's history also gives to `you`,
+//! with the note on disk as history holds it. Run and typed blocks are
+//! kept by their source's hash in the app's cache folder, never in the
+//! note (VAULT.md 1). A block an agent wrote, or that came by import,
+//! sync, an outside editor, a merge, a proposal or a restore, shows as
+//! code with Run until then.
 
 use {
     crate::Error,
@@ -19,12 +21,14 @@ use {
 
 /// The fence a live block is: ` ```commonplace `.
 const FENCE: &str = "```commonplace";
-/// Approvals kept; past it the oldest go.
-const MAX_APPROVED: usize = 4096;
+/// Hashes kept in each list; past it the oldest go.
+const MAX_KEPT: usize = 4096;
 /// Notes whose authorship is remembered between refreshes.
 const MAX_CACHED: usize = 64;
 /// The file approvals are kept in, beside the index.
 const FILE: &str = "live-approved.json";
+/// The file the blocks the person typed are kept in, beside the index.
+const TYPED_FILE: &str = "live-typed.json";
 
 /// The stock blocks the starter vault holds (the app's own code).
 const STOCK: &str = include_str!("../starter/Live blocks.md");
@@ -70,22 +74,16 @@ fn stock() -> &'static BTreeSet<String> {
     })
 }
 
-/// What decides whether a block runs, for one vault.
+/// Block hashes kept in a file of the app's, oldest first.
 #[derive(Default)]
-pub(in crate::provider) struct Trust {
+struct Kept {
     file: Option<PathBuf>,
-    /// Hashes run once, oldest first.
-    approved: Vec<String>,
-    /// The hashes of a note's fences the person wrote, by note, for its
-    /// text's digest.
-    written: HashMap<String, (String, Vec<String>)>,
+    hashes: Vec<String>,
 }
 
-impl Trust {
-    /// The approvals kept beside `index` (the vault's index file).
-    pub(in crate::provider) fn open(index: &Path) -> Self {
-        let file = index.with_file_name(FILE);
-        let approved = fs::read_to_string(&file)
+impl Kept {
+    fn open(file: PathBuf) -> Self {
+        let hashes = fs::read_to_string(&file)
             .ok()
             .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
             .unwrap_or_default()
@@ -94,7 +92,68 @@ impl Trust {
             .collect();
         Self {
             file: Some(file),
-            approved,
+            hashes,
+        }
+    }
+
+    fn contains(&self, hash: &str) -> bool {
+        self.hashes.iter().any(|kept| kept == hash)
+    }
+
+    /// Keeps `new` (hashes), writing the file once; whether any was new.
+    fn add(&mut self, new: impl IntoIterator<Item = String>) -> Result<bool, Error> {
+        let mut added = false;
+        for hash in new {
+            if !self.contains(&hash) {
+                self.hashes.push(hash);
+                added = true;
+            }
+        }
+        if !added {
+            return Ok(false);
+        }
+        if self.hashes.len() > MAX_KEPT {
+            let over = self.hashes.len() - MAX_KEPT;
+            self.hashes.drain(..over);
+        }
+        if let Some(file) = &self.file {
+            let text = serde_json::to_string(&self.hashes)
+                .map_err(|problem| Error::Invalid(problem.to_string()))?;
+            crate::write::atomic_write(file, text.as_bytes())?;
+        }
+        Ok(true)
+    }
+}
+
+/// The hashes of `text`'s live blocks.
+fn hashes(text: &str) -> BTreeSet<String> {
+    if !text.contains(FENCE) {
+        return BTreeSet::new();
+    }
+    fences(text)
+        .iter()
+        .map(|source| moonframe_core::source_hash(source))
+        .collect()
+}
+
+/// What decides whether a block runs, for one vault.
+#[derive(Default)]
+pub(in crate::provider) struct Trust {
+    /// Hashes the person ran once.
+    approved: Kept,
+    /// Hashes of blocks the person's editor added in a save.
+    typed: Kept,
+    /// The hashes of a note's typed fences history gives the person, by
+    /// note, for its text's digest.
+    written: HashMap<String, (String, Vec<String>)>,
+}
+
+impl Trust {
+    /// The lists kept beside `index` (the vault's index file).
+    pub(in crate::provider) fn open(index: &Path) -> Self {
+        Self {
+            approved: Kept::open(index.with_file_name(FILE)),
+            typed: Kept::open(index.with_file_name(TYPED_FILE)),
             written: HashMap::new(),
         }
     }
@@ -104,19 +163,21 @@ impl Trust {
         if !is_hash(hash) {
             return Err(Error::Invalid("not a block's hash".to_string()));
         }
-        if self.approved.iter().any(|kept| kept == hash) {
-            return Ok(false);
+        self.approved.add([hash.to_string()])
+    }
+
+    /// The person's editor saved `text`, having started from `base`: the
+    /// blocks in it and not in `base` are theirs. Whether any was new.
+    pub(in crate::provider) fn typed(&mut self, text: &str, base: &str) -> Result<bool, Error> {
+        let before = hashes(base);
+        let added = hashes(text)
+            .into_iter()
+            .filter(|hash| !before.contains(hash));
+        let added = self.typed.add(added)?;
+        if added {
+            self.written.clear();
         }
-        self.approved.push(hash.to_string());
-        if self.approved.len() > MAX_APPROVED {
-            self.approved.remove(0);
-        }
-        if let Some(file) = &self.file {
-            let text = serde_json::to_string(&self.approved)
-                .map_err(|problem| Error::Invalid(problem.to_string()))?;
-            crate::write::atomic_write(file, text.as_bytes())?;
-        }
-        Ok(true)
+        Ok(added)
     }
 
     /// The hashes of `text`'s live blocks that run without asking; empty
@@ -142,9 +203,7 @@ impl Trust {
             .iter()
             .map(|source| moonframe_core::source_hash(source))
             .filter(|hash| {
-                stock().contains(hash)
-                    || written.contains(hash)
-                    || self.approved.iter().any(|kept| kept == hash)
+                stock().contains(hash) || written.contains(hash) || self.approved.contains(hash)
             })
             .collect();
         runs.dedup();
@@ -164,6 +223,14 @@ impl Trust {
         let Some(history) = history else {
             return Vec::new();
         };
+        // Only blocks the person's editor added are theirs to begin with.
+        let sources: Vec<&String> = sources
+            .iter()
+            .filter(|source| self.typed.contains(&moonframe_core::source_hash(source)))
+            .collect();
+        if sources.is_empty() {
+            return Vec::new();
+        }
         // Kept by the text alone: once the text on disk is what history
         // holds, the same text gets the same answer (a block that reads as
         // the person wrote it is their code, whoever saved it since).
@@ -184,14 +251,11 @@ impl Trust {
             return Vec::new();
         }
         let hashes = match history.authorship(path, crate::LOCK_HISTORY_DEPTH) {
-            Ok(authorship) => {
-                let candidates: Vec<String> = sources
-                    .iter()
-                    .filter(|source| all_yours(&authorship.lines, source))
-                    .map(|source| moonframe_core::source_hash(source))
-                    .collect();
-                introduced_by_you(history, path, candidates)
-            },
+            Ok(authorship) => sources
+                .iter()
+                .filter(|source| all_yours(&authorship.lines, source))
+                .map(|source| moonframe_core::source_hash(source))
+                .collect(),
             Err(problem) => {
                 tracing::debug!(%path, %problem, "live blocks: no authorship");
                 Vec::new()
@@ -204,87 +268,6 @@ impl Trust {
             .insert(path.to_string(), (stamp, hashes.clone()));
         hashes
     }
-}
-
-/// Those of `candidates` (block hashes) that a commit the app made for the
-/// person brought into `path` whole: present after it and not before. A
-/// block someone else cut lines from, or reordered, is new code the person
-/// never wrote, though every line of it is theirs.
-#[cfg(feature = "history")]
-fn introduced_by_you(history: &crate::History, path: &str, candidates: Vec<String>) -> Vec<String> {
-    let mut wanted: BTreeSet<String> = candidates.iter().cloned().collect();
-    let mut found = BTreeSet::new();
-    let log = match history.log_path(path, crate::LOCK_HISTORY_DEPTH, None) {
-        Ok(log) => log,
-        Err(problem) => {
-            tracing::debug!(%path, %problem, "live blocks: no log");
-            return Vec::new();
-        },
-    };
-    // The note's blocks at `oid`, read at the path the log followed it to:
-    // none when no file is there, `None` when it cannot be read, so
-    // nothing is credited on a guess.
-    let hashes_at = |oid: &str, at: &str| -> Option<BTreeSet<String>> {
-        let text = history.read(oid, at).ok()?;
-        Some(
-            fences(text.as_deref().unwrap_or_default())
-                .iter()
-                .map(|source| moonframe_core::source_hash(source))
-                .collect(),
-        )
-    };
-    for entry in log {
-        if wanted.is_empty() {
-            break;
-        }
-        let at = entry.path.as_deref().unwrap_or(path);
-        if entry.moved
-            || !typed(&entry.message, at)
-            || entry.actor != Some(crate::Actor::You)
-            || !history.believes(&entry.oid)
-        {
-            continue;
-        }
-        let Some(after) = hashes_at(&entry.oid, at) else {
-            continue;
-        };
-        if !wanted.iter().any(|hash| after.contains(hash)) {
-            continue;
-        }
-        let before = match entry.parent.as_deref() {
-            Some(parent) => match hashes_at(parent, at) {
-                Some(before) => before,
-                None => continue,
-            },
-            None => BTreeSet::new(),
-        };
-        let brought: Vec<String> = wanted
-            .iter()
-            .filter(|hash| after.contains(*hash) && !before.contains(*hash))
-            .cloned()
-            .collect();
-        for hash in brought {
-            wanted.remove(&hash);
-            found.insert(hash);
-        }
-    }
-    candidates
-        .into_iter()
-        .filter(|hash| found.contains(hash))
-        .collect()
-}
-
-/// Whether a commit's `message` is the one the notes provider gives what
-/// the person typed or made at `path` (`Edit <note>`, `Create <note>`):
-/// a restore, an accepted proposal or wiki run, or a conflict copy saved
-/// beside another note carries text the person did not write there.
-#[cfg(feature = "history")]
-pub(super) fn typed(message: &str, path: &str) -> bool {
-    let line = message.lines().next().unwrap_or_default();
-    let note = crate::stem(path);
-    [format!("Edit {note}"), format!("Create {note}")]
-        .iter()
-        .any(|made| line == made)
 }
 
 /// Whether the person added (in the app) every copy, anywhere in the

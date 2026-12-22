@@ -376,7 +376,9 @@ fn a_persons_block_changed_by_another_waits_for_run() {
     let vault = provider.vault.as_ref().unwrap();
     let saved = vault.read("notes/Guarded.md").unwrap();
     let extra = format!("{saved}\nA line.\n");
+    // Typed by the person, as their editor's create recorded it.
     let mut trust = Trust::default();
+    trust.typed(&saved, "").unwrap();
     assert!(
         trust
             .runs(vault.history(), "notes/Guarded.md", &extra)
@@ -418,6 +420,19 @@ fn a_persons_block_changed_by_another_waits_for_run() {
             .is_empty()
     );
     assert!(runs(&mut provider, &host, &seen, "notes/Guarded.md").is_empty());
+
+    // The person saving beside the cut block, in their editor, leaves it
+    // as it was: their save did not add it.
+    let beside = cut.replace("# Guarded", "# Guarded, still");
+    ask(
+        &mut provider,
+        &host,
+        "workspace",
+        json!({ "save": { "path": "notes/Guarded.md", "text": beside, "base": cut }, "id": "s0" }),
+    );
+    super::super::tests::after_typing(&mut provider, &host);
+    assert!(runs(&mut provider, &host, &seen, "notes/Guarded.md").is_empty());
+    let cut = beside;
 
     // The person cutting it themselves is their code.
     ask(
@@ -543,11 +558,7 @@ fn a_block_in_a_conflict_copy_waits_for_run() {
     let vault = provider.vault.as_ref().unwrap();
     let mine = vault.read("notes/Plain.md").unwrap();
     let block = "```commonplace\nreturn mod { view = function() return ui.text(\"in\") end }\n```";
-    std::fs::write(
-        root.join("notes/Plain.md"),
-        mine.replace("A line.", block),
-    )
-    .unwrap();
+    std::fs::write(root.join("notes/Plain.md"), mine.replace("A line.", block)).unwrap();
     ask(
         &mut provider,
         &host,
@@ -569,17 +580,46 @@ fn a_block_in_a_conflict_copy_waits_for_run() {
     assert!(seen_block);
 }
 
-#[cfg(feature = "history")]
+/// The person editing beside an agent's block, in their own editor, does
+/// not make the block theirs: only what their save adds is.
 #[test]
-fn only_the_persons_edits_and_creates_bring_blocks_in() {
-    use super::trust::typed;
-    assert!(typed("Edit Plain", "notes/Plain.md"));
-    assert!(typed("Create Plain", "notes/Plain.md"));
-    assert!(!typed(
-        "Edit Plain",
-        "notes/Plain (conflict 2026-12-22 0941).md"
-    ));
-    assert!(!typed("Restore Plain (abc1234)", "notes/Plain.md"));
-    assert!(!typed("Accept proposal for Plain", "notes/Plain.md"));
-    assert!(!typed("Accept file back: Plain", "notes/Plain.md"));
+fn editing_beside_an_agents_block_leaves_it_waiting() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (host, seen) = host_with(
+        &root,
+        json!({ "writers": ["workspace", "agent"], "editors": ["workspace"] }),
+    );
+    let mut provider = Provider::default();
+    provider.start(&host).unwrap();
+    wait_ready(&mut provider, &host, &seen);
+    let theirs = "# Bot\n\nIntro.\n\n```commonplace\nreturn mod { view = function() return ui.text(\"bot\") end }\n```\n";
+    ask(
+        &mut provider,
+        &host,
+        "agent",
+        json!({ "create": { "path": "wiki/Bot.md", "text": theirs }, "id": "a" }),
+    );
+    let before = provider
+        .vault
+        .as_ref()
+        .unwrap()
+        .read("wiki/Bot.md")
+        .unwrap();
+    let edited = before.replace("Intro.", "Intro, read.");
+    ask(
+        &mut provider,
+        &host,
+        "workspace",
+        json!({ "save": { "path": "wiki/Bot.md", "text": edited, "base": before }, "id": "e" }),
+    );
+    super::super::tests::after_typing(&mut provider, &host);
+    let text = provider
+        .vault
+        .as_ref()
+        .unwrap()
+        .read("wiki/Bot.md")
+        .unwrap();
+    assert!(text.contains("Intro, read."), "{text}");
+    assert!(runs(&mut provider, &host, &seen, "wiki/Bot.md").is_empty());
 }
