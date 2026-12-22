@@ -46,6 +46,7 @@ local ACTIONS: { { title: string, items: { any } } } = {
 		{ id = "page-library", icon = "hard-drive", label = "Library", msg = { activity = "library" }, shortcut = "secondary-4" },
 		{ id = "page-automation", icon = "workflow", label = "Automation", msg = { activity = "automation" }, shortcut = "secondary-5" },
 		{ id = "page-servers", icon = "server", label = "Servers", msg = { activity = "servers" }, shortcut = "secondary-6" },
+		{ id = "page-fixes", icon = "wrench", label = "What to Fix", msg = { activity = "fixes" }, shortcut = "secondary-7" },
 		"-",
 		{ id = "toggle-left", icon = "panel-left", label = "Show or Hide the Filters", msg = "toggle-left", shortcut = "secondary-s" },
 		{ id = "toggle-bottom", icon = "panel-bottom", label = "Show or Hide the Details", msg = "toggle-bottom", shortcut = "secondary-i" },
@@ -117,7 +118,21 @@ local PAGES = {
 	{ id = "library", icon = "hard-drive", tooltip = "Library" },
 	{ id = "automation", icon = "workflow", tooltip = "Automation" },
 	{ id = "servers", icon = "server", tooltip = "Servers" },
+	{ id = "fixes", icon = "wrench", tooltip = "What to fix" },
 }
+
+-- The pages, with `count` on the one named `id`.
+local function with_count(pages: { any }, id: string, count: number?): { any }
+	local out = {}
+	for _, item in pages do
+		if item.id == id then
+			item = table.clone(item)
+			item.count = count
+		end
+		table.insert(out, item)
+	end
+	return out
+end
 
 type State = {
 	left: boolean,
@@ -261,7 +276,7 @@ return mod<<State>> {
 			ui.row {
 				grow = true,
 				gap = "none",
-				activity_bar { items = PAGES, selected = page },
+				activity_bar { items = with_count(PAGES, "fixes", torrent and torrent.fixes and torrent.fixes.count), selected = page },
 				body,
 			},
 			ui.row { shrink = false, gap = "none", ui.region "status" },
