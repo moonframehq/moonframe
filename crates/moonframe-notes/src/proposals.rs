@@ -18,6 +18,9 @@ use {
     },
 };
 
+/// The longest reason a proposal may give.
+const MAX_REASON: usize = 4096;
+
 /// The folder in `.commonplace/` holding pending proposals.
 const FOLDER: &str = "proposals";
 
@@ -58,7 +61,18 @@ fn safe(name: &str) -> Result<&str, Error> {
 }
 
 fn read_proposal(file: &Path) -> Option<Proposal> {
-    serde_json::from_str(&fs::read_to_string(file).ok()?).ok()
+    // A valid proposal holds two notes' text at most (JSON-escaped, up to
+    // six bytes a character) and a reason: a larger file was not made here.
+    let most = (2 * crate::MAX_FILE + MAX_REASON as u64) * 6 + 4096;
+    if fs::metadata(file).ok()?.len() > most {
+        return None;
+    }
+    let proposal: Proposal = serde_json::from_str(&fs::read_to_string(file).ok()?).ok()?;
+    let fits = |text: &str| text.len() as u64 <= crate::MAX_FILE;
+    (fits(&proposal.text)
+        && proposal.base.as_deref().is_none_or(fits)
+        && proposal.reason.len() <= MAX_REASON)
+        .then_some(proposal)
 }
 
 /// The proposals in `dir` (not its subfolders).
@@ -84,6 +98,32 @@ fn proposals_dir(root: &Path) -> PathBuf {
     root.join(STATE).join(FOLDER)
 }
 
+/// Refuses when `.commonplace`, its `proposals` folder or run `run`'s
+/// folder is anything but a plain folder: a link could lead out of the
+/// vault, taking a note's text with it.
+fn plain_folders(root: &Path, run: Option<&str>) -> Result<(), Error> {
+    let mut at = root.join(STATE);
+    let mut parts = vec![FOLDER];
+    parts.extend(run);
+    for (n, part) in std::iter::once("").chain(parts).enumerate() {
+        if n > 0 {
+            at.push(part);
+        }
+        match fs::symlink_metadata(&at) {
+            Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
+                return Err(Error::Invalid(format!(
+                    "{} is not a plain folder",
+                    at.display()
+                )));
+            },
+            Ok(_) => {},
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
+}
+
 /// Every pending proposal in the vault at `root` with its file, `run`'s
 /// only when given, oldest first. The app's own session (which is no
 /// [`Vault`]) reads and applies them through this and [`propose_at`].
@@ -93,12 +133,14 @@ pub(crate) fn proposal_files(
 ) -> Result<Vec<(PathBuf, Proposal)>, Error> {
     let dir = proposals_dir(root);
     let mut out = Vec::new();
+    plain_folders(root, run.map(safe).transpose()?)?;
     match run {
         Some(run) => read_folder(&dir.join(safe(run)?), &mut out)?,
         None => {
             read_folder(&dir, &mut out)?;
             if let Ok(entries) = fs::read_dir(&dir) {
                 for entry in entries.filter_map(Result::ok) {
+                    // `file_type` does not follow links: a linked run is skipped.
                     if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                         read_folder(&entry.path(), &mut out)?;
                     }
@@ -122,12 +164,18 @@ pub(crate) fn propose_at(
     run: Option<&str>,
 ) -> Result<Proposal, Error> {
     vault_file(root, path)?;
+    if text.len() as u64 > crate::MAX_FILE {
+        return Err(Error::Invalid(format!(
+            "the text proposed for {path} is larger than a note may be ({} bytes)",
+            crate::MAX_FILE
+        )));
+    }
     let run = run.map(safe).transpose()?;
     let proposal = Proposal {
         id: text::ulid(),
         run: run.map(str::to_string),
         path: path.to_string(),
-        reason: reason.trim().to_string(),
+        reason: shortened(reason.trim()),
         by: by.to_string(),
         created: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         base: base.map(str::to_string),
@@ -137,7 +185,10 @@ pub(crate) fn propose_at(
         Some(run) => proposals_dir(root).join(run),
         None => proposals_dir(root),
     };
+    plain_folders(root, run)?;
     fs::create_dir_all(&dir)?;
+    // Made just now: checked again, against a link put in its place.
+    plain_folders(root, run)?;
     let json = serde_json::to_string_pretty(&proposal)
         .map_err(|error| Error::Invalid(error.to_string()))?;
     crate::write::atomic_write(&dir.join(format!("{}.json", proposal.id)), json.as_bytes())?;
@@ -231,6 +282,7 @@ impl Vault {
     }
 
     fn apply(&mut self, proposal: &Proposal, stamp: &str) -> Result<Saved, Error> {
+        check_fits(self.root(), proposal)?;
         let exists = vault_file(self.root(), &proposal.path)?.is_file();
         match (&proposal.base, exists) {
             (None, false) => {
@@ -260,6 +312,41 @@ impl Vault {
             },
         }
     }
+}
+
+/// `reason` cut to [`MAX_REASON`] bytes at a character, marked as cut. A
+/// reason the app generates (a lock's error quoting a long line) is kept
+/// short rather than losing the proposal.
+fn shortened(reason: &str) -> String {
+    if reason.len() <= MAX_REASON {
+        return reason.to_string();
+    }
+    let mut end = MAX_REASON - '…'.len_utf8();
+    while !reason.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &reason[..end])
+}
+
+/// Refuses to accept `proposal` into the vault at `root` when the note it
+/// would leave, merged with what changed since, is larger than a note may
+/// be: the scan would leave it out of the index.
+pub(crate) fn check_fits(root: &Path, proposal: &Proposal) -> Result<(), Error> {
+    let landing_len = match (&proposal.base, crate::read_note(root, &proposal.path)) {
+        (Some(base), Ok(current)) if current != *base => {
+            crate::merge(base, &proposal.text, &current)
+                .map_or(proposal.text.len(), |merged| merged.len())
+        },
+        _ => proposal.text.len(),
+    };
+    if landing_len as u64 > crate::MAX_FILE {
+        return Err(Error::Invalid(format!(
+            "accepting would make {} larger than a note may be ({} bytes)",
+            proposal.path,
+            crate::MAX_FILE
+        )));
+    }
+    Ok(())
 }
 
 /// Removes a proposal's file, and its run's folder once empty.

@@ -2,6 +2,9 @@
 //!
 //! Woken by [`ArchiveWriterHandle::subscribe`] whenever a write commits (zero
 //! idle polling). Stops promptly on drop without blocking application exit.
+// The app starts the worker only outside tests, and its own tests are Unix
+// only, so a Windows test build uses none of it.
+#![cfg_attr(all(test, not(unix)), allow(dead_code))]
 use {
     super::{execute_job, resolve_runner},
     moonmail_search::SqliteIndex,

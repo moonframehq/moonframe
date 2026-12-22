@@ -11,6 +11,10 @@ version                = "0.1.0"
 name = "moonmail"
 path = "src/main.rs"
 
+[[bench]]
+harness = false
+name    = "palette"
+
 [dependencies]
 ammonia.workspace            = true
 anyhow.workspace             = true
