@@ -356,9 +356,31 @@ fn settle(
             None => None,
         };
         let after = read(vault, &path)?;
+        // A briefing's HTML is its companion's: a person's when that is.
+        let companion = match (briefing::companion_of(&path), head) {
+            (Some(companion), Some(head)) if briefing::is_html(&path) => {
+                history.read(head, &companion)?
+            },
+            _ => None,
+        };
+        let theirs = companion.as_deref().is_some_and(wiki::owned_by_human);
+        if theirs && before.is_none() {
+            if let Some(after) = &after {
+                fs::remove_file(crate::vault_file(vault.root(), &path)?)?;
+                let why =
+                    "The agent's briefing, kept aside: its companion is marked `owner: human`";
+                proposals::propose_at(vault.root(), &path, after, None, why, BY, Some(id))?;
+                warnings.push(format!(
+                    "{path}: kept as a proposal, its companion is the person's"
+                ));
+            }
+            continue;
+        }
         if let Some(before) = &before {
             let refused = if wiki::owned_by_human(before) {
                 Some("it is marked `owner: human`".to_string())
+            } else if theirs {
+                Some("its companion is marked `owner: human`".to_string())
             } else {
                 let after = after.as_deref().unwrap_or("");
                 match history.locks(&path) {

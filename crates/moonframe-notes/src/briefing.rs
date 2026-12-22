@@ -192,28 +192,21 @@ pub fn problems(root: &Path, path: &str, text: &str) -> Vec<String> {
 /// a tag, a comment, a style or a script) made a `note:` link, so a
 /// briefing may cite notes the way pages do.
 pub fn link_wikilinks(html: &str) -> String {
-    if !html.contains("[[") {
+    // Past the renderer's limits it shows as plain text: nothing to link.
+    if !html.contains("[[") || moonframe_html::check_html_limits(html).is_err() {
         return html.to_string();
     }
     let mut out = String::with_capacity(html.len() + 64);
     let mut rest = html;
     while !rest.is_empty() {
         if rest.starts_with('<') {
-            let lower: String = rest
-                .chars()
-                .take(8)
-                .collect::<String>()
-                .to_ascii_lowercase();
             let skip_to = if rest.starts_with("<!--") {
                 rest.find("-->").map(|end| end + 3)
-            } else if lower.starts_with("<style") || lower.starts_with("<script") {
-                let close = if lower.starts_with("<style") {
-                    "</style"
-                } else {
-                    "</script"
-                };
-                rest.to_ascii_lowercase()
-                    .find(close)
+            } else if let Some(close) = ["style", "script"]
+                .into_iter()
+                .find(|name| starts_with_tag(&rest[1..], name))
+            {
+                find_ignore_case(rest, &format!("</{close}"))
                     .map(|at| rest[at..].find('>').map_or(rest.len(), |end| at + end + 1))
             } else {
                 rest.find('>').map(|end| end + 1)
@@ -230,18 +223,47 @@ pub fn link_wikilinks(html: &str) -> String {
     out
 }
 
-/// One run of text between tags, its wikilinks made links.
+/// Whether `text` starts with the tag name `name`, in any case.
+fn starts_with_tag(text: &str, name: &str) -> bool {
+    text.as_bytes()
+        .get(..name.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(name.as_bytes()))
+}
+
+/// Where `needle` (ASCII) first is in `haystack`, in any case.
+fn find_ignore_case(haystack: &str, needle: &str) -> Option<usize> {
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .position(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
+}
+
+/// The longest `[[...]]` made a link, in bytes: a note's path and a label.
+const MAX_LINK: usize = 512;
+
+/// One run of text between tags, its wikilinks made links. Each `]]` is
+/// looked for no further than [`MAX_LINK`] bytes, so a text of many
+/// unclosed `[[` stays linear.
 fn link_text(text: &str, out: &mut String) {
     let mut rest = text;
     while let Some(start) = rest.find("[[") {
         let after = &rest[start + 2..];
-        let Some(end) = after.find("]]") else {
-            break;
+        let mut window = after.len().min(MAX_LINK);
+        while !after.is_char_boundary(window) {
+            window -= 1;
+        }
+        let inner = after[..window]
+            .find("]]")
+            .map(|end| &after[..end])
+            .filter(|inner| !inner.contains(['[', '\n']));
+        let Some(inner) = inner else {
+            out.push_str(&rest[..start + 2]);
+            rest = after;
+            continue;
         };
-        let inner = &after[..end];
         let (target, shown) = inner.split_once('|').unwrap_or((inner, inner));
         let target = target.trim();
-        if target.is_empty() || inner.contains('[') {
+        if target.is_empty() {
             out.push_str(&rest[..start + 2]);
             rest = after;
             continue;
@@ -252,7 +274,7 @@ fn link_text(text: &str, out: &mut String) {
         out.push_str("\">");
         out.push_str(shown.trim());
         out.push_str("</a>");
-        rest = &after[end + 2..];
+        rest = &after[inner.len() + 2..];
     }
     out.push_str(rest);
 }
@@ -318,6 +340,19 @@ mod tests {
         assert!(linked.contains("title=\"[[no]]\""));
         assert!(linked.contains("<!-- [[hidden]] -->"));
         assert_eq!(link_wikilinks("<p>a [[b</p>"), "<p>a [[b</p>");
+        assert!(
+            link_wikilinks("<STYLE>[[x]]</Style><p>[[y]]</p>")
+                .contains("<STYLE>[[x]]</Style><p><a href=\"note:y\">y</a></p>")
+        );
+        // Many unclosed links, many styles: linear, done at once.
+        let hostile = format!(
+            "<p>{}</p>{}",
+            "[[[".repeat(300_000),
+            "<style>a{}</style>".repeat(20_000)
+        );
+        let started = std::time::Instant::now();
+        let _ = link_wikilinks(&hostile);
+        assert!(started.elapsed().as_secs() < 2);
     }
 
     #[test]

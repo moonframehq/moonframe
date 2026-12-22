@@ -144,3 +144,44 @@ fn a_lint_run_is_given_a_place_for_its_report() {
         format!("briefings/{DAY}-wiki-health").as_str()
     );
 }
+
+#[test]
+fn a_briefing_whose_companion_is_the_persons_is_theirs_too() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (mut provider, host, seen) = start(&root);
+    let mine = "---\ntype: briefing\nowner: human\n---\nMine.\n";
+    write(&root, "briefings/a.md", mine);
+    write(&root, "briefings/a.html", HTML);
+    write(&root, "briefings/b.md", mine);
+    provider.vault.as_ref().unwrap().absorb_external().unwrap();
+
+    // A run rewrites the HTML of a person's briefing, and adds one beside
+    // another of theirs.
+    let begun = wiki(
+        &mut provider,
+        &host,
+        &seen,
+        json!({ "begin": { "op": "brief", "title": "Again" } }),
+    );
+    let run = begun["run"].as_str().unwrap().to_string();
+    write(&root, "briefings/a.html", "<p>overwritten</p>");
+    write(&root, "briefings/b.html", "<p>new</p>");
+    let finished = wiki(&mut provider, &host, &seen, json!({ "finish": run }));
+    let warnings = finished["record"]["warnings"].to_string();
+    assert!(
+        warnings.contains("briefings/a.html: kept as a proposal"),
+        "{warnings}"
+    );
+    assert!(
+        warnings.contains("briefings/b.html: kept as a proposal"),
+        "{warnings}"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("briefings/a.html")).unwrap(),
+        HTML
+    );
+    assert!(!root.join("briefings/b.html").exists());
+    let waiting = crate::proposals::proposal_files(&root, Some(&run)).unwrap();
+    assert_eq!(waiting.len(), 2);
+}
