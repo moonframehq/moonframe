@@ -203,6 +203,13 @@ pub(crate) fn body_start(source: &str) -> usize {
     frontmatter::find(source).map_or(0, |fenced| fenced.body_start)
 }
 
+/// `source`'s frontmatter properties, none when it has none.
+pub(crate) fn properties(source: &str) -> Map<String, Value> {
+    frontmatter::find(source)
+        .map(|fenced| frontmatter::read(fenced.yaml))
+        .unwrap_or_default()
+}
+
 /// Reads `source`, the file at vault path `path`.
 pub fn parse(path: &str, source: &str) -> Note {
     let lines = Lines::new(source);
