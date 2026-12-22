@@ -25,17 +25,25 @@ The input is treated as hostile.
   itself). Anything else shows its `alt` text. `LoadPolicy` can narrow this
   further (`LoadPolicy::text_only()`) but never widen it.
 - **No external stylesheets.** `<link rel=stylesheet>` and `@import` load
-  nothing; only the document's own `<style>` and the caller's `user_css` apply.
+  nothing; only the document's own `<style>`, the caller's `user_css` (over
+  it) and `default_css` (beneath it, as a browser's defaults are) apply.
 - **Bounded documents.** `check_html_limits` rejects input over
   `MAX_HTML_BYTES` (2 MiB), `MAX_ELEMENT_COUNT` (16,384) elements or
-  `MAX_ELEMENT_DEPTH` (256) nesting before any C or C++ code sees it, so deep
-  nesting cannot overflow the worker's stack. Clips nest at most
-  `MAX_CLIP_DEPTH` deep.
+  `MAX_ELEMENT_DEPTH` (256) nesting, more than `MAX_START_TAGS` start tags or
+  CSS nested past `MAX_CSS_NESTING` before any C or C++ code sees it, reading
+  tags as the HTML tokenizer does (`<div/>` opens a `div`). Behind it,
+  patches to gumbo and litehtml (listed in `third_party/litehtml/UPSTREAM.md`)
+  bound the tree, formatting clones, CSS nesting and `var()` work as they
+  run, and the worker thread has 64 MiB of stack. A document litehtml refuses
+  still shows: the worker publishes the layout of its plain text. Clips nest
+  at most `MAX_CLIP_DEPTH` deep.
 - **Bounded images.** Each image is at most 8 MiB encoded and 4096 px a side,
   dimensions are checked from the header before pixels are allocated, and a
   document decodes at most 64 MiB of RGBA in total. SVG is not decoded.
 - **Safe links only.** Only `http`, `https` and `mailto` links become
   `LinkHitRect`s; `javascript:`, `file:` and the rest are dropped.
+  `LinkSchemes::App` also keeps an app's own schemes such as `note:`, never
+  those in `BLOCKED_SCHEMES`.
 - `unsafe` lives in `src/ffi.rs` alone, the narrow bridge to `cpp/bridge.cpp`.
 
 ## Usage

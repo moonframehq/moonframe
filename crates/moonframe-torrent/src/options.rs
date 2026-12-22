@@ -6,6 +6,9 @@
 //!
 //! A share limit whose action stops torrents is refused, with the reason,
 //! while it could stop one before its trackers' minimum.
+//!
+//! Published: `selected.options` (the chosen torrent's limits, share
+//! limits, switches and queue place) and `queueing` (see `share.rs`).
 
 use {
     crate::{
@@ -18,6 +21,12 @@ use {
     },
     serde_json::{Map, Value, json},
 };
+
+#[cfg(test)]
+mod live;
+#[cfg(all(test, feature = "native"))]
+mod native_tests;
+mod share;
 
 /// "Use the global limit" and "no limit", in qBittorrent's numbers.
 const GLOBAL: i64 = -2;

@@ -8,6 +8,9 @@ fn main() {
     println!("cargo::rerun-if-changed=src/lib.rs");
     println!("cargo::rerun-if-changed=src/bridge.rs");
     println!("cargo::rerun-if-changed=src/shim.cpp");
+    println!("cargo::rerun-if-changed=src/details.cpp");
+    println!("cargo::rerun-if-changed=src/details_bridge.rs");
+    println!("cargo::rerun-if-changed=include/details.h");
     println!("cargo::rerun-if-changed=src/options.cpp");
     println!("cargo::rerun-if-changed=include/shim.h");
     println!("cargo::rerun-if-env-changed=RIPTIDE_NO_LIBTORRENT");
@@ -23,12 +26,10 @@ fn main() {
         );
         return;
     };
-    let mut build = cxx_build::bridge("src/bridge.rs");
-    build
-        .file("src/shim.cpp")
-        .file("src/options.cpp")
-        .std("c++17")
-        .warnings(false);
+    let mut build = cxx_build::bridges(["src/bridge.rs", "src/details_bridge.rs"]);
+    build.file("src/shim.cpp").std("c++17").warnings(false);
+    build.file("src/details.cpp");
+    build.file("src/options.cpp");
     for path in &library.include_paths {
         build.include(path);
     }

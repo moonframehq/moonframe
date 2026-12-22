@@ -6,7 +6,7 @@
 //! limits. One JSON file, `options.json`, beside `native.json`.
 //!
 //! libtorrent has no share limits of its own: the provider enforces them
-//! on the poll it already runs (see `crate::share`), and a limit that fired
+//! on the poll it already runs (see `crate::options::share`), and a limit that fired
 //! is remembered here, so a restart neither forgets nor repeats it.
 
 use {

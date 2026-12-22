@@ -3,7 +3,7 @@
 //! module.
 
 use {
-    super::{Native, category_name_ok, interfaces, option_routes as options},
+    super::{Native, category_name_ok, details, interfaces, option_routes as options},
     crate::qbit::Failure,
     moonframe_libtorrent::{Engine, Move, Toggle},
     serde_json::{Map, Value, json},
@@ -23,18 +23,19 @@ const GET: &[(&str, Get)] = &[
     ("sync/maindata", |native, query| {
         Ok(native.maindata(Some(query.param("rid").parse().unwrap_or(0))))
     }),
-    ("sync/torrentPeers", |native, query| {
-        Ok(native.peers_of(&query.param("hash")))
-    }),
+    ("sync/torrentPeers", details::peers),
     ("torrents/categories", categories),
     ("torrents/files", |native, query| {
         Ok(native.files_of(&query.param("hash")))
     }),
     ("torrents/info", info),
-    ("torrents/properties", properties),
+    ("torrents/pieceAvailability", details::piece_availability),
+    ("torrents/pieceStates", details::piece_states),
+    ("torrents/properties", details::properties),
     ("torrents/trackers", |native, query| {
         Ok(native.trackers_of(&query.param("hash")))
     }),
+    ("torrents/webseeds", details::web_seeds),
     ("transfer/info", |native, _| {
         Ok(native.maindata(None)["server_state"].clone())
     }),
@@ -46,7 +47,9 @@ const POST: &[(&str, Post)] = &[
     // keep-sorted start
     ("app/setPreferences", super::preferences::set),
     ("auth/login", |_, _| Ok("Ok.".to_owned())),
+    ("torrents/addPeers", details::add_peers),
     ("torrents/addTags", |native, form| tag(native, form, true)),
+    ("torrents/addWebSeeds", details::add_web_seeds),
     ("torrents/bottomPrio", |native, form| {
         options::queue(native, form, Move::Bottom)
     }),
@@ -55,6 +58,7 @@ const POST: &[(&str, Post)] = &[
         options::queue(native, form, Move::Down)
     }),
     ("torrents/delete", delete),
+    ("torrents/editWebSeed", details::edit_web_seed),
     ("torrents/filePrio", file_priority),
     ("torrents/increasePrio", |native, form| {
         options::queue(native, form, Move::Up)
@@ -71,6 +75,7 @@ const POST: &[(&str, Post)] = &[
     ("torrents/removeTags", |native, form| {
         tag(native, form, false)
     }),
+    ("torrents/removeWebSeeds", details::remove_web_seeds),
     ("torrents/rename", options::rename),
     ("torrents/renameFile", |native, form| {
         native.rename(
@@ -115,6 +120,7 @@ const POST: &[(&str, Post)] = &[
     ("torrents/topPrio", |native, form| {
         options::queue(native, form, Move::Top)
     }),
+    ("transfer/banPeers", details::ban_peers),
     ("transfer/toggleSpeedLimitsMode", |native, _| {
         native.store.alt_speeds = !native.store.alt_speeds;
         native.apply();
@@ -267,26 +273,6 @@ fn categories(native: &mut Native, _: &Query) -> Result<Value, Failure> {
         })
         .collect::<Map<String, Value>>()
         .into())
-}
-
-fn properties(native: &mut Native, query: &Query) -> Result<Value, Failure> {
-    let hash = query.param("hash");
-    let data = native.maindata(None);
-    let fields = data
-        .pointer(&format!("/torrents/{hash}"))
-        .cloned()
-        .ok_or(Failure::Status(404))?;
-    Ok(json!({
-        "save_path": fields["save_path"],
-        "total_size": fields["total_size"],
-        "seeding_time": fields["seeding_time"],
-        "total_uploaded": fields["uploaded"],
-        "total_downloaded": fields["downloaded"],
-        "share_ratio": fields["ratio"],
-        "addition_date": fields["added_on"],
-        "completion_date": fields["completion_on"],
-        "is_private": fields["private"],
-    }))
 }
 
 fn interface_list(_: &mut Native, _: &Query) -> Result<Value, Failure> {

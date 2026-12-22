@@ -21,6 +21,20 @@ type State = {
 	snapshot: any?,
 }
 
+-- The initial and loaded Log views offer the same read-only operation.
+-- Keep consent, logging changes and other mutations on their own controls.
+local refresh = ui.declare_action {
+	action = "devtools_activity.refresh",
+	id = "log",
+	effects = { "send" },
+	available = function(state: State): (boolean, "available" | "unavailable")
+		if state.loaded and state.snapshot ~= nil and state.section ~= "log" then
+			return false, "unavailable"
+		end
+		return true, "available"
+	end,
+}
+
 local function ask(action: string, data: any?): Send
 	return {
 		to = APP,
@@ -30,6 +44,10 @@ local function ask(action: string, data: any?): Send
 			reply = { activity_snapshot = true },
 		},
 	}
+end
+
+local function snapshot(state: State): Send
+	return ask("snapshot", if state.via_filter then { via = state.via_filter } else nil)
 end
 
 local function fmt_time(ms: number?): string
@@ -142,7 +160,12 @@ local function log_view(state: State, snap: any): any
 			},
 			ui.button { "Forget today", icon = "clock", small = true, variant = "ghost", msg = { act = "forget_today" } },
 			ui.button { "Forget all", icon = "trash", small = true, variant = "ghost", msg = { act = "forget_all" } },
-			ui.button { icon = "refresh-cw", small = true, variant = "ghost", msg = "refresh", tooltip = "Refresh" },
+			refresh.button(state, ui.button {
+				icon = "refresh-cw",
+				small = true,
+				variant = "ghost",
+				tooltip = "Refresh",
+			}),
 		},
 		ui.row { gap = "small", wrap = true, table.unpack(chips) },
 		if #rows == 0
@@ -450,8 +473,15 @@ return mod {
 	end,
 
 	update = function(state: State, msg)
+		-- The parent is allowed to send exactly "refresh", including
+		-- when reopening Activity on Memories or Tailor.
 		if msg == "refresh" then
-			return state, { ask("snapshot", if state.via_filter then { via = state.via_filter } else nil) }
+			return state, { snapshot(state) }
+		elseif type(msg) == "table" and msg.action ~= nil then
+			if refresh.matches(msg) and refresh.available(state) then
+				return state, { snapshot(state) }
+			end
+			return nil
 		elseif msg == "toggle_example" then
 			state.show_example = not state.show_example
 			return state
@@ -466,10 +496,10 @@ return mod {
 			return state
 		elseif msg.select_section then
 			state.section = msg.select_section
-			return state, { ask("snapshot", if state.via_filter then { via = state.via_filter } else nil) }
+			return state, { snapshot(state) }
 		elseif msg.via ~= nil then
 			state.via_filter = if msg.via == "" then nil else msg.via
-			return state, { ask("snapshot", if state.via_filter then { via = state.via_filter } else nil) }
+			return state, { snapshot(state) }
 		elseif msg.act then
 			local payload = if state.via_filter then { via = state.via_filter } else nil
 			return state, { ask(msg.act, payload) }
@@ -503,7 +533,12 @@ return mod {
 				gap = "small",
 				grow = true,
 				ui.text { "Loading activity log…", class = "ta-muted" },
-				ui.button { "Refresh", icon = "refresh-cw", small = true, variant = "ghost", msg = "refresh" },
+				refresh.button(state, ui.button {
+					"Refresh",
+					icon = "refresh-cw",
+					small = true,
+					variant = "ghost",
+				}),
 			}
 		end
 		local sug_count = if snap.suggestions then #snap.suggestions else 0

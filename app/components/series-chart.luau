@@ -1,11 +1,13 @@
 -- Several series as lines over a value axis and a time axis, with a
 -- legend. Moving the pointer along the plot draws a hairline at the nearest
 -- sample with its values in a tooltip; a click pins a dashed crosshair there,
--- with a dot on each line and a card of the values. The plot has a pixel
--- size, because a view cannot measure where the samples fall.
+-- with a dot on each line and a card of the values. Bands shade spans of
+-- samples behind the lines (a gap in the record, a picked span). The plot
+-- has a pixel size, because a view cannot measure where the samples fall.
 
 type Series = { name: string, color: string, points: { number } }
 type Label = { index: number, text: string }
+type Band = { from: number, to: number, color: string? }
 
 type Props = {
 	series: { Series },
@@ -21,6 +23,7 @@ type Props = {
 	event: string?,
 	to: string?,
 	legend: boolean?,
+	bands: { Band }?,
 }
 
 local AXIS = 40
@@ -45,6 +48,7 @@ return component {
 		["event"] = "key of the message a click on the plot sends, default \"pin\": { pin = index }",
 		["to"] = "mod to send it to, if not the drawing one",
 		["legend"] = "false hides the legend",
+		["bands"] = "shaded spans behind the lines: { from, to (samples, from 1, both included), color? } (a gap, a picked span)",
 	},
 	styles = {
 		[".series-chart"] = { gap = 10 },
@@ -52,6 +56,7 @@ return component {
 		[".series-chart-key"] = { gap = 6, size = "small" },
 		[".series-chart-tick"] = { color = "muted-foreground", size = "small" },
 		[".series-chart-grid"] = { background = "border/70" },
+		[".series-chart-band"] = { background = "muted-foreground/12" },
 		[".series-chart-hit"] = { border_color = "#00000000" },
 		[".series-chart-hit:hover"] = { border_color = "muted-foreground/70" },
 		[".series-chart-cross"] = { gap = 3 },
@@ -129,6 +134,23 @@ series_chart {
 				justify = "end",
 				align = "center",
 				ui.text { text, class = "series-chart-tick", wrap = false },
+			})
+		end
+
+		local bands: { Band } = props.bands or {}
+		for _, band in bands do
+			local first = math.clamp(band.from, 1, math.max(count, 1))
+			local last = math.clamp(band.to, first, math.max(count, 1))
+			-- From halfway before the first sample to halfway after the last,
+			-- kept inside the plot.
+			local left = math.max(math.round(x_of(first) - step / 2), 0)
+			local right = math.min(math.round(x_of(last) + step / 2), width)
+			table.insert(layers, ui.row {
+				class = "series-chart-band",
+				width = math.max(right - left, 1),
+				height = height,
+				float = { top = 0, left = left },
+				style = if band.color then { background = band.color } else nil,
 			})
 		end
 

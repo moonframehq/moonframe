@@ -1,6 +1,6 @@
 //! A torrent's options as a sync shows them, in qBittorrent's names, and
 //! which share limits are reached. libtorrent has none of its own: the
-//! provider acts on what is due (`crate::share`), after its tracker rules
+//! provider acts on what is due (`crate::options::share`), after its tracker rules
 //! have had their say, and what fired stays fired across a restart.
 
 use {

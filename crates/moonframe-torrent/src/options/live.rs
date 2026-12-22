@@ -2,7 +2,7 @@
 //! qBittorrent: `RIPTIDE_QBITTORRENT_URL` (and the user name and password
 //! variables) say where. It adds its own torrents from a temporary folder
 //! qBittorrent can read, sets its preferences back, and removes them
-//! (`cargo test -p moonframe-torrent options_live -- --ignored`). Run it
+//! (`cargo test -p moonframe-torrent options::live -- --ignored`). Run it
 //! against a qBittorrent kept for tests: it turns queueing on meanwhile.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]

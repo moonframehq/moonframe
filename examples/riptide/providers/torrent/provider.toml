@@ -33,11 +33,15 @@ username = "admin"
 writers = [
   "automation",
   "details",
+  "filters",
+  "fixes",
   "library",
   "rss",
   "servers",
   "shell",
+  "statistics",
   "statusbar",
   "toolbar",
+  "torrents",
   "trackers",
 ]

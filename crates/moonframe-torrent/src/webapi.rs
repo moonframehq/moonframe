@@ -613,6 +613,7 @@ pub(crate) fn answer(
                 | "torrents/renameFile"
                 | "torrents/renameFolder"
                 | "torrents/rename"
+                | "transfer/banPeers"
         )
     {
         return Answer::text(403, "Riptide's settings are changed in Riptide");

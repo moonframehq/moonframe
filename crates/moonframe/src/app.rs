@@ -16,7 +16,7 @@ use {
         motion::Motion,
         packages, panel,
         paths::{self, Folders},
-        render::{Finished, KeyLayer, ListRequest, Painter, cached::Cached},
+        render::{Finished, KeyLayer, Painter, cached::Cached},
         settings,
         theme_picker::ThemePicker,
         themes::{self, Scheme},
@@ -64,6 +64,7 @@ pub(crate) mod links;
 mod listeners;
 mod live;
 mod live_settings;
+mod luau_mount;
 mod machine;
 mod main_window;
 mod measuring;
@@ -334,6 +335,7 @@ impl MoonframeApp {
         })
         .detach();
         let watcher = watching(&workspace, &folders, cx);
+        workspace.set_luau_waker(luau_mount::wake(cx));
         let messages = deliver_from_views(cx);
         crate::video::deliver_to(window.window_handle().window_id(), messages.clone());
         #[cfg(all(feature = "video", target_os = "macos"))]
@@ -680,27 +682,6 @@ impl MoonframeApp {
     pub(crate) fn deliver(&mut self, owner: &str, msg: Data, cx: &mut Context<Self>) {
         self.workspace.send(owner, owner, msg);
         self.flush(owner, cx);
-    }
-
-    /// Has each mod build the list rows the frame just drawn showed without,
-    /// once the frame is done, and draws again if any changed.
-    fn request_list_rows(&self, requests: Vec<ListRequest>, cx: &mut Context<Self>) {
-        if requests.is_empty() {
-            return;
-        }
-        let this = cx.entity().downgrade();
-        cx.defer(move |cx| {
-            this.update(cx, |this, cx| {
-                let mut changed = false;
-                for (owner, id, window) in &requests {
-                    changed |= this.workspace.set_list_window(owner, id, *window);
-                }
-                if changed {
-                    this.flush("list", cx);
-                }
-            })
-            .ok();
-        });
     }
 
     /// Passes on what the mods sent providers, and draws again.

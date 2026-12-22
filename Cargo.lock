@@ -8340,6 +8340,8 @@ dependencies = [
  "moonframe-fs",
  "moonframe-git",
  "moonframe-history",
+ "moonframe-html",
+ "moonframe-html-view",
  "moonframe-media",
  "moonframe-mux",
  "moonframe-notes",
@@ -8485,6 +8487,7 @@ dependencies = [
  "qrcode",
  "roxmltree 0.21.2",
  "serde_json",
+ "sha2 0.11.1",
  "sys-locale",
  "tempfile",
  "thiserror 2.0.21",
@@ -8981,11 +8984,13 @@ dependencies = [
 name = "moonframe-torrent"
 version = "1.10.0"
 dependencies = [
+ "chrono",
  "getrandom 0.4.3",
  "memchr",
  "moonframe-core",
  "moonframe-libtorrent",
  "moonframe-providers",
+ "rusqlite",
  "serde_json",
  "sha1",
  "sha2 0.11.1",

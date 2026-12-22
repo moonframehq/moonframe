@@ -169,6 +169,9 @@ impl Provider {
     /// Act on the share limits the native engine found reached: once each,
     /// and a stop never while a tracker rule still protects the torrent
     /// (it waits, and the Trackers review shows it held).
+    #[cfg(not(feature = "native"))]
+    pub(crate) fn enforce_share_limits(&mut self) {}
+
     #[cfg(feature = "native")]
     pub(crate) fn enforce_share_limits(&mut self) {
         let Some(crate::qbit::Client::Native(native)) = &mut self.client else {
