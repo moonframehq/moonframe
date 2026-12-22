@@ -97,4 +97,11 @@ fn main() {
         ws.send("shell", "shell", query_msg("quarterly"));
         black_box(ws.shell().view());
     });
+
+    ws.send("shell", "shell", "zen-close-overlays".into());
+    measure("shortcuts_sheet_view", || {
+        ws.send("shell", "shell", "help-shortcuts".into());
+        black_box(ws.shell().view());
+        ws.send("shell", "shell", "shortcuts-close".into());
+    });
 }
