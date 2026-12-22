@@ -16,7 +16,10 @@
 //! would push down.
 
 use {
-    super::super::{Cx, Draw, Painter, Place},
+    super::{
+        super::{Cx, Draw, Painter, Place},
+        moving::Moves,
+    },
     crate::motion::{Leaves, ListRow, ListRows, Shown},
     gpui_kit::*,
     moonframe_core::{Direction, List, Node, RowHeights, TransitionKind},
@@ -70,13 +73,14 @@ impl<'w> Leaving<'w> {
     /// Compares the rows built now with those the list drew before, and
     /// records the new ones (with those still leaving) for the next frame.
     /// `showed` is how far down its rows the box showed from as the frame
-    /// began.
+    /// began, and `scrolled` how much further down it shows from now.
     pub(super) fn plan(
         painter: &mut Painter<'w, '_>,
         place: &Place<'w>,
         list: &'w List,
         showed: f32,
-    ) -> Self {
+        scrolled: f32,
+    ) -> (Self, Moves) {
         let before = painter
             .last_keyed
             .and_then(|last| last.lists.get(&place.path));
@@ -122,6 +126,7 @@ impl<'w> Leaving<'w> {
                 height: list.row_height.height(index),
                 leaves,
                 leaving: false,
+                moving: None,
             });
         }
         let mut gone = Vec::new();
@@ -176,6 +181,15 @@ impl<'w> Leaving<'w> {
         for row in &mut rows {
             row.top = heights.top(row.index) + leaving.offset(row.index);
         }
+        let height = crate::zoom::unscaled(painter.motion.scroll(&place.path).bounds().size.height);
+        let moves = Moves::plan(
+            before.map_or(&[], |before| before.rows.as_slice()),
+            &mut rows,
+            scrolled,
+            height,
+            painter.now,
+        );
+        painter.animating |= moves.any();
         let mut above = 0.0;
         for gone in &leaving.gone {
             rows.push(ListRow {
@@ -185,6 +199,7 @@ impl<'w> Leaving<'w> {
                 height: gone.height,
                 leaves: Some(gone.leaves.clone()),
                 leaving: true,
+                moving: None,
             });
             above += gone.height();
         }
@@ -206,7 +221,7 @@ impl<'w> Leaving<'w> {
                 seen: painter.now,
             }),
         );
-        leaving
+        (leaving, moves)
     }
 
     /// How far down leaving rows above it push row `index`.

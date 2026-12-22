@@ -1,5 +1,6 @@
 //! The rows each `ui.list` drew, kept for the next frame so a keyed row
-//! that goes can still be drawn while it leaves.
+//! that goes can still be drawn while it leaves, and one that changes place
+//! can ease there from where it was.
 //!
 //! Only lists with a row that has a transition are kept, and only those
 //! rows keep their drawing. Lists a frame does not draw are carried over
@@ -41,6 +42,35 @@ pub(crate) struct ListRow {
     /// goes at once.
     pub(crate) leaves: Option<Leaves>,
     pub(crate) leaving: bool,
+    /// How it eases to its place after the rows changed order.
+    pub(crate) moving: Option<Moving>,
+}
+
+/// A row on its way to a new place, or fading in where it now is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Moving {
+    /// How far below its place it started, in pixels; above, when negative.
+    pub(crate) from: f32,
+    /// It was not built before the change, so where it came from is not
+    /// known: it fades in.
+    pub(crate) fades: bool,
+    pub(crate) started: Instant,
+    pub(crate) transition: Transition,
+}
+
+impl Moving {
+    /// How much of the move is done at `now`, eased, from 0 to 1; `None`
+    /// once it is over.
+    pub(crate) fn done(&self, now: Instant) -> Option<f32> {
+        let elapsed = now.saturating_duration_since(self.started).as_secs_f32();
+        let time = elapsed / self.transition.duration.as_secs_f32();
+        (time < 1.0).then(|| self.transition.curve.at(time))
+    }
+
+    /// How far below its place the row is at `now`.
+    pub(crate) fn offset(&self, now: Instant) -> f32 {
+        self.done(now).map_or(0.0, |done| self.from * (1.0 - done))
+    }
 }
 
 /// How a row leaves, and what it looked like.
@@ -93,6 +123,7 @@ mod tests {
                     height: 20.0,
                     leaves: None,
                     leaving: false,
+                    moving: None,
                 })
                 .collect(),
             seen,

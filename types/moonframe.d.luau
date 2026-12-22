@@ -408,6 +408,8 @@ export type StackProps = {
 	-- Names it among its siblings (1 to 64 of a-z, 0-9, - and _), so it stays
 	-- itself as they come and go: with a `transition` rule it grows in when
 	-- it appears and shrinks away when it goes, as tabs open and close.
+	-- A `ui.list` row with one eases to its new place when the rows change
+	-- order.
 	key: string?,
 	-- Keys it takes while focus is inside it (a click in it gives it focus)
 	-- and no text field has it, ahead of the mod's own `keys`.

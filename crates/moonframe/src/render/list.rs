@@ -5,12 +5,13 @@
 
 use {
     super::{Cx, Draw, Painter, Place, styling::FrameExt as _},
-    gpui_kit::{component::ActiveTheme, *},
+    gpui_kit::{component::ActiveTheme, prelude::FluentBuilder as _, *},
     moonframe_core::{Direction, List, ListWindow, Part, Space},
 };
 
 // keep-sorted start
 mod leaving;
+mod moving;
 mod range;
 mod scroll;
 mod scrollbar;
@@ -115,19 +116,36 @@ impl<'w> Draw<'w> for List {
                     len: shown.len() + 2 * OVERSCAN,
                 }));
         }
-        // Keyed rows that went since the last frame, shrinking away.
-        let leaving = leaving::Leaving::plan(painter, place, self, showed);
+        // The rows' shift in the box as it was scrolled to keep them in place;
+        // not one a `scroll_to` asked for, which shows other rows.
+        let shifted = if placed.jumped {
+            0.0
+        } else {
+            crate::zoom::unscaled(-handle.offset().y).max(0.0) - pad.top - showed
+        };
+        // Keyed rows that went since the last frame, shrinking away, and those
+        // that changed order, easing to their new places.
+        let (leaving, moves) = leaving::Leaving::plan(painter, place, self, showed, shifted);
         let rows: Vec<AnyElement> = painter.faded(look.base.opacity, |painter| {
-            let mut rows: Vec<AnyElement> = self
+            let mut rows: Vec<(f32, AnyElement)> = self
                 .rows
                 .iter()
                 .enumerate()
                 .map(|(offset, node)| {
                     let index = self.start + offset;
-                    let child = node.draw(painter, &leaving::row_place(place, node, index), cx);
-                    div()
+                    let step = moves.at(offset);
+                    let place = leaving::row_place(place, node, index);
+                    let child = painter.moving(step.is_some(), |painter| {
+                        painter.faded(step.map(|step| step.shows), |painter| {
+                            node.draw(painter, &place, cx)
+                        })
+                    });
+                    let step = step.unwrap_or(moving::REST);
+                    let row = div()
                         .absolute()
-                        .top(crate::zoom::px(rows_of.top(index) + leaving.offset(index)))
+                        .top(crate::zoom::px(
+                            rows_of.top(index) + leaving.offset(index) + step.offset,
+                        ))
                         .left_0()
                         .right_0()
                         .h(crate::zoom::px(rows_of.height(index)))
@@ -135,10 +153,15 @@ impl<'w> Draw<'w> for List {
                         .flex_col()
                         .justify_center()
                         .overflow_hidden()
+                        .when(step.shows < 1.0, |row| row.opacity(step.shows))
                         .child(child)
-                        .into_any_element()
+                        .into_any_element();
+                    (step.offset.abs(), row)
                 })
                 .collect();
+            // The row with the furthest to go passes over the others.
+            rows.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+            let mut rows: Vec<AnyElement> = rows.into_iter().map(|(_, row)| row).collect();
             rows.extend(leaving.draw(painter, rows_of, cx));
             rows
         });

@@ -1,10 +1,11 @@
 //! A keyed row of a `ui.list` with a `transition` rule, taken out, keeps
 //! its last drawing where it was and shrinks away while the rows under it
-//! move up into its room.
+//! move up into its room; rows that change order ease to their new places.
 
 use super::*;
 
-/// Four keyed rows 20 high; "Drop" takes out the second.
+/// Four keyed rows 20 high; "Drop" takes out the second and
+/// "Raise" moves the last to the top.
 fn rows(transition: &str) -> String {
     format!(
         r##"
@@ -14,11 +15,13 @@ return mod {{
 	end,
 	update = function(state, msg)
 		if msg == "drop" then table.remove(state.rows, 2) end
+		if msg == "raise" then table.insert(state.rows, 1, table.remove(state.rows)) end
 	end,
 	styles = {{ [".leaves"] = {{ transition = "{transition}" }} }},
 	view = function(state)
 		return shell(state, ui.column {{
 			ui.row {{ class = "drop", msg = "drop", ui.text {{ "Drop" }} }},
+			ui.row {{ class = "raise", msg = "raise", ui.text {{ "Raise" }} }},
 			ui.column {{ class = "rows", height = 200,
 				ui.list {{ count = #state.rows, row_height = 20, row = function(i)
 					local name = state.rows[i]
@@ -74,6 +77,38 @@ fn a_row_without_a_transition_goes_at_once(cx: &mut TestAppContext) {
     window.click("drop");
     assert!(!window.shows("row-b"));
     assert_eq!(top(&mut window, "row-c"), first + 20.0);
+}
+
+#[gpui_kit::test]
+fn rows_that_change_order_ease_to_their_new_places(cx: &mut TestAppContext) {
+    let mut window = open(cx, &rows("slide 10s linear"));
+    let first = top(&mut window, "row-a");
+    window.click("raise");
+    // Barely under way: each is still about where it was.
+    let last = top(&mut window, "row-d");
+    assert!(
+        last > first + 50.0 && last <= first + 60.0,
+        "{last} {first}"
+    );
+    let next = top(&mut window, "row-a");
+    assert!(next >= first && next < first + 5.0, "{next} {first}");
+}
+
+#[gpui_kit::test]
+fn rows_that_changed_order_end_in_place(cx: &mut TestAppContext) {
+    for transition in ["slide 120ms linear", "none"] {
+        let mut window = open(cx, &rows(transition));
+        let first = top(&mut window, "row-a");
+        window.click("raise");
+        if transition != "none" {
+            for _ in 0..12 {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+                window.settle();
+            }
+        }
+        assert_eq!(top(&mut window, "row-d"), first, "{transition}");
+        assert_eq!(top(&mut window, "row-a"), first + 20.0, "{transition}");
+    }
 }
 
 /// Forty keyed rows 20 high in a box 100 high; "Drop" takes out the sixth.
