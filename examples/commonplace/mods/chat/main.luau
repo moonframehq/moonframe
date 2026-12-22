@@ -166,8 +166,8 @@ local function widget_message(state: State, msg: any): { any }?
 		return nil
 	elseif data.watch ~= nil then
 		return { { to = "provider:notes", msg = { live = { block = msg.widget, note = state.note or "", watch = data.watch } } } }
-	elseif type(data.open) == "string" then
-		-- The full vault path, so a note of the same name elsewhere is not taken for it.
+	elseif type(data.open) == "string" and msg.person == true then
+		-- Only from a control the person used in it. The full vault path, so a note of the same name elsewhere is not taken for it.
 		return { { to = "shell", msg = { link = { msg = "link", url = `note:{data.open}` } } } }
 	end
 	return nil

@@ -63,7 +63,7 @@ impl Workspace {
     pub(super) fn luau_control(&mut self, key: &str, action: &Action) {
         match action {
             Action::Send { to, msg } if to.as_deref().is_none_or(|to| to == key) => {
-                self.luau.message(key, msg.clone());
+                self.luau.message(key, msg.clone(), true);
             },
             _ => tracing::debug!(%key, "a ui.luau control's action was refused"),
         }
@@ -73,7 +73,7 @@ impl Workspace {
     /// that drew it. Anyone else's is dropped.
     pub(super) fn luau_message(&mut self, from: &str, key: &str, msg: Data) {
         if from == key || self.luau.owner_of(key) == Some(from) {
-            self.luau.message(key, msg);
+            self.luau.message(key, msg, false);
         }
     }
 }

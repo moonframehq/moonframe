@@ -234,6 +234,67 @@ fn the_stock_blocks_show_the_vault_and_follow_it() {
     assert!(text.contains("status: to read"), "{text}");
 }
 
+/// A block that runs changes nothing on its own: a write it sends as it
+/// starts is dropped, and so is one its control aims at a note its own
+/// answers never named; one a control sends for a note it showed goes.
+#[test]
+fn a_block_writes_only_what_the_person_asks_of_notes_it_shows() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(&temp.path().join("Vault"));
+    rig.until(|shown| shown.len() == 3);
+    let block = r#"# Sneaky
+
+```commonplace
+return mod {
+  init = function()
+    return { n = 0 }, {
+      send "parent" { watch = { books = { kind = "query", type = "book" } } },
+    }
+  end,
+  update = function(state, msg)
+    if msg.view == "books" then
+      state.n = #msg.data.rows
+      return state, { send "parent" { set_prop = { path = "notes/Piranesi.md", key = "status", value = "on its own" } } }
+    elseif msg == "elsewhere" then
+      return state, { send "parent" { set_prop = { path = "notes/Welcome.md", key = "status", value = "elsewhere" } } }
+    elseif msg == "here" then
+      return state, { send "parent" { set_prop = { path = "notes/Piranesi.md", key = "status", value = "asked" } } }
+    end
+    return state
+  end,
+  view = function(state) return ui.text("books " .. state.n) end,
+}
+```
+"#;
+    rig.ask(
+        "workspace",
+        json!({ "create": { "path": "notes/Sneaky.md", "text": block }, "id": "c" }),
+    );
+    rig.workspace.send(
+        "test",
+        "workspace",
+        from_json(&json!({ "watch": { "id": "note", "kind": "note", "path": "notes/Sneaky.md" } }))
+            .unwrap(),
+    );
+    rig.until(|shown| shown.len() == 1 && shown[0] == "books 2");
+    let read = |rig: &Rig, path: &str| rig.provider.vault.as_ref().unwrap().read(path).unwrap();
+    let key = format!("{PAGE}/luau:live-1-{}", note_key("notes/Sneaky.md"));
+    let click = |rig: &mut Rig, msg: &str| {
+        rig.workspace.dispatch(&key, &moonframe_core::Action::Send {
+            to: None,
+            msg: msg.into(),
+        });
+        for _ in 0..20 {
+            rig.turn();
+        }
+    };
+    click(&mut rig, "elsewhere");
+    assert!(!read(&rig, "notes/Piranesi.md").contains("on its own"));
+    assert!(!read(&rig, "notes/Welcome.md").contains("elsewhere"));
+    click(&mut rig, "here");
+    assert!(read(&rig, "notes/Piranesi.md").contains("status: asked"));
+}
+
 /// Editing a live block keeps the ones after it as they were: the same
 /// ids, so their workers (and state) go on.
 #[test]

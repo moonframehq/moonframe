@@ -35,8 +35,14 @@ pub(super) enum Job {
         reply: Sender<Outcome>,
         waker: Option<Waker>,
     },
-    /// Hands a control's message to the component's `update`.
-    Message { group: u64, key: String, msg: Data },
+    /// Hands a message to the component's `update`: from one of its
+    /// controls the person used (`by_person`), or from its mod.
+    Message {
+        group: u64,
+        key: String,
+        msg: Data,
+        by_person: bool,
+    },
     /// The workspace forgot it: drops it.
     Drop { group: u64, key: String },
     /// A workspace went: drops its components.
@@ -52,8 +58,14 @@ pub(super) enum Outcome {
         run: u64,
         tree: Result<Box<Node>, String>,
     },
-    /// What `update` sent to `parent`.
-    Sent { key: String, run: u64, data: Data },
+    /// What `init` or `update` sent to `parent`, and whether a control the
+    /// person used caused it.
+    Sent {
+        key: String,
+        run: u64,
+        data: Data,
+        by_person: bool,
+    },
     /// Unloaded to make room for another; it runs again when asked.
     Paused { key: String, run: u64 },
 }
@@ -127,7 +139,12 @@ impl Worker {
                 reply,
                 waker,
             } => self.load((group, key), run, &source, sheet, reply, waker),
-            Job::Message { group, key, msg } => self.update(&(group, key), &msg),
+            Job::Message {
+                group,
+                key,
+                msg,
+                by_person,
+            } => self.update(&(group, key), &msg, by_person),
             Job::Drop { group, key } => {
                 self.running.remove(&(group, key));
             },
@@ -194,7 +211,7 @@ impl Worker {
         let tree = view(&mut running);
         let failed = tree.is_err();
         if !failed {
-            to_parent(&running, &key, sends);
+            to_parent(&running, &key, sends, false);
         }
         running.tell(Outcome::Drawn { key, run, tree });
         if !failed {
@@ -202,7 +219,7 @@ impl Worker {
         }
     }
 
-    fn update(&mut self, at: &(u64, String), msg: &Data) {
+    fn update(&mut self, at: &(u64, String), msg: &Data, by_person: bool) {
         let Some(running) = self.running.get_mut(at) else {
             return;
         };
@@ -219,7 +236,7 @@ impl Worker {
                 return;
             },
         };
-        to_parent(running, &key, sends);
+        to_parent(running, &key, sends, by_person);
         let tree = view(running);
         let failed = tree.is_err();
         running.tell(Outcome::Drawn { key, run, tree });
@@ -232,7 +249,7 @@ impl Worker {
 /// Hands on the first of `sends` that goes to `parent`, one per call (load
 /// or message): a newer one would bury it, and nothing else is the
 /// component's to reach.
-fn to_parent(running: &Running, key: &str, sends: Vec<crate::module::Send>) {
+fn to_parent(running: &Running, key: &str, sends: Vec<crate::module::Send>, by_person: bool) {
     let Some(send) = sends.into_iter().find(|send| send.to == PARENT) else {
         return;
     };
@@ -241,6 +258,7 @@ fn to_parent(running: &Running, key: &str, sends: Vec<crate::module::Send>) {
             key: key.to_owned(),
             run: running.run,
             data: send.msg,
+            by_person,
         });
     } else {
         tracing::debug!(%key, "a ui.luau send over {MAX_DATA} bytes was dropped");

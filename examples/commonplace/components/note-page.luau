@@ -94,6 +94,9 @@ type State = {
 	-- A link was just clicked: the click on the block around it is not an
 	-- edit.
 	linked: boolean,
+	-- The notes each live block's answers named, by block id: the only
+	-- ones it may change.
+	seen: { [string]: { [string]: boolean } },
 }
 
 -- The note's whole text with `draft` as the block. A new block left empty
@@ -327,15 +330,52 @@ end
 -- What a live block may change, through the drawing mod: one per send.
 local WRITES = { "set_prop", "task", "link", "unlink" }
 
+-- Keeps the notes a block's answer names (`data.path`, each row's `path`)
+-- as ones it may change, at most `MAX_SEEN` a block.
+local MAX_SEEN = 512
+local function remember(state: State, id: string, data: any)
+	if type(data) ~= "table" then
+		return
+	end
+	state.seen = state.seen or {}
+	local seen = state.seen[id] or {}
+	state.seen[id] = seen
+	local count = 0
+	for _ in seen do
+		count += 1
+	end
+	local function add(path: any)
+		if type(path) == "string" and count < MAX_SEEN and not seen[path] then
+			seen[path] = true
+			count += 1
+		end
+	end
+	add(data.path)
+	if type(data.rows) == "table" then
+		for _, row in data.rows do
+			if type(row) == "table" then
+				add(row.path)
+			end
+		end
+	end
+end
+
 -- A live block's message, or the notes provider's answer to one: queries
--- go to the provider, answers back to the block, writes to the drawing mod.
-local function live_message(msg: any, note: any): { any }?
+-- go to the provider, answers back to the block. Opening a note and
+-- changing one only follow a control the person used in the block
+-- (`person`), and a change only reaches a note the block's own answers
+-- named, so a block that runs can show the vault but never edits it on
+-- its own.
+local function live_message(state: State, msg: any, note: any): { any }?
 	local id = msg.live
 	-- A block of the note this page showed before is not answered or heard.
 	if type(id) ~= "string" or string.sub(id, -8) ~= note_key(note.path) then
 		return nil
 	end
 	if msg.view ~= nil or msg.error ~= nil then
+		if msg.view ~= nil then
+			remember(state, id, msg.data)
+		end
 		local answer = if msg.view ~= nil then { view = msg.view, data = msg.data } else { error = msg.error }
 		return { { to = `luau:{id}`, msg = answer } }
 	end
@@ -344,12 +384,16 @@ local function live_message(msg: any, note: any): { any }?
 		return nil
 	elseif data.watch ~= nil then
 		return { { to = "provider:notes", msg = { live = { block = id, note = note.path, watch = data.watch } } } }
+	elseif msg.person ~= true then
+		return nil
 	elseif type(data.open) == "string" then
 		return { { to = "parent", msg = { open = data.open } } }
 	end
+	local seen: { [string]: boolean } = if state.seen and state.seen[id] then state.seen[id] else {}
 	for _, key in WRITES do
-		if data[key] ~= nil then
-			return { { to = "parent", msg = { live_write = { [key] = data[key] } } } }
+		local write = data[key]
+		if type(write) == "table" and type(write.path) == "string" and seen[write.path] then
+			return { { to = "parent", msg = { live_write = { [key] = write } } } }
 		end
 	end
 	return nil
@@ -404,7 +448,7 @@ return component {
 	init = function(previous: any): State
 		local state = previous or {}
 		-- An edit doesn't outlive the app: the text is saved as it is typed.
-		return { editing = nil, before = "", after = "", draft = "", base = "", shown = "", created = false, linked = false, path = state.path }
+		return { editing = nil, before = "", after = "", draft = "", base = "", shown = "", created = false, linked = false, path = state.path, seen = {} }
 	end,
 
 	update = function(state: State, msg: any, props: any)
@@ -414,7 +458,7 @@ return component {
 		local note: any = props.note or {}
 		local text: string = note.text or ""
 		if msg.live ~= nil then
-			local sends = live_message(msg, note)
+			local sends = live_message(state, msg, note)
 			if sends then
 				return state, sends
 			end

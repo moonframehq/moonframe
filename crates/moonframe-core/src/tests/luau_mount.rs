@@ -27,10 +27,11 @@ local SOURCE = [==[{COMPONENT}]==]
 return mod {{
   init = function() return {{ picked = "none", hash = "none" }} end,
   update = function(state, msg)
-    if msg.kind == "picked" then state.picked = tostring(msg.data.n) end
+    if msg.kind == "picked" then state.picked = tostring(msg.data.n) .. (if msg.person then "p" else "") end
     if msg.kind == "ran" then state.hash = msg.hash end
     if msg == "poke" then return state, {{ send "host/luau:c" "add" }} end
     if msg == "nudge" then return state, {{ send "luau:c" "add" }} end
+    if msg == "ask" then return state, {{ send "luau:c" "pick" }} end
     return state
   end,
   view = function(state)
@@ -124,9 +125,10 @@ fn an_approved_hash_runs_and_its_controls_reach_only_the_component() {
         workspace.dispatch(key, &Action::Command(Command::Quit)),
         None
     );
+    // What a control the person used made it send comes with `person`.
     workspace.dispatch(key, &send(None, "pick"));
     settle(&mut workspace, |workspace| {
-        parts(workspace).0.starts_with("picked 1")
+        parts(workspace).0.starts_with("picked 1p ")
     });
     // The host may message it; another mod may not.
     workspace.send("shell", key, "add".into());
@@ -138,6 +140,11 @@ fn an_approved_hash_runs_and_its_controls_reach_only_the_component() {
     // `luau:c` is the one it drew, by its id.
     workspace.send("host", "host", "nudge".into());
     settle(&mut workspace, |workspace| shows(workspace) == "n=4");
+    // What its mod's message made it send comes without.
+    workspace.send("host", "host", "ask".into());
+    settle(&mut workspace, |workspace| {
+        parts(workspace).0.starts_with("picked 4 ")
+    });
 }
 
 #[test]

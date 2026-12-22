@@ -33,6 +33,7 @@ fn click(worker: &mut Worker, msg: &str) {
         group: 0,
         key: KEY.to_owned(),
         msg: msg.into(),
+        by_person: true,
     });
 }
 
@@ -263,12 +264,15 @@ fn what_init_sends_its_parent_leaves_as_it_loads() {
           view = function() return ui.text("ok") end,
         }"#,
     );
-    let sent: Vec<Data> = outcomes
+    let sent: Vec<(Data, bool)> = outcomes
         .try_iter()
         .filter_map(|outcome| match outcome {
-            Outcome::Sent { data, .. } => Some(data),
+            Outcome::Sent {
+                data, by_person, ..
+            } => Some((data, by_person)),
             _ => None,
         })
         .collect();
-    assert_eq!(sent, [Data::map([("watch", Data::from("books"))])]);
+    // Nobody pressed anything: it is not the person's.
+    assert_eq!(sent, [(Data::map([("watch", Data::from("books"))]), false)]);
 }
