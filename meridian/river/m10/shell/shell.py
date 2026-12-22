@@ -1,6 +1,7 @@
 """Meridian desktop. The session owns the apps and reports their state."""
 
 from dataclasses import dataclass
+from enum import Enum, auto
 import json
 import math
 import os
@@ -13,17 +14,91 @@ from registry import APPS as CATALOG
 # Visual order is also tab order.
 APPS = {item["id"]: item for item in CATALOG}
 MAX_APPS = 3
-FULL_HINT = "Close an app with Esc to open another."
+FULL_HINT = "Desk full · Switch desks or close an app."
 SHORTCUTS = {item["key"].lower(): app for app, item in APPS.items()}
 SHORTCUTS["q"] = "shutdown"
 LIMIT = 1024
 ROW_HEIGHT = 62
 VISIBLE_ROWS = 6
+DESKS = (1, 2)
+
+
+class Control(Enum):
+    # keep-sorted start
+    CLEAR = auto()
+    DESK_1 = auto()
+    DESK_2 = auto()
+    HOME = auto()
+    NEXT = auto()
+    PREVIOUS = auto()
+    SEARCH = auto()
+    # keep-sorted end
+
+
+DESK_CONTROLS = {1: Control.DESK_1, 2: Control.DESK_2}
+REQUESTS = {
+    **{control: {"action": "desk", "desk": desk}
+       for desk, control in DESK_CONTROLS.items()},
+    Control.NEXT: {"action": "cycle", "direction": 1},
+    Control.PREVIOUS: {"action": "cycle", "direction": -1},
+    Control.HOME: {"action": "home"},
+}
+
+
+def shortcut(key, *, typing=False, alt=False, ctrl=False, shift=False):
+    """Resolve a lowercased GDK key name without needing a display."""
+    if key == "Escape" and not (alt or ctrl or shift):
+        return Control.CLEAR
+    if typing:
+        return None
+    if alt and not ctrl:
+        if key in ("Tab", "ISO_Left_Tab"):
+            return Control.PREVIOUS if shift or key == "ISO_Left_Tab" else Control.NEXT
+        if not shift:
+            return {"1": Control.DESK_1, "2": Control.DESK_2,
+                    "space": Control.HOME}.get(key)
+        return None
+    if ctrl or alt:
+        if ctrl and not alt and not shift and key == "k":
+            return Control.SEARCH
+        return None
+    if key == "slash" and not shift:
+        return Control.SEARCH
+    return SHORTCUTS.get(key)
+
+
+def matches(query):
+    term = query.strip().casefold()
+    return [app for app, item in APPS.items()
+            if any(term in item[field].casefold() for field in ("title", "id", "detail"))]
+
+
+def first_match(query):
+    return next(iter(matches(query)), None)
+
+
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate state field")
+    return fields
+
+
+def membership(apps):
+    # Comparing with the catalog projection also rejects unknown IDs,
+    # duplicates, non-string elements and out-of-order snapshots.
+    if (not isinstance(apps, list) or len(apps) > MAX_APPS
+            or apps != [app for app in APPS if app in apps]):
+        raise ValueError("invalid desk membership")
+    return frozenset(apps)
 
 
 @dataclass(frozen=True)
 class State:
     running: frozenset[str]
+    other: frozenset[str]
+    desk: int
+    focused: str | None
     notice: str
 
     @classmethod
@@ -34,31 +109,48 @@ class State:
             raise ConnectionError("session closed")
         if len(packet) >= LIMIT:
             raise ValueError("oversize state")
-        data = json.loads(packet.decode("utf-8"))
-        if not isinstance(data, dict) or data.keys() != {"running", "notice"}:
+        data = json.loads(packet.decode("utf-8"), object_pairs_hook=unique_fields)
+        fields = {"running", "other", "desk", "focused", "notice"}
+        if not isinstance(data, dict) or data.keys() != fields:
             raise ValueError("invalid state")
-        apps, notice = data["running"], data["notice"]
-        if (not isinstance(apps, list)
-                or len(apps) > MAX_APPS
-                or not all(isinstance(app, str) and app in APPS for app in apps)
-                or len(set(apps)) != len(apps)
+        running, other = membership(data["running"]), membership(data["other"])
+        desk, focused, notice = data["desk"], data["focused"], data["notice"]
+        if (running & other or type(desk) is not int or desk not in DESKS
+                or (focused is not None
+                    and (not isinstance(focused, str) or focused not in running))
                 or not isinstance(notice, str) or "\0" in notice):
             raise ValueError("invalid state fields")
         notice.encode("utf-8")  # Reject escaped lone surrogates before GTK.
-        return cls(frozenset(apps), notice)
+        return cls(running, other, desk, focused, notice)
 
     @property
     def full(self):
         return len(self.running) >= MAX_APPS
 
-    def allows(self, target):
+    def count(self, desk):
+        return len(self.running if desk == self.desk else self.other)
+
+    def action(self, target):
+        if target in REQUESTS:
+            return REQUESTS[target]
         if target == "shutdown":
-            return not self.running
-        return not self.full and target in APPS and target not in self.running
+            return None if self.running or self.other else {"action": "shutdown"}
+        if target in self.running or target in self.other:
+            return {"action": "focus", "app": target}
+        if target in APPS and not self.full:
+            return {"action": "launch", "app": target}
+        return None
+
+    def allows(self, target):
+        return self.action(target) is not None
 
     def indicator(self, app):
+        if app == self.focused:
+            return "current"
         if app in self.running:
             return "running"
+        if app in self.other:
+            return "other"
         return "full" if self.full else "available"
 
 
@@ -74,10 +166,11 @@ class Session:
 
     def request(self, target):
         # Block Q even in the gap between a launch and its first state update.
-        if self.pending or not self.state or not self.state.allows(target):
+        if self.pending or not self.state:
             return
-        action = ({"action": "shutdown"} if target == "shutdown"
-                  else {"action": "launch", "app": target})
+        action = self.state.action(target)
+        if action is None:
+            return
         packet = json.dumps(action, separators=(",", ":")).encode()
         if self.channel.send(packet) != len(packet):
             raise ConnectionError("incomplete request")
@@ -322,10 +415,16 @@ def draw_icon(area, cr, name):
         line(cr, TEAL, 2, (11, 3), (18, 10), (11, 17))
     elif name == "dot":
         disc(cr, TEAL, 5, 5, 4)
+    elif name == "search":
+        color(cr, TEAL)
+        cr.set_line_width(2)
+        cr.arc(8, 8, 5.5, 0, math.tau)
+        cr.stroke()
+        line(cr, TEAL, 2.5, (12, 12), (18, 18))
 
 
 CSS = b"""
-window, label, button {
+window, label, button, entry {
     font-family: "DejaVu Sans";
     font-size: 14px;
     color: #192e39;
@@ -353,7 +452,44 @@ button.power {
     border-radius: 8px;
 }
 button.power:disabled { opacity: .53; }
-.heading { font-size: 13px; font-weight: bold; letter-spacing: 2px; color: #126c63; }
+button.desk {
+    background: #e7ede6;
+    border: 1px solid #c9d7ce;
+    border-radius: 9px;
+    padding: 4px 10px;
+    min-height: 28px;
+}
+button.desk:hover { background: #d8e6dc; }
+button.desk label { color: #245b56; font-weight: bold; }
+button.desk .count {
+    background: #f7f5ef;
+    border-radius: 10px;
+    padding: 2px 8px;
+    font-size: 12px;
+}
+button.desk.selected { background: #126c63; border-color: #126c63; }
+button.desk.selected:hover { background: #105e57; }
+button.desk.selected label { color: #fffbed; }
+button.desk.selected .count { background: #ffdc96; color: #493310; }
+button.desk.selected:focus { box-shadow: inset 0 0 0 2px #edab49; }
+.search {
+    background: #fffdf8;
+    border: 1px solid #bdcec4;
+    border-radius: 9px;
+    padding: 0 12px;
+}
+.search.editing { border-color: #126c63; box-shadow: inset 0 0 0 1px #126c63; }
+.search entry, .search entry:focus {
+    min-height: 36px;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    caret-color: #126c63;
+    transition: none;
+}
+.search .hint { font-size: 12px; color: #526963; }
+.empty { color: #526963; font-size: 15px; }
 .title { font-size: 19px; font-weight: bold; }
 .detail { color: #526963; }
 .key {
@@ -366,10 +502,21 @@ button.power:disabled { opacity: .53; }
     min-height: 25px;
 }
 .live { color: #126c63; font-weight: bold; }
+.away { color: #88531a; font-weight: bold; }
+button.current { background: #e0eee5; }
+button.current:hover { background: #d3e7db; }
+button.current .live {
+    color: #493310;
+    background: #ffdc96;
+    padding: 3px 7px;
+    border-radius: 7px;
+}
 button.full { opacity: .65; }
 window.compact button.app { padding: 6px 4px; }
 window.compact .title { font-size: 17px; }
-window.compact .detail, window.compact .live { font-size: 12px; }
+window.compact .detail, window.compact .live, window.compact .away { font-size: 12px; }
+window.compact button.desk { padding: 4px 6px; }
+window.compact .search { padding: 0 8px; }
 """
 
 
@@ -495,24 +642,44 @@ def desktop(session):
                                halign=Gtk.Align.CENTER))
     column.set_margin_start(22)
     column.set_margin_end(22)
-    column.set_margin_top(18)
+    column.set_margin_top(12)
     column.set_margin_bottom(16)
-    heading = pack(column, Gtk.Box(spacing=12))
-    heading.set_margin_bottom(10)
-    pack(heading, label("APPLICATIONS", "heading"), True)
-    count = pack(heading, label("", "detail"))
+    desks = pack(column, Gtk.Box(spacing=8, homogeneous=True))
+    desks.set_margin_bottom(8)
+    search_bar = pack(column, Gtk.Box(spacing=8))
+    search_bar.get_style_context().add_class("search")
+    search_bar.set_margin_bottom(10)
+    pack(search_bar, icon("search", 20))
+    search = pack(search_bar, Gtk.Entry(), True)
+    search.set_width_chars(8)
+    search.set_max_length(128)
+    search.set_placeholder_text("Search apps")
+    search.get_accessible().set_name("Search apps by name or description")
+    search_hint = pack(search_bar, label("/   Ctrl+K", "hint"))
+
     # Keep the footer outside the viewport. Only the rows scroll as
     # the catalog grows or the available height shrinks.
     scroll = pack(column, Gtk.ScrolledWindow())
     scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-    scroll.set_max_content_height(VISIBLE_ROWS * (ROW_HEIGHT + 1))
+    viewport_height = VISIBLE_ROWS * (ROW_HEIGHT + 1)
+    scroll.set_max_content_height(viewport_height)
     scroll.set_propagate_natural_height(True)
     listing = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    # Filtering must not move the search field under the pointer. Give the
+    # content its usual height while allowing the viewport itself to shrink.
+    listing.set_size_request(-1, viewport_height)
     scroll.add(listing)
     listing.set_focus_vadjustment(scroll.get_vadjustment())
     buttons = {}
     indicators = {}
+    other_labels = {}
+    separators = {}
+    counts = {}
     rows = []
+
+    def clear_search():
+        search.set_text("")
+        buttons[DESK_CONTROLS[session.state.desk]].grab_focus()
 
     def activate(target):
         if failed or session.pending:
@@ -523,6 +690,8 @@ def desktop(session):
             disconnect()
             return
         if session.pending:
+            if target in APPS and (search.get_text() or search.is_focus()):
+                clear_search()
             render()
 
     def button_for(target, parent, name):
@@ -532,10 +701,17 @@ def desktop(session):
         buttons[target] = button
         return button
 
+    for desk, target in DESK_CONTROLS.items():
+        button = button_for(target, desks, f"Desk {desk}")
+        button.get_style_context().add_class("desk")
+        content = Gtk.Box(spacing=10, halign=Gtk.Align.CENTER)
+        button.add(content)
+        pack(content, label(f"Desk {desk}"))
+        counts[desk] = pack(content, label("", "count"))
+
     for app, item in APPS.items():
-        pack(listing, Gtk.Separator())
+        separators[app] = pack(listing, Gtk.Separator())
         button = button_for(app, listing, item["title"])
-        button.set_tooltip_text(item["detail"])
         button.get_style_context().add_class("app")
         button.set_size_request(-1, ROW_HEIGHT)
         row = Gtk.Box(spacing=16)
@@ -556,8 +732,42 @@ def desktop(session):
         pack(running, icon("dot", 10))
         pack(running, label("Running", "live"))
         switch.add_named(running, "running")
+        switch.add_named(label("Current", "live"), "current")
+        other_labels[app] = label("", "away")
+        switch.add_named(other_labels[app], "other")
         switch.add_named(label("At limit", "detail"), "full")
         indicators[app] = switch
+
+    empty = pack(listing, label("No matching apps", "empty"))
+    empty.set_halign(Gtk.Align.CENTER)
+    empty.set_margin_top(24)
+    empty.set_no_show_all(True)
+
+    def filter_rows(entry):
+        visible = matches(entry.get_text())
+        for app in APPS:
+            separators[app].set_visible(app in visible)
+            buttons[app].set_visible(app in visible)
+        empty.set_visible(not visible)
+        scroll.get_vadjustment().set_value(0)
+
+    def submit(entry):
+        target = first_match(entry.get_text())
+        if target is not None:
+            activate(target)
+
+    def search_focus(entry, _):
+        style = search_bar.get_style_context()
+        if entry.is_focus():
+            style.add_class("editing")
+            search_hint.set_text("Esc")
+        else:
+            style.remove_class("editing")
+            search_hint.set_text("/   Ctrl+K")
+
+    search.connect("changed", filter_rows)
+    search.connect("activate", submit)
+    search.connect("notify::is-focus", search_focus)
 
     pack(column, Gtk.Separator())
     footer = pack(column, Gtk.Box(spacing=12))
@@ -593,35 +803,84 @@ def desktop(session):
 
     def render():
         state = session.state
-        count.set_text(f"{len(state.running)} running")
-        for target, button in buttons.items():
-            button.set_sensitive(not session.pending and state.allows(target))
-            if target in APPS:
-                indicator = state.indicator(target)
-                indicators[target].set_visible_child_name(indicator)
-                style = button.get_style_context()
-                if indicator == "full":
-                    style.add_class("full")
+        for desk, target in DESK_CONTROLS.items():
+            button = buttons[target]
+            style = button.get_style_context()
+            selected = desk == state.desk
+            if selected:
+                style.add_class("selected")
+            else:
+                style.remove_class("selected")
+            count = state.count(desk)
+            counts[desk].set_text(f"{count}/{MAX_APPS}")
+            current = "current desk, " if selected else ""
+            button.get_accessible().set_name(
+                f"Desk {desk}, {current}{count} of {MAX_APPS} apps, Alt+{desk}"
+            )
+
+        other = 3 - state.desk
+        for target, item in APPS.items():
+            button = buttons[target]
+            # Keep keyboard focus stable across requests. The pending gate
+            # in activate prevents repeats until the next snapshot arrives.
+            button.set_sensitive(state.allows(target))
+            indicator = state.indicator(target)
+            other_labels[target].set_text(f"Desk {other}")
+            indicators[target].set_visible_child_name(indicator)
+            style = button.get_style_context()
+            for name in ("full", "current"):
+                if indicator == name:
+                    style.add_class(name)
                 else:
-                    style.remove_class("full")
-                item = APPS[target]
-                status = {"running": "running", "full": FULL_HINT,
-                          "available": f"press {item['key']} to open"}[indicator]
-                button.get_accessible().set_name(f"{item['title']}, {status}")
-        hint = "Esc closes each app." if state.running else ""
-        message = FULL_HINT if state.full else " ".join(state.notice.splitlines()) or hint
+                    style.remove_class(name)
+            status = {
+                "current": "current app",
+                "running": "running, activate to focus",
+                "other": f"running on Desk {other}, activate to switch and focus",
+                "full": FULL_HINT,
+                "available": f"press {item['key']} to open",
+            }[indicator]
+            button.get_accessible().set_name(
+                f"{item['title']}, {item['detail']}, {status}"
+            )
+        power.set_sensitive(not session.pending and state.allows("shutdown"))
+        if state.full:
+            hint = FULL_HINT
+        elif state.running:
+            hint = "Alt+Tab cycles apps."
+        elif state.other:
+            hint = f"Apps are open on Desk {other}."
+        else:
+            hint = "Alt+1 / Alt+2 switches desks."
+        message = " ".join(state.notice.splitlines()) or hint
         notice.set_text(message)
         notice.set_tooltip_text(message or None)
-        power.set_tooltip_text(hint or "Power off (Q)")
+        power.set_tooltip_text("Close apps on both desks first."
+                               if state.running or state.other else "Power off (Q)")
 
     def keypress(widget, event):
-        modifiers = Gtk.accelerator_get_default_mod_mask() & ~Gdk.ModifierType.SHIFT_MASK
-        if event.state & modifiers:
+        masks = Gdk.ModifierType
+        modifiers = event.state & Gtk.accelerator_get_default_mod_mask()
+        if modifiers & ~(masks.SHIFT_MASK | masks.MOD1_MASK | masks.CONTROL_MASK):
             return False
         key = Gdk.keyval_name(Gdk.keyval_to_lower(event.keyval))
-        if key not in SHORTCUTS:
+        target = shortcut(
+            key, typing=search.is_focus(),
+            alt=bool(modifiers & masks.MOD1_MASK),
+            ctrl=bool(modifiers & masks.CONTROL_MASK),
+            shift=bool(modifiers & masks.SHIFT_MASK),
+        )
+        if target is None:
             return False
-        activate(SHORTCUTS[key])
+        if target == Control.SEARCH:
+            search.grab_focus()
+            search.select_region(0, -1)
+        elif target == Control.CLEAR:
+            if not search.is_focus() and not search.get_text():
+                return False
+            clear_search()
+        else:
+            activate(target)
         return True
 
     def changed(source, condition):

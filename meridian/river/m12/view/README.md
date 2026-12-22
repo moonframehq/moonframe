@@ -1,11 +1,12 @@
 # Meridian shared Wayland renderer
 
-Install both runtime files side by side, readable by the session user.
+Install the runtime files side by side, readable by the session user.
 
 | Source in `m12/view` | Guest destination |
 | --- | --- |
 | `render.py` | `/opt/meridian/render.py` |
 | `controls.py` | `/opt/meridian/controls.py` |
+| `../../m15/keys.py` | `/opt/meridian/keys.py` |
 
 The session starts `/usr/bin/python3 -Bu /opt/meridian/render.py APPID`.
 The isolated `-IBS ... --worker PARENT APPID` path skips the sibling module

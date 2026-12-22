@@ -4269,7 +4269,7 @@ export type Acp = {
 	app: string?,
 	writable: string?,
 	-- What each mod's runs do without asking (`[settings] allow`), by mod:
-	-- "ask", "read", "app" or "all".
+	-- "ask", "read", "app", "within" or "all".
 	allow: { [string]: string },
 	-- The app as the window says an agent changes it.
 	target: AcpTarget?,

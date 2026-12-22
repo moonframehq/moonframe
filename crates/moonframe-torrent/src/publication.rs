@@ -83,6 +83,7 @@ impl Provider {
             "selected": selected,
             "notices": self.notices.iter().map(Notice::json).collect::<Vec<_>>(),
             "vpn": self.guard.as_ref().map(vpn::Guard::json),
+            "paused": self.pause.count(),
             "creating": self.creating.as_ref().map(tools::job_json),
             "migration":migration,
             "rss": if self.choice.page=="rss"{&self.rss}else{&Value::Null},

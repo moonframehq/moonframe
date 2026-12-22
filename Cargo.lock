@@ -8661,6 +8661,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonframe-html"
+version = "1.10.0"
+dependencies = [
+ "base64 0.23.1",
+ "cc",
+ "image",
+ "percent-encoding",
+ "thiserror 2.0.21",
+ "url",
+]
+
+[[package]]
+name = "moonframe-html-view"
+version = "1.10.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "image",
+ "moonframe-html",
+]
+
+[[package]]
 name = "moonframe-libtorrent"
 version = "1.10.0"
 dependencies = [
@@ -9029,12 +9051,13 @@ dependencies = [
  "kuchikiki",
  "linkify",
  "moonframe",
+ "moonframe-html",
+ "moonframe-html-view",
  "moonmail-calendar",
  "moonmail-core",
  "moonmail-crypto",
  "moonmail-mime",
  "moonmail-network",
- "moonmail-render",
  "moonmail-search",
  "moonmail-store",
  "open",
@@ -9173,18 +9196,6 @@ dependencies = [
  "url",
  "uuid",
  "x509-parser",
-]
-
-[[package]]
-name = "moonmail-render"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "cc",
- "image",
- "percent-encoding",
- "thiserror 2.0.21",
- "url",
 ]
 
 [[package]]

@@ -57,6 +57,17 @@ providers without changing WIT (see
 `moonframe_providers::desktop::review` adds
 [reviewed layout edits with undo](desktop-commands.md#reviewed-layout-edits-and-undo).
 
+## HTML without a browser
+
+[moonframe-html](../crates/moonframe-html/README.md) lays untrusted HTML and
+CSS out with litehtml into a flat display list, off the UI thread, with no
+scripts, no network, no external stylesheets and bounded memory; it has no
+GUI dependency, so a server can use it too. Images come only from inline
+`data:` URIs and the `Resources` the host supplies, under a `LoadPolicy`.
+[moonframe-html-view](../crates/moonframe-html-view/README.md) is its GPUI
+view (`HtmlView`): painting, selection, copy, theme colors, and link clicks
+reported as events for the host to open. Moonmail's reader is built on both.
+
 ## The dependency
 
 ```toml
