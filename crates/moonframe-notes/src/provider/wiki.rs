@@ -37,7 +37,7 @@
 use {
     super::session::VaultSession,
     crate::{
-        Actor, Error, History, Index, Saved, proposals,
+        Actor, Error, History, Saved, proposals,
         wiki::{self, Touched},
     },
     serde::{Deserialize, Serialize},
@@ -51,6 +51,9 @@ use {
 
 #[cfg(test)]
 mod tests;
+mod view;
+
+pub(super) use view::view;
 
 /// Where the runs are kept, in the vault's own folder (not synced by git).
 const RUNS: &str = ".commonplace/wiki/runs.json";
@@ -88,6 +91,12 @@ pub(super) struct Proposed {
     pub new: bool,
     #[serde(default)]
     pub applied: bool,
+    /// Once applied: the commit before the accept that applied it, and that
+    /// accept's own, which undo puts it back between.
+    #[serde(default)]
+    pub parent: Option<String>,
+    #[serde(default)]
+    pub commit: Option<String>,
 }
 
 /// One run of the loop.
@@ -130,10 +139,22 @@ fn load(root: &Path) -> Vec<Run> {
 }
 
 fn save(root: &Path, runs: &mut Vec<Run>) -> Result<(), Error> {
-    if runs.len() > MAX_RUNS {
-        let extra = runs.len() - MAX_RUNS;
-        runs.drain(..extra);
+    // The oldest decided runs go first: one still waiting on the person
+    // stays reachable however many come after it.
+    while runs.len() > MAX_RUNS {
+        let Some(at) = runs
+            .iter()
+            .position(|run| !matches!(run.status.as_str(), "review" | "running"))
+        else {
+            break;
+        };
+        runs.remove(at);
     }
+    store(root, runs)
+}
+
+/// Writes the runs as they are, none dropped.
+fn store(root: &Path, runs: &[Run]) -> Result<(), Error> {
     let file = root.join(RUNS);
     if let Some(folder) = file.parent() {
         fs::create_dir_all(folder)?;
@@ -293,7 +314,7 @@ fn pending(vault: &VaultSession, id: &str) -> Result<Vec<Proposed>, Error> {
             id: proposal.id,
             path: proposal.path,
             new: proposal.base.is_none(),
-            applied: false,
+            ..Proposed::default()
         })
         .collect())
 }
@@ -335,7 +356,7 @@ fn settle(
             if let Some(reason) = refused {
                 // Back as it was; what the agent wrote waits for the person.
                 vault.write_unrecorded(&path, before, None)?;
-                if let Some(after) = after {
+                let kept = if let Some(after) = after {
                     proposals::propose_at(
                         vault.root(),
                         &path,
@@ -345,8 +366,12 @@ fn settle(
                         BY,
                         Some(id),
                     )?;
-                }
-                warnings.push(format!("{path}: kept as a proposal, {reason}"));
+                    "kept as a proposal"
+                } else {
+                    // Only a person deletes a page they hold writing in.
+                    "the agent deleted it; put back, since only you delete it"
+                };
+                warnings.push(format!("{path}: {kept}, {reason}"));
                 continue;
             }
         }
@@ -373,9 +398,9 @@ fn finish(
     abandon: bool,
     today: &str,
 ) -> Result<Value, Error> {
-    let run = runs
-        .iter_mut()
-        .find(|run| run.id == id && run.status == "running")
+    let at = runs
+        .iter()
+        .position(|run| run.id == id && run.status == "running")
         .ok_or_else(|| Error::Invalid(format!("no wiki run {id} going")))?;
     // What a person changed elsewhere meanwhile (log.md, their notes) is
     // theirs, recorded before the run's commit can take it in.
@@ -383,25 +408,25 @@ fn finish(
     let head = history(vault)?.head_oid()?;
     let mut warnings = Vec::new();
     let mut pages = settle(vault, id, &head, &mut warnings)?;
+    let message = wiki::commit_message(&runs[at].op, &runs[at].title);
     // A run cut short leaves its drafts unproposed.
     if !abandon {
-        let reason = format!(
-            "Drafted by the run {}",
-            wiki::commit_message(&run.op, &run.title)
-        );
-        propose_drafts(vault, id, &run.start, &reason, &mut warnings)?;
+        let reason = format!("Drafted by the run {message}");
+        propose_drafts(vault, id, &runs[at].start, &reason, &mut warnings)?;
     }
     forget_drafts(vault, id);
     let proposals = pending(vault, id)?;
     let changed = pages.iter().any(|page| page.path != "log.md") || !proposals.is_empty();
-    if !changed && (abandon || run.op == "query") {
-        run.status = "dropped".to_string();
+    // What it tried and was refused (a page it deleted) is shown too.
+    let noted = changed || !warnings.is_empty();
+    if !noted && (abandon || runs[at].op == "query") {
+        runs[at].status = "dropped".to_string();
         return Ok(json!({ "dropped": true, "run": id }));
     }
     let mut proposed: Vec<String> = proposals.iter().map(|p| p.path.clone()).collect();
     proposed.sort();
     proposed.dedup();
-    let entry = wiki::log_entry(today, &run.op, &run.title, &pages, &proposed);
+    let entry = wiki::log_entry(today, &runs[at].op, &runs[at].title, &pages, &proposed);
     let log = read(vault, "log.md")?;
     vault.write_unrecorded(
         "log.md",
@@ -419,18 +444,19 @@ fn finish(
             .to_string(),
         });
     }
-    let paths: Vec<&str> = pages.iter().map(|page| page.path.as_str()).collect();
-    run.commit = vault.commit_run(
-        &paths,
-        Actor::Assistant,
-        &wiki::commit_message(&run.op, &run.title),
-    )?;
+    let run = &mut runs[at];
     run.parent = head;
     run.pages = pages;
     run.proposals = proposals;
     run.entry = entry;
     run.warnings = warnings;
-    run.status = if changed {
+    // Recorded, still going, before the commit: should the app quit between
+    // the two, salvage finds the commit is the run's and keeps its review.
+    store(vault.root(), runs)?;
+    let run = &mut runs[at];
+    let paths: Vec<&str> = run.pages.iter().map(|page| page.path.as_str()).collect();
+    run.commit = vault.commit_run(&paths, Actor::Assistant, &message)?;
+    run.status = if noted {
         "review"
     } else {
         "accepted"
@@ -469,6 +495,9 @@ fn salvage(vault: &VaultSession, runs: &mut [Run], id: &str, why: &str) -> Resul
         return Ok(());
     };
     forget_drafts(vault, id);
+    if !run.entry.is_empty() && finished(vault, run)? {
+        return Ok(());
+    }
     // Held while it works, so the sweep takes only the person's changes;
     // released once the run is recorded, and kept should that fail.
     vault.hold_wiki(true);
@@ -498,6 +527,47 @@ fn salvage(vault: &VaultSession, runs: &mut [Run], id: &str, why: &str) -> Resul
     run.warnings.extend(warnings);
     vault.hold_wiki(false);
     Ok(())
+}
+
+/// For a run `finish` recorded but did not mark done: whether its commit
+/// was made (the newest commit changes just its pages), and then marks it
+/// for review. When not, its log entry goes, as a cut-short run leaves none.
+fn finished(vault: &VaultSession, run: &mut Run) -> Result<bool, Error> {
+    let history = history(vault)?;
+    let head = history.head_oid()?;
+    if let Some(oid) = &head
+        && head != run.parent
+    {
+        let mut made: Vec<String> = history
+            .changes(oid)?
+            .into_iter()
+            .map(|change| change.path)
+            .collect();
+        let mut meant: Vec<String> = run.pages.iter().map(|page| page.path.clone()).collect();
+        made.sort();
+        meant.sort();
+        if made == meant {
+            run.commit = head;
+            let changed = run.pages.iter().any(|page| page.path != "log.md")
+                || !run.proposals.is_empty()
+                || !run.warnings.is_empty();
+            run.status = if changed {
+                "review"
+            } else {
+                "accepted"
+            }
+            .to_string();
+            return Ok(true);
+        }
+    }
+    if let Some(log) = read(vault, "log.md")?
+        && let Some(without) = wiki::remove_log_entry(&log, &run.entry)
+    {
+        vault.write_unrecorded("log.md", &without, None)?;
+    }
+    run.entry.clear();
+    run.warnings.clear();
+    Ok(false)
 }
 
 /// Turns the pages the agent drafted under the run's folder into proposals
@@ -588,12 +658,12 @@ fn file_back(
         plain.as_str()
     };
     let index = read(vault, "index.md")?;
-    let listed = wiki::index_with(
-        index.as_deref().unwrap_or(""),
-        "Answers",
-        wiki::title_for(question).as_str(),
-        first_line,
-    );
+    // Listed by the name it got, `Question 2` when the first is taken.
+    let name = path
+        .strip_prefix("wiki/")
+        .and_then(|rest| rest.strip_suffix(".md"))
+        .unwrap_or(&title);
+    let listed = wiki::index_with(index.as_deref().unwrap_or(""), "Answers", name, first_line);
     vault.write_unrecorded("index.md", &listed, None)?;
     let mut pages = vec![
         Touched {
@@ -653,7 +723,8 @@ fn file_back(
 
 /// Applies the proposals of run `id` that are in `reviewed` (those the
 /// person saw), oldest first, each as their edit merged with what changed in
-/// the page since; stops at the first that fails, which waits with the rest.
+/// the page since. The first that fails stops it, and the run stays for
+/// review with it and the rest waiting, to accept again once that is fixed.
 fn accept(
     vault: &VaultSession,
     runs: &mut [Run],
@@ -661,13 +732,26 @@ fn accept(
     reviewed: &[&str],
 ) -> Result<Value, Error> {
     let run = find(runs, id, "review")?;
-    run.accept_parent = history(vault)?.head_oid()?;
+    if vault.wiki_held() {
+        return Err(Error::Invalid(
+            "a wiki run is going; decide this one once it ends".to_string(),
+        ));
+    }
+    // What a person changed elsewhere is recorded first, so undo puts back
+    // their text and not an older one.
+    vault.absorb_external()?;
+    let parent = history(vault)?.head_oid()?;
+    if run.accept_parent.is_none() {
+        run.accept_parent = parent.clone();
+    }
     let message = format!("Accept {}", wiki::commit_message(&run.op, &run.title));
+    let mut applied: Vec<String> = Vec::new();
+    let mut failed = false;
     for (file, proposal) in proposals::proposal_files(vault.root(), Some(id))? {
         if !reviewed.contains(&proposal.id.as_str()) {
             continue;
         }
-        let applied = match &proposal.base {
+        let done = match &proposal.base {
             None if vault.root().join(&proposal.path).exists() => {
                 Err(Error::Exists(proposal.path.clone()))
             },
@@ -688,7 +772,7 @@ fn accept(
                     _ => None,
                 }),
         };
-        match applied {
+        match done {
             Ok(copy) => {
                 proposals::remove(&file)?;
                 if let Some(copy) = copy {
@@ -697,22 +781,30 @@ fn accept(
                         proposal.path
                     ));
                 }
-                let done = run.proposals.iter_mut().find(|p| p.id == proposal.id);
-                if let Some(done) = done {
-                    done.applied = true;
-                }
+                applied.push(proposal.id);
             },
             Err(error) => {
                 run.warnings.push(format!(
-                    "{}: not applied ({error}); it and the rest wait as proposals",
+                    "{}: not applied ({error}); it and the rest wait for you to accept again",
                     proposal.path
                 ));
+                failed = true;
                 break;
             },
         }
     }
-    run.accepted = history(vault)?.head_oid()?;
-    run.status = "accepted".to_string();
+    let head = history(vault)?.head_oid()?;
+    for proposal in run.proposals.iter_mut() {
+        if applied.contains(&proposal.id) {
+            proposal.applied = true;
+            proposal.parent = parent.clone();
+            proposal.commit = head.clone();
+        }
+    }
+    run.accepted = head;
+    if !failed {
+        run.status = "accepted".to_string();
+    }
     Ok(json!({ "record": summary(run), "warnings": run.warnings }))
 }
 
@@ -767,12 +859,12 @@ fn take_back(
     // accepted; then the run's own pages, as they were before it.
     let mut theirs: Vec<String> = Vec::new();
     for proposal in run.proposals.iter().filter(|proposal| proposal.applied) {
-        revert(
-            &mut theirs,
-            &proposal.path,
-            &run.accepted,
-            &run.accept_parent,
-        )?;
+        let (commit, parent) = if proposal.commit.is_some() {
+            (&proposal.commit, &proposal.parent)
+        } else {
+            (&run.accepted, &run.accept_parent)
+        };
+        revert(&mut theirs, &proposal.path, commit, parent)?;
     }
     let mut touched: Vec<String> = Vec::new();
     for page in run.pages.iter().filter(|page| page.path != "log.md") {
@@ -832,94 +924,4 @@ fn summary(run: &Run) -> Value {
         "proposals": run.proposals,
         "warnings": run.warnings,
     })
-}
-
-/// The `wiki-runs`, `wiki-run` and `lint` views.
-pub(super) fn view(
-    root: &Path,
-    index: &Index,
-    history: Option<&History>,
-    kind: &str,
-    query: &Value,
-    today: &str,
-) -> Result<Value, Error> {
-    match kind {
-        "wiki-runs" => {
-            let runs = load(root);
-            let rows: Vec<Value> = runs
-                .iter()
-                .rev()
-                .filter(|run| run.status != "dropped")
-                .map(summary)
-                .collect();
-            Ok(json!({ "rows": rows }))
-        },
-        "wiki-run" => {
-            let id = text(query, "run");
-            let runs = load(root);
-            let Some(run) = runs.iter().find(|run| run.id == id) else {
-                return Ok(json!({ "run": id, "missing": true }));
-            };
-            let mut out = summary(run);
-            let at = |oid: &Option<String>, path: &str| -> String {
-                oid.as_ref()
-                    .and_then(|oid| history?.read(oid, path).ok().flatten())
-                    .unwrap_or_default()
-            };
-            let pages: Vec<Value> = run
-                .pages
-                .iter()
-                .map(|page| json!({ "path": page.path, "change": page.change, "diff": wiki::diff(&at(&run.parent, &page.path), &at(&run.commit, &page.path)) }))
-                .collect();
-            let waiting = proposals::proposal_files(root, Some(id)).unwrap_or_default();
-            let proposals: Vec<Value> = run
-                .proposals
-                .iter()
-                .map(|p| {
-                    let text = waiting.iter().map(|(_, w)| w).find(|w| w.id == p.id);
-                    let diff = match text {
-                        Some(w) if !p.applied => {
-                            wiki::diff(w.base.as_deref().unwrap_or(""), &w.text)
-                        },
-                        _ if p.applied => wiki::diff(
-                            &at(&run.accept_parent, &p.path),
-                            &at(&run.accepted, &p.path),
-                        ),
-                        _ => Vec::new(),
-                    };
-                    json!({ "id": p.id, "path": p.path, "applied": p.applied, "new": p.new, "diff": diff })
-                })
-                .collect();
-            out["pages"] = json!(pages);
-            out["proposals"] = json!(proposals);
-            Ok(out)
-        },
-        _ => lint(index, today),
-    }
-}
-
-/// What the engine finds wrong with the wiki without an agent.
-fn lint(index: &Index, today: &str) -> Result<Value, Error> {
-    let mut unsourced = Vec::new();
-    let mut stale = Vec::new();
-    for page in index.provenance("wiki", 2_000)? {
-        let row = json!({ "path": page.path, "title": page.title, "checked": page.checked });
-        if !page.sourced && unsourced.len() < LINT_ROWS {
-            unsourced.push(row.clone());
-        }
-        let old = page
-            .checked
-            .as_deref()
-            .is_none_or(|day| wiki::stale(day, today));
-        if old && stale.len() < LINT_ROWS {
-            stale.push(row);
-        }
-    }
-    Ok(json!({
-        "orphans": index.orphans("wiki", LINT_ROWS)?,
-        "unresolved": index.unresolved(LINT_ROWS)?,
-        "unsourced": unsourced,
-        "stale": stale,
-        "stale_days": wiki::STALE_DAYS,
-    }))
 }

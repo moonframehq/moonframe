@@ -151,6 +151,8 @@ impl VaultSession {
     /// what a person wrote; a person's own change always passes.
     fn guard(&self, path: &str, after: &str, base: Option<&str>) -> Result<(), Error> {
         #[cfg(feature = "history")]
+        self.not_held(path)?;
+        #[cfg(feature = "history")]
         if !self.actor().is_human() {
             let Some((before, locks)) = self.judged(path)? else {
                 return Ok(());
@@ -163,6 +165,31 @@ impl VaultSession {
             return locks.check_edit(path, &before, after);
         }
         let _ = (path, after, base);
+        Ok(())
+    }
+
+    /// Refuses a save of `path` while a wiki run writes it: the save would
+    /// commit the agent's unfinished text as the saver's, out of the run's
+    /// review.
+    #[cfg(feature = "history")]
+    fn not_held(&self, path: &str) -> Result<(), Error> {
+        if self.held.get() && crate::wiki::agent_writes(path) {
+            return Err(Error::Locked(format!(
+                "a wiki run is writing {path}; save it once the run ends"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Refuses a rename while a wiki run writes: it rewrites links in any
+    /// note, the run's pages among them.
+    #[cfg(feature = "history")]
+    fn not_renaming(&self) -> Result<(), Error> {
+        if self.held.get() {
+            return Err(Error::Locked(
+                "a wiki run is going; rename once it ends".to_string(),
+            ));
+        }
         Ok(())
     }
 
@@ -266,6 +293,7 @@ impl VaultSession {
         message: &str,
     ) -> Result<Saved, Error> {
         vault_file(&self.root, path)?;
+        self.not_held(path)?;
         let saved = write::save(&self.root, &self.journal, path, text, base, stamp)?;
         let mut dirty = vec![path.to_string()];
         if let Saved::Conflict { copy, .. } = &saved {
@@ -302,6 +330,7 @@ impl VaultSession {
         text: &str,
         actor: crate::Actor,
     ) -> Result<String, Error> {
+        self.not_held(path)?;
         let written = create_note_file(&self.root, &self.journal, path, text)?;
         self.refresh_paths_high("create_refresh", &[path.to_string()])?;
         if let Some(history) = &self.history {
@@ -331,6 +360,8 @@ impl VaultSession {
     pub(super) fn rename(&self, from: &str, to: &str) -> Result<Renamed, Error> {
         // An agent moves only notes it wrote all of; links to the note are
         // rewritten in a commit marked as a move, so no one's text changes hands.
+        #[cfg(feature = "history")]
+        self.not_renaming()?;
         #[cfg(feature = "history")]
         if !self.actor().is_human() {
             vault_file(&self.root, from)?;
@@ -442,6 +473,8 @@ impl VaultSession {
         old_heading: &str,
         new_heading: &str,
     ) -> Result<SectionRenamed, Error> {
+        #[cfg(feature = "history")]
+        self.not_renaming()?;
         #[cfg(feature = "history")]
         if !self.actor().is_human() {
             vault_file(&self.root, path)?;

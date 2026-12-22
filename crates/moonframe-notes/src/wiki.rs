@@ -14,8 +14,9 @@ use {
 /// Days after which a wiki page's `checked:` date counts as stale.
 pub const STALE_DAYS: i64 = 90;
 
-/// Most lines a page's diff shows; the rest is summed up.
-const MAX_DIFF_LINES: usize = 400;
+/// Most lines a page's diff shows at first; the review asks for the rest
+/// before it lets a run be accepted.
+pub const MAX_DIFF_LINES: usize = 400;
 
 /// Unchanged lines kept around each change in a diff.
 const CONTEXT: usize = 2;
@@ -377,6 +378,12 @@ pub struct Line {
 /// What changed from `before` to `after`, line by line, with [`CONTEXT`]
 /// unchanged lines around each change and at most [`MAX_DIFF_LINES`].
 pub fn diff(before: &str, after: &str) -> Vec<Line> {
+    diff_upto(before, after, MAX_DIFF_LINES)
+}
+
+/// [`diff`], at most `max` lines; past that, one `more` line says how many
+/// were left out.
+pub fn diff_upto(before: &str, after: &str, max: usize) -> Vec<Line> {
     let text = TextDiff::from_lines(before, after);
     let all: Vec<(ChangeTag, String)> = text
         .iter_all_changes()
@@ -397,10 +404,10 @@ pub fn diff(before: &str, after: &str) -> Vec<Line> {
     let mut out = Vec::new();
     let mut skipped = 0;
     for (at, (tag, line)) in all.iter().enumerate() {
-        if out.len() >= MAX_DIFF_LINES {
+        if out.len() >= max {
             let rest = all.len() - at;
             out.push(Line {
-                tag: "skip",
+                tag: "more",
                 line: format!("{rest} more lines"),
             });
             return out;

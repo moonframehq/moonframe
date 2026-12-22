@@ -29,8 +29,12 @@ type State = {
 	checking: boolean?,
 	-- A question's answer, to read and file back.
 	answer: { question: string, text: string }?,
-	-- The run shown in the review dialog.
+	-- The run shown in the review dialog, and whether its diffs are asked
+	-- for whole (each is cut at 400 lines until then).
 	review: string?,
+	full_review: boolean?,
+	-- Every run listed, not only the newest.
+	all_runs: boolean?,
 	-- The vault and today, as the notes provider last said (an update has
 	-- no `app`).
 	vault: string?,
@@ -84,7 +88,7 @@ local function watches(state: State, again: boolean?): { any }
 		{ to = "provider:notes", msg = { watch = { id = "raw", kind = "list", folder = "raw", limit = 200 } } },
 	}
 	if state.review then
-		table.insert(sends, { to = "provider:notes", msg = { watch = { id = "review", kind = "wiki-run", run = state.review } } })
+		table.insert(sends, { to = "provider:notes", msg = { watch = { id = "review", kind = "wiki-run", run = state.review, full = state.full_review == true } } })
 	end
 	if again then
 		for _, send in sends do
@@ -143,7 +147,12 @@ local function hunks(lines: { any }): { any }
 	local current: any = { lines = {} }
 	local old, new = 1, 1
 	for _, line in lines do
-		if line.tag == "skip" then
+		if line.tag == "more" then
+			if #current.lines > 0 then
+				table.insert(out, current)
+			end
+			current = { header = `… {line.line}, not shown`, lines = {} }
+		elseif line.tag == "skip" then
 			if #current.lines > 0 then
 				table.insert(out, current)
 			end
@@ -216,10 +225,11 @@ local function finish(state: State, abandon: boolean?)
 	return state, { { to = "provider:notes", msg = { wiki = { finish = run.wiki, abandon = abandon }, id = "wiki-finish" } } }
 end
 
-local function open_review(state: State, id: string)
+local function open_review(state: State, id: string, full: boolean?)
 	state.review = id
+	state.full_review = full == true
 	state.views.review = nil
-	return state, { { to = "provider:notes", msg = { watch = { id = "review", kind = "wiki-run", run = id }, again = true } } }
+	return state, { { to = "provider:notes", msg = { watch = { id = "review", kind = "wiki-run", run = id, full = full == true }, again = true } } }
 end
 
 local function section(label: string, empty: string, rows: { Element }): Element
@@ -239,11 +249,15 @@ end
 
 local STATUS_TONE = { review = "warning", accepted = "success", rejected = "muted", undone = "muted", interrupted = "danger" }
 
+local RUNS_SHOWN = 6
+
 local function runs_list(state: State): { Element }
 	local rows: { Element } = {}
-	for index, run in (state.views.runs or {}).rows or {} do
-		if index > 6 then
-			break
+	local all = (state.views.runs or {}).rows or {}
+	for index, run in all do
+		-- The newest few, and any still waiting on the person.
+		if index > RUNS_SHOWN and not state.all_runs and run.status ~= "review" then
+			continue
 		end
 		table.insert(
 			rows,
@@ -257,6 +271,13 @@ local function runs_list(state: State): { Element }
 				ui.badge { run.status, tone = (STATUS_TONE[run.status] or "muted") :: any },
 			}
 		)
+	end
+	if #all > RUNS_SHOWN then
+		table.insert(rows, ui.row {
+			class = "ref",
+			msg = "all-runs",
+			ui.text { if state.all_runs then "Show fewer" else `Show all {#all} runs`, class = "muted small" },
+		})
 	end
 	return rows
 end
@@ -352,8 +373,22 @@ local function review_dialog(state: State): Element
 	elseif not run.id then
 		table.insert(body, ui.text { "Loading…", class = "muted small" })
 	end
+	local cut = false
+	for _, list in { run.pages or {}, run.proposals or {} } do
+		for _, item in list do
+			cut = cut or item.truncated == true
+		end
+	end
 	local buttons: { any } = { { label = "Close", msg = "close-review", variant = "ghost" } }
-	if run.status == "review" then
+	if run.status == "review" and cut then
+		-- Accepting what the person could not see is not offered: the rest
+		-- of each long diff comes first.
+		buttons = {
+			{ label = "Reject run", msg = { reject = run.id }, variant = "danger" },
+			{ label = "Close", msg = "close-review", variant = "ghost" },
+			{ label = "Show the whole diff to accept", msg = { full_review = run.id }, variant = "primary" },
+		}
+	elseif run.status == "review" then
 		buttons = {
 			{ label = "Reject run", msg = { reject = run.id }, variant = "danger" },
 			{ label = "Close", msg = "close-review", variant = "ghost" },
@@ -424,8 +459,12 @@ return mod {
 		elseif msg == "file-back" and state.answer then
 			local answer = state.answer :: any
 			return state, { { to = "provider:notes", msg = { wiki = { file_back = { question = answer.question, answer = answer.text } }, id = "wiki-file-back" } } }
+		elseif msg == "all-runs" then
+			state.all_runs = not state.all_runs
+			return
 		elseif msg == "close-review" then
 			state.review = nil
+			state.full_review = nil
 			state.views.review = nil
 			return state, { { to = "provider:notes", msg = { unwatch = "review" } } }
 		elseif msg == "stop" and state.run and state.run.acp then
@@ -482,6 +521,8 @@ return mod {
 			return begin(state, "ingest", msg.ingest, {})
 		elseif msg.review then
 			return open_review(state, msg.review)
+		elseif msg.full_review then
+			return open_review(state, msg.full_review, true)
 		elseif msg.accept or msg.reject or msg.undo then
 			local verb = if msg.accept then "accept" elseif msg.reject then "reject" else "undo"
 			return state, { { to = "provider:notes", msg = { wiki = { [verb] = msg[verb], reviewed = msg.reviewed }, id = "wiki-decide" } } }

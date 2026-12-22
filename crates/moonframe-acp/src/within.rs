@@ -104,7 +104,9 @@ impl Within {
     }
 
     /// `path` from the run's folder with links followed (a file being made
-    /// goes by its nearest folder that exists); None with a `..`.
+    /// goes by its nearest folder that exists); None with a `..`, or where a
+    /// link points nowhere, since writing through it would make its target
+    /// wherever that is.
     fn place(&self, path: &Path) -> Option<PathBuf> {
         if path
             .components()
@@ -113,14 +115,16 @@ impl Within {
             return None;
         }
         let path = self.root.join(path);
-        Some(
-            path.ancestors()
-                .find_map(|folder| {
-                    let rest = path.strip_prefix(folder).ok()?;
-                    Some(folder.canonicalize().ok()?.join(rest))
-                })
-                .unwrap_or(path),
-        )
+        for folder in path.ancestors() {
+            let rest = path.strip_prefix(folder).ok()?;
+            match folder.canonicalize() {
+                Ok(real) => return Some(real.join(rest)),
+                // Something is there (a dangling link) but leads nowhere.
+                Err(_) if folder.symlink_metadata().is_ok() => return None,
+                Err(_) => {},
+            }
+        }
+        Some(path)
     }
 }
 
@@ -172,6 +176,21 @@ mod tests {
         std::os::unix::fs::symlink(dir.path().join("notes"), dir.path().join("wiki/sneak"))
             .unwrap();
         assert!(!within.writes(Path::new("wiki/sneak/Mine.md")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_nowhere_is_not_a_new_file() {
+        let (dir, within) = vault();
+        let outside = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("made.md"),
+            dir.path().join("wiki/Page.md"),
+        )
+        .unwrap();
+        assert!(!within.writes(Path::new("wiki/Page.md")));
+        assert!(!within.reads(Path::new("wiki/Page.md")));
+        assert!(within.writes(Path::new("wiki/Other.md")));
     }
 
     #[test]

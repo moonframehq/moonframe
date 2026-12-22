@@ -13,6 +13,8 @@ use {
     std::{fs, path::Path},
 };
 
+mod review;
+
 const DAY: &str = "2026-12-21";
 
 fn start(root: &Path) -> (Provider, Handle, Seen) {
