@@ -313,6 +313,21 @@ impl Provider {
         }
     }
 
+    /// Select the parked session whose server's id is `server`, if any.
+    pub(crate) fn select_parked(&mut self, server: &str) -> Option<Result<String, Failure>> {
+        // As for any switch: a sign-in under way would switch again.
+        if self.connecting() {
+            return Some(Err(invalid("Wait for the sign-in to finish")));
+        }
+        let url = self
+            .servers
+            .parked
+            .keys()
+            .find(|url| id(url) == server)?
+            .clone();
+        Some(self.switch_to(&url, None))
+    }
+
     fn switch_to(&mut self, url: &str, login: Option<Login>) -> Result<String, Failure> {
         let current = self.client.as_ref().map_or("", Client::url).to_owned();
         if current != url
@@ -321,6 +336,7 @@ impl Provider {
         {
             return Err(invalid("Close a server session first"));
         }
+        let desktop = self.desktop.handle();
         let mut next = if current == url {
             Box::new(std::mem::take(self))
         } else if let Some(session) = self.servers.parked.remove(url) {
@@ -345,6 +361,7 @@ impl Provider {
             next.version = login.version;
             next.data.apply(&login.initial);
             next.automation.observe(&next.data, &login.initial);
+            next.desktop.observe(&next.data, &login.initial);
             next.choice = crate::Choice::default();
             next.checked.clear();
             next.details = None;
@@ -404,6 +421,7 @@ impl Provider {
             }
         }
         *self = *next;
+        self.desktop.select(desktop);
         self.password = None;
         self.last = None;
         Ok("Server selected".into())

@@ -33,6 +33,7 @@ username = "admin"
 # mod could make it send). `shell` is the menus'.
 writers = [
   "automation",
+  "desktop",
   "details",
   "filters",
   "fixes",

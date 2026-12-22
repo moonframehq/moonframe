@@ -35,6 +35,8 @@
 //! - `selected.general`, `peers`, `pieces`, `sources` and `journal`, and
 //!   banning and adding peers and web seeds: see `details.rs`
 //!
+//! - `desktop`: Quiet mode, and on the Automation page the schedule, watch
+//!   folders, notifications and programs (see `desktop.rs`)
 //! - `settings`: the settings window's, while it is open (see settings.rs)
 //! - `fixes`: what to fix, a count always and the list while its page
 //!   shows (see `fixes.rs`)
@@ -77,6 +79,7 @@ mod actions;
 mod automation;
 mod built;
 mod creator;
+mod desktop;
 mod details;
 mod dispatch;
 mod fixes;
@@ -141,6 +144,7 @@ pub fn native() -> Box<dyn Native> {
 struct Provider {
     servers: servers::Servers,
     automation: automation::Automation,
+    desktop: desktop::Desktop,
     fixes: fixes::Fixes,
     feed_url: String,
     client: Option<Client>,
@@ -221,6 +225,7 @@ impl Provider {
         self.import_step();
         self.enforce_share_limits();
         self.automate();
+        self.desktop_step();
         self.fixes_step();
         #[cfg(feature = "native")]
         if let Some(Client::Native(engine)) = &mut self.client {
@@ -262,6 +267,7 @@ impl Provider {
             let answer = client.get_json(&format!("sync/maindata?rid={}", self.data.rid))?;
             self.data.apply(&answer);
             self.automation.observe(&self.data, &answer);
+            self.desktop.observe(&self.data, &answer);
             self.checked
                 .retain(|hash| self.data.torrents.contains_key(hash));
             if let Err(failure) = self.fetch_details() {
@@ -446,6 +452,7 @@ impl Native for Provider {
             host.send("automation", Data::String("reset".into()));
         }
         self.step();
+        self.desktop_tick(host);
         self.stats.attach(host);
         self.background_notices();
         self.publish(host);
@@ -482,6 +489,10 @@ impl Native for Provider {
                 "Selection changed".into(),
                 "Review the selected torrents and try again.".into(),
             );
+            self.publish(host);
+            return;
+        }
+        if self.receive_desktop(host, &message) {
             self.publish(host);
             return;
         }

@@ -95,6 +95,7 @@ return mod<<{ draft: any }>> {
 		for _, line in page.recent or {} do
 			table.insert(list, ui.text { tostring(line), truncate = true, tooltip = tostring(line) })
 		end
+		table.insert(list, ui.mount "desktop")
 		return ui.row { grow = true, gap = "none", ui.column(list), ui.divider(), editor(state.draft) }
 	end,
 }

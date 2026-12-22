@@ -7,6 +7,7 @@
 //! It announces as `-RT0100-` (Riptide 0.1.0.0), never as another client.
 
 // keep-sorted start
+mod automation;
 mod delta;
 mod details;
 mod feeds;
@@ -49,6 +50,7 @@ const FILTER_RETRY: Duration = Duration::from_secs(30);
 const RESUME: Duration = Duration::from_secs(60);
 
 pub(crate) struct Native {
+    automation: automation::Automation,
     feeds: feeds::Feeds,
     options: options::Options,
     engine: Engine,
@@ -81,6 +83,7 @@ impl Native {
         let options = options::Options::load(folder);
         let engine = Engine::start(&settings(&store, &options, &folder.join("resume")), dormant)?;
         let mut native = Self {
+            automation: automation::Automation::open(folder.join("automation.json")),
             feeds: feeds::Feeds::open(folder.join("rss.json"))?,
             first_last_due: options.first_last(),
             options,
@@ -161,6 +164,7 @@ impl Native {
             self.filter();
         }
         self.problems.extend(self.engine.poll());
+        self.run_schedule();
         let excess = self.problems.len().saturating_sub(20);
         self.problems.drain(..excess);
         if self.saved_at.elapsed() >= RESUME {

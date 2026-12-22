@@ -28,6 +28,7 @@ pub(super) fn set(native: &mut Native, form: &Form) -> Result<String, Failure> {
     {
         native.feeds.configure(&preferences)?;
     }
+    native.automation.configure(&preferences)?;
     native.options.set_preferences(&preferences);
     native.set_preferences(&preferences);
     Ok(String::new())
@@ -69,6 +70,7 @@ impl Native {
         // The queue and the global share limits (native/options.rs).
         if let Some(map) = all.as_object_mut() {
             map.extend(self.options.preferences().clone());
+            map.extend(self.automation.preferences().clone());
             if let Value::Object(tuning) = self.store.tuning.json() {
                 map.extend(tuning);
             }

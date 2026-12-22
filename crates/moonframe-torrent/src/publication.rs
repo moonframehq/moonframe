@@ -104,6 +104,7 @@ impl Provider {
             "rss": if self.choice.page=="rss"{&self.rss}else{&Value::Null},
             "servers": if self.choice.page=="servers" {self.server_page()}else{Value::Null},
             "automation": if self.choice.page=="automation" {self.automation.page()}else{Value::Null},
+            "desktop": self.desktop_json(),
             "statistics": self.stats_page(),
             "acted": { "seq": self.acted.0, "kind": self.acted.1 },
             "fixes": self.fixes.json(self.choice.page == "fixes"),
