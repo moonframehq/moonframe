@@ -416,3 +416,40 @@ fn undo_of_a_page_the_run_wrote_and_proposed_leaves_it_the_assistants() {
     let claim = "Twin-lens reflex cameras since 1929 ([[raw/Rollei history]]).";
     assert!(!persons_line(&provider, &root, "wiki/Rollei.md", claim));
 }
+
+#[test]
+fn a_save_waiting_on_a_run_is_written_as_the_app_quits() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (mut provider, host, seen) = start(&root);
+    write(&root, "wiki/Rollei.md", PAGE);
+    wiki(
+        &mut provider,
+        &host,
+        &seen,
+        json!({ "begin": { "op": "lint", "title": "wiki" } }),
+    );
+    write(&root, "wiki/Other.md", PAGE);
+    let mine = format!("{PAGE}\nMy own line.\n");
+    ask(
+        &mut provider,
+        &host,
+        "wiki",
+        json!({ "save": { "path": "wiki/Rollei.md", "text": mine, "base": PAGE }, "id": "s" }),
+    );
+    thread::sleep(QUIET + Duration::from_millis(50));
+    provider.tick(&host);
+    let held = last(&seen, "wiki", |msg| msg["action"] == "save").unwrap();
+    assert_eq!(held["ok"], false, "{held}");
+
+    drop(provider);
+    assert_eq!(
+        fs::read_to_string(root.join("wiki/Rollei.md")).unwrap(),
+        mine
+    );
+    let history = crate::History::open_existing(&root).unwrap();
+    let log = history.log_all(2, None).unwrap();
+    assert_eq!(log[0].actor, Some(crate::Actor::You), "{log:?}");
+    assert_eq!(log[1].message.trim(), "lint: wiki (cut short)");
+    assert_eq!(log[1].actor, Some(crate::Actor::Assistant));
+}

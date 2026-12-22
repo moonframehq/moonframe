@@ -204,6 +204,15 @@ impl Drop for Provider {
         if self.pending.is_empty() {
             return;
         }
+        // A wiki run going holds saves of its pages: it is ended first, its
+        // writing committed as the assistant's for review, as the vault's
+        // next opening would, so the person's waiting edit lands as theirs.
+        #[cfg(feature = "history")]
+        if let Some(vault) = &self.vault
+            && vault.wiki_held()
+        {
+            super::wiki::recover(vault);
+        }
         for (_, answer) in self.write_pending(true) {
             if answer["ok"] != true {
                 tracing::error!(target: "commonplace", path = %answer["path"], error = %answer["error"], "an edit could not be written as the provider stopped");
