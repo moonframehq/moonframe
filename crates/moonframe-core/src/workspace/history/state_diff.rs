@@ -26,7 +26,10 @@ type Fingerprint = (u64, u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ObserveOutcome {
-    Changed,
+    /// Some changes can be observed even when the full count is unknown.
+    Changed {
+        count: Option<usize>,
+    },
     Unchanged,
     /// Comparison was truncated by the visit budget; equality cannot be proven.
     Unknown,
@@ -80,6 +83,10 @@ impl Default for StateDiffTracker {
 }
 
 impl StateDiffTracker {
+    pub(super) fn unseed(&mut self) {
+        self.snapshot = StateSnapshot::Unseeded;
+    }
+
     /// Capture an initial baseline fingerprint without counting it as a diff.
     pub(super) fn seed(&mut self, state: &Data) {
         self.snapshot = capture_snapshot(state);
@@ -126,7 +133,9 @@ impl StateDiffTracker {
                 self.overflow_changes += 1;
             }
         }
-        ObserveOutcome::Changed
+        ObserveOutcome::Changed {
+            count: (!incomplete).then_some(total_changed),
+        }
     }
 
     /// Top changed top-level state key names (sorted by count descending, then

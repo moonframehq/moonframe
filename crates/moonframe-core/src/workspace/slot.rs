@@ -24,7 +24,11 @@ impl Slot {
     }
 
     pub(crate) fn action_revision(&self, owner: &str) -> String {
-        let stamp = self.action_key.hash_one((owner, self.loads, self.draws));
+        self.revision_at(owner, self.loads, self.draws)
+    }
+
+    pub(super) fn revision_at(&self, owner: &str, loads: u64, draws: u64) -> String {
+        let stamp = self.action_key.hash_one((owner, loads, draws));
         format!("{stamp:016x}")
     }
 
@@ -216,10 +220,8 @@ impl Slot {
                 });
                 self.load_error = None;
                 self.update_error = lost;
-                if let Some(history) = &mut self.history
-                    && let Some(Ok(state)) = self.module.as_ref().map(Module::state)
-                {
-                    history.seed_state(&state);
+                if let Some(history) = &mut self.history {
+                    history.reloaded(self.module.as_ref().and_then(|m| m.state().ok()));
                 }
             },
             Err(error) => {
@@ -311,6 +313,13 @@ impl Slot {
         if let (Some(history), Some(started)) = (&mut self.history, started)
             && !matches!(&result, Ok((crate::module::ListRefresh::Unchanged, _)))
         {
+            history.chain.draw(
+                self.loads,
+                self.draws + 1,
+                &ViewCause::Rows,
+                result.is_ok(),
+                versions,
+            );
             history.record(
                 started,
                 ViewWork::Draw(ViewCause::Rows),
@@ -375,9 +384,12 @@ impl Slot {
         };
         if let Some(history) = &mut self.history
             && history.has_pending_updates()
-            && let Some(Ok(state)) = self.module.as_ref().map(Module::state)
         {
-            history.observe_state(&state);
+            if let Some(Ok(state)) = self.module.as_ref().map(Module::state) {
+                history.observe_state(&state);
+            } else {
+                history.lost_state();
+            }
         }
         let started = self.history.as_ref().map(|_| Instant::now());
         self.dirty = None;
@@ -445,6 +457,13 @@ impl Slot {
             },
         }
         if let (Some(history), Some(started)) = (&mut self.history, started) {
+            history.chain.draw(
+                self.loads,
+                self.draws,
+                &cause,
+                self.view_error.is_none(),
+                versions,
+            );
             history.record(
                 started,
                 ViewWork::Draw(cause.clone()),
