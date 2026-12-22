@@ -308,6 +308,10 @@ impl Provider {
 
     /// Select the parked session whose server's id is `server`, if any.
     pub(crate) fn select_parked(&mut self, server: &str) -> Option<Result<String, Failure>> {
+        // As for any switch: a sign-in under way would switch again.
+        if self.connecting() {
+            return Some(Err(invalid("Wait for the sign-in to finish")));
+        }
         let url = self
             .servers
             .parked
