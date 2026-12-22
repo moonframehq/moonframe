@@ -456,15 +456,25 @@ fn safe_relative(value: &str) -> Result<PathBuf> {
     Ok(path.to_path_buf())
 }
 
+/// `path` as the manifest names it: its parts between `/`, on Windows too,
+/// so a backup made on one system restores on another.
 fn relative_string(path: &Path) -> Result<String> {
-    let value = path
-        .to_str()
-        .context("Archive contains a non-UTF-8 path that cannot be backed up")?;
-    anyhow::ensure!(
-        !value.is_empty() && !value.starts_with('/') && !value.contains('\\'),
-        "Archive contains a non-portable path"
-    );
-    Ok(value.to_owned())
+    let mut value = String::new();
+    for part in path.components() {
+        let Component::Normal(part) = part else {
+            bail!("Archive contains a non-portable path");
+        };
+        let part = part
+            .to_str()
+            .context("Archive contains a non-UTF-8 path that cannot be backed up")?;
+        anyhow::ensure!(!part.contains('\\'), "Archive contains a non-portable path");
+        if !value.is_empty() {
+            value.push('/');
+        }
+        value.push_str(part);
+    }
+    anyhow::ensure!(!value.is_empty(), "Archive contains a non-portable path");
+    Ok(value)
 }
 
 fn validate_database(path: &Path) -> Result<()> {
@@ -680,6 +690,17 @@ mod tests {
         assert!(restore(&backup_path, &restored).is_err());
         assert!(!temp.path().join("outside").exists());
         assert!(!restored.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn manifest_paths_use_slashes_on_every_system() -> Result<()> {
+        let nested = Path::new("messages").join("a1").join("one.eml");
+        assert_eq!(relative_string(&nested)?, "messages/a1/one.eml");
+        assert_eq!(safe_relative("messages/a1/one.eml")?, nested);
+        for path in ["", "/a", "../a", "a/../b", "a//b", "a/./b", "a/", "a\\b"] {
+            assert!(safe_relative(path).is_err(), "{path:?}");
+        }
         Ok(())
     }
 
