@@ -250,6 +250,55 @@ fn streaming_emphasis_preserves_closed_marks_and_identifiers() {
     );
 }
 
+#[test]
+fn the_marks_of_an_agent_in_a_chat_read_as_markdown() {
+    for (text, drawn) in [
+        // Each word wraps by itself; the space between them grows too.
+        (
+            "Moonframe has :big[260 components], by file.",
+            r#"Moonframe has ![260](size:big+ "size") ![components](size:big "size"), by file."#,
+        ),
+        (
+            "Tests :huge[**pass**]",
+            r#"Tests ![pass](size:huge "size")"#,
+        ),
+        // Still being written, or running on to the next line.
+        ("About :big[26", r#"About ![26](size:big "size")"#),
+        (
+            "Now :big[one\ntwo] three",
+            "Now ![one](size:big \"size\")\n![two](size:big \"size\") three",
+        ),
+        (
+            "See :big[[the docs](https://a.b)]",
+            "See [the docs](https://a.b)",
+        ),
+        (
+            "::button[Open](https://a.b/c){expires=1h}",
+            "[Open](https://a.b/c)",
+        ),
+        ("Done.\n::confetti", "Done."),
+        ("Done.\n\n:::slam\nIt works.\n:::", "Done.\n\n\nIt works."),
+        (":::modal Look here\nNow.\n:::", "\n**Look here**\n\nNow."),
+    ] {
+        assert_eq!(chat_source(text), format!("{drawn} [](cursor:)"), "{text}");
+    }
+}
+
+#[test]
+fn other_text_with_colons_stays_as_written() {
+    for text in [
+        "`:big[260]` sets a word larger",
+        "http://localhost:big[260]",
+        "a :tiny[word] and std::collections::HashMap",
+        ":::warning\nCareful.\n:::",
+        "::unknown",
+    ] {
+        assert_eq!(chat_source(text), format!("{text} [](cursor:)"));
+    }
+    let code = "```md\n:big[260]\n::confetti\n```";
+    assert_eq!(chat_source(code), format!("{code}\n\n[](cursor:)"));
+}
+
 const LIGHTBOX: &str = r#"
 local lightbox = use "lightbox"
 return mod {
