@@ -294,7 +294,9 @@ impl ureq::unversioned::resolver::Resolver for Guarded {
         for address in found.iter() {
             if !self.local && nearby_ip(address.ip()) {
                 led_here = true;
-            } else if !self.ipv4_only || address.is_ipv4() {
+            } else if !self.ipv4_only || address.is_ipv4() || nearby_ip(address.ip()) {
+                // A nearby address never goes through the VPN: IPv6 is
+                // fine there, as for a local indexer at [::1].
                 kept.push(*address);
             }
         }
@@ -379,6 +381,25 @@ mod tests {
         }
         assert!(host_nearby("http://192.168.1.2:9696/api"));
         assert!(!host_nearby("https://indexer.example.com/api"));
+    }
+
+    #[test]
+    fn a_local_ipv6_indexer_is_asked_with_the_guard_on() {
+        use std::io::{Read as _, Write as _};
+        let Ok(listener) = std::net::TcpListener::bind("[::1]:0") else {
+            return; // No IPv6 loopback here.
+        };
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 1024];
+            let _ = stream.read(&mut request);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+        });
+        let guard = Some(vec!["utun9".to_owned()]);
+        let answer = get(&format!("http://[::1]:{port}/api"), &guard, true);
+        assert!(matches!(answer, Ok(Answer::Body(body)) if body == b"ok"));
+        server.join().unwrap();
     }
 
     #[test]

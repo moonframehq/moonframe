@@ -115,6 +115,9 @@ impl Log {
             && read.iter().find(|line| line.id >= kept.id) != Some(kept)
         {
             lines.clear();
+            // The new engine's lines may match the old ones' count and
+            // last id: the rows published from the old ones go too.
+            self.published.get_mut().take();
             return false;
         }
         lines.extend(read.into_iter().filter(|line| line.id > last));
@@ -352,10 +355,19 @@ mod tests {
         assert!(log.take(&json!([line(2, "c"), line(3, "d")])));
         assert_eq!(log.main.len(), 4);
         // Restarted with more lines than before: line 3 says something else.
+        let before = rows(&log);
         assert!(!log.take(&json!([line(3, "started again"), line(4, "e")])));
         assert!(log.main.is_empty());
         assert!(log.path().ends_with("last_known_id=-1"));
-        assert!(log.take(&json!([line(0, "x")])));
+        // The same count and last id as before, other lines: new rows.
+        assert!(log.take(&json!([
+            line(0, "w"),
+            line(1, "x"),
+            line(2, "y"),
+            line(3, "z")
+        ])));
+        assert_eq!(rows(&log), ["z", "y", "x", "w"]);
+        assert_eq!(before, ["d", "c", "b", "a"]);
         // Restarted with fewer: nothing comes back.
         assert!(!log.take(&json!([])));
         assert!(log.main.is_empty());
