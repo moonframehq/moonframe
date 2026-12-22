@@ -219,6 +219,10 @@ pub(super) fn run(
             }
             json!({ "rows": rows, "standing": crate::journal::standing_points_in(root, index, None)? })
         },
+        #[cfg(feature = "history")]
+        "wiki-runs" | "wiki-run" | "lint" => {
+            super::wiki::view(root, index, history, &kind, query, today)?
+        },
         other => return Err(Error::Invalid(format!("no view of kind {other:?}"))),
     })
 }

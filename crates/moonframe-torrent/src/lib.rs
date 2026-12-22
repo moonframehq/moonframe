@@ -35,6 +35,10 @@
 //!
 //! - `desktop`: Quiet mode, and on the Automation page the schedule, watch
 //!   folders, notifications and programs (see `desktop.rs`)
+//! - `list`, `menu`, `shown` and `summary`: the list's layout, the open
+//!   row menu, how many torrents the rows list and what several checked
+//!   ones come to (see `list.rs`; the query takes conditions, see
+//!   `search.rs`)
 //! - `notices`: what the last actions came to, newest last, each `{ id,
 //!   level (success, error), title, body }`; each goes after a few seconds
 //!
@@ -61,7 +65,8 @@
 //! skip_check, sequential, cross_from }` (a cross-seed of `cross_from`, a
 //! seeded torrent's hash, goes in that torrent's folder, is checked
 //! where its files are, stopped once checked, and started only when every
-//! piece is there).
+//! piece is there). `pause_all = true` stops what runs and `resume_all =
+//! true` starts those again (`paused`: how many wait).
 
 // keep-sorted start
 mod actions;
@@ -72,21 +77,26 @@ mod desktop;
 mod dispatch;
 mod format;
 mod gate;
+mod group;
 mod library;
+mod list;
 mod metainfo;
 #[cfg(feature = "native")]
 mod migrate;
 mod model;
 #[cfg(feature = "native")]
 mod native;
+mod pause;
 mod policies;
 mod preferences;
 mod profiles;
 mod publication;
 mod qbit;
 mod rss;
+mod search;
 mod servers;
 mod storage;
+mod summary;
 mod sync;
 mod tools;
 mod view;
@@ -133,6 +143,7 @@ struct Provider {
     action_error: Option<String>,
     preferences: Value,
     policies: policies::Policies,
+    list: list::List,
     library: library::Library,
     version: String,
     api: actions::Api,
@@ -148,6 +159,8 @@ struct Provider {
     /// What was published last.
     last: Option<Data>,
     guard: Option<vpn::Guard>,
+    /// What `pause_all` stopped, for `resume_all` to start.
+    pause: pause::Pause,
     /// What the last .torrent files looked into hold.
     inspected: Value,
     /// The torrent being created, and the category to seed it under once
@@ -339,7 +352,7 @@ impl Provider {
             } else {
                 self.choice.sort = key.to_owned();
                 // Numbers read best biggest first; names from A.
-                self.choice.descending = !matches!(key, "name" | "status" | "tracker" | "eta");
+                self.choice.descending = !list::ascending(key);
             }
         }
         let mut fetch = false;
@@ -432,6 +445,12 @@ impl Native for Provider {
         if message.get("rss_add_feed").is_some() {
             message["rss_add_feed"] = json!({"url":self.feed_url});
         }
+        if let Some(publish) = self.receive_list(&mut message) {
+            if publish {
+                self.publish(host);
+            }
+            return;
+        }
         if !self.expand_batch(&mut message) {
             self.notify(
                 "error",
@@ -519,9 +538,14 @@ impl Native for Provider {
             self.publish(host);
             return;
         }
+        if self.pause_request(&message) {
+            self.publish(host);
+            return;
+        }
         if let Some(guard) = &mut self.guard {
             match guard.receive(&message) {
                 Ok(true) => {
+                    self.acknowledge(&message);
                     self.guard_tick();
                     self.publish(host);
                     return;

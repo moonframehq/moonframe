@@ -34,11 +34,13 @@ writers = [
   "automation",
   "desktop",
   "details",
+  "filters",
   "library",
   "rss",
   "servers",
   "shell",
   "statusbar",
   "toolbar",
+  "torrents",
   "trackers",
 ]

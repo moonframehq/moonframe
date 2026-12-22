@@ -1,0 +1,22 @@
+[package]
+description            = "Native HTML/CSS layout without a browser: litehtml lays a document out off the UI thread into a flat display list, with no scripts, no network and bounded memory; no GUI"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-html"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[dependencies]
+base64.workspace           = true
+image                      = { features = ["gif", "jpeg", "png", "webp"], workspace = true }
+percent-encoding.workspace = true
+thiserror.workspace        = true
+url.workspace              = true
+
+[build-dependencies]
+cc.workspace = true
+
+[lints]
+workspace = true

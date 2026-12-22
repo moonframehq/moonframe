@@ -153,7 +153,7 @@ mod tests {
                 seen.borrow_mut().push(event);
                 false
             },
-            || std::future::pending::<()>()
+            std::future::pending::<()>
         ));
         assert!(
             task.as_mut()

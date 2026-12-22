@@ -197,12 +197,59 @@ fn failed(pending: &Pending, path: &str, error: &str) -> Value {
     })
 }
 
+impl Provider {
+    /// Writes now the saves a wiki run held (a page it may write, tried and
+    /// failed), rather than once their backoff runs out.
+    #[cfg(feature = "history")]
+    pub(super) fn retry_held(&mut self, host: &Handle) {
+        let mut any = false;
+        for ((_, path), pending) in &mut self.pending {
+            if pending.failures > 0 && crate::wiki::agent_writes(path) {
+                pending.failures = 0;
+                pending.since = Instant::now()
+                    .checked_sub(QUIET)
+                    .unwrap_or_else(Instant::now);
+                any = true;
+            }
+        }
+        if any {
+            self.flush(host, false);
+        }
+    }
+}
+
 impl Drop for Provider {
     /// The app quitting or the provider stopping: edits still waiting for
     /// typing to stop are written now, not lost.
     fn drop(&mut self) {
         if self.pending.is_empty() {
             return;
+        }
+        // A wiki run going holds saves of its pages, and its agent may
+        // still be writing: those edits are kept for the vault's next
+        // opening, which salvages the run first and then writes them.
+        #[cfg(feature = "history")]
+        if let Some(vault) = &self.vault
+            && vault.wiki_held()
+        {
+            let root = vault.root().to_path_buf();
+            let editors = self.editors.clone();
+            self.pending.retain(|(from, path), pending| {
+                if !crate::wiki::agent_writes(path) {
+                    return true;
+                }
+                let kept = super::wiki::held::keep(
+                    &root,
+                    path,
+                    &pending.text,
+                    pending.base.as_deref(),
+                    !editors.contains(from),
+                );
+                if let Err(error) = &kept {
+                    tracing::error!(target: "commonplace", %path, %error, "an edit held by a wiki run could not be kept");
+                }
+                false
+            });
         }
         for (_, answer) in self.write_pending(true) {
             if answer["ok"] != true {

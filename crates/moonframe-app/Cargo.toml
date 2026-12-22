@@ -65,6 +65,7 @@ default = [
   "guard",
   "herdr-core",
   "hotkey",
+  "html",
   "http",
   "map",
   "markdown",
@@ -151,6 +152,7 @@ gpui           = ["moonframe"]
 guard          = ["moonframe/guard"]
 herdr-core     = ["moonframe/herdr-core"]
 hotkey         = ["moonframe/hotkey"]
+html           = ["moonframe/html"]
 http           = ["moonframe/http"]
 map            = ["moonframe/map"]
 map-benchmark  = ["moonframe/map-benchmark"]

@@ -97,7 +97,7 @@ impl Vault {
 
 /// Refuses `rel` under `root` when any part of it that exists is a link, or
 /// is not a folder (but the last, which may be a file).
-fn plain_path(root: &Path, rel: &str) -> Result<(), Error> {
+pub(crate) fn plain_path(root: &Path, rel: &str) -> Result<(), Error> {
     let parts: Vec<&str> = rel.split('/').collect();
     let mut at = root.to_path_buf();
     for (n, part) in parts.iter().enumerate() {

@@ -29,6 +29,9 @@ type Props = {
 	selected: any,
 	sort: string?,
 	descending: boolean?,
+	then_sort: string?,
+	then_descending: boolean?,
+	held: boolean?,
 	sortable: boolean?,
 	zebra: boolean?,
 	empty: string?,
@@ -73,6 +76,9 @@ return component {
 		["selected"] = "id of the selected row",
 		["sort"] = "key of the sorted column (shows an arrow)",
 		["descending"] = "the sort arrow points down",
+		["then_sort"] = "key of the column sorted second (a smaller, muted arrow)",
+		["then_descending"] = "the second sort's arrow points down",
+		["held"] = "a header click's { sort = key } says which keys were held (`shift = true` for a second sort)",
 		["sortable"] = "false makes no header clickable (a column can also set `sortable = false`)",
 		["zebra"] = "stripe every other row",
 		["empty"] = "text shown when there are no rows (default \"Nothing to show\")",
@@ -251,12 +257,14 @@ table_view {
 				justify = (JUSTIFY[column.align or "left"] or "start") :: any,
 				msg = if clickable then { sort = column.key } else nil,
 				to = if clickable then props.to else nil,
+				held = if clickable and props.held then true else nil,
 				ui.text {
 					column.title or column.key,
 					class = if bordered then { "table-heading-text", "table-heading-text-bordered" } else "table-heading-text",
 					truncate = true,
 				},
 				sorted and ui.icon { name = if props.descending then "arrow-down" else "arrow-up", size = "small" },
+				not sorted and props.then_sort == column.key and ui.icon { name = if props.then_descending then "arrow-down" else "arrow-up", size = "small", tone = "muted" },
 			}
 		end
 

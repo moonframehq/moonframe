@@ -4,7 +4,7 @@ The [catalog](apps.json) sets the order, keyboard shortcuts and artwork for
 six bundled apps. The supervisor and the launcher load it at startup.
 The image builder and Rust worker use the same catalog to select the Luau
 panels that ship in the image. The launcher still supports three open apps
-at a time. Longer lists scroll independently of the power button.
+at a time per [desk](../m15/README.md). Longer lists scroll independently of the power button.
 
 ![Six apps in the guest launcher](screenshots/launcher.png)
 
