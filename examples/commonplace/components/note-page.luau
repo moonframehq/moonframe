@@ -506,6 +506,11 @@ return component {
 				table.insert(body, place(index, string.sub(around.before, part.from, part.to)))
 			end
 			table.insert(body, field(state))
+			-- The block being edited keeps its number, so the blocks after it
+			-- keep theirs (and their state) while it is edited.
+			if props.live and live_source(state.shown) then
+				nth += 1
+			end
 			-- `after` has no frontmatter of its own: split it as a body.
 			local rest = "---\n---\n" .. around.after
 			for _, part in split(rest) do

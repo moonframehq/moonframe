@@ -212,6 +212,9 @@ fn blocks_of_a_note_left_behind_stop() {
     ask(&mut live, PAGE, "b1", "notes/B.md");
     assert!(!has(&live, PAGE, "a1") && !has(&live, PAGE, "a2"));
     assert!(has(&live, PAGE, "b1") && has(&live, "chat", "w"));
+    // A mod's own blocks (chat's widgets) each keep their note.
+    ask(&mut live, "chat", "w2", "notes/B.md");
+    assert!(has(&live, "chat", "w") && has(&live, "chat", "w2"));
     // The workspace's note view moves on: its page's blocks for B stop.
     live.follow("workspace", Some("notes/C.md"));
     assert!(!has(&live, PAGE, "b1"));

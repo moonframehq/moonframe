@@ -234,6 +234,39 @@ fn the_stock_blocks_show_the_vault_and_follow_it() {
     assert!(text.contains("status: to read"), "{text}");
 }
 
+/// Editing a live block keeps the ones after it as they were: the same
+/// ids, so their workers (and state) go on.
+#[test]
+fn editing_a_block_keeps_the_ones_after_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(&temp.path().join("Vault"));
+    rig.until(|shown| shown.len() == 3 && shown[2].contains("#fiction"));
+    let ids =
+        |rig: &Rig| -> Vec<String> { rig.mounts().iter().map(|mount| mount.id.clone()).collect() };
+    let before = ids(&rig);
+    let click = |rig: &mut Rig, msg: Value| {
+        rig.workspace.dispatch(PAGE, &moonframe_core::Action::Send {
+            to: None,
+            msg: from_json(&msg).unwrap(),
+        });
+        rig.turn();
+    };
+    // The page's blocks in turn, until the books block is the one edited.
+    let mut edited = false;
+    for block in 1..40 {
+        click(&mut rig, json!({ "block": block }));
+        if ids(&rig).len() == 2 {
+            edited = true;
+            break;
+        }
+        click(&mut rig, json!({ "done": true }));
+    }
+    assert!(edited, "no block edited the first live one");
+    assert_eq!(ids(&rig), before[1..]);
+    click(&mut rig, json!({ "done": true }));
+    assert_eq!(ids(&rig), before);
+}
+
 /// note-page's key for the note at `path` (djb2, as its `note_key`).
 fn note_key(path: &str) -> String {
     let hash = path.bytes().fold(5381_u64, |hash, byte| {

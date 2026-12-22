@@ -167,8 +167,8 @@ local function widget_message(state: State, msg: any): { any }?
 	elseif data.watch ~= nil then
 		return { { to = "provider:notes", msg = { live = { block = msg.widget, note = state.note or "", watch = data.watch } } } }
 	elseif type(data.open) == "string" then
-		local title = string.gsub(string.match(data.open, "([^/]+)$") or data.open, "%.md$", "")
-		return { { to = "shell", msg = { link = { msg = "link", url = `note:{title}` } } } }
+		-- The full vault path, so a note of the same name elsewhere is not taken for it.
+		return { { to = "shell", msg = { link = { msg = "link", url = `note:{data.open}` } } } }
 	end
 	return nil
 end

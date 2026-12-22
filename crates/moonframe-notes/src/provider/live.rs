@@ -103,9 +103,13 @@ impl Live {
             return Err(format!("a live block keeps at most {MAX_QUERIES} queries"));
         }
         let key = (owner.to_string(), block);
-        // A page shows one note: its blocks for any other one are gone.
-        self.blocks
-            .retain(|(host, _), kept| host != owner || kept.note == note);
+        // A page (a component a mod drew) shows one note: its blocks for any
+        // other one are gone. A mod's own blocks (chat's widgets) are not
+        // a page's, and each keeps the note it was asked from.
+        if is_page(owner) {
+            self.blocks
+                .retain(|(host, _), kept| host != owner || kept.note == note);
+        }
         if queries.is_empty() {
             self.blocks.remove(&key);
             return Ok(key);
@@ -138,7 +142,7 @@ impl Live {
     pub(super) fn follow(&mut self, host: &str, note: Option<&str>) {
         self.blocks.retain(|(owner, _), block| {
             let drawn_by = owner.split('/').next().unwrap_or(owner);
-            !(drawn_by == host && owner != host && note != Some(block.note.as_str()))
+            !(is_page(owner) && drawn_by == host && note != Some(block.note.as_str()))
         });
     }
 
@@ -195,6 +199,12 @@ impl Live {
             }
         }
     }
+}
+
+/// Whether `owner` is a component a mod drew (`mod/component#id`), not
+/// the mod itself.
+fn is_page(owner: &str) -> bool {
+    owner.contains('/')
 }
 
 fn text<'a>(query: &'a Value, key: &str) -> Option<&'a str> {
