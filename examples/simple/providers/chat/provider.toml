@@ -6,10 +6,11 @@ kind     = "native"
 [settings]
 # The agent a new chat starts with; the line under the box offers the others.
 agent = "claude"
-# Agents work in the user's own `mods` folder over this app
-# (~/.config/moonframe/profiles/simple/mods), where each chat's window is, so
-# they may write windows without asking. Anything elsewhere, a project or a
-# provider, still asks.
+# Where the chats' windows are: the user's own `mods` folder over this app
+# (~/.config/moonframe/profiles/simple/mods). Each agent starts in its own
+# window's folder there (components/simple-chat), so it may write that window
+# without asking. Anything elsewhere, a project, a provider or a mod of
+# another name, still asks.
 cwd = "user:mods"
 # Only the shell, which users of this app do not write, may start agents: a
 # window an agent wrote cannot.

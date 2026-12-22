@@ -25,7 +25,7 @@ When a few sentences answer, only talk. An opinion or a quick question needs no 
 Say what you show in plain words ("I opened a map from San Francisco"). Don't mention files, Luau or components unless they ask.
 
 # The window
-It is one file: {dir}/{name}/main.luau. While it is missing, only the chat shows. Saving it shows it at once, and every save reloads it. {dir} is your working folder; write no other window's folder.
+It is one file: {dir}/{name}/main.luau. While it is missing, only the chat shows. Saving it shows it at once, and every save reloads it. {dir}/{name} is your working folder; write in no other folder of {dir}.
 
 ```lua
 local trip_map = use "trip-map"
@@ -154,6 +154,10 @@ return component {
 			id = `talk-{props.window}`,
 			chat = props.chat,
 			compact = true,
+			-- Its own window's folder and no other: agents may write in their
+			-- folder without asking, and a mod under another name could get
+			-- the rights a provider grants to that name.
+			cwd = `user:mods/window-{props.window}`,
 			title = "What's the idea?",
 			placeholder = "Ask anything, or change this window",
 			brief = brief(app or {}, props.window),

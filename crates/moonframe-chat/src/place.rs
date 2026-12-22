@@ -1,8 +1,9 @@
-//! `[settings] cwd = "user:mods"`: chats that work in a folder of the user's
+//! `cwd = "user:mods/<name>"`, in `[settings]` or a `start`: chats that work in a folder of the user's
 //! own files over the app (`~/.config/moonframe/profiles/<app>/mods`), for an
 //! app whose agent changes its window. Agents may let edits in their own
-//! folder through without asking, so naming `mods` keeps providers, which run
-//! as the user, outside of that.
+//! folder through without asking. Naming one mod's folder keeps outside of that
+//! the providers, which run as the user, and every other mod's name: providers
+//! grant rights by name, and a mod may be written under any.
 
 use {
     moonframe_providers::Editable,
@@ -60,6 +61,9 @@ mod tests {
         let folder = own("user:mods", Some(&editable)).unwrap();
         assert_eq!(folder, profile.join("mods"));
         assert!(folder.is_dir());
+        let one = own("user:mods/window-1", Some(&editable)).unwrap();
+        assert_eq!(one, profile.join("mods/window-1"));
+        assert!(one.is_dir());
         for outside in ["user:../other", "user:/etc", "user:mods/../.."] {
             assert!(own(outside, Some(&editable)).is_err(), "{outside}");
         }

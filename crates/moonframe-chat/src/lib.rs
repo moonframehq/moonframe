@@ -13,6 +13,7 @@
 //! it). Each may carry an `id`, which its answer `{ reply = id, action, ok,
 //! error? }` carries back to the sender:
 //! - `{ start = "<agent>", cwd?, load?, context? }` starts a chat in `cwd`
+//!   (`user:<path>`: in the user's own folder over the app, made if missing)
 //!   (else the app's repository), continuing the agent's session `load` if
 //!   given; answered with `chat`. `context` goes before its first prompt.
 //!   `mode = "<id>"`, `settings = { [id] = value }` (the model, the effort)
@@ -488,6 +489,9 @@ impl Chats {
         }
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let cwd = match message.get("cwd").and_then(Value::as_str) {
+            Some(cwd) if cwd.starts_with(place::USER) => {
+                place::own(cwd, moonframe_providers::editable())?
+            },
             Some(cwd) => expand(cwd, home.as_deref()),
             None => self.cwd.clone(),
         };
