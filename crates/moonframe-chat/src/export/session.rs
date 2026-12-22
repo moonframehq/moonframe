@@ -5,12 +5,16 @@
 //! is taken from it.
 
 use {
+    super::clean,
     serde_json::{Value, json},
-    std::{fs, path::PathBuf},
+    std::{
+        fs,
+        path::{Path, PathBuf},
+    },
 };
 
 /// The conversation of the session `id`, a message per line.
-pub(super) fn claude(id: &str) -> Option<String> {
+pub(super) fn claude(id: &str, home: Option<&Path>) -> Option<String> {
     let named = !id.is_empty()
         && id
             .bytes()
@@ -24,18 +28,11 @@ pub(super) fn claude(id: &str) -> Option<String> {
         .flatten()
         .map(|folder| folder.path().join(format!("{id}.jsonl")))
         .find(|path| path.is_file())?;
-    Some(conversation(&fs::read_to_string(path).ok()?))
+    Some(conversation(&fs::read_to_string(path).ok()?, home))
 }
 
-/// Notes put in what is said by Claude's own program and by Sheprd's: the
-/// user's setup and what it recalls of other projects, not the conversation.
-const NOTES: [(&str, &str); 2] = [
-    ("<system-reminder>", "</system-reminder>"),
-    ("<sheprd ", "</sheprd>"),
-];
-
-/// The messages in `record`, each with only what was said.
-pub(super) fn conversation(record: &str) -> String {
+/// The messages in `record`, each with only what was said, cleaned.
+pub(super) fn conversation(record: &str, home: Option<&Path>) -> String {
     let mut out = String::new();
     for line in record.lines() {
         let Ok(line) = serde_json::from_str::<Value>(line) else {
@@ -59,6 +56,7 @@ pub(super) fn conversation(record: &str) -> String {
                 kept[key] = value.clone();
             }
         }
+        clean::value(&mut kept, home);
         out.push_str(&kept.to_string());
         out.push('\n');
     }
@@ -69,7 +67,7 @@ pub(super) fn conversation(record: &str) -> String {
 /// no pictures, which the transcript's own files are for.
 fn said(content: &Value) -> Value {
     match content {
-        Value::String(text) => json!(without_notes(text)),
+        Value::String(text) => json!(text),
         Value::Array(parts) => parts.iter().map(part).collect(),
         _ => Value::Null,
     }
@@ -77,9 +75,8 @@ fn said(content: &Value) -> Value {
 
 fn part(part: &Value) -> Value {
     let kind = part.get("type").and_then(Value::as_str).unwrap_or_default();
-    let text = |key: &str| without_notes(part.get(key).and_then(Value::as_str).unwrap_or_default());
     match kind {
-        "text" | "thinking" => json!({ "type": kind, "text": text(kind) }),
+        "text" | "thinking" => json!({ "type": kind, "text": part[kind] }),
         "tool_use" => json!({
             "type": kind, "id": part["id"], "name": part["name"], "input": part["input"],
         }),
@@ -89,21 +86,6 @@ fn part(part: &Value) -> Value {
         }),
         _ => json!({ "type": kind, "left_out": true }),
     }
-}
-
-/// `text` without the programs' notes; one with no end goes to the end.
-fn without_notes(text: &str) -> String {
-    let mut text = text.to_owned();
-    for (open, close) in NOTES {
-        let mut out = String::with_capacity(text.len());
-        let mut rest = text.as_str();
-        while let Some((before, note)) = rest.split_once(open) {
-            out.push_str(before);
-            rest = note.split_once(close).map_or("", |(_, after)| after);
-        }
-        text = out + rest;
-    }
-    text
 }
 
 /// What the app put before the first prompt in a `conversation`.

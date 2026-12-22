@@ -131,7 +131,7 @@ fn claudes_record_keeps_the_conversation_and_not_the_account() {
     ]
     .map(|line| line.to_string())
     .join("\n");
-    let kept = session::conversation(&record);
+    let kept = session::conversation(&record, None);
     assert_eq!(kept.lines().count(), 3);
     for there in ["\"ls\"", "a.txt b.txt", "hm"] {
         assert!(kept.contains(there), "{there}");
@@ -149,7 +149,7 @@ fn claudes_record_keeps_the_conversation_and_not_the_account() {
         assert!(!kept.contains(gone), "{gone}");
     }
     assert_eq!(session::brief(&kept).as_deref(), Some("Be kind"));
-    assert_eq!(session::claude("../../etc/passwd"), None);
+    assert_eq!(session::claude("../../etc/passwd", None), None);
 }
 
 #[test]
@@ -169,30 +169,73 @@ fn the_home_folder_and_keys_are_hidden() {
     );
 }
 
+/// The first or last line of a key's file, made here so that no key's is in
+/// this one.
+fn line(edge: &str, kind: &str) -> String {
+    format!("-----{edge} {kind}-----")
+}
+
 #[test]
 fn private_keys_are_hidden_whole_or_cut_short() {
     let clean = |text: &str| clean::text(text, None);
-    let line = |edge: &str, kind: &str| format!("-----{edge} {kind}-----");
     for kind in ["PRIVATE KEY", "RSA PRIVATE KEY", "PGP PRIVATE KEY BLOCK"] {
         let (begin, end) = (line("BEGIN", kind), line("END", kind));
-        assert_eq!(
-            clean(&format!("a {begin}\nabc\nd+/=\n{end} b")),
-            format!("a {begin}[hidden]{end} b")
-        );
-        assert_eq!(
-            clean(&format!("{begin}\nabc\nd+/")),
-            format!("{begin}[hidden]")
-        );
-        // In JSON the text around it stays whole, a quote in it too.
-        for after in [r#"", "b": 1}"#, r#"\" said", "b": 1}"#] {
+        // Whatever is in it: quotes, tags, and escapes of escapes.
+        for inside in ["\nabc\nd+/=\n", "\"abc\"\n'<b>`", r"\\nabc\\\\ndef\n"] {
             assert_eq!(
-                clean(&format!(r#"{{"a": "{begin}\nabc{after}"#)),
-                format!(r#"{{"a": "{begin}[hidden]{after}"#)
+                clean(&format!("a {begin}{inside}{end} b")),
+                format!("a {begin}[hidden]{end} b")
             );
         }
+        assert_eq!(
+            clean(&format!("a {begin}\nabc\"d")),
+            format!("a {begin}[hidden]")
+        );
+        assert_eq!(clean(&format!("abc\n{end} b")), format!("[hidden]{end} b"));
+        // Dashes before it that only look like the start of one.
+        let decoy = format!("-----BEGIN it says {begin}\nabc\n{end}");
+        assert!(!clean(&decoy).contains("abc"));
+        let two = format!("{begin}\nabc\n{end} and {begin}\nabc");
+        assert!(!clean(&two).contains("abc") && clean(&two).contains(" and "));
     }
     let public = format!("{}\nabc\n", line("BEGIN", "PUBLIC KEY"));
     assert_eq!(clean(&public), public);
+}
+
+#[test]
+fn each_text_is_cleaned_by_itself() {
+    let cut = format!("{}\nabc", line("BEGIN", "PRIVATE KEY"));
+    let nested = json!({ "key": format!("{cut}\n{}", line("END", "PRIVATE KEY")) }).to_string();
+    let source = Source {
+        agent: "codex".to_owned(),
+        cwd: "/nowhere".into(),
+        created: 0,
+        session: None,
+        transcript: Some(transcript(json!([
+            { "id": 1, "kind": { "type": "tool", "call_id": "c", "title": "`head key`",
+                "content": [{ "type": "text", "text": cut }, { "type": "text", "text": nested }] } },
+            { "id": 2, "kind": { "type": "agent",
+                "text": "All good <system-reminder>my rules</system-reminder>here" } },
+        ]))),
+        title: String::new(),
+        note: String::new(),
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("chat.zip");
+    source.write(&to).unwrap();
+    for (name, text) in read(&to) {
+        assert!(
+            !text.contains("abc") && !text.contains("my rules"),
+            "{name}"
+        );
+        // What comes after a key that was cut short is still there.
+        if name != "README.md" {
+            assert!(text.contains("All good here"), "{name}");
+        }
+        if name == "transcript.json" {
+            serde_json::from_str::<Transcript>(&text).unwrap();
+        }
+    }
 }
 
 #[test]
@@ -221,7 +264,7 @@ fn exports_to_one_file_at_once_leave_it_whole() {
             let to = &to;
             scope.spawn(move || {
                 let mut files = Files::default();
-                files.text("chat.md", &format!("{at}").repeat(200_000));
+                files.add("chat.md", format!("{at}").repeat(200_000));
                 files.zip(to).unwrap();
             });
         }

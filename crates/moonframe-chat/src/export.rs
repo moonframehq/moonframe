@@ -164,10 +164,9 @@ struct Files {
 }
 
 impl Files {
-    fn text(&mut self, name: &str, text: &str) {
-        let home = std::env::home_dir();
-        self.kept
-            .push((name.to_owned(), clean::text(text, home.as_deref()).into()));
+    /// Adds `text`, which is clean.
+    fn add(&mut self, name: &str, text: String) {
+        self.kept.push((name.to_owned(), text.into_bytes()));
     }
 
     /// Copies the user's file `path` in as `name`.
@@ -185,7 +184,10 @@ impl Files {
                 self.copied += 1;
                 self.bytes += size;
                 match String::from_utf8(bytes) {
-                    Ok(text) => self.text(&name, &text),
+                    Ok(text) => {
+                        let home = std::env::home_dir();
+                        self.add(&name, clean::text(&text, home.as_deref()));
+                    },
                     Err(error) => self.kept.push((name, error.into_bytes())),
                 }
             },
@@ -258,35 +260,47 @@ impl Source {
     }
 
     fn write(mut self, to: &Path) -> Result<(), String> {
-        let own = (self.agent == "claude")
-            .then(|| self.session.as_deref().and_then(session::claude))
-            .flatten();
+        let home = std::env::home_dir();
+        let home = home.as_deref();
+        self.title = clean::text(&self.title, home);
+        self.note = clean::text(&self.note, home);
+        let own = self
+            .session
+            .as_deref()
+            .filter(|_| self.agent == "claude")
+            .and_then(|id| session::claude(id, home));
         if self.transcript.is_none() && own.is_none() {
             return Err("this chat ended: resume it, then export it".to_owned());
         }
         let mut files = Files::default();
         let mut brief = own.as_deref().and_then(session::brief);
-        if let Some(transcript) = &mut self.transcript {
-            private(transcript);
-            pictures(transcript, &mut files);
-            attachments(transcript, &mut files);
-            files.text("chat.md", &pages::chat(transcript));
-            let whole = serde_json::to_string_pretty(transcript).map_err(|e| e.to_string())?;
-            files.text("transcript.json", &whole);
-            brief = brief.or_else(|| pages::brief(transcript));
+        if let Some(mut transcript) = self.transcript.take() {
+            private(&mut transcript);
+            // These need its paths and pictures as they are.
+            pictures(&mut transcript, &mut files);
+            attachments(&transcript, &mut files);
+            let failed = |error: serde_json::Error| error.to_string();
+            let mut whole = serde_json::to_value(&transcript).map_err(failed)?;
+            clean::value(&mut whole, home);
+            let json = serde_json::to_string_pretty(&whole).map_err(failed)?;
+            files.add("transcript.json", json);
+            let transcript: Transcript = serde_json::from_value(whole).map_err(failed)?;
+            files.add("chat.md", pages::chat(&transcript));
+            brief = brief.or_else(|| pages::brief(&transcript));
+            self.transcript = Some(transcript);
         }
-        if let Some(own) = &own {
-            files.text("agent.jsonl", own);
+        if let Some(own) = own {
+            files.add("agent.jsonl", own);
         }
         if let Some(brief) = brief {
-            files.text("brief.md", &brief);
+            files.add("brief.md", brief);
         }
         // Only a window's folder: another chat's may be a whole repository.
         if crate::place::is_window(&self.cwd, moonframe_providers::editable()) {
             files.folder("window", &self.cwd);
         }
         let readme = self.readme(&files);
-        files.text("README.md", &readme);
+        files.add("README.md", readme);
         files
             .zip(to)
             .map_err(|error| format!("{}: {error}", to.display()))

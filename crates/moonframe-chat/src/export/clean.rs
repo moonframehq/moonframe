@@ -1,8 +1,11 @@
 //! What an export hides: the user's name in paths to their home folder, and
 //! what looks like a key. Only keys that say what they are by how they begin
 //! can be told apart; a password reads like any word.
+//!
+//! Each text is cleaned by itself, before it is put in a page or in JSON: a
+//! key cut short is hidden to its text's end, which takes nothing else along.
 
-use std::path::Path;
+use {serde_json::Value, std::path::Path};
 
 /// How keys begin that services give out.
 const KEYS: &[&str] = &[
@@ -26,6 +29,56 @@ const KEYS: &[&str] = &[
 const MIN_KEY: usize = 12;
 
 const HIDDEN: &str = "[hidden]";
+/// The edges of a key's file, before what it is.
+const BEGIN: &str = "-----BEGIN ";
+const END: &str = "-----END ";
+/// The longest name of what such a file is.
+const MAX_LABEL: usize = 64;
+
+/// Notes put in what is said by Claude's own program and by Sheprd's: the
+/// user's setup and what it recalls of other projects, not the conversation.
+const NOTES: [(&str, &str); 2] = [
+    ("<system-reminder>", "</system-reminder>"),
+    ("<sheprd ", "</sheprd>"),
+];
+
+/// Cleans every text in `value`, names of fields too, without its notes.
+pub(super) fn value(value: &mut Value, home: Option<&Path>) {
+    let clean = |found: &str| text(&without_notes(found), home);
+    match value {
+        Value::String(found) => *found = clean(found),
+        Value::Array(items) => {
+            for item in items {
+                self::value(item, home);
+            }
+        },
+        Value::Object(fields) => {
+            *fields = std::mem::take(fields)
+                .into_iter()
+                .map(|(name, mut field)| {
+                    self::value(&mut field, home);
+                    (clean(&name), field)
+                })
+                .collect();
+        },
+        _ => {},
+    }
+}
+
+/// `text` without the programs' notes; one with no end goes to the end.
+fn without_notes(text: &str) -> String {
+    let mut text = text.to_owned();
+    for (open, close) in NOTES {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text.as_str();
+        while let Some((before, note)) = rest.split_once(open) {
+            out.push_str(before);
+            rest = note.split_once(close).map_or("", |(_, after)| after);
+        }
+        text = out + rest;
+    }
+    text
+}
 
 pub(super) fn text(text: &str, home: Option<&Path>) -> String {
     let mut out = blocks(text);
@@ -78,42 +131,48 @@ fn keys(text: &str, start: &str) -> String {
     out + rest
 }
 
-/// `text` without the insides of private key files, whole or cut short.
+/// `text` without the insides of private key files. One cut short is hidden
+/// to the end of the text, or from its start where only its end is there.
 fn blocks(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(at) = rest.find("-----BEGIN ") {
-        let line = at + "-----BEGIN ".len();
-        // What it holds, to the end of its first line's dashes.
-        let Some((kind, _)) = rest[line..].split_once("-----") else {
-            break;
-        };
-        let (before, after) = rest.split_at(line + kind.len() + "-----".len());
-        out.push_str(before);
-        rest = after;
-        if kind.contains("PRIVATE KEY") {
-            out.push_str(HIDDEN);
-            rest = &after[inside(after)..];
+    loop {
+        let begin = edge(rest, BEGIN);
+        let end = edge(rest, END);
+        match (begin, end) {
+            (Some((_, inside)), Some((last, after))) if inside <= last => {
+                out.push_str(&rest[..inside]);
+                out.push_str(HIDDEN);
+                out.push_str(&rest[last..after]);
+                rest = &rest[after..];
+            },
+            // Its start was cut: what is before its end may be the key.
+            (_, Some((last, after))) => {
+                out.push_str(HIDDEN);
+                out.push_str(&rest[last..after]);
+                rest = &rest[after..];
+            },
+            (Some((_, inside)), None) => {
+                out.push_str(&rest[..inside]);
+                out.push_str(HIDDEN);
+                return out;
+            },
+            (None, None) => return out + rest,
         }
     }
-    out + rest
 }
 
-/// How far a key's insides may go in `text`: to its last line, or to a quote,
-/// which ends the text it is in where that is JSON or code. A key cut short
-/// takes the words after it too, rather than leave any of itself.
-fn inside(text: &str) -> usize {
-    let bytes = text.as_bytes();
-    let mut at = 0;
-    while at < bytes.len() {
-        match bytes[at] {
-            b'"' | b'\'' | b'`' | b'<' => break,
-            b'-' if text[at..].starts_with("-----") => break,
-            // A line's end in JSON; any other escape may be a quote.
-            b'\\' if matches!(bytes.get(at + 1), Some(b'n' | b'r' | b't')) => at += 2,
-            b'\\' => break,
-            _ => at += 1,
-        }
-    }
-    at
+/// Where the first line of a private key that starts with `mark` is in
+/// `text`, and where it ends.
+fn edge(text: &str, mark: &str) -> Option<(usize, usize)> {
+    text.match_indices(mark).find_map(|(at, _)| {
+        let label = &text[at + mark.len()..];
+        let long = label
+            .bytes()
+            .take(MAX_LABEL)
+            .take_while(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || *byte == b' ')
+            .count();
+        let whole = label[..long].contains("PRIVATE KEY") && label[long..].starts_with("-----");
+        whole.then(|| (at, at + mark.len() + long + "-----".len()))
+    })
 }
