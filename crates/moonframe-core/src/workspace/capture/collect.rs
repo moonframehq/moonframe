@@ -211,15 +211,15 @@ pub(super) fn check_view_budget(view: &Node) -> Result<(), CaptureError> {
     Budget(MAX_BYTES).node(view)
 }
 
-struct Budget(usize);
+pub(super) struct Budget(pub(super) usize);
 
 impl Budget {
-    fn spend(&mut self, bytes: usize) -> Result<(), CaptureError> {
+    pub(super) fn spend(&mut self, bytes: usize) -> Result<(), CaptureError> {
         self.0 = self.0.checked_sub(bytes).ok_or(CaptureError::Limit)?;
         Ok(())
     }
 
-    fn data(&mut self, data: &Data, depth: usize) -> Result<(), CaptureError> {
+    pub(super) fn data(&mut self, data: &Data, depth: usize) -> Result<(), CaptureError> {
         if depth > MAX_DEPTH {
             return Err(CaptureError::Limit);
         }

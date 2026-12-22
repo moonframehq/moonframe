@@ -887,6 +887,12 @@ impl Module {
         self.lens.app.borrow().clone()
     }
 
+    /// Includes reads through retained app tables since the last draw.
+    /// Compare in place before the next Lens::open resets the read set.
+    pub(crate) fn capture_reads_match(&self, expected: &Reads) -> bool {
+        &*self.lens.reads.borrow() == expected
+    }
+
     pub(crate) fn props(&self) -> Result<Data, Error> {
         Data::read(&self.props)
     }
