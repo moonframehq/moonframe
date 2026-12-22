@@ -12,6 +12,7 @@ return component {
 	description = "An agent's HTML briefing, shown by ui.html, with a bar to read its companion note instead.",
 	when = "A briefing's companion note open in Commonplace (the notes provider's `note` view carries `briefing`). For a note use `note-page`.",
 	props = {
+		id = "the HTML view's id; one per place the page shows",
 		note = "the notes provider's `note` view: { path, title, info = { props }, briefing = { html } | { too_large } }",
 		companion = "true while the companion note shows instead",
 		toggle = "the message the bar's button sends to show the other one",
@@ -21,6 +22,7 @@ return component {
 		[".briefing-title"] = { weight = "semibold" },
 	},
 	example = {
+		id = "example",
 		note = {
 			path = "briefings/2026-12-22-sleep.md",
 			title = "2026-12-22-sleep",
@@ -35,7 +37,7 @@ return component {
 		local props_of: any = (note.info or {}).props or {}
 		local title = props_of.title or note.title or "Briefing"
 		local body = if briefing.html
-			then ui.html { id = `briefing:{note.path}`, html = briefing.html, link = { msg = "link" }, grow = true }
+			then ui.html { id = props.id or "briefing", html = briefing.html, link = { msg = "link" }, grow = true }
 			else ui.column {
 				grow = true,
 				align = "center",

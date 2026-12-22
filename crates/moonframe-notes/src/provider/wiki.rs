@@ -52,6 +52,7 @@ use {
 };
 
 pub(super) mod held;
+mod paired;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -357,22 +358,10 @@ fn settle(
         };
         let after = read(vault, &path)?;
         // A briefing's HTML is its companion's: a person's when that is.
-        let companion = match (briefing::companion_of(&path), head) {
-            (Some(companion), Some(head)) if briefing::is_html(&path) => {
-                history.read(head, &companion)?
-            },
-            _ => None,
-        };
-        let theirs = companion.as_deref().is_some_and(wiki::owned_by_human);
+        let theirs = briefing::is_html(&path) && paired::theirs(vault, history, head, &path)?;
         if theirs && before.is_none() {
             if let Some(after) = &after {
-                fs::remove_file(crate::vault_file(vault.root(), &path)?)?;
-                let why =
-                    "The agent's briefing, kept aside: its companion is marked `owner: human`";
-                proposals::propose_at(vault.root(), &path, after, None, why, BY, Some(id))?;
-                warnings.push(format!(
-                    "{path}: kept as a proposal, its companion is the person's"
-                ));
+                paired::keep_aside(vault, id, &path, after, warnings)?;
             }
             continue;
         }

@@ -154,6 +154,7 @@ fn a_briefing_whose_companion_is_the_persons_is_theirs_too() {
     write(&root, "briefings/a.md", mine);
     write(&root, "briefings/a.html", HTML);
     write(&root, "briefings/b.md", mine);
+    write(&root, "briefings/c.md", mine);
     provider.vault.as_ref().unwrap().absorb_external().unwrap();
 
     // A run rewrites the HTML of a person's briefing, and adds one beside
@@ -167,6 +168,8 @@ fn a_briefing_whose_companion_is_the_persons_is_theirs_too() {
     let run = begun["run"].as_str().unwrap().to_string();
     write(&root, "briefings/a.html", "<p>overwritten</p>");
     write(&root, "briefings/b.html", "<p>new</p>");
+    // Named in another case, as a case-insensitive disk pairs it.
+    write(&root, "briefings/C.html", "<p>new</p>");
     let finished = wiki(&mut provider, &host, &seen, json!({ "finish": run }));
     let warnings = finished["record"]["warnings"].to_string();
     assert!(
@@ -183,5 +186,9 @@ fn a_briefing_whose_companion_is_the_persons_is_theirs_too() {
     );
     assert!(!root.join("briefings/b.html").exists());
     let waiting = crate::proposals::proposal_files(&root, Some(&run)).unwrap();
-    assert_eq!(waiting.len(), 2);
+    assert!(
+        warnings.contains("briefings/C.html: kept as a proposal"),
+        "{warnings}"
+    );
+    assert_eq!(waiting.len(), 3);
 }

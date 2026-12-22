@@ -177,7 +177,7 @@ local function briefing_or_page(state: State, note: any, page: Element): Element
 	return ui.column {
 		grow = true,
 		gap = "none",
-		briefing_page { note = note, companion = state.companion == true, toggle = { briefing_companion = true } },
+		briefing_page { id = "library-briefing", note = note, companion = state.companion == true, toggle = { briefing_companion = true } },
 		state.companion and paged,
 	}
 end
