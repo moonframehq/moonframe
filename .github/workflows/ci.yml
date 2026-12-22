@@ -11,13 +11,12 @@ on:
 # Deny by default; every job below declares the scopes it needs.
 permissions: {}
 
-# A newer push cancels a pull request's run, but every commit on main gets
-# a run of its own that finishes: a release requires a complete CI run for
-# its exact commit, and in one shared group a newer push would replace a
-# run still queued.
+# A newer push supersedes an earlier queued/in-progress run on the same ref
+# (including main, where `changes` diffs back to the last passing main run so
+# superseded commits' files are still checked). Nightly schedules stay separate.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -118,6 +117,8 @@ jobs:
           { pick macos "$MACOS" macos-15; pick linux_arm "$LINUX_ARM" ubuntu-24.04-arm; } | tee -a "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
       - id: classify
         env:

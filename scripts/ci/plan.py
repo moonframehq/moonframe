@@ -1,5 +1,6 @@
 """Compute CI jobs locally or from the immutable GitHub event revisions."""
 import argparse
+from fnmatch import fnmatchcase
 from functools import cache
 import json
 import os
@@ -40,6 +41,92 @@ PRODUCT_TESTED = {"moonframe-html", "moonframe-html-view"}
 FLAGS = {"t3", "types", "workflows", "build", "features", "rune", "lint", "providers", "site", "guide",
          "kotlin", "aar", "swift", "planner", "ui", "mail", "catalogue", "repository", "pi"}
 PACKAGE = {"macos", "linux", "windows"}
+
+# File globs whose changes never affect compiled code or app bundles.
+DOC_GLOBS = (
+    "README.md",
+    "AGENTS.md",
+    "LICENSE",
+    "CLAUDE.md",
+    "docs/*.md",
+    "docs/*.png",
+    "docs/*.webp",
+    "docs/*.jpg",
+    "docs/*.jpeg",
+    "docs/*.gif",
+    "docs/*.svg",
+    "docs/*.mp4",
+    "docs/*.html",
+    "plans/*.md",
+    "plans/*.png",
+    "plans/*.webp",
+    "plans/*.jpg",
+    "plans/*.jpeg",
+    "plans/*.gif",
+    "plans/*.svg",
+    "plans/.gitattributes",
+    "design/*.md",
+    "design/*.luau",
+    "design/*.png",
+    "design/*.webp",
+    "design/*.jpg",
+    "design/*.jpeg",
+    "design/*.gif",
+    "design/*.svg",
+    "design/*.html",
+    "design/*.js",
+    "design/*.css",
+    "design/*.json",
+    "design/*.txt",
+)
+
+# Explorer fixtures compiled or read by framework tests (crates/moonframe*).
+EXPLORER_FIXTURE_GLOBS = (
+    "scripts/explorer/authoring/*",
+    "scripts/explorer/raw/*",
+    "scripts/explorer/mounted-review/*",
+)
+
+# Standalone subprojects, benchmarks, and developer tooling outside the Rust
+# workspace and app bundles; source files still run repository policy checks.
+TOOLING_GLOBS = (
+    ".gitignore",
+    "mise.toml",
+    "meridian/river/*",
+    "runtimes/moondata/*",
+    "specs/tla/*",
+    "scripts/atlasbench/*",
+    "scripts/explorer/*",
+    "scripts/finderbench/*",
+    "scripts/moonwave-audio/*",
+    "scripts/perf/*",
+    "scripts/screencast/*",
+    "scripts/thumbbench/*",
+    "scripts/bundle_sealed.py",
+    "scripts/check-invariants.py",
+    "scripts/check-tla.sh",
+    "scripts/component-shot.sh",
+    "scripts/draw-icon.swift",
+    "scripts/explorer-bench.py",
+    "scripts/idlebench.py",
+    "scripts/install-app.sh",
+    "scripts/matinee-bench.py",
+    "scripts/pattern-shots.py",
+    "scripts/patterns-data.py",
+    "scripts/render-hero.sh",
+    "scripts/screenshot.sh",
+    "scripts/sealed_luau.py",
+    "scripts/sealed_plan.py",
+    "scripts/tabbench.py",
+    "scripts/test_check_invariants.py",
+    "scripts/test_sealed_bundle.py",
+    "scripts/update-usage-messages.py",
+    "scripts/window-shot.*",
+)
+
+
+def matches(path, *globs):
+    return any(fnmatchcase(path, pattern) for pattern in globs)
 
 
 @cache
@@ -128,16 +215,18 @@ def plan(files=None, *, nightly=False):
                 flags.add("guide")
         elif path == "docs/wasm-providers.md":
             flags.add("guide")
-        elif top in {"README.md", "AGENTS.md", "LICENSE", "CLAUDE.md"} or (
-            top in {"docs", "plans"} and path.endswith((".md", ".png", ".webp", ".jpg", ".gif"))
-        ):
+        elif matches(path, *DOC_GLOBS):
             continue
         elif top == "apps" and name in PRODUCTS:
-            if sub.startswith("docs/") or sub in {"README.md", "AGENTS.md", "CLAUDE.md"}:
+            if sub.startswith(("docs/", "design/")) or sub in {"README.md", "AGENTS.md", "CLAUDE.md", "LICENSE", "NOTICE"}:
                 continue
-            if sub.startswith(("scripts/release/", "assets/macos/")):
+            if sub.startswith(("scripts/release/", "assets/macos/", "assets/linux/", "assets/windows/")):
                 if "macos" in sub or "dmg" in base:
                     package([name], {"macos"})
+                elif sub.startswith("assets/linux/"):
+                    package([name], {"linux"})
+                elif sub.startswith("assets/windows/"):
+                    package([name], {"windows"})
                 elif base == "package-archive.sh":
                     package([name], {"linux", "windows"})
                 else:
@@ -179,11 +268,21 @@ def plan(files=None, *, nightly=False):
             flags.add("repository")
         elif path in {"scripts/component-types.py", "scripts/provider-types.py", "scripts/test_provider_types.py"}:
             flags.update(["lint", "types"])
-        elif path in {"scripts/sealed_plan.py", "scripts/sealed_luau.py", "scripts/test_sealed_bundle.py",
-                      "scripts/bundle_sealed.py", "scripts/check-invariants.py", "scripts/test_check_invariants.py",
-                      "scripts/idlebench.py", "scripts/tabbench.py", "scripts/matinee-bench.py",
-                      ".gitignore", "mise.toml"}:
-            flags.add("repository")
+        elif path == "scripts/check-examples.sh":
+            flags.update(["build", "ui"])
+            examples.add("*")
+        elif matches(path, *EXPLORER_FIXTURE_GLOBS):
+            flags.update(["build", "lint"])
+        elif matches(path, *TOOLING_GLOBS):
+            if path.endswith((".rs", ".toml", ".luau", ".sh", ".swift", ".py")):
+                flags.add("repository")
+        elif top == "patterns":
+            flags.update(["build", "lint", "types"])
+        elif path in {"rustfmt.toml", "taplo.toml"}:
+            flags.add("lint")
+        elif path == "clippy.toml":
+            flags.update(["build", "lint"])
+            select(PRODUCTS, "test")
         elif path in {"scripts/embed-dylibs.sh", "scripts/sign-app.sh", "scripts/draw-dmg-background.swift"}:
             packages.add("macos")
         elif top == "homebrew" or path.startswith("assets/macos/"):
@@ -203,8 +302,6 @@ def plan(files=None, *, nightly=False):
             packages.update(["linux"] if "linux" in path else PACKAGE)
             if "linux" in path:
                 flags.update(["build", "rune", "features"])
-        elif top == "design" and path.endswith((".md", ".luau", ".png", ".html")):
-            continue
         elif top == "examples" and "/providers/" not in path and (ROOT / top / name / "moonframe.toml").is_file() and re.fullmatch("[a-z0-9_-]+", name) and not path.endswith((".rs", "Cargo.toml", "Cargo.lock")):
             flags.add("ui")
             examples.add(name)
@@ -213,8 +310,15 @@ def plan(files=None, *, nightly=False):
                 packages.update(PACKAGE)
             if name == "t3-overview":
                 flags.update(["lint", "t3"])
-        elif path.startswith("app/providers/") and base in {"provider.toml", "published.json"}:
+        elif path.startswith("app/providers/") and (base in {"provider.toml", "published.json"} or path.endswith(".sh")):
             flags.update(["ui", "catalogue", "repository"])
+            examples.add("*")
+            select(PRODUCTS, "ui")
+        elif path == "app/.luaurc":
+            flags.update(["ui", "types", "catalogue"])
+            examples.add("*")
+        elif path.startswith("app/components/"):
+            flags.update(["ui", "catalogue", "swift"])
             examples.add("*")
             select(PRODUCTS, "ui")
         elif top in {"app", "types"} and path.endswith(".luau"):
@@ -222,9 +326,6 @@ def plan(files=None, *, nightly=False):
             examples.add("*")
             if top == "types":
                 select(TYPED, "ui")
-            elif name == "components":
-                flags.add("swift")
-                select(PRODUCTS, "ui")
             elif name in {"mods", "providers"}:
                 select(PRODUCTS, "ui")
         elif path.startswith(("app/providers/", "examples/")) and "/providers/" in path and path.endswith((".rs", "Cargo.toml", "Cargo.lock", ".wit")):
@@ -236,6 +337,11 @@ def plan(files=None, *, nightly=False):
                 provider_dirs.add(directory)
             else:
                 full()
+        elif top == "examples" and "/providers/" in path and (ROOT / top / name / "moonframe.toml").is_file() and re.fullmatch("[a-z0-9_-]+", name):
+            flags.add("ui")
+            examples.add(name)
+            if name == "t3-overview":
+                flags.update(["lint", "t3"])
         elif top == "crates" and (ROOT / top / name / "Cargo.toml").is_file():
             if name == "moonframe-rune" and base != "Cargo.toml":
                 flags.add("rune")
@@ -306,6 +412,18 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT).decode().split("\0")[:-1]
 
 
+def has_commit(rev):
+    return subprocess.run(["git", "cat-file", "-e", f"{rev}^{{commit}}"], cwd=ROOT,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def git_diff_files(start, end, *, symmetric=False):
+    if not (has_commit(start) and has_commit(end)):
+        return None
+    spec = f"{start}...{end}" if symmetric else f"{start}..{end}"
+    return git("diff", "--no-renames", "--name-only", "-z", spec)
+
+
 def local(base):
     return sorted(set(git("diff", "--no-renames", "--name-only", "-z", base, "--") +
                       git("ls-files", "--others", "--exclude-standard", "-z")))
@@ -318,14 +436,24 @@ def event_files():
                                         "--jq", query], text=True)
     if env["EVENT"] == "pull_request":
         start, end = env["BASE"], env["HEAD"]
+        files = git_diff_files(start, end, symmetric=True)
+        if files is not None:
+            return files
     elif env["EVENT"] == "push":
         end = env["GITHUB_SHA"]
         passed = set(api("actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=100",
                          ".workflow_runs[].head_sha").splitlines())
-        ancestors = api(f"commits?sha={end}&per_page=100", ".[1:][].sha").splitlines()
+        if has_commit(end):
+            ancestors = subprocess.check_output(
+                ["git", "rev-list", "--skip=1", end], cwd=ROOT, text=True).splitlines()
+        else:
+            ancestors = api(f"commits?sha={end}&per_page=100", ".[1:][].sha").splitlines()
         start = next((sha for sha in ancestors if sha in passed), None)
         if not start:
             return None
+        files = git_diff_files(start, end)
+        if files is not None:
+            return files
     else:
         return None
     comparison = json.loads(api(f"compare/{start}...{end}", "{files: [.files[] | {filename,previous_filename}]}"))
