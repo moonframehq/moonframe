@@ -1,12 +1,16 @@
-//! Safe in-memory image decoding for `cid:` and `data:` email images.
+//! Safe in-memory image decoding for inline `data:` images and the caller's
+//! [`Resources`].
 //!
 //! Security invariant: never performs network requests, filesystem reads, or
-//! external resource resolution. Any `http://`, `https://`, `file://`, or
-//! unmapped `cid:` source returns `None`, allowing `el_image` to render its
-//! `alt` text fallback.
+//! external resource resolution. Any source that is neither a `data:` URI nor
+//! in the caller's resources (`http://`, `file://`, an unknown `cid:`) returns
+//! `None`, allowing `el_image` to render its `alt` text fallback.
 
 use {
-    crate::types::{DecodedImage, ImageId},
+    crate::{
+        resources::{LoadPolicy, Resource, Resources},
+        types::{DecodedImage, ImageId},
+    },
     base64::{Engine as _, engine::general_purpose::STANDARD},
     std::{collections::HashMap, sync::Arc},
 };
@@ -21,7 +25,8 @@ const MAX_TOTAL_DECODED_BYTES: usize = 64 * 1024 * 1024;
 /// Per-document in-memory image registry.
 #[derive(Default)]
 pub struct ImageStore {
-    cid_map: Arc<HashMap<String, String>>,
+    resources: Arc<Resources>,
+    policy: LoadPolicy,
     by_src: HashMap<String, Option<ImageId>>,
     by_id: HashMap<ImageId, DecodedImage>,
     next_id: u64,
@@ -29,9 +34,10 @@ pub struct ImageStore {
 }
 
 impl ImageStore {
-    pub fn new(cid_map: Arc<HashMap<String, String>>) -> Self {
+    pub fn new(resources: Arc<Resources>, policy: LoadPolicy) -> Self {
         Self {
-            cid_map,
+            resources,
+            policy,
             by_src: HashMap::new(),
             by_id: HashMap::new(),
             next_id: 1,
@@ -39,8 +45,9 @@ impl ImageStore {
         }
     }
 
-    /// Resolve and decode an image source strictly from memory (`cid:` or `data:image/*`).
-    /// Returns `None` for blocked remote URLs, filesystem URLs, missing CIDs, or invalid data.
+    /// Resolve and decode an image source strictly from memory (the caller's
+    /// resources or `data:image/*`). Returns `None` for blocked remote URLs,
+    /// filesystem URLs, missing resources, or invalid data.
     pub fn resolve(&mut self, src: &str) -> Option<(ImageId, f32, f32)> {
         let trimmed = src.trim();
         if trimmed.is_empty() {
@@ -78,20 +85,20 @@ impl ImageStore {
     }
 
     fn decode_source(&self, src: &str) -> Option<DecodedImage> {
-        // Explicit CID lookup in the caller-supplied in-memory resource map.
-        if let Some(rest) = strip_ascii_prefix(src, "cid:") {
-            let decoded_cid = percent_encoding::percent_decode_str(rest)
-                .decode_utf8()
-                .ok()?;
-            let key = decoded_cid.trim().trim_matches(|c| c == '<' || c == '>');
-            let payload = self.cid_map.get(key).or_else(|| self.cid_map.get(rest))?;
-            return self.decode_data_uri(payload);
+        // Explicit lookup in the caller-supplied in-memory resources.
+        if self.policy.resource_images
+            && let Some(resource) = self.resources.get(src)
+        {
+            return match resource {
+                Resource::DataUri(uri) => self.decode_data_uri(uri),
+                Resource::Bytes(bytes) => self.decode_bytes(bytes),
+            };
         }
-        // In-memory data URI (e.g., already re-encoded PNGs produced by page::sanitize_images).
-        if strip_ascii_prefix(src, "data:").is_some() {
+        // In-memory data URI written in the document itself.
+        if self.policy.inline_images && strip_ascii_prefix(src, "data:").is_some() {
             return self.decode_data_uri(src);
         }
-        // All remote (http/https) and local (file://) URLs are strictly refused.
+        // All remote (http/https), local (file://) and unknown URLs are strictly refused.
         None
     }
 
@@ -111,6 +118,10 @@ impl ImageStore {
         }
         let cleaned: String = payload.chars().filter(|c| !c.is_whitespace()).collect();
         let bytes = STANDARD.decode(cleaned.as_bytes()).ok()?;
+        self.decode_bytes(&bytes)
+    }
+
+    fn decode_bytes(&self, bytes: &[u8]) -> Option<DecodedImage> {
         if bytes.len() > MAX_IMAGE_BYTES {
             return None;
         }
@@ -123,7 +134,7 @@ impl ImageStore {
         limits.max_image_height = Some(MAX_IMAGE_DIM);
         limits.max_alloc = Some(remaining_budget as u64);
 
-        let mut header_reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
+        let mut header_reader = image::ImageReader::new(std::io::Cursor::new(bytes))
             .with_guessed_format()
             .ok()?;
         header_reader.limits(limits.clone());
@@ -139,7 +150,7 @@ impl ImageStore {
             return None;
         }
 
-        let mut decoder = image::ImageReader::new(std::io::Cursor::new(&bytes))
+        let mut decoder = image::ImageReader::new(std::io::Cursor::new(bytes))
             .with_guessed_format()
             .ok()?;
         decoder.limits(limits);

@@ -1,6 +1,6 @@
 # Moonmail Pixel-Fidelity Harness
 
-Compares Moonmail's native GPUI `litehtml` reader (`moonmail-render` + GPUI
+Compares Moonmail's native GPUI `litehtml` reader (`moonframe-html` + the `moonframe-html-view` GPUI
 display-list painter) against macOS `WKWebView` on a synthetic corpus of HTML
 email templates.
 

@@ -31,6 +31,10 @@ pub(crate) enum Allow {
     /// selected user miniapps on app-targeted runs, and the app's own check
     /// command; the rest wait.
     App,
+    /// Tools that look inside the run's folder, and edits of the paths
+    /// `[settings] within` lists for its mod; anything else is refused
+    /// without asking (see `within`).
+    Within,
     /// Every tool.
     All,
 }
@@ -44,6 +48,8 @@ pub(crate) struct Scope {
     pub(crate) readable: Vec<PathBuf>,
     /// The folders it may edit in, resolved.
     pub(crate) writable: Vec<PathBuf>,
+    /// What an [`Allow::Within`] run may read and change.
+    pub(crate) within: crate::within::Within,
     /// Commands it may run as they are: the app's check.
     pub(crate) commands: Vec<String>,
 }
@@ -63,6 +69,7 @@ impl Allow {
             "ask" => Some(Self::Ask),
             "read" => Some(Self::Read),
             "app" => Some(Self::App),
+            "within" => Some(Self::Within),
             "all" => Some(Self::All),
             _ => None,
         }
@@ -77,6 +84,7 @@ impl Allow {
             Self::TailorApp => "tailor_app",
             Self::Read => "read",
             Self::App => "app",
+            Self::Within => "within",
             Self::All => "all",
         }
     }
@@ -84,7 +92,10 @@ impl Allow {
     /// Whether out-of-scope permission requests are automatically rejected
     /// rather than waiting on a user dialog (used by headless Tailor runs).
     pub(crate) fn auto_rejects(self) -> bool {
-        matches!(self, Self::None | Self::ReadApp | Self::TailorApp)
+        matches!(
+            self,
+            Self::None | Self::ReadApp | Self::TailorApp | Self::Within
+        )
     }
 
     /// Whether a tool of `kind` is answered without asking, whatever it
@@ -92,7 +103,7 @@ impl Allow {
     /// things.
     pub(crate) fn covers(self, kind: Option<&str>) -> bool {
         match self {
-            Self::Ask | Self::None | Self::ReadApp | Self::TailorApp => false,
+            Self::Ask | Self::None | Self::ReadApp | Self::TailorApp | Self::Within => false,
             Self::Read | Self::App => matches!(kind, Some("read" | "search" | "think")),
             Self::All => true,
         }
@@ -102,6 +113,9 @@ impl Allow {
     pub(crate) fn covers_call(self, call: &Call<'_>, scope: &Scope) -> bool {
         if self.covers(call.kind) {
             return true;
+        }
+        if self == Self::Within {
+            return within_covers(call, &scope.within);
         }
         if matches!(self, Self::ReadApp | Self::TailorApp) {
             match call.kind {
@@ -138,6 +152,23 @@ impl Allow {
                 .is_some_and(|command| scope.commands.iter().any(|known| known.trim() == command)),
             _ => false,
         }
+    }
+}
+
+/// Whether an [`Allow::Within`] run's `call` goes without asking: a look
+/// at paths it names inside its folder (one naming none, whose reach is
+/// unknown, is refused), or an edit whose every file is one it may change.
+fn within_covers(call: &Call<'_>, within: &crate::within::Within) -> bool {
+    match call.kind {
+        Some("think") => true,
+        Some("read" | "search") => {
+            !call.paths.is_empty() && call.paths.iter().all(|path| within.reads(path))
+        },
+        Some("edit" | "delete") => call.targets.is_some_and(|named| {
+            let mut paths = call.paths.iter().chain(named).peekable();
+            paths.peek().is_some() && paths.all(|path| within.writes(path))
+        }),
+        _ => false,
     }
 }
 
@@ -388,7 +419,46 @@ mod tests {
             readable: vec![app.clone()],
             writable: vec![app],
             commands: vec!["/bin/notes --check /repo/app".to_owned()],
+            within: crate::within::Within::default(),
         }
+    }
+
+    #[test]
+    fn within_edits_only_its_paths_and_refuses_the_rest_unasked() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("wiki")).unwrap();
+        let all = crate::within::settings(&json!({ "within": { "wiki": ["wiki/", "log.md"] } }));
+        let scope = Scope {
+            cwd: dir.path().to_owned(),
+            within: crate::within::Within::of(&all, "wiki", dir.path()),
+            ..Scope::default()
+        };
+        let allow = Allow::parse("within").unwrap();
+        assert!(allow.auto_rejects());
+        let page = [PathBuf::from("wiki/Page.md")];
+        let mine = [PathBuf::from("notes/Mine.md")];
+        let outside = [PathBuf::from("/etc/hosts")];
+        let none: [PathBuf; 0] = [];
+        let edit = |paths| Call {
+            kind: Some("edit"),
+            paths,
+            command: None,
+            targets: Some(&[]),
+        };
+        assert!(allow.covers_call(&edit(&page), &scope));
+        assert!(!allow.covers_call(&edit(&mine), &scope));
+        assert!(allow.covers_call(&call("read", &mine, None), &scope));
+        assert!(!allow.covers_call(&call("search", &none, None), &scope));
+        assert!(!allow.covers_call(&call("read", &outside, None), &scope));
+        assert!(!allow.covers_call(&call("execute", &none, Some("rm -rf wiki")), &scope));
+        // A patch naming a person's note beside a wiki page is refused whole.
+        let patch = Call {
+            kind: Some("edit"),
+            paths: &page,
+            command: None,
+            targets: Some(&mine),
+        };
+        assert!(!allow.covers_call(&patch, &scope));
     }
 
     fn call<'a>(kind: &'a str, paths: &'a [PathBuf], command: Option<&'a str>) -> Call<'a> {

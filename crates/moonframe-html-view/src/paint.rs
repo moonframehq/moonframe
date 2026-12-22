@@ -1,4 +1,4 @@
-//! Direct GPUI painter for [`moonmail_render::DisplayList`].
+//! Direct GPUI painter for [`moonframe_html::DisplayList`].
 //!
 //! Renders flat GPU-ready primitives (quads, gradients, borders, box shadows,
 //! clips, in-memory BGRA images, and shaped text runs) with viewport culling
@@ -6,14 +6,14 @@
 
 use {
     super::measure::gpui_font,
-    moonframe::gpui_kit::{
+    gpui_kit::{
         App, Background, BorderStyle as GpuiBorderStyle, Bounds, BoxShadow, ContentMask,
         Corners as GpuiCorners, Edges, Hsla, PaintQuad, RenderImage, Rgba, ShapedLine,
         SharedString, StrikethroughStyle, TextAlign, TextRun as GpuiTextRun, UnderlineStyle,
         Window, WindowTextSystem, fill, linear_color_stop, linear_gradient, point, px, quad, size,
         transparent_black,
     },
-    moonmail_render::{
+    moonframe_html::{
         BorderSide, BorderStyle, Borders, Color, Corners, DecodedImage, DisplayList, DrawCommand,
         GradientStop, ImageId, MAX_CLIP_DEPTH, Rect, TextRun,
     },
@@ -27,7 +27,7 @@ pub(crate) struct SelectionRange {
     pub end: (f32, f32),
 }
 
-/// GPU image cache owned by a `ReaderView` for the currently visible [`DisplayList`].
+/// GPU image cache owned by an `HtmlView` for the currently visible [`DisplayList`].
 #[derive(Default)]
 pub(crate) struct ImageTextureCache {
     textures: HashMap<ImageId, Arc<RenderImage>>,
@@ -90,7 +90,7 @@ impl ImageTextureCache {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_display_list(
     display_list: &DisplayList,
-    viewport_bounds: Bounds<moonframe::gpui_kit::Pixels>,
+    viewport_bounds: Bounds<gpui_kit::Pixels>,
     scroll_y: f32,
     selection: Option<SelectionRange>,
     selection_color: Hsla,
@@ -146,7 +146,7 @@ impl PaintContext<'_> {
         self.opacity_stack.last().copied().unwrap_or(1.0)
     }
 
-    fn to_bounds(&self, rect: Rect) -> Bounds<moonframe::gpui_kit::Pixels> {
+    fn to_bounds(&self, rect: Rect) -> Bounds<gpui_kit::Pixels> {
         Bounds::new(
             point(px(self.origin_x + rect.x), px(self.origin_y + rect.y)),
             size(px(rect.width.max(0.0)), px(rect.height.max(0.0))),
@@ -172,7 +172,7 @@ impl PaintContext<'_> {
 fn paint_slice(
     ctx: &mut PaintContext<'_>,
     idx: &mut usize,
-    active_clip: Bounds<moonframe::gpui_kit::Pixels>,
+    active_clip: Bounds<gpui_kit::Pixels>,
     clip_depth: usize,
     window: &mut Window,
     cx: &mut App,
@@ -268,17 +268,11 @@ fn paint_slice(
                     inset: *inset,
                 };
                 if *inset {
-                    window.paint_inset_shadows(
-                        ctx.to_bounds(*bounds),
-                        to_corners(*radii),
-                        &[shadow],
-                    );
+                    window
+                        .paint_inset_shadows(ctx.to_bounds(*bounds), to_corners(*radii), &[shadow]);
                 } else {
-                    window.paint_drop_shadows(
-                        ctx.to_bounds(*bounds),
-                        to_corners(*radii),
-                        &[shadow],
-                    );
+                    window
+                        .paint_drop_shadows(ctx.to_bounds(*bounds), to_corners(*radii), &[shadow]);
                 }
             },
             DrawCommand::Borders { bounds, borders } => {
@@ -397,10 +391,26 @@ fn paint_linear_gradient(
                                 bounds.height,
                             ),
                             Corners {
-                                top_left: if at_start { radii.top_left } else { 0.0 },
-                                bottom_left: if at_start { radii.bottom_left } else { 0.0 },
-                                top_right: if at_end { radii.top_right } else { 0.0 },
-                                bottom_right: if at_end { radii.bottom_right } else { 0.0 },
+                                top_left: if at_start {
+                                    radii.top_left
+                                } else {
+                                    0.0
+                                },
+                                bottom_left: if at_start {
+                                    radii.bottom_left
+                                } else {
+                                    0.0
+                                },
+                                top_right: if at_end {
+                                    radii.top_right
+                                } else {
+                                    0.0
+                                },
+                                bottom_right: if at_end {
+                                    radii.bottom_right
+                                } else {
+                                    0.0
+                                },
                             },
                         )
                     } else {
@@ -412,10 +422,26 @@ fn paint_linear_gradient(
                                 bounds.height * (p1 - p0),
                             ),
                             Corners {
-                                top_left: if at_start { radii.top_left } else { 0.0 },
-                                top_right: if at_start { radii.top_right } else { 0.0 },
-                                bottom_left: if at_end { radii.bottom_left } else { 0.0 },
-                                bottom_right: if at_end { radii.bottom_right } else { 0.0 },
+                                top_left: if at_start {
+                                    radii.top_left
+                                } else {
+                                    0.0
+                                },
+                                top_right: if at_start {
+                                    radii.top_right
+                                } else {
+                                    0.0
+                                },
+                                bottom_left: if at_end {
+                                    radii.bottom_left
+                                } else {
+                                    0.0
+                                },
+                                bottom_right: if at_end {
+                                    radii.bottom_right
+                                } else {
+                                    0.0
+                                },
                             },
                         )
                     };
@@ -646,7 +672,11 @@ fn selected_run_span(
     } else {
         f32::NEG_INFINITY
     };
-    let sel_right = if same_end { end_x } else { f32::INFINITY };
+    let sel_right = if same_end {
+        end_x
+    } else {
+        f32::INFINITY
+    };
     let shaped_w = f32::from(shaped.width()).max(run.bounds.width).max(0.0);
     if sel_right <= run.bounds.x || sel_left >= run.bounds.x + shaped_w {
         return None;
@@ -689,7 +719,11 @@ fn selected_run_span(
 }
 
 fn side_width(side: BorderSide) -> f32 {
-    if side.is_visible() { side.width } else { 0.0 }
+    if side.is_visible() {
+        side.width
+    } else {
+        0.0
+    }
 }
 
 fn to_border_style(style: BorderStyle) -> GpuiBorderStyle {
@@ -699,7 +733,7 @@ fn to_border_style(style: BorderStyle) -> GpuiBorderStyle {
     }
 }
 
-fn to_corners(c: Corners) -> GpuiCorners<moonframe::gpui_kit::Pixels> {
+fn to_corners(c: Corners) -> GpuiCorners<gpui_kit::Pixels> {
     GpuiCorners {
         top_left: px(c.top_left.max(0.0)),
         top_right: px(c.top_right.max(0.0)),
@@ -709,9 +743,9 @@ fn to_corners(c: Corners) -> GpuiCorners<moonframe::gpui_kit::Pixels> {
 }
 
 fn intersect_bounds(
-    a: Bounds<moonframe::gpui_kit::Pixels>,
-    b: Bounds<moonframe::gpui_kit::Pixels>,
-) -> Bounds<moonframe::gpui_kit::Pixels> {
+    a: Bounds<gpui_kit::Pixels>,
+    b: Bounds<gpui_kit::Pixels>,
+) -> Bounds<gpui_kit::Pixels> {
     let left = a.left().max(b.left());
     let top = a.top().max(b.top());
     let right = a.right().min(b.right()).max(left);

@@ -61,7 +61,7 @@ if [ "$profile" = m10 ]; then
         install -m 0644 "$m10/$file" "$dest/$file"
     done
     install -m 0755 "$lab/meridian-ui" "$guest/usr/bin/meridian-ui"
-    for module in controls render; do
+    for module in controls keys render; do
         install -m 0644 "$lab/$module.py" "$dest/$module.py"
     done
     m14=$lab/meridian/river/m14

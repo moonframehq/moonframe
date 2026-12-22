@@ -26,14 +26,18 @@ mod history;
 mod import;
 mod index;
 mod journal;
+#[cfg(feature = "history")]
+pub mod mcp;
 mod ops;
 mod parse;
+mod proposals;
 #[cfg(feature = "provider")]
 mod provider;
 mod rename;
 mod scan;
 mod text;
 mod visits;
+pub mod wiki;
 mod write;
 mod writer;
 // keep-sorted end
@@ -51,10 +55,10 @@ pub use {
     embed::ResolvedEmbed,
     import::{ImportReport, Progress, SourceNote},
     index::{
-        Backlink, CitationRow, EmbedRef, GlossaryTerm, GraphNode, Hit, Index, KNOWN_RELATIONS,
-        KeptFileRow, Listed, LocalGraph, MATCH_END, MATCH_START, Mention, NoteInfo, Order,
-        Outgoing, RelationGroup, RelationLink, RelationWords, TagCount, TagSuggestion, TaskRow,
-        TypeCount, Unresolved, WalCheckpoint, relation_words,
+        Ambiguous, Backlink, CitationRow, EmbedRef, Filter, GlossaryTerm, GraphNode, Hit, Index,
+        KNOWN_RELATIONS, KeptFileRow, Listed, LocalGraph, MATCH_END, MATCH_START, Mention,
+        NoteInfo, Order, Outgoing, Provenance, RelationGroup, RelationLink, RelationWords,
+        TagCount, TagSuggestion, TaskRow, TypeCount, Unresolved, WalCheckpoint, relation_words,
     },
     journal::{DAY_CHANGES, DaySummary, StandingPoints},
     ops::SectionRenamed,
@@ -66,6 +70,7 @@ pub use {
         rename_section_heading, replace_block, replace_section, section_body, section_key,
         sections, set_property, split_blocks,
     },
+    proposals::Proposal,
     rename::Renamed,
     scan::{MAX_FILE, Report, is_note},
     text::{digest, key, stem, ulid},

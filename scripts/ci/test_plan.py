@@ -99,6 +99,8 @@ class Selection(unittest.TestCase):
 
     def test_transitive_dependencies(self):
         self.assertEqual(selected("crates/moonframe-notes/src/lib.rs"), {"moonbase"})
+        html = plan(["crates/moonframe-html/src/lib.rs"])
+        self.assertIn({"app": "moonmail", "runner": MAC, "task": "test"}, html["products"])
         self.assertEqual(selected("crates/moonframe-core/src/lib.rs"), set(PRODUCTS))
         jobs = plan(["crates/moonframe-core/src/lib.rs"])
         self.assertFalse(jobs["products"])
