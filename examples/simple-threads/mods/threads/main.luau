@@ -127,7 +127,6 @@ local function row(state: State, thread: Thread): Element
 	local settled = thread.group == "settled"
 	local under = thread.word or thread.last
 	return ui.row {
-		key = `thread-{thread.id}`,
 		class = "thread",
 		align = "center",
 		shrink = false,
@@ -201,7 +200,7 @@ return mod<<State>> {
 	view = function(state, app)
 		local all = threads(state, app.chat)
 		-- What each row shows, as data: the list builds only those in sight.
-		local rows: { { heading: any, thread: Thread? } } = {}
+		local rows: { { key: string, heading: any, thread: Thread? } } = {}
 		for _, group in GROUPS do
 			local found: { Thread } = {}
 			for _, thread in all do
@@ -211,10 +210,10 @@ return mod<<State>> {
 			end
 			if #found > 0 then
 				local folded = state.folded[group.id] == true
-				table.insert(rows, { heading = { title = group.title, count = #found, collapsed = folded, toggle = { fold = group.id } } })
+				table.insert(rows, { key = `group-{group.id}`, heading = { title = group.title, count = #found, collapsed = folded, toggle = { fold = group.id } } })
 				if not folded then
 					for _, thread in found do
-						table.insert(rows, { thread = thread })
+						table.insert(rows, { key = `thread-{thread.id}`, heading = nil, thread = thread })
 					end
 				end
 			end
@@ -240,6 +239,9 @@ return mod<<State>> {
 				row = function(index)
 					local shown = rows[index]
 					return ui.column {
+						-- On the row itself, so the list keeps its place as chats
+						-- move between groups.
+						key = shown.key,
 						gap = "none",
 						style = { padding = { 0, 8 } },
 						if shown.thread then row(state, shown.thread) else group_header(shown.heading),

@@ -80,6 +80,18 @@ fn words(ws: &Workspace) -> Vec<String> {
     out
 }
 
+/// The keys the list finds its place by, one a row.
+fn keys(ws: &Workspace) -> Vec<String> {
+    let list = ws.list(THREADS, "threads").unwrap();
+    list.rows
+        .iter()
+        .map(|row| match row {
+            Node::Stack(stack) => stack.key.as_ref().unwrap().to_string(),
+            other => panic!("not a row: {other:?}"),
+        })
+        .collect()
+}
+
 fn click(ws: &mut Workspace, msg: Data) {
     ws.send(THREADS, THREADS, msg);
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
@@ -201,6 +213,22 @@ fn chats_are_grouped_and_a_settled_one_comes_back_when_it_works() {
         shown.contains(&"Inbox".to_owned()) && !shown.contains(&"Settled".to_owned()),
         "{shown:?}"
     );
+}
+
+#[test]
+fn a_row_keeps_its_key_as_its_chat_changes_group() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(true, user.path());
+    let both = |doing| vec![chat("a", 1, doing, false), chat("b", 2, "working", false)];
+    publish(&mut ws, both("idle"));
+    assert_eq!(keys(&ws), [
+        "group-inbox",
+        "thread-a",
+        "group-working",
+        "thread-b"
+    ]);
+    publish(&mut ws, both("working"));
+    assert_eq!(keys(&ws), ["group-working", "thread-a", "thread-b"]);
 }
 
 #[test]
