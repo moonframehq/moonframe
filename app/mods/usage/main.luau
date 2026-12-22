@@ -14,7 +14,37 @@ local INNER = SHEET_WIDTH - 2 * SHEET_PADDING
 -- Windows a status bar widget names at most; the sheet lists the rest.
 local BAR_WINDOWS = 2
 
-type State = { open: boolean, tab: string? }
+type State = { open: boolean, tab: string?, epoch: number }
+
+-- Bind only visible navigation. Keep the service lookup in this instance,
+-- never in public targets or saved state. A reused slot gets a fresh handle
+-- when the host, service or meaning of the click changes.
+type Binding = { provider: string?, action: DeclaredAction<State> }
+local bindings: { Binding } = {}
+local serial = 0
+local host: string? = nil
+
+local function bind(state: State, index: number, name: string, provider: string?): DeclaredAction<State>
+	local old = bindings[index]
+	if old and old.provider == provider and old.action.target.action == name and old.action.available(state) then
+		return old.action
+	end
+	local open, tab = state.open, state.tab
+	serial += 1
+	local action = ui.declare_action {
+		action = name,
+		id = `choice-{state.epoch}-{serial}`,
+		effects = {},
+		available = function(current: State): (boolean, "available" | "unavailable")
+			if current.open == open and current.tab == tab then
+				return true, "available"
+			end
+			return false, "unavailable"
+		end,
+	}
+	bindings[index] = { provider = provider, action = action }
+	return action
+end
 
 local function percent(fraction: number): string
 	return `{math.floor(fraction * 100 + 0.5)}%`
@@ -53,7 +83,7 @@ end
 
 -- One service in the status bar: its logo, a bar for its tightest window,
 -- and its first windows' use and reset.
-local function widget(provider: any)
+local function widget(state: State, index: number, provider: any)
 	local parts = {}
 	for index, window in provider.windows do
 		if index > BAR_WINDOWS then
@@ -68,16 +98,15 @@ local function widget(provider: any)
 		elseif provider.access then "Allow access"
 		elseif provider.error then "Unavailable"
 		else "No usage yet"
-	return ui.row {
+	return bind(state, index, "usage.toggle", provider.id).row(state, ui.row {
 		class = "usage-widget",
 		align = "center",
 		gap = "small",
-		msg = { open = provider.id },
 		tooltip = provider.error,
 		mark(provider),
 		provider.used and bar(provider.used, 28, provider.severity ~= "normal"),
 		ui.text { label, class = "status-text" },
-	}
+	})
 end
 
 local function window(entry: any)
@@ -203,15 +232,18 @@ local function body(provider: any)
 	return blocks
 end
 
-local function sheet(usage: any, provider: any)
+local function sheet(state: State, usage: any, provider: any, offset: number)
 	local tabs = {}
 	for index, entry in usage.providers do
+		local pick = if state.open and #usage.providers > 1
+			then bind(state, offset + index, "usage.select", entry.id).target else nil
 		tabs[index] = ui.column {
 			class = if provider and entry.id == provider.id then "usage-tab usage-tab-active" else "usage-tab",
 			grow = true,
 			align = "center",
 			gap = "none",
-			msg = { tab = entry.id },
+			semantic = pick,
+			msg = pick :: any,
 			entry.icon and ui.icon { name = entry.icon },
 			ui.text { entry.name, class = "usage-tab-label" },
 		}
@@ -250,10 +282,29 @@ return mod {
 	region = "status",
 
 	init = function(previous: State?): State
-		return previous or { open = false }
+		return {
+			open = if previous then previous.open else false,
+			tab = previous and previous.tab,
+			epoch = ((previous and previous.epoch) or 0) + 1,
+		}
 	end,
 
 	update = function(state: State, msg: any)
+		if type(msg) == "table" and msg.action ~= nil then
+			local choice: any = nil
+			for _, binding in bindings do
+				if binding.action.matches(msg) and binding.action.available(state) then
+					choice = if msg.action == "usage.select" then { tab = binding.provider }
+						elseif binding.provider then { open = binding.provider } else "open"
+					break
+				end
+			end
+			if not choice then
+				return
+			end
+			msg = choice
+		end
+		local open, tab = state.open, state.tab
 		if type(msg) == "table" and msg.open then
 			-- Clicking the open provider's widget again closes the sheet.
 			state.open = not (state.open and state.tab == msg.open)
@@ -265,28 +316,38 @@ return mod {
 		elseif msg == "close" then
 			state.open = false
 		end
+		if state.open ~= open or state.tab ~= tab then
+			-- Invalidate immediately, even if another message restores the
+			-- same selection before the next view.
+			table.clear(bindings)
+		end
 	end,
 
 	view = function(state: State, app)
 		local usage = app.usage
 		if usage == nil or (#usage.providers == 0 and not usage.error) then
+			table.clear(bindings)
+			host = nil
 			return ui.row {}
+		end
+		if host ~= usage.host then
+			table.clear(bindings)
+			host = usage.host
 		end
 		local widgets: { Element } = {}
 		for _, id in usage.headline do
 			local provider = find(usage, id)
 			if provider then
-				table.insert(widgets, widget(provider))
+				table.insert(widgets, widget(state, #widgets + 1, provider))
 			end
 		end
 		local shown = find(usage, state.tab) or find(usage, usage.headline[1]) or usage.providers[1]
 		if #widgets == 0 then
-			table.insert(widgets, if shown then widget(shown) else ui.row {
+			table.insert(widgets, if shown then widget(state, 1, shown) else bind(state, 1, "usage.toggle", nil).row(state, ui.row {
 				class = "usage-widget",
-				msg = "open",
 				tooltip = usage.error,
 				ui.text { "Usage unavailable", class = "status-text" },
-			})
+			}))
 		end
 		-- Spread, so a narrow bar drops one widget at a time; the sheet opens
 		-- from the first.
@@ -296,9 +357,13 @@ return mod {
 			side = "top",
 			align = "start",
 			width = SHEET_WIDTH,
-			content = sheet(usage, shown),
+			content = sheet(state, usage, shown, #widgets),
 			widgets[1],
 		}
+		local visible = #widgets + (if state.open and #usage.providers > 1 then #usage.providers else 0)
+		for index = #bindings, visible + 1, -1 do
+			bindings[index] = nil
+		end
 		return ui.row { spread = true, gap = "large", align = "center", table.unpack(widgets) }
 	end,
 }
