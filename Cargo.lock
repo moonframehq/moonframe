@@ -8990,6 +8990,7 @@ dependencies = [
  "moonframe-core",
  "moonframe-libtorrent",
  "moonframe-providers",
+ "rusqlite",
  "serde_json",
  "sha1",
  "sha2 0.11.1",

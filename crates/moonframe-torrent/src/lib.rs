@@ -32,13 +32,19 @@
 //! - `selected`: the chosen torrent, or nil: `{ id, name, general = { {
 //!   label, value } }, trackers, files, peers }` (only the open tab's list
 //!   is fetched; tracker addresses have their passkeys hidden)
+//! - `selected.general`, `peers`, `pieces`, `sources` and `journal`, and
+//!   banning and adding peers and web seeds: see `details.rs`
 //!
 //! - `desktop`: Quiet mode, and on the Automation page the schedule, watch
 //!   folders, notifications and programs (see `desktop.rs`)
+//! - `settings`: the settings window's, while it is open (see settings.rs)
+//! - `fixes`: what to fix, a count always and the list while its page
+//!   shows (see `fixes.rs`)
 //! - `list`, `menu`, `shown` and `summary`: the list's layout, the open
 //!   row menu, how many torrents the rows list and what several checked
 //!   ones come to (see `list.rs`; the query takes conditions, see
 //!   `search.rs`)
+//! - `statistics` and `selected.speed`: the speed history (see `stats.rs`)
 //! - `notices`: what the last actions came to, newest last, each `{ id,
 //!   level (success, error), title, body }`; each goes after a few seconds
 //!
@@ -52,7 +58,7 @@
 //! Messages, one key each: `filter = { kind = "status" | "category" | "tag"
 //! | "tracker", id }`; `query = "words"`; `sort = column` (again: the other
 //! way); `select = hash` (the same again, or nil: none); `tab = "general" |
-//! "trackers" | "peers" | "files"`; `reconnect = true`; `dismiss = id` (a
+//! "trackers" | "peers" | "files" | "pieces" | "sources" | "journal"`; `reconnect = true`; `dismiss = id` (a
 //! notice).
 //!
 //! Actions, on the torrents named (a hash or a list) or else the selected
@@ -74,7 +80,9 @@ mod automation;
 mod built;
 mod creator;
 mod desktop;
+mod details;
 mod dispatch;
+mod fixes;
 mod format;
 mod gate;
 mod group;
@@ -86,6 +94,7 @@ mod migrate;
 mod model;
 #[cfg(feature = "native")]
 mod native;
+mod options;
 mod pause;
 mod policies;
 mod preferences;
@@ -95,6 +104,8 @@ mod qbit;
 mod rss;
 mod search;
 mod servers;
+mod settings;
+mod stats;
 mod storage;
 mod summary;
 mod sync;
@@ -108,7 +119,7 @@ mod webapi;
 use {
     moonframe_core::Data,
     moonframe_providers::{Handle, Mods, Native, to_json},
-    qbit::{Account, Client, Failure},
+    qbit::{Client, Failure, account},
     serde_json::{Value, json},
     std::{
         env,
@@ -134,6 +145,7 @@ struct Provider {
     servers: servers::Servers,
     automation: automation::Automation,
     desktop: desktop::Desktop,
+    fixes: fixes::Fixes,
     feed_url: String,
     client: Option<Client>,
     data: Maindata,
@@ -142,6 +154,8 @@ struct Provider {
     password: Option<(String, String)>,
     action_error: Option<String>,
     preferences: Value,
+    window: settings::Window,
+    queueing: Value, // The queue and share limits Settings shows (options).
     policies: policies::Policies,
     list: list::List,
     library: library::Library,
@@ -183,6 +197,9 @@ struct Provider {
     /// Cross-seeds being checked, and when each was added: started once
     /// every piece is there.
     cross_seeds: Vec<(String, Instant)>,
+    /// What happened to each torrent, for the Journal tab.
+    journal: details::Journal,
+    stats: stats::Stats,
     #[cfg(feature = "native")]
     migration: Option<migrate::Migration>,
     /// qBittorrent's Web API, served by the native engine for *arr apps.
@@ -194,7 +211,10 @@ impl Provider {
     fn step(&mut self) {
         self.notices.retain(|notice| notice.at.elapsed() < NOTICE);
         self.refresh();
+        self.keep_journal();
+        self.record_stats();
         self.guard_tick();
+        self.settings_step();
         self.seed_when_created();
         self.finish_cross_seeds();
         self.read_rss();
@@ -203,8 +223,10 @@ impl Provider {
         self.answer_api();
         #[cfg(feature = "native")]
         self.import_step();
+        self.enforce_share_limits();
         self.automate();
         self.desktop_step();
+        self.fixes_step();
         #[cfg(feature = "native")]
         if let Some(Client::Native(engine)) = &mut self.client {
             let held = self.guard.as_ref().is_some_and(vpn::Guard::holds);
@@ -284,7 +306,12 @@ impl Provider {
             .as_ref()
             .is_some_and(|(h, t, _)| h == &hash && t == &tab)
             && self.fetched.is_some_and(|at| at.elapsed() < DETAILS);
-        if fresh || tab == "general" {
+        if fresh {
+            return Ok(());
+        }
+        if let Some(rows) = self.detail_rows(&hash, &tab)? {
+            self.details = Some((hash, tab, rows));
+            self.fetched = Some(Instant::now());
             return Ok(());
         }
         let Some(client) = &mut self.client else {
@@ -293,14 +320,12 @@ impl Provider {
         let path = match tab.as_str() {
             "trackers" => format!("torrents/trackers?hash={hash}"),
             "files" => format!("torrents/files?hash={hash}"),
-            "peers" => format!("sync/torrentPeers?hash={hash}&rid=0"),
             _ => return Ok(()),
         };
         let answer = client.get_json(&path)?;
         let rows = match tab.as_str() {
             "trackers" => view::tracker_rows(&answer, now()),
-            "files" => view::file_rows(&answer),
-            _ => view::peer_rows(&answer),
+            _ => view::file_rows(&answer),
         };
         self.details = Some((hash, tab, rows));
         self.fetched = Some(Instant::now());
@@ -428,6 +453,7 @@ impl Native for Provider {
         }
         self.step();
         self.desktop_tick(host);
+        self.stats.attach(host);
         self.background_notices();
         self.publish(host);
     }
@@ -441,6 +467,12 @@ impl Native for Provider {
         if message.get("feed_url").is_some() {
             self.feed_url = message["value"].as_str().unwrap_or("").trim().to_owned();
             return;
+        }
+        if self.receive_details(&message) {
+            return self.publish(host);
+        }
+        if self.receive_stats(&message) {
+            return self.publish(host);
         }
         if message.get("rss_add_feed").is_some() {
             message["rss_add_feed"] = json!({"url":self.feed_url});
@@ -461,6 +493,10 @@ impl Native for Provider {
             return;
         }
         if self.receive_desktop(host, &message) {
+            self.publish(host);
+            return;
+        }
+        if self.receive_fix(&message) {
             self.publish(host);
             return;
         }
@@ -940,24 +976,6 @@ fn engine(settings: &Value) -> Result<Client, String> {
         );
     }
     Ok(Client::new(account(settings)))
-}
-
-/// The account from the settings, each overridden by its environment
-/// variable.
-fn account(settings: &Value) -> Account {
-    let pick = |key: &str, variable: &str, default: &str| {
-        env::var(variable)
-            .ok()
-            .filter(|value| !value.is_empty())
-            .or_else(|| settings.get(key).and_then(Value::as_str).map(str::to_owned))
-            .unwrap_or_else(|| default.to_owned())
-    };
-    let url = pick("url", "RIPTIDE_QBITTORRENT_URL", "http://localhost:8080");
-    Account {
-        url: url.trim_end_matches('/').to_owned(),
-        username: pick("username", "RIPTIDE_QBITTORRENT_USERNAME", ""),
-        password: pick("password", "RIPTIDE_QBITTORRENT_PASSWORD", ""),
-    }
 }
 
 fn now() -> i64 {

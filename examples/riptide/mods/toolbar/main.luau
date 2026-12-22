@@ -8,7 +8,8 @@
 -- seeded under another tracker it offers to cross-seed them: added where
 -- they are, each .torrent at its own match's folder, checked first and
 -- started only when every piece is there, so nothing downloads over them.
--- It also owns the Create dialog (riptide-create).
+-- It also owns the Create dialog (riptide-create), and the queue's
+-- (riptide-queue: queue moves, and the queue's and share limits).
 --
 -- What adds, removes, creates or reads files goes straight to the
 -- provider from the button clicked, never from `update`: another mod could
@@ -24,6 +25,7 @@ local form_grid = use "form-grid"
 local icon_button = use "icon-button"
 local riptide_create = use "riptide-create"
 local manage = use "riptide-manage"
+local riptide_queue = use "riptide-queue"
 local search = use "search-field"
 local search_help = use "riptide-search-help"
 
@@ -39,8 +41,11 @@ type State = {
 	files: { string },
 	category: string,
 	tags: { string },
-	start: boolean,
+	-- nil: the engine's "Add torrents stopped" decides.
+	start: boolean?,
+	add_stopped: boolean?,
 	sequential: boolean,
+	first_last: boolean,
 	skip_check: boolean,
 	category_open: boolean,
 	panel: any,
@@ -70,14 +75,24 @@ type State = {
 	},
 }
 
+-- Whether the Add dialog starts what it adds: the user's choice, else the
+-- engine's saved "Add torrents stopped".
+local function starts(state: State): boolean
+	if state.start == nil then
+		return not state.add_stopped
+	end
+	return state.start
+end
+
 local function fresh_add(state: State)
 	state.links = ""
 	state.destination = ""
 	state.retry = nil
 	state.files = {}
 	state.tags = {}
-	state.start = true
+	state.start = nil
 	state.sequential = false
+	state.first_last = false
 	state.skip_check = false
 	state.category_open = false
 	state.cross = {}
@@ -227,8 +242,9 @@ local function add_body(state: State, filters: any, inspected: any)
 					label = "Options",
 					control = ui.column {
 						gap = "small",
-						checkbox { label = "Start now", checked = state.start, msg = "toggle-start" },
+						checkbox { label = "Start now", checked = starts(state), msg = "toggle-start" },
 						checkbox { label = "Download in order (to play while it comes)", checked = state.sequential, msg = "toggle-sequential" },
+						checkbox { label = "First and last pieces first", checked = state.first_last, msg = "toggle-first-last" },
 						checkbox {
 							label = "Skip hash check",
 							description = "The files are already there, as when cross-seeding",
@@ -250,7 +266,7 @@ local function adds(state: State, review: boolean?): { any }
 		table.insert(list, {
 			links = link, files = if path then { path } else nil,
 			category = state.category, tags = state.tags, cross_from = from,
-			stopped = review or not state.start, skip_check = not review and state.skip_check, sequential = state.sequential,
+			stopped = review or not starts(state), skip_check = not review and state.skip_check, sequential = state.sequential, first_last = state.first_last,
 			destination = state.destination,
 		})
 	end
@@ -419,6 +435,7 @@ return mod<<State>> {
 				fresh_create(state)
 			end
 			state.server = url
+			state.add_stopped = msg.value and msg.value.add_stopped == true
 			local acted = msg.value and msg.value.acted
 			if msg.value and msg.value.choice and msg.value.choice.page == "torrents" and state.other_page then
 				state.query = msg.value.choice.query
@@ -448,6 +465,9 @@ return mod<<State>> {
 				if msg.ticket then
 					-- The provider clears the search to show the whole filter.
 					state.query = ""
+				end
+				if msg.panel == "queueing" then
+					return state, { torrent { queueing = "read" } }
 				end
 			elseif msg.retry_add then
 				retry(state, msg.retry_add)
@@ -531,9 +551,11 @@ return mod<<State>> {
 		elseif msg == "category-close" then
 			state.category_open = false
 		elseif msg == "toggle-start" then
-			state.start = not state.start
+			state.start = not starts(state)
 		elseif msg == "toggle-sequential" then
 			state.sequential = not state.sequential
+		elseif msg == "toggle-first-last" then
+			state.first_last = not state.first_last
 		elseif msg == "toggle-skip" then
 			state.skip_check = not state.skip_check
 		elseif msg == "open-create" then
@@ -557,12 +579,11 @@ return mod<<State>> {
 			state.create.category_open = false
 		elseif msg == "pick-move" or msg == "pick-destination" then
 			return state, { { to = "app:pick", msg = { kind = "folder", reply = if msg == "pick-move" then "move" else "destination" } } }
-		elseif msg == "remove" or msg == "settings" or msg == "import" then
+		elseif msg == "settings" then
+			return state, { { to = "settings", msg = "open" } }
+		elseif msg == "remove" or msg == "import" then
 			state.panel = { kind = msg, draft = {} }
 			state.delete_files = false
-			if msg == "settings" then
-				return state, { torrent { preferences = "read" } }
-			end
 		elseif msg == "remove-cancel" or msg == "close-panel" then
 			state.panel = nil
 		elseif msg == "toggle-delete" then
@@ -581,6 +602,8 @@ return mod<<State>> {
 		if panel and subject and (not (panel.hashes or panel.ticket) or subject.valid) then
 			if panel.kind == "remove" then
 				editor = remove_question(state, subject)
+			elseif panel.kind == "queue" or panel.kind == "queueing" then
+				editor = riptide_queue { panel = panel, data = torrent_data, subject = if panel.hashes then subject.name else nil }
 			else
 				editor = manage { panel = panel, data = torrent_data, subject = if panel.hashes then subject.name else nil }
 			end
@@ -619,6 +642,7 @@ return mod<<State>> {
 			icon_button { icon = "refresh-cw", tooltip = "Announce again to its trackers", size = "small", disabled = none, msg = { reannounce = selected.hashes }, to = "provider:torrent" },
 			icon_button { icon = "list-checks", tooltip = "Check its files again", size = "small", disabled = none, msg = { recheck = selected.hashes }, to = "provider:torrent" },
 			icon_button { icon = "trash-2", tooltip = "Remove", size = "small", tone = "danger", disabled = none, msg = { panel = "remove", hashes = selected.hashes } },
+			icon_button { icon = "list-ordered", tooltip = "Move in the queue", size = "small", disabled = none, msg = { panel = "queue", hashes = selected.hashes } },
 			icon_button { icon = "ellipsis", tooltip = "Manage selection", size = "small", disabled = none, msg = { panel = "manage", hashes = selected.hashes } },
 			icon_button { icon = "settings", tooltip = "Settings", size = "small", msg = "settings" },
 			ui.spacer(),

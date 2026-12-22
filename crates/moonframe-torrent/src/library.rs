@@ -89,6 +89,36 @@ impl Library {
         };
     }
 
+    /// The last scan's file issues (missing files, size changes).
+    pub(crate) fn issues(&self) -> &[Value] {
+        self.report
+            .as_ref()
+            .and_then(|r| r.groups.get("issues"))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether a scan finished and none is running: its report is whole.
+    pub(crate) fn scanned(&self) -> bool {
+        self.report.is_some() && self.job.is_none() && self.pending.is_none()
+    }
+
+    /// Take the torrent `hash` off the report's file issues, once checked
+    /// again.
+    pub(crate) fn forget(&mut self, hash: &str) {
+        if let Some(rows) = self
+            .report
+            .as_mut()
+            .and_then(|r| r.groups.get_mut("issues"))
+        {
+            let before = rows.len();
+            rows.retain(|row| row["hash"] != hash);
+            if rows.len() != before {
+                // The Library page reloads what it shows.
+                self.generation = self.generation.wrapping_add(1);
+            }
+        }
+    }
+
     pub(crate) fn page(&self, client: Option<&Client>) -> Value {
         let progress = self
             .pending

@@ -7,12 +7,20 @@
 //! Built only where libtorrent is installed (see build.rs); elsewhere
 //! [`Engine::new`] says so, and [`available`] is false.
 
+// keep-sorted start
 #[cfg(libtorrent)]
 #[allow(unsafe_code, unused_qualifications)] // the FFI boundary, generated and checked by cxx
 mod bridge;
+mod details;
+#[cfg(libtorrent)]
+#[allow(unsafe_code, unused_qualifications)] // the FFI boundary, generated and checked by cxx
+mod details_bridge;
+// keep-sorted end
+
+pub use details::{PeerDetail, TorrentDetail, piece};
 
 /// How the session runs.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
     /// libtorrent's `listen_interfaces`: `0.0.0.0:6881,[::]:6881`, or an
     /// interface name and port (`utun4:41722`) to listen on that alone.
@@ -35,6 +43,46 @@ pub struct Settings {
     /// A SOCKS5 proxy every connection goes through; empty: none.
     pub proxy_host: String,
     pub proxy_port: u16,
+    /// More of libtorrent's session settings, by their `settings_pack`
+    /// name (`connections_limit`, `enable_outgoing_utp`): a number, or 0 and
+    /// 1 for a flag. A name libtorrent does not know is left out.
+    pub tuning: Vec<Tune>,
+    /// How many torrents run at once.
+    pub queue: Queue,
+}
+
+/// libtorrent's queue: with `enabled` off, every torrent started runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Queue {
+    pub enabled: bool,
+    /// The most downloading, seeding and running at once; -1 no limit.
+    pub downloads: i32,
+    pub seeds: i32,
+    pub total: i32,
+    /// Torrents slower than these (bytes a second) for `slow_seconds` are
+    /// not counted against the limits.
+    pub ignore_slow: bool,
+    pub slow_down: i32,
+    pub slow_up: i32,
+    pub slow_seconds: i32,
+}
+
+/// A torrent's queue place and the options libtorrent keeps for it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Options {
+    /// Its place in the download queue from 0; -1 when not queued (a seed).
+    pub queue_position: i32,
+    /// Started under the queue's limits; off: forced, or stopped.
+    pub auto_managed: bool,
+    pub sequential: bool,
+    pub super_seeding: bool,
+}
+
+/// One of libtorrent's settings by name, and its value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tune {
+    pub name: String,
+    pub value: i32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -65,6 +113,7 @@ pub struct Status {
     pub completed_time: i64,
     pub seeding_seconds: i64,
     pub error: String,
+    pub options: Options,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -103,6 +152,26 @@ pub struct PeerInfo {
     pub down: i32,
     pub up: i32,
     pub flags: String,
+}
+
+/// A torrent option switched on or off with [`Engine::set_option`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Toggle {
+    /// Pieces in order, for watching while it downloads.
+    Sequential = 0,
+    /// BEP 16: each peer is offered pieces no other has.
+    SuperSeeding = 1,
+    /// Run past the queue's limits (off: back under them).
+    ForceStart = 2,
+}
+
+/// Where [`Engine::queue_move`] moves a torrent in the queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Move {
+    Up = 0,
+    Down = 1,
+    Top = 2,
+    Bottom = 3,
 }
 
 /// Whether this build carries the engine.

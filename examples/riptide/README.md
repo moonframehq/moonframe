@@ -4,12 +4,27 @@ Enable the Web UI in qBittorrent. From a Moonframe checkout, link the example
 with `moonframe app link examples/riptide --yes` and launch it with
 `moonframe --profile riptide`.
 
-Open **File → Settings** to connect for this session. Use HTTPS for remote
-servers. For launch defaults see [provider.toml](providers/torrent/provider.toml).
-Set the password in `RIPTIDE_QBITTORRENT_PASSWORD`. Riptide keeps the session
-password out of saved mod state. Download folders refer to the computer
-running the engine. Browse opens a local folder picker. Enter remote paths
-directly. Speed limits use KiB/s, with zero for unlimited.
+Open **File → Settings**, then **Connection to the server**, to connect for
+this session. Use HTTPS for remote servers. For launch defaults see
+[provider.toml](providers/torrent/provider.toml). Set the password in
+`RIPTIDE_QBITTORRENT_PASSWORD`. Riptide keeps the session password out of
+saved mod state.
+
+## Settings
+
+**File → Settings** opens a window of its own with the engine's settings,
+one page per group: Connection, Speed, BitTorrent, Downloads, IP filter,
+Proxy (which links to VPN & Privacy) and the connection to the server.
+Search covers every page. **Changed by you** lists each setting that
+differs from its default, with **Reset**. A change is saved as it is made
+(a text field on Return or as it loses focus), and **Undo** takes back the
+last one. Both engines answer the same settings; a page shows only what the
+engine reports, so the built-in engine leaves out what libtorrent cannot do
+from there, such as peer exchange and an incomplete folder. While
+the VPN guard is on, the listening port it forwards, UPnP and local
+discovery are locked and say why. Anonymous mode stays off: private
+trackers ban it. Folders refer to the computer running the engine. Speed
+limits use KiB/s, with zero for unlimited.
 
 ## Servers
 
@@ -110,6 +125,25 @@ outside this check.
 - Removing a torrent keeps its files by default. Riptide checks for shared
   content within the connected engine before deleting files, moving storage
   or renaming a file. It cannot see other clients using the same files.
+
+## Options and the queue
+
+- The **Options** tab under the list sets the selected torrent's speed
+  limits, share limits (each global, none or its own) and what happens on
+  reaching them (stop or super seeding: Riptide never removes a torrent on
+  its own), download order (in order, first and last pieces first), super
+  seeding and force start. With rows checked it applies to all of them.
+- A share limit that stops torrents is refused, with the reason, while it
+  could stop one before its trackers' rule (below) is met; on the native
+  engine a limit reached on a protected torrent waits, and **Removal
+  review** shows it held. Each limit fires once, and a restart does not
+  fire it again.
+- **Settings → Queue and share limits** turns queueing on and sets how many
+  torrents download, seed and run at once, and the global share limits.
+  Unfinished torrents then get a place in the `#` column; **Queued** filters
+  the ones waiting. Move them with the toolbar's queue button or **Move in
+  queue…** on a row's right-click menu.
+- The Add dialog can ask for the first and last pieces first.
 
 ## Tracker rules and seeding
 

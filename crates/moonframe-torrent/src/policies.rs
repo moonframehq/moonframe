@@ -1,5 +1,8 @@
 //! Local seeding estimates. Multiple announce URLs for one host count once,
 //! and every private tracker on a torrent must be satisfied.
+
+pub(crate) mod share;
+
 use {
     crate::{
         Provider, format,
@@ -356,7 +359,7 @@ impl Index<'_> {
             review.push(json!({
                 "id": t.hash, "name": t.name, "status": status, "target": detail,
                 "ratio": format::ratio(t.ratio), "seeded": format::duration(t.seeding_time),
-                "left": remaining,
+                "left": remaining, "limit": self.share_note(t),
             }));
         }
         let mut rows = Vec::new();
