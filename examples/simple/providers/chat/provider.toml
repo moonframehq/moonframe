@@ -12,6 +12,8 @@ agent = "claude"
 # It starts in the mode that asks; in one that lets edits through, only
 # those in that folder are.
 cwd = "user:mods"
+# Claude asks whatever its own settings say, a resumed chat too.
+asks = true
 # Only the shell may start agents. It is `guarded` (main.luau): a window an
 # agent wrote can neither start one nor have the shell's chat do it.
 starters = ["shell"]

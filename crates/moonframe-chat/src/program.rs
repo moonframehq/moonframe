@@ -244,6 +244,8 @@ pub(crate) struct Spawn<'a> {
     pub load: Option<&'a str>,
     /// The settings its new session opens with, encoded.
     pub settings: Option<&'a str>,
+    /// Whether it starts asking when the settings pick no mode.
+    pub asks: bool,
     pub path: &'a OsStr,
     /// Where the program's errors go.
     pub log: Option<&'a Path>,
@@ -285,6 +287,11 @@ pub(crate) fn spawn(
             None => command.arg("--choose"),
         };
         command.arg(spawn.agent);
+        command.args(crate::asks::arguments(
+            spawn.agent,
+            spawn.settings,
+            spawn.asks,
+        ));
     }
     command
         .current_dir(spawn.cwd)
@@ -292,7 +299,9 @@ pub(crate) fn spawn(
         // A new chat needs its own listening socket, including when Moonframe
         // was launched from inside another Sheprd chat.
         .env_remove(herdr_chat_protocol::ENDPOINT_ENV)
-        // Not a Herdr pane, even when the app runs in one.
+        // Not a Herdr pane or terminal, even when the app runs in one.
+        .env_remove("HC_TERMINAL_ID")
+        .env_remove("HC_TERMINAL_SOCKET")
         .env_remove("HERDR_PANE_ID")
         .env_remove("HERDR_SOCKET_PATH")
         // Its own settings, not those of a chat the app was started from.

@@ -129,7 +129,8 @@ end
 -- in its folder runs at once as this app's window, so that is theirs to
 -- allow.
 local function modes_of(app: any): { [string]: string }
-	local modes = {}
+	-- Claude's is known before the agents are listed, or it ever ran.
+	local modes: { [string]: string } = { claude = "default" }
 	for agent, offered in (app.chat and app.chat.controls) or {} do
 		for _, choice in (offered.mode and offered.mode.choices) or {} do
 			if choice.id == "default" then

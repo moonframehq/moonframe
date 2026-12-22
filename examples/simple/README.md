@@ -17,7 +17,8 @@ Claude Code, signed in.
   away the means to mend it.
 - The brief the agent gets with the first prompt is in
   `components/simple-chat.luau`.
-- A new chat starts in the agent's mode that asks before it acts. Pick
+- A new chat starts in the agent's mode that asks before it acts; Claude's
+  do whatever its own settings say (`asks` in `providers/chat`). Pick
   another in the line under the box; the shield beside it says whether
   requests are asked or allowed without asking.
 - The windows are the agent's code, so they can't start agents or type in the

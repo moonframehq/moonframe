@@ -20,7 +20,9 @@
 //!   with `chat` and its `cwd`. `context` goes before its first prompt.
 //!   `mode = "<id>"`, `settings = { [id] = value }` (the model, the effort)
 //!   and `auto_accept = true` pick what it starts with, from the agent's
-//!   `controls`; what is left out stays as the user last picked it.
+//!   `controls`; what is left out stays as the user last picked it. With
+//!   `[settings] asks = true` Claude asks unless a mode is picked, resumed
+//!   chats too, whatever its own settings say.
 //! - `{ prompt = "<text>", chat, files?, context? }` sends a prompt, or
 //!   queues it behind the running turn; `files` are absolute paths sent
 //!   with it. `context`, a frame the app puts before the prompt (what the
@@ -61,6 +63,7 @@
 //! `text` and `more`. Each page holds up to 4096 Unicode characters.
 
 // keep-sorted start
+mod asks;
 mod commands;
 mod offers;
 mod output;
@@ -249,6 +252,8 @@ pub struct Chats {
     isolated: bool,
     /// Share herdr's own transcript beside the view.
     raw: bool,
+    /// Chats start asking when no mode was picked (`asks`).
+    asks: bool,
     /// The folders agents are looked for in.
     path: OsString,
     /// Where a chat without `cwd` starts.
@@ -291,10 +296,8 @@ impl Native for Chats {
             );
         }
         (self.program, self.missing) = (found.program, found.missing);
-        self.raw = settings
-            .get("raw")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let on = |name: &str| settings.get(name).and_then(Value::as_bool) == Some(true);
+        (self.raw, self.asks) = (on("raw"), on("asks"));
         self.cwd = match settings.get("cwd").and_then(Value::as_str) {
             Some(cwd) if cwd.starts_with(place::USER) => {
                 place::own(cwd, moonframe_providers::editable())?
@@ -571,6 +574,7 @@ impl Chats {
             Some(dir.join(format!("{id}.log")))
         });
         let fixture = self.fixture.clone().filter(|_| scripted);
+        let asks = self.asks;
         // A session that continues keeps its own.
         let settings = match load {
             Some(_) => None,
@@ -589,6 +593,7 @@ impl Chats {
                         cwd: &cwd,
                         load: load.as_deref(),
                         settings: settings.as_deref(),
+                        asks,
                         path: &path,
                         log: log.as_deref(),
                         // No run of the app's: the server stamps its own.
