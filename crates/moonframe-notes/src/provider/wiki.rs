@@ -353,15 +353,15 @@ fn settle(
             None => None,
         };
         let after = read(vault, &path)?;
+        if after == before {
+            // Put back as it was by an earlier page's take-back.
+            continue;
+        }
         // A briefing's HTML is its companion's: a person's when that is.
         let theirs = briefing::is_html(&path) && brief::theirs(history, head, &path)?;
         if theirs && before.is_none() {
-            if brief::held_as_other(history, head, &path)? {
-                warnings.push(format!(
-                    "{path}: written over a person's briefing; left for you"
-                ));
-            } else if let Some(after) = &after {
-                brief::keep_aside(vault, id, &path, after, warnings)?;
+            if let Some(after) = &after {
+                brief::take_back_new(vault, history, head, id, &path, after, warnings)?;
             }
             continue;
         }

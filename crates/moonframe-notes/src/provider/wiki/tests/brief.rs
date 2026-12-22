@@ -199,3 +199,56 @@ fn a_briefing_whose_companion_is_the_persons_is_theirs_too() {
     );
     assert_eq!(waiting.len(), 4);
 }
+
+#[test]
+fn a_persons_briefing_rewritten_under_another_case_is_put_back() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (mut provider, host, seen) = start(&root);
+    let mine = "---\ntype: briefing\nowner: human\n---\nMine.\n";
+    write(&root, "briefings/a.md", mine);
+    write(&root, "briefings/a.html", HTML);
+    provider.vault.as_ref().unwrap().absorb_external().unwrap();
+
+    let begun = wiki(
+        &mut provider,
+        &host,
+        &seen,
+        json!({ "begin": { "op": "brief", "title": "Case" } }),
+    );
+    let run = begun["run"].as_str().unwrap().to_string();
+    // The agent deletes it and writes it again in another case: on a
+    // case-insensitive disk one file, on a case-sensitive one two.
+    fs::remove_file(root.join("briefings/a.html")).unwrap();
+    write(&root, "briefings/A.html", "<p>overwritten</p>");
+    let finished = wiki(&mut provider, &host, &seen, json!({ "finish": run }));
+    let warnings = finished["record"]["warnings"].to_string();
+    assert!(warnings.contains("kept as a proposal"), "{warnings}");
+    // The person's text is back, and nothing the agent wrote is left on disk.
+    assert_eq!(
+        fs::read_to_string(root.join("briefings/a.html")).unwrap(),
+        HTML
+    );
+    let names: Vec<String> = fs::read_dir(root.join("briefings"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        !names.iter().any(|name| name == "A.html") || names.iter().all(|name| name != "a.html"),
+        "{names:?}"
+    );
+    for name in &names {
+        if name.ends_with(".html") {
+            assert_eq!(
+                fs::read_to_string(root.join("briefings").join(name)).unwrap(),
+                HTML
+            );
+        }
+    }
+    let history = provider.vault.as_ref().unwrap().history().unwrap();
+    assert!(
+        history.dirty_paths().unwrap().is_empty(),
+        "{:?}",
+        history.dirty_paths()
+    );
+}

@@ -57,24 +57,73 @@ pub(super) fn theirs(history: &History, head: &Option<String>, path: &str) -> Re
     Ok(false)
 }
 
-/// Whether `head` holds `path` under another spelling the disk takes for
-/// it: then the file is no new one to delete.
-pub(super) fn held_as_other(
+/// The spelling `head` holds `path` under, when it is another one the disk
+/// takes for it (`a.html` for an agent's `A.html`).
+fn other_spelling(
     history: &History,
     head: &Option<String>,
     path: &str,
-) -> Result<bool, Error> {
+) -> Result<Option<String>, Error> {
     let Some(head) = head else {
-        return Ok(false);
+        return Ok(None);
     };
     Ok(spellings(history, head, path)?
-        .iter()
-        .any(|known| known != path))
+        .into_iter()
+        .find(|known| known != path))
+}
+
+/// Whether `a` and `b` under `root` are one file on disk (a case- or
+/// form-insensitive disk's two spellings of it).
+fn same_file(root: &std::path::Path, a: &str, b: &str) -> bool {
+    match (fs::metadata(root.join(a)), fs::metadata(root.join(b))) {
+        #[cfg(unix)]
+        (Ok(a), Ok(b)) => {
+            use std::os::unix::fs::MetadataExt;
+            a.dev() == b.dev() && a.ino() == b.ino()
+        },
+        #[cfg(not(unix))]
+        (Ok(_), Ok(_)) => true,
+        _ => false,
+    }
+}
+
+/// Takes back a new briefing HTML `path` the agent wrote beside a person's
+/// companion. When `head` holds it under another spelling the disk takes
+/// for it, that file is put back as it was and the agent's `text` proposed
+/// against it; a file of its own is removed and proposed as new. Nothing
+/// the agent wrote is left for the sweep to take for the person's.
+pub(super) fn take_back_new(
+    vault: &VaultSession,
+    history: &History,
+    head: &Option<String>,
+    id: &str,
+    path: &str,
+    text: &str,
+    warnings: &mut Vec<String>,
+) -> Result<(), Error> {
+    let (Some(known), Some(oid)) = (other_spelling(history, head, path)?, head) else {
+        return keep_aside(vault, id, path, text, warnings);
+    };
+    let Some(before) = history.read(oid, &known)? else {
+        return keep_aside(vault, id, path, text, warnings);
+    };
+    if same_file(vault.root(), path, &known) {
+        // Made again, so the disk keeps the person's spelling of its name.
+        fs::remove_file(crate::vault_file(vault.root(), path)?)?;
+        vault.write_unrecorded(&known, &before, None)?;
+        let why = "The agent's change, kept aside: its companion is marked `owner: human`";
+        proposals::propose_at(vault.root(), &known, text, Some(&before), why, BY, Some(id))?;
+        warnings.push(format!(
+            "{known}: kept as a proposal, its companion is the person's"
+        ));
+        return Ok(());
+    }
+    keep_aside(vault, id, path, text, warnings)
 }
 
 /// Takes back the briefing HTML `path` a run made beside a person's
 /// companion, and keeps the agent's `text` as a proposal of run `id`.
-pub(super) fn keep_aside(
+fn keep_aside(
     vault: &VaultSession,
     id: &str,
     path: &str,
