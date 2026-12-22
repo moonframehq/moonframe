@@ -7,6 +7,7 @@
 //! or compiled in (the moonframe crate's `embed` and `launch` find it).
 
 mod editable;
+mod plugin;
 mod variant;
 
 pub use variant::{Variant, set_variant, variant};

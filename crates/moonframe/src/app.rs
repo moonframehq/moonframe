@@ -935,10 +935,22 @@ impl MoonframeApp {
         if &roots == self.workspace.roots() {
             return false;
         }
+        self.lay(&roots, Workspace::set_roots, cx);
+        self.reload_providers(|providers| providers.set_roots(roots), cx);
+        true
+    }
+
+    /// Shows the app over `roots`, which `load` gives its workspace.
+    fn lay(
+        &mut self,
+        roots: &Roots,
+        load: impl FnOnce(&mut Workspace, Roots),
+        cx: &mut Context<Self>,
+    ) {
         tracing::info!("packages changed: {roots}");
         crate::render::images::forget();
         self.cancel_source_files();
-        self.workspace.set_roots(roots.clone());
+        load(&mut self.workspace, roots.clone());
         crate::assets::reload_app_folders(roots.clone(), cx);
         self.forward_requests("packages", Some(watch::ReloadScope::All), cx);
         self.rewatch(cx);
@@ -947,15 +959,13 @@ impl MoonframeApp {
         self.apply_theme(cx);
         report(&self.workspace);
         self.live.reloaded(self._watcher.is_some());
-        self.reload_providers(Some(roots), cx);
-        true
     }
 
     /// Restarts the providers whose folders changed, rebuilding wasm ones,
     /// and stops sharing the data of providers that are gone, in every
-    /// window; from `roots` instead, if given.
-    fn reload_providers(&mut self, roots: Option<Roots>, cx: &mut Context<Self>) {
-        let (gone, shared) = self.hub.update(cx, |hub, _| hub.reload_providers(roots));
+    /// window; `change` says from where.
+    fn reload_providers(&mut self, change: impl FnOnce(&mut Providers), cx: &mut Context<Self>) {
+        let (gone, shared) = self.hub.update(cx, |hub, _| hub.reload_providers(change));
         for name in &gone {
             self.workspace.clear_host(name, None);
         }

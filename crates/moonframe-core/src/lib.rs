@@ -30,6 +30,7 @@ mod tokens;
 mod component;
 mod data;
 mod diagnostic;
+mod disk;
 pub mod entries;
 mod error;
 mod file_drag;
@@ -107,9 +108,9 @@ pub use {
     workspace::{
         CaptureError, CaptureGrant, CapturePicker, ComponentCapture, ComponentReplay, DEMO,
         DEVTOOLS, DEVTOOLS_ACTIVITY, EditPreview, EditUndo, FEEDBACK, FEEDBACK_WINDOW, InertView,
-        PROVIDER, PreparedCatalogue, PreparedShell, ReplayJob, ReplayResult, ReplayedEdit, SHELL,
-        ShellLoader, ShellReload, Slot, TOPIC, ViewCause, ViewContext, ViewDiagnostics, ViewSample,
-        ViewWork, Workspace, causal,
+        PROVIDER, PreparedCatalogue, PreparedShell, ReadAhead, ReplayJob, ReplayResult,
+        ReplayedEdit, SHELL, ShellLoader, ShellReload, Slot, TOPIC, ViewCause, ViewContext,
+        ViewDiagnostics, ViewSample, ViewWork, Workspace, causal,
     },
 };
 

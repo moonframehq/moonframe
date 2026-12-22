@@ -1,7 +1,7 @@
 //! The Plugins window's place in the app: opening it, and laying the app
 //! over again once a plugin came, went, or was turned on or off.
 
-use super::*;
+use {super::*, moonframe_core::ReadAhead, moonframe_providers::Discovery};
 
 impl MoonframeApp {
     /// Opens the app's Plugins window, or raises it, whichever main window
@@ -31,14 +31,61 @@ impl MoonframeApp {
     }
 }
 
-/// Lays every main window over `roots`, the layers read once the installed
-/// packages changed. An installed app watches no files, so the Plugins
-/// window says when they did.
-pub(crate) fn packages_changed(roots: &Roots, cx: &mut App) {
+/// What a window's new layers hold, read off the main thread.
+pub(crate) struct Ahead {
+    app: WeakEntity<MoonframeApp>,
+    files: ReadAhead,
+    /// With the first window only, as every window shares the providers.
+    providers: Option<Discovery>,
+}
+
+/// Reads what every main window needs to be laid over `roots`, the layers
+/// once the installed packages changed.
+pub(crate) fn read_ahead(roots: &Roots, cx: &mut App) -> Task<Vec<Ahead>> {
+    let mut readers = Vec::new();
     for app in hub::every(cx) {
-        app.update(cx, |app, cx| {
-            let base = app.layers.clone().unwrap_or_else(|| roots.clone());
-            app.lay_over(base, cx);
+        let this = app.read(cx);
+        let hub = this.hub.read(cx);
+        let roots = hub.entry_roots(this.layers.clone().unwrap_or_else(|| roots.clone()));
+        let find = readers.is_empty().then(|| hub.finder(roots.clone()));
+        readers.push((app.downgrade(), this.workspace.reader(roots), find));
+    }
+    cx.background_spawn(async move {
+        readers
+            .into_iter()
+            .map(|(app, read, find)| Ahead {
+                app,
+                files: read(),
+                providers: find.map(|find| find()),
+            })
+            .collect()
+    })
+}
+
+/// Lays every main window over what was read for it. An installed app
+/// watches no files, so the Plugins window says when its packages changed.
+pub(crate) fn packages_changed(ahead: Vec<Ahead>, cx: &mut App) {
+    for ahead in ahead {
+        let _ = (ahead.app).update(cx, |app, cx| {
+            app.lay_over_read(ahead.files, ahead.providers, cx);
         });
+    }
+}
+
+impl MoonframeApp {
+    /// [`Self::lay_over`], from files already read.
+    fn lay_over_read(
+        &mut self,
+        files: ReadAhead,
+        providers: Option<Discovery>,
+        cx: &mut Context<Self>,
+    ) {
+        let roots = files.roots().clone();
+        if &roots != self.workspace.roots() {
+            self.lay(&roots, |workspace, _| workspace.set_roots_read(files), cx);
+        }
+        if let Some(found) = providers {
+            self.reload_providers(|providers| providers.set_discovery(found), cx);
+        }
     }
 }

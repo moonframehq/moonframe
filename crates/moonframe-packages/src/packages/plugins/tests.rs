@@ -72,6 +72,14 @@ fn only_sound_entries_for_the_app_are_listed_by_title() {
 }
 
 #[test]
+fn a_list_without_end_is_cut_short() {
+    let entries: Vec<String> = (0..MOST + 5)
+        .map(|index| entry(&format!("a/p{index}"), COMMIT, "simple", "Plugin"))
+        .collect();
+    assert_eq!(parse(&list(&entries), "simple").unwrap().len(), MOST);
+}
+
+#[test]
 fn a_plugin_of_luau_alone_installs_without_asking() {
     let _turn = turn();
     let dir = tempfile::tempdir().unwrap();

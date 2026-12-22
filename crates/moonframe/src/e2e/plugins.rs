@@ -127,6 +127,11 @@ fn plugins_are_listed_turned_off_and_removed(cx: &mut TestAppContext) {
     });
     assert!(cx.debug_bounds("plugin-install-1").is_none());
 
+    // Its view is its icon; the one not installed has none in the list.
+    assert!(cx.debug_bounds("plugin-picture-local/threads").is_some());
+    let clock = "plugin-picture-github.com/someone/clock";
+    assert!(cx.debug_bounds(clock).is_none());
+
     click(cx, "plugin-on-0");
     until(cx, "threads to stop", |cx| !runs(&app, cx, "threads"));
     // The row shows the change in the same step, so the next click undoes it.

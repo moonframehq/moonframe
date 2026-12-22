@@ -14,12 +14,11 @@ mod format;
 mod luau;
 
 use {
-    crate::{Error, Roots},
+    crate::{Error, Roots, disk},
     fluent_bundle::{FluentArgs, FluentResource, bundle},
     intl_memoizer::IntlLangMemoizer,
     std::{
         collections::{BTreeMap, BTreeSet},
-        fs,
         path::{Path, PathBuf},
         rc::Rc,
         sync::Arc,
@@ -237,14 +236,8 @@ fn languages(
 ) -> BTreeMap<LanguageIdentifier, Vec<PathBuf>> {
     let mut found: BTreeMap<LanguageIdentifier, Vec<PathBuf>> = BTreeMap::new();
     for dir in roots.dirs(LOCALES) {
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
-        };
-        let mut folders: Vec<PathBuf> = entries
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| path.is_dir())
-            .collect();
+        let mut folders = disk::list(&dir).unwrap_or_default();
+        folders.retain(|path| disk::is_dir(path));
         folders.sort();
         for folder in folders {
             let Some(tag) = folder.file_name().and_then(|name| name.to_str()) else {
@@ -265,13 +258,9 @@ fn languages(
 }
 
 fn ftl_files(folder: &Path) -> Vec<PathBuf> {
-    let mut files: Vec<PathBuf> = fs::read_dir(folder)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_file() && path.extension().is_some_and(|found| found == "ftl"))
-        .collect();
+    let mut files = disk::list(folder).unwrap_or_default();
+    files
+        .retain(|path| disk::is_file(path) && path.extension().is_some_and(|found| found == "ftl"));
     files.sort();
     files
 }
@@ -279,12 +268,12 @@ fn ftl_files(folder: &Path) -> Vec<PathBuf> {
 /// `path`'s messages; what does not parse goes to `problems`, by line.
 fn parse(path: &Path, problems: &mut Vec<Error>) -> Option<FluentResource> {
     let within = |message: String| Error::new(format!("{}: {message}", path.display()));
-    let source = match fs::metadata(path) {
-        Ok(meta) if meta.len() > MAX_FILE => {
+    let source = match disk::size(path) {
+        Some(size) if size > MAX_FILE => {
             problems.push(within(format!("larger than {MAX_FILE} bytes")));
             return None;
         },
-        _ => match fs::read_to_string(path) {
+        _ => match disk::read_to_string(path) {
             Ok(source) => source,
             Err(error) => {
                 problems.push(within(format!("cannot read: {error}")));

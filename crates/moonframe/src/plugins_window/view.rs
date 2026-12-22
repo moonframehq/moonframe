@@ -72,7 +72,7 @@ impl PluginsWindow {
                     .flex_none()
                     .icon(Icon::default().path("icons/plus.svg"))
                     .label("Add from Git…")
-                    .disabled(self.busy.is_some() || self.own.is_none())
+                    .disabled(!self.can_change())
                     .on_click(cx.listener(|this, _, window, cx| this.ask_address(window, cx))),
             )
     }
@@ -275,7 +275,7 @@ impl PluginsWindow {
                 .min_w(px(78.))
                 .label("Install")
                 .accessibility_label(format!("Install {}", listing.title))
-                .disabled(self.busy.is_some() || self.own.is_none())
+                .disabled(!self.can_change())
                 .on_click(cx.listener(move |this, _, _, cx| this.install(install.clone(), cx)))
                 .into_any_element()
         };

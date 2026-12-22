@@ -5,10 +5,10 @@ use {
     super::*,
     crate::{
         component::Demo,
+        disk,
         vm::{self, Meter},
     },
     mlua::{Table, Value},
-    std::fs,
 };
 
 impl Workspace {
@@ -125,7 +125,7 @@ impl Workspace {
                     && !scratch(name)
                     && !self.mod_windows.contains_key(name)
                     && let [path] = candidates.as_slice()
-                    && let Ok(source) = fs::read_to_string(path)
+                    && let Ok(source) = disk::read_to_string(path)
                 {
                     slot.source = Some(path.clone());
                     slot.load_error = None;
@@ -270,7 +270,7 @@ impl Workspace {
         let merged = lua.create_table()?;
         for path in &files {
             let within = |error: Error| Error::new(format!("{}: {error}", path.display()));
-            let source = fs::read_to_string(path)
+            let source = disk::read_to_string(path)
                 .map_err(|error| Error::new(format!("cannot read: {error}")))
                 .map_err(within)?;
             // Each file gets globals of its own and the whole budget,
@@ -323,7 +323,7 @@ impl Workspace {
         let mut found = BTreeSet::new();
         for component in &mut self.components {
             let demo = match files.get(&component.name) {
-                Some(path) => match fs::read_to_string(path) {
+                Some(path) => match disk::read_to_string(path) {
                     Ok(source) => Some(Demo {
                         source,
                         path: Some(path.clone()),

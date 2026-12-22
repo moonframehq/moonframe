@@ -87,7 +87,7 @@ fn notes_keep_their_colors_and_lines() {
 
 #[test]
 fn a_view_that_draws_nothing_has_none() {
-    assert_eq!(of("nil"), None);
+    assert_eq!(of("ui.row {}"), None);
     assert_eq!(of("ui.column { ui.spacer(), ui.text '' }"), None);
 }
 

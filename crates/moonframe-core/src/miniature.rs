@@ -175,9 +175,7 @@ impl Miniature {
             Piece::Dot { .. } => true,
             Piece::Icon { name, .. } => IconName::new(name).is_some(),
             Piece::Meter { full, .. } => share(*full),
-            Piece::Word { text, .. } => {
-                text.chars().count() <= WORD && crate::printable(text) == *text
-            },
+            Piece::Word { text, .. } => text.chars().count() <= WORD && text.chars().all(plain),
         };
         let line = |line: &Vec<Piece>| (1..=PIECES).contains(&line.len()) && line.iter().all(piece);
         match self {
@@ -541,13 +539,18 @@ fn toned(tone: Tone) -> Ink {
     })
 }
 
+/// Whether it shows as itself, unlike a control or a direction mark.
+fn plain(char: char) -> bool {
+    char.is_alphanumeric() || matches!(char, ' '..='~' | '°' | '€' | '£')
+}
+
 /// `text` itself when it is short and holds a digit, as a reading does;
 /// else a bar.
 fn said(text: &str, ink: Ink) -> Piece {
     let text = text.trim();
     let reads = text.chars().count() <= WORD
         && text.contains(|c: char| c.is_ascii_digit())
-        && crate::printable(text) == text;
+        && text.chars().all(plain);
     if reads {
         Piece::Word {
             text: text.to_owned(),

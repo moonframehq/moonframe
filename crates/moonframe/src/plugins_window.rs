@@ -78,6 +78,9 @@ pub(crate) struct PluginsWindow {
     own: Option<PathBuf>,
     listed: Listed,
     installed: Vec<Plugin>,
+    /// Whether that was read once. Nothing changes before: a read started
+    /// before a change must not show after it.
+    read: bool,
     pictures: tile::Pictures,
     /// Hears the app draw, while a running plugin has no picture yet.
     waiting: Option<Subscription>,
@@ -166,6 +169,7 @@ impl PluginsWindow {
             list,
             listed: Listed::Loading,
             installed: Vec::new(),
+            read: false,
             pictures: tile::Pictures::default(),
             waiting: None,
             busy: None,
@@ -220,6 +224,7 @@ impl PluginsWindow {
         cx.spawn(async move |this, cx| {
             let installed = installed.await;
             let _ = this.update(cx, |this, cx| {
+                this.read = true;
                 match installed {
                     Ok(installed) => this.show_installed(installed, cx),
                     Err(problem) => this.problem = Some(problem),
@@ -298,7 +303,7 @@ impl PluginsWindow {
         + Send
         + 'static,
     ) {
-        let Some(own) = self.own.clone().filter(|_| self.busy.is_none()) else {
+        let Some(own) = self.own.clone().filter(|_| self.can_change()) else {
             return;
         };
         self.busy = Some(Busy {
@@ -339,7 +344,9 @@ impl PluginsWindow {
                 (Err(problem.clone()), Err(problem))
             });
             if let Ok(roots) = &done {
-                cx.update(|cx| crate::app::plugins::packages_changed(roots, cx));
+                let ahead = cx.update(|cx| crate::app::plugins::read_ahead(roots, cx));
+                let ahead = ahead.await;
+                cx.update(|cx| crate::app::plugins::packages_changed(ahead, cx));
             }
             let _ = this.update(cx, |this, cx| {
                 // With the change done, so no row can be clicked as it was.
@@ -388,6 +395,10 @@ impl PluginsWindow {
         self.installed
             .iter()
             .any(|plugin| plugin.id.eq_ignore_ascii_case(id))
+    }
+
+    fn can_change(&self) -> bool {
+        self.read && self.busy.is_none() && self.own.is_some()
     }
 
     fn is_busy(&self, id: &str) -> bool {

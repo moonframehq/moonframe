@@ -31,6 +31,9 @@ const LIST_FILE: &str = "MOONFRAME_PLUGINS";
 #[cfg(feature = "updates")]
 const LARGEST: u64 = 4 * 1024 * 1024;
 
+/// The most plugins shown from the list: each is a row to lay out.
+const MOST: usize = 500;
+
 /// A plugin on the reviewed list.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Listing {
@@ -129,6 +132,7 @@ fn parse(text: &str, app: &str) -> Result<Vec<Listing>, String> {
             let ours = listing.apps.iter().any(|name| name == app);
             (ours && seen.insert(listing.id().to_lowercase())).then_some(listing)
         })
+        .take(MOST)
         .collect();
     found.sort_by_key(|listing| listing.title.to_lowercase());
     Ok(found)
@@ -222,6 +226,18 @@ fn needed(own: &Path) -> Result<BTreeSet<String>, String> {
         }
     }
     Ok(needed)
+}
+
+/// The folders of the packages the app in `own` requires.
+pub(crate) fn needed_folders(own: &Path) -> Vec<PathBuf> {
+    let (Ok(needed), Ok(list)) = (needed(own), List::read(own)) else {
+        return Vec::new();
+    };
+    (list.package.iter())
+        .filter(|(id, entry)| entry.enabled && needed.contains(*id))
+        .map(|(id, entry)| entry.folder(own, id))
+        .filter(|folder| folder.is_dir())
+        .collect()
 }
 
 /// Held while a package is being changed: two installs in one process would

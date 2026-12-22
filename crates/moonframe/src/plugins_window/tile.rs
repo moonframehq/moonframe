@@ -16,6 +16,13 @@ use {
 
 /// A square's side, its edge included.
 const SIDE: f32 = 44.;
+/// What is left empty around a page, and between its lines.
+const EDGE: f32 = 4.;
+const GAP: f32 = 3.;
+/// How tall a page's lines are, and the dots and icons in them.
+const LINE: f32 = 3.;
+const DOT: f32 = 4.;
+const GLYPH: f32 = 7.;
 
 /// What stands for a plugin.
 #[derive(Clone, PartialEq)]
@@ -128,7 +135,12 @@ impl PluginsWindow {
             .border_1()
             .border_color(theme.border)
             .bg(theme.popover);
-        match self.pictures.get(id) {
+        let picture = self.pictures.get(id);
+        #[cfg(test)]
+        let square = square.when(picture.is_some(), |square| {
+            square.debug_selector(|| format!("plugin-picture-{id}"))
+        });
+        match picture {
             Some(Picture::Image(image)) => {
                 let muted = theme.muted_foreground;
                 square.child(
@@ -207,27 +219,49 @@ fn mark(pieces: &[Piece], theme: &Theme) -> Div {
     }))
 }
 
-/// The first lines of a view, as they are laid out.
+/// The first lines of a view, as they are laid out: those that fit whole.
 fn page(cards: &[Card], theme: &Theme) -> Div {
-    div()
-        .size_full()
-        .p(px(4.))
-        .flex()
-        .flex_col()
-        .gap(px(3.))
-        .children(cards.iter().map(|card| {
+    let mut room = SIDE - 2. - 2. * EDGE;
+    let page = div().size_full().p(px(EDGE)).flex().flex_col().gap(px(GAP));
+    page.children(cards.iter().map_while(|card| {
+        let around = if card.ink.is_some() {
+            2. * GAP
+        } else {
+            0.
+        };
+        room -= around;
+        let lines: Vec<Div> = (card.lines.iter())
+            .map_while(|pieces| {
+                let height = height(pieces);
+                room -= height;
+                let fits = room >= 0.;
+                room -= GAP;
+                fits.then(|| line(pieces, theme).h(px(height)))
+            })
+            .collect();
+        (!lines.is_empty()).then(|| {
             div()
                 .flex_none()
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap(px(3.))
-                .px(px(3.))
+                .gap(px(GAP))
+                .px(px(GAP))
                 .when_some(card.ink, |lines, ink| {
-                    lines.py(px(3.)).rounded(px(3.)).bg(ink.0.hsla(theme))
+                    lines.py(px(GAP)).rounded(px(3.)).bg(ink.0.hsla(theme))
                 })
-                .children(card.lines.iter().map(|pieces| line(pieces, theme)))
-        }))
+                .children(lines)
+        })
+    }))
+}
+
+fn height(pieces: &[Piece]) -> f32 {
+    let tallest = pieces.iter().map(|piece| match piece {
+        Piece::Icon { .. } => GLYPH,
+        Piece::Dot { .. } => DOT,
+        _ => LINE,
+    });
+    tallest.fold(LINE, f32::max)
 }
 
 fn line(pieces: &[Piece], theme: &Theme) -> Div {
@@ -239,20 +273,17 @@ fn line(pieces: &[Piece], theme: &Theme) -> Div {
         .children(pieces.iter().map(|piece| {
             match piece {
                 Piece::Bar { width, ink } => {
-                    bar(26. * width, 3., ink.0.hsla(theme)).flex_shrink_1()
+                    bar(26. * width, LINE, ink.0.hsla(theme)).flex_shrink_1()
                 },
-                Piece::Dot { ink } => dot(4., ink.0.hsla(theme)),
+                Piece::Dot { ink } => dot(DOT, ink.0.hsla(theme)),
                 Piece::Icon { name, ink } => {
-                    div().flex_none().child(glyph(name, 7., ink.0.hsla(theme)))
+                    div()
+                        .flex_none()
+                        .child(glyph(name, GLYPH, ink.0.hsla(theme)))
                 },
-                Piece::Meter { full, ink } => meter(16., 3., *full, ink.0.hsla(theme), theme),
-                Piece::Word { text, ink } => div()
-                    .flex_none()
-                    .text_size(px(7.))
-                    .line_height(px(7.))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(ink.0.hsla(theme))
-                    .child(text.clone()),
+                Piece::Meter { full, ink } => meter(16., LINE, *full, ink.0.hsla(theme), theme),
+                // Too small to read here.
+                Piece::Word { ink, .. } => bar(6., LINE, ink.0.hsla(theme)).flex_none(),
             }
         }))
 }

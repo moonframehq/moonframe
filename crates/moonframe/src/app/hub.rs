@@ -134,6 +134,14 @@ impl Hub {
         &self.launch.entries
     }
 
+    /// Finds the providers of `roots`, off the main thread.
+    pub(super) fn finder(
+        &self,
+        roots: Roots,
+    ) -> impl FnOnce() -> moonframe_providers::Discovery + Send + 'static {
+        self.providers.finder(roots)
+    }
+
     pub(super) fn entry_roots(&self, roots: Roots) -> Roots {
         self.launch.entries.apply(roots)
     }
@@ -404,18 +412,14 @@ impl Hub {
         }
     }
 
-    /// Restarts the providers whose folders changed (from `roots`, if
-    /// given); the names of those that are gone, and `app.providers`
+    /// Restarts the providers whose folders `change` finds changed; the names of those that are gone, and `app.providers`
     /// shared again without them.
     pub(super) fn reload_providers(
         &mut self,
-        roots: Option<Roots>,
+        change: impl FnOnce(&mut Providers),
     ) -> (Vec<String>, Vec<(WeakEntity<MoonframeApp>, Delivery)>) {
         let before: Vec<String> = self.providers.names().map(str::to_owned).collect();
-        match roots {
-            Some(roots) => self.providers.set_roots(roots),
-            None => self.providers.reload(),
-        }
+        change(&mut self.providers);
         let gone: Vec<String> = before
             .into_iter()
             .filter(|name| !self.providers.names().any(|now| now == name.as_str()))
