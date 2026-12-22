@@ -331,3 +331,43 @@ fn a_briefing_spelt_html_in_capitals_beside_a_persons_companion_is_theirs() {
     assert!(!root.join("briefings/b.HTML").exists());
     assert!(!root.join("briefings/b.html").exists());
 }
+
+#[test]
+fn a_page_rewritten_under_another_case_is_judged_as_that_page() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (mut provider, host, seen) = start(&root);
+    let mine = "# Page\n\nWhat I wrote.\n";
+    write(&root, "wiki/page.md", mine);
+    if !root.join("wiki/PAGE.md").exists() {
+        // A case-sensitive disk keeps two spellings apart: nothing to alias.
+        return;
+    }
+    provider.vault.as_ref().unwrap().absorb_external().unwrap();
+
+    let begun = wiki(
+        &mut provider,
+        &host,
+        &seen,
+        json!({ "begin": { "op": "ingest", "title": "Case" } }),
+    );
+    let run = begun["run"].as_str().unwrap().to_string();
+    fs::remove_file(root.join("wiki/page.md")).unwrap();
+    write(&root, "wiki/Page.md", "# Page\n\nThe agent's instead.\n");
+    let finished = wiki(&mut provider, &host, &seen, json!({ "finish": run }));
+    let warnings = finished["record"]["warnings"].to_string();
+    assert!(
+        warnings.contains("wiki/page.md: kept as a proposal"),
+        "{warnings}"
+    );
+    let names: Vec<String> = fs::read_dir(root.join("wiki"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, vec!["page.md".to_string()]);
+    assert_eq!(fs::read_to_string(root.join("wiki/page.md")).unwrap(), mine);
+
+    // Rejecting the run never takes the page for one it added.
+    wiki(&mut provider, &host, &seen, json!({ "reject": run }));
+    assert_eq!(fs::read_to_string(root.join("wiki/page.md")).unwrap(), mine);
+}

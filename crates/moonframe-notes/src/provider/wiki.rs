@@ -54,6 +54,7 @@ use {
 mod brief;
 mod file_back;
 pub(super) mod held;
+mod spelling;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -344,10 +345,14 @@ fn settle(
 ) -> Result<Vec<Touched>, Error> {
     let history = history(vault)?;
     let mut pages = Vec::new();
-    for path in history.dirty_paths()? {
-        if !wiki::agent_writes(&path) || !(crate::is_note(&path) || briefing::is_html_any(&path)) {
-            continue;
-        }
+    let dirty = history
+        .dirty_paths()?
+        .into_iter()
+        .filter(|path| {
+            wiki::agent_writes(path) && (crate::is_note(path) || briefing::is_html_any(path))
+        })
+        .collect();
+    for path in spelling::recorded(vault, history, head, dirty)? {
         let before = match head {
             Some(head) => history.read(head, &path)?,
             None => None,
@@ -361,7 +366,7 @@ fn settle(
         let theirs = briefing::is_html_any(&path) && brief::theirs(history, head, &path)?;
         if theirs && before.is_none() {
             if let Some(after) = &after {
-                brief::take_back_new(vault, history, head, id, &path, after, warnings)?;
+                brief::keep_aside(vault, id, &path, after, warnings)?;
             }
             continue;
         }
