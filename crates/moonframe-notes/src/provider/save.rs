@@ -204,14 +204,25 @@ impl Drop for Provider {
         if self.pending.is_empty() {
             return;
         }
-        // A wiki run going holds saves of its pages: it is ended first, its
-        // writing committed as the assistant's for review, as the vault's
-        // next opening would, so the person's waiting edit lands as theirs.
+        // A wiki run going holds saves of its pages, and its agent may
+        // still be writing: those edits are kept for the vault's next
+        // opening, which salvages the run first and then writes them.
         #[cfg(feature = "history")]
         if let Some(vault) = &self.vault
             && vault.wiki_held()
         {
-            super::wiki::recover(vault);
+            let root = vault.root().to_path_buf();
+            self.pending.retain(|(_, path), pending| {
+                if !crate::wiki::agent_writes(path) {
+                    return true;
+                }
+                let kept =
+                    super::wiki::held::keep(&root, path, &pending.text, pending.base.as_deref());
+                if let Err(error) = &kept {
+                    tracing::error!(target: "commonplace", %path, %error, "an edit held by a wiki run could not be kept");
+                }
+                false
+            });
         }
         for (_, answer) in self.write_pending(true) {
             if answer["ok"] != true {

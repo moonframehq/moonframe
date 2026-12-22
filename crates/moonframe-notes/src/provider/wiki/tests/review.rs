@@ -418,7 +418,7 @@ fn undo_of_a_page_the_run_wrote_and_proposed_leaves_it_the_assistants() {
 }
 
 #[test]
-fn a_save_waiting_on_a_run_is_written_as_the_app_quits() {
+fn a_save_waiting_on_a_run_as_the_app_quits_is_written_as_it_opens_again() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("Vault");
     let (mut provider, host, seen) = start(&root);
@@ -442,14 +442,28 @@ fn a_save_waiting_on_a_run_is_written_as_the_app_quits() {
     let held = last(&seen, "wiki", |msg| msg["action"] == "save").unwrap();
     assert_eq!(held["ok"], false, "{held}");
 
+    // Quitting ends nothing: the agent may still be writing.
     drop(provider);
+    assert_eq!(
+        fs::read_to_string(root.join("wiki/Rollei.md")).unwrap(),
+        PAGE
+    );
+
+    let (provider, _host, _seen) = start(&root);
     assert_eq!(
         fs::read_to_string(root.join("wiki/Rollei.md")).unwrap(),
         mine
     );
-    let history = crate::History::open_existing(&root).unwrap();
+    let history = provider.vault.as_ref().unwrap().history().unwrap();
     let log = history.log_all(2, None).unwrap();
     assert_eq!(log[0].actor, Some(crate::Actor::You), "{log:?}");
     assert_eq!(log[1].message.trim(), "lint: wiki (cut short)");
     assert_eq!(log[1].actor, Some(crate::Actor::Assistant));
+    assert!(
+        !root
+            .join(".commonplace/wiki/held")
+            .read_dir()
+            .unwrap()
+            .any(|_| true)
+    );
 }

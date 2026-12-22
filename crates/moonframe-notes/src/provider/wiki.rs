@@ -49,6 +49,7 @@ use {
     },
 };
 
+pub(super) mod held;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -474,6 +475,8 @@ fn finish(
 
 /// Runs still marked going as the vault opens were cut short by the app
 /// quitting: what they wrote is the assistant's, kept for review.
+/// Saves of its pages a person made meanwhile, kept as the app quit, are
+/// written then, as theirs.
 pub(super) fn recover(vault: &VaultSession) {
     let root = vault.root().to_path_buf();
     let mut runs = load(&root);
@@ -482,9 +485,6 @@ pub(super) fn recover(vault: &VaultSession) {
         .filter(|run| run.status == "running")
         .map(|run| run.id.clone())
         .collect();
-    if going.is_empty() {
-        return;
-    }
     let mut failed = false;
     for id in going {
         failed |= salvage(vault, &mut runs, &id, "the app quit").is_err();
@@ -492,6 +492,9 @@ pub(super) fn recover(vault: &VaultSession) {
     // Until it is recorded, the sweep must not take it for the person's.
     vault.hold_wiki(failed);
     let _ = save(&root, &mut runs);
+    if !failed {
+        held::write_kept(vault);
+    }
 }
 
 /// A run that did not finish: what it wrote in the paths it may write,
