@@ -47,25 +47,28 @@ jobs:
           RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
-          # Collect SHAs pinned by any active release workflow; fail closed on API errors.
-          protected=$(
-            for workflow in release.yml release-product.yml; do
-              for status in requested queued pending waiting in_progress; do
-                gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?status=$status&per_page=100" \
-                  --jq '.workflow_runs[] | (.head_sha, (.display_title | scan("[0-9a-f]{40}")))'
-              done
-            done | sort -u
-          )
-          is_protected() {
-            [[ $1 == "$SHA" ]] && return 0
-            grep -qxF -- "$1" <<<"$protected"
-          }
+          tmp=$(mktemp -d)
+          trap 'rm -rf -- "$tmp"' EXIT
+          protected=$tmp/protected
+          candidates=$tmp/candidates
+          : > "$protected"
+          : > "$candidates"
+          # Collect SHAs pinned by any active release workflow; fail closed on any API error.
+          for workflow in release.yml release-product.yml; do
+            for status in requested queued pending waiting in_progress; do
+              shas=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?status=$status&per_page=100" \
+                --jq '.workflow_runs[] | (.head_sha, (.display_title | scan("[0-9a-f]{40}")))')
+              [[ -z $shas ]] || printf '%s\n' "$shas" >> "$protected"
+            done
+          done
           for status in requested queued pending waiting in_progress; do
-            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&status=$status&per_page=100" \
-              --jq '.workflow_runs[] | select(.run_number < (env.RUN_NUMBER | tonumber)) | "\(.id) \(.head_sha)"'
-          done | sort -u | while read -r id sha; do
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&status=$status&per_page=100" \
+              --jq '.workflow_runs[] | select(.run_number < (env.RUN_NUMBER | tonumber)) | "\(.id) \(.head_sha)"')
+            [[ -z $runs ]] || printf '%s\n' "$runs" >> "$candidates"
+          done
+          sort -u "$candidates" | while read -r id sha; do
             [[ -n $id ]] || continue
-            if is_protected "$sha"; then
+            if [[ $sha == "$SHA" ]] || grep -qxF -- "$sha" "$protected"; then
               echo "Keeping CI run $id for protected SHA $sha"
               continue
             fi
