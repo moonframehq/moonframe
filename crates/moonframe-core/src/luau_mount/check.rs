@@ -9,7 +9,8 @@ use {
 /// Refuses a tree over [`MAX_NODES`] elements, or one holding an element
 /// that reaches past the component: a shell, a page, a file or a remote
 /// image, another mod, a region, a host view, or a list (whose rows the
-/// host asks the mod for), or an input that is a browser's address bar.
+/// host asks the mod for), or an input that is a browser's address bar;
+/// or anything that sends without the person using it (see `walk`).
 pub(super) fn tree(node: &Node) -> Result<(), String> {
     let mut count = 0;
     walk(node, &mut count)
@@ -24,6 +25,11 @@ fn walk(node: &Node, count: &mut usize) -> Result<(), String> {
     }
     let all =
         |nodes: &[Node], count: &mut usize| nodes.iter().try_for_each(|node| walk(node, count));
+    if let Some(what) = on_its_own(node) {
+        return Err(format!(
+            "a ui.luau component may not use `{what}`: it sends without the person using a control"
+        ));
+    }
     match node {
         Node::Stack(stack) => all(&stack.children, count),
         Node::Panel(panel) => {
@@ -111,5 +117,62 @@ pub(super) fn size(data: &Data) -> usize {
         // A shared list is the host's, never a component's.
         Data::VirtualList(_) => usize::MAX,
         Data::Nil | Data::Bool(_) | Data::Integer(_) | Data::Number(_) => 8,
+    }
+}
+
+/// What in `node` sends its mod a message the person did not ask for by
+/// using one of its controls: as it lays out or scrolls, as the pointer
+/// passes over it or the wheel turns, as a field gains or loses focus or
+/// its caret moves, or as a click or a key lands anywhere else. Such a
+/// message would pass for a control the person used (`person`), so a
+/// component draws none of them.
+fn on_its_own(node: &Node) -> Option<&'static str> {
+    match node {
+        Node::Stack(stack) => {
+            let pointer = stack.pointer.as_deref();
+            [
+                (stack.measure.is_some(), "measure"),
+                (stack.outside.is_some(), "outside"),
+                (stack.ends.is_some(), "at_end, scroll_end or reach_end"),
+                (!stack.keys.0.is_empty(), "keys"),
+                (pointer.is_some_and(|p| p.wheel.is_some()), "wheel"),
+                (pointer.is_some_and(|p| p.hover), "hover"),
+                (pointer.is_some_and(|p| p.drop.is_some()), "drop"),
+                (
+                    pointer.is_some_and(|p| {
+                        p.carry.is_some() || p.carry_end.is_some() || p.accept.is_some()
+                    }),
+                    "carry or accept",
+                ),
+                (
+                    pointer.is_some_and(|p| !p.gestures.is_empty()),
+                    "rotate, smart_zoom, swipe or force",
+                ),
+            ]
+            .into_iter()
+            .find_map(|(uses, what)| uses.then_some(what))
+        },
+        Node::Split(split) => {
+            if split.resize.is_some() {
+                Some("resize")
+            } else {
+                split
+                    .panes
+                    .iter()
+                    .any(|pane| pane.reach_end.is_some())
+                    .then_some("reach_end")
+            }
+        },
+        Node::Popover(popover) => popover.dismiss.is_some().then_some("dismiss"),
+        Node::Overlay(overlay) => overlay.dismiss.is_some().then_some("dismiss"),
+        Node::Input(input) => [
+            (input.focus, "focus"),
+            (input.blur.is_some(), "blur"),
+            (input.select.is_some(), "select"),
+            (input.scrolled.is_some(), "scrolled"),
+        ]
+        .into_iter()
+        .find_map(|(uses, what)| uses.then_some(what)),
+        _ => None,
     }
 }

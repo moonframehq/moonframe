@@ -295,6 +295,86 @@ return mod {
     assert!(read(&rig, "notes/Piranesi.md").contains("status: asked"));
 }
 
+/// A block may change the notes its latest answers name: paging on makes
+/// the new page's notes changeable and the old page's not.
+#[test]
+fn a_block_changes_the_notes_its_latest_answers_name() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(&temp.path().join("Vault"));
+    rig.until(|shown| shown.len() == 3);
+    let block = r#"# Pages
+
+```commonplace
+local function ask(offset)
+  return send "parent" { watch = { books = { kind = "query", type = "book", order = "title", limit = 1, offset = offset } } }
+end
+return mod {
+  init = function() return { first = "", last = "" }, { ask(0) } end,
+  update = function(state, msg)
+    if msg.view == "books" then
+      local row = msg.data.rows[1]
+      if state.first == "" then state.first = row.path end
+      state.last = row.path
+    elseif msg == "next" then
+      return state, { ask(1) }
+    elseif msg == "first" then
+      return state, { send "parent" { set_prop = { path = state.first, key = "mark", value = "first" } } }
+    elseif msg == "last" then
+      return state, { send "parent" { set_prop = { path = state.last, key = "mark", value = "last" } } }
+    end
+    return state
+  end,
+  view = function(state) return ui.text(state.first .. " | " .. state.last) end,
+}
+```
+"#;
+    rig.ask(
+        "workspace",
+        json!({ "create": { "path": "notes/Pages.md", "text": block }, "id": "c" }),
+    );
+    rig.workspace.send(
+        "test",
+        "workspace",
+        from_json(&json!({ "watch": { "id": "note", "kind": "note", "path": "notes/Pages.md" } }))
+            .unwrap(),
+    );
+    rig.until(|shown| shown.len() == 1 && shown[0].contains(".md | "));
+    let key = format!("{PAGE}/luau:live-1-{}", note_key("notes/Pages.md"));
+    let click = |rig: &mut Rig, msg: &str| {
+        rig.workspace.dispatch(&key, &moonframe_core::Action::Send {
+            to: None,
+            msg: msg.into(),
+        });
+        rig.turn();
+    };
+    click(&mut rig, "next");
+    rig.until(|shown| {
+        let (first, last) = shown[0].split_once(" | ").unwrap();
+        first != last
+    });
+    let shown = rig.shown()[0].clone();
+    let (first, last) = shown.split_once(" | ").unwrap();
+    let (first, last) = (first.to_string(), last.to_string());
+    click(&mut rig, "first");
+    click(&mut rig, "last");
+    for _ in 0..50 {
+        if rig_read(&rig, &last).contains("mark: last") {
+            break;
+        }
+        rig.turn();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(
+        rig_read(&rig, &last).contains("mark: last"),
+        "the page it shows"
+    );
+    assert!(!rig_read(&rig, &first).contains("mark"), "the page it left");
+}
+
+fn rig_read(rig: &Rig, path: &str) -> String {
+    rig.provider.vault.as_ref().unwrap().read(path).unwrap()
+}
+
 /// Editing a live block keeps the ones after it as they were: the same
 /// ids, so their workers (and state) go on.
 #[test]

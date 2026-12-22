@@ -188,6 +188,35 @@ fn an_input_cannot_be_a_browsers_address_bar() {
     assert!(error.contains("address bar"), "{error}");
 }
 
+/// Nothing it draws may send without the person using it: a field's focus,
+/// blur, caret or scroll, or a stack's end, would pass for a control used.
+#[test]
+fn nothing_it_draws_sends_on_its_own() {
+    for body in [
+        r#"ui.input { focus = true, change = "typed" }"#,
+        r#"ui.input { blur = "left" }"#,
+        r#"ui.input { select = "moved" }"#,
+        r#"ui.input { multiline = true, scrolled = "scrolled" }"#,
+        r#"ui.column { scroll = true, at_end = "end", ui.text "x" }"#,
+        r#"ui.column { scroll = true, measure = "laid out", ui.text "x" }"#,
+        r#"ui.column { outside = "clicked elsewhere", ui.text "x" }"#,
+        r#"ui.column { wheel = "turned", ui.text "x" }"#,
+        r#"ui.column { hover = true, pointer = "pressed", ui.text "x" }"#,
+    ] {
+        let (_, outcomes) = load(&viewing(&format!("return {body}")));
+        let error = drawn(&outcomes).unwrap_err();
+        assert!(
+            error.contains("sends without the person"),
+            "{body}: {error}"
+        );
+    }
+    // A field the person types in, and a button, are fine.
+    let (_, outcomes) = load(&viewing(
+        r#"return ui.column { ui.input { change = "typed", submit = "sent" }, ui.button { label = "Go", msg = "go" } }"#,
+    ));
+    assert!(drawn(&outcomes).is_ok());
+}
+
 #[test]
 fn it_sees_no_app_data_and_no_way_to_load_code() {
     let (_, outcomes) = load(&viewing(

@@ -94,9 +94,10 @@ type State = {
 	-- A link was just clicked: the click on the block around it is not an
 	-- edit.
 	linked: boolean,
-	-- The notes each live block's answers named, by block id: the only
-	-- ones it may change.
-	seen: { [string]: { [string]: boolean } },
+	-- The notes each live block's latest answers name, by block id and
+	-- answer: the only ones it may change. Each answer holds at most a
+	-- page of rows, and a block at most eight answers.
+	seen: { [string]: { [string]: { [string]: boolean } } },
 }
 
 -- The note's whole text with `draft` as the block. A new block left empty
@@ -330,34 +331,37 @@ end
 -- What a live block may change, through the drawing mod: one per send.
 local WRITES = { "set_prop", "task", "link", "unlink" }
 
--- Keeps the notes a block's answer names (`data.path`, each row's `path`)
--- as ones it may change, at most `MAX_SEEN` a block.
-local MAX_SEEN = 512
-local function remember(state: State, id: string, data: any)
-	if type(data) ~= "table" then
-		return
-	end
-	state.seen = state.seen or {}
-	local seen = state.seen[id] or {}
-	state.seen[id] = seen
-	local count = 0
-	for _ in seen do
-		count += 1
-	end
-	local function add(path: any)
-		if type(path) == "string" and count < MAX_SEEN and not seen[path] then
-			seen[path] = true
-			count += 1
+-- Keeps the notes the answer `view` names (`data.path`, each row's
+-- `path`) as the ones that answer lets the block change, in place of what
+-- its last one named.
+local function remember(state: State, id: string, view: string, data: any)
+	local named: { [string]: boolean } = {}
+	if type(data) == "table" then
+		if type(data.path) == "string" then
+			named[data.path] = true
 		end
-	end
-	add(data.path)
-	if type(data.rows) == "table" then
-		for _, row in data.rows do
-			if type(row) == "table" then
-				add(row.path)
+		if type(data.rows) == "table" then
+			for _, row in data.rows do
+				if type(row) == "table" and type(row.path) == "string" then
+					named[row.path] = true
+				end
 			end
 		end
 	end
+	state.seen = state.seen or {}
+	local answers = state.seen[id] or {}
+	answers[view] = named
+	state.seen[id] = answers
+end
+
+-- Whether one of block `id`'s latest answers names `path`.
+local function answered(state: State, id: string, path: string): boolean
+	for _, named in (state.seen or {})[id] or {} do
+		if named[path] then
+			return true
+		end
+	end
+	return false
 end
 
 -- A live block's message, or the notes provider's answer to one: queries
@@ -373,8 +377,8 @@ local function live_message(state: State, msg: any, note: any): { any }?
 		return nil
 	end
 	if msg.view ~= nil or msg.error ~= nil then
-		if msg.view ~= nil then
-			remember(state, id, msg.data)
+		if type(msg.view) == "string" then
+			remember(state, id, msg.view, msg.data)
 		end
 		local answer = if msg.view ~= nil then { view = msg.view, data = msg.data } else { error = msg.error }
 		return { { to = `luau:{id}`, msg = answer } }
@@ -389,10 +393,9 @@ local function live_message(state: State, msg: any, note: any): { any }?
 	elseif type(data.open) == "string" then
 		return { { to = "parent", msg = { open = data.open } } }
 	end
-	local seen: { [string]: boolean } = if state.seen and state.seen[id] then state.seen[id] else {}
 	for _, key in WRITES do
 		local write = data[key]
-		if type(write) == "table" and type(write.path) == "string" and seen[write.path] then
+		if type(write) == "table" and type(write.path) == "string" and answered(state, id, write.path) then
 			return { { to = "parent", msg = { live_write = { [key] = write } } } }
 		end
 	end
