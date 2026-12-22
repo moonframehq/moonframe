@@ -8,6 +8,8 @@
 //! sync, an outside editor, a merge, a proposal or a restore, shows as
 //! code with Run until then.
 
+#[cfg(feature = "history")]
+use crate::{Actor, ChangedBy};
 use {
     crate::Error,
     serde_json::Value,
@@ -275,23 +277,22 @@ impl Trust {
 /// alone, so an agent's block made of lines the person also wrote
 /// elsewhere is not taken for theirs.
 #[cfg(feature = "history")]
-fn all_yours(lines: &BTreeMap<String, Vec<Option<crate::ChangedBy>>>, source: &str) -> bool {
-    let mut any = false;
-    source
+fn all_yours(lines: &BTreeMap<String, Vec<Option<ChangedBy>>>, source: &str) -> bool {
+    let mut code = source
         .lines()
         .map(str::trim_end)
         .filter(|line| !line.trim().is_empty())
-        .all(|line| {
-            any = true;
-            lines.get(line).is_some_and(|owners| {
-                !owners.is_empty()
-                    && owners.iter().all(|by| {
-                        by.as_ref()
-                            .is_some_and(|by| by.actor == Some(crate::Actor::You))
-                    })
-            })
-        })
-        && any
+        .peekable();
+    code.peek().is_some()
+        && code.all(|line| lines.get(line).is_some_and(|owners| only_yours(owners)))
+}
+
+/// Whether a line has copies, every one added by the person.
+#[cfg(feature = "history")]
+fn only_yours(owners: &[Option<ChangedBy>]) -> bool {
+    let by_you =
+        |by: &Option<ChangedBy>| by.as_ref().is_some_and(|by| by.actor == Some(Actor::You));
+    !owners.is_empty() && owners.iter().all(by_you)
 }
 
 /// A SHA-256 in lowercase hex, as `ui.luau` gives it.
