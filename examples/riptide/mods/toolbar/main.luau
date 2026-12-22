@@ -28,8 +28,9 @@ local search = use "search-field"
 
 type State = {
 	query: string,
-	-- How often Find (⌘F) was asked: the field takes focus each time.
-	finds: number,
+	-- Find (⌘F) asked the search field to take focus; it lets go once
+	-- the field loses it, so the next Find asks again.
+	finding: boolean,
 	other_page: boolean?,
 	server: string?,
 	adding: boolean,
@@ -385,7 +386,7 @@ return mod<<State>> {
 	init = function(previous)
 		local state = previous or {} :: any
 		state.query = state.query or ""
-		state.finds = 0
+		state.finding = false
 		state.category = state.category or ""
 		state.adding = false
 		state.panel = nil
@@ -444,6 +445,8 @@ return mod<<State>> {
 				state.destination = msg.paths[1]
 			elseif msg.reply == "move" and state.panel and msg.paths and msg.paths[1] then
 				state.panel.draft.value = msg.paths[1]
+			elseif msg.msg == "search-blur" then
+				state.finding = false
 			elseif msg.msg == "query" then
 				state.query = msg.value or ""
 				return state, { torrent { query = state.query } }
@@ -497,7 +500,7 @@ return mod<<State>> {
 			state.query = ""
 			return state, { torrent { query = "" } }
 		elseif msg == "find" then
-			state.finds += 1
+			state.finding = true
 			if state.other_page then
 				return state, { { to = "shell", msg = { activity = "torrents" } } }
 			end
@@ -606,9 +609,9 @@ return mod<<State>> {
 			icon_button { icon = "settings", tooltip = "Settings", size = "small", msg = "settings" },
 			ui.spacer(),
 			search {
-				-- A new field each Find, which takes focus as it appears.
-				id = if state.finds > 0 then `riptide-search-{state.finds}` else "riptide-search",
-				focus = state.finds > 0,
+				id = "riptide-search",
+				focus = state.finding,
+				blur = "search-blur",
 				value = state.query,
 				placeholder = "Filter torrents…",
 				icon = true,

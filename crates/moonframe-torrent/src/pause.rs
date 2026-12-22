@@ -108,6 +108,7 @@ impl Provider {
             .map(|guard| guard.config.stopped.clone())
             .unwrap_or_default();
         if running.is_empty() && held.is_empty() {
+            self.acknowledge(&json!({ "pause_all": true }));
             self.notify("success", "Nothing runs".to_owned(), String::new());
             return;
         }
@@ -122,6 +123,7 @@ impl Provider {
         }
         self.pause.hold(&running);
         self.pause.hold(&held);
+        self.acknowledge(&json!({ "pause_all": true }));
         let count = running.len() + held.iter().filter(|h| !running.contains(h)).count();
         self.notify(
             "success",
@@ -165,6 +167,7 @@ impl Provider {
         }
         self.pause.held.clear();
         self.pause.save();
+        self.acknowledge(&json!({ "resume_all": true }));
         if hashes.is_empty() {
             self.notify("success", "Nothing to resume".to_owned(), String::new());
         } else {
@@ -280,7 +283,9 @@ mod tests {
             json!("shortcuts"),
             json!("keys-close"),
             json!({ "run": "resume-all" }),
-            json!({ "topic": "provider/torrent", "value": { "notices": [{ "id": 3 }] } }),
+            json!({ "topic": "provider/torrent", "value": { "acted": { "seq": 1, "kind": "stop" } } }),
+            json!({ "run": "stop" }),
+            json!({ "topic": "provider/torrent", "value": { "acted": { "seq": 2, "kind": "stop" } } }),
         ]);
         crate::tests::draw_riptide("toolbar", &published, &[json!("find"), json!("find")]);
     }

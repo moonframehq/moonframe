@@ -519,6 +519,7 @@ impl Native for Provider {
         if let Some(guard) = &mut self.guard {
             match guard.receive(&message) {
                 Ok(true) => {
+                    self.acknowledge(&message);
                     self.guard_tick();
                     self.publish(host);
                     return;

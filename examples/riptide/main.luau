@@ -54,7 +54,7 @@ local ACTIONS: { { title: string, items: { any } } } = {
 		{ id = "tab-peers", icon = "users", label = "Peers Tab", msg = { tab = "peers" }, to = PROVIDER, shortcut = "secondary-alt-3" },
 		{ id = "tab-files", icon = "folder", label = "Files Tab", msg = { tab = "files" }, to = PROVIDER, shortcut = "secondary-alt-4" },
 		"-",
-		{ label = "Command Palette…", msg = "palette", shortcut = "secondary-k" },
+		{ id = "palette", icon = "command", label = "Command Palette…", msg = "palette", shortcut = "secondary-k" },
 		"-",
 		{ id = "vpn", icon = "shield", label = "VPN & Privacy…", msg = "vpn-open", to = "statusbar" },
 		{ id = "leak-check", icon = "shield-check", label = "Run the Leak Check", msg = { leak_check = true }, to = PROVIDER },
@@ -127,9 +127,10 @@ type State = {
 	keys: boolean,
 	-- The torrent action picked in the palette, asking.
 	confirm: string?,
-	-- The provider's newest notice: the next one says the asked action
-	-- ran (or did not), which closes the question.
-	notice: number,
+	-- The provider's last `acted.seq` seen: a new one of the asked action's
+	-- kind says it ran, which closes the question (a failure leaves it
+	-- open, its notice saying why).
+	acted: number?,
 }
 
 -- What a pick of the palette's `id` sends: a filter, a torrent, or an
@@ -177,14 +178,19 @@ local function update(state: State, msg: any): (State, { any }?)
 	elseif msg == "confirm-close" then
 		state.confirm = nil
 	elseif type(msg) == "table" and msg.topic == "provider/torrent" then
-		local notices = msg.value and msg.value.notices
-		local newest = notices and notices[#notices]
-		if newest and newest.id > state.notice then
-			state.notice = newest.id
-			state.confirm = nil
+		local acted = msg.value and msg.value.acted
+		if acted and acted.seq ~= state.acted then
+			local asked = state.acted ~= nil and state.confirm and BY_ID[state.confirm]
+			if asked and type(asked.msg) == "table" and asked.msg[acted.kind] ~= nil then
+				state.confirm = nil
+			end
+			state.acted = acted.seq
 		end
 	elseif type(msg) == "table" and type(msg.run) == "string" then
 		state.palette = false
+		if msg.run == "palette" then
+			return state
+		end
 		local action = BY_ID[msg.run]
 		if action and not action.to then
 			return update(state, action.msg)
@@ -211,14 +217,13 @@ return mod<<State>> {
 
 	menus = MENUS,
 
-	-- Only to see the notice that says an asked action ran.
+	-- Only to see `acted`, which says an asked action ran.
 	subscribe = { "provider/torrent" },
 
 	init = function(previous)
 		local state = previous or { left = true, bottom = true, page = "torrents" } :: any
 		state.page = state.page or "torrents"
 		state.palette, state.keys, state.confirm = false, false, nil
-		state.notice = state.notice or 0
 		return state
 	end,
 
