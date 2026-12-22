@@ -208,6 +208,9 @@ impl Provider {
         client: Client,
     ) -> Result<(), String> {
         self.policies = policies::Policies::open();
+        self.list = crate::list::List::open(
+            guard_file.with_file_name(format!("list-{}.json", id(client.url()))),
+        );
         self.load_rules(guard_file, client.url())?;
         self.client = Some(client);
         self.refresh();

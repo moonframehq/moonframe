@@ -1,4 +1,5 @@
 #include "html.h"
+#include <stdexcept>
 #include "document.h"
 #include "document_container.h"
 #include "el_anchor.h"
@@ -173,11 +174,43 @@ namespace litehtml
         }
     }
 
+    // Moonframe: the deepest element tree laid out. Each level costs a few
+    // frames of recursion in create_node, layout and drawing; the layout
+    // thread's stack holds far more than this.
+    static constexpr size_t kMaxTreeDepth = 1024;
+    // Moonframe: the most nodes (elements, text, comments) laid out.
+    static constexpr size_t kMaxTreeNodes = 131072;
+
+    // Moonframe: whether a gumbo tree is within kMaxTreeDepth and
+    // kMaxTreeNodes, walked with a stack of its own.
+    static bool gumbo_tree_within_limits(GumboNode* root)
+    {
+        size_t nodes = 0;
+        std::vector<std::pair<GumboNode*, size_t>> pending;
+        if(root) pending.emplace_back(root, 1);
+        while(!pending.empty())
+        {
+            auto [node, depth] = pending.back();
+            pending.pop_back();
+            if(depth > kMaxTreeDepth || ++nodes > kMaxTreeNodes) return false;
+            const GumboVector* children = nullptr;
+            if(node->type == GUMBO_NODE_ELEMENT || node->type == GUMBO_NODE_TEMPLATE)
+                children = &node->v.element.children;
+            else if(node->type == GUMBO_NODE_DOCUMENT)
+                children = &node->v.document.children;
+            if(!children) continue;
+            for(unsigned int i = 0; i < children->length; ++i)
+                pending.emplace_back(static_cast<GumboNode*>(children->data[i]), depth + 1);
+        }
+        return true;
+    }
+
     std::pair<document::ptr, std::shared_ptr<element>> document::parse_document_from_string(
         const estring& str, document_container* container)
     {
         // Create litehtml::document
         document::ptr doc = std::make_shared<document>(container);
+        reset_var_budget(); // Moonframe: see style.cpp
 
         // Parse document into GumboOutput
         GumboOutput* output = nullptr;
@@ -198,6 +231,16 @@ namespace litehtml
         case GUMBO_DOCTYPE_LIMITED_QUIRKS:
             doc->m_mode = limited_quirks_mode;
             break;
+        }
+
+        // Moonframe: refuse a tree deeper than kMaxTreeDepth, or larger
+        // than kMaxTreeNodes, before the recursive create_node (and layout,
+        // and drawing) walk it, measured without recursion on the tree gumbo
+        // actually built. The bridge turns the exception into a parse failure.
+        if(output->truncated || !output->root || !gumbo_tree_within_limits(output->root))
+        {
+            gumbo_destroy_output(&kGumboDefaultOptions, output);
+            throw std::length_error("document nested too deep or too large");
         }
 
         // Create litehtml::elements.
@@ -434,6 +477,8 @@ namespace litehtml
     // https://html.spec.whatwg.org/multipage/parsing.html#parsing-main-inhead:change-the-encoding
     encoding get_meta_encoding(GumboNode* root)
     {
+        // Moonframe: a parse stopped early may have no root.
+        if(!root) return encoding::null;
         // find <head>
         GumboNode* head = nullptr;
         for(size_t i = 0; i < root->v.element.children.length; i++)
@@ -506,7 +551,8 @@ namespace litehtml
         // Using gumbo_parse_with_options to pass string length (m_text may contain NUL chars).
         GumboOutput* output = gumbo_parse_with_options(&kGumboDefaultOptions, m_text.data(), m_text.size());
 
-        if(str.confidence == confidence::certain)
+        // Moonframe: parse_document_from_string refuses a stopped parse.
+        if(str.confidence == confidence::certain || output->truncated || !output->root)
         {
             return output;
         }
@@ -3084,6 +3130,7 @@ namespace litehtml
         container()->get_media_features(m_media);
         if(update_media_lists(m_media))
         {
+            reset_var_budget(); // Moonframe: see style.cpp
             rebuild_selection_style();
             m_root->refresh_styles();
             m_root->compute_styles();

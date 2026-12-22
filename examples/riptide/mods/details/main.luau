@@ -1,6 +1,10 @@
 -- The selected torrent's details, under the list: General, Trackers (their
--- passkeys hidden), Peers and Files. The torrent provider fetches only the
--- open tab's list, every two seconds while it shows.
+-- passkeys hidden), Peers, Files, Pieces, HTTP sources (not for private
+-- torrents) and the Journal. The torrent provider fetches only the open
+-- tab's list, every two seconds while it shows. With several torrents
+-- checked, what they come to together instead. This mod keeps only what
+-- is being typed and which menu or question is open; every change goes to
+-- the provider from the control clicked.
 
 local checkbox = use "checkbox"
 local empty_state = use "empty-state"
@@ -8,6 +12,10 @@ local key_values = use "key-values"
 local loading = use "loading"
 local pill = use "pill"
 local progress = use "progress"
+local riptide_journal = use "riptide-journal"
+local riptide_peers = use "riptide-peers"
+local riptide_pieces = use "riptide-pieces"
+local riptide_sources = use "riptide-sources"
 local table_view = use "table"
 local tabs = use "tabs"
 
@@ -16,6 +24,23 @@ local TABS = {
 	{ closable = false, id = "trackers", label = "Trackers", icon = "network" },
 	{ closable = false, id = "peers", label = "Peers", icon = "users" },
 	{ closable = false, id = "files", label = "Files", icon = "folder" },
+	{ closable = false, id = "pieces", label = "Pieces", icon = "grid-3x3" },
+	{ closable = false, id = "sources", label = "HTTP sources", icon = "globe" },
+	{ closable = false, id = "journal", label = "Journal", icon = "scroll-text" },
+}
+
+-- What this mod keeps: the peer whose menu is open, the peer a ban is
+-- asked for, the peers and web seeds being typed, and the seed edited.
+type State = {
+	menu: string?,
+	ban: string?,
+	peers: string?,
+	source: string?,
+	editing: { from: string, text: string }?,
+	-- The provider's last `acted.seq` seen.
+	acted: number?,
+	-- The torrent all of the above is about: picking another drops it.
+	hash: string?,
 }
 
 -- A click on a file's priority steps to the next: qBittorrent's numbers.
@@ -50,36 +75,6 @@ local function trackers(list: { any })
 		},
 		rows = rows,
 		empty = "No trackers",
-	}
-end
-
-local function peers(list: { any })
-	local rows: { any } = {}
-	for _, peer in list do
-		table.insert(rows, {
-			id = peer.id,
-			address = peer.address,
-			client = peer.client,
-			flags = peer.flags,
-			progress = progress { value = peer.progress, detail = peer.percent, width = 80, height = 4 },
-			down = peer.down,
-			up = peer.up,
-		})
-	end
-	return table_view {
-		id = "riptide-peers",
-		grow = true,
-		sortable = false,
-		columns = {
-			{ key = "address", title = "Address", mono = true, width = 260 },
-			{ key = "client", title = "Client" },
-			{ key = "flags", title = "Flags", width = 90, mono = true, muted = true },
-			{ key = "progress", title = "Progress", width = 100 },
-			{ key = "down", title = "Down", width = 96, align = "right", mono = true },
-			{ key = "up", title = "Up", width = 96, align = "right", mono = true },
-		},
-		rows = rows,
-		empty = "No peers connected",
 	}
 end
 
@@ -138,13 +133,104 @@ local function general(selected: any)
 	}
 end
 
+-- Several checked torrents: their sizes, speeds, ratio and states.
+local function summary(together: any)
+	local rows: { any } = {}
+	for _, pair in together.general do
+		table.insert(rows, { pair[1], pair[2] })
+	end
+	local states: { [any]: any } = { gap = "small", wrap = true }
+	for _, state in together.states do
+		table.insert(states, pill { label = `{state.label} {state.count}`, tone = if state.tone == "muted" then "neutral" else state.tone })
+	end
+	return ui.column {
+		grow = true,
+		gap = "small",
+		scroll = true,
+		style = { padding = { 10, 14 } },
+		ui.text { `{together.count} torrents checked`, weight = "semibold" },
+		ui.row(states),
+		key_values { width = 160, rows = rows },
+	}
+end
+
 return mod {
 	region = "bottom",
 	title = "Details",
 
-	view = function(_state, app)
+	init = function(): State
+		return {}
+	end,
+
+	subscribe = { "provider/torrent" },
+
+	-- Only what the view shows: nothing here reaches the provider.
+	update = function(state: State, msg: any)
+		if type(msg) == "table" and msg.topic == "provider/torrent" then
+			-- Another torrent picked: what was typed or open was about the
+			-- last one.
+			local selected = msg.value and msg.value.selected
+			local hash = selected and selected.id
+			if hash ~= state.hash then
+				state.hash = hash
+				state.menu = nil
+				state.ban = nil
+				state.peers = nil
+				state.source = nil
+				state.editing = nil
+			end
+			-- The provider took what was typed: clear what sent it.
+			local acted = msg.value and msg.value.acted
+			if acted and acted.seq ~= state.acted then
+				if state.acted ~= nil then
+					if acted.kind == "add_peers" then
+						state.peers = nil
+					elseif acted.kind == "ban_peers" then
+						state.ban = nil
+					elseif acted.kind == "web_seed" then
+						state.source = nil
+						state.editing = nil
+					end
+				end
+				state.acted = acted.seq
+			end
+			return state
+		end
+		if msg == "peer-menu-close" then
+			state.menu = nil
+		elseif msg == "peer-ban-cancel" then
+			state.ban = nil
+		elseif msg == "peers-add" then
+			state.peers = ""
+		elseif msg == "peers-add-cancel" then
+			state.peers = nil
+		elseif msg == "source-edit-cancel" then
+			state.editing = nil
+		elseif type(msg) == "table" then
+			if msg.peer_menu then
+				state.menu = msg.peer_menu
+			elseif msg.peer_ban then
+				state.menu = nil
+				state.ban = msg.peer_ban
+			elseif msg.source_edit then
+				state.editing = { from = msg.source_edit, text = msg.source_edit }
+			elseif msg.msg == "peers-typed" then
+				state.peers = msg.value
+			elseif msg.msg == "source-typed" then
+				state.source = msg.value
+			elseif msg.msg == "source-edit-typed" and state.editing then
+				state.editing.text = msg.value
+			end
+		end
+		return state
+	end,
+
+	view = function(state: State, app)
 		local torrent = app.torrent
 		local selected = torrent and torrent.selected
+		if torrent and torrent.summary then
+			return summary(torrent.summary)
+		end
 		if not selected then
 			return empty_state {
 				icon = "mouse-pointer-2",
@@ -153,6 +239,15 @@ return mod {
 			}
 		end
 		local tab = torrent.choice.tab
+		local shown = TABS
+		if selected.private then
+			shown = {}
+			for _, entry in TABS do
+				if entry.id ~= "sources" then
+					table.insert(shown, entry)
+				end
+			end
+		end
 		local body
 		if tab == "general" then
 			body = general(selected)
@@ -161,7 +256,19 @@ return mod {
 		elseif tab == "trackers" then
 			body = trackers(selected.trackers)
 		elseif tab == "peers" then
-			body = peers(selected.peers)
+			body = riptide_peers {
+				peers = selected.peers, hash = selected.id, private = selected.private,
+				menu = state.menu, ban = state.ban, adding = state.peers, to = "details",
+			}
+		elseif tab == "pieces" then
+			body = riptide_pieces { pieces = selected.pieces }
+		elseif tab == "sources" then
+			body = riptide_sources {
+				sources = selected.sources, hash = selected.id,
+				adding = state.source, editing = state.editing, to = "details",
+			}
+		elseif tab == "journal" then
+			body = riptide_journal { journal = selected.journal }
 		else
 			body = files(selected.files, selected.id)
 		end
@@ -171,7 +278,7 @@ return mod {
 			tabs {
 				variant = "underline",
 				selected = tab,
-				tabs = TABS,
+				tabs = shown,
 				event = "tab",
 				to = "provider:torrent",
 			},

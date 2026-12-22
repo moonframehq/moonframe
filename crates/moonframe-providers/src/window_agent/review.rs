@@ -8,6 +8,7 @@
 
 // keep-sorted start
 mod bridge;
+mod label;
 mod layout;
 mod local;
 mod patch;
@@ -17,6 +18,7 @@ mod threshold;
 
 pub use {
     bridge::ReviewBridge,
+    label::LabelSource,
     layout::{LayoutPreviewViews, LayoutReviewAdapter},
     local::{LocalInverse, LocalReviewAdapter, LocalReviewJob, LocalReviewPreview},
     patch::{CheckedPatchReview, PatchReviewAdapter, PatchReviewJob, PatchReviewPreview},

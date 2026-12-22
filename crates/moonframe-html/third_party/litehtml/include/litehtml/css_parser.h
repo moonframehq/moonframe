@@ -13,6 +13,16 @@ namespace litehtml
         css_token_vector        m_tokens;
         const css_token_vector* m_input = nullptr;
         int                     m_index = 0;
+        // Moonframe: blocks and functions open now (see kMaxNesting).
+        int                     m_depth = 0;
+
+        struct depth_guard
+        {
+            int& depth;
+            explicit depth_guard(int& d) : depth(d) { depth++; }
+            ~depth_guard() { depth--; }
+        };
+        void skip_nested();
 
         const css_token_vector& tokens() const
         {

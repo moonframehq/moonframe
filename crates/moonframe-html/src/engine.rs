@@ -31,17 +31,9 @@ impl LiteDocument {
             input.default_font_family.clone(),
             Arc::clone(&input.resources),
             input.policy,
+            input.link_schemes,
         );
-        let raw = RawDoc::create(
-            &input.html,
-            &input.user_css,
-            input.viewport_width,
-            input.viewport_height,
-            input.default_font_size,
-            &input.default_font_family,
-            input.dark_mode,
-            host,
-        )?;
+        let raw = RawDoc::create(input, host)?;
         Ok(Self {
             raw,
             viewport_width: input.viewport_width.max(1.0),

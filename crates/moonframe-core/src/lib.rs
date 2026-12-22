@@ -34,6 +34,7 @@ pub mod entries;
 mod error;
 mod file_drag;
 mod keys;
+pub mod luau_mount;
 mod menus;
 mod module;
 mod node;
@@ -106,9 +107,12 @@ pub use {
         DEVTOOLS, DEVTOOLS_ACTIVITY, EditPreview, EditUndo, FEEDBACK, FEEDBACK_WINDOW, InertView,
         PROVIDER, PreparedCatalogue, PreparedShell, ReplayJob, ReplayResult, ReplayedEdit, SHELL,
         ShellLoader, ShellReload, Slot, TOPIC, ViewCause, ViewContext, ViewDiagnostics, ViewSample,
-        ViewWork, Workspace,
+        ViewWork, Workspace, causal,
     },
 };
+
+/// Jobs and results passed between the host and its interaction replay worker.
+pub use workspace::{InteractionPreview, InteractionReplay};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]

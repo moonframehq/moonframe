@@ -15,8 +15,10 @@ mail.
 It keeps every invariant of moonframe-html and adds no capability: images
 come only from the document's resources, nothing is fetched, and the view
 never opens a URL. A click on a link (only `http`, `https` and `mailto`
-survive the engine) is emitted as `HtmlViewEvent::LinkClicked` for the owner
-to check and open. Layout never runs on the main thread, and an idle view
+survive the engine, plus an app's own schemes under `LinkSchemes::App`) is
+emitted as `HtmlViewEvent::LinkClicked` for the owner to check and open.
+`HtmlDocument::with_theme_colors` gives text and links readable colors in
+dark mode, beneath any the document sets. Layout never runs on the main thread, and an idle view
 draws no frames: it repaints when a layout lands or input changes it.
 
 ## Usage
