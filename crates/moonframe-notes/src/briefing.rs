@@ -37,11 +37,12 @@ fn in_folder(path: &str) -> bool {
     })
 }
 
+/// `path` with its extension `from` made `to`. Only the lowercase
+/// spellings pair, as the agent is told to write them: a pair named the
+/// same way on every disk, so the HTML always finds its own companion.
 fn swap_extension(path: &str, from: &str, to: &str) -> Option<String> {
-    let at = path.len().checked_sub(from.len())?;
-    let (stem, extension) = (path.get(..at)?, path.get(at..)?);
-    (in_folder(path) && extension.eq_ignore_ascii_case(from) && !stem.ends_with('/'))
-        .then(|| format!("{stem}{to}"))
+    let stem = path.strip_suffix(from)?;
+    (in_folder(path) && !stem.ends_with('/')).then(|| format!("{stem}{to}"))
 }
 
 /// Whether `path` is a briefing's HTML: `briefings/….html`.
@@ -304,7 +305,14 @@ mod tests {
             companion_of("briefings/2026-12-22-sleep.html").as_deref(),
             Some("briefings/2026-12-22-sleep.md")
         );
-        assert!(is_html("briefings/2026/x.HTML"));
+        assert!(is_html("briefings/2026/x.html"));
+        // Other spellings are not a pair: `x.MD` is a note like any other.
+        assert!(!is_html("briefings/x.HTML"));
+        assert!(html_of("briefings/x.MD").is_none());
+        assert_eq!(
+            indexed_path("briefings/x.MD").as_deref(),
+            Some("briefings/x.MD")
+        );
         assert!(!is_html("notes/x.html"));
         assert!(!is_html("briefings/.hidden/x.html"));
         assert!(!is_html("briefings/../notes/x.html"));

@@ -280,16 +280,32 @@ fn note(root: &Path, index: &Index, path: &str) -> Result<Value, Error> {
 fn briefing(root: &Path, path: &str, used: usize) -> Option<Value> {
     let html = crate::briefing::read_html(root, path)?;
     let room = MAX_TEXT.saturating_sub(used);
-    let html = if html.len() <= room {
-        crate::briefing::link_wikilinks(&html)
+    Some(match fitted(html, room) {
+        Some(html) => json!({ "html": html }),
+        None => json!({ "too_large": true }),
+    })
+}
+
+/// `html` as the note view sends it in `room` bytes: its `[[links]]`
+/// linked while that still fits and `ui.html` would still draw it (each
+/// link grows it), else as written, else its plain text; none when even
+/// that is too large.
+fn fitted(html: String, room: usize) -> Option<Value> {
+    let shown = if html.len() <= room {
+        let linked = crate::briefing::link_wikilinks(&html);
+        if linked.len() <= room && moonframe_html::check_html_limits(&linked).is_ok() {
+            linked
+        } else {
+            html
+        }
     } else {
         let text = moonframe_html::plain_text_document(&html);
         if text.len() > room {
-            return Some(json!({ "too_large": true }));
+            return None;
         }
         text
     };
-    Some(json!({ "html": html }))
+    Some(Value::String(shown))
 }
 
 /// A short digest of an answer, to tell whether it changed.
@@ -422,5 +438,28 @@ mod forget_tests {
             answer["locks"]["entries"]["related"],
             json!({ "kept": ["a"] })
         );
+    }
+}
+
+#[cfg(test)]
+mod briefing_tests {
+    #![allow(clippy::unwrap_used)]
+    use {super::fitted, serde_json::Value};
+
+    #[test]
+    fn a_briefing_is_linked_only_while_that_still_fits() {
+        let html = format!("<div>{}</div>", "<p><b>[[a]]</b></p>".repeat(1000));
+        let room = html.len() + 10;
+        // Each link grows it, so past the room it goes as written.
+        assert_eq!(
+            fitted(html.clone(), room),
+            Some(Value::String(html.clone()))
+        );
+        let linked = fitted(html.clone(), room * 10).unwrap();
+        assert!(linked.as_str().unwrap().contains("href=\"note:a\""));
+        // Too large for the room as HTML: its plain text, or nothing.
+        let text = fitted(html.clone(), html.len() - 1).unwrap();
+        assert!(!text.as_str().unwrap().contains("<b>"));
+        assert_eq!(fitted(html, 3), None);
     }
 }
