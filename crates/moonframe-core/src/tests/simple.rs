@@ -189,7 +189,34 @@ return mod {
     assert_eq!(picked(&ws), [Data::from("B:2,2")]);
     ws.send(SHELL, SHELL, Data::Integer(2));
     assert_eq!(picked(&ws), [Data::from("B:2,2")]);
+    // A pin says its place in the list; clicked again, it lets go.
+    for picks in [Vec::new(), vec![Data::from("B:2,2")]] {
+        ws.send(map, map, Data::map([("stop", Data::Integer(1))]));
+        assert_eq!(picked(&ws), picks);
+    }
     // Gone from the trip, and not picked by itself if it comes back.
     ws.send(SHELL, SHELL, Data::Integer(3));
     assert!(picked(&ws).is_empty());
+}
+
+#[test]
+fn projects_whose_paths_read_alike_have_their_own_editors() {
+    let (_user, ws) = simple(&[(
+        "main.luau",
+        r#"
+local project = use "project-window"
+local function shown(path) return project { path = path, terminal = false } end
+return mod { view = function()
+    return ui.column { shown("/code/my-app"), shown("/code/my_app"), shown("/code/my-app") }
+end }"#,
+    )]);
+    let mut ids = Vec::new();
+    ws.slot(SHELL).unwrap().view().unwrap().mounts(&mut |node| {
+        if let Node::Instance(instance) = node {
+            ids.push(instance.id.clone());
+        }
+    });
+    assert_eq!(ids.len(), 3);
+    assert_eq!(ids[0], ids[2]);
+    assert_ne!(ids[0], ids[1]);
 }

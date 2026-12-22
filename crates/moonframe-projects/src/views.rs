@@ -18,7 +18,7 @@ use {
 };
 
 /// Views kept, the last asked for first: nobody says when one closes.
-const MAX_VIEWS: usize = 12;
+const MAX_VIEWS: usize = 24;
 /// A view nobody touched for this long is looked at less often.
 const QUIET_AFTER: Duration = Duration::from_secs(1800);
 /// How often, then.

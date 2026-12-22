@@ -46,7 +46,7 @@
 //! the window it is in, and leaves `current` to the others. Answered `{
 //! viewing = "<key>" }`: it is `app.projects.views[key]`, there at once,
 //! `projects` still empty, when the first look through them is not over.
-//! The last 12 views asked for are kept.
+//! The last 24 views asked for are kept; one whose key is gone asks again.
 //!
 //! Writes, only from the mods named in `[settings] writers` (or the
 //! comma-separated `MOONFRAME_PROJECTS_WRITERS`), one at a time and in the
@@ -58,8 +58,8 @@
 //!
 //! Saves, only from the mods named in `[settings] editors` and their
 //! instances: `save = "<path>", project = "<path>", text = "...", version =
-//! "<the version it was made from>"` writes a file already in that
-//! project, and answers the mod `{ saved = "<path>", ok, version | error,
+//! "<the version it was made from>", id?` writes a file already in that
+//! project, and answers the mod `{ saved = "<path>", id?, ok, version | error,
 //! conflict }`. One changed since that version is left as it is (`conflict`)
 //! unless `over = true`. Such a mod should be `guarded`, so that one which
 //! places it cannot write through it.
@@ -494,10 +494,15 @@ impl Projects {
         self.state.keep(&self.config.kept);
     }
 
+    /// `path` as projects are known by: no `~`, no slash at the end.
+    fn project_at(&self, path: &str) -> String {
+        expand(path.trim_end_matches('/'), &self.config.home)
+    }
+
     /// Shows `from`, in the window `origin`, the project its message asks
     /// to view; what to answer it.
     fn view(&mut self, origin: Origin, from: &str, msg: &Value) -> Option<Value> {
-        let path = expand(msg.get("view")?.as_str()?, &self.config.home);
+        let path = self.project_at(msg.get("view")?.as_str()?);
         // Look now if it is not among those found: it may be new.
         self.knows(&path);
         let key = self.views.ask(origin, from, Ask {
@@ -514,9 +519,12 @@ impl Projects {
         let path = msg.get("save")?.as_str()?;
         let mut out = self.saved(from, path, msg);
         if let Some(project) = text_of(msg.get("project")) {
-            self.views.touch(&project);
+            self.views.touch(&self.project_at(&project));
         }
         out["saved"] = json!(path);
+        if let Some(id) = msg.get("id") {
+            out["id"] = id.clone();
+        }
         Some(out)
     }
 
@@ -527,7 +535,7 @@ impl Projects {
             return json!({ "ok": false, "error": format!("`{from}` may not save files") });
         }
         // Another window may have opened another project meanwhile.
-        let project = text_of(msg.get("project"));
+        let project = text_of(msg.get("project")).map(|path| self.project_at(&path));
         let Some(dir) = project.filter(|dir| self.known.contains(dir)) else {
             return json!({ "ok": false, "error": "Not one of your projects" });
         };

@@ -77,7 +77,10 @@ return component {
 			state.stop = nil
 		end
 		if msg.stop then
-			state.stop = if state.stop == msg.stop then nil else msg.stop
+			-- A pin says which of the stops it is, a row its key.
+			local pin = type(msg.stop) == "number" and props.stops[msg.stop]
+			local stop = if pin then stop_key(pin) else msg.stop
+			state.stop = if state.stop == stop then nil else stop
 		elseif msg.leg and msg.route then
 			state.seconds[leg_key(props, msg.route)] = msg.seconds
 		end

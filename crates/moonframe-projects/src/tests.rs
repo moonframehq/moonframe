@@ -508,10 +508,11 @@ fn two_views_keep_their_own_project_and_file() {
     let mut projects = fixture.projects();
     published(&mut projects);
     let current = projects.state.select.clone();
+    // As a person or an agent writes it, too.
     let one = view(
         &mut projects,
         "editor#a",
-        &json!({ "view": fixture.path(), "read": "a.txt" }),
+        &json!({ "view": "~/code/app/", "read": "a.txt" }),
     );
     let two = view(
         &mut projects,
@@ -651,5 +652,8 @@ fn only_an_editor_saves_and_only_in_a_project_found() {
         projects.save("project-editor", &blind).unwrap()["ok"],
         false
     );
-    assert_eq!(projects.save("project-editor", &here).unwrap()["ok"], true);
+    let mut typed = here;
+    typed["project"] = json!("~/code/app/");
+    let out = projects.save("project-editor", &typed).unwrap();
+    assert_eq!(out["ok"], true);
 }

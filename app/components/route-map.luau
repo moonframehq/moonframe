@@ -108,7 +108,7 @@ return component {
 			class = "route-map",
 			provider = props.provider :: any,
 			key = props.key,
-			pins = pins,
+			pins = pins :: any,
 			routes = legs :: any,
 			routed = props.routed,
 			center = if only then { only.lat, only.lon } else nil,

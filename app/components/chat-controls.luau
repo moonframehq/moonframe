@@ -144,7 +144,7 @@ return component {
 		end
 		-- Always there: a mode's name does not say what happens to a request.
 		table.insert(children, ui.button {
-			if auto_accept then "Auto-accepting" elseif props.compact then nil else "Asks first",
+			(if auto_accept then "Auto-accepting" elseif props.compact then nil else "Asks first") :: any,
 			icon = if auto_accept then "zap" else "shield",
 			small = true,
 			variant = if auto_accept and not props.compact then "outline" else "ghost",

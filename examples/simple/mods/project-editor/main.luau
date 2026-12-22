@@ -19,7 +19,10 @@ type Props = { path: string, file: string?, terminal: boolean? }
 
 -- What the user typed in a file and is not saved yet, and the version of the
 -- file it was made from.
-type Draft = { text: string, base: string, sent: string?, error: string? }
+-- `sent` is what the save under way holds, `saving` its number. A file has
+-- one save under way at a time; `again` asks for another after it, `over`
+-- whatever is there.
+type Draft = { text: string, base: string, sent: string?, saving: number?, again: boolean?, over: boolean?, error: string? }
 
 type State = {
 	path: string?,
@@ -32,6 +35,8 @@ type State = {
 	-- Each file's own number, for the id of its field.
 	fields: { [string]: number },
 	last: number,
+	-- Saves sent.
+	saves: number,
 }
 
 local PROJECTS = "provider:projects"
@@ -106,25 +111,45 @@ local function save(state: State, path: string?, over: boolean?): { any }
 	if not draft then
 		return {}
 	end
+	if draft.saving then
+		-- Its version is not known before that one's answer.
+		draft.again = true
+		draft.over = draft.over or over == true
+		return {}
+	end
+	state.saves += 1
+	draft.saving = state.saves
 	draft.sent = draft.text
-	return { { to = PROJECTS, msg = { save = path, project = state.path, text = draft.text, version = draft.base, over = over == true } } }
+	draft.again = nil
+	draft.over = nil
+	return { { to = PROJECTS, msg = { save = path, id = draft.saving, project = state.path, text = draft.text, version = draft.base, over = over == true } } }
 end
 
-local function saved(state: State, msg: any)
+-- What came of a save, and the one asked for meanwhile.
+local function saved(state: State, msg: any): { any }
 	local draft = state.drafts[msg.saved]
-	if not draft then
-		return
+	if not draft or draft.saving ~= msg.id then
+		return {}
 	end
-	if not msg.ok then
-		-- A conflict shows by itself, once the file's new version is read.
-		draft.error = if msg.conflict then nil else msg.error or "Could not save"
-	elseif draft.text == draft.sent then
-		state.drafts[msg.saved] = nil
-	else
+	draft.saving = nil
+	draft.error = nil
+	if msg.ok then
+		if draft.text == draft.sent then
+			state.drafts[msg.saved] = nil
+			return {}
+		end
 		-- Typed on while it was being saved.
 		draft.base = msg.version
-		draft.error = nil
+	elseif not msg.conflict then
+		draft.error = msg.error or "Could not save"
 	end
+	-- A conflict shows by itself, once the file's new version is read: only
+	-- the user saves over it.
+	if draft.again and (msg.ok or draft.over) then
+		return save(state, msg.saved, draft.over)
+	end
+	draft.again = nil
+	return {}
 end
 
 local function bar(path: string, draft: Draft?, conflict: boolean): Element
@@ -208,6 +233,12 @@ return mod<<State>> {
 		state.drafts = state.drafts or {}
 		state.fields = state.fields or {}
 		state.last = state.last or 0
+		state.saves = state.saves or 0
+		for _, draft in state.drafts do
+			-- Whoever was to answer may be gone.
+			draft.saving = nil
+			draft.again = nil
+		end
 		state.shell = state.shell ~= false
 		state.viewing = nil
 		-- Loaded, not mounted: nothing to show.
@@ -248,7 +279,7 @@ return mod<<State>> {
 		elseif msg.viewing then
 			state.viewing = msg.viewing
 		elseif msg.saved then
-			saved(state, msg)
+			return state, saved(state, msg)
 		elseif msg.save or msg.leave then
 			return state, save(state, msg.save or msg.leave)
 		elseif msg.keep then
@@ -273,9 +304,6 @@ return mod<<State>> {
 		end
 		local views = app.projects and app.projects.views
 		local current = views and state.viewing and views[state.viewing]
-		if current and current.path ~= path then
-			current = nil
-		end
 		-- Not a repository in a project folder, or not there yet.
 		if current and current.unknown then
 			return ui.column {
@@ -284,6 +312,16 @@ return mod<<State>> {
 				justify = "center",
 				ui.text { `{path} is not among your projects yet`, tone = "muted", wrap = true },
 				ui.button { "Look Again", small = true, variant = "outline", msg = "look" },
+			}
+		end
+		-- Too many projects shown since, or the provider started again.
+		if app.projects and state.viewing and not (views and views[state.viewing]) then
+			return ui.column {
+				grow = true,
+				align = "center",
+				justify = "center",
+				ui.text { "This project was not looked at for a while", tone = "muted", wrap = true },
+				ui.button { "Show It Again", small = true, variant = "outline", msg = "look" },
 			}
 		end
 		local marks = {}

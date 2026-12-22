@@ -103,7 +103,7 @@ fn typing_is_kept_until_the_save_lands(cx: &mut TestAppContext) {
     reads(&mut window, "one\ntwo", "v2");
     answers(
         &mut window,
-        &json!({ "saved": "a.rs", "ok": true, "version": "v2" }),
+        &json!({ "saved": "a.rs", "id": 1, "ok": true, "version": "v2" }),
     );
     assert_eq!(draft(&mut window)["text"], "one\ntwo!");
     assert_eq!(draft(&mut window)["base"], "v2");
@@ -112,7 +112,7 @@ fn typing_is_kept_until_the_save_lands(cx: &mut TestAppContext) {
     reads(&mut window, "one\ntwo!", "v3");
     answers(
         &mut window,
-        &json!({ "saved": "a.rs", "ok": true, "version": "v3" }),
+        &json!({ "saved": "a.rs", "id": 2, "ok": true, "version": "v3" }),
     );
     assert_eq!(draft(&mut window), Value::Null);
     // The caret stayed where it was.
@@ -152,4 +152,30 @@ fn picking_another_file_saves_the_one_left(cx: &mut TestAppContext) {
     type_in(&mut window, "two");
     answers(&mut window, &json!({ "pick": "b.rs" }));
     assert_eq!(draft(&mut window)["sent"], "one\ntwo");
+}
+
+#[gpui_kit::test]
+fn saving_again_before_the_answer_loses_nothing(cx: &mut TestAppContext) {
+    let mut window = open_project(cx);
+    type_in(&mut window, "two");
+    window.keys("secondary-s");
+    window.typed("!");
+    window.keys("secondary-s");
+    // The first save is still under way: the second waits for its answer.
+    assert_eq!(draft(&mut window)["sent"], "one\ntwo");
+    assert_eq!(draft(&mut window)["again"], true);
+    reads(&mut window, "one\ntwo", "v2");
+    let ok = |id: u32, version: &str| json!({ "saved": "a.rs", "id": id, "ok": true, "version": version });
+    answers(&mut window, &ok(1, "v2"));
+    let now = draft(&mut window);
+    assert_eq!(
+        (&now["sent"], &now["base"]),
+        (&json!("one\ntwo!"), &json!("v2"))
+    );
+    // An answer to another save changes nothing.
+    answers(&mut window, &ok(1, "v9"));
+    assert_eq!(draft(&mut window), now);
+    reads(&mut window, "one\ntwo!", "v3");
+    answers(&mut window, &ok(2, "v3"));
+    assert_eq!(draft(&mut window), Value::Null);
 }
