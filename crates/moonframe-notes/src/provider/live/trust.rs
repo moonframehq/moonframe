@@ -1,5 +1,6 @@
 //! Which live blocks run without asking: those the person wrote, by the
-//! vault's history (every line of the fence added by `you`, in the app),
+//! vault's history (the whole fence brought in by a save of `you`'s in the
+//! app, every line of it theirs, and the note on disk as history holds it),
 //! the app's own stock blocks, and those the person ran once, kept by their
 //! source's hash in the app's cache folder, never in the note (VAULT.md 1).
 //! A block an agent wrote, or that came by import, sync or an outside
@@ -163,21 +164,34 @@ impl Trust {
         let Some(history) = history else {
             return Vec::new();
         };
-        // Kept by the text alone: the person's saves commit as they write,
-        // and what is committed later (an outside edit swept in) is never
-        // theirs, so the answer for a text does not change.
+        // Kept by the text alone: once the text on disk is what history
+        // holds, the same text gets the same answer (a block that reads as
+        // the person wrote it is their code, whoever saved it since).
         let stamp = crate::digest(text);
         if let Some((kept, hashes)) = self.written.get(path)
             && *kept == stamp
         {
             return hashes.clone();
         }
+        // Text history has not taken in yet (an outside edit not swept in)
+        // cannot be judged: nothing runs until it is, and nothing is kept.
+        let recorded = history
+            .head_oid()
+            .ok()
+            .flatten()
+            .and_then(|head| history.read(&head, path).ok().flatten());
+        if recorded.as_deref() != Some(text) {
+            return Vec::new();
+        }
         let hashes = match history.authorship(path, crate::LOCK_HISTORY_DEPTH) {
-            Ok(authorship) => sources
-                .iter()
-                .filter(|source| all_yours(&authorship.lines, source))
-                .map(|source| moonframe_core::source_hash(source))
-                .collect(),
+            Ok(authorship) => {
+                let candidates: Vec<String> = sources
+                    .iter()
+                    .filter(|source| all_yours(&authorship.lines, source))
+                    .map(|source| moonframe_core::source_hash(source))
+                    .collect();
+                introduced_by_you(history, path, candidates)
+            },
             Err(problem) => {
                 tracing::debug!(%path, %problem, "live blocks: no authorship");
                 Vec::new()
@@ -190,6 +204,62 @@ impl Trust {
             .insert(path.to_string(), (stamp, hashes.clone()));
         hashes
     }
+}
+
+/// Those of `candidates` (block hashes) that a commit the app made for the
+/// person brought into `path` whole: present after it and not before. A
+/// block someone else cut lines from, or reordered, is new code the person
+/// never wrote, though every line of it is theirs.
+#[cfg(feature = "history")]
+fn introduced_by_you(history: &crate::History, path: &str, candidates: Vec<String>) -> Vec<String> {
+    let mut wanted: BTreeSet<String> = candidates.iter().cloned().collect();
+    let mut found = BTreeSet::new();
+    let log = match history.log_path(path, crate::LOCK_HISTORY_DEPTH, None) {
+        Ok(log) => log,
+        Err(problem) => {
+            tracing::debug!(%path, %problem, "live blocks: no log");
+            return Vec::new();
+        },
+    };
+    let hashes_at = |oid: &str| -> BTreeSet<String> {
+        history
+            .read_note_at(path, oid)
+            .ok()
+            .flatten()
+            .map(|text| {
+                fences(&text)
+                    .iter()
+                    .map(|source| moonframe_core::source_hash(source))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    for entry in log {
+        if wanted.is_empty() {
+            break;
+        }
+        if entry.moved || entry.actor != Some(crate::Actor::You) || !history.believes(&entry.oid) {
+            continue;
+        }
+        let after = hashes_at(&entry.oid);
+        if !wanted.iter().any(|hash| after.contains(hash)) {
+            continue;
+        }
+        let before = entry.parent.as_deref().map(&hashes_at).unwrap_or_default();
+        let brought: Vec<String> = wanted
+            .iter()
+            .filter(|hash| after.contains(*hash) && !before.contains(*hash))
+            .cloned()
+            .collect();
+        for hash in brought {
+            wanted.remove(&hash);
+            found.insert(hash);
+        }
+    }
+    candidates
+        .into_iter()
+        .filter(|hash| found.contains(hash))
+        .collect()
 }
 
 /// Whether the person added (in the app) every copy, anywhere in the

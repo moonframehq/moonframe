@@ -344,3 +344,98 @@ fn the_persons_blocks_and_stock_ones_run_others_wait_for_run() {
             .contains("approved")
     );
 }
+
+/// A block the person wrote, cut or reordered by someone else, is new code:
+/// it waits for Run though every line of it is theirs; and text history has
+/// not taken in yet is not judged at all.
+#[test]
+fn a_persons_block_changed_by_another_waits_for_run() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (host, seen) = host_with(
+        &root,
+        json!({ "writers": ["workspace", "agent"], "editors": ["workspace"] }),
+    );
+    let mut provider = Provider::default();
+    provider.start(&host).unwrap();
+    wait_ready(&mut provider, &host, &seen);
+    let page = "# Guarded\n\n```commonplace\nif not confirmed then return end\nwipe()\n```\n";
+    ask(
+        &mut provider,
+        &host,
+        "workspace",
+        json!({ "create": { "path": "notes/Guarded.md", "text": page }, "id": "g" }),
+    );
+    let mine = hash_of_block(page);
+    assert_eq!(
+        runs(&mut provider, &host, &seen, "notes/Guarded.md"),
+        std::slice::from_ref(&mine)
+    );
+
+    // On disk but not yet in history: nothing is judged, nothing kept.
+    let vault = provider.vault.as_ref().unwrap();
+    let saved = vault.read("notes/Guarded.md").unwrap();
+    let extra = format!("{saved}\nA line.\n");
+    let mut trust = Trust::default();
+    assert!(
+        trust
+            .runs(vault.history(), "notes/Guarded.md", &extra)
+            .is_empty()
+    );
+    assert_eq!(trust.runs(vault.history(), "notes/Guarded.md", &saved), [
+        mine
+    ]);
+
+    // An outside editor cuts the guard: what is left was never written.
+    let cut = saved.replace("if not confirmed then return end\n", "");
+    std::fs::write(root.join("notes/Guarded.md"), &cut).unwrap();
+    for _ in 0..50 {
+        provider.tick(&host);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let text = provider
+        .vault
+        .as_ref()
+        .unwrap()
+        .read("notes/Guarded.md")
+        .unwrap();
+    assert_eq!(text, cut);
+    // Not taken in yet: not judged.
+    assert!(runs(&mut provider, &host, &seen, "notes/Guarded.md").is_empty());
+    // Taken in, as made elsewhere: every line left is the person's, but
+    // the block is not one they wrote.
+    let vault = provider.vault.as_ref().unwrap();
+    vault.absorb_external().unwrap().unwrap();
+    let history = vault.history().unwrap();
+    let head = history.head_oid().unwrap().unwrap();
+    assert_eq!(
+        history.read(&head, "notes/Guarded.md").unwrap().unwrap(),
+        cut
+    );
+    assert!(
+        Trust::default()
+            .runs(Some(history), "notes/Guarded.md", &cut)
+            .is_empty()
+    );
+    assert!(runs(&mut provider, &host, &seen, "notes/Guarded.md").is_empty());
+
+    // The person cutting it themselves is their code.
+    ask(
+        &mut provider,
+        &host,
+        "workspace",
+        json!({ "save": { "path": "notes/Guarded.md", "text": saved, "base": cut }, "id": "s1" }),
+    );
+    super::super::tests::after_typing(&mut provider, &host);
+    let short = saved.replace("wipe()\n", "");
+    ask(
+        &mut provider,
+        &host,
+        "workspace",
+        json!({ "save": { "path": "notes/Guarded.md", "text": short, "base": saved }, "id": "s2" }),
+    );
+    super::super::tests::after_typing(&mut provider, &host);
+    assert_eq!(runs(&mut provider, &host, &seen, "notes/Guarded.md"), [
+        hash_of_block(&short)
+    ]);
+}

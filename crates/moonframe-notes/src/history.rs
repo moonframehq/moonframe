@@ -571,6 +571,11 @@ impl History {
         crate::vault_file(&self.root, path).is_ok_and(|file| file.is_file())
     }
 
+    /// Whether the app made commit `oid`, so its author is believed.
+    pub(crate) fn believes(&self, oid: &str) -> bool {
+        self.made.believes(oid)
+    }
+
     /// Walks up to `depth` commits of `path` to attribute blocks, properties,
     /// link-list entries, and `##` sections to their last author.
     pub fn authorship(&self, path: &str, depth: usize) -> Result<Authorship, Error> {
