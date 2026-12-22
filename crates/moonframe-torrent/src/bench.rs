@@ -119,7 +119,8 @@ fn bench() {
     }
 }
 
-fn workspace() -> Workspace {
+/// Riptide as the app loads it: the shell, its mods and components.
+pub(crate) fn workspace() -> Workspace {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let roots = Roots::bundled(repo.join("app"), vec![], AppLayer {
         path: repo.join("examples/riptide"),

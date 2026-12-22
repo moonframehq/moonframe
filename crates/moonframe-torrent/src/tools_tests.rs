@@ -374,7 +374,9 @@ fn only_mods_among_the_writers_change_torrents() {
         "a stopped torrent stops seeding"
     );
     assert_eq!(crate::gate::acted(&json!({ "add": [] })), Some("add"));
-    assert_eq!(crate::gate::acted(&json!({ "start": true })), None);
+    // The palette's question waits for a start too; a view change it never does.
+    assert_eq!(crate::gate::acted(&json!({ "start": true })), Some("start"));
+    assert_eq!(crate::gate::acted(&json!({ "filter": {} })), None);
 }
 
 #[test]
