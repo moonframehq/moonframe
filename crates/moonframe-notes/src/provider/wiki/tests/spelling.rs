@@ -101,3 +101,30 @@ fn a_page_respelt_and_hard_linked_is_still_that_page() {
     wiki(&mut provider, &host, &seen, json!({ "reject": run }));
     assert_eq!(fs::read_to_string(root.join("wiki/page.md")).unwrap(), mine);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_hard_link_spelt_in_another_case_is_a_page_of_its_own() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (mut provider, host, seen) = start(&root);
+    write(&root, "wiki/page.md", "# Page\n\nWhat I wrote.\n");
+    if root.join("wiki/PAGE.md").exists() {
+        // A case-insensitive disk holds one of the two names only.
+        return;
+    }
+    provider.vault.as_ref().unwrap().absorb_external().unwrap();
+
+    let begun = wiki(
+        &mut provider,
+        &host,
+        &seen,
+        json!({ "begin": { "op": "ingest", "title": "Case link" } }),
+    );
+    let run = begun["run"].as_str().unwrap().to_string();
+    fs::hard_link(root.join("wiki/page.md"), root.join("wiki/Page.md")).unwrap();
+    let finished = wiki(&mut provider, &host, &seen, json!({ "finish": run }));
+    // Two entries, so two pages: the new one is the run's, judged as such.
+    let pages = paths(&finished["record"]);
+    assert!(pages.contains(&"wiki/Page.md".to_string()), "{finished}");
+}

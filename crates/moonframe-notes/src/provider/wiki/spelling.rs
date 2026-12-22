@@ -102,6 +102,7 @@ impl<'a> Spellings<'a> {
         self.held.iter().map(String::as_str).find(|known| {
             folded(known) == want
                 && fs::symlink_metadata(self.root.join(known)).is_ok_and(|held| same(&held, &meta))
+                && !distinct(self.root, path, known)
         })
     }
 
@@ -137,6 +138,22 @@ impl<'a> Spellings<'a> {
     }
 }
 
+/// Whether `a` and `b` under `root` are two entries on disk, each listed
+/// by its own name: a case-insensitive disk lists a file by one name only,
+/// so two names listed are two pages (hard links of one file among them),
+/// never two spellings of one.
+fn distinct(root: &Path, a: &str, b: &str) -> bool {
+    let listed = |path: &str| {
+        let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
+        fs::read_dir(root.join(parent)).is_ok_and(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .any(|entry| entry.file_name().to_str() == Some(name))
+        })
+    };
+    a != b && listed(a) && listed(b)
+}
+
 /// Names each part of `known` under `root` on disk as `known` spells it:
 /// a part spelt otherwise is the entry that is the same plain file or
 /// folder (links are never followed), renamed, then checked.
@@ -153,6 +170,19 @@ fn respell(root: &Path, known: &str) -> Result<(), Error> {
         let spelt = names
             .iter()
             .any(|entry| entry.file_name().to_str() == Some(part));
+        let alike = names
+            .iter()
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| folded(name) == folded(part))
+            })
+            .count();
+        if alike > 1 {
+            // Two entries of names alike: which is the page is not ours to say.
+            return Err(fail("two entries on disk have names like it"));
+        }
         if !spelt {
             // The same file, under a name that folds as this part does
             // first (one of several hard links' names is not a spelling).
@@ -199,4 +229,24 @@ fn same(a: &fs::Metadata, b: &fs::Metadata) -> bool {
 #[cfg(not(unix))]
 fn same(_a: &fs::Metadata, _b: &fs::Metadata) -> bool {
     true
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn two_names_listed_are_two_entries() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::write(root.join("page.md"), "x").unwrap();
+        fs::hard_link(root.join("page.md"), root.join("copy.md")).unwrap();
+        assert!(distinct(root, "page.md", "copy.md"));
+        assert!(!distinct(root, "page.md", "page.md"));
+        if root.join("PAGE.md").exists() {
+            // One entry, opened by either spelling.
+            assert!(!distinct(root, "page.md", "PAGE.md"));
+        }
+    }
 }
