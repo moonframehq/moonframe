@@ -181,7 +181,7 @@ def plan(files=None, *, nightly=False):
             flags.update(["lint", "types"])
         elif path in {"scripts/sealed_plan.py", "scripts/sealed_luau.py", "scripts/test_sealed_bundle.py",
                       "scripts/bundle_sealed.py", "scripts/check-invariants.py", "scripts/test_check_invariants.py",
-                      "scripts/idlebench.py", "scripts/tabbench.py", "scripts/matinee-bench.py",
+                      "scripts/idlebench.py", "scripts/tabbench.py", "scripts/matinee-bench.py", "scripts/viewbench.py",
                       ".gitignore", "mise.toml"}:
             flags.add("repository")
         elif path in {"scripts/embed-dylibs.sh", "scripts/sign-app.sh", "scripts/draw-dmg-background.swift"}:
