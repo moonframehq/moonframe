@@ -11,6 +11,7 @@ fn row(key: &str, index: usize, leaving: bool) -> ListRow {
         height: 20.0,
         leaves: None,
         leaving,
+        moving: None,
     }
 }
 
