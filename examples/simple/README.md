@@ -34,6 +34,21 @@ Claude Code, signed in.
   simple`, then open `target/bundle/Simple.app`. From a terminal the agent
   guesses from the time zone, and says so.
 
+## A sidebar
+
+Simple has none, and a package can add one without changing Simple. Try
+[Simple Threads](../simple-threads), an inbox of your chats:
+
+```sh
+moonframe --profile simple mod link examples/simple-threads
+```
+
+To write another, declare a mod with `region = "sidebar"`. Read the chats from
+`app.chat.chats`, and hear `simple/chats` for `{ current?, titles, heard }`. To
+show a chat, publish `{ n = heard + 1, chat = <id>, window = <number> }` on
+`simple/open`, or `{ n = heard + 1, new = true }` for a new one. That is all it
+can ask: only the shell starts, prompts or deletes chats.
+
 | Keys | |
 | --- | --- |
 | Cmd-N | New chat |

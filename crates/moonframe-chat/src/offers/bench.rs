@@ -3,7 +3,10 @@
 
 use {
     super::*,
-    crate::tests::{host, published},
+    crate::{
+        MAX_CHATS, MOST_KEPT,
+        tests::{host, published},
+    },
     moonframe_providers::Native,
     std::time::{Duration, Instant},
 };
@@ -71,4 +74,26 @@ fn publish_cost() {
         println!("{count} agents: prepared once per change in {prepared:?}, publish {with:?}");
     }
     assert!(published(&seen)["controls"]["claude"]["model"].is_object());
+}
+
+/// What an app that remembers more chats (`keep`) pays at each publish.
+#[test]
+#[ignore = "a timing, run by hand: cargo test --release -p moonframe-chat kept_cost -- --ignored --nocapture"]
+fn kept_cost() {
+    for keep in [MAX_CHATS, 100, MOST_KEPT] {
+        let dir = tempfile::tempdir().unwrap();
+        let options = json!({ "starters": ["chat"], "cwd": dir.path(), "keep": keep });
+        let (host, seen) = host(&options.to_string(), dir.path());
+        let mut chats = Chats::default();
+        chats.isolated = true;
+        chats.start(&host).unwrap();
+        for _ in 0..keep {
+            let start = moonframe_providers::from_json(&json!({ "start": "claude" })).unwrap();
+            chats.receive(&host, "chat", start);
+        }
+        per_publish(&mut chats, &host, 200);
+        let cost = per_publish(&mut chats, &host, 200);
+        println!("{keep} chats: publish {cost:?}");
+        assert_eq!(published(&seen)["chats"].as_array().unwrap().len(), keep);
+    }
 }

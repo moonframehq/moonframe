@@ -57,7 +57,8 @@
 //! "reconnecting" "ended" "failed"` and `view` what a view draws (see
 //! moonframe-chat-view's `ChatView`): whole for the chat in focus, its last
 //! rows for the others. With `[settings] raw = true` a chat also carries
-//! herdr's own `transcript` (see `project`).
+//! herdr's own `transcript` (see `project`). `[settings] keep` is how many
+//! chats are remembered (24, at most 200) before the oldest ended ones go.
 //!
 //! A starter can read a page of its own chat’s tool result with
 //! `{ tool_output = output_key, chat, page = 0 }`. The reply carries
@@ -95,8 +96,11 @@ use {
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
 
-/// Chats kept, ended ones dropped oldest first.
+/// Chats kept unless `[settings] keep` says otherwise, ended ones dropped
+/// oldest first.
 const MAX_CHATS: usize = 24;
+/// The most `keep` may ask for: every chat is shared at each publish.
+const MOST_KEPT: usize = 200;
 /// Commands a chat holds until it attaches. Commands go out on Unix alone.
 #[cfg(unix)]
 const MAX_HELD: usize = 8;
@@ -242,6 +246,8 @@ pub(crate) fn send(host: &Handle, to: &str, answer: &Value) {
 pub struct Chats {
     state: Shared,
     starters: Mods,
+    /// `[settings] keep`: chats kept, [`MAX_CHATS`] when not set.
+    keep: Option<usize>,
     program: Option<PathBuf>,
     fixture: Option<PathBuf>,
     fixture_error: Option<String>,
@@ -270,6 +276,10 @@ impl Native for Chats {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         let settings = to_json(host.settings());
         self.starters = Mods::from_settings(host.settings(), "starters");
+        self.keep = settings
+            .get("keep")
+            .and_then(Value::as_u64)
+            .map(|keep| usize::try_from(keep).map_or(MOST_KEPT, |keep| keep.clamp(1, MOST_KEPT)));
         let home = std::env::var_os("HOME").map(PathBuf::from);
         self.path = if self.isolated {
             OsString::new()
@@ -540,7 +550,11 @@ impl Chats {
                 held: Vec::new(),
                 closing: false,
             });
-            trim(&mut state, agent == recording::AGENT);
+            trim(
+                &mut state,
+                agent == recording::AGENT,
+                self.keep.unwrap_or(MAX_CHATS),
+            );
             if self
                 .output_cache
                 .as_ref()
@@ -925,10 +939,10 @@ fn end_chat(chat: &mut Chat) {
     }
 }
 
-/// Drops the oldest ended chats past [`MAX_CHATS`].
-fn trim(state: &mut State, scripted: bool) {
+/// Drops the oldest ended chats past `keep`.
+fn trim(state: &mut State, scripted: bool, keep: usize) {
     let same_kind = |chat: &Chat| (chat.agent == recording::AGENT) == scripted;
-    while state.chats.iter().filter(|chat| same_kind(chat)).count() > MAX_CHATS {
+    while state.chats.iter().filter(|chat| same_kind(chat)).count() > keep {
         let Some(at) = state.chats.iter().rposition(|chat| {
             same_kind(chat) && matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_))
         }) else {

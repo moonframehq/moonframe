@@ -98,6 +98,24 @@ fn only_starters_drive_chats() {
 }
 
 #[test]
+fn an_app_may_keep_more_chats_than_the_default() {
+    for (keep, kept) in [("", 24), (r#""keep": 30,"#, 30)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut chats, host, seen) = chats(
+            dir.path(),
+            &format!(
+                r#"{{ {keep} "starters": ["chat"], "store": "STORE", "program": "/nowhere/herdr-acp" }}"#
+            ),
+        );
+        // Without the program each fails at once, so may be dropped.
+        for _ in 0..32 {
+            chats.receive(&host, "chat", message(r#"{ "start": "claude" }"#));
+        }
+        assert_eq!(published(&seen)["chats"].as_array().unwrap().len(), kept);
+    }
+}
+
+#[test]
 fn a_bad_agent_name_or_folder_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let (mut chats, host, seen) =
