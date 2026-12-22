@@ -536,7 +536,12 @@ pub(crate) fn create_note_file(
     if file.exists() {
         return Err(Error::Exists(path.to_string()));
     }
-    let text = parse::with_id(text, &ulid());
+    // A briefing's HTML is written as it is: frontmatter would show in it.
+    let text = if briefing::is_html(path) {
+        text.to_string()
+    } else {
+        parse::with_id(text, &ulid())
+    };
     // Past the limit the scan would leave it out of the index.
     if text.len() as u64 > MAX_FILE {
         return Err(Error::Invalid(format!(

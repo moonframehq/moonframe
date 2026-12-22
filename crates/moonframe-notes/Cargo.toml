@@ -17,6 +17,10 @@ path = "src/bin/commonplace.rs"
 
 [[bench]]
 harness = false
+name    = "briefing_bench"
+
+[[bench]]
+harness = false
 name    = "summary_bench"
 
 [[bench]]

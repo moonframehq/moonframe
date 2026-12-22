@@ -13,8 +13,10 @@ use {
     std::{fs, path::Path},
 };
 
+// keep-sorted start
 mod brief;
 mod review;
+// keep-sorted end
 
 const DAY: &str = "2026-12-21";
 

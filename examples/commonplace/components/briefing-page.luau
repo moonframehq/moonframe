@@ -44,8 +44,10 @@ return component {
 				justify = "center",
 				ui.text { "This briefing is too large to show here.", class = "muted" },
 			}
+		-- With the companion showing, only the bar is left: it takes its own
+		-- height and leaves the rest to the note below it.
 		return ui.column {
-			grow = true,
+			grow = not props.companion,
 			gap = "none",
 			ui.row {
 				class = "briefing-bar",

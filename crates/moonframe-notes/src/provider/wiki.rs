@@ -409,7 +409,12 @@ fn settle(
         };
         if let Some(after) = &after {
             warnings.extend(wiki::provenance_problems(&path, after));
-            warnings.extend(briefing::problems(vault.root(), &path, after));
+            // Both files of a pair may report the same companion.
+            for problem in briefing::problems(vault.root(), &path, after) {
+                if !warnings.contains(&problem) {
+                    warnings.push(problem);
+                }
+            }
         }
         pages.push(Touched {
             path,

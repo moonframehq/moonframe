@@ -56,16 +56,34 @@ pub fn relative(root: &Path, file: &Path) -> Option<String> {
 }
 
 /// A note's stamp: a briefing's companion's covers its HTML too, so a
-/// change to either reads it again.
+/// change to either reads it again. The time is the later of the two; the
+/// size, which is only ever compared, folds in each file's own time and
+/// size, so an HTML replaced by one of the same length at an older time
+/// still differs.
 fn note_stamp(relative: &str, file: &Path) -> Option<(i64, i64)> {
     let (mtime, size) = stamp_of(file)?;
     let html = crate::briefing::html_of(relative)
         .and_then(|_| crate::briefing::beside(file))
         .and_then(|html| stamp_of(&html));
     Some(match html {
-        Some((html_mtime, html_size)) => (mtime.max(html_mtime), size.saturating_add(html_size)),
+        Some((html_mtime, html_size)) => (
+            mtime.max(html_mtime),
+            pair_size(mtime, size, html_mtime, html_size),
+        ),
         None => (mtime, size),
     })
+}
+
+/// A fingerprint of a briefing pair's two stamps (FNV-1a over them).
+fn pair_size(mtime: i64, size: i64, html_mtime: i64, html_size: i64) -> i64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for value in [mtime, size, html_mtime, html_size] {
+        for byte in value.to_le_bytes() {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    // Kept non-negative, like a real size.
+    i64::try_from(hash >> 1).unwrap_or(i64::MAX)
 }
 
 pub(crate) fn stamp_of(file: &Path) -> Option<(i64, i64)> {
@@ -277,7 +295,14 @@ fn prepare_refresh_batch_inner(
 ) -> (Vec<(Note, Stamp)>, Vec<String>) {
     let mut to_read = Vec::new();
     let mut removed = Vec::new();
-    for relative in paths {
+    // A briefing's HTML is indexed as its companion: refresh that.
+    let mut notes: Vec<String> = paths
+        .iter()
+        .map(|path| crate::briefing::indexed_path(path).unwrap_or_else(|| path.clone()))
+        .collect();
+    notes.sort();
+    notes.dedup();
+    for relative in &notes {
         if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
             return (Vec::new(), Vec::new());
         }
@@ -409,6 +434,39 @@ mod tests {
             .collect();
         assert_eq!(paths, vec!["a.md"]);
         assert!(index.search("binary", 0, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_briefing_synced_at_an_older_time_and_the_same_length_is_read_again() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join("briefings")).unwrap();
+        let companion = root.join("briefings/a.md");
+        let html = root.join("briefings/a.html");
+        fs::write(&companion, "---\ntype: briefing\n---\nSummary.\n").unwrap();
+        fs::write(&html, "<p>alpha</p>").unwrap();
+        let old = UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        let older = UNIX_EPOCH + std::time::Duration::from_secs(900_000);
+        let set = |file: &Path, when| {
+            fs::File::options()
+                .write(true)
+                .open(file)
+                .unwrap()
+                .set_modified(when)
+                .unwrap();
+        };
+        set(&html, older);
+        set(&companion, old + std::time::Duration::from_secs(10));
+        let mut index = Index::in_memory().unwrap();
+        scan(root, &mut index).unwrap();
+        assert_eq!(index.search("alpha", 0, 10).unwrap().len(), 1);
+        // Synced: same length, still older than the companion.
+        fs::write(&html, "<p>gamma</p>").unwrap();
+        set(&html, old);
+        let mut index_again = index;
+        scan(root, &mut index_again).unwrap();
+        assert_eq!(index_again.search("gamma", 0, 10).unwrap().len(), 1);
+        assert!(index_again.search("alpha", 0, 10).unwrap().is_empty());
     }
 
     #[test]

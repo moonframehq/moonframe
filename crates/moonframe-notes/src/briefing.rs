@@ -162,13 +162,20 @@ pub fn base_path(root: &Path, day: &str, topic: &str) -> String {
 }
 
 /// What a run left wrong with the briefing file `path` it wrote: an HTML
-/// with no companion, a companion with no HTML or not `type: briefing`.
+/// with no companion, a companion with no HTML, or one not `type: briefing`
+/// (checked from either file, since a run may change only one).
 pub fn problems(root: &Path, path: &str, text: &str) -> Vec<String> {
     if let Some(companion) = companion_of(path) {
-        if !root.join(&companion).is_file() {
+        let file = root.join(&companion);
+        if !file.is_file() {
             return vec![format!("{path} has no companion note {companion}")];
         }
-        return Vec::new();
+        return match fs::read_to_string(&file) {
+            Ok(text) if !is_briefing(&text) => {
+                vec![format!("{companion} is not marked `type: briefing`")]
+            },
+            _ => Vec::new(),
+        };
     }
     let Some(html) = html_of(path) else {
         return Vec::new();
@@ -177,15 +184,18 @@ pub fn problems(root: &Path, path: &str, text: &str) -> Vec<String> {
     if !root.join(&html).is_file() {
         problems.push(format!("{path} has no briefing {html} beside it"));
     }
-    let kind = crate::parse::properties(text)
-        .get("type")
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .map(str::to_string);
-    if kind.as_deref() != Some("briefing") {
+    if !is_briefing(text) {
         problems.push(format!("{path} is not marked `type: briefing`"));
     }
     problems
+}
+
+/// Whether the note `text` says `type: briefing`.
+fn is_briefing(text: &str) -> bool {
+    crate::parse::properties(text)
+        .get("type")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|kind| kind.trim() == "briefing")
 }
 
 /// `html` with each `[[Target]]` and `[[Target|text]]` in its text (not in
@@ -369,5 +379,10 @@ mod tests {
         assert_eq!(problems(root, "briefings/a.md", "no frontmatter").len(), 1);
         assert_eq!(problems(root, "briefings/b.md", "x").len(), 2);
         assert!(problems(root, "wiki/a.md", "x").is_empty());
+        // An HTML-only change still finds an unmarked companion.
+        fs::write(root.join("briefings/a.md"), "no frontmatter").unwrap();
+        assert_eq!(problems(root, "briefings/a.html", ""), vec![
+            "briefings/a.md is not marked `type: briefing`".to_string()
+        ]);
     }
 }

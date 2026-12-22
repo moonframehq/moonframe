@@ -252,3 +252,51 @@ fn a_persons_briefing_rewritten_under_another_case_is_put_back() {
         history.dirty_paths()
     );
 }
+
+#[test]
+fn a_briefing_kept_aside_is_written_as_it_was_when_accepted() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (mut provider, host, seen) = start(&root);
+    write(
+        &root,
+        "briefings/b.md",
+        "---\ntype: briefing\nowner: human\n---\nMine.\n",
+    );
+    provider.vault.as_ref().unwrap().absorb_external().unwrap();
+
+    let begun = wiki(
+        &mut provider,
+        &host,
+        &seen,
+        json!({ "begin": { "op": "brief", "title": "Aside" } }),
+    );
+    let run = begun["run"].as_str().unwrap().to_string();
+    let html = "<p>Spindles and recall.</p>";
+    write(&root, "briefings/b.html", html);
+    let finished = wiki(&mut provider, &host, &seen, json!({ "finish": run }));
+    let reviewed: Vec<Value> = finished["record"]["proposals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].clone())
+        .collect();
+    assert_eq!(reviewed.len(), 1, "{finished}");
+
+    let accepted = wiki(
+        &mut provider,
+        &host,
+        &seen,
+        json!({ "accept": run, "reviewed": reviewed }),
+    );
+    assert_eq!(accepted["record"]["status"], "accepted", "{accepted}");
+    // No note frontmatter put before the report, and its words are found.
+    assert_eq!(
+        fs::read_to_string(root.join("briefings/b.html")).unwrap(),
+        html
+    );
+    let index = provider.vault.as_ref().unwrap().reader().unwrap();
+    let hits = index.search("spindles", 0, 10).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].path, "briefings/b.md");
+}
