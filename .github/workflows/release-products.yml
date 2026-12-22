@@ -1,0 +1,86 @@
+name: Release products
+run-name: Release products @ ${{ github.event.workflow_run.head_sha }}
+
+# Releases every app under apps/ that changed, once CI has passed on main.
+# An app is released when a file matching apps/<app>/** changed in the
+# commit and the version its crates state has no tag yet in
+# moonframehq/<app>: bump the version in the same pull request to ship it.
+# Each app goes through release-product.yml, the same workflow as
+# `just release-product <app>`: a macOS .dmg, a Windows .zip and setup .exe,
+# and Linux .tar.gz archives, signed, attested and published.
+on:
+  # Only CI runs of pushes to main in this repository get past `plan` below.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    name: Find changed apps
+    if: >-
+      github.repository == 'moonframehq/moonframe' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      apps: ${{ steps.plan.outputs.apps }}
+      sha: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Main's merge or squash commit against main before it.
+          changed=$(git diff --name-only HEAD^1 HEAD)
+          apps=()
+          for dir in apps/*/; do
+            app=$(basename "$dir")
+            python3 -B scripts/ci/product.py "$app" matrix --mode package >/dev/null 2>&1 || continue
+            grep -q "^apps/$app/" <<<"$changed" || continue
+            version=$(cd "$dir" && ../../scripts/release/version.sh)
+            tag="refs/tags/v$version"
+            if gh api "repos/moonframehq/$app/git/matching-refs/tags/v$version" |
+                jq -e --arg tag "$tag" 'any(.[]; .ref == $tag)' >/dev/null; then
+              echo "::notice::$app changed but v$version is already released; bump its version to ship it"
+              continue
+            fi
+            echo "releasing $app $version"
+            apps+=("$app")
+          done
+          echo "apps=$(jq -cn '$ARGS.positional' --args "${apps[@]}")" >> "$GITHUB_OUTPUT"
+
+  release:
+    name: Release ${{ matrix.app }}
+    needs: plan
+    if: needs.plan.outputs.apps != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(needs.plan.outputs.apps) }}
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release-product.yml # zizmor: ignore[self-repository]
+    with:
+      app: ${{ matrix.app }}
+      expected_sha: ${{ needs.plan.outputs.sha }}
