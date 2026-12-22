@@ -5,7 +5,7 @@
 //! of theirs.
 
 use {
-    super::{super::session::VaultSession, BY, spelling::spellings},
+    super::{super::session::VaultSession, BY, spelling::Spellings},
     crate::{Error, History, briefing, proposals, wiki},
     std::fs,
 };
@@ -23,13 +23,21 @@ pub(super) fn place(vault: &VaultSession, op: &str, title: &str, today: &str) ->
 
 /// Whether the briefing HTML `path` is a person's: a companion beside it
 /// says `owner: human` as of `head`. The companion is matched as the disk
-/// pairs files, in any case and Unicode form (`B.html` with `b.md`). A
-/// history that cannot be read fails the run, never passes the check.
-pub(super) fn theirs(history: &History, head: &Option<String>, path: &str) -> Result<bool, Error> {
-    let (Some(companion), Some(head)) = (briefing::companion_of_any(path), head) else {
+/// pairs files, in any case and Unicode form (`B.html` with `b.md`), by
+/// the file its name opens. A history that cannot be read fails the run,
+/// never passes the check.
+pub(super) fn theirs(
+    history: &History,
+    head: &Option<String>,
+    spellings: Option<&mut Spellings<'_>>,
+    path: &str,
+) -> Result<bool, Error> {
+    let (Some(companion), Some(head), Some(spellings)) =
+        (briefing::companion_of_any(path), head, spellings)
+    else {
         return Ok(false);
     };
-    for candidate in spellings(history, head, &companion)? {
+    for candidate in spellings.of(&companion) {
         if history
             .read(head, &candidate)?
             .is_some_and(|text| wiki::owned_by_human(&text))

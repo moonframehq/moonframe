@@ -352,7 +352,12 @@ fn settle(
             wiki::agent_writes(path) && (crate::is_note(path) || briefing::is_html_any(path))
         })
         .collect();
-    for path in spelling::recorded(vault, history, head, dirty)? {
+    let mut spellings = spelling::Spellings::new(vault.root(), history, head)?;
+    let dirty = match &mut spellings {
+        Some(spellings) => spellings.recorded(dirty)?,
+        None => dirty,
+    };
+    for path in dirty {
         let before = match head {
             Some(head) => history.read(head, &path)?,
             None => None,
@@ -363,7 +368,8 @@ fn settle(
             continue;
         }
         // A briefing's HTML is its companion's: a person's when that is.
-        let theirs = briefing::is_html_any(&path) && brief::theirs(history, head, &path)?;
+        let theirs = briefing::is_html_any(&path)
+            && brief::theirs(history, head, spellings.as_mut(), &path)?;
         if theirs && before.is_none() {
             if let Some(after) = &after {
                 brief::keep_aside(vault, id, &path, after, warnings)?;

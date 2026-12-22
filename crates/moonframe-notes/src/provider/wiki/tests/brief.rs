@@ -371,3 +371,48 @@ fn a_page_rewritten_under_another_case_is_judged_as_that_page() {
     wiki(&mut provider, &host, &seen, json!({ "reject": run }));
     assert_eq!(fs::read_to_string(root.join("wiki/page.md")).unwrap(), mine);
 }
+
+#[test]
+fn a_folder_rewritten_under_another_case_gets_its_name_back() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Vault");
+    let (mut provider, host, seen) = start(&root);
+    let mine = "# Page\n\nWhat I wrote.\n";
+    write(&root, "wiki/sub/page.md", mine);
+    if !root.join("wiki/SUB/PAGE.md").exists() {
+        return;
+    }
+    provider.vault.as_ref().unwrap().absorb_external().unwrap();
+
+    let begun = wiki(
+        &mut provider,
+        &host,
+        &seen,
+        json!({ "begin": { "op": "ingest", "title": "Folder" } }),
+    );
+    let run = begun["run"].as_str().unwrap().to_string();
+    fs::remove_dir_all(root.join("wiki/sub")).unwrap();
+    write(
+        &root,
+        "wiki/Sub/Page.md",
+        "# Page\n\nThe agent's instead.\n",
+    );
+    let finished = wiki(&mut provider, &host, &seen, json!({ "finish": run }));
+    let warnings = finished["record"]["warnings"].to_string();
+    assert!(
+        warnings.contains("wiki/sub/page.md: kept as a proposal"),
+        "{warnings}"
+    );
+    let names = |dir: &str| -> Vec<String> {
+        fs::read_dir(root.join(dir))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect()
+    };
+    assert_eq!(names("wiki"), vec!["sub".to_string()]);
+    assert_eq!(names("wiki/sub"), vec!["page.md".to_string()]);
+    assert_eq!(
+        fs::read_to_string(root.join("wiki/sub/page.md")).unwrap(),
+        mine
+    );
+}
