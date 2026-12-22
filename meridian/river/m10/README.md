@@ -34,7 +34,9 @@ python3 -B meridian/river/m10/desktop.py "$work/image" "$work/run1" \
   Files. **T** opens [Tasks](../m11/README.md) on current images.
   **C** and **A** open [Convert and Tally](../m13/README.md).
   **S** opens [Split](../m14/README.md) to divide a bill.
-  Up to three app windows fit alongside the launcher.
+  Up to three app windows fit alongside the launcher on each of the
+  [two desks](../m15/README.md). Use **Alt+1** or **Alt+2** to switch,
+  **Alt+Space** to focus the launcher and **Ctrl+K** to search.
 - **Ctrl+S** saves the single Field notes.txt document. **Ctrl+R** in Files
   refreshes the read-only Documents listing and preview.
 - Click a tile to focus it. **Esc** closes an app. Confirm changes in

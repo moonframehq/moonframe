@@ -109,6 +109,7 @@ if [ "$profile" = m10 ]; then
     for file in home.sh apps/apps.py shell/shell.py session/session.py; do
         docker cp "meridian/river/m10/$file" "$lab:/lab/meridian/river/m10/${file##*/}"
     done
+    docker cp meridian/river/m15/keys.py "$lab:/lab/keys.py"
     for module in controls render; do
         docker cp "meridian/river/m12/view/$module.py" "$lab:/lab/$module.py"
     done

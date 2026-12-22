@@ -60,6 +60,9 @@ pub(super) struct VaultSession {
     /// for an edit made elsewhere and credited to a person.
     #[cfg(feature = "history")]
     unrecorded: std::sync::Mutex<Vec<Unrecorded>>,
+    /// A wiki run is writing: what it may write is left for it to commit.
+    #[cfg(feature = "history")]
+    held: std::cell::Cell<bool>,
 }
 
 impl VaultSession {
@@ -94,6 +97,8 @@ impl VaultSession {
             actor: std::cell::Cell::new(crate::Actor::You),
             #[cfg(feature = "history")]
             unrecorded: std::sync::Mutex::default(),
+            #[cfg(feature = "history")]
+            held: std::cell::Cell::new(false),
         })
     }
 
@@ -146,6 +151,8 @@ impl VaultSession {
     /// what a person wrote; a person's own change always passes.
     fn guard(&self, path: &str, after: &str, base: Option<&str>) -> Result<(), Error> {
         #[cfg(feature = "history")]
+        self.not_held(path)?;
+        #[cfg(feature = "history")]
         if !self.actor().is_human() {
             let Some((before, locks)) = self.judged(path)? else {
                 return Ok(());
@@ -158,6 +165,33 @@ impl VaultSession {
             return locks.check_edit(path, &before, after);
         }
         let _ = (path, after, base);
+        Ok(())
+    }
+
+    /// Refuses a save of `path` while a wiki run writes it: the save would
+    /// commit the agent's unfinished text as the saver's, out of the run's
+    /// review.
+    #[cfg(feature = "history")]
+    fn not_held(&self, path: &str) -> Result<(), Error> {
+        // Not `Locked`: an editor's save waits and is tried again once the
+        // run ends, rather than dropped as refused.
+        if self.held.get() && crate::wiki::agent_writes(path) {
+            return Err(Error::Invalid(format!(
+                "a wiki run is writing {path}; save it once the run ends"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Refuses a rename while a wiki run writes: it rewrites links in any
+    /// note, the run's pages among them.
+    #[cfg(feature = "history")]
+    fn not_renaming(&self) -> Result<(), Error> {
+        if self.held.get() {
+            return Err(Error::Invalid(
+                "a wiki run is going; rename once it ends".to_string(),
+            ));
+        }
         Ok(())
     }
 
@@ -261,6 +295,7 @@ impl VaultSession {
         message: &str,
     ) -> Result<Saved, Error> {
         vault_file(&self.root, path)?;
+        self.not_held(path)?;
         let saved = write::save(&self.root, &self.journal, path, text, base, stamp)?;
         let mut dirty = vec![path.to_string()];
         if let Saved::Conflict { copy, .. } = &saved {
@@ -297,6 +332,7 @@ impl VaultSession {
         text: &str,
         actor: crate::Actor,
     ) -> Result<String, Error> {
+        self.not_held(path)?;
         let written = create_note_file(&self.root, &self.journal, path, text)?;
         self.refresh_paths_high("create_refresh", &[path.to_string()])?;
         if let Some(history) = &self.history {
@@ -326,6 +362,8 @@ impl VaultSession {
     pub(super) fn rename(&self, from: &str, to: &str) -> Result<Renamed, Error> {
         // An agent moves only notes it wrote all of; links to the note are
         // rewritten in a commit marked as a move, so no one's text changes hands.
+        #[cfg(feature = "history")]
+        self.not_renaming()?;
         #[cfg(feature = "history")]
         if !self.actor().is_human() {
             vault_file(&self.root, from)?;
@@ -438,6 +476,8 @@ impl VaultSession {
         new_heading: &str,
     ) -> Result<SectionRenamed, Error> {
         #[cfg(feature = "history")]
+        self.not_renaming()?;
+        #[cfg(feature = "history")]
         if !self.actor().is_human() {
             vault_file(&self.root, path)?;
             let judged = self.judged(path)?;
@@ -548,7 +588,9 @@ impl VaultSession {
         // Changes this app wrote and could not yet record go in first, as
         // theirs; until they do, nothing is absorbed as made elsewhere.
         self.record_waiting(history)?;
-        let Some((oid, changes)) = history.absorb_external()? else {
+        let holding = self.held.get();
+        let held = |path: &str| holding && crate::wiki::agent_writes(path);
+        let Some((oid, changes)) = history.absorb_external_except(&held)? else {
             return Ok(None);
         };
         let dirty: Vec<String> = changes
@@ -592,6 +634,73 @@ impl VaultSession {
             return Err(error);
         }
         Ok(())
+    }
+
+    /// Writes `text` to `path` through the journal, merged with what changed
+    /// since `base`, without committing it: a wiki run commits its files
+    /// together ([`VaultSession::commit_run`]).
+    #[cfg(feature = "history")]
+    pub(super) fn write_unrecorded(
+        &self,
+        path: &str,
+        text: &str,
+        base: Option<&str>,
+    ) -> Result<Saved, Error> {
+        let file = vault_file(&self.root, path)?;
+        if let Some(folder) = file.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        write::save(
+            &self.root,
+            &self.journal,
+            path,
+            text,
+            base,
+            &super::actions::stamp(),
+        )
+    }
+
+    /// Holds what a wiki run may write out of the external sweep while it
+    /// runs (`true`), or lets it go.
+    #[cfg(feature = "history")]
+    pub(super) fn hold_wiki(&self, held: bool) {
+        self.held.set(held);
+    }
+
+    /// Whether a wiki run is writing.
+    #[cfg(feature = "history")]
+    pub(super) fn wiki_held(&self) -> bool {
+        self.held.get()
+    }
+
+    /// Commits `paths` as one change of `actor`'s (a wiki run), after any
+    /// waiting commits, and indexes them again; the new commit, if any.
+    #[cfg(feature = "history")]
+    pub(super) fn commit_run(
+        &self,
+        paths: &[&str],
+        actor: crate::Actor,
+        message: &str,
+    ) -> Result<Option<String>, Error> {
+        let history = self
+            .history
+            .as_ref()
+            .ok_or_else(|| Error::Invalid("vault history not initialized".to_string()))?;
+        self.record_waiting(history)?;
+        let oid = history.commit_paths(paths, actor, message)?;
+        let notes: Vec<String> = paths
+            .iter()
+            .filter(|path| crate::is_note(path))
+            .map(|path| path.to_string())
+            .collect();
+        // The commit is made: a failed refresh must not hide it from the
+        // run that records it. The watcher indexes the paths later.
+        if !notes.is_empty()
+            && let Err(error) = self.refresh_paths_high("wiki_refresh", &notes)
+        {
+            tracing::warn!(%error, "indexing a wiki run's pages failed");
+        }
+        Ok(oid)
     }
 
     /// Commits the notes an import wrote as [`crate::Actor::Import`]'s, each

@@ -33,21 +33,29 @@ const OPEN: &[&str] = &[
     // keep-sorted end
 ];
 
-/// The messages whose sending a dialog waits for, to close.
+/// The messages whose sending a dialog waits for, to close (the palette's
+/// question waits for the torrent actions).
 const ACTED: &[&str] = &[
     // keep-sorted start
     "add",
     "automation",
     "connection",
+    "leak_check",
     "manage",
+    "pause_all",
     "preferences",
+    "reannounce",
+    "recheck",
     "remove",
+    "resume_all",
     "rss_add_feed",
     "rss_rule",
     "save_rule",
     "server",
     "set_category",
+    "start",
     "stats_export",
+    "stop",
     "tags",
     // keep-sorted end
 ];

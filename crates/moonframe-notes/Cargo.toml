@@ -19,6 +19,10 @@ path = "src/bin/commonplace.rs"
 harness = false
 name    = "summary_bench"
 
+[[bench]]
+harness = false
+name    = "wiki_bench"
+
 [[example]]
 name              = "wal_concurrency"
 path              = "examples/wal_concurrency.rs"
