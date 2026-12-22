@@ -1,0 +1,16 @@
+# The conversations: one agent session per chat, run by Sheprd's sheprd-acp.
+# Chats outlive the app and are attached again at the next launch.
+interval = 0.25
+kind     = "native"
+
+[settings]
+# The agent a new chat starts with; the line under the box offers the others.
+agent = "claude"
+# Agents work in the user's own `mods` folder over this app
+# (~/.config/moonframe/profiles/simple/mods), where each chat's window is, so
+# they may write windows without asking. Anything elsewhere, a project or a
+# provider, still asks.
+cwd = "user:mods"
+# Only the shell, which users of this app do not write, may start agents: a
+# window an agent wrote cannot.
+starters = ["shell"]

@@ -15,6 +15,7 @@ type Props = {
 	picks: any,
 	agent: string?,
 	open: string?,
+	compact: boolean?,
 }
 
 local dropdown = use "dropdown"
@@ -73,6 +74,10 @@ local function control_element(name: string, control: any, props: Props): any
 			msg = { toggle_setting = control.id, on = value ~= "true", picks_for = props.agent },
 		}
 	end
+	if props.compact and value_name then
+		-- One line has no room for "Opus 5.6 (recommended)".
+		value_name = (string.gsub(value_name, "%s*%([^)]*%)$", ""))
+	end
 	local open = props.open == name
 	return dropdown {
 		icon = ICONS[name],
@@ -85,6 +90,7 @@ local function control_element(name: string, control: any, props: Props): any
 		-- The choice's message names how it is sent and the setting's id,
 		-- which a module's `update` (with no `app`) could not look up.
 		event = `pick:{control.send}:{control.id}`,
+		plain = props.compact,
 		side = "top",
 		width = 300,
 		max_height = 400,
@@ -101,9 +107,11 @@ return component {
 		["controls"] = "the chat's `view`, or `app.chat.controls[agent]` before it starts: { mode?, model?, effort?, settings, auto_accept? }",
 		["picks"] = "before it starts, what was picked: { mode?, settings? = { [id] = value }, auto_accept? }, as `start` takes them",
 		["agent"] = "before it starts, the agent they are for; sent back as `picks_for`",
+		["compact"] = "only their values, as small text with no boxes or icons, for one quiet line; whether it asks shows only when the mode does not say",
 		["open"] = "the open dropdown: \"mode\", \"model\", \"effort\" or \"setting-<id>\"",
 	},
 	styles = {
+		[".chat-controls-quiet"] = { color = "muted-foreground", weight = "normal", background = "#00000000", padding = { 2, 5 } },
 		[".chat-controls-auto-accept"] = { color = "warning", border_color = "warning/50" },
 	},
 	example = {
@@ -134,15 +142,17 @@ return component {
 		if props.picks and props.picks.auto_accept ~= nil then
 			auto_accept = props.picks.auto_accept
 		end
-		table.insert(children, ui.button {
+		-- Compact, the mode already says whether it asks.
+		local said = props.compact and controls.mode ~= nil and not auto_accept
+		table.insert(children, not said and ui.button {
 			if auto_accept then "Auto-accepting" else "Asks first",
-			icon = if auto_accept then "zap" else "shield",
+			icon = if props.compact then nil elseif auto_accept then "zap" else "shield",
 			small = true,
-			variant = if auto_accept then "outline" else "ghost",
-			class = if auto_accept then "chat-controls-auto-accept" else nil,
+			variant = if auto_accept and not props.compact then "outline" else "ghost",
+			class = if auto_accept then "chat-controls-auto-accept" elseif props.compact then "chat-controls-quiet" else nil,
 			msg = { auto_accept = not auto_accept, picks_for = props.agent },
 			tooltip = if auto_accept then "Allows every request without asking; click to ask first again" else "Asks before acting; click to allow every request",
 		})
-		return ui.row { gap = "small", align = "center", wrap = true, table.unpack(children) }
+		return ui.row { gap = if props.compact then "none" else "small", align = "center", wrap = true, table.unpack(children) }
 	end,
 }

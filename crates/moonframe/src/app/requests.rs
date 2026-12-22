@@ -136,6 +136,9 @@ impl MoonframeApp {
             Request::Pdf(request) => self.pdf_request(from, request, cx),
             Request::Privacy(request) => self.privacy_request(from, request, cx),
             Request::Text(request) => self.text_request(from, request, cx),
+            Request::Grow(width, height) => {
+                windows::grow_within(window, (width, height), cx);
+            },
             Request::Zoom(scale) => self.set_zoom(from, scale, cx),
             Request::WebWindow(url) => {
                 if self.may_open() {

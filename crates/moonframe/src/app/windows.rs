@@ -442,6 +442,27 @@ impl MoonframeApp {
     }
 }
 
+/// Makes `window` at least `size` as far as its screen has room, for a mod
+/// that asked (`app:grow`); a window filling the screen stays as it is.
+pub(super) fn grow_within(window: &mut Window, size: (f32, f32), cx: &App) {
+    if window.is_fullscreen() || window.is_maximized() {
+        return;
+    }
+    let scale = crate::zoom::scale();
+    let room = window
+        .display(cx)
+        .map_or(gpui_kit::size(px(size.0), px(size.1)), |display| {
+            display.visible_bounds().size
+        });
+    grow(
+        window,
+        (
+            (size.0 * scale).min(f32::from(room.width)),
+            (size.1 * scale).min(f32::from(room.height)),
+        ),
+    );
+}
+
 /// Makes `window` at least `size`, keeping what the user made larger.
 fn grow(window: &mut Window, size: (f32, f32)) {
     let now = window.viewport_size();

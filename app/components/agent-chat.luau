@@ -21,6 +21,9 @@ type Props = {
 	agent: string?,
 	cwd: string?,
 	context: string?,
+	brief: string?,
+	modes: { [string]: string }?,
+	compact: boolean?,
 	placeholder: string?,
 	suggestions: { any }?,
 	title: string?,
@@ -70,8 +73,10 @@ local AGENT_ICONS: { [string]: string } = {
 	qwen = "agent-qwen",
 }
 
+local chat_box = use "chat-box"
 local chat_controls = use "chat-controls"
 local chat_markdown = use "chat-markdown"
+local chat_prompt = use "chat-prompt"
 local chat_waiting = use "chat-waiting"
 local chat_working = use "chat-working"
 local dropdown = use "dropdown"
@@ -142,6 +147,18 @@ local function picks_of(props: Props, state: State): any
 	return all[agent]
 end
 
+-- What a new chat starts with, to show: the picks, else the app's `modes`.
+local function start_picks(props: Props, state: State): any
+	local agent = new_agent(props, state)
+	local picks = (state.picks or {})[agent]
+	local mode = (props.modes or {})[agent]
+	if mode and (picks == nil or picks.mode == nil) then
+		picks = if picks then table.clone(picks) else {}
+		picks.mode = mode
+	end
+	return picks
+end
+
 -- Sends the draft: to the chat, or a new chat first.
 local function send_prompt(props: Props, state: State, text: string): { any }
 	local prompt = string.gsub(text, "%s+$", "")
@@ -176,7 +193,8 @@ local function send_prompt(props: Props, state: State, text: string): { any }
 		table.insert(sends, tell(props, {
 			start = new_agent(props, state),
 			cwd = props.cwd,
-			mode = picks.mode,
+			mode = picks.mode or (props.modes or {})[new_agent(props, state)],
+			context = props.brief,
 			settings = picks.settings,
 			auto_accept = picks.auto_accept,
 			id = "agent-chat-start",
@@ -274,52 +292,6 @@ local function status_line(chat: any, view: any, state: State): any
 	return nil
 end
 
-local function user_row(row: any): any
-	local chips: { any } = {}
-	if row.guest then
-		table.insert(chips, ui.row {
-			class = "agent-chat-guest",
-			gap = "small",
-			align = "center",
-			hug = true,
-			ui.icon { name = "user", size = "small" },
-			ui.text { `{row.guest} · guest`, size = "small" },
-		})
-	end
-	for _, name in row.files or {} do
-		table.insert(chips, ui.row {
-			class = "agent-chat-file",
-			gap = "small",
-			align = "center",
-			hug = true,
-			ui.icon { name = "paperclip", size = "small" },
-			ui.text { name, size = "small" },
-		})
-	end
-	return ui.column {
-		key = row.key,
-		self_align = "end",
-		max_width = 560,
-		gap = "small",
-		ui.column {
-			class = "agent-chat-user",
-			ui.text { row.text, wrap = true },
-		},
-		(#chips > 0 or row.context) and ui.row {
-			gap = "small",
-			justify = "end",
-			wrap = true,
-			row.context and ui.icon {
-				name = "layers",
-				size = "small",
-				class = "agent-chat-context",
-				tooltip = "Sent with the app's context",
-			},
-			table.unpack(chips),
-		},
-	}
-end
-
 -- The group that draws each diagram's card among `rows`: the first to
 -- show it as it stands now (by the run that last wrote it), so a diagram
 -- the agent shows, explains and then patches draws once, and one a
@@ -350,7 +322,7 @@ end
 local function row_element(row: any, state: State, props: Props, diagrams: { any }?, owners: { [string]: string }?): any
 	local kind = row.type
 	if kind == "user" then
-		return user_row(row)
+		return chat_prompt { key = row.key, text = row.text, files = row.files, guest = row.guest, context = row.context ~= nil and row.context ~= false }
 	elseif kind == "answer" then
 		return ui.column {
 			key = row.key,
@@ -478,6 +450,16 @@ local function empty_state(props: Props, service: any): any
 		table.insert(chips, ui.button { label, small = true, variant = "outline", msg = { suggest = prompt } })
 	end
 	local reason = service and service.available == false and service.reason
+	if props.compact then
+		return ui.column {
+			class = "agent-chat-transcript",
+			grow = true,
+			justify = "end",
+			ui.text { props.title or "Ask the agent", size = "title", weight = "semibold" },
+			reason and ui.text { reason, tone = "muted", size = "small", wrap = true },
+			#chips > 0 and ui.row { gap = "small", wrap = true, table.unpack(chips) },
+		}
+	end
 	return ui.column {
 		grow = true,
 		align = "center",
@@ -510,6 +492,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 	elseif working then
 		keys = { escape = "stop" }
 	end
+	local compact = props.compact == true
 	local items: { any } = {}
 	for _, command in found do
 		table.insert(items, { id = command.name, label = "/" .. command.name, detail = command.hint or command.description })
@@ -574,42 +557,62 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 		disabled = not accepts,
 		class = "agent-chat-field",
 	}
+	local picker = #agents > 0 and dropdown {
+		icon = agent_icon(agent),
+		value = agent_name or agent,
+		selected = agent,
+		options = agents,
+		open = state.open == "agent",
+		toggle = { open = if state.open == "agent" then "" else "agent" },
+		dismiss = { open = "" },
+		event = agent_event,
+		disabled = agent_event == "switch_agent" and working,
+		plain = compact,
+		side = "top",
+	}
+	local settings = chat_controls {
+		controls = controls,
+		picks = if view then nil else start_picks(props, state),
+		agent = if view then nil else agent,
+		open = state.open,
+		compact = compact,
+	}
+	local box = field
+	if compact then
+		box = chat_box {
+			field = field,
+			settings = { picker or false, settings },
+			typed = string.match(state.draft, "%S") ~= nil,
+			working = working,
+			accepts = accepts,
+			usage = view and view.usage,
+		}
+	end
+	local completed = ui.popover {
+		open = completing,
+		dismiss = "complete-close",
+		side = "top",
+		align = "start",
+		width = 360,
+		anchor_clicks = true,
+		content = menu { items = items, highlighted = math.clamp(state.pick, 1, math.max(#items, 1)), event = "complete_with" },
+		box,
+	}
+	local files = #chips > 0 and ui.row { gap = "small", wrap = true, table.unpack(chips) }
+	if compact then
+		return ui.column { gap = "small", files, completed }
+	end
 	return ui.column {
 		class = "agent-chat-composer",
 		gap = "small",
-		#chips > 0 and ui.row { gap = "small", wrap = true, table.unpack(chips) },
-		ui.popover {
-			open = completing,
-			dismiss = "complete-close",
-			side = "top",
-			align = "start",
-			width = 360,
-			anchor_clicks = true,
-			content = menu { items = items, highlighted = math.clamp(state.pick, 1, math.max(#items, 1)), event = "complete_with" },
-			field,
-		},
+		files,
+		completed,
 		ui.row {
 			gap = "small",
 			align = "center",
 			wrap = true,
-			#agents > 0 and dropdown {
-				icon = agent_icon(agent),
-				value = agent_name or agent,
-				selected = agent,
-				options = agents,
-				open = state.open == "agent",
-				toggle = { open = if state.open == "agent" then "" else "agent" },
-				dismiss = { open = "" },
-				event = agent_event,
-				disabled = agent_event == "switch_agent" and working,
-				side = "top",
-			},
-			chat_controls {
-				controls = controls,
-				picks = if view then nil else (state.picks or {})[new_agent(props, state)],
-				agent = if view then nil else agent,
-				open = state.open,
-			},
+			picker,
+			settings,
 			ui.spacer(),
 			ui.row {
 				class = "agent-chat-actions",
@@ -649,10 +652,13 @@ return component {
 		["agent"] = "the agent a new chat starts (default `app.chat.default`); the composer offers the others",
 		["cwd"] = "the folder a new chat starts in (default the provider's)",
 		["context"] = "text put before every prompt for the agent (what the user is looking at); never shown in the user's bubble",
+		["brief"] = "text for the agent before the first prompt of a chat it starts, once: what the app is and what it may do; needs no `context`, which goes with every prompt instead",
+		["modes"] = "by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`)",
+		["compact"] = "a small window's look: the field on one line with its buttons, and under it one quiet line with the model, the effort and what the chat used",
 		["placeholder"] = "the composer's grey text",
 		["suggestions"] = "chips on the empty chat: strings, or { label, prompt }",
 		["title"] = "the empty chat's heading (default \"Ask the agent\")",
-		["started"] = "sent to the mod with `chat` set to the id of a chat it started",
+		["started"] = "sent to the mod with `chat` set to the id of a chat it started, and `prompt` to its first words",
 		["link"] = "sent to the mod with `url` when a link in an answer is clicked",
 		["to"] = "where its commands go (default \"provider:chat\"; \"parent\" sends them to the mod, as a demo does)",
 		["view"] = "stands in for the `app.chat` chat { id, status, error?, session?, view }, for a preview or demo",
@@ -660,8 +666,6 @@ return component {
 	styles = {
 		[".agent-chat"] = { gap = 0 },
 		[".agent-chat-transcript"] = { padding = { 16, 20 }, gap = 14 },
-		[".agent-chat-user"] = { background = "secondary", radius = 14, padding = { 8, 14 } },
-		[".agent-chat-context"] = { color = "muted-foreground" },
 		[".agent-chat-file"] = { background = "muted", radius = 6, padding = { 2, 8 } },
 		[".agent-chat-turn"] = { color = "muted-foreground", padding = { 0, 2 } },
 		[".agent-chat-turn:cancelled"] = { color = "warning" },
@@ -672,7 +676,6 @@ return component {
 		[".agent-chat-notice-details"] = { font = "mono", color = "muted-foreground" },
 		[".agent-chat-handoff"] = { color = "muted-foreground", padding = { 4, 0 } },
 		[".agent-chat-handoff-line"] = { background = "border" },
-		[".agent-chat-guest"] = { background = "accent/10", color = "accent", radius = 6, padding = { 2, 8 } },
 		[".agent-chat-working"] = { color = "muted-foreground", padding = { 0, 2 } },
 		[".agent-chat-ended"] = { color = "danger", background = "danger/10", radius = 8, padding = { 6, 10 } },
 		[".agent-chat-bottom"] = { padding = { 0, 16, 14, 16 }, gap = 8 },
@@ -758,6 +761,8 @@ end
 					table.insert(state.files, path)
 				end
 			end
+		elseif kind == "attach" then
+			table.insert(sends, { to = "app:pick", msg = { kind = "open", multiple = true, prompt = "Add", reply = { drop = true } } })
 		elseif type(msg) == "table" and msg.drop then
 			for _, path in msg.paths or {} do
 				if #state.files < 10 then
@@ -873,6 +878,7 @@ end
 				if props.started ~= nil then
 					local told = if type(props.started) == "table" then table.clone(props.started) else { msg = props.started }
 					told.chat = msg.chat
+					told.prompt = state.waiting and state.waiting.prompt
 					table.insert(sends, { to = "parent", msg = told })
 				end
 				local waiting = state.waiting
@@ -947,7 +953,7 @@ end
 				end
 			end
 			if state.waiting then
-				table.insert(children, user_row({ key = "waiting", text = state.waiting.prompt, files = {}, context = props.context ~= nil }))
+				table.insert(children, chat_prompt { key = "waiting", text = state.waiting.prompt, context = props.context ~= nil })
 			end
 			local status = status_line(chat or { status = "starting" }, view, state)
 			if status then

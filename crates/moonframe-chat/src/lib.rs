@@ -61,6 +61,7 @@
 mod commands;
 mod offers;
 mod output;
+mod place;
 mod program;
 mod project;
 mod recording;
@@ -292,6 +293,9 @@ impl Native for Chats {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         self.cwd = match settings.get("cwd").and_then(Value::as_str) {
+            Some(cwd) if cwd.starts_with(place::USER) => {
+                place::own(cwd, moonframe_providers::editable())?
+            },
             Some(cwd) => expand(cwd, home.as_deref()),
             None => repository(host.dir()).unwrap_or_else(|| home.clone().unwrap_or_default()),
         };
