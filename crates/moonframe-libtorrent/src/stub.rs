@@ -5,6 +5,8 @@ use crate::{FileInfo, PeerInfo, Settings, Status, TrackerInfo};
 const MISSING: &str =
     "this build has no libtorrent: install libtorrent-rasterbar 2.x and build again";
 
+mod details;
+
 pub struct Engine;
 
 impl Engine {

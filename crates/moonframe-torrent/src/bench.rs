@@ -85,7 +85,7 @@ pub(crate) fn delta(count: usize, tick: usize) -> Value {
     json!({ "rid": tick + 2, "torrents": torrents, "server_state": { "up_info_speed": tick } })
 }
 
-fn millis(duration: Duration) -> f64 {
+pub(crate) fn millis(duration: Duration) -> f64 {
     duration.as_secs_f64() * 1000.0
 }
 

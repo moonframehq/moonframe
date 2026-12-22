@@ -32,6 +32,8 @@
 //! - `selected`: the chosen torrent, or nil: `{ id, name, general = { {
 //!   label, value } }, trackers, files, peers }` (only the open tab's list
 //!   is fetched; tracker addresses have their passkeys hidden)
+//! - `selected.general`, `peers`, `pieces`, `sources` and `journal`, and
+//!   banning and adding peers and web seeds: see `details.rs`
 //!
 //! - `list`, `menu`, `shown` and `summary`: the list's layout, the open
 //!   row menu, how many torrents the rows list and what several checked
@@ -50,7 +52,7 @@
 //! Messages, one key each: `filter = { kind = "status" | "category" | "tag"
 //! | "tracker", id }`; `query = "words"`; `sort = column` (again: the other
 //! way); `select = hash` (the same again, or nil: none); `tab = "general" |
-//! "trackers" | "peers" | "files"`; `reconnect = true`; `dismiss = id` (a
+//! "trackers" | "peers" | "files" | "pieces" | "sources" | "journal"`; `reconnect = true`; `dismiss = id` (a
 //! notice).
 //!
 //! Actions, on the torrents named (a hash or a list) or else the selected
@@ -71,6 +73,7 @@ mod actions;
 mod automation;
 mod built;
 mod creator;
+mod details;
 mod dispatch;
 mod format;
 mod gate;
@@ -179,6 +182,8 @@ struct Provider {
     /// Cross-seeds being checked, and when each was added: started once
     /// every piece is there.
     cross_seeds: Vec<(String, Instant)>,
+    /// What happened to each torrent, for the Journal tab.
+    journal: details::Journal,
     #[cfg(feature = "native")]
     migration: Option<migrate::Migration>,
     /// qBittorrent's Web API, served by the native engine for *arr apps.
@@ -190,6 +195,7 @@ impl Provider {
     fn step(&mut self) {
         self.notices.retain(|notice| notice.at.elapsed() < NOTICE);
         self.refresh();
+        self.keep_journal();
         self.guard_tick();
         self.seed_when_created();
         self.finish_cross_seeds();
@@ -278,7 +284,12 @@ impl Provider {
             .as_ref()
             .is_some_and(|(h, t, _)| h == &hash && t == &tab)
             && self.fetched.is_some_and(|at| at.elapsed() < DETAILS);
-        if fresh || tab == "general" {
+        if fresh {
+            return Ok(());
+        }
+        if let Some(rows) = self.detail_rows(&hash, &tab)? {
+            self.details = Some((hash, tab, rows));
+            self.fetched = Some(Instant::now());
             return Ok(());
         }
         let Some(client) = &mut self.client else {
@@ -287,14 +298,12 @@ impl Provider {
         let path = match tab.as_str() {
             "trackers" => format!("torrents/trackers?hash={hash}"),
             "files" => format!("torrents/files?hash={hash}"),
-            "peers" => format!("sync/torrentPeers?hash={hash}&rid=0"),
             _ => return Ok(()),
         };
         let answer = client.get_json(&path)?;
         let rows = match tab.as_str() {
             "trackers" => view::tracker_rows(&answer, now()),
-            "files" => view::file_rows(&answer),
-            _ => view::peer_rows(&answer),
+            _ => view::file_rows(&answer),
         };
         self.details = Some((hash, tab, rows));
         self.fetched = Some(Instant::now());
@@ -434,6 +443,9 @@ impl Native for Provider {
         if message.get("feed_url").is_some() {
             self.feed_url = message["value"].as_str().unwrap_or("").trim().to_owned();
             return;
+        }
+        if self.receive_details(&message) {
+            return self.publish(host);
         }
         if message.get("rss_add_feed").is_some() {
             message["rss_add_feed"] = json!({"url":self.feed_url});
