@@ -63,9 +63,11 @@ pub(crate) struct Moving {
 
 impl Moving {
     /// How much of the move is done at `now`, eased, from 0 to 1; `None`
-    /// once it is over.
+    /// once it is over. Until its delay is over it holds where it was.
     pub(crate) fn done(&self, now: Instant) -> Option<f32> {
-        let elapsed = now.saturating_duration_since(self.started).as_secs_f32();
+        let elapsed = now
+            .saturating_duration_since(self.started + self.transition.delay)
+            .as_secs_f32();
         let time = elapsed / self.transition.duration.as_secs_f32();
         (time < 1.0).then(|| self.transition.curve.at(time))
     }
