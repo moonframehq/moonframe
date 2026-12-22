@@ -3,7 +3,7 @@
 #[cfg(feature = "native")]
 use crate::migrate;
 use {
-    crate::{Notice, Provider, format, model, now, qbit::Client, tools, view, vpn},
+    crate::{Notice, Provider, format, model, now, options, qbit::Client, tools, view, vpn},
     moonframe_core::Data,
     moonframe_providers::Handle,
     serde_json::{Value, json},
@@ -43,6 +43,7 @@ impl Provider {
                     "save_path":torrent.save_path,
                     "category": torrent.category,
                     "tags": torrent.tags,
+                    "options": self.data.torrents.get(&torrent.hash).map(options::tab),
                 });
                 if let Some((hash, tab, rows)) = &self.details
                     && hash == &torrent.hash
@@ -90,6 +91,7 @@ impl Provider {
             "summary": table.summary,
             "action_error": self.action_error,
             "preferences":self.preferences,
+            "queueing":self.queueing,
             "total": all.len(),
             "selected": selected,
             "notices": self.notices.iter().map(Notice::json).collect::<Vec<_>>(),

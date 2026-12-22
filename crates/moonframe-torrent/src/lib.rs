@@ -90,6 +90,7 @@ mod migrate;
 mod model;
 #[cfg(feature = "native")]
 mod native;
+mod options;
 mod pause;
 mod policies;
 mod preferences;
@@ -147,6 +148,7 @@ struct Provider {
     password: Option<(String, String)>,
     action_error: Option<String>,
     preferences: Value,
+    queueing: Value, // The queue and share limits Settings shows (options).
     policies: policies::Policies,
     list: list::List,
     library: library::Library,
@@ -213,6 +215,7 @@ impl Provider {
         self.answer_api();
         #[cfg(feature = "native")]
         self.import_step();
+        self.enforce_share_limits();
         self.automate();
         self.fixes_step();
         #[cfg(feature = "native")]

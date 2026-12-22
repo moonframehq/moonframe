@@ -16,13 +16,14 @@ pub(super) fn set(native: &mut Native, form: &Form) -> Result<String, Failure> {
     {
         native.feeds.configure(&preferences)?;
     }
+    native.options.set_preferences(&preferences);
     native.set_preferences(&preferences);
     Ok(String::new())
 }
 
 impl Native {
     pub(super) fn preferences(&self) -> Value {
-        json!({
+        let mut all = json!({
             "current_network_interface": self.store.interface,
             "current_interface_address": "",
             "listen_port": self.store.listen_port,
@@ -40,11 +41,12 @@ impl Native {
             "proxy_hostname_lookup": true,
             "rss_processing_enabled": self.feeds.enabled(),
             "rss_auto_downloading_enabled": self.feeds.auto(),
-            "queueing_enabled":false,
-            "max_ratio_enabled":false,
-            "max_seeding_time_enabled":false,
-            "max_inactive_seeding_time_enabled":false,
-        })
+        });
+        // The queue and the global share limits (native/options.rs).
+        if let Some(map) = all.as_object_mut() {
+            map.extend(self.options.preferences().clone());
+        }
+        all
     }
 
     fn set_preferences(&mut self, preferences: &Value) {

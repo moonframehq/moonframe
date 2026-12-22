@@ -1,11 +1,12 @@
 -- The selected torrent's details, under the list: General, Trackers (their
--- passkeys hidden), Peers, Files, Speed (its graph, from the provider's
+-- passkeys hidden), Peers, Files, Options (riptide-options: limits, share
+-- limits, download order, queue), Speed (its graph, from the provider's
 -- statistics), Pieces, HTTP sources (not for private torrents) and the
 -- Journal. The torrent provider fetches only the open tab's list, every two
 -- seconds while it shows. With several torrents checked, what they come to
 -- together instead. This mod keeps only what is being typed and which menu
--- or question is open; every change goes to the provider from the control
--- clicked.
+-- or question is open (what is typed in Options, per torrent, until saved);
+-- every change goes to the provider from the control clicked.
 
 local checkbox = use "checkbox"
 local empty_state = use "empty-state"
@@ -14,6 +15,7 @@ local loading = use "loading"
 local pill = use "pill"
 local progress = use "progress"
 local riptide_journal = use "riptide-journal"
+local riptide_options = use "riptide-options"
 local riptide_peers = use "riptide-peers"
 local riptide_pieces = use "riptide-pieces"
 local riptide_sources = use "riptide-sources"
@@ -26,6 +28,7 @@ local TABS = {
 	{ closable = false, id = "trackers", label = "Trackers", icon = "network" },
 	{ closable = false, id = "peers", label = "Peers", icon = "users" },
 	{ closable = false, id = "files", label = "Files", icon = "folder" },
+	{ closable = false, id = "options", label = "Options", icon = "sliders-horizontal" },
 	{ closable = false, id = "speed", label = "Speed", icon = "activity" },
 	{ closable = false, id = "pieces", label = "Pieces", icon = "grid-3x3" },
 	{ closable = false, id = "sources", label = "HTTP sources", icon = "globe" },
@@ -44,6 +47,9 @@ type State = {
 	acted: number?,
 	-- The torrent all of the above is about: picking another drops it.
 	hash: string?,
+	-- What is typed in the Options tab, until saved, and for which torrent.
+	draft: { [string]: any },
+	draft_for: string?,
 }
 
 -- A click on a file's priority steps to the next: qBittorrent's numbers.
@@ -162,7 +168,7 @@ return mod {
 	title = "Details",
 
 	init = function(): State
-		return {}
+		return { draft = {} }
 	end,
 
 	subscribe = { "provider/torrent" },
@@ -197,6 +203,15 @@ return mod {
 				end
 				state.acted = acted.seq
 			end
+			return state
+		end
+		-- Typing in the Options tab: kept until saved, for that torrent.
+		if type(msg) == "table" and msg.edit then
+			if state.draft_for ~= msg.torrent then
+				state.draft = {}
+				state.draft_for = msg.torrent
+			end
+			state.draft[msg.edit] = msg.value
 			return state
 		end
 		if msg == "peer-menu-close" then
@@ -254,6 +269,14 @@ return mod {
 		local body
 		if tab == "general" then
 			body = general(selected)
+		elseif tab == "options" then
+			body = if selected.options and torrent.selection then riptide_options {
+				options = selected.options,
+				draft = if state.draft_for == selected.id then state.draft else {},
+				target = torrent.selection,
+				name = selected.name,
+				torrent = selected.id,
+			} else loading { block = true }
 		elseif selected[tab] == nil then
 			body = loading { block = true }
 		elseif tab == "trackers" then

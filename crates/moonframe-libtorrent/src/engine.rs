@@ -1,7 +1,9 @@
 //! The engine over the bridge: plain Rust in, plain Rust out.
 
+mod options;
+
 use {
-    crate::{FileInfo, PeerInfo, Settings, Status, TrackerInfo, bridge::ffi},
+    crate::{FileInfo, Options, PeerInfo, Settings, Status, TrackerInfo, bridge::ffi},
     cxx::UniquePtr,
 };
 
@@ -26,6 +28,16 @@ fn settings(s: &Settings) -> ffi::Settings {
         state_dir: s.state_dir.clone(),
         proxy_host: s.proxy_host.clone(),
         proxy_port: s.proxy_port,
+        queue: ffi::Queue {
+            enabled: s.queue.enabled,
+            downloads: s.queue.downloads,
+            seeds: s.queue.seeds,
+            total: s.queue.total,
+            ignore_slow: s.queue.ignore_slow,
+            slow_down: s.queue.slow_down,
+            slow_up: s.queue.slow_up,
+            slow_seconds: s.queue.slow_seconds,
+        },
     }
 }
 
@@ -186,6 +198,12 @@ impl Engine {
                 completed_time: s.completed_time,
                 seeding_seconds: s.seeding_seconds,
                 error: s.error,
+                options: Options {
+                    queue_position: s.options.queue_position,
+                    auto_managed: s.options.auto_managed,
+                    sequential: s.options.sequential,
+                    super_seeding: s.options.super_seeding,
+                },
             })
             .collect()
     }

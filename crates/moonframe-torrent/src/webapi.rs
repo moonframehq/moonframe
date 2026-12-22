@@ -611,6 +611,8 @@ pub(crate) fn answer(
             "app/setPreferences"
                 | "torrents/setLocation"
                 | "torrents/renameFile"
+                | "torrents/renameFolder"
+                | "torrents/rename"
                 | "transfer/banPeers"
         )
     {
@@ -619,7 +621,11 @@ pub(crate) fn answer(
     if holds
         && matches!(
             route,
-            "torrents/start" | "torrents/resume" | "torrents/recheck" | "torrents/reannounce"
+            "torrents/start"
+                | "torrents/resume"
+                | "torrents/recheck"
+                | "torrents/reannounce"
+                | "torrents/setForceStart"
         )
     {
         return Answer::text(409, "The VPN is down: Riptide keeps torrents stopped");
