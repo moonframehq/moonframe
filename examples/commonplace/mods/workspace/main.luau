@@ -1,7 +1,7 @@
 -- The Workspace layout: the vault as a tree (or search results), notes in
--- tabs, the page (read and edited in place), and the wiki beside it: what its log
--- says the agent did, and what needs care (links to nowhere, pages
--- nothing links to). A bar across the top holds the search. All from the
+-- tabs, the page (read and edited in place), and the wiki beside it
+-- (mods/wiki: ingest, ask and lint with an agent, each run reviewed, and
+-- what needs care). A bar across the top holds the search. All from the
 -- notes provider's live views.
 
 local note_page = use "note-page"
@@ -77,10 +77,7 @@ end
 
 -- Every view this state needs; `again` asks for answers already sent.
 local function watches(state: State, again: boolean?): { any }
-	local sends: { any } = {
-		{ to = "provider:notes", msg = { watch = { id = "health", kind = "health", folder = "wiki", limit = 12 } } },
-		{ to = "provider:notes", msg = { watch = { id = "log", kind = "note", path = "log.md" } } },
-	}
+	local sends: { any } = {}
 	for page = 1, state.pages do
 		table.insert(sends, page_watch(page))
 	end
@@ -392,78 +389,6 @@ local function editor(state: State)
 	}
 end
 
--- log.md's entries, `## [YYYY-MM-DD] op | title`, newest first.
-local function log_entries(text: string): { any }
-	local out: { any } = {}
-	for day, op, title in string.gmatch(text, "## %[(%d%d%d%d%-%d%d%-%d%d)%] (%a+) | ([^\n]*)") do
-		table.insert(out, 1, { day = day, op = op, title = title })
-	end
-	return out
-end
-
-local function wiki(state: State)
-	local health = state.views.health or {}
-	local log = log_entries((state.views.log or {}).text or "")
-	local entries: { Element } = {}
-	for index, entry in log do
-		if index > 8 then
-			break
-		end
-		table.insert(
-			entries,
-			ui.row {
-				gap = "small",
-				ui.text { string.sub(entry.day, 6), class = "muted small", style = { width = 40 } },
-				ui.text { entry.op, class = "small", style = { width = 46, color = "accent" } },
-				ui.row { grow = true, gap = "none", ui.text { entry.title, class = "small", truncate = true } },
-			}
-		)
-	end
-	local dangling: { Element } = {}
-	for _, link in health.unresolved or {} do
-		table.insert(
-			dangling,
-			ui.row {
-				class = "ref",
-				align = "center",
-				msg = { create = link.target },
-				ui.row { grow = true, gap = "none", ui.text { link.target, class = "ref-title", truncate = true } },
-				ui.text { `{link.count}×`, class = "muted small" },
-			}
-		)
-	end
-	local orphans: { Element } = {}
-	for _, page in health.orphans or {} do
-		table.insert(orphans, ui.row { class = "ref", msg = { open = page.path }, ui.text { page.title, class = "small", truncate = true } })
-	end
-	return ui.column {
-		class = "card",
-		grow = true,
-		gap = "none",
-		ui.row {
-			class = "card-head",
-			align = "center",
-			ui.icon { "book-open" },
-			ui.row { grow = true, gap = "none", ui.text { "Wiki", class = "card-title" } },
-		},
-		ui.column {
-			grow = true,
-			scroll = true,
-			padding = "large",
-			gap = "large",
-			ui.column { gap = "small", ui.text { "log.md", class = "section-label" }, #entries == 0 and ui.text { "The agent has not run yet.", class = "muted small" }, table.unpack(entries) },
-			ui.column { gap = "small", ui.text { "Links to pages that don't exist", class = "section-label" }, #dangling == 0 and ui.text { "None.", class = "muted small" }, table.unpack(dangling) },
-			ui.column { gap = "small", ui.text { "Wiki pages nothing links to", class = "section-label" }, #orphans == 0 and ui.text { "None.", class = "muted small" }, table.unpack(orphans) },
-		},
-		ui.column {
-			padding = "normal",
-			gap = "small",
-			border = "top",
-			ui.text { "Ingest, ask and lint with an agent come next.", class = "muted small", wrap = true },
-		},
-	}
-end
-
 return mod {
 	title = "Workspace",
 
@@ -499,8 +424,7 @@ return mod {
 			if (msg.view == "note" or msg.view == "context") and data and data.path and data.path ~= state.open then
 				return
 			end
-			-- The editor's own save coming back carries no text: keep ours
-			-- (in `log` too, when log.md is the note being edited).
+			-- The editor's own save coming back carries no text: keep ours.
 			if data and data.own and current then
 				data.text = current.text
 			end
@@ -628,7 +552,7 @@ return mod {
 				divider = false,
 				ui.pane { size = 250, fixed = true, tree(state) },
 				ui.pane { class = "card-pane", editor(state) },
-				ui.pane { size = 320, fixed = true, class = "card-pane-last", wiki(state) },
+				ui.pane { size = 340, fixed = true, class = "card-pane-last", ui.mount "wiki" },
 			},
 		}
 	end,

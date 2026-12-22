@@ -14,7 +14,11 @@ The rationale behind it is in `plans/commonplace.md`.
 - Everything the app derives (the index, search, the link graph) lives in
   the cache folder (`~/.cache/commonplace/<hash of the vault's path>/`),
   outside the vault and whatever syncs it, and can be deleted at any time.
-- `.commonplace/` in the vault holds only the write journal and the trash.
+- `.commonplace/` in the vault holds only the write journal, the trash,
+  the edits agents proposed (`proposals/`, see section 3), and the wiki's
+  runs (`wiki/runs.json`, see section 9) with a running run's drafts
+  (`runs/<run>/drafts/`, transient: turned into proposals when the run
+  ends, and deleted).
 - `.git/` in the vault is the notes' history: every save is a commit, so
   each past version of each note stays in it, including text later edited
   out or a note sent to the trash. It is never pruned, and it syncs
@@ -60,6 +64,20 @@ wiki/          pages the LLM writes
 A frontmatter key `owner: human | llm` overrides the folder for that one
 note.
 
+A proposed change is kept as one JSON file per change in
+`.commonplace/proposals/`, and the note is left alone until the human
+decides:
+
+- `proposals/<id>.json` for a change on its own, or
+  `proposals/<run>/<id>.json` when an agent run made it, so a run's
+  changes (an ingest touching several notes, say) are reviewed together.
+- Each file holds the note's path, the text the change started from (none
+  for a new note), the whole text proposed, why, who proposed it, and the
+  run.
+- Accepting a change, or a whole run, writes the proposed text as the
+  human's edit, merged with what changed in the note since. Rejecting
+  deletes the file. Nothing else in the vault reads them.
+
 ## 4. A note
 
 - Its file name, minus `.md`, is its **title**. A `title:` in the
@@ -77,6 +95,8 @@ note.
   | `created`, `updated` | ISO dates |
   | `source` | a link or URL the note came from |
   | `owner` | see section 3 |
+  | `checked` | on a wiki page, the ISO date it was last checked against its sources |
+  | `sources` | on a wiki page, the `"[[raw/...]]"` sources its claims come from |
 
   Any other key is a property, kept as written. Values are YAML scalars,
   lists, or `"[[links]]"`.
@@ -146,13 +166,41 @@ Obsidian.
 
 - **`log.md`**: each entry starts `## [YYYY-MM-DD] <op> | <title>`. `op` is
   one of `ingest`, `query`, `lint`, `review`. A short body follows: the
-  pages touched, and the commit.
+  pages touched, and the commit. The app writes each run's entry itself,
+  pages as code spans so the log does not count as linking them:
+
+  ```
+  ## [2026-12-21] ingest | Rollei history
+
+  - Created `wiki/Rollei.md`
+  - Updated `index.md`
+  - Proposed changes to `notes/Cameras.md`
+  - Commit `ingest: Rollei history`
+  ```
 - **`index.md`**: one section per category. Each entry is
   `- [[Page]]: one-line summary`.
 - **`AGENTS.md`**: the schema. A template is written into a new vault, and
   you and the agent refine it together.
 - **Commits**: each run is one git commit when the vault is a git
-  repository, with the message `<op>: <title>`.
+  repository, with the message `<op>: <title>`, authored by the assistant.
+  Accepting its proposals is one commit of the person's for each.
+  Rejecting or undoing it puts its pages back in one commit credited to
+  the assistant, since the text it restores is the assistant's own, and
+  any proposals it had applied in one commit of the person's.
+- **Proposals**: what a run would change outside `wiki/` and `index.md`,
+  or in a page there marked `owner: human` or holding text a person wrote,
+  waits as a proposal of the run (section 3) until the person accepts or
+  rejects the run. While it goes, the agent drafts such changes under
+  `.commonplace/runs/<run>/drafts/`; they become proposals as the run
+  ends, and a run cut short drops them. A page there the agent deletes
+  and may not is put back, and the run says so. While a run goes, a
+  save of its pages waits until it ends, and notes are not renamed. A proposal that cannot be
+  applied (a page of its name made since) leaves the run waiting, to
+  accept again.
+- **Provenance**: every claim on a wiki page links the `raw/` source it
+  came from, as a path wikilink (`[[raw/Source]]`), and the page carries
+  `checked:` and `sources:`. Lint lists wiki pages with no `raw/` link,
+  and those whose `checked:` is missing or more than 90 days old.
 
 ## 10. Writes
 

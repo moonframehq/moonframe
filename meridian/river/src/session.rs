@@ -8,7 +8,10 @@ use wayland_client::{
     protocol::wl_registry,
 };
 
+// keep-sorted start
+mod desktop;
 mod pull;
+// keep-sorted end
 
 mod protocol {
     use wayland_client::{self, protocol::*};
@@ -30,21 +33,23 @@ use protocol::{
 };
 
 pub(super) fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args_os().skip(1);
+    let mode = args.next();
+    let desktop = mode.as_deref() == Some("--desktop".as_ref());
+    let control = desktop.then(desktop::control).transpose()?;
     // The supervisor supplies an already connected, nested socket on stdin.
     // Never resolve WAYLAND_DISPLAY, WAYLAND_SOCKET or a default display.
     let socket = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
     let peer = socket.peer_addr()?;
-    let mut args = std::env::args_os().skip(1);
-    let mode = args.next();
     let screens = mode.as_deref() == Some("--screens".as_ref());
     let studio = mode.as_deref() == Some("--studio-smoke".as_ref());
     let option = args.next();
     let sleeve = screens && option.as_deref() == Some("--sleeve".as_ref());
     if (option.is_some() && !sleeve)
         || args.next().is_some()
-        || (mode.is_some() && !screens && !studio)
+        || (mode.is_some() && !screens && !studio && !desktop)
     {
-        return Err("expected --screens [--sleeve] or --studio-smoke".into());
+        return Err("expected --desktop, --screens [--sleeve] or --studio-smoke".into());
     }
     let conn = Connection::from_socket(socket)?;
     let (globals, mut queue) = registry_queue_init::<Session>(&conn)?;
@@ -70,6 +75,9 @@ pub(super) fn run() -> Result<(), Box<dyn std::error::Error>> {
         ..Session::default()
     };
     let result = (|| -> Result<(), Box<dyn std::error::Error>> {
+        if let Some(control) = control {
+            return desktop::dispatch(&mut queue, &mut session, &wm, control);
+        }
         while !session.finished {
             queue.blocking_dispatch(&mut session)?;
         }
@@ -93,6 +101,7 @@ struct Session {
     sleeve: bool,
     studio: Option<crate::studio::Worker>,
     pull: pull::Pull,
+    desktop: desktop::State,
     outputs: Vec<(Output, Rect)>,
     seats: Vec<Seat>,
     windows: Vec<Client>,
@@ -137,6 +146,12 @@ fn tile(width: i32, height: i32, index: usize, count: usize) -> Rect {
 
 impl Session {
     fn manage(&mut self) {
+        // Resolve creation IDs after River has delivered this sequence's
+        // window and closed events. The supervisor owns desk membership.
+        if let Some(focus) = self.desktop.apply(&self.windows, self.layout.as_mut()) {
+            self.requested = Some(focus);
+            self.needs_layout = true;
+        }
         let rebuild = std::mem::take(&mut self.needs_layout);
         if rebuild {
             for client in &mut self.windows {
@@ -165,7 +180,10 @@ impl Session {
             }
             let mut populated = 0;
             for screen in [DESK, STUDIO] {
-                let count = self.windows.iter().filter(|w| w.screen == screen).count();
+                // Keep the creation-ordered client list intact for tracing
+                // and restoration. Only visible clients occupy layout slots.
+                let visible = |w: &Client| w.screen == screen && !self.desktop.hidden(w.id);
+                let count = self.windows.iter().filter(|w| visible(w)).count();
                 if count == 0 {
                     if layout.remove_screen(screen) {
                         self.pull.cancel(layout);
@@ -174,12 +192,7 @@ impl Session {
                 }
                 populated += 1;
                 layout.add_screen(screen);
-                for (i, client) in self
-                    .windows
-                    .iter_mut()
-                    .filter(|w| w.screen == screen)
-                    .enumerate()
-                {
+                for (i, client) in self.windows.iter_mut().filter(|w| visible(w)).enumerate() {
                     let rect = tile(bounds.width, bounds.height, i, count);
                     if layout.window_rect(client.id).is_none() {
                         layout.add_window(client.screen, client.id, rect);
@@ -251,7 +264,10 @@ impl Session {
         };
         // An empty River clip disables clipping. Hide fully covered clients.
         for client in &mut self.windows {
-            if client.shown && !layout.visible_screens().any(|s| s.id == client.screen) {
+            if client.shown
+                && (self.desktop.hidden(client.id)
+                    || !layout.visible_screens().any(|s| s.id == client.screen))
+            {
                 client.window.hide();
                 client.shown = false;
             }
@@ -451,6 +467,9 @@ impl Dispatch<Seat, ()> for Session {
         match event {
             seat::Event::WindowInteraction { window } => {
                 let target = s.windows.iter().find(|w| w.window == window);
+                if target.is_some_and(|w| s.desktop.hidden(w.id)) {
+                    return;
+                }
                 // In the sleeve lab the exposed deck is a pointer tool. Keep
                 // typing in the visible front tile while borrowing its clip.
                 if s.sleeve
@@ -497,6 +516,7 @@ impl Dispatch<Window, ()> for Session {
             window::Event::Closed => {
                 s.needs_layout = true;
                 let client = s.windows.remove(i);
+                s.desktop.closed(client.id);
                 if let Some(layout) = &mut s.layout {
                     layout.remove_window(client.id);
                 }
