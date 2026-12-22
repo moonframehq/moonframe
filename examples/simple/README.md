@@ -11,6 +11,8 @@ moonframe --profile simple
 It needs Sheprd (its `sheprd-acp` runs the chats) and an agent, such as
 Claude Code, signed in.
 
+- It opens as a launcher, on a new chat, and grows as you send, open a menu
+  or write more than a line. Earlier chats are under Cmd-Y.
 - Each chat has a number, and its window is the mod `window-<number>` its
   agent writes in `~/.config/moonframe/profiles/simple/mods`. It reloads as it
   is saved. The chat is the shell's own, so a window that breaks never takes

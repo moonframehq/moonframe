@@ -1,0 +1,72 @@
+-- What an agent chat shows before its first prompt: a title, why no chat can
+-- start if none can, and prompts to start from.
+
+type Suggestion = string | { label: string, prompt: string? }
+type Props = {
+	title: string?,
+	icon: IconName?,
+	reason: string?,
+	suggestions: { Suggestion }?,
+	compact: boolean?,
+}
+
+return component {
+	title = "Chat Empty",
+	category = "Data",
+	icon = "message-square",
+	description = "An agent chat before its first prompt: its title, why none can start, and prompts to pick; centered, or just over the field when `compact`.",
+	when = "`agent-chat` draws it; use it over a composer of your own.",
+	props = {
+		["title"] = "the heading (default \"Ask the agent\"); \"\" for none",
+		["icon"] = "over the heading, unless `compact`",
+		["reason"] = "why no chat can start",
+		["suggestions"] = "prompts as buttons, each sending { suggest = prompt }: a string or { label, prompt? }",
+		["compact"] = "at the bottom left, for a small window",
+	},
+	styles = {
+		[".chat-empty-compact"] = { padding = { 0, 20, 14, 20 }, gap = 14 },
+		[".chat-empty-icon"] = { color = "accent" },
+	},
+	example = {
+		icon = "message-square",
+		suggestions = { "What does this app do?", "Find the slowest test" },
+	},
+
+	build = function(props: Props)
+		local chips: { any } = {}
+		for _, suggestion in props.suggestions or {} do
+			local label = if type(suggestion) == "table" then suggestion.label else suggestion
+			local prompt = if type(suggestion) == "table" then (suggestion.prompt or suggestion.label) else suggestion
+			table.insert(chips, ui.button { label, small = true, variant = "outline", msg = { suggest = prompt } })
+		end
+		local title: string? = props.title or "Ask the agent"
+		if title == "" then
+			title = nil
+		end
+		local reason = props.reason and ui.text { props.reason, tone = "muted", size = "small", wrap = true }
+		if props.compact then
+			if not (title or reason or #chips > 0) then
+				return ui.column { grow = true }
+			end
+			return ui.column {
+				class = "chat-empty-compact",
+				grow = true,
+				justify = "end",
+				title and ui.text { title, size = "title", weight = "semibold" },
+				reason,
+				#chips > 0 and ui.row { gap = "small", wrap = true, table.unpack(chips) },
+			}
+		end
+		return ui.column {
+			grow = true,
+			align = "center",
+			justify = "center",
+			gap = "large",
+			padding = "large",
+			props.icon and ui.icon { name = props.icon, size = "large", class = "chat-empty-icon" },
+			title and ui.text { title, size = "large", weight = "semibold" },
+			reason,
+			#chips > 0 and ui.row { gap = "small", wrap = true, justify = "center", table.unpack(chips) },
+		}
+	end,
+}

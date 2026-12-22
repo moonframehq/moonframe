@@ -24,6 +24,7 @@ type Props = {
 	brief: string?,
 	modes: { [string]: string }?,
 	compact: boolean?,
+	room: any?,
 	placeholder: string?,
 	suggestions: { any }?,
 	title: string?,
@@ -75,6 +76,7 @@ local AGENT_ICONS: { [string]: string } = {
 
 local chat_box = use "chat-box"
 local chat_controls = use "chat-controls"
+local chat_empty = use "chat-empty"
 local chat_markdown = use "chat-markdown"
 local chat_prompt = use "chat-prompt"
 local chat_waiting = use "chat-waiting"
@@ -443,34 +445,26 @@ local function pull_requests(view: any): any
 end
 
 local function empty_state(props: Props, service: any): any
-	local chips: { any } = {}
-	for _, suggestion in props.suggestions or {} do
-		local label = if type(suggestion) == "table" then suggestion.label else suggestion
-		local prompt = if type(suggestion) == "table" then (suggestion.prompt or suggestion.label) else suggestion
-		table.insert(chips, ui.button { label, small = true, variant = "outline", msg = { suggest = prompt } })
-	end
-	local reason = service and service.available == false and service.reason
-	if props.compact then
-		return ui.column {
-			class = "agent-chat-transcript",
-			grow = true,
-			justify = "end",
-			ui.text { props.title or "Ask the agent", size = "title", weight = "semibold" },
-			reason and ui.text { reason, tone = "muted", size = "small", wrap = true },
-			#chips > 0 and ui.row { gap = "small", wrap = true, table.unpack(chips) },
-		}
-	end
-	return ui.column {
-		grow = true,
-		align = "center",
-		justify = "center",
-		gap = "large",
-		padding = "large",
-		ui.icon { name = agent_icon(props.agent), size = "large", class = "agent-chat-empty-icon" },
-		ui.text { props.title or "Ask the agent", size = "large", weight = "semibold" },
-		reason and ui.text { reason, tone = "muted", size = "small", wrap = true },
-		#chips > 0 and ui.row { gap = "small", wrap = true, justify = "center", table.unpack(chips) },
+	return chat_empty {
+		title = props.title,
+		icon = agent_icon(props.agent),
+		reason = service and service.available == false and service.reason or nil,
+		suggestions = props.suggestions,
+		compact = props.compact,
 	}
+end
+
+-- Whether more shows than the empty field on its line: a menu, files, an
+-- error, or a prompt of more than a line or with commands to pick from.
+local function needs_room(state: State): boolean
+	local draft = state.draft
+	return (state.open ~= "" and state.open ~= "no-complete")
+		or #state.files > 0
+		or state.error ~= nil
+		or state.waiting ~= nil
+		or #draft > 70
+		or string.find(draft, "^/") ~= nil
+		or string.find(draft, "\n") ~= nil
 end
 
 local function composer(props: Props, state: State, view: any, chat: any, service: any): any
@@ -654,6 +648,7 @@ return component {
 		["context"] = "text put before every prompt for the agent (what the user is looking at); never shown in the user's bubble",
 		["brief"] = "text for the agent before the first prompt of a chat it starts, once: what the app is and what it may do; needs no `context`, which goes with every prompt instead",
 		["modes"] = "by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`)",
+		["room"] = "sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that",
 		["compact"] = "a small window's look: the field on one line with its buttons, and under it one quiet line with the model, the effort and what the chat used",
 		["placeholder"] = "the composer's grey text",
 		["suggestions"] = "chips on the empty chat: strings, or { label, prompt }",
@@ -681,7 +676,6 @@ return component {
 		[".agent-chat-bottom"] = { padding = { 0, 16, 14, 16 }, gap = 8 },
 		[".agent-chat-composer"] = { background = "background", border = true, border_color = "border", radius = 14, padding = { 8, 10 }, shadow = "0 2px 8px #0000000d" },
 		[".agent-chat-field"] = { background = "#00000000", border = "none", shadow = "none", padding = { 4, 2 } },
-		[".agent-chat-empty-icon"] = { color = "accent" },
 		[".agent-chat-error"] = { color = "danger" },
 	},
 	example = {
@@ -733,6 +727,7 @@ end
 
 	update = function(state: State, msg: any, props: any)
 		local id = chat_id(props, state)
+		local fitted = not needs_room(state)
 		local sends: { any } = {}
 		local function chat_msg(fields: any)
 			if id then
@@ -901,6 +896,9 @@ end
 			state.error = if msg.ok then nil else msg.error
 		else
 			return nil
+		end
+		if props.room ~= nil and fitted and needs_room(state) then
+			table.insert(sends, { to = "parent", msg = props.room })
 		end
 		return state, sends
 	end,

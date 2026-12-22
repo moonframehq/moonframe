@@ -31,6 +31,11 @@ type State = {
 -- What the app's window grows to as a chat's window first shows.
 local ROOM = { width = 1180, height = 760 }
 
+-- It opens as a launcher, only as high as the field to write in, and grows
+-- to a chat once there is more to show.
+local LAUNCHER = { width = 680, height = 136 }
+local CHAT = { width = 680, height = 480 }
+
 local MENUS: { { title: string, items: { any } } } = {
 	{ title = "File", items = {
 		{ label = "New Chat", msg = "new", shortcut = "secondary-n" },
@@ -199,7 +204,8 @@ local function beside_chat(app: any, n: number, number: number?, talk: any, ther
 		window_pane("bottom", high - height),
 		ui.pane {
 			size = if shown and side == "bottom" then height else nil,
-			min = 140,
+			-- A launcher has less than a chat needs.
+			min = math.clamp((app.window.height or CHAT.height) - 40, 60, 140),
 			fixed = shown and side == "bottom",
 			gap = "none",
 			ui.hsplit {
@@ -217,7 +223,7 @@ return mod<<State>> {
 	-- not: those can't message it or its chat.
 	guarded = true,
 
-	window = { titlebar = "hidden", traffic_lights = { x = 14, y = 14 }, size = { width = 680, height = 480 } },
+	window = { titlebar = "hidden", traffic_lights = { x = 14, y = 14 }, size = { width = LAUNCHER.width, height = LAUNCHER.height }, min_size = { width = 640, height = LAUNCHER.height }, remember = false },
 
 	about = {
 		version = "0.1",
@@ -228,9 +234,15 @@ return mod<<State>> {
 
 	menus = MENUS,
 
-	init = function(previous: any)
+	init = function(previous: any, _: any, restored: boolean)
 		local state = previous or {}
 		state.last = state.last or 0
+		if restored then
+			-- Each launch starts on a new, empty chat; the others are in
+			-- Earlier Chats.
+			state.current = nil
+			state.last += 1
+		end
 		state.chats = state.chats or {}
 		for _, chat in state.chats do
 			chat.window = chat.window or chat.n
@@ -248,6 +260,9 @@ return mod<<State>> {
 		elseif msg == "history" then
 			state.history = not state.history
 			state.query = ""
+			return state, { { to = "app:grow", msg = CHAT } }
+		elseif msg == "room" then
+			return state, { { to = "app:grow", msg = CHAT } }
 		elseif msg == "alone" then
 			state.alone = not state.alone
 		elseif type(msg) ~= "table" then
@@ -271,6 +286,7 @@ return mod<<State>> {
 				state.last = math.max(state.last, msg.started)
 				table.insert(state.chats, 1, { n = msg.started, window = number, chat = msg.chat, title = first_line(msg.prompt or "") })
 			end
+			return state, { { to = "app:grow", msg = CHAT } }
 		elseif msg.msg == "link" then
 			if string.match(msg.url or "", "^https?://") then
 				return state, { { to = "app:open", msg = msg.url } }
@@ -304,7 +320,8 @@ return mod<<State>> {
 		local mac = app.window.platform == "macos" and not app.window.fullscreen
 		local title = if state.history then "Earlier chats" elseif chat then title_of(app, chat) else nil
 
-		local talk = simple_chat { app = app, seat = n, window = chat and chat.window, locates = app.location ~= nil and app.location.available == true, chat = chat and chat.chat, started = { started = n }, link = "link" }
+		local launcher = chat == nil and (app.window.height or CHAT.height) < 300
+		local talk = simple_chat { app = app, launcher = launcher, room = "room", seat = n, window = chat and chat.window, locates = app.location ~= nil and app.location.available == true, chat = chat and chat.chat, started = { started = n }, link = "link" }
 		local body: any
 		if state.history then
 			body = past(state, app)

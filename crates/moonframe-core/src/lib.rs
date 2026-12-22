@@ -99,8 +99,8 @@ pub use {
     },
     vm::printable,
     window::{
-        Chrome, Display, Material, ModWindowSize, Platform, ScreenCorner, Titlebar, WindowPlace,
-        WindowState,
+        Chrome, Display, Material, ModWindowSize, Platform, SMALLEST_WINDOW, ScreenCorner,
+        Titlebar, WindowPlace, WindowState,
     },
     workspace::{
         CaptureError, CaptureGrant, CapturePicker, ComponentCapture, ComponentReplay, DEMO,

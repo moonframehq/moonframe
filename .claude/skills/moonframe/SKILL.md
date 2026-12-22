@@ -1071,7 +1071,8 @@ return ui.row { table.unpack(buttons) }
   to show: the window becomes at least that large, in points and within its
   screen, and never smaller than it is, easing there in 320ms (before
   `animation_speed`); a pane with a `transition` of that length and
-  `cubic-bezier(0.2, 0, 0, 1)` slides in with it. A full-screen or maximized
+  `cubic-bezier(0.2, 0, 0, 1)` slides in with it. On macOS it moves up and
+  left as far as it takes to stay on its screen. A full-screen or maximized
   window stays as it is. Ask once as the content first shows, not at each view, so
   a window the user made smaller stays so.
 - `app:zoom`, `msg` `{ scale = 1.25 }`: the page zoom of every window, 0.8
@@ -2397,13 +2398,17 @@ return mod {
 
 - `size = { width = 1500, height = 960 }`: the size the window opens at
   (kept within the screen), for apps whose layout needs room.
+- `min_size = { width = 640, height = 136 }`: the smallest the user can make
+  it (640×400 when unset). A `size` under 640×400 needs it: a launcher that
+  opens small and asks `app:grow` for room once it has something to show.
 - The window reopens where it last was: its place, size, screen, and
   whether it was maximized or fullscreen are kept per app (and profile) in
   the app's state folder (`window.json` beside `state.sqlite`). It is never
   dropped: when its screen is gone it opens on the screen it overlaps most
   (else the primary one), and a frame moved off its screen comes back onto
-  it, sized between the window's smallest (640×400) and the screen.
-  `remember = false` opens at `size`, centered, every launch. `--no-user`
+  it, sized between the window's smallest (`min_size`) and the screen.
+  `remember = false` opens at `size`, centered, every launch, and each new
+  window at `size` too. `--no-user`
   runs keep nothing, as for state.
 - `titlebar = "hidden"`: on macOS the layout runs under a transparent title
   bar and the traffic lights stay, at `traffic_lights` (the first button's

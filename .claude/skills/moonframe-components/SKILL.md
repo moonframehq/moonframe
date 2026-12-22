@@ -449,6 +449,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`bar-chart`](#bar-chart) | Data | Counts over time or per category: tokens per day, runs per hour, alerts per device, stacked by kind. For a tiny live trend in a status bar use `sparkline`; for one fraction use `meter`; for one headline number use `stat-tile`. |
 | [`chat-box`](#chat-box) | Data | `agent-chat { compact = true }` draws it; use it for a chat of your own in a small window. For a box with the agent's name and larger controls use `composer`. |
 | [`chat-controls`](#chat-controls) | Data | Under the composer of an agent conversation from `app.chat`, or where a mod starts one with a model the user picks; `agent-chat` draws it already. For one choice of your own use `dropdown`; for a page of settings use `settings-row`. |
+| [`chat-empty`](#chat-empty) | Data | `agent-chat` draws it; use it over a composer of your own. |
 | [`chat-message`](#chat-message) | Data | Each turn of a conversation with an agent or a person, stacked in a scrolling column over a `composer`. For a comment on a pull request use `comment-card`; for a notification use `toast`. |
 | [`chat-prompt`](#chat-prompt) | Data | A user's row in an agent conversation of your own; `agent-chat` draws it already. For messages between people use `message-row`. |
 | [`chat-question`](#chat-question) | Data | A permission in `app.chat`'s view that carries a `question`; `agent-chat` draws it already. For a yes/no permission use the permission's options as buttons; for a form of your own use `form-grid`. |
@@ -1890,13 +1891,14 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 | `link` | sent to the mod with `url` when a link in an answer is clicked |
 | `modes` | by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`) |
 | `placeholder` | the composer's grey text |
+| `room` | sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that |
 | `started` | sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, and `prompt` to its first words |
 | `suggestions` | chips on the empty chat: strings, or { label, prompt } |
 | `title` | the empty chat's heading (default "Ask the agent") |
 | `to` | where its commands go (default "provider:chat"; "parent" sends them to the mod, as a demo does) |
 | `view` | stands in for the `app.chat` chat { id, status, error?, session?, view }, for a preview or demo |
 
-**Styles:** `.agent-chat` `.agent-chat-bottom` `.agent-chat-composer` `.agent-chat-empty-icon` `.agent-chat-ended` `.agent-chat-error` `.agent-chat-field` `.agent-chat-file` `.agent-chat-handoff` `.agent-chat-handoff-line` `.agent-chat-notice` `.agent-chat-notice:error` `.agent-chat-notice:warning` `.agent-chat-notice-details` `.agent-chat-transcript` `.agent-chat-turn` `.agent-chat-turn:cancelled` `.agent-chat-turn:failed` `.agent-chat-working`
+**Styles:** `.agent-chat` `.agent-chat-bottom` `.agent-chat-composer` `.agent-chat-ended` `.agent-chat-error` `.agent-chat-field` `.agent-chat-file` `.agent-chat-handoff` `.agent-chat-handoff-line` `.agent-chat-notice` `.agent-chat-notice:error` `.agent-chat-notice:warning` `.agent-chat-notice-details` `.agent-chat-transcript` `.agent-chat-turn` `.agent-chat-turn:cancelled` `.agent-chat-turn:failed` `.agent-chat-working`
 
 ```lua
 local agent_chat = use "agent-chat"
@@ -2131,6 +2133,28 @@ chat_box { typed = true, usage = { cost = "$0.10", percent = 7, text = "14.1k / 
 local chat_controls = use "chat-controls"
 
 chat_controls { controls = { effort = { choices = { { id = "auto", name = "Auto" }, { id = "high", name = "High" } }, current = "auto", current_name = "Auto", id = "effort", kind = "select", name = "Effort", send = "setting" }, mode = { choices = { { id = "default", name = "Ask first" }, { id = "plan", name = "Plan" } }, current = "default", current_name = "Ask first", id = "mode", kind = "select", name = "Mode", send = "mode" }, model = { choices = { { id = "opus", name = "Opus 5.5" }, { id = "haiku", name = "Haiku 5.5" } }, current = "opus", current_name = "Opus 5.5", id = "model", kind = "select", name = "Model", send = "setting" }, settings = {  } } }
+```
+
+#### `chat-empty`
+
+**Chat Empty.** An agent chat before its first prompt: its title, why none can start, and prompts to pick; centered, or just over the field when `compact`.
+
+**When:** `agent-chat` draws it; use it over a composer of your own.
+
+| Prop | Meaning |
+| --- | --- |
+| `compact` | at the bottom left, for a small window |
+| `icon` | over the heading, unless `compact` |
+| `reason` | why no chat can start |
+| `suggestions` | prompts as buttons, each sending { suggest = prompt }: a string or { label, prompt? } |
+| `title` | the heading (default "Ask the agent"); "" for none |
+
+**Styles:** `.chat-empty-compact` `.chat-empty-icon`
+
+```lua
+local chat_empty = use "chat-empty"
+
+chat_empty { icon = "message-square", suggestions = { "What does this app do?", "Find the slowest test" } }
 ```
 
 #### `chat-message`

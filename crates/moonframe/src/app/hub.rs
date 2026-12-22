@@ -732,9 +732,13 @@ fn open_settled(cx: &mut App) {
     }
     workspace.share_views(launch.entries.clone());
     let bounds = cascaded(launch.chrome, cx);
+    let least = launch
+        .chrome
+        .min_size
+        .unwrap_or(moonframe_core::SMALLEST_WINDOW);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(size(px(640.), px(400.))),
+        window_min_size: Some(size(px(least.0), px(least.1))),
         app_id: Some(crate::app_id()),
         ..crate::cli::framed(launch.chrome)
     };
@@ -767,7 +771,8 @@ fn open_settled(cx: &mut App) {
 
 /// Where another window opens: below and right of the front main window,
 /// back at its screen's corner when that would leave the screen; at the
-/// shell's size, centered, when there is none.
+/// shell's size, centered, when there is none. As large as that window, or
+/// at the shell's size when windows are to open at it (`remember = false`).
 fn cascaded(chrome: Chrome, cx: &mut App) -> Bounds<Pixels> {
     let front = front(cx).map(|app| app.read(cx).main_window);
     let placed = front
@@ -790,14 +795,17 @@ fn cascaded(chrome: Chrome, cx: &mut App) -> Bounds<Pixels> {
         let (width, height) = chrome.size.unwrap_or((1280., 820.));
         return Bounds::centered(None, size(px(width), px(height)), cx);
     };
+    let opens = match chrome.size.filter(|_| !chrome.remember) {
+        Some((width, height)) => size(px(width), px(height)),
+        None => bounds.size,
+    };
     let mut origin = bounds.origin + point(CASCADE, CASCADE);
     if let Some(screen) = screen
-        && (origin.x + bounds.size.width > screen.right()
-            || origin.y + bounds.size.height > screen.bottom())
+        && (origin.x + opens.width > screen.right() || origin.y + opens.height > screen.bottom())
     {
         origin = screen.origin + point(CASCADE, CASCADE);
     }
-    Bounds::new(origin, bounds.size)
+    Bounds::new(origin, opens)
 }
 
 /// Takes a snapshot of each folder kept, saying `reason`, off the UI

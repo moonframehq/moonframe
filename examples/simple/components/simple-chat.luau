@@ -5,7 +5,7 @@
 
 local agent_chat = use "agent-chat"
 
-type Props = { app: any, seat: number, window: number?, locates: boolean?, chat: string?, started: any, link: any }
+type Props = { app: any, seat: number, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, room: any? }
 
 -- What the agent is told. {dir} is its working folder, {name} its window's
 -- mod, {check} the command that checks the app, {parts} where the
@@ -154,6 +154,8 @@ return component {
 		["locates"] = "agents have the `user_location` tool: the shell's `app.location.available`",
 		["chat"] = "the `app.chat` chat, once started",
 		["started"] = "sent with `chat` and `prompt` as the first prompt starts it",
+		["launcher"] = "the window is only as high as the field: no title over it",
+		["room"] = "sent when the chat needs more than that",
 		["link"] = "sent with `url` when a link in an answer is clicked",
 	},
 	example = { seat = 1 },
@@ -172,8 +174,9 @@ return component {
 			-- agent write without asking, that covers its folder, and a mod
 			-- under another name could get the rights a provider grants it.
 			cwd = `user:mods/{window}`,
-			title = "What's the idea?",
-			placeholder = "Ask anything, or change this window",
+			title = if props.launcher then "" else "What's the idea?",
+			placeholder = if props.launcher then "What's the idea?" else "Ask anything, or change this window",
+			room = props.room,
 			brief = brief(app, window, props.locates),
 			agent = service and service.default,
 			modes = modes_of(app),

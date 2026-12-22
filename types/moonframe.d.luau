@@ -4658,7 +4658,8 @@ export type ZoomMsg = {
 
 -- What `{ to = "app:grow", msg = ... }` makes room for: the window becomes
 -- at least this wide and high, in points and within its screen, and never
--- smaller than it is, easing there.
+-- smaller than it is, easing there. On macOS it moves up and left as far
+-- as it takes to stay on its screen.
 export type GrowMsg = {
 	width: number,
 	height: number,
@@ -5188,8 +5189,12 @@ export type Window = {
 	traffic_lights: { x: number?, y: number? }?,
 	-- The size the window opens at, before the user resizes it.
 	size: { width: number?, height: number? }?,
+	-- The smallest the user can make it, 640x400 when unset: say so to open
+	-- it smaller than that, as a launcher, at least 320x100.
+	min_size: { width: number, height: number }?,
 	-- Reopen where and as large as the window last was (the default), kept
-	-- within the screen; false opens it at `size`, centered, every launch.
+	-- within the screen; false opens it at `size`, centered, every launch,
+	-- and each new window at `size` too.
 	remember: boolean?,
 }
 
@@ -5493,6 +5498,7 @@ type UseAgentChatProps = {
 	read brief: string?,
 	read modes: { [string]: string }?,
 	read compact: boolean?,
+	read room: any?,
 	read placeholder: string?,
 	read suggestions: { any }?,
 	read title: string?,
@@ -5936,6 +5942,14 @@ type UseChatControlsProps = {
 	read picks: any,
 	read agent: string?,
 	read open: string?,
+	read compact: boolean?,
+}
+type UseChatEmptySuggestion = any
+type UseChatEmptyProps = {
+	read title: string?,
+	read icon: IconName?,
+	read reason: string?,
+	read suggestions: { UseChatEmptySuggestion }?,
 	read compact: boolean?,
 }
 type UseChatMarkdownProps = {
@@ -8900,6 +8914,7 @@ type UseProps = {
 	["chat-box"]: UseChatBoxProps,
 	["chat-composer"]: UseChatComposerProps,
 	["chat-controls"]: UseChatControlsProps,
+	["chat-empty"]: UseChatEmptyProps,
 	["chat-markdown"]: UseChatMarkdownProps,
 	["chat-message"]: UseChatMessageProps,
 	["chat-prompt"]: UseChatPromptProps,
