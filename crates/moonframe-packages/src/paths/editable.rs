@@ -120,14 +120,16 @@ fn quoted(path: &Path) -> String {
     }
 }
 
-/// `path` as one word for `cmd`, which knows no single quotes; a Windows
-/// path cannot hold a double quote.
+/// `path` as one word for whichever shell an agent has: Git Bash, PowerShell
+/// or `cmd`. All take `/`, and Bash drops a bare `\`; only `cmd` knows no
+/// single quotes, and a Windows path cannot hold a double one.
 #[cfg(not(unix))]
 fn quoted(path: &Path) -> String {
-    let text = path.display().to_string();
+    let path = moonframe_providers::readable(path);
+    let text = path.display().to_string().replace('\\', "/");
     if text
         .chars()
-        .all(|c| c.is_ascii_alphanumeric() || r"\/:._-+~".contains(c))
+        .all(|c| c.is_ascii_alphanumeric() || "/:._-+~".contains(c))
     {
         text
     } else {
@@ -262,11 +264,8 @@ mod tests {
 
     #[cfg(not(unix))]
     #[test]
-    fn odd_paths_are_quoted_for_cmd() {
-        assert_eq!(quoted(Path::new(r"C:\a\b-c.d")), r"C:\a\b-c.d");
-        assert_eq!(
-            quoted(Path::new(r"\\?\C:\a b\it's")),
-            r#""\\?\C:\a b\it's""#
-        );
+    fn paths_are_one_word_in_every_windows_shell() {
+        assert_eq!(quoted(Path::new(r"C:\a\b-c.d")), r"C:/a/b-c.d");
+        assert_eq!(quoted(Path::new(r"\\?\C:\a b\it's")), r#""C:/a b/it's""#);
     }
 }

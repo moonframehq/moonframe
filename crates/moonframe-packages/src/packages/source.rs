@@ -3,10 +3,7 @@
 
 use {
     super::{git::git, printable},
-    std::{
-        env,
-        path::{Path, PathBuf},
-    },
+    std::path::{Path, PathBuf},
 };
 
 /// What `install` was given: where to clone from, and the id it goes by.
@@ -191,7 +188,7 @@ fn strip_git(path: &str) -> &str {
 pub(super) fn expand_home(path: &str) -> PathBuf {
     match path.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => {
-            env::var_os("HOME").map(PathBuf::from).map_or_else(
+            moonframe_providers::program::home().map_or_else(
                 || PathBuf::from(path),
                 |home| home.join(rest.trim_start_matches('/')),
             )

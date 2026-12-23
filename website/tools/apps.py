@@ -253,6 +253,30 @@ def installation(app):
 </section>"""
 
 
+def live(app):
+    """The app itself, running on the page: site/<id>/live/, or its picture."""
+    slug = app["id"]
+    return f"""<link rel="stylesheet" href="/{slug}/live/live.css">
+<section id="live" aria-label="{app['title']}, live">
+  <div class="scenes" data-part="scenes" role="group" aria-label="Pick a request"></div>
+  <div class="app">
+    <div class="bar"><span data-part="title"></span><button type="button" data-part="toggle" aria-expanded="false">See its code</button></div>
+    <div class="body">
+      <div class="window" data-part="window"></div>
+      <div class="chat">
+        <div class="log" data-part="log" aria-live="polite" tabindex="0"></div>
+        <div class="next" data-part="next"></div>
+        <form data-part="form"><input aria-label="Message" autocomplete="off"><button aria-label="Send">↑</button></form>
+      </div>
+      <pre class="code" data-part="code" tabindex="0" hidden><code></code></pre>
+    </div>
+  </div>
+  <a class="still" href="{app['image']}"><img src="{app['image']}" alt="{app['alt']}"></a>
+</section>
+<p class="live-note">{escape(app['live'])}</p>
+<script type="module" src="/{slug}/live/live.js"></script>"""
+
+
 def product(app):
     title, slug = app["title"], app["id"]
     controls = []
@@ -271,28 +295,48 @@ def product(app):
         more, version = "How to run it", f"Arrives in apps {app['since']}"
     elif app["repo"] != PROJECT:
         more = "More downloads"
-    body = f"""<section class="hero">
-  <div class="intro">
-    <p class="label">{app['label']}</p>
-    <h1{' class="long"' if len(title) > 8 else ''}>{title}</h1>
-    <p class="deck">{app['intro']}</p>
-    {hero_downloads(app)}
-    <div class="actions"><a href="#install">{more}</a>{action}</div>
-    <small>{version} &nbsp; · &nbsp; {systems(app).replace(" and ", " &amp; ")}</small>
-  </div>
-  <figure>
+    figure = f"""  <figure>
     <a class="frame" href="{app['image']}"><img src="{app['image']}" alt="{app['alt']}" fetchpriority="high"></a>
     <img class="seal" src="/apps/seal.svg" alt="">
     <figcaption>
       <span class="label">Fig. {app['number']:02}</span>
       {' '.join(controls)}
     </figcaption>
-  </figure>
+  </figure>"""
+    name = f"""    <p class="label">{app['label']}</p>
+    <h1{' class="long"' if len(title) > 8 else ''}>{title}</h1>"""
+    get = f"""    {hero_downloads(app)}
+    <div class="actions"><a href="#install">{more}</a>{action}</div>
+    <small>{version} &nbsp; · &nbsp; {systems(app).replace(" and ", " &amp; ")}</small>"""
+    deck = f"""    <p class="deck">{app['intro']}</p>"""
+    if "live" in app:
+        # The app runs on the page in the picture's place; the pictures follow.
+        shots = f'<section class="shots">\n{figure}\n</section>\n'
+        hero = f"""<section class="hero live-hero">
+  <div class="intro">
+{name}
+{deck}
+  </div>
+  <div class="aside">
+{get}
+  </div>
 </section>
+{live(app)}"""
+    else:
+        shots = ""
+        hero = f"""<section class="hero">
+  <div class="intro">
+{name}
+{deck}
+{get}
+  </div>
+{figure}
+</section>"""
+    body = f"""{hero}
 <section id="features" aria-label="Features">
 {features}
 </section>
-{installation(app)}
+{shots}{installation(app)}
 <dialog aria-label="{title} tour">
   <button class="close" type="button">Close ×</button>
   <div class="media"></div>

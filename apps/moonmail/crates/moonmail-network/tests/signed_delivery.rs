@@ -45,13 +45,14 @@ impl Submission for Trusted<'_> {
     }
 }
 
-struct GpgHome(tempfile::TempDir);
+/// A GnuPG home, and its path as gpg takes it.
+struct GpgHome(tempfile::TempDir, std::path::PathBuf);
 
 impl Drop for GpgHome {
     fn drop(&mut self) {
         let _ = Command::new("gpgconf")
             .arg("--homedir")
-            .arg(self.0.path())
+            .arg(&self.1)
             .args(["--kill", "gpg-agent"])
             .output();
     }
@@ -95,16 +96,16 @@ fn signed_message_is_delivered_and_saved_unchanged() -> Result {
         return Ok(());
     };
     #[cfg(unix)]
-    let home = GpgHome(
-        tempfile::Builder::new()
-            .prefix("mm-gpg")
-            .tempdir_in("/tmp")?,
-    );
+    let folder = tempfile::Builder::new()
+        .prefix("mm-gpg")
+        .tempdir_in("/tmp")?;
     #[cfg(not(unix))]
-    let home = GpgHome(tempfile::Builder::new().prefix("mm-gpg").tempdir()?);
+    let folder = tempfile::Builder::new().prefix("mm-gpg").tempdir()?;
+    let path = gpg.home_argument(folder.path());
+    let home = GpgHome(folder, path);
     let made = Command::new(gpg.program())
         .arg("--homedir")
-        .arg(home.0.path())
+        .arg(&home.1)
         .args([
             "--batch",
             "--pinentry-mode",

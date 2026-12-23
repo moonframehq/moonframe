@@ -641,7 +641,7 @@ fn xdg(variable: &str, fallback: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
         // The spec ignores relative values.
         .filter(|dir| dir.is_absolute())
-        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(fallback)))
+        .or_else(|| moonframe_providers::program::home().map(|home| home.join(fallback)))
         .map(|dir| dir.join(name()))
 }
 

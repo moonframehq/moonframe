@@ -139,32 +139,40 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use {super::changes, crate::desktop::settings::defaults, serde_json::json};
 
+    /// A program by its full path, which on Windows starts with a drive.
+    const HOOK: &str = if cfg!(windows) {
+        "C:/opt/hook"
+    } else {
+        "/opt/hook"
+    };
+
     #[test]
     fn only_known_keys_go_and_new_programs_need_confirming() {
         let mut desktop = defaults();
+        let line = format!("{HOOK} \"%N\"");
         let input = json!({
             "scheduler_enabled": true, "schedule_from_hour": "7", "alt_up_limit": "100",
-            "autorun_program": "/opt/hook \"%N\"", "listen_port": 1, "confirm": true,
+            "autorun_program": line, "listen_port": 1, "confirm": true,
         });
         let (out, unconfirmed) = changes(&input, &desktop).unwrap();
         assert_eq!(
             out,
             json!({
                 "scheduler_enabled": true, "schedule_from_hour": 7, "alt_up_limit": 102_400,
-                "autorun_program": "/opt/hook \"%N\"",
+                "autorun_program": line,
             })
         );
-        assert_eq!(unconfirmed, ["/opt/hook \"%N\""]);
+        assert_eq!(unconfirmed, [line.as_str()]);
         // A confirmed program with other arguments asks again.
-        desktop["confirmed"] = json!(["/opt/hook"]);
+        desktop["confirmed"] = json!([HOOK]);
         assert_eq!(changes(&input, &desktop).unwrap().1.len(), 1);
-        desktop["confirmed"] = json!(["/opt/hook \"%N\""]);
+        desktop["confirmed"] = json!([line]);
         assert!(changes(&input, &desktop).unwrap().1.is_empty());
         for bad in [
             json!({"schedule_to_min": 60}),
             json!({"scheduler_days": 10}),
             json!({"autorun_program": "hook %N"}),
-            json!({"autorun_program": "'/opt/hook"}),
+            json!({"autorun_program": format!("'{HOOK}")}),
             json!({"alt_dl_limit": "-1"}),
         ] {
             assert!(changes(&bad, &desktop).is_err(), "{bad}");

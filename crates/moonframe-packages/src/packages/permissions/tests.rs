@@ -2,7 +2,7 @@ use {
     super::*,
     crate::packages::{
         self, consent, link,
-        plugins::{DECLINED, install_address, tests::turn},
+        plugins::{DECLINED, install_address},
         tests::{repo, run_git, write},
     },
     moonframe_providers::CAPABILITIES_FILE,
@@ -58,7 +58,6 @@ fn update(own: &Path, answer: bool) -> Vec<String> {
 
 #[test]
 fn a_plugin_that_asks_for_chats_installs_only_once_allowed() {
-    let _turn = turn();
     let dir = tempfile::tempdir().unwrap();
     let own = dir.path().join("own");
     let source = repo(dir.path(), "review", &[
@@ -94,7 +93,6 @@ fn a_plugin_that_asks_for_chats_installs_only_once_allowed() {
 
 #[test]
 fn a_plugin_that_asks_for_nothing_gets_nothing() {
-    let _turn = turn();
     let dir = tempfile::tempdir().unwrap();
     let own = dir.path().join("own");
     let quiet = repo(dir.path(), "quiet", &[("mods/quiet/main.luau", MOD)]);
@@ -114,7 +112,6 @@ fn a_plugin_that_asks_for_nothing_gets_nothing() {
 
 #[test]
 fn an_update_asks_only_about_what_it_adds() {
-    let _turn = turn();
     let dir = tempfile::tempdir().unwrap();
     let own = dir.path().join("own");
     let source = repo(dir.path(), "review", &[("mods/review/main.luau", MOD)]);
@@ -141,7 +138,6 @@ fn an_update_asks_only_about_what_it_adds() {
 
 #[test]
 fn a_linked_plugin_that_starts_asking_waits_for_an_answer() {
-    let _turn = turn();
     let dir = tempfile::tempdir().unwrap();
     let own = dir.path().join("own");
     let folder = dir.path().join("draft");

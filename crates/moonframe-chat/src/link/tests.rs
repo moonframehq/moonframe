@@ -31,11 +31,11 @@ fn cursor_reconnect_becomes_live_without_a_snapshot() {
         favorite: false,
     });
     let host = Handle::new("chat", Path::new("."), Data::Nil, Arc::new(|_| {}));
-    let (reader, mut server) = UnixStream::pair().unwrap();
+    let (stream, (mut heard, mut server)) = connection::pair();
     let client_state = Arc::clone(&shared);
-    let client = thread::spawn(move || session(&client_state, &host, "test", reader));
+    let client = thread::spawn(move || session(&client_state, &host, "test", stream));
     assert!(
-        matches!(read_frame::<_, ClientMessage>(&mut server).unwrap(), Some(ClientMessage::Hello { since: Some(since), .. }) if since == cursor)
+        matches!(read_frame::<_, ClientMessage>(&mut heard).unwrap(), Some(ClientMessage::Hello { since: Some(since), .. }) if since == cursor)
     );
     write_frame(&mut server, &ServerMessage::Welcome {
         agent: "test".into(),
@@ -55,7 +55,7 @@ fn cursor_reconnect_becomes_live_without_a_snapshot() {
         },
     })
     .unwrap();
-    server.shutdown(std::net::Shutdown::Write).unwrap();
+    drop((heard, server));
     assert!(!client.join().unwrap());
     let state = lock(&shared);
     let chat = state.chat("test").unwrap();
@@ -67,7 +67,7 @@ fn cursor_reconnect_becomes_live_without_a_snapshot() {
     );
 }
 
-fn chat(id: &str, writer: Option<UnixStream>) -> Chat {
+fn chat(id: &str, writer: Option<Line>) -> Chat {
     Chat {
         id: id.into(),
         owner: "chat".into(),
@@ -129,7 +129,7 @@ fn commands_a_chat_never_answered_are_answered_when_it_goes() {
 
 #[test]
 fn dropping_the_provider_ends_its_connections_not_its_chats() {
-    let (writer, mut program) = UnixStream::pair().unwrap();
+    let ((_, writer), (mut program, _)) = connection::pair();
     let chats = crate::Chats::default();
     let shared = Arc::clone(&chats.state);
     lock(&shared).chats.push(chat("kept", Some(writer)));
@@ -146,13 +146,13 @@ fn dropping_the_provider_ends_its_connections_not_its_chats() {
     assert!(closing(&shared, "kept"));
     // The connection is shut: the program's side reads its end.
     let mut byte = [0; 1];
-    assert_eq!(std::io::Read::read(&mut program, &mut byte).unwrap(), 0);
+    assert_eq!(io::Read::read(&mut program, &mut byte).unwrap(), 0);
 }
 
 #[test]
 fn a_prompt_asks_for_suggestions_and_stays_one_the_protocol_reads() {
     for suggests in [true, false] {
-        let (mut client, mut server) = UnixStream::pair().unwrap();
+        let ((_, mut client), (mut server, _)) = connection::pair();
         let prompt = crate::commands::typed("Go".to_owned(), Vec::new());
         assert!(command(
             &mut client,
@@ -178,4 +178,30 @@ fn a_prompt_asks_for_suggestions_and_stays_one_the_protocol_reads() {
             ClientMessage::Command { command, .. } if command == expected
         ));
     }
+}
+
+#[test]
+fn permission_denied_on_connect_ends_chat_without_retrying() {
+    let shared = Arc::new(Mutex::new(State::default()));
+    lock(&shared).chats.push(chat("rebound", None));
+    let host = Handle::new("chat", Path::new("."), Data::Nil, Arc::new(|_| {}));
+    let mut attempts = 0;
+    run_with(
+        &shared,
+        &host,
+        "rebound",
+        Path::new("pipe"),
+        |_| {
+            attempts += 1;
+            Err(io::Error::from(io::ErrorKind::PermissionDenied))
+        },
+        // Even if another user's pipe still listens at that name, never probe again.
+        |_| true,
+    );
+    assert_eq!(attempts, 1);
+    let state = lock(&shared);
+    assert!(matches!(
+        state.chat("rebound").unwrap().phase,
+        Phase::Ended(_)
+    ));
 }
