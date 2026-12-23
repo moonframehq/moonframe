@@ -5,7 +5,7 @@
 
 local agent_chat = use "agent-chat"
 
-type Props = { app: any, seat: number, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, room: any? }
+type Props = { app: any, seat: number, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, room: any?, ideas: { any }? }
 
 -- What the agent is told. {dir} is its working folder, {name} its window's
 -- mod, {check} the command that checks the app, {parts} where the
@@ -132,6 +132,32 @@ local function brief(app: any, name: string, locates: boolean?): string
 	return (string.gsub(BRIEF, "{(%a+)}", filled :: any))
 end
 
+-- What a new chat offers to start from, until the agent's own ideas for this
+-- user come (components/simple-ideas): one of each kind of window, so a first
+-- look shows what Simple does.
+local STARTERS = {
+	{ label = "Plan a weekend trip", prompt = "Plan a weekend trip from where I am, with the stops on a map." },
+	{ label = "Start a coding project", prompt = "Start a new coding project with me. Ask me what it should do first." },
+	{ label = "Make a checklist", prompt = "Make me a checklist of what I need to get done this week. Ask me what is on it." },
+	{ label = "Compare two options", prompt = "Help me compare two options side by side. Ask me what they are." },
+}
+
+-- As many of `ideas` as fit on one line over the field, `width` wide: a
+-- launcher has room for no more.
+local function fitting(ideas: { any }, width: number): { any }
+	local kept: { any } = {}
+	local used = 0
+	for _, idea in ideas do
+		-- A small button: its padding and the gap, and about 6.6 px a letter.
+		used += (utf8.len(idea.label or "") or 0) * 6.6 + 32
+		if used > width and #kept > 0 then
+			break
+		end
+		table.insert(kept, idea)
+	end
+	return kept
+end
+
 -- By agent, the mode in which it asks before it acts, where it has one: a
 -- new chat always starts there, whatever the agent's own settings say, and
 -- the user may pick another in the line under the box. Its own
@@ -166,6 +192,7 @@ return component {
 		["launcher"] = "the window is only as high as the field: no title over it",
 		["room"] = "sent when the chat needs more than that",
 		["link"] = "sent with `url` when a link in an answer is clicked",
+		["ideas"] = "prompts to start from, { label, prompt }; simple starters without them",
 	},
 	example = { seat = 1 },
 
@@ -179,6 +206,7 @@ return component {
 			id = `talk-{props.seat}`,
 			chat = props.chat,
 			compact = true,
+			warm = true,
 			-- Its own window's folder and no other: once the user lets an
 			-- agent write without asking, that covers its folder, and a mod
 			-- under another name could get the rights a provider grants it.
@@ -191,6 +219,7 @@ return component {
 			modes = modes_of(app),
 			started = props.started,
 			link = props.link,
+			suggestions = fitting(if props.ideas and #props.ideas > 0 then props.ideas else STARTERS, ((app.window and app.window.width) or 680) - 40),
 		}
 	end,
 }

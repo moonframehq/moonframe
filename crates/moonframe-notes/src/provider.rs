@@ -1,7 +1,7 @@
 //! The `notes` native provider: a Commonplace vault for the app's mods,
 //! shared as `app.notes`.
 //!
-//! Publishes a small summary: `{ available, reason?, vault = { path,
+//! Publishes a small summary: `{ available, reason?, missing?, vault = { path,
 //! name }, status ("indexing" "ready"), counts = { all, notes, wiki, briefings, raw,
 //! journal }, tags, today, today_path, import?, enhancing, version }`
 //! (`enhancing`: the notes being enhanced). `version` goes
@@ -31,8 +31,9 @@
 //! `enhance`), `open_vault = path`.
 //!
 //! The vault is `[settings] vault` (`~` allowed), else the one last opened
-//! with `open_vault`, else `~/Commonplace`, made with a starting layout the
-//! first time. Its index is in the cache folder, or at `[settings] index`.
+//! with `open_vault` in any app, else `~/Commonplace`, made with a starting
+//! layout the first time. When the one last opened is not there, `available`
+//! is false and `missing` its path, until it is back (see `folder`). Its index is in the cache folder, or at `[settings] index`.
 
 // keep-sorted start
 mod actions;
@@ -54,7 +55,7 @@ mod wiki;
 
 use {
     background::BackgroundEvent,
-    folder::{expand, remember, vault_folder},
+    folder::expand,
     moonframe_core::Data,
     moonframe_providers::{Handle, Native, Origin, to_json},
     save::Pending,
@@ -111,6 +112,11 @@ pub(crate) struct Provider {
     vault: Option<VaultSession>,
     watch: Option<Watch>,
     reason: Option<String>,
+    /// The chosen vault, while its folder is not there.
+    missing: Option<folder::Missing>,
+    /// Where the choice is kept in tests, in place of the user's own file.
+    #[cfg(test)]
+    memory: Option<PathBuf>,
     indexing: bool,
     scan_pending: bool,
     scan_in_flight: bool,
@@ -173,18 +179,16 @@ impl Provider {
     }
 
     /// Opens (and the first time, makes) the vault and starts watching it.
-    /// `keep` remembers it as the vault to open next time (one the user chose).
-    fn open(&mut self, host: &Handle, root: PathBuf, keep: bool) {
+    fn open(&mut self, host: &Handle, root: PathBuf) {
         self.vault = None;
+        self.missing = None;
         self.watch = None;
         self.views.values_mut().for_each(|view| view.sent = None);
         // Paths are the old vault's: none of it applies to another.
         self.pending.clear();
         self.written.clear();
         self.known.clear();
-        if !root.exists()
-            && let Err(problem) = actions::starter(&root)
-        {
+        if let Err(problem) = folder::prepare(&root) {
             self.reason = Some(format!("making {}: {problem}", root.display()));
             return;
         }
@@ -208,9 +212,6 @@ impl Provider {
                 self.scan_pending = true;
                 self.scan_in_flight = false;
                 self.scanned = None;
-                if keep {
-                    remember(host, &root);
-                }
             },
             Err(problem) => self.reason = Some(format!("opening {}: {problem}", root.display())),
         }
@@ -218,7 +219,7 @@ impl Provider {
 
     fn summary(&self) -> Value {
         let Some(vault) = &self.vault else {
-            return json!({ "available": false, "reason": self.reason.clone().unwrap_or_else(|| "no vault".to_string()) });
+            return json!({ "available": false, "missing": self.missing_path(), "reason": self.reason.clone().unwrap_or_else(|| "no vault".to_string()) });
         };
         let Some(index) = vault.reader() else {
             return json!({ "available": false, "reason": "no index" });
@@ -368,8 +369,7 @@ impl Provider {
 impl Native for Provider {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         self.editors = Self::mods_in(host, "editors").into_iter().collect();
-        let root = vault_folder(host);
-        self.open(host, root, false);
+        self.open_first(host);
         self.publish(host);
         Ok(())
     }
@@ -401,6 +401,7 @@ impl Native for Provider {
 
 impl Provider {
     fn tick_inner(&mut self, host: &Handle) {
+        self.look_for_missing(host);
         let mut changed = false;
         if self.scan_pending
             && let Some(vault) = &self.vault
@@ -617,36 +618,7 @@ impl Provider {
             return;
         }
         if let Some(path) = message.get("open_vault").and_then(Value::as_str) {
-            // Which folder is the vault is a person's choice, never an agent's.
-            if self.automated(from) {
-                send(
-                    host,
-                    from,
-                    json!({ "reply": reply, "action": "open_vault", "ok": false, "error": "only [settings] editors may open a vault" }),
-                );
-                return;
-            }
-            self.flush(host, true);
-            if !self.pending.is_empty() {
-                send(
-                    host,
-                    from,
-                    json!({
-                        "reply": reply,
-                        "action": "open_vault",
-                        "ok": false,
-                        "error": "edits could not be saved yet; try again once they are",
-                    }),
-                );
-                return;
-            }
-            self.open(host, expand(path), true);
-            send(
-                host,
-                from,
-                json!({ "reply": reply, "action": "open_vault", "ok": self.vault.is_some(), "error": self.reason }),
-            );
-            self.publish(host);
+            self.open_vault(host, from, &reply, path);
             return;
         }
         if let Some(import) = message.get("import") {
@@ -797,7 +769,6 @@ impl Provider {
     /// Whether an import is writing notes, or wrote them and is not yet
     /// recorded: the external sweep waits so as not to take them as a
     /// person's edits.
-    #[cfg(feature = "history")]
     fn importing(&self) -> bool {
         self.import
             .lock()

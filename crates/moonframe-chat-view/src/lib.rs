@@ -193,6 +193,10 @@ pub struct ChatView {
     /// One line for a list of chats: what it last said or is doing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last: Option<String>,
+    /// The opening of the agent's last answer, plain text of at most 300
+    /// bytes, for a list of chats to show what it said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply: Option<String>,
     /// The newest entry, whatever `rows` keeps: another one once the user or
     /// the agent added something, so a list can tell a chat moved on.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -257,6 +261,7 @@ pub fn prepare(transcript: &Transcript, limits: &Limits) -> ChatView {
         clients: transcript.clients,
         continued: session::continued(transcript),
         last,
+        reply: rows::reply(transcript),
         newest: transcript.entries.last().map(rows::key),
     }
 }

@@ -25,6 +25,7 @@ type Props = {
 	modes: { [string]: string }?,
 	compact: boolean?,
 	room: any?,
+	warm: boolean?,
 	placeholder: string?,
 	suggestions: { any }?,
 	title: string?,
@@ -79,8 +80,9 @@ local chat_controls = use "chat-controls"
 local chat_empty = use "chat-empty"
 local chat_markdown = use "chat-markdown"
 local chat_prompt = use "chat-prompt"
+local chat_status = use "chat-status"
 local chat_waiting = use "chat-waiting"
-local chat_working = use "chat-working"
+local chat_warm = use "chat-warm"
 local dropdown = use "dropdown"
 local menu = use "menu"
 local thinking = use "thinking"
@@ -161,6 +163,35 @@ local function start_picks(props: Props, state: State): any
 	return picks
 end
 
+-- How a new chat starts, whichever agent it is.
+local function start_of(props: Props, state: State): any
+	local agent = new_agent(props, state)
+	local picks = (state.picks or {})[agent] or {}
+	return {
+		cwd = props.cwd,
+		mode = picks.mode or (props.modes or {})[agent],
+		settings = picks.settings,
+		auto_accept = picks.auto_accept,
+	}
+end
+
+-- Names the chat to start ahead: another agent or setting picked is another,
+-- and as the user begins to write it is asked for again.
+local function chat_warm_id(props: Props, state: State): string
+	local start = start_of(props, state)
+	local parts = { new_agent(props, state), start.mode or "", tostring(start.auto_accept == true), tostring(state.draft ~= "") }
+	for id, value in start.settings or {} do
+		table.insert(parts, `{id}={value}`)
+	end
+	table.sort(parts)
+	-- As a number: an id takes few characters, and a setting's may be any.
+	local hash = 7
+	for _, byte in { string.byte(table.concat(parts, "|"), 1, -1) } do
+		hash = (hash * 31 + byte) % 2147483647
+	end
+	return `warm-{hash}`
+end
+
 -- Sends the draft: to the chat, or a new chat first.
 local function send_prompt(props: Props, state: State, text: string): { any }
 	local prompt = string.gsub(text, "%s+$", "")
@@ -191,16 +222,11 @@ local function send_prompt(props: Props, state: State, text: string): { any }
 		}))
 	else
 		state.waiting = { prompt = prompt, files = files }
-		local picks = picks_of(props, state)
-		table.insert(sends, tell(props, {
-			start = new_agent(props, state),
-			cwd = props.cwd,
-			mode = picks.mode or (props.modes or {})[new_agent(props, state)],
-			context = props.brief,
-			settings = picks.settings,
-			auto_accept = picks.auto_accept,
-			id = "agent-chat-start",
-		}))
+		local start = start_of(props, state)
+		start.start = new_agent(props, state)
+		start.context = props.brief
+		start.id = "agent-chat-start"
+		table.insert(sends, tell(props, start))
 	end
 	state.draft = ""
 	state.files = {}
@@ -233,65 +259,6 @@ local function pick(picks: any, send: string?, setting: string, choice: any)
 		settings[setting] = choice
 		picks.settings = settings
 	end
-end
-
--- The step the running turn is on: the live tool run's current call.
-local function current_step(view: any): string?
-	local rows = view.rows or {}
-	for index = #rows, 1, -1 do
-		local row = rows[index]
-		if row.type == "tools" then
-			return if row.live then (row.current or row.title) else nil
-		elseif row.type ~= "thought" then
-			return nil
-		end
-	end
-	return nil
-end
-
-local function status_line(chat: any, view: any, state: State): any
-	if chat.status == "failed" or chat.status == "ended" then
-		return ui.row {
-			class = "agent-chat-ended",
-			align = "center",
-			gap = "small",
-			ui.icon { name = "circle-alert", size = "small" },
-			ui.text { chat.error or "The chat ended.", size = "small", wrap = true },
-			chat.session and ui.button { "Resume", icon = "rotate-ccw", small = true, msg = "resume" },
-		}
-	end
-	if view == nil or view.status == "starting" or chat.status ~= "live" then
-		local label = if chat.status == "reconnecting" then "Reconnecting…" else "Starting the agent…"
-		return ui.row {
-			class = "agent-chat-working",
-			gap = "small",
-			align = "center",
-			ui.icon { name = "loader-circle", size = "small", spin = true },
-			ui.text { label, size = "small" },
-		}
-	end
-	-- Background work outlives its turn, so it shows while idle too.
-	if view.status == "working" or #(view.activities or {}) > 0 then
-		local working = view.status == "working"
-		return chat_working {
-			working = working,
-			waiting = working and #(view.permissions or {}) > 0,
-			step = if working then current_step(view) else nil,
-			working_for = view.working_for,
-			activities = view.activities,
-			open = state.folds["activities"] == true,
-			toggle = { fold = "activities" },
-		}
-	end
-	if view.status == "failed" or view.status == "exited" then
-		return ui.row {
-			class = "agent-chat-ended",
-			gap = "small",
-			ui.icon { name = "circle-alert", size = "small" },
-			ui.text { view.message or "The agent stopped.", size = "small", wrap = true },
-		}
-	end
-	return nil
 end
 
 -- The group that draws each diagram's card among `rows`: the first to
@@ -650,6 +617,7 @@ return component {
 		["brief"] = "text for the agent before the first prompt of a chat it starts, once: what the app is and what it may do; needs no `context`, which goes with every prompt instead",
 		["modes"] = "by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`)",
 		["room"] = "sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that",
+		["warm"] = "starts the agent while the chat is still empty, so the first prompt does not wait for it; one not used within ten minutes is ended, and started again as the user types",
 		["compact"] = "a small window's look: the field on one line with its buttons, and under it one quiet line with the model, the effort and what the chat used",
 		["placeholder"] = "the composer's grey text",
 		["suggestions"] = "chips on the empty chat: strings, or { label, prompt }",
@@ -672,8 +640,6 @@ return component {
 		[".agent-chat-notice-details"] = { font = "mono", color = "muted-foreground" },
 		[".agent-chat-handoff"] = { color = "muted-foreground", padding = { 4, 0 } },
 		[".agent-chat-handoff-line"] = { background = "border" },
-		[".agent-chat-working"] = { color = "muted-foreground", padding = { 0, 2 } },
-		[".agent-chat-ended"] = { color = "danger", background = "danger/10", radius = 8, padding = { 6, 10 } },
 		[".agent-chat-bottom"] = { padding = { 0, 16, 14, 16 }, gap = 8 },
 		[".agent-chat-composer"] = { background = "background", border = true, border_color = "border", radius = 14, padding = { 8, 10 }, shadow = "0 2px 8px #0000000d" },
 		[".agent-chat-field"] = { background = "#00000000", border = "none", shadow = "none", padding = { 4, 2 } },
@@ -955,7 +921,7 @@ end
 			if state.waiting then
 				table.insert(children, chat_prompt { key = "waiting", text = state.waiting.prompt, context = props.context ~= nil })
 			end
-			local status = status_line(chat or { status = "starting" }, view, state)
+			local status = chat and chat_status { chat = chat, open = state.folds["activities"] == true, toggle = { fold = "activities" } }
 			if status then
 				table.insert(children, status)
 			end
@@ -989,12 +955,15 @@ end
 			table.insert(bottom, ui.text { state.error, size = "small", class = "agent-chat-error", wrap = true })
 		end
 		table.insert(bottom, composer(props, state, view, chat, service))
+		-- Once the agents are known, as what they offer is part of a start.
+		local ahead = props.warm and chat_id(props, state) == nil and state.waiting == nil and service and #(service.agents or {}) > 0
 		return ui.column {
 			class = "agent-chat",
 			grow = true,
 			drop = { drop = true },
 			body,
 			ui.column { class = "agent-chat-bottom", table.unpack(bottom) },
+			ahead and chat_warm { id = chat_warm_id(props, state), agent = new_agent(props, state), start = start_of(props, state), to = props.to },
 		}
 	end,
 }
