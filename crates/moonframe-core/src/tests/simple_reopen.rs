@@ -1,0 +1,221 @@
+//! Simple's shell (`examples/simple`) opens as it was closed, and keeps the
+//! chats marked as favorites at hand.
+use {
+    super::*,
+    crate::{Request, Roots, SHELL, WindowState},
+};
+
+fn launch(memory: &Memory) -> Workspace {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let roots = Roots::new([
+        root.join("app"),
+        root.join("examples/projects"),
+        root.join("examples/simple"),
+    ]);
+    let mut ws = Workspace::open_with(roots, false, Some(Box::new(memory.clone())));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    ws.take_outbox();
+    ws.take_requests();
+    ws
+}
+
+/// The chats `(id, window, favorite)` the provider has.
+fn publish(ws: &mut Workspace, chats: &[(&str, i64, bool)]) {
+    let chats = chats.iter().map(|(id, window, favorite)| {
+        Data::map([
+            ("id", (*id).into()),
+            ("owner", SHELL.into()),
+            ("cwd", format!("/mods/window-{window}").as_str().into()),
+            ("status", "live".into()),
+            ("favorite", (*favorite).into()),
+            (
+                "view",
+                Data::map([("title", format!("Title of {id}").as_str().into())]),
+            ),
+        ])
+    });
+    let service = Data::map([
+        ("available", true.into()),
+        ("default", "claude".into()),
+        ("cwd", "/mods".into()),
+        ("chats", Data::List(chats.collect())),
+    ]);
+    ws.set_host("chat", service);
+    ws.take_outbox();
+}
+
+fn open(id: &str, window: i64) -> Data {
+    let chat = Data::map([("chat", id.into()), ("window", Data::Integer(window))]);
+    Data::map([("open", chat)])
+}
+
+fn state(ws: &Workspace, key: &str) -> Option<Data> {
+    let state = ws.slot(SHELL).unwrap().state().unwrap().unwrap();
+    state.get(key).cloned()
+}
+
+/// The chat whose conversation shows.
+fn shown(ws: &Workspace) -> Option<Data> {
+    let tells = ws.agent_offers().remove(0).tells.unwrap();
+    let Some(Data::List(chats)) = tells.get("chats") else {
+        panic!("no chats");
+    };
+    let shown = |chat: &&Data| chat.get("shown") == Some(&true.into());
+    chats
+        .iter()
+        .find(shown)
+        .and_then(|chat| chat.get("id").cloned())
+}
+
+/// What the rows drawn in class `class` say, in order.
+fn rows(ws: &Workspace, class: &str) -> Vec<String> {
+    fn text(node: &Node) -> Option<String> {
+        match node {
+            Node::Text(text) => Some(text.text.to_string()),
+            Node::Stack(stack) => stack.children.iter().find_map(text),
+            _ => None,
+        }
+    }
+    fn walk(node: &Node, class: &str, out: &mut Vec<String>) {
+        if let Node::Stack(stack) = node {
+            if stack.look.class.iter().any(|name| name == class) {
+                out.extend(text(node));
+            }
+            stack
+                .children
+                .iter()
+                .for_each(|child| walk(child, class, out));
+        }
+    }
+    let mut out = Vec::new();
+    walk(ws.slot(SHELL).unwrap().view().unwrap(), class, &mut out);
+    out
+}
+
+#[test]
+fn the_next_launch_shows_the_chat_the_last_one_did() {
+    let memory = Memory::default();
+    let mut ws = launch(&memory);
+    let chats = [("a", 1, false), ("b", 2, false)];
+    publish(&mut ws, &chats);
+    ws.send(SHELL, SHELL, open("a", 1));
+    ws.send(SHELL, SHELL, open("b", 2));
+    ws.send(SHELL, SHELL, "alone".into());
+    ws.flush();
+    drop(ws);
+    let mut ws = launch(&memory);
+    publish(&mut ws, &chats);
+    assert_eq!(shown(&ws), Some("2:b".into()));
+    assert_eq!(state(&ws, "alone"), Some(true.into()));
+    // Earlier Chats too, if that is what showed.
+    ws.send(SHELL, SHELL, "history".into());
+    ws.flush();
+    drop(ws);
+    let ws = launch(&memory);
+    assert_eq!(state(&ws, "history"), Some(true.into()));
+    assert_eq!(ws.chrome().remember, crate::Remember::First);
+}
+
+#[test]
+fn a_prompt_being_written_is_there_at_the_next_launch() {
+    let memory = Memory::default();
+    let talk = "shell/agent-chat#talk-1";
+    let mut ws = launch(&memory);
+    publish(&mut ws, &[]);
+    let draft = |text: &str| Data::map([("msg", "draft".into()), ("value", text.into())]);
+    ws.send(talk, talk, draft("a road trip"));
+    ws.flush();
+    drop(ws);
+    let kept = |ws: &Workspace, key: &str| {
+        let state = ws.slot(talk).unwrap().state().unwrap().unwrap();
+        state.get(key).cloned()
+    };
+    let mut ws = launch(&memory);
+    publish(&mut ws, &[]);
+    assert_eq!(kept(&ws, "draft"), Some("a road trip".into()));
+    // Sent as the app quits, before the chat started: nothing waits forever.
+    ws.send(talk, talk, "send-draft".into());
+    assert_eq!(kept(&ws, "draft"), Some("".into()));
+    ws.flush();
+    drop(ws);
+    let ws = launch(&memory);
+    assert_eq!(kept(&ws, "draft"), Some("a road trip".into()));
+    assert_eq!(kept(&ws, "waiting"), None);
+}
+
+#[test]
+fn favorites_are_a_click_away_and_first_among_earlier_chats() {
+    let mut ws = launch(&Memory::default());
+    publish(&mut ws, &[("a", 1, false), ("b", 2, false), ("c", 3, true)]);
+    assert_eq!(rows(&ws, "favorite"), ["Title of c"]);
+    ws.send(SHELL, SHELL, "history".into());
+    assert_eq!(rows(&ws, "past-row"), [
+        "Title of c",
+        "Title of a",
+        "Title of b"
+    ]);
+    assert!(rows(&ws, "favorite").is_empty());
+    let mark = Data::map([("favorite", "a".into()), ("on", true.into())]);
+    ws.send(SHELL, SHELL, mark.clone());
+    let sent = ws.take_outbox();
+    assert!(
+        sent.iter().any(|(to, _, msg)| to == "chat" && *msg == mark),
+        "{sent:?}"
+    );
+    // An agent marks one the same way.
+    let (to, msg) = ws
+        .agent_command(SHELL, "add_favorite", Some("1:a"), false)
+        .unwrap();
+    ws.send(&to, &to, msg);
+    let sent = ws.take_outbox();
+    assert!(sent.iter().any(|(_, _, msg)| *msg == mark), "{sent:?}");
+}
+
+#[test]
+fn a_chat_opened_from_the_launcher_gets_room_for_its_window_again() {
+    let memory = Memory::default();
+    let user = tempfile::tempdir().unwrap();
+    write(
+        user.path(),
+        "mods/window-1/main.luau",
+        r#"return mod { tab = { title = "Map", icon = "map", props = {} }, view = function() return ui.text "map" end }"#,
+    );
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let roots = Roots::new([
+        root.join("app"),
+        root.join("examples/projects"),
+        root.join("examples/simple"),
+        user.path().to_owned(),
+    ]);
+    let mut ws = Workspace::open_with(roots, false, Some(Box::new(memory)));
+    ws.set_window(WindowState {
+        size: Some((680, 136)),
+        ..WindowState::default()
+    });
+    publish(&mut ws, &[("a", 1, true)]);
+    let grown = |ws: &mut Workspace| {
+        let asked = ws.take_requests().into_iter();
+        asked
+            .filter_map(|(_, asked)| match asked {
+                Request::Grow(width, _) => Some(width),
+                _ => None,
+            })
+            .fold(0.0, f32::max)
+    };
+    grown(&mut ws);
+    let mut cramped = open("a", 1);
+    if let Data::Map(fields) = &mut cramped {
+        fields.insert("cramped".into(), true.into());
+    }
+    for (msg, width) in [
+        (cramped.clone(), 1180.0),
+        // Shown again in a window large enough, it leaves the size alone.
+        (open("a", 1), 680.0),
+        (cramped, 1180.0),
+    ] {
+        ws.send(SHELL, SHELL, "new".into());
+        ws.send(SHELL, SHELL, msg);
+        assert_eq!(grown(&mut ws), width);
+    }
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}

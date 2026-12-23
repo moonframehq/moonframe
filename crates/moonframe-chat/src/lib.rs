@@ -48,16 +48,19 @@
 //!   installed agent while the chat is idle (a new chat offers them all).
 //! - `{ resume = chat }` starts an ended chat again on its agent session;
 //!   `{ close = chat }` ends its program and forgets it.
+//! - `{ favorite = chat, on = bool }` marks it as one to keep (see `keep`).
 //! - `{ export = chat, note?, title?, to?, show? }` zips all of it (see `export`).
 //! - `{ focus = chat }`: a chat a view shows. The last four shown, in any
-//!   window, are shared whole; the others share their last few entries.
+//!   window, are shared whole; the others share their last few entries. With
+//!   `[settings] wakes = true` one whose program ended while the app was
+//!   closed is resumed as it shows (see `wake`).
 //! - Anything else looks for agents again and publishes.
 //!
 //! `app.chat` is `{ available, reason?, warning?, program, agents, default,
 //! cwd, chats, controls }`, where `controls[agent]` is `{ name, mode?, model?,
 //! effort?, settings }`, the pickers of a chat not started yet, in the shape
 //! of a chat's `view` (none before the agent first ran); a chat is `{ id, owner, agent, cwd, created, status,
-//! error?, session?, view? }` with `status` `"starting" "live"
+//! error?, session?, favorite, view? }` with `status` `"starting" "live"
 //! "reconnecting" "ended" "failed"` and `view` what a view draws (see
 //! moonframe-chat-view's `ChatView`): whole for the chats shown, its last
 //! rows for the others. With `[settings] raw = true` a chat also carries
@@ -85,6 +88,7 @@ mod project;
 mod recording;
 mod room;
 mod shown;
+mod wake;
 // keep-sorted end
 
 #[cfg(unix)]
@@ -150,6 +154,8 @@ pub(crate) struct Chat {
     /// Commands sent before it attached, sent as it does.
     pub(crate) held: Vec<(CommandId, Command)>,
     pub(crate) closing: bool,
+    /// The user keeps it: never dropped for being old.
+    pub(crate) favorite: bool,
 }
 
 /// A command sent and not yet acknowledged: whom to answer. Commands go
@@ -271,6 +277,8 @@ pub struct Chats {
     raw: bool,
     /// Chats start asking when no mode was picked (`asks`).
     asks: bool,
+    /// A chat that ended while the app was closed resumes as it shows.
+    wakes: bool,
     /// The folders agents are looked for in.
     path: OsString,
     /// Where a chat without `cwd` starts.
@@ -315,7 +323,7 @@ impl Native for Chats {
         }
         (self.program, self.missing) = (found.program, found.missing);
         let on = |name: &str| settings.get(name).and_then(Value::as_bool) == Some(true);
-        (self.raw, self.asks) = (on("raw"), on("asks"));
+        (self.raw, self.asks, self.wakes) = (on("raw"), on("asks"), on("wakes"));
         lock(&self.state).builds = on("builds");
         self.cwd = match settings.get("cwd").and_then(Value::as_str) {
             Some(cwd) if cwd.starts_with(place::USER) => {
@@ -431,6 +439,7 @@ impl Chats {
         }
         if let Some(chat) = text("focus") {
             lock(&self.state).shown.show(chat);
+            self.wake(host, owner(from), chat);
             return None;
         }
         let owner = owner(from);
@@ -462,6 +471,7 @@ impl Chats {
                 text("export").unwrap_or_default(),
                 message,
             ),
+            "favorite" => keep::favorite(&self.state, owner, message),
             "close" => self.close(host, owner, text("close").unwrap_or_default()),
             _ => {
                 let id = commands::chat_of(action, message).unwrap_or_default();
@@ -567,6 +577,7 @@ impl Chats {
                 writer: None,
                 held: Vec::new(),
                 closing: false,
+                favorite: false,
             });
             keep::trim(&mut state, agent == recording::AGENT, self.keep);
             if self
@@ -840,7 +851,7 @@ impl Chats {
                     "id": chat.id, "owner": chat.owner, "agent": chat.agent, "cwd": chat.cwd,
                     "created": chat.created, "pid": chat.pid,
                     "endpoint": chat.endpoint.as_ref().map(EndpointId::as_str),
-                    "session": chat.session,
+                    "session": chat.session, "favorite": chat.favorite,
                     "ended": matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_)),
                 })
             })
@@ -904,7 +915,7 @@ impl Chats {
                 phase: if running {
                     Phase::Reconnecting
                 } else {
-                    Phase::Ended("the chat ended while the app was closed".to_owned())
+                    Phase::Ended(wake::ASLEEP.to_owned())
                 },
                 context: None,
                 settings: None,
@@ -915,6 +926,7 @@ impl Chats {
                 writer: None,
                 held: Vec::new(),
                 closing: false,
+                favorite: record.get("favorite") == Some(&Value::Bool(true)),
             });
         }
         drop(state);

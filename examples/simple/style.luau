@@ -23,6 +23,9 @@ return style {
 		[".past-row:hover"] = { background = "list-hover" },
 		[".past-row:selected"] = { background = "secondary" },
 		[".past-search"] = { background = "card", border = "all", border_color = "border", radius = 12, padding = { 8, 12 } },
+		[".favorites"] = { padding = { 0, 8, 0, 0 } },
+		[".favorite"] = { padding = { 3, 10 }, radius = 999, background = "secondary" },
+		[".favorite:hover"] = { background = "muted-foreground/25" },
 		[".floating-chat"] = {
 			background = "background",
 			border = "all",

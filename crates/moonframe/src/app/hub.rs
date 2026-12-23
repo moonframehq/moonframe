@@ -778,7 +778,7 @@ fn open_settled(cx: &mut App) {
 /// Where another window opens: below and right of the front main window,
 /// back at its screen's corner when that would leave the screen; at the
 /// shell's size, centered, when there is none. As large as that window, or
-/// at the shell's size when windows are to open at it (`remember = false`).
+/// at the shell's size when windows are to open at it (`remember`).
 fn cascaded(chrome: Chrome, cx: &mut App) -> Bounds<Pixels> {
     let front = front(cx).map(|app| app.read(cx).main_window);
     let placed = front
@@ -801,7 +801,7 @@ fn cascaded(chrome: Chrome, cx: &mut App) -> Bounds<Pixels> {
         let (width, height) = chrome.size.unwrap_or((1280., 820.));
         return Bounds::centered(None, size(px(width), px(height)), cx);
     };
-    let opens = match chrome.size.filter(|_| !chrome.remember) {
+    let opens = match chrome.new_window_size() {
         Some((width, height)) => size(px(width), px(height)),
         None => bounds.size,
     };

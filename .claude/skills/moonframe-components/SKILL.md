@@ -327,7 +327,8 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   and `height` in points as it is resized, so a view can switch to a
   narrow layout under a breakpoint. The main window
   reopens where and as large as it last was, kept within the screen;
-  `window = { remember = false }` opens it at its `size`, centered, instead.
+  `window = { remember = false }` opens it at its `size`, centered, instead,
+  and `remember = "first"` only each new window (`new-window`).
 - **A mod's own window** takes `titlebar = "hidden"` and `traffic_lights`
   in its `window` too, beside `size` and `min_size`, with `drag = true` on
   what moves it. `material = "sidebar"` shows macOS's translucent sidebar
@@ -1886,6 +1887,7 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 | `chat` | the `app.chat` chat to draw; without it the first prompt starts one, and `started` says which |
 | `compact` | a small window's look: the field on one line with its buttons, and under it one quiet line with the model, the effort and what the chat used |
 | `context` | text put before every prompt for the agent (what the user is looking at); never shown in the user's bubble |
+| `continued` | show a resumed session's conversation from before right away, not behind a button |
 | `cwd` | the folder a new chat starts in (default the provider's) |
 | `id` | the instance's id (one per chat drawn) |
 | `link` | sent to the mod with `url` when a link in an answer is clicked |

@@ -11,8 +11,14 @@ moonframe --profile simple
 It needs Sheprd (its `sheprd-acp` runs the chats) and an agent, such as
 Claude Code, signed in.
 
-- It opens as a launcher, on a new chat, and grows as you send, open a menu
-  or write more than a line. Earlier chats are under Cmd-Y.
+- The first time it opens as a launcher, on a new chat, and grows as you send,
+  open a menu or write more than a line. Earlier chats are under Cmd-Y.
+- It reopens as you left it: the same chat with its window, or the prompt you
+  were writing, where and as large as it was. An agent that ended meanwhile, as
+  when the computer restarted, starts again for the chat you see (`wakes` in
+  `providers/chat`); it is sent nothing. A new window opens as the launcher.
+- The star over a chat makes it a favorite: a click away over each new chat,
+  first in Earlier Chats, and never dropped for being old.
 - Each chat has a number, and its window is the mod `window-<number>` its
   agent writes in `~/.config/moonframe/profiles/simple/mods`. It reloads as it
   is saved. The chat is the shell's own, so a window that breaks never takes
@@ -29,7 +35,7 @@ Claude Code, signed in.
   components that came with the app it reads without asking too. A window
   can show a web page, so this also lets it reach the web.
 - What you can do in the app, its agent can when you ask: show another chat,
-  hide the window, start a chat, click and fill the window it built. The app
+  hide the window, start a chat, make one a favorite, click and fill the window it built. The app
   asks you before it ends a chat or changes the model. How much it may do without asking,
   and the answers to its questions, stay yours (`agents` in `main.luau`).
 - The share button beside a chat's name zips it: the conversation, each tool's

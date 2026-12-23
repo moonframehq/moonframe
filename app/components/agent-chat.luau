@@ -25,6 +25,7 @@ type Props = {
 	modes: { [string]: string }?,
 	compact: boolean?,
 	room: any?,
+	continued: boolean?,
 	placeholder: string?,
 	suggestions: { any }?,
 	title: string?,
@@ -649,6 +650,7 @@ return component {
 		["context"] = "text put before every prompt for the agent (what the user is looking at); never shown in the user's bubble",
 		["brief"] = "text for the agent before the first prompt of a chat it starts, once: what the app is and what it may do; needs no `context`, which goes with every prompt instead",
 		["modes"] = "by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`)",
+		["continued"] = "show a resumed session's conversation from before right away, not behind a button",
 		["room"] = "sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that",
 		["compact"] = "a small window's look: the field on one line with its buttons, and under it one quiet line with the model, the effort and what the chat used",
 		["placeholder"] = "the composer's grey text",
@@ -704,17 +706,15 @@ if msg.msg == "chat-started" then
 end
 ]],
 
-	init = function(previous: State?, props: any)
-		local state: State = previous or {
-			draft = "",
-			files = {},
-			sent = {},
-			folds = {},
-			open = "",
-			shown = PAGE,
-			pick = 1,
-			seq = 0,
-		}
+	init = function(previous: State?, props: any, restored: boolean)
+		local state: State = previous or { draft = "", files = {}, sent = {}, folds = {}, open = "", shown = PAGE, pick = 1, seq = 0 }
+		if restored then
+			state.open = ""
+			-- The app quit before the chat started: its prompt is a draft again.
+			if state.waiting then
+				state.draft, state.files, state.waiting = state.waiting.prompt, state.waiting.files, nil
+			end
+		end
 		local id = props.chat or state.chat
 		if id and not props.view then
 			return state, { tell(props, { focus = id }) }
@@ -921,7 +921,7 @@ end
 			-- A continued session's conversation from before this chat
 			-- stays folded until asked for.
 			local before = continued_rows(rows, view)
-			if before > 0 and not state.folds["continued"] and first <= before then
+			if before > 0 and not props.continued and not state.folds["continued"] and first <= before then
 				first = before + 1
 				table.insert(children, ui.row {
 					justify = "center",

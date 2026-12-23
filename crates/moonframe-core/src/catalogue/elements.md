@@ -312,7 +312,8 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   and `height` in points as it is resized, so a view can switch to a
   narrow layout under a breakpoint. The main window
   reopens where and as large as it last was, kept within the screen;
-  `window = { remember = false }` opens it at its `size`, centered, instead.
+  `window = { remember = false }` opens it at its `size`, centered, instead,
+  and `remember = "first"` only each new window (`new-window`).
 - **A mod's own window** takes `titlebar = "hidden"` and `traffic_lights`
   in its `window` too, beside `size` and `min_size`, with `drag = true` on
   what moves it. `material = "sidebar"` shows macOS's translucent sidebar
