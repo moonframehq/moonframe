@@ -167,6 +167,8 @@ pub struct Workspace {
     trace: std::rc::Weak<causal::Session>,
     /// Messages for providers that the app forwards outside this workspace.
     outbox: Vec<(String, String, Data)>,
+    /// What instances no longer drawn sent as they left, to deliver next.
+    left: Vec<(String, String, Data)>,
     /// What modules asked of the app itself (`to = "app:<what>"`), with
     /// who asked, for the app to carry out.
     requests: Vec<(String, Request)>,
@@ -474,6 +476,7 @@ impl Workspace {
             host_problems: BTreeMap::new(),
             trace: Default::default(),
             outbox: Vec::new(),
+            left: Vec::new(),
             requests: Vec::new(),
             appearance: (Appearance::System, BTreeMap::new()),
             topics: persist

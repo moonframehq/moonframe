@@ -5447,6 +5447,8 @@ export type Component<Props> = {
 	init: ((previous: any?, props: Props, restored: boolean) -> any)?,
 	-- Sends `to = "parent"` reach the module that drew it.
 	update: ((state: any, msg: any, props: Props) -> ...any)?,
+	-- Its last sends, as the instance is no longer drawn and is dropped.
+	leave: ((state: any, props: Props) -> { Send }?)?,
 	subscribe: { string }?,
 	-- With `update`: only its own controls, the module that draws it, what
 	-- it draws, the app, providers and topics may message it. For one a
@@ -6010,12 +6012,28 @@ type UseChatMessageProps = {
 	read text: string?,
 	read [number]: any,
 }
+type UseChatNextProps = {
+	read id: string?,
+	read suggestions: any,
+	read auto: any,
+	read shown: any?,
+}
+type UseChatNoticeProps = {
+	read key: string?,
+	read row: any,
+	read icon: any,
+	read open: boolean?,
+}
 type UseChatPromptProps = {
 	read key: string?,
 	read text: string,
 	read files: { string }?,
 	read guest: string?,
 	read context: boolean?,
+	read auto: boolean?,
+}
+type UseChatPullsProps = {
+	read pulls: { any }?,
 }
 type UseChatQuestionProps = {
 	read id: string?,
@@ -8968,7 +8986,10 @@ type UseProps = {
 	["chat-empty"]: UseChatEmptyProps,
 	["chat-markdown"]: UseChatMarkdownProps,
 	["chat-message"]: UseChatMessageProps,
+	["chat-next"]: UseChatNextProps,
+	["chat-notice"]: UseChatNoticeProps,
 	["chat-prompt"]: UseChatPromptProps,
+	["chat-pulls"]: UseChatPullsProps,
 	["chat-question"]: UseChatQuestionProps,
 	["chat-status"]: UseChatStatusProps,
 	["chat-waiting"]: UseChatWaitingProps,

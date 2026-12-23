@@ -952,7 +952,9 @@ return component {
   what it draws, the app, providers and topics message it: for one a
   provider trusts, since what drives it would borrow its rights.
 - An instance not drawn (a hidden tab) is dropped from memory; its saved
-  state brings it back where it was when it is drawn again.
+  state brings it back where it was when it is drawn again. `leave =
+  function(state, props) return { { to = ..., msg = ... } } end` sends what
+  others must hear as it goes, such as taking back what it asked a provider.
 - Ids are plain (`a-z A-Z 0-9 - _`); at most 256 instances are drawn at
   once, so never make an id per row of data.
 

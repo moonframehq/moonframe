@@ -25,6 +25,7 @@ mod chat_composer;
 mod chat_embeds;
 mod chat_messages;
 mod chat_nav;
+mod chat_next;
 mod chat_people;
 mod chat_primitives;
 mod chat_voice;
