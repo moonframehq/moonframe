@@ -35,7 +35,8 @@
 //!   `{ mode = "<id>", chat }`, `{ setting = "<id>", value, chat }` (a
 //!   choice's id, or a boolean), `{ unqueue = "<queued id>", chat }`,
 //!   `{ auto_accept = bool, chat }`: the protocol's commands of the same
-//!   names.
+//!   names. In a mode that never asks, such as Claude's
+//!   `bypassPermissions`, what waits is allowed once (see `own`).
 //! - `{ answer = chat, permission, answers = { "<label or words>", .. } }`
 //!   answers a permission request that carries a question.
 //! - `{ send_now = "<queued id>", chat }` sends a queued prompt ahead of
@@ -48,8 +49,8 @@
 //! - `{ resume = chat }` starts an ended chat again on its agent session;
 //!   `{ close = chat }` ends its program and forgets it.
 //! - `{ export = chat, note?, title?, to?, show? }` zips all of it (see `export`).
-//! - `{ focus = chat }` (anyone): the chat a view shows, whose transcript
-//!   is shared whole; the others share their last few entries.
+//! - `{ focus = chat }` (anyone): a chat a view shows. The last four shown,
+//!   in any window, are shared whole; the others share their last few entries.
 //! - Anything else looks for agents again and publishes.
 //!
 //! `app.chat` is `{ available, reason?, warning?, program, agents, default,
@@ -58,12 +59,12 @@
 //! of a chat's `view` (none before the agent first ran); a chat is `{ id, owner, agent, cwd, created, status,
 //! error?, session?, view? }` with `status` `"starting" "live"
 //! "reconnecting" "ended" "failed"` and `view` what a view draws (see
-//! moonframe-chat-view's `ChatView`): whole for the chat in focus, its last
+//! moonframe-chat-view's `ChatView`): whole for the chats shown, its last
 //! rows for the others. With `[settings] raw = true` a chat also carries
 //! herdr's own `transcript` (see `project`). `[settings] keep` is how many
 //! chats are remembered (24, at most 200) before the oldest ended ones go.
-//! When all of them are more than one publish holds, those not in focus
-//! share less, the oldest first: a `view` without `rows`, at worst none.
+//! When all of them are more than one publish holds, those not shown
+//! last share less, the oldest first: a `view` without `rows`, at worst none.
 //!
 //! A starter can read a page of its own chat’s tool result with
 //! `{ tool_output = output_key, chat, page = 0 }`. The reply carries
@@ -83,6 +84,7 @@ mod program;
 mod project;
 mod recording;
 mod room;
+mod shown;
 // keep-sorted end
 
 #[cfg(unix)]
@@ -172,7 +174,7 @@ pub(crate) struct State {
     /// converted once as it changes rather than at every publish.
     pub(crate) offers: Vec<offers::Offer>,
     pub(crate) controls: Data,
-    pub(crate) focus: Option<String>,
+    pub(crate) shown: shown::Shown,
     /// Something changed since the last publish.
     pub(crate) dirty: bool,
     /// A chat shows a clock that moves, so it is shared again each second,
@@ -411,7 +413,7 @@ impl Chats {
     fn handle(&mut self, host: &Handle, from: &str, message: &Value) -> Handled {
         let text = |key: &str| message.get(key).and_then(Value::as_str);
         if let Some(chat) = text("focus") {
-            lock(&self.state).focus = Some(chat.to_owned());
+            lock(&self.state).shown.show(chat);
             return None;
         }
         let action = commands::ACTIONS
@@ -571,7 +573,7 @@ impl Chats {
             {
                 self.output_cache = None;
             }
-            state.focus = Some(id.clone());
+            state.shown.show(&id);
             state.unsaved |= agent != recording::AGENT;
         }
         self.launch(host, &id, &agent, &cwd, load);
@@ -782,7 +784,6 @@ impl Chats {
         if !std::mem::take(&mut state.dirty) {
             return;
         }
-        let focus = state.focus.clone();
         let now = now_ms();
         state.ticking = state.chats.iter().any(project::ticking);
         state.published_ms = now;
@@ -809,7 +810,7 @@ impl Chats {
                 missing.display()
             ));
         }
-        let chats = room::share(&state.chats, focus.as_deref(), self.raw, now, &published);
+        let chats = room::share(&state.chats, &state.shown, self.raw, now, &published);
         published["chats"] = json!(chats);
         let controls = state.controls.clone();
         drop(state);
