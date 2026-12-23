@@ -196,7 +196,6 @@ fn stateful_component_keeps_entry_library_and_inherited_window() {
         path: dir.path().join("mini"),
         root: dir.path().to_owned(),
         policy: Default::default(),
-        sent: Default::default(),
     };
     let path = entry.path.join("components/cell.luau");
     roots.set_entries(BTreeMap::from([(entry.name.clone(), entry)]));

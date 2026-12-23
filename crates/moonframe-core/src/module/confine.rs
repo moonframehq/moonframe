@@ -23,6 +23,7 @@ impl Definition {
             guarded: self.guarded,
             meta: Meta {
                 title: self.meta.title,
+                received_props: self.meta.tab.map(|tab| tab.props),
                 window: self.meta.window,
                 ..Meta::default()
             },

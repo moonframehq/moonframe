@@ -42,12 +42,6 @@ impl Persist for Kept {
         self.0.lock().unwrap().get(key).cloned()
     }
 
-    fn states(&self, prefix: &str) -> BTreeMap<String, Data> {
-        let mut states = self.0.lock().unwrap().clone();
-        states.retain(|key, _| key.starts_with(prefix));
-        states
-    }
-
     fn save_state(&self, key: &str, value: &Data) {
         self.0.lock().unwrap().insert(key.into(), value.clone());
     }

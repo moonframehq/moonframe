@@ -4,13 +4,23 @@
 
 use {crate::Data, std::collections::BTreeMap};
 
+/// Reads every saved state whose key starts with `prefix`, off the main thread.
+pub type PrefixReader = Box<dyn Fn(&str) -> BTreeMap<String, Data> + Send + Sync>;
+
 /// Somewhere to keep state between runs. Saves may be queued: a read right
 /// after a save is allowed to see the older value.
 pub trait Persist {
     /// The state saved at `key`, such as `mod:explorer`.
     fn state(&self, key: &str) -> Option<Data>;
-    /// Every state whose key starts with `prefix`, by key.
-    fn states(&self, prefix: &str) -> BTreeMap<String, Data>;
+    /// Every saved state whose key starts with `prefix`, such as `mod:window-1`.
+    fn states_with_prefix(&self, _prefix: &str) -> BTreeMap<String, Data> {
+        BTreeMap::new()
+    }
+    /// A handle that reads saved states by prefix on a background thread, so
+    /// the window's thread never waits on SQLite or disk.
+    fn prefix_reader(&self) -> Option<PrefixReader> {
+        None
+    }
     fn save_state(&self, key: &str, value: &Data);
     /// Every topic's last value.
     fn topics(&self) -> BTreeMap<String, Data>;

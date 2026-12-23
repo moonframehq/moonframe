@@ -629,8 +629,7 @@ shell mounts it as any mod (<code>ui.mount "received:trip"</code>), and it runs 
 </ul>
 <p>It still runs on the window's thread under a mod's usual limits, and a click on
 an element with <code>copy</code> still puts text on the clipboard. The host adds it again
-at each start, off the window's thread as it reads what the mod was sent with;
-its state is saved under its name.</p>
+at each start; its state is saved under its name.</p>
 <p><strong>Built-in miniapps.</strong> A miniapp shipped inside the host binary needs no files
 on disk: embed its folder with <code>rust-embed</code> and select it with
 <code>entry_embedded</code>. It is written to

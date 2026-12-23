@@ -202,18 +202,43 @@ impl Persist for CorePersist {
         kept.or_else(|| self.sqlite.as_ref()?.state(key))
     }
 
-    fn states(&self, prefix: &str) -> BTreeMap<String, Data> {
-        let sqlite = self.sqlite.as_ref();
-        let mut states = sqlite.map_or_else(BTreeMap::new, |sqlite| sqlite.states(prefix));
+    fn states_with_prefix(&self, prefix: &str) -> BTreeMap<String, Data> {
+        let mut found = self
+            .sqlite
+            .as_ref()
+            .map(|sqlite| sqlite.states_with_prefix(prefix))
+            .unwrap_or_default();
         if let Ok(document) = self.document.lock() {
-            let newer = document.state.iter();
-            states.extend(
-                newer
-                    .filter(|(key, _)| key.starts_with(prefix))
-                    .map(|(key, value)| (key.clone(), value.clone())),
-            );
+            for (key, value) in document
+                .state
+                .range(prefix.to_owned()..)
+                .take_while(|(key, _)| key.starts_with(prefix))
+            {
+                found.insert(key.clone(), value.clone());
+            }
         }
-        states
+        found
+    }
+
+    fn prefix_reader(&self) -> Option<moonframe_core::PrefixReader> {
+        let document = Arc::clone(&self.document);
+        let sqlite = self
+            .sqlite
+            .as_ref()
+            .map(moonframe_store::Store::prefix_reader);
+        Some(Box::new(move |prefix| {
+            let mut found = sqlite.as_ref().map(|read| read(prefix)).unwrap_or_default();
+            if let Ok(document) = document.lock() {
+                for (key, value) in document
+                    .state
+                    .range(prefix.to_owned()..)
+                    .take_while(|(key, _)| key.starts_with(prefix))
+                {
+                    found.insert(key.clone(), value.clone());
+                }
+            }
+            found
+        }))
     }
 
     fn save_state(&self, key: &str, value: &Data) {
@@ -294,15 +319,27 @@ mod tests {
     fn a_first_run_starts_from_what_sqlite_kept() {
         let sqlite = moonframe_store::Store::in_memory().unwrap();
         sqlite.save_state("mod:shell", &Data::Bool(true));
+        sqlite.save_state("mod:window-1#shown", &Data::Integer(1));
+        sqlite.save_state("mod:window-1#shown/tally#t", &Data::Integer(2));
+        sqlite.save_state("mod:window-2#shown", &Data::Integer(3));
         sqlite.save_topic("tabs/main", &Data::Number(1.0));
         sqlite.flush();
         let core = CorePersist::open(Arc::new(Memory::default()), Some(sqlite)).unwrap();
         assert_eq!(core.state("mod:shell"), Some(Data::Bool(true)));
         assert_eq!(core.topics()["tabs/main"], Data::Number(1.0));
-        // Both are listed, what herdr-core has over what SQLite kept.
-        core.save_state("mod:shell/a#b", &Data::Bool(false));
-        assert_eq!(core.states("mod:shell").len(), 2);
-        core.save_state("mod:shell", &Data::Bool(false));
-        assert_eq!(core.states("mod:shell")["mod:shell"], Data::Bool(false));
+        // Overriding one child in memory merges with SQLite's saved prefix.
+        core.save_state("mod:window-1#shown/tally#t", &Data::Integer(9));
+        let prefixed = core.states_with_prefix("mod:window-1");
+        assert_eq!(prefixed.get("mod:window-1#shown"), Some(&Data::Integer(1)));
+        assert_eq!(
+            prefixed.get("mod:window-1#shown/tally#t"),
+            Some(&Data::Integer(9))
+        );
+        assert!(!prefixed.contains_key("mod:window-2#shown"));
+        let reader = core.prefix_reader().unwrap();
+        let bg = thread::spawn(move || reader("mod:window-1"))
+            .join()
+            .unwrap();
+        assert_eq!(bg, prefixed);
     }
 }

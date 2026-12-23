@@ -6,7 +6,7 @@ use {
         picture::{Picture, bare},
         shown,
     },
-    crate::export::{clean, save},
+    crate::export::{clean, save, save_new},
     base64::Engine as _,
     herdr_chat_protocol::{ATTACHED, Author, EntryKind, Image, Transcript},
     serde_json::Value,
@@ -52,15 +52,38 @@ impl Source<'_> {
     /// Writes the copy to `to`, and says what of the chat is not in it for
     /// the user to know before sending it.
     pub fn write(&self, to: &Path) -> Result<Vec<String>, String> {
+        self.write_with(to, true)
+    }
+
+    /// Like [`Self::write`], but refuses to overwrite an existing file at `to`.
+    pub(crate) fn write_new(&self, to: &Path) -> Result<Vec<String>, String> {
+        self.write_with(to, false)
+    }
+
+    fn write_with(&self, to: &Path, replace: bool) -> Result<Vec<String>, String> {
         let (copy, left_out) = self.copy()?;
         let bytes = zip(&copy).map_err(|error| error.to_string())?;
         // What the other side would refuse is better refused here.
         Copy::from_bytes(&bytes)?;
-        save(to, |mut file| {
+        let write = |mut file: fs::File| {
             file.write_all(&bytes)?;
             Ok(file)
-        })
-        .map_err(|error| format!("{}: {error}", to.display()))?;
+        };
+        let saved = if replace {
+            save(to, write)
+        } else {
+            save_new(to, write)
+        };
+        saved.map_err(|error| {
+            if !replace && error.kind() == io::ErrorKind::AlreadyExists {
+                format!(
+                    "{}: already exists; pick that file directly to replace it",
+                    to.display()
+                )
+            } else {
+                format!("{}: {error}", to.display())
+            }
+        })?;
         Ok(left_out)
     }
 

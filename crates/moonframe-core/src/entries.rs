@@ -3,7 +3,6 @@
 mod check;
 mod files;
 mod scenarios;
-mod sent;
 mod typecheck;
 mod views;
 
@@ -53,8 +52,6 @@ pub struct Entry {
     pub path: PathBuf,
     pub root: PathBuf,
     pub policy: RootPolicy,
-    /// What a received mod's window starts from.
-    pub(crate) sent: sent::Sent,
 }
 
 /// The namespace of a mod opened from a folder in a window with scratch
@@ -90,6 +87,8 @@ pub struct Entries(Arc<Mutex<Registry>>);
 struct Registry {
     roots: BTreeMap<String, (PathBuf, RootPolicy)>,
     entries: BTreeMap<String, Entry>,
+    /// Preloaded `state.json` for received entries, read off the main thread.
+    sent_states: BTreeMap<String, crate::workspace::SentState>,
     on_mount: BTreeSet<String>,
     changed: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Embedded entries, written once the host knows its cache folder.
@@ -142,6 +141,9 @@ impl Entries {
             registry
                 .entries
                 .retain(|_, entry| entry.namespace != namespace);
+            registry
+                .sent_states
+                .retain(|name, _| name.split_once(':').is_none_or(|(ns, _)| ns != namespace));
             registry.files.forget_root(namespace);
             registry
                 .views
@@ -183,7 +185,6 @@ impl Entries {
                 path,
                 root,
                 policy,
-                sent: sent::Sent::default(),
             });
             registry.changed.clone()
         };
@@ -203,8 +204,7 @@ impl Entries {
     /// Adds the mod in `path`, which someone else sent, as `received:<id>`:
     /// its mod alone, confined, and no provider it ships ever runs. Its
     /// state is saved as any mod's, and starts as the `state.json` beside
-    /// `path` says ([`crate::Workspace::window_state`]). That is read here,
-    /// so call it off the window's thread. Its name, or why not.
+    /// `path` says ([`crate::Workspace::window_state`]). Its name, or why not.
     pub fn add_received(&self, id: &str, path: impl Into<PathBuf>) -> Result<String, String> {
         self.add_alone(RECEIVED, id, path.into())
     }
@@ -217,11 +217,12 @@ impl Entries {
         }
         let path = std::path::absolute(path).map_err(|e| e.to_string())?;
         let name = format!("{namespace}:{id}");
-        let sent = if namespace == RECEIVED {
-            sent::beside(&path)
-        } else {
-            sent::Sent::default()
-        };
+        // Load any sent state before taking the lock so callers on background
+        // threads never block registry readers, and the window thread never
+        // touches disk while drawing.
+        let sent = (namespace == RECEIVED)
+            .then(|| crate::workspace::SentState::load(&path))
+            .flatten();
         let changed = {
             let mut registry = self
                 .0
@@ -234,8 +235,12 @@ impl Entries {
                 root: path.clone(),
                 path,
                 policy: RootPolicy::default(),
-                sent,
             });
+            if let Some(sent) = sent {
+                registry.sent_states.insert(name.clone(), sent);
+            } else {
+                registry.sent_states.remove(&name);
+            }
             registry.changed.clone()
         };
         if let Some(changed) = changed {
@@ -250,8 +255,10 @@ impl Entries {
                 .0
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            registry.entries.remove(&format!("{namespace}:{id}"));
-            registry.views.remove(&format!("{namespace}:{id}"));
+            let key = format!("{namespace}:{id}");
+            registry.entries.remove(&key);
+            registry.sent_states.remove(&key);
+            registry.views.remove(&key);
             registry.files.forget(namespace, id);
             registry.changed.clone()
         };
@@ -316,6 +323,7 @@ impl Entries {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         roots.set_entries(registry.entries.clone());
+        roots.set_sent_states(registry.sent_states.clone());
         roots.on_mount.clone_from(&registry.on_mount);
         roots
     }

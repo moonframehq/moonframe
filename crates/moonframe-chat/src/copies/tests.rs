@@ -51,12 +51,12 @@ fn a_copy_sent_opens_and_stays_until_it_is_deleted() {
     };
 
     let to = dir.path().join("trip");
-    let send = json!({ "send_copy": "a", "title": "Trip", "from": "Ana", "to": to });
-    // Only where the user said, and once.
-    assert!(ask("send_copy", send.clone()).is_err());
-    moonframe_providers::allow_save("shell/x#1", &to);
-    ask("send_copy", send.clone()).unwrap();
-    assert!(ask("send_copy", send).is_err());
+    moonframe_providers::grant_save("shell/x#1", &to);
+    ask(
+        "send_copy",
+        json!({ "send_copy": "a", "title": "Trip", "from": "Ana", "to": to }),
+    )
+    .unwrap();
     let sent = answered(&seen, "send_copy");
     assert_eq!(sent["ok"], true, "{sent}");
     let path = sent["path"].as_str().unwrap().to_owned();
@@ -128,6 +128,16 @@ fn another_mods_chat_and_what_is_no_copy_are_refused() {
     };
     assert!(ask("other", "send_copy", json!({ "send_copy": "a" })).is_err());
     assert!(ask("shell", "send_copy", json!({ "send_copy": "a", "to": "x" })).is_err());
+    let unpicked = dir.path().join("unpicked.simple");
+    assert!(
+        ask(
+            "shell",
+            "send_copy",
+            json!({ "send_copy": "a", "to": unpicked })
+        )
+        .is_err()
+    );
+    assert!(!unpicked.exists());
     assert!(ask("shell", "read_copy", json!({ "read_copy": "x.simple" })).is_err());
     let path = dir.path().join("bad.simple");
     fs::write(&path, "not a zip").unwrap();
@@ -137,84 +147,270 @@ fn another_mods_chat_and_what_is_no_copy_are_refused() {
     assert!(!dir.path().join("kept").exists());
 }
 
-/// `count` copies as they are kept, `c0` and on, one message each.
-fn kept(folder: &Path, count: usize) {
-    for at in 0..count {
-        let folder = folder.join(format!("c{at}"));
+#[test]
+fn three_windows_keep_their_own_shown_copies_until_unpinned() {
+    let dir = tempfile::tempdir().unwrap();
+    for id in ["c1", "c2", "c3", "c4"] {
+        let folder = dir.path().join("kept").join(id);
         fs::create_dir_all(&folder).unwrap();
-        let record = json!({ "title": "Trip", "created": 1, "opened": at, "window": false });
-        fs::write(folder.join(RECORD), record.to_string()).unwrap();
-        let said = json!([{ "who": "user", "text": format!("Said in {at}") }]);
-        fs::write(folder.join("chat.json"), said.to_string()).unwrap();
+        fs::write(
+            folder.join("chat.json"),
+            format!(r#"[{{"who":"user","text":"hello {id}"}}]"#),
+        )
+        .unwrap();
+        fs::write(
+            folder.join(RECORD),
+            format!(r#"{{"title":"{id}","created":1,"opened":2,"window":false}}"#),
+        )
+        .unwrap();
+    }
+    let mut copies = Copies::restore(Some(dir.path().join("kept")), None);
+    copies.show("c1", Some(1)).unwrap();
+    copies.show("c2", Some(2)).unwrap();
+    copies.show("c3", Some(3)).unwrap();
+    let shared = copies.shared();
+    for id in ["c1", "c2", "c3"] {
+        let entry = shared
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|copy| copy["id"] == id)
+            .unwrap();
+        assert_eq!(
+            entry["messages"][0]["text"],
+            json!(format!("hello {id}")),
+            "{shared}"
+        );
+    }
+    // Unpinning window 1 lets c1 drop once more copies are shown, while the
+    // windows still displaying c2, c3 and c4 keep theirs.
+    copies.unpin(Some(1));
+    copies.show("c4", Some(4)).unwrap();
+    let shared = copies.shared();
+    for id in ["c2", "c3", "c4"] {
+        let entry = shared
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|copy| copy["id"] == id)
+            .unwrap();
+        assert!(entry.get("messages").is_some(), "{id} cleared: {shared}");
     }
 }
 
 #[test]
-fn each_window_keeps_the_words_of_the_copy_it_shows() {
+fn concurrent_imports_cannot_exceed_max_kept() {
     let dir = tempfile::tempdir().unwrap();
-    kept(dir.path(), 5);
-    let mut copies = Copies::restore(Some(dir.path().to_owned()), None);
-    let view = |window: u64| (Origin::from(Some(window)), "shell".to_owned());
-    let words = |copies: &Copies| -> Vec<String> {
-        let shared = copies.shared();
-        let mut ids: Vec<String> = shared
+    let shared = state(dir.path(), &Entries::default());
+    let (host, seen) = shared_tests::host("{}", dir.path());
+    let to = dir.path().join("trip.simple");
+    moonframe_providers::grant_save("shell", &to);
+    handle(
+        &shared,
+        &host,
+        ("shell", "shell"),
+        "send_copy",
+        &json!({ "send_copy": "a", "title": "Trip", "to": to }),
+    )
+    .unwrap();
+    assert_eq!(answered(&seen, "send_copy")["ok"], true);
+
+    {
+        let copies = &mut lock(&shared).copies;
+        for index in 0..(MAX_KEPT - 1) {
+            copies.kept.push(Kept {
+                id: format!("k{index}"),
+                title: "old".into(),
+                from: None,
+                created: 1,
+                opened: 1,
+                window: false,
+            });
+        }
+    }
+    // A failed import must release its reservation.
+    let bad = dir.path().join("bad.simple");
+    fs::write(&bad, "not a zip").unwrap();
+    assert!(open(&shared, &bad).is_err());
+    assert_eq!(lock(&shared).copies.opening, 0);
+
+    // Concurrent imports at MAX_KEPT - 1 may admit at most one copy.
+    let barrier = Arc::new(std::sync::Barrier::new(4));
+    let results: Vec<_> = (0..4)
+        .map(|_| {
+            let shared = shared.clone();
+            let path = to.clone();
+            let barrier = barrier.clone();
+            thread::spawn(move || {
+                barrier.wait();
+                open(&shared, &path)
+            })
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|handle| handle.join().unwrap())
+        .collect();
+    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+    assert_eq!(lock(&shared).copies.kept.len(), MAX_KEPT);
+    assert_eq!(lock(&shared).copies.opening, 0);
+}
+
+#[test]
+fn appending_extension_never_replaces_an_unconfirmed_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = state(dir.path(), &Entries::default());
+    let (host, seen) = shared_tests::host("{}", dir.path());
+    let existing = dir.path().join("trip.simple");
+    fs::write(&existing, "keep me").unwrap();
+
+    // User confirmed `trip` (without `.simple`), NOT `trip.simple`.
+    let picked = dir.path().join("trip");
+    moonframe_providers::grant_save("shell/x#1", &picked);
+    handle(
+        &shared,
+        &host,
+        ("shell/x#1", "shell"),
+        "send_copy",
+        &json!({ "send_copy": "a", "title": "Trip", "to": picked }),
+    )
+    .unwrap();
+    let answer = answered(&seen, "send_copy");
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert_eq!(fs::read_to_string(&existing).unwrap(), "keep me");
+
+    // Picking `trip.simple` directly confirms replacing it.
+    moonframe_providers::grant_save("shell/x#1", &existing);
+    handle(
+        &shared,
+        &host,
+        ("shell/x#1", "shell"),
+        "send_copy",
+        &json!({ "send_copy": "a", "title": "Trip", "to": existing }),
+    )
+    .unwrap();
+    let answer = answered(&seen, "send_copy");
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(Copy::read(&existing).is_ok());
+}
+
+#[test]
+#[ignore = "timing benchmark: cargo test --release -p moonframe-chat publish_cost -- --ignored --nocapture"]
+fn publish_cost() {
+    let dir = tempfile::tempdir().unwrap();
+    let msgs: Vec<Value> = (0..MAX_MESSAGES)
+        .map(|i| {
+            json!({
+                "who": if i % 2 == 0 { "user" } else { "agent" },
+                "text": format!("Message {i}: planning a route across Lisbon with stops and notes."),
+            })
+        })
+        .collect();
+    let body = serde_json::to_vec(&msgs).unwrap();
+    for id in ["c1", "c2", "c3", "c4"] {
+        let folder = dir.path().join("kept").join(id);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("chat.json"), &body).unwrap();
+        fs::write(
+            folder.join(RECORD),
+            format!(r#"{{"title":"{id}","created":1,"opened":2,"window":true}}"#),
+        )
+        .unwrap();
+    }
+    let mut copies = Copies::restore(Some(dir.path().join("kept")), None);
+    for (win, id) in [(1, "c1"), (2, "c2"), (3, "c3"), (4, "c4")] {
+        copies.show(id, Some(win)).unwrap();
+    }
+    let iterations = 200u32;
+    // Uncached: rebuild JSON, count entries, and convert to Data on every publish.
+    let started = Instant::now();
+    let mut uncached_entries = 0usize;
+    for _ in 0..iterations {
+        let value = copies.shared();
+        uncached_entries = crate::room::values(&value);
+        let data = moonframe_providers::from_json(&value).unwrap();
+        std::hint::black_box(data);
+    }
+    let uncached = started.elapsed();
+
+    // Prime cache once, then measure steady-state publishes.
+    let _ = copies.shared_data();
+    let started = Instant::now();
+    let mut cached_entries = 0usize;
+    for _ in 0..iterations {
+        let (data, entries) = copies.shared_data();
+        cached_entries = entries;
+        std::hint::black_box(data);
+    }
+    let cached = started.elapsed();
+    assert_eq!(uncached_entries, cached_entries);
+    eprintln!(
+        "copies publish_cost ({iterations}x, 4 shown x {MAX_MESSAGES} msgs, {cached_entries} entries): \
+         uncached={:?}/publish cached={:?}/publish",
+        uncached / iterations,
+        cached / iterations,
+    );
+}
+
+#[test]
+fn a_closed_window_lets_go_of_its_copy_unless_another_shows_it() {
+    let dir = tempfile::tempdir().unwrap();
+    for id in ["c1", "c2"] {
+        let folder = dir.path().join("kept").join(id);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("chat.json"), r#"[{"who":"user","text":"hi"}]"#).unwrap();
+        fs::write(
+            folder.join(RECORD),
+            r#"{"title":"Trip","created":1,"opened":2,"window":false}"#,
+        )
+        .unwrap();
+    }
+    let mut copies = Copies::restore(Some(dir.path().join("kept")), None);
+    copies.show("c1", Some(1)).unwrap();
+    copies.show("c1", Some(2)).unwrap();
+    copies.show("c2", Some(3)).unwrap();
+    // As published, through the cache.
+    let said = |copies: &mut Copies| {
+        let (data, _) = copies.shared_data();
+        let shared = moonframe_providers::to_json(&data);
+        let mut said: Vec<String> = shared
             .as_array()
             .unwrap()
             .iter()
             .filter(|copy| copy.get("messages").is_some())
             .map(|copy| copy["id"].as_str().unwrap().to_owned())
             .collect();
-        ids.sort();
-        ids
+        said.sort();
+        said
     };
-    for window in 0..4 {
-        copies.show(view(window), &format!("c{window}")).unwrap();
-    }
-    assert_eq!(words(&copies), ["c0", "c1", "c2", "c3"]);
-    // Another in its place, one shown twice, and a window that closes.
-    copies.show(view(0), "c4").unwrap();
-    copies.show(view(1), "c2").unwrap();
-    assert_eq!(words(&copies), ["c2", "c3", "c4"]);
-    copies.closed(view(2).0);
-    copies.closed(view(3).0);
-    assert_eq!(words(&copies), ["c2", "c4"]);
-    copies.delete("c2").unwrap();
-    assert_eq!(words(&copies), ["c4"]);
+    assert_eq!(said(&mut copies), ["c1", "c2"]);
+    // One that showed no copy, and one whose copy is still shown.
+    assert!(!copies.closed(Some(9)));
+    assert!(!copies.closed(Some(1)));
+    assert_eq!(said(&mut copies), ["c1", "c2"]);
+    assert!(copies.closed(Some(2)));
+    assert_eq!(said(&mut copies), ["c2"]);
+    assert!(copies.closed(Some(3)));
+    assert!(said(&mut copies).is_empty());
 }
 
 #[test]
-fn copies_opened_at_once_stay_within_the_most_kept() {
+fn a_debug_export_is_written_only_where_the_user_picked() {
     let dir = tempfile::tempdir().unwrap();
     let shared = state(dir.path(), &Entries::default());
     let (host, seen) = shared_tests::host("{}", dir.path());
-    let to = dir.path().join("trip.simple");
-    moonframe_providers::allow_save("shell/most", &to);
-    let send = json!({ "send_copy": "a", "to": to });
-    handle(&shared, &host, ("shell/most", "shell"), "send_copy", &send).unwrap();
-    assert_eq!(answered(&seen, "send_copy")["ok"], true);
-
-    // Two places are left, and one that cannot be opened takes none.
-    kept(&dir.path().join("kept"), MAX_KEPT - 2);
-    lock(&shared).copies = Copies::restore(Some(dir.path().join("kept")), None);
-    let bad = dir.path().join("bad.simple");
-    fs::write(&bad, "not a zip").unwrap();
-    open(&shared, &bad).unwrap_err();
-    let start = std::sync::Barrier::new(8);
-    let opened = thread::scope(|scope| {
-        let each: Vec<_> = (0..8)
-            .map(|_| {
-                scope.spawn(|| {
-                    start.wait();
-                    open(&shared, &to).is_ok()
-                })
-            })
-            .collect();
-        each.into_iter()
-            .map(|one| one.join().unwrap())
-            .filter(|ok| *ok)
-            .count()
-    });
-    assert_eq!(opened, 2);
-    let copies = &lock(&shared).copies;
-    assert_eq!((copies.kept.len(), copies.opening), (MAX_KEPT, 0));
+    let to = dir.path().join("chat.zip");
+    fs::write(&to, "keep me").unwrap();
+    let message = json!({ "export": "a", "to": to });
+    let ask = || export::start(&shared, &host, ("shell/export#1", "shell"), "a", &message);
+    assert_eq!(ask().unwrap_err(), export::NOT_PICKED);
+    // What another component picked is not this one's.
+    moonframe_providers::grant_save("shell/other#1", &to);
+    assert!(ask().is_err());
+    assert_eq!(fs::read_to_string(&to).unwrap(), "keep me");
+    moonframe_providers::grant_save("shell/export#1", &to);
+    ask().unwrap();
+    assert_eq!(answered(&seen, "export")["ok"], true);
+    assert_ne!(fs::read(&to).unwrap(), b"keep me");
+    // Once: the next is asked again.
+    assert!(ask().is_err());
 }

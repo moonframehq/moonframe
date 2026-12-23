@@ -80,13 +80,13 @@ mod mods;
 pub mod native;
 mod options;
 mod outbox;
+mod picked;
 mod portable;
 mod process;
 pub mod program;
 mod publication;
 mod run_state;
 mod running;
-mod save_to;
 #[cfg(feature = "secrets")]
 mod secrets;
 #[cfg(all(unix, feature = "socket"))]
@@ -128,6 +128,7 @@ pub use {
     mods::{Mods, owner},
     native::{Handle, Native, Natives, Origin},
     options::{ProviderOptions, check_entry},
+    picked::{grant_save, take_save},
     portable::Portable,
     publication::Accepted,
     tcp_access::{TCP, TcpAccess},
@@ -247,7 +248,6 @@ pub struct Newest {
 pub use {
     editable::{Editable, editable, entries, readable, repository, set_editable, set_entries},
     installed::{Installed, installed, set_installed},
-    save_to::{allow_save, take_save},
 };
 
 /// The profile this run serves, if any, which process providers see as

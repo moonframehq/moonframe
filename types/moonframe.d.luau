@@ -4506,6 +4506,8 @@ export type App = {
 	usage: Usage?,
 	-- What tab bars can open: each component and mod with a `tab` entry.
 	kinds: { TabKind },
+	-- Sanitized `tab.props` of confined `received:*` mods, outside `app.kinds`.
+	received: { [string]: any }?,
 	-- The stylesheet's `looks`: which look each kind of component takes.
 	looks: { [string]: string },
 	-- Each provider with a types.luau beside its provider.toml (`system`,
