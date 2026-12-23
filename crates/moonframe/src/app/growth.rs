@@ -1,6 +1,6 @@
 //! Room for what a mod is about to show (`app:grow`): the window eases to its
-//! new size, a step each frame, in time with a pane sliding in, and moves
-//! over where it would leave the screen. Asked for it `back`, it eases down
+//! new size around its center, a step each frame, in time with a pane sliding
+//! in, and moves over where it would leave the screen. Asked for it `back`, it eases down
 //! the same way to its size before.
 
 mod back;
@@ -31,7 +31,7 @@ const LATE: Duration = Duration::from_millis(400);
 struct Growth {
     from: (f32, f32),
     to: (f32, f32),
-    /// Where it goes, if it can't grow where it is.
+    /// Where its top left corner goes, if it moves.
     moves: Option<place::Move>,
     /// It is as large as asked, or another took over: nothing is left to do.
     finished: Rc<Cell<bool>>,
@@ -60,12 +60,23 @@ impl Growth {
         CURVE.at(elapsed.as_secs_f32() / self.duration.as_secs_f32())
     }
 
-    /// Where its top left corner is at `now`, if it moves at all.
-    fn corner(&self, now: Instant) -> Option<(f32, f32)> {
+    /// Its top left corner and size at `now`, if the corner moves at all. The
+    /// far edges are what rounds, not the size, so none of the four ever goes
+    /// a point back on its way.
+    fn frame(&self, now: Instant) -> Option<((f32, f32), (f32, f32))> {
         let place::Move { from, to } = self.moves?;
         let amount = self.amount(now.saturating_duration_since(self.began));
-        let between = |from: f32, to: f32| (from + (to - from) * amount).round();
-        Some((between(from.0, to.0), between(from.1, to.1)))
+        if amount >= 1.0 {
+            return Some((to, self.to));
+        }
+        let edges = |from: f32, to: f32, size: f32, next: f32| {
+            let near = from + (to - from) * amount;
+            let far = near + size + (next - size) * amount;
+            (near.round(), far.round() - near.round())
+        };
+        let (left, width) = edges(from.0, to.0, self.from.0, self.to.0);
+        let (top, height) = edges(from.1, to.1, self.from.1, self.to.1);
+        Some(((left, top), (width, height)))
     }
 }
 
@@ -179,7 +190,7 @@ pub(super) fn grow_within(
     let growth = Growth {
         from,
         to,
-        moves: place::moves(window, to),
+        moves: place::moves(window, from, to),
         finished,
         began: motion::now(),
         duration,
@@ -215,9 +226,9 @@ fn step(growth: Growth, window: &mut Window, cx: &App) {
     }
     let now = motion::now();
     let ((width, height), done) = growth.at(now);
-    window.resize(size(px(width), px(height)));
-    if let Some(corner) = growth.corner(now) {
-        place::put(window, corner, cx);
+    match growth.frame(now) {
+        Some((corner, size)) => place::put(window, corner, size, cx),
+        None => window.resize(size(px(width), px(height))),
     }
     growth.finished.set(done);
     if !done {
@@ -252,8 +263,8 @@ mod tests {
             from: (680.0, 480.0),
             to: (1180.0, 760.0),
             moves: Some(place::Move {
-                from: (40.0, 490.0),
-                to: (10.0, 357.0),
+                from: (300.0, 490.0),
+                to: (50.0, 350.0),
             }),
             finished: Rc::default(),
             began: Instant::now(),
@@ -278,20 +289,23 @@ mod tests {
     }
 
     #[test]
-    fn it_ends_where_it_was_to_go() {
+    fn it_ends_where_it_was_to_go_and_no_edge_turns_back() {
         let growth = growth(Duration::from_millis(320));
-        let mut last = growth.corner(growth.began).unwrap();
-        assert_eq!(last, (40.0, 490.0));
+        let edges = |at| {
+            let (corner, size) = growth.frame(at).unwrap();
+            [-corner.0, -corner.1, corner.0 + size.0, corner.1 + size.1]
+        };
+        let mut last = edges(growth.began);
+        assert_eq!(last, [-300.0, -490.0, 980.0, 970.0]);
         for frame in 0..40 {
-            let at = growth.began + Duration::from_micros(8_333) * frame;
-            let corner = growth.corner(at).unwrap();
+            let next = edges(growth.began + Duration::from_micros(8_333) * frame);
             assert!(
-                corner.0 <= last.0 && corner.1 <= last.1,
-                "{corner:?} goes back"
+                next.iter().zip(last).all(|(next, last)| *next >= last),
+                "{next:?} after {last:?}"
             );
-            last = corner;
+            last = next;
         }
-        assert_eq!(last, (10.0, 357.0));
+        assert_eq!(last, [-50.0, -350.0, 1230.0, 1110.0]);
     }
 
     #[test]

@@ -69,7 +69,8 @@ return component {
 		[".chat-next-label"] = { color = "muted-foreground" },
 		[".chat-next-chip"] = { background = "secondary", radius = 8, padding = { 4, 10 }, border = true, border_color = "border" },
 		[".chat-next-chip:hover"] = { background = "muted" },
-		[".chat-next-chip:main"] = { background = "accent", color = "accent-foreground", border_color = "accent" },
+		[".chat-next-main"] = { background = "accent", color = "accent-foreground", border_color = "accent" },
+		[".chat-next-main:hover"] = { background = "accent/85" },
 		[".chat-next-band"] = { background = "accent/10", border = true, border_color = "accent/30", radius = 8, padding = { 4, 6, 4, 10 } },
 		[".chat-next-dot"] = { background = "accent", radius = 999 },
 		[".chat-next-dot:stopped"] = { background = "muted-foreground" },
@@ -115,8 +116,7 @@ return component {
 			end
 			for index, step in offer.steps do
 				table.insert(row, ui.row {
-					class = "chat-next-chip",
-					state = if index == 1 then "main" else nil,
+					class = if index == 1 then { "chat-next-chip", "chat-next-main" } else "chat-next-chip",
 					gap = "small",
 					align = "center",
 					hug = true,
