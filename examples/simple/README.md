@@ -75,6 +75,10 @@ not installed, with the first agent that is.
 - Ready-made windows: `trip-map` (stops, cards, routes, times) and `project-window`
   (files, a code editor that saves as you leave a file, a shell). For anything
   else the agent uses the catalogue.
+- Diagrams are the app's `diagram-board`: ask for another and it opens as a tab
+  beside the first, each with layers to show and hide. What you move, rename,
+  draw or delete stays as the agent goes on; it sees the diagram as you left
+  it, and what you selected, so "make this one red" works.
 - The map's "Go to My Location" button, under its zoom buttons, asks macOS
   where you are on each click, and marks it on the map. The position is not
   saved, and only the map of a chat's window hears it (`providers/location`). The button shows

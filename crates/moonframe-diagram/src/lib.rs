@@ -22,6 +22,7 @@
 // keep-sorted start
 pub mod export;
 pub mod geometry;
+mod label;
 pub mod layout;
 pub mod model;
 pub mod parse;

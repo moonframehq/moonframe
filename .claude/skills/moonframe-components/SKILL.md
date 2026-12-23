@@ -471,6 +471,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`course-card`](#course-card) | Data | The one course, plan or program a page puts first, with where the reader is and a button to carry on. For a grid of guides use `guide-card`; for a figure with a trend use `stat-tile`; for a titled box of anything use `card`. |
 | [`date-tile`](#date-tile) | Data | Beside dated items in a list (deadlines, calls, distributions, events) where the date leads. For a date inside a line of text use plain text; for picking a day use `day-strip` or `month-grid`. |
 | [`diagram`](#diagram) | Data | An editable diagram the user draws: flows, architecture sketches, mind maps. The parent keeps `shapes`, `links` and `selected` and applies the edits it is sent. For a fixed system diagram on a grid use `flow-diagram`; for dependency arrows between dated bars use `gantt`. |
+| [`diagram-board`](#diagram-board) | Data | Any diagram a user may edit while an agent or a mod also changes it, and several diagrams side by side as tabs. For a canvas whose document the mod keeps itself use `ui.diagram`, or `diagram` in a build without it. |
 | [`document-card`](#document-card) | Data | A home screen or a folder of notes shown as a grid. For a list beside an editor use `document-row`; for attached files use `file-card`; for reading material with progress use `guide-card`. |
 | [`dot-chart`](#dot-chart) | Data | A daily or weekly count compared with the period before (signups, orders), where the squares' rhythm reads better than smooth bars. For stacked counts by kind use `bar-chart`; for a balance against a floor use `forecast-chart`; for a trend line use `ui.line`. |
 | [`embed-card`](#embed-card) | Data | Unfurled links, bot notifications, or structured attachment summaries inside a chat message. For a compact single-line linked record use `record-card`; for an attached file use `file-card`; for a gallery of photos or videos use `media-grid`. |
@@ -2619,6 +2620,25 @@ diagram { id = "example", links = { { from = "a", id = "l1", to = "b" }, { from 
 ```
 
 A whole mod using it, with state: `app/components/demos/diagram.luau`.
+
+#### `diagram-board`
+
+**Diagram board.** Diagrams in tabs, each with layers, drawing tools, undo and Show all, for a user and an agent to edit together: the user's changes stay when the pages given are rewritten.
+
+**When:** Any diagram a user may edit while an agent or a mod also changes it, and several diagrams side by side as tabs. For a canvas whose document the mod keeps itself use `ui.diagram`, or `diagram` in a build without it.
+
+| Prop | Meaning |
+| --- | --- |
+| `id` | the instance's id; what the user does is kept under it |
+| `pages` | the tabs, a list of { id, title?, shapes?, links?, layers?, remove?, mermaid?, dot? }. `shapes` { id, kind (box pill diamond ellipse text sticky), x, y, w, h, label?, fill? (#rrggbb), layer? } and `links` { id, from, to, label?, dashed? } can be edited; `mermaid` or `dot` text is laid out and only shown. `layers` are { id, title?, hidden? }, bottom first; `remove` names shapes or links the user drew to take away. Ids are letters, digits, - and _: keep them, as the user's changes go by them. Some 1,000 shapes over all pages |
+
+**Styles:** `.diagram-board` `.diagram-board-layer` `.diagram-board-layer:hover` `.diagram-board-layer:selected` `.diagram-board-layers` `.diagram-board-tabs` `.diagram-board-tools`
+
+```lua
+local diagram_board = use "diagram-board"
+
+diagram_board { id = "example", pages = { { id = "checkout", layers = { { id = "steps", title = "Steps" }, { id = "notes", title = "Notes" } }, links = { { from = "cart", id = "l1", to = "auth" } }, shapes = { { fill = "#e2e8f0", h = 56, id = "cart", kind = "box", label = "Cart", w = 130, x = 0, y = 0 }, { fill = "#ddd6fe", h = 56, id = "auth", kind = "pill", label = "Signed in?", w = 140, x = 210, y = 0 }, { fill = "#fde68a", h = 80, id = "ask", kind = "sticky", label = "Guest checkout later?", layer = "notes", w = 150, x = 210, y = 110 } }, title = "Checkout" }, { id = "services", mermaid = "flowchart LR\n  web --> api --> store", title = "Services" } } }
+```
 
 #### `document-card`
 

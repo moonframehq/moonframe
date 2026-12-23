@@ -6,6 +6,7 @@
 
 // keep-sorted start
 pub(crate) mod actions;
+mod diagram;
 mod projection;
 pub(crate) mod query;
 mod shown;
@@ -67,7 +68,7 @@ pub struct ViewNode {
     /// `button`, `textbox`, `item`, `text`, `dialog`, ...
     pub role: &'static str,
     pub name: String,
-    /// A field's text.
+    /// A field's text, or what a diagram shows.
     pub value: Option<String>,
     pub selected: bool,
     pub disabled: bool,
@@ -275,6 +276,7 @@ impl Workspace {
                                 .unwrap_or_default(),
                             MAX_TEXT,
                         )),
+                        Node::View(view) => diagram::outline(view),
                         _ => None,
                     };
                     let name = self.name(&reading, at);

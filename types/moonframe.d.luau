@@ -6385,6 +6385,15 @@ type UseDayStripProps = {
 	read event: string?,
 	read to: string?,
 }
+type UseDiagramBoardItem = any
+type UseDiagramBoardLayer = any
+type UseDiagramBoardPage = any
+type UseDiagramBoardProps = { read id: string, read pages: { UseDiagramBoardPage }? }
+type UseDiagramBoardChange = any
+type UseDiagramBoardRecord = any
+type UseDiagramBoardRecords = any
+type UseDiagramBoardStep = any
+type UseDiagramBoardState = any
 type UseDiagramCardProps = {
 	read diagram: any,
 	read height: number?,
@@ -9023,6 +9032,7 @@ type UseProps = {
 	["date-picker"]: UseDatePickerProps,
 	["date-tile"]: UseDateTileProps,
 	["day-strip"]: UseDayStripProps,
+	["diagram-board"]: UseDiagramBoardProps,
 	["diagram-card"]: UseDiagramCardProps,
 	["diagram"]: UseDiagramProps,
 	["dialog"]: UseDialogProps,

@@ -9,6 +9,7 @@ use {
     super::{DiagramView, Mode, Tool, camera::Camera, hit, input, scene::Scene, style::Palette},
     crate::{
         geometry::{Point, Rect},
+        label,
         layout::Layout,
         model::{Diagram, EdgeKind, Head, MessageKind, NodeKind},
     },
@@ -239,23 +240,13 @@ pub(crate) fn paint(
             }
             // The label in the middle (a diamond's in its middle half; a
             // note's from the top), the sublabel under it.
-            let room = match node.kind {
-                NodeKind::Diamond => r.w * 0.6,
-                NodeKind::Circle => r.w * 0.8,
-                // No outline to keep clear of: sized to its label alone.
-                NodeKind::Text => r.w,
-                _ => r.w - 12.0 * zoom,
-            };
+            let (room, tall) = label::room(node.kind, &r, zoom);
             let note = node.kind == NodeKind::Note;
             let pad = 10.0 * zoom;
             let middle = if note {
                 Point::new(r.center().x, r.y + pad)
             } else {
                 r.center()
-            };
-            let tall = match node.kind {
-                NodeKind::Diamond => r.h * 0.55,
-                _ => r.h - pad * 2.0,
             };
             if let Some(sub) = &node.sublabel {
                 let line = font * 1.3;

@@ -4,6 +4,7 @@
 use {
     crate::{
         geometry::{Point, Rect},
+        label,
         model::{Head, NodeKind},
     },
     gpui_kit::{component::ActiveTheme as _, *},
@@ -451,9 +452,8 @@ pub(super) fn text(
     );
 }
 
-/// `text` wrapped at words to `room` pixels wide, as many lines as `height`
-/// holds (the last cut with an ellipsis), centred on `center`, or hanging
-/// from it with `top`.
+/// `words` in `room` by `height` pixels, as [`label::fit`] breaks them,
+/// centred on `center`, or hanging from it with `top`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paragraph(
     words: &str,
@@ -471,35 +471,10 @@ pub(super) fn paragraph(
     if words.is_empty() || size < 4.0 {
         return;
     }
-    let line = size * 1.3;
-    let most = ((height / line).floor() as usize).max(1);
-    let mut lines: Vec<String> = Vec::new();
-    if most == 1 || text_width(words, size, window, cx) <= room {
-        lines.push(words.to_owned());
-    } else {
-        let mut current = String::new();
-        for word in words.split_whitespace() {
-            let tried = if current.is_empty() {
-                word.to_owned()
-            } else {
-                format!("{current} {word}")
-            };
-            if current.is_empty() || text_width(&tried, size, window, cx) <= room {
-                current = tried;
-            } else {
-                lines.push(std::mem::replace(&mut current, word.to_owned()));
-            }
-        }
-        if !current.is_empty() {
-            lines.push(current);
-        }
-        if lines.len() > most {
-            lines.truncate(most);
-            if let Some(last) = lines.last_mut() {
-                last.push('…');
-            }
-        }
-    }
+    let label::Fitted { size, lines } = label::fit(words, size, room, height, &mut |line, size| {
+        text_width(line, size, window, cx)
+    });
+    let line = size * label::LINE;
     let total = line * lines.len() as f32;
     let start = if top {
         center.y
