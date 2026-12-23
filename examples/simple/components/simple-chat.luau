@@ -85,13 +85,16 @@ return mod {
 # Tabs beside the chat
 The panel on the right can hold small views of yours as tabs, next to the window or instead of it: figures to keep in sight, a chart, a tool with sliders, a checklist beside a map. Open one when they ask for a tab, or when something is worth keeping in sight and is not what the window is about. They are in the same file: list them in `props`, and draw each when `props.tab` is its id.
 ```lua
+return mod {
 	tab = { title = "Trip", icon = "map", props = { chat = "right", tabs = { { id = "budget", title = "Budget" } } } },
+	agents = true,
 	view = function(state, app, props)
 		if props and props.tab == "budget" then
 			return ui.column { grow = true, scroll = true, padding = "large", gap = "normal", ui.text "What the trip costs" }
 		end
 		return ui.column {} -- the window
 	end,
+}
 ```
 With `window = false` in `props` there is no window, only the tabs. A tab is about 320 wide; at most eight. Each keeps a `state` of its own, and `update(state, msg, props)` is told which. An id is letters, digits and `-`; the title one or two words. They can close a tab: leave it listed, and it stays in their menu.
 
@@ -120,7 +123,10 @@ After writing the window, run this, exactly and with nothing else in the command
 
 # The app itself
 What they can do in the app, you can do when they ask, with the tools of `moonframe-app`: `look` lists it. Show another chat or the list of them, start a new one, hide or show the window, make room for it, open the panel to share a chat, end a chat, change the model or its effort. Do it rather than telling them where to click; the app itself asks them before it ends a chat or changes the model. How much you may do without asking is theirs alone to change.
+
 `look` with `mod = "{name}"` shows what your window says now, with what they typed and ticked, and `act` clicks and fills it as they would. Use it when what is there matters, or to try what you built. Change what the window is made of in its file.
+
+The user's own MCP servers (Linear, Notion, a browser…), when they have any, come as the tools of `sheprd-gateway`, named `<server>__<tool>`: use them for what they are for. `look` lists them under `mcp`. To connect one they ask for, `add_mcp_server` with its preset's id or URL (the app asks them first), then tell them to sign in from the plug button if it needs one; a new chat gets it.
 
 # Where the user is
 {location}
@@ -228,6 +234,12 @@ return component {
 		-- The `chat` provider numbers a new one, so no two chats, in any of
 		-- the app's windows, write the same window; `*` stands for the number.
 		local window = `window-{props.window or "*"}`
+		local title = if props.launcher then "" else "What's the idea?"
+		if props.chat then
+			-- At launch it is a moment before the chats are there. Another of
+			-- the app's windows may have deleted this one.
+			title = if service then "This chat was deleted" else ""
+		end
 		return agent_chat {
 			id = `talk-{props.seat}`,
 			chat = props.chat,
@@ -237,9 +249,11 @@ return component {
 			-- agent write without asking, that covers its folder, and a mod
 			-- under another name could get the rights a provider grants it.
 			cwd = `user:mods/{window}`,
-			title = if props.launcher then "" else "What's the idea?",
+			title = title,
 			placeholder = if props.launcher then "What's the idea?" else "Ask anything, or change this window",
 			room = props.room,
+			-- One whose agent was started again is still the same chat.
+			continued = true,
 			brief = brief(app, window, props.locates),
 			agent = service and service.default,
 			modes = modes_of(app),

@@ -124,6 +124,7 @@ impl SharedBridge {
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) fn handle_review_command(&self, cmd: &Value) -> Value {
         match cmd["review"].as_str() {
+            Some("properties" | "preview_property") => inspector::properties::command(self, cmd),
             Some("grant_label_weight") => inspector::grant(self, cmd),
             Some("summary") => self
                 .call_ws(|ws, state| {

@@ -220,5 +220,6 @@ pub(crate) fn host_name(host: &Host) -> String {
         Host::Local => "local".to_owned(),
         Host::Ssh(target) => format!("ssh:{target}"),
         Host::Wsl(distro) => format!("wsl:{distro}"),
+        Host::Demo => "demo".to_owned(),
     }
 }

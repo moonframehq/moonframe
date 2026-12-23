@@ -12,8 +12,14 @@ Its chats run in Sheprd's `sheprd-acp`, which a released Simple carries
 inside it; a linked one uses the one Sheprd installed. It needs an agent,
 such as Claude Code, signed in.
 
-- It opens as a launcher, on a new chat, and grows as you send, open a menu
-  or write more than a line. Earlier chats are under Cmd-Y.
+- The first time it opens as a launcher, on a new chat, and grows as you send,
+  open a menu or write more than a line. Earlier chats are under Cmd-Y.
+- It reopens as you left it: the same chat with its window, or the prompt you
+  were writing, where and as large as it was. An agent that ended meanwhile, as
+  when the computer restarted, starts again for the chat you see (`wakes` in
+  `providers/chat`); it is sent nothing. A new window opens as the launcher.
+- The star over a chat makes it a favorite: a click away over each new chat,
+  first in Earlier Chats, and never dropped for being old.
 - An empty chat has its agent started ahead, so the first prompt does not wait
   for it. One not used within ten minutes is ended, and typing starts another.
 - A new chat offers ideas to start from: simple starters at first, then a
@@ -43,7 +49,7 @@ such as Claude Code, signed in.
   while you have something typed, and it answers no request: the mode still
   decides what asks. It is off again after a relaunch.
 - What you can do in the app, its agent can when you ask: show another chat,
-  hide the window, start a chat, click and fill the window it built. The app
+  hide the window, start a chat, make one a favorite, click and fill the window it built. The app
   asks you before it ends a chat or changes the model. How much it may do without asking,
   and the answers to its questions, stay yours (`agents` in `main.luau`).
 - The share button beside a chat's name zips it: the conversation, each tool's
@@ -53,6 +59,14 @@ such as Claude Code, signed in.
 - The windows are the agent's code, so they can't start agents or type in the
   chat: the shell is `guarded`, and so is the project editor, which saves
   files.
+- The plug button lists the MCP servers every chat gets: Linear, Notion,
+  Playwright, a URL or a command, or one found in Claude's or Codex's
+  settings. It is Sheprd's list (its gateway gives them to every chat of
+  `sheprd-acp`), so a server added here is in Sheprd too, and back.
+  Signing in is Sheprd's: it keeps the credentials, which an app here never
+  reads (`providers/mcp`). Ask the agent to "connect Linear" and the app
+  asks you first. A chat started before a server was added may need
+  starting again to see it.
 - A stop on the map can have a card: photos, a few words, facts, a warning.
   The photos and words come from Wikimedia Commons and Wikipedia, which are
   sent the place's name (or where it is, when they don't know the name), never

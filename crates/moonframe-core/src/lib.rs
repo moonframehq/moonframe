@@ -103,15 +103,15 @@ pub use {
     },
     vm::printable,
     window::{
-        Chrome, Display, Material, ModWindowSize, Platform, SMALLEST_WINDOW, ScreenCorner,
-        Titlebar, WindowPlace, WindowState,
+        Chrome, Display, Material, ModWindowSize, Platform, Remember, SMALLEST_WINDOW,
+        ScreenCorner, Titlebar, WindowPlace, WindowState,
     },
     workspace::{
         AgentOffer, CaptureError, CaptureGrant, CapturePicker, ComponentCapture, ComponentReplay,
         DEMO, DEVTOOLS, DEVTOOLS_ACTIVITY, EditPreview, EditUndo, FEEDBACK, FEEDBACK_WINDOW,
         InertView, PROVIDER, PreparedCatalogue, PreparedShell, ReadAhead, ReplayJob, ReplayResult,
         ReplayedEdit, SHELL, ShellLoader, ShellReload, Slot, TOPIC, ViewCause, ViewContext,
-        ViewDiagnostics, ViewSample, ViewWork, Workspace, agent_mod, causal,
+        ViewDiagnostics, ViewSample, ViewWork, Workspace, agent_mod, causal, personal,
     },
 };
 

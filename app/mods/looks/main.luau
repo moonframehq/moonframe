@@ -22,6 +22,28 @@ local LAYOUTS = {
 	{ id = "joined", label = "Over the editor", detail = "the strip sits on the main card" },
 }
 
+-- The allowlist is the picker itself. The stylesheet and automatic choices
+-- clear overrides, even when they are already selected.
+local function choice(action: string, id: string): DeclaredAction<State>
+	return ui.declare_action {
+		action = action,
+		id = id,
+		effects = { "send" },
+		available = function(_: State): (boolean, "available")
+			return true, "available"
+		end,
+	}
+end
+
+local styles = { stylesheet = choice("looks.tabs", "stylesheet") } :: { [string]: DeclaredAction<State> }
+for _, look in LOOKS do
+	styles[look] = choice("looks.tabs", look)
+end
+local positions: { [string]: DeclaredAction<State> } = {}
+for _, layout in LAYOUTS do
+	positions[layout.id] = choice("looks.layout", layout.id)
+end
+
 local function announce(state: State)
 	return { to = "topic:looks", msg = { tabs = state.look, layout = state.layout } }
 end
@@ -84,6 +106,14 @@ return mod {
 		if type(msg) ~= "table" then
 			return
 		end
+		if msg.action ~= nil then
+			local choices = if msg.action == "looks.tabs" then styles else positions
+			local pick = choices[msg.id]
+			if not pick or not pick.matches(msg) or not pick.available(state) then
+				return
+			end
+			msg = if choices == styles then { look = msg.id } else { layout = msg.id }
+		end
 		if msg.look then
 			state.look = if msg.look == "stylesheet" then nil else msg.look
 		elseif msg.layout then
@@ -98,15 +128,16 @@ return mod {
 		local sheet = (app.looks and app.looks.tabs) or "classic"
 		local tiles: { Element } = {}
 		local function tile(id: string, name: string, look: string, note: string?)
-			local pick = { look = id }
+			-- Column tiles and their nested sample tabs share the target.
+			local pick = styles[id].target
 			table.insert(tiles, ui.column {
 				class = "look-tile",
 				-- In a scrolling page each keeps its height rather than
 				-- squeezing into the window.
 				shrink = false,
 				selected = (state.look or "stylesheet") == id,
-				semantic = { action = "looks.tabs", id = id },
-				msg = pick,
+				semantic = pick,
+				msg = pick :: any,
 				ui.row {
 					gap = "small",
 					align = "center",
@@ -123,16 +154,14 @@ return mod {
 
 		local layouts: { Element } = {}
 		for _, layout in LAYOUTS do
-			table.insert(layouts, ui.row {
+			table.insert(layouts, positions[layout.id].row(state, ui.row {
 				class = "layout-row",
 				shrink = false,
 				align = "center",
 				selected = (state.layout or "auto") == layout.id,
-				semantic = { action = "looks.layout", id = layout.id },
-				msg = { layout = layout.id },
 				ui.text { layout.label, class = "look-name" },
 				ui.text { layout.detail, class = "look-note" },
-			})
+			}))
 		end
 
 		return ui.column {

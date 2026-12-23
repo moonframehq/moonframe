@@ -17,6 +17,7 @@ return style {
 		-- The bar over the window: `border` once there is something beside the chat.
 		[".simple-bar"] = { padding = { 0, 10, 0, 14 } },
 		[".simple-bar:joined"] = { border = "bottom", border_color = "border" },
+		[".simple-refused"] = { padding = { 6, 16 } },
 		-- What packages add: a sidebar, a panel, a status line.
 		[".simple-sidebar"] = { background = "secondary/50" },
 		[".simple-panel"] = { background = "secondary/50" },
@@ -26,6 +27,9 @@ return style {
 		[".past-row:hover"] = { background = "list-hover" },
 		[".past-row:selected"] = { background = "secondary" },
 		[".past-search"] = { background = "card", border = "all", border_color = "border", radius = 12, padding = { 8, 12 } },
+		[".favorites"] = { padding = { 0, 8, 0, 0 } },
+		[".favorite"] = { padding = { 3, 10 }, radius = 999, background = "secondary" },
+		[".favorite:hover"] = { background = "muted-foreground/25" },
 		[".floating-chat"] = {
 			background = "background",
 			border = "all",

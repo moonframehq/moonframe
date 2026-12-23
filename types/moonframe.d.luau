@@ -5202,8 +5202,9 @@ export type Window = {
 	min_size: { width: number, height: number }?,
 	-- Reopen where and as large as the window last was (the default), kept
 	-- within the screen; false opens it at `size`, centered, every launch,
-	-- and each new window at `size` too.
-	remember: boolean?,
+	-- and each new window at `size` too. "first" reopens the app's first
+	-- window as it was, and opens each new one at `size`.
+	remember: (boolean | "first")?,
 }
 
 -- A mod's own window (`window` on a mod other than main.luau), when a
@@ -5234,7 +5235,7 @@ export type WindowFrame = {
 	titlebar: Titlebar?,
 	traffic_lights: { x: number?, y: number? }?,
 	size: { width: number?, height: number? }?,
-	remember: boolean?,
+	remember: (boolean | "first")?,
 	min_size: { width: number, height: number }?,
 	display: ("primary" | "external" | number)?,
 	fullscreen: boolean?,

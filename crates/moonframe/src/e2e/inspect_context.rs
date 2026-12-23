@@ -24,7 +24,7 @@ fn dismiss_clears_the_live_agent_pick_only_in_its_own_window(cx: &mut TestAppCon
     let mut other = cx.new_app();
     let mut older = open(cx, SHELL);
     let mut newer = open(&mut other, SHELL);
-    let (_agent, _bridge) = agent::connect_in_process_for_test();
+    let (mut host, bridge) = agent::connect_in_process_for_test();
     let pick = |window: &mut Window<'_>| {
         window
             .app
@@ -58,6 +58,27 @@ fn dismiss_clears_the_live_agent_pick_only_in_its_own_window(cx: &mut TestAppCon
         app.dismiss(cx);
     });
     assert!(agent::has_pick_for_test());
+    // The real hit in the newer window feeds the same property sheet as Rune.
+    // A read-only attachment cannot authorize a patch.
+    let (tx, rx) = std::sync::mpsc::channel();
+    newer.app.update(newer.cx, |app, _| {
+        host.install(
+            &mut app.workspace,
+            Arc::new(move || {
+                let _ = tx.send(());
+            }),
+        );
+    });
+    let worker = std::thread::spawn(move || {
+        bridge.handle_review_command(&serde_json::json!({"review":"properties"}))
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    newer.app.update(newer.cx, |app, _| {
+        host.drain_live(&mut app.workspace);
+    });
+    let sheet = worker.join().unwrap();
+    assert_eq!(sheet["measured"]["renderer"], "gpui", "{sheet}");
+    assert_eq!(sheet["choices"], serde_json::json!([]));
     newer.app.update(newer.cx, |app, cx| app.dismiss(cx));
     assert!(!agent::has_pick_for_test());
     agent::clear_pick_for_test();

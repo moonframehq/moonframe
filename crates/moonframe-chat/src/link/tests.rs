@@ -28,6 +28,7 @@ fn cursor_reconnect_becomes_live_without_a_snapshot() {
         writer: None,
         held: Vec::new(),
         closing: false,
+        favorite: false,
     });
     let host = Handle::new("chat", Path::new("."), Data::Nil, Arc::new(|_| {}));
     let (reader, mut server) = UnixStream::pair().unwrap();
@@ -85,6 +86,7 @@ fn chat(id: &str, writer: Option<UnixStream>) -> Chat {
         writer,
         held: Vec::new(),
         closing: false,
+        favorite: false,
     }
 }
 
@@ -163,9 +165,17 @@ fn a_prompt_asks_for_suggestions_and_stays_one_the_protocol_reads() {
             .unwrap();
         let asked = sent.pointer("/command/origin/suggests");
         assert_eq!(asked, suggests.then_some(&json!(true)));
+        let mut expected = prompt.clone();
+        if let Command::Prompt {
+            origin: Some(origin),
+            ..
+        } = &mut expected
+        {
+            origin.suggests = suggests;
+        }
         assert!(matches!(
             serde_json::from_value(sent).unwrap(),
-            ClientMessage::Command { command, .. } if command == prompt
+            ClientMessage::Command { command, .. } if command == expected
         ));
     }
 }

@@ -603,7 +603,8 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         #[cfg(any(feature = "acp", feature = "chat"))]
         crate::agent_access::listen(launch.windows.clone());
         // A panel hangs under its item: no place to remember.
-        let placement = placement.filter(|_| chrome.remember && !panel);
+        let placement =
+            placement.filter(|_| chrome.remember != moonframe_core::Remember::Never && !panel);
         let least = chrome.min_size.unwrap_or(moonframe_core::SMALLEST_WINDOW);
         // The shell's size if it asks, kept within the screen.
         let (width, height) = crate::variants::size_asked()
