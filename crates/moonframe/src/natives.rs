@@ -19,7 +19,9 @@ pub(crate) fn natives() -> Natives {
         // keep-sorted start
         ("acp", acp),
         ("audio", audio),
+        ("calendars", calendars),
         ("chat", chat),
+        ("connections", connections),
         // The demo gallery's (examples/demo): it opens apps on this binary.
         #[cfg(feature = "studio")]
         ("demos", crate::demos::native),
@@ -69,9 +71,33 @@ fn audio() -> Box<dyn Native> {
     moonframe_audio::native()
 }
 
+#[cfg(feature = "calendars")]
+fn calendars() -> Box<dyn Native> {
+    moonframe_calendars::native()
+}
+
+#[cfg(not(feature = "calendars"))]
+fn calendars() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
 #[cfg(feature = "chat")]
 fn chat() -> Box<dyn Native> {
     moonframe_chat::native()
+}
+
+#[cfg(feature = "connections")]
+#[path = "natives/connections.rs"]
+mod connection_asks;
+
+#[cfg(feature = "connections")]
+fn connections() -> Box<dyn Native> {
+    connection_asks::native()
+}
+
+#[cfg(not(feature = "connections"))]
+fn connections() -> Box<dyn Native> {
+    Box::new(LeftOut)
 }
 
 #[cfg(feature = "location")]
@@ -368,7 +394,9 @@ fn words() -> Box<dyn Native> {
     all(
         feature = "acp",
         feature = "audio",
+        feature = "calendars",
         feature = "chat",
+        feature = "connections",
         feature = "diagram",
         feature = "diskmap",
         feature = "docs",
@@ -442,7 +470,9 @@ mod tests {
         for name in [
             "acp",
             "audio",
+            "calendars",
             "chat",
+            "connections",
             "diagrams",
             "diskmap",
             "docs",

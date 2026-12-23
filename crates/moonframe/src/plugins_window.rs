@@ -99,7 +99,15 @@ pub(crate) struct PluginsWindow {
 }
 
 impl PluginsWindow {
-    /// Opens the window, on the plugins in `list` if one is named; `then` gets the handle to raise it.
+    /// Puts the keys back in the search.
+    #[cfg(feature = "connections")]
+    pub(crate) fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search
+            .update(cx, |search, cx| search.focus(window, cx));
+    }
+
+    /// Opens a window of its own for it, where Settings does not hold it, on the plugins in `list` if one is named; `then` gets the handle to raise it.
+    #[cfg_attr(all(feature = "connections", not(test)), allow(dead_code))]
     pub(crate) fn open(
         folders: Folders,
         list: Option<PathBuf>,
@@ -133,7 +141,7 @@ impl PluginsWindow {
         );
     }
 
-    fn new(
+    pub(crate) fn new(
         folders: Folders,
         list: Option<PathBuf>,
         window: &mut Window,

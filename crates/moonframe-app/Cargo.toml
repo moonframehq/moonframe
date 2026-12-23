@@ -46,8 +46,10 @@ default = [
   "audio",
   "awake",
   "browser",
+  "calendars",
   "chat",
   "chat-ui",
+  "connections",
   "crash",
   "diagram",
   "diskmap",
@@ -107,6 +109,7 @@ alacritty = ["moonframe/alacritty"]
 audio     = ["moonframe/audio"]
 awake     = ["moonframe/awake"]
 browser   = ["moonframe/browser"]
+calendars = ["moonframe/calendars"]
 capture   = ["moonframe/capture"]
 chat      = ["moonframe/chat"]
 # Test builds can play a disk fixture through the native chat.
@@ -120,6 +123,7 @@ chat-ui-nav = ["moonframe-rune?/chat-ui-nav", "moonframe/chat-ui-nav"]
 chat-ui-people = ["moonframe-rune?/chat-ui-people", "moonframe/chat-ui-people"]
 chat-ui-primitives = ["moonframe/chat-ui-primitives"]
 chat-ui-voice = ["moonframe-rune?/chat-ui-voice", "moonframe/chat-ui-voice"]
+connections = ["moonframe/connections"]
 crash = ["moonframe/crash"]
 desktop = [
   # keep-sorted start

@@ -1,0 +1,264 @@
+//! The app's services, and who hears when one of them changed.
+
+use {
+    crate::{Act, Connection, ask::Asking},
+    std::sync::{
+        Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+
+/// Where connections come from. Its calls may take long (a server, the
+/// system's own question), so they are never made on the main thread.
+pub trait Service: Send + Sync + 'static {
+    fn connections(&self) -> Result<Vec<Connection>, String>;
+    /// An error says why not, in words for the user.
+    fn act(&self, id: &str, act: Act) -> Result<(), String>;
+}
+
+/// What one service has, or why that is not known.
+#[derive(Clone, Debug)]
+pub struct Listed {
+    pub service: String,
+    pub connections: Result<Vec<Connection>, String>,
+}
+
+type Heard = Arc<dyn Fn() + Send + Sync>;
+
+struct Entry {
+    number: u64,
+    name: String,
+    service: Arc<dyn Service>,
+}
+
+#[derive(Default)]
+pub(crate) struct Inner {
+    services: Mutex<Vec<Entry>>,
+    watchers: Mutex<Vec<(u64, Heard)>>,
+    next: AtomicU64,
+    pub asking: Mutex<Asking>,
+}
+
+impl Inner {
+    pub fn number(&self) -> u64 {
+        self.next.fetch_add(1, Ordering::Relaxed)
+    }
+
+    pub fn changed(&self) {
+        // Called with no lock held: a watcher may ask for the list.
+        let watchers: Vec<Heard> = lock(&self.watchers)
+            .iter()
+            .map(|(_, heard)| Arc::clone(heard))
+            .collect();
+        for heard in watchers {
+            heard();
+        }
+    }
+}
+
+pub(crate) fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
+    held.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The services of an app. Clones are the same list.
+#[derive(Clone, Default)]
+pub struct Connections(pub(crate) Arc<Inner>);
+
+/// The list of the app this process runs.
+pub fn shared() -> &'static Connections {
+    static SHARED: LazyLock<Connections> = LazyLock::new(Connections::default);
+    &SHARED
+}
+
+impl Connections {
+    /// Adds a service under `name`, in place of one that had it, for as long
+    /// as what it returns is kept.
+    #[must_use = "the service leaves when this is dropped"]
+    pub fn add(&self, name: &str, service: impl Service) -> Added {
+        let number = self.0.number();
+        {
+            let mut services = lock(&self.0.services);
+            services.retain(|entry| entry.name != name);
+            services.push(Entry {
+                number,
+                name: name.to_owned(),
+                service: Arc::new(service),
+            });
+        }
+        self.0.changed();
+        Added {
+            number,
+            inner: Arc::downgrade(&self.0),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        lock(&self.0.services).is_empty()
+    }
+
+    /// Every service's connections, in the order they were added; waits for
+    /// each.
+    pub fn list(&self) -> Vec<Listed> {
+        let services: Vec<_> = lock(&self.0.services)
+            .iter()
+            .map(|entry| (entry.name.clone(), Arc::clone(&entry.service)))
+            .collect();
+        services
+            .into_iter()
+            .map(|(name, service)| Listed {
+                service: name,
+                connections: service.connections(),
+            })
+            .collect()
+    }
+
+    /// Does `act` to the connection `id` of `service`, and waits for it.
+    pub fn act(&self, service: &str, id: &str, act: Act) -> Result<(), String> {
+        let found = lock(&self.0.services)
+            .iter()
+            .find(|entry| entry.name == service)
+            .map(|entry| Arc::clone(&entry.service));
+        found
+            .ok_or_else(|| "this connection is not here any more".to_owned())?
+            .act(id, act)
+    }
+
+    /// A service says so when what [`Self::list`] gives would differ.
+    pub fn changed(&self) {
+        self.0.changed();
+    }
+
+    /// Calls `heard` at each change, on whichever thread made it. It must
+    /// only wake something: the service that changed may be waiting on it.
+    #[must_use = "it hears nothing once this is dropped"]
+    pub fn watch(&self, heard: impl Fn() + Send + Sync + 'static) -> Watching {
+        let number = self.0.number();
+        lock(&self.0.watchers).push((number, Arc::new(heard)));
+        Watching {
+            number,
+            inner: Arc::downgrade(&self.0),
+        }
+    }
+}
+
+/// Keeps a service in the list.
+pub struct Added {
+    number: u64,
+    inner: Weak<Inner>,
+}
+
+impl Added {
+    /// Keeps it there until the app ends.
+    pub fn forever(mut self) {
+        self.inner = Weak::new();
+    }
+}
+
+impl Drop for Added {
+    fn drop(&mut self) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        // Dropped after the lock: a service may add or watch as it ends.
+        let gone: Vec<Entry> = lock(&inner.services)
+            .extract_if(.., |entry| entry.number == self.number)
+            .collect();
+        if !gone.is_empty() {
+            inner.changed();
+        }
+    }
+}
+
+/// Keeps a watcher hearing.
+pub struct Watching {
+    number: u64,
+    inner: Weak<Inner>,
+}
+
+impl Drop for Watching {
+    fn drop(&mut self) {
+        if let Some(inner) = self.inner.upgrade() {
+            lock(&inner.watchers).retain(|(number, _)| *number != self.number);
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use {super::*, crate::State};
+
+    /// One connection, whose state the user's acts change.
+    struct One(Mutex<State>);
+
+    impl Service for One {
+        fn connections(&self) -> Result<Vec<Connection>, String> {
+            Ok(vec![Connection {
+                state: lock(&self.0).clone(),
+                ..Connection::new("one", "mail", "Mail")
+            }])
+        }
+
+        fn act(&self, id: &str, act: Act) -> Result<(), String> {
+            assert_eq!(id, "one");
+            *lock(&self.0) = match act {
+                Act::Connect => State::Connected,
+                _ => return Err("cannot".to_owned()),
+            };
+            Ok(())
+        }
+    }
+
+    fn one() -> One {
+        One(Mutex::new(State::Available))
+    }
+
+    fn states(connections: &Connections) -> Vec<State> {
+        connections
+            .list()
+            .into_iter()
+            .flat_map(|listed| listed.connections.unwrap())
+            .map(|connection| connection.state)
+            .collect()
+    }
+
+    #[test]
+    fn acts_reach_the_service_they_name() {
+        let connections = Connections::default();
+        let _first = connections.add("first", one());
+        let _second = connections.add("second", one());
+        connections.act("second", "one", Act::Connect).unwrap();
+        assert_eq!(states(&connections), [State::Available, State::Connected]);
+        assert!(connections.act("second", "one", Act::SignIn).is_err());
+        assert!(connections.act("third", "one", Act::Connect).is_err());
+    }
+
+    #[test]
+    fn a_service_started_again_takes_its_place_and_the_old_one_leaves_it() {
+        let connections = Connections::default();
+        let old = connections.add("mail", one());
+        connections.act("mail", "one", Act::Connect).unwrap();
+        let new = connections.add("mail", one());
+        assert_eq!(states(&connections), [State::Available]);
+        drop(old);
+        assert!(!connections.is_empty(), "the new one stays");
+        drop(new);
+        assert!(connections.is_empty());
+        connections.add("mail", one()).forever();
+        assert!(!connections.is_empty());
+    }
+
+    #[test]
+    fn a_watcher_hears_until_it_is_dropped_and_may_ask_for_the_list() {
+        let connections = Connections::default();
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let (told, asked) = (Arc::clone(&heard), connections.clone());
+        let watching = connections.watch(move || lock(&told).push(asked.list().len()));
+        let added = connections.add("mail", one());
+        connections.changed();
+        drop(added);
+        drop(watching);
+        connections.changed();
+        assert_eq!(*lock(&heard), [1, 1, 0]);
+    }
+}

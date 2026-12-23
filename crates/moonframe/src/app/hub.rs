@@ -84,7 +84,7 @@ pub(crate) struct Hub {
     scratch: HashMap<PathBuf, (String, WeakEntity<MoonframeApp>)>,
     /// The Plugins window while it is open: one for the app, so no two show
     /// what is installed differently.
-    pub(super) plugins: Option<WindowHandle<Root>>,
+    pub(super) plugins: Option<plugins::Opened>,
     visible_mods_only: bool,
 }
 
@@ -855,7 +855,7 @@ fn menu_actions(cx: &mut App) {
         on_front(cx, |app, cx| app.show_component(&action.name, cx));
     });
     cx.on_action(|_: &ShowThemes, cx| on_front(cx, MoonframeApp::show_themes));
-    cx.on_action(|_: &ShowPlugins, cx| on_front(cx, MoonframeApp::show_plugins));
+    plugins::on_actions(cx);
     cx.on_action(|action: &SetAppearance, cx| {
         on_front(cx, |app, cx| app.set_appearance(action.appearance, cx));
     });

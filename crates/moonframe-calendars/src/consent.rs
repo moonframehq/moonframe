@@ -1,0 +1,248 @@
+//! Who the user lets read their calendars: each mod by name, and the app's
+//! agents as one. Kept in the app's state folder, one file per app.
+
+use {
+    moonframe_connections::{Reader, Who as Reads},
+    serde::{Deserialize, Serialize},
+    std::{
+        collections::{BTreeMap, BTreeSet},
+        fs,
+        path::PathBuf,
+        time::{Duration, Instant},
+    },
+};
+
+/// How long after a no the user is left alone.
+const AGAIN: Duration = Duration::from_secs(10);
+/// How many times one reader may be told no, before the next launch.
+const MOST_ASKED: u32 = 3;
+
+/// A reader: a mod by its name, or the app's agents.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Who {
+    Agents,
+    Mod(String),
+}
+
+impl Who {
+    /// The mod a message came from, whichever copy or part of it sent it:
+    /// `window-7#shown/week-calendar#c` is `window-7`, whose code it runs.
+    pub fn sender(from: &str) -> Self {
+        let name = moonframe_core::agent_mod(from);
+        Self::Mod(name.split('#').next().unwrap_or(name).to_owned())
+    }
+}
+
+impl From<Reads> for Who {
+    fn from(who: Reads) -> Self {
+        match who {
+            Reads::Agents => Self::Agents,
+            Reads::Part(name) => Self::Mod(name),
+        }
+    }
+}
+
+impl From<Who> for Reads {
+    fn from(who: Who) -> Self {
+        match who {
+            Who::Agents => Self::Agents,
+            Who::Mod(name) => Self::Part(name),
+        }
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Kept {
+    #[serde(default)]
+    agents: bool,
+    #[serde(default)]
+    mods: BTreeSet<String>,
+    /// Turned off by the user in Settings, which stands across launches.
+    #[serde(default)]
+    agents_off: bool,
+    #[serde(default)]
+    mods_off: BTreeSet<String>,
+}
+
+pub(crate) struct Consent {
+    file: PathBuf,
+    kept: Kept,
+    /// Who was told no in this run: how often, and when last.
+    refused: BTreeMap<Who, (u32, Instant)>,
+}
+
+impl Consent {
+    pub fn read(file: PathBuf) -> Self {
+        // One that cannot be read allows nobody: the user is asked again.
+        let kept = fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        Self {
+            file,
+            kept,
+            refused: BTreeMap::new(),
+        }
+    }
+
+    pub fn allows(&self, who: &Who) -> bool {
+        match who {
+            Who::Agents => self.kept.agents,
+            Who::Mod(name) => self.kept.mods.contains(name),
+        }
+    }
+
+    pub fn refused(&self, who: &Who) -> bool {
+        self.refused.contains_key(who) || self.is_off(who)
+    }
+
+    /// Whether the user turned `who` off in Settings.
+    pub fn is_off(&self, who: &Who) -> bool {
+        match who {
+            Who::Agents => self.kept.agents_off,
+            Who::Mod(name) => self.kept.mods_off.contains(name),
+        }
+    }
+
+    /// Who was let read, and who was turned off since; the agents first.
+    pub fn readers(&self) -> Vec<Reader> {
+        let agents =
+            (self.kept.agents || self.kept.agents_off).then_some((Who::Agents, self.kept.agents));
+        let on = self.kept.mods.iter().map(|name| (name, true));
+        let off = self.kept.mods_off.iter().map(|name| (name, false));
+        let mut mods: Vec<_> = on.chain(off).collect();
+        mods.sort();
+        let mods = mods
+            .into_iter()
+            .map(|(name, allowed)| (Who::Mod(name.clone()), allowed));
+        agents
+            .into_iter()
+            .chain(mods)
+            .map(|(who, allowed)| Reader {
+                who: who.into(),
+                allowed,
+            })
+            .collect()
+    }
+
+    /// The user turns `who` on or off in Settings.
+    pub fn turn(&mut self, who: &Who, on: bool) -> Result<(), String> {
+        self.refused.remove(who);
+        match who {
+            Who::Agents => (self.kept.agents, self.kept.agents_off) = (on, !on),
+            Who::Mod(name) => {
+                let (to, from) = if on {
+                    (&mut self.kept.mods, &mut self.kept.mods_off)
+                } else {
+                    (&mut self.kept.mods_off, &mut self.kept.mods)
+                };
+                from.remove(name);
+                to.insert(name.clone());
+            },
+        }
+        self.write()
+    }
+
+    /// Whether the user may be asked about `who` once more.
+    pub fn may_ask(&self, who: &Who) -> bool {
+        self.refused
+            .get(who)
+            .is_none_or(|(times, last)| *times < MOST_ASKED && last.elapsed() >= AGAIN)
+    }
+
+    pub fn answered(&mut self, who: &Who, yes: bool) -> Result<(), String> {
+        if yes {
+            return self.turn(who, true);
+        }
+        let refused = self
+            .refused
+            .entry(who.clone())
+            .or_insert((0, Instant::now()));
+        *refused = (refused.0 + 1, Instant::now());
+        Ok(())
+    }
+
+    /// Nobody may read any more, until the user says yes again.
+    pub fn forget(&mut self, who: Option<&Who>) -> Result<(), String> {
+        match who {
+            None => self.kept = Kept::default(),
+            Some(Who::Agents) => (self.kept.agents, self.kept.agents_off) = (false, false),
+            Some(Who::Mod(name)) => {
+                self.kept.mods.remove(name);
+                self.kept.mods_off.remove(name);
+            },
+        }
+        self.write()
+    }
+
+    fn write(&self) -> Result<(), String> {
+        let failed = |error: std::io::Error| format!("cannot keep the answer: {error}");
+        if let Some(folder) = self.file.parent() {
+            fs::create_dir_all(folder).map_err(failed)?;
+        }
+        let text = serde_json::to_string_pretty(&self.kept).map_err(|error| error.to_string())?;
+        let fresh = self.file.with_extension("new");
+        fs::write(&fresh, text).map_err(failed)?;
+        fs::rename(&fresh, &self.file).map_err(failed)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_yes_is_kept_for_that_reader_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("state/calendars.json");
+        let planner = Who::sender("window-7#shown/week-calendar#c");
+        assert_eq!(planner, Who::Mod("window-7".to_owned()));
+        Consent::read(file.clone())
+            .answered(&planner, true)
+            .unwrap();
+        let mut again = Consent::read(file.clone());
+        assert!(again.allows(&planner));
+        assert!(!again.allows(&Who::Agents));
+        // A mod of that name is not the agents.
+        assert!(!again.allows(&Who::sender("agents")));
+        again.forget(None).unwrap();
+        assert!(!Consent::read(file.clone()).allows(&planner));
+        fs::write(&file, "{").unwrap();
+        assert!(!Consent::read(file).allows(&planner));
+    }
+
+    #[test]
+    fn one_turned_off_stays_listed_and_off_across_launches() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("calendars.json");
+        let planner = Who::sender("window-7");
+        let mut consent = Consent::read(file.clone());
+        assert!(consent.readers().is_empty());
+        consent.answered(&Who::Agents, true).unwrap();
+        consent.answered(&planner, true).unwrap();
+        consent.turn(&planner, false).unwrap();
+        let mut again = Consent::read(file);
+        assert!(!again.allows(&planner) && again.refused(&planner));
+        let reader = |who, allowed| Reader { who, allowed };
+        assert_eq!(again.readers(), [
+            reader(Reads::Agents, true),
+            reader(Reads::Part("window-7".to_owned()), false),
+        ]);
+        again.turn(&planner, true).unwrap();
+        assert!(again.allows(&planner) && !again.is_off(&planner));
+        again.turn(&planner, false).unwrap();
+        again.forget(None).unwrap();
+        assert!(again.readers().is_empty() && !again.refused(&planner));
+    }
+
+    #[test]
+    fn a_no_is_not_asked_about_again_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut consent = Consent::read(dir.path().join("calendars.json"));
+        assert!(consent.may_ask(&Who::Agents));
+        consent.answered(&Who::Agents, false).unwrap();
+        assert!(consent.refused(&Who::Agents) && !consent.may_ask(&Who::Agents));
+        assert!(consent.may_ask(&Who::sender("window-1")));
+    }
+}

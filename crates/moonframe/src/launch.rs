@@ -374,6 +374,16 @@ impl Moonframe {
         self
     }
 
+    /// What the app is connected to beyond Moonframe's own, such as the
+    /// accounts its server keeps: Settings lists `service`'s connections and
+    /// who may read each, and [`connections::shared`](crate::connections::shared)
+    /// asks the user for it. A second one of the same name replaces the first.
+    #[cfg(feature = "connections")]
+    pub fn connections(self, name: &str, service: impl crate::connections::Service) -> Self {
+        crate::connections::shared().add(name, service).forever();
+        self
+    }
+
     /// A speech engine the app answers in its own Rust, `name` (shown as
     /// `title`): the `speech` provider lists it in `app.speech.engines` as
     /// kind `host` beside the engines its settings name. Unless `prefer` in

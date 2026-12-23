@@ -4,6 +4,7 @@
 //! protocol's.
 //!
 //!   moonframe mcp app --socket PATH
+//!   moonframe mcp calendars --socket PATH
 //!   moonframe mcp diagrams [--dir FOLDER] [--agent NAME] [--run ID]
 //!   moonframe mcp edit [--dir FOLDER] [--agent NAME]
 //!   moonframe mcp cabinet --dir FOLDER --token TOKEN
@@ -33,6 +34,11 @@ fn run(words: &[String]) -> ExitCode {
         Some("app") => at_socket("app", words, |socket| {
             let (input, output) = (std::io::stdin(), std::io::stdout());
             crate::agent_access::serve(socket, input.lock(), output.lock())
+        }),
+        #[cfg(feature = "calendars")]
+        Some("calendars") => at_socket("calendars", words, |socket| {
+            let (input, output) = (std::io::stdin(), std::io::stdout());
+            moonframe_calendars::mcp::serve(socket, input.lock(), output.lock())
         }),
         #[cfg(feature = "diagram")]
         Some("diagrams") => {
@@ -106,6 +112,7 @@ fn run(words: &[String]) -> ExitCode {
         other => {
             let has: Vec<&str> = [
                 (cfg!(any(feature = "acp", feature = "chat")), "app"),
+                (cfg!(feature = "calendars"), "calendars"),
                 (cfg!(feature = "diagram"), "diagrams"),
                 (cfg!(feature = "tracks"), "edit"),
                 (cfg!(feature = "fs"), "cabinet"),
@@ -129,7 +136,12 @@ fn run(words: &[String]) -> ExitCode {
 }
 
 /// Runs the server `name`, which asks the app at the `--socket` it takes.
-#[cfg(any(feature = "acp", feature = "chat", feature = "location"))]
+#[cfg(any(
+    feature = "acp",
+    feature = "calendars",
+    feature = "chat",
+    feature = "location"
+))]
 fn at_socket(
     name: &str,
     mut words: std::slice::Iter<'_, String>,
@@ -155,7 +167,7 @@ fn at_socket(
 /// executable serving `app`, what the running app's mods offer agents,
 /// `diagrams` into the folder the `diagrams` provider
 /// reads, `edit` through the folder the `edit` provider answers, and
-/// `location` where the app has that provider.
+/// `calendars` and `location` where the app has those providers.
 #[cfg(any(feature = "acp", feature = "chat"))]
 pub(crate) fn offer() {
     moonframe_providers::mcp::offer(|| {
@@ -183,6 +195,16 @@ pub(crate) fn offer() {
             "args": ["mcp", "edit", "--dir", moonframe_edits::mailbox::current_dir(), "--agent", "{agent}"],
             "env": [],
         }));
+        // Only in an app that has the `calendars` provider, and can answer.
+        #[cfg(feature = "calendars")]
+        if let Some(socket) = moonframe_calendars::socket() {
+            servers.push(serde_json::json!({
+                "name": "moonframe-calendars",
+                "command": exe,
+                "args": ["mcp", "calendars", "--socket", socket],
+                "env": [],
+            }));
+        }
         // Only in an app that has the `location` provider, and can answer.
         #[cfg(feature = "location")]
         if let Some(socket) = moonframe_location::socket() {

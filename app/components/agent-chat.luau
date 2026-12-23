@@ -1,14 +1,14 @@
 -- A whole conversation with a coding agent (Claude, Codex, OpenCode, pi,
 -- Gemini…) run through Sheprd's sheprd-acp by the `chat` provider: the
 -- transcript with folded tool runs and thoughts, handoffs between agents,
--- what the agent is doing and for how long, its sub-agents and shells
--- (each stoppable), its permission questions and questions with choices,
--- the prompts queued behind the running turn (steered in, sent now or
--- taken back), Stop and Resume, the pull requests it worked on, pickers
--- for the agent (switched mid-conversation), mode, model, effort and any
--- other setting, auto-accept (all of them also before the first prompt),
--- and a composer that grows with its lines, sends on Enter, recalls earlier
--- prompts with Up, completes `/` commands and takes pasted or dropped files.
+-- what the agent is doing and for how long, its sub-agents and shells (each
+-- stoppable), its permission questions and questions with choices, the
+-- prompts queued behind the running turn (steered in, sent now or taken
+-- back), Stop and Resume, the pull requests it worked on, pickers for the
+-- agent (switched mid-conversation), mode, model, effort and any other
+-- setting, auto-accept (all of them also before the first prompt), and a
+-- composer that grows with its lines, sends on Enter, recalls earlier prompts
+-- with Up, completes `/` commands and takes pasted or dropped files.
 --
 -- It draws one chat of `app.chat` from the view the provider prepares
 -- (moonframe-chat-view), so it parses nothing itself. Without `chat` it
@@ -17,6 +17,7 @@
 
 type Props = {
 	id: string?,
+	asks: boolean?,
 	chat: string?,
 	agent: string?,
 	cwd: string?,
@@ -36,8 +37,7 @@ type Props = {
 
 type State = {
 	chat: string?,
-	-- The agent picked for a new chat.
-	agent: string?,
+	agent: string?, -- Picked for a new chat.
 	-- What was picked for a new chat, by agent: `chat-controls`' `picks`.
 	picks: { [string]: any }?,
 	draft: string,
@@ -56,8 +56,7 @@ type State = {
 
 -- Rows drawn at first; "Show earlier" adds as many again.
 local PAGE = 60
--- Prompts the composer recalls.
-local HISTORY = 100
+local HISTORY = 100 -- Prompts the composer recalls.
 
 local AGENT_ICONS: { [string]: string } = {
 	amp = "agent-amp",
@@ -81,6 +80,7 @@ local chat_markdown = use "chat-markdown"
 local chat_prompt = use "chat-prompt"
 local chat_waiting = use "chat-waiting"
 local chat_working = use "chat-working"
+local connect_card = use "connect-card"
 local dropdown = use "dropdown"
 local menu = use "menu"
 local thinking = use "thinking"
@@ -649,6 +649,7 @@ return component {
 		["brief"] = "text for the agent before the first prompt of a chat it starts, once: what the app is and what it may do; needs no `context`, which goes with every prompt instead",
 		["modes"] = "by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`)",
 		["room"] = "sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that",
+		["asks"] = "false where there is no room for a `connect-card`, what the app asks before its agents read an account (default true)",
 		["compact"] = "a small window's look: the field on one line with its buttons, and under it one quiet line with the model, the effort and what the chat used",
 		["placeholder"] = "the composer's grey text",
 		["suggestions"] = "chips on the empty chat: strings, or { label, prompt }",
@@ -986,6 +987,7 @@ end
 		if state.error then
 			table.insert(bottom, ui.text { state.error, size = "small", class = "agent-chat-error", wrap = true })
 		end
+		table.insert(bottom, connect_card { asks = props.asks ~= false and app and app.connections and app.connections.asks })
 		table.insert(bottom, composer(props, state, view, chat, service))
 		return ui.column {
 			class = "agent-chat",

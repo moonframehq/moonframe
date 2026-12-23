@@ -18,8 +18,10 @@ members = [
   "crates/moonframe-activity",
   "crates/moonframe-app",
   "crates/moonframe-audio",
+  "crates/moonframe-calendars",
   "crates/moonframe-chat",
   "crates/moonframe-chat-view",
+  "crates/moonframe-connections",
   "crates/moonframe-core",
   "crates/moonframe-desktop",
   "crates/moonframe-diagram",
@@ -153,40 +155,42 @@ libc      = "0.2"
 keepawake     = { default-features = false, version = "0.6.1" }
 libghostty-vt = { git = "https://github.com/uzaaft/libghostty-rs", rev = "575ed6b8ceb79ffaf247ecf7e34333876b0d5be4" }
 # Riptide's Web API finds multipart boundaries in linear time.
-memchr              = "2"
-meridian-layout     = { path = "crates/meridian-layout" }
-metal               = "0.33"
-mlua                = { features = ["luau"], version = "0.12.2" }
-moonframe           = { path = "crates/moonframe" }
-moonframe-acp       = { path = "crates/moonframe-acp" }
-moonframe-activity  = { path = "crates/moonframe-activity" }
-moonframe-audio     = { path = "crates/moonframe-audio" }
-moonframe-chat      = { path = "crates/moonframe-chat" }
-moonframe-chat-view = { path = "crates/moonframe-chat-view" }
-moonframe-core      = { path = "crates/moonframe-core" }
-moonframe-desktop   = { path = "crates/moonframe-desktop" }
-moonframe-diagram   = { default-features = false, path = "crates/moonframe-diagram" }
-moonframe-diagrams  = { path = "crates/moonframe-diagrams" }
-moonframe-diskmap   = { path = "crates/moonframe-diskmap" }
-moonframe-docs      = { path = "crates/moonframe-docs" }
-moonframe-documents = { path = "crates/moonframe-documents" }
-moonframe-edit      = { default-features = false, path = "crates/moonframe-edit" }
-moonframe-edits     = { path = "crates/moonframe-edits" }
-moonframe-forge     = { path = "crates/moonframe-forge" }
-moonframe-frames    = { path = "crates/moonframe-frames" }
-moonframe-fs        = { path = "crates/moonframe-fs" }
-moonframe-git       = { path = "crates/moonframe-git" }
-moonframe-history   = { path = "crates/moonframe-history" }
-moonframe-html      = { path = "crates/moonframe-html" }
-moonframe-html-view = { path = "crates/moonframe-html-view" }
-moonframe-location  = { path = "crates/moonframe-location" }
-moonframe-media     = { path = "crates/moonframe-media" }
-moonframe-mux       = { default-features = false, path = "crates/moonframe-mux" }
-moonframe-notes     = { path = "crates/moonframe-notes" }
-moonframe-packages  = { path = "crates/moonframe-packages" }
-moonframe-pi        = { path = "crates/moonframe-pi" }
-moonframe-planner   = { path = "crates/moonframe-planner" }
-moonframe-procs     = { path = "crates/moonframe-procs" }
+memchr                = "2"
+meridian-layout       = { path = "crates/meridian-layout" }
+metal                 = "0.33"
+mlua                  = { features = ["luau"], version = "0.12.2" }
+moonframe             = { path = "crates/moonframe" }
+moonframe-acp         = { path = "crates/moonframe-acp" }
+moonframe-activity    = { path = "crates/moonframe-activity" }
+moonframe-audio       = { path = "crates/moonframe-audio" }
+moonframe-calendars   = { path = "crates/moonframe-calendars" }
+moonframe-chat        = { path = "crates/moonframe-chat" }
+moonframe-chat-view   = { path = "crates/moonframe-chat-view" }
+moonframe-connections = { path = "crates/moonframe-connections" }
+moonframe-core        = { path = "crates/moonframe-core" }
+moonframe-desktop     = { path = "crates/moonframe-desktop" }
+moonframe-diagram     = { default-features = false, path = "crates/moonframe-diagram" }
+moonframe-diagrams    = { path = "crates/moonframe-diagrams" }
+moonframe-diskmap     = { path = "crates/moonframe-diskmap" }
+moonframe-docs        = { path = "crates/moonframe-docs" }
+moonframe-documents   = { path = "crates/moonframe-documents" }
+moonframe-edit        = { default-features = false, path = "crates/moonframe-edit" }
+moonframe-edits       = { path = "crates/moonframe-edits" }
+moonframe-forge       = { path = "crates/moonframe-forge" }
+moonframe-frames      = { path = "crates/moonframe-frames" }
+moonframe-fs          = { path = "crates/moonframe-fs" }
+moonframe-git         = { path = "crates/moonframe-git" }
+moonframe-history     = { path = "crates/moonframe-history" }
+moonframe-html        = { path = "crates/moonframe-html" }
+moonframe-html-view   = { path = "crates/moonframe-html-view" }
+moonframe-location    = { path = "crates/moonframe-location" }
+moonframe-media       = { path = "crates/moonframe-media" }
+moonframe-mux         = { default-features = false, path = "crates/moonframe-mux" }
+moonframe-notes       = { path = "crates/moonframe-notes" }
+moonframe-packages    = { path = "crates/moonframe-packages" }
+moonframe-pi          = { path = "crates/moonframe-pi" }
+moonframe-planner     = { path = "crates/moonframe-planner" }
+moonframe-procs       = { path = "crates/moonframe-procs" }
 # The guest SDK, outside the workspace: provider crates build it alone.
 moonframe-libtorrent  = { path = "crates/moonframe-libtorrent" }
 moonframe-projects    = { path = "crates/moonframe-projects" }
@@ -210,6 +214,7 @@ objc2-app-kit              = { default-features = false, features = ["NSApplicat
 objc2-application-services = { default-features = false, features = ["AXError", "AXUIElement", "HIServices", "libc", "std"], version = "0.3" }
 objc2-core-foundation      = { default-features = false, features = ["CFArray", "CFBase", "CFData", "CFDictionary", "CFNumber", "CFString", "CFURL", "std"], version = "0.3" }
 objc2-core-graphics        = { default-features = false, features = ["CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation", "CGWindow", "libc", "std"], version = "0.3" }
+objc2-event-kit            = { default-features = false, features = ["EKCalendar", "EKCalendarItem", "EKEvent", "EKEventStore", "EKObject", "EKParticipant", "EKTypes", "block2", "objc2-core-graphics", "std"], version = "0.3" }
 objc2-foundation           = { default-features = false, features = ["NSArray", "NSAttributedString", "NSBundle", "NSData", "NSDictionary", "NSProcessInfo", "NSString", "std"], version = "0.3" }
 objc2-speech               = { default-features = false, version = "0.3" }
 objc2-user-notifications   = { default-features = false, features = ["UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNUserNotificationCenter", "block2", "std"], version = "0.3" }
