@@ -116,9 +116,13 @@ local function start(app: any): { any }
 	-- Nobody sees this chat, so it may never act unasked, nor stop to ask:
 	-- a mode that denies what it would ask, else one that only reads. Without
 	-- one, a start with no mode would take the user's last pick, which may
-	-- allow everything, so there is no run (the agent offers its modes once
-	-- it first ran).
+	-- allow everything, so there is no run. Claude's modes are known before
+	-- it first ran: the provider starts it with `--permission-mode plan`
+	-- (crates/moonframe-chat/src/asks.rs). Others offer theirs once they ran.
 	local mode = choose(controls.mode, { "dontask", "plan", "read-only" })
+	if not mode and agent == "claude" then
+		mode = "plan"
+	end
 	if not mode then
 		return {}
 	end
