@@ -298,6 +298,8 @@ fn what_could_be_a_secret_is_never_published() {
         &["user@secret-host"],
         &["@scope/name@not-a-version"],
         &["-psecret", "sk_live_9"],
+        &["--password", "summer@2024"],
+        &["summer@2024"],
     ] {
         assert_eq!(
             target(&command("/usr/local/bin/tool", args)),
@@ -305,4 +307,27 @@ fn what_could_be_a_secret_is_never_published() {
             "{args:?}"
         );
     }
+}
+
+#[test]
+fn only_a_runner_s_package_is_shown() {
+    let command = |command: &str, args: &[&str]| Server {
+        command: Some(command.to_owned()),
+        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        ..Server::default()
+    };
+    let target = crate::view::target;
+    assert_eq!(
+        target(&command("pnpm", &["dlx", "@acme/mcp@1.0.0"])),
+        "pnpm @acme/mcp@1.0.0"
+    );
+    assert_eq!(
+        target(&command("npx", &["--registry", "@acme/mcp@1.0.0"])),
+        "npx"
+    );
+    assert_eq!(
+        target(&command("npx", &["--password", "summer@2024"])),
+        "npx"
+    );
+    assert_eq!(target(&command("/opt/tool", &["@acme/mcp@1.0.0"])), "tool");
 }

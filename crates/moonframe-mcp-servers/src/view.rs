@@ -137,13 +137,28 @@ pub(crate) fn target(server: &Server) -> String {
         (Some(url), _) => origin(url),
         (None, Some(command)) => {
             let program = command.rsplit(['/', '\\']).next().unwrap_or(command);
-            match server.args.iter().find(|arg| package(arg)) {
+            match runs(program, &server.args) {
                 Some(package) => format!("{program} {package}"),
                 None => program.to_owned(),
             }
         },
         (None, None) => String::new(),
     }
+}
+
+/// The package a runner (`npx`, `bunx`, `uvx`, `pnpm dlx`) runs: its first
+/// word after the flags known to take no value, when that word has exactly a
+/// package's shape. Any other flag first, and nothing is shown.
+fn runs<'a>(program: &str, args: &'a [String]) -> Option<&'a str> {
+    let program = program.trim_end_matches(".cmd").trim_end_matches(".exe");
+    let mut args = args.iter().map(String::as_str);
+    match program {
+        "npx" | "bunx" | "uvx" => {},
+        "pnpm" if args.next() == Some("dlx") => {},
+        _ => return None,
+    }
+    let first = args.find(|arg| !matches!(*arg, "-y" | "--yes" | "-q" | "--quiet"))?;
+    package(first).then_some(first)
 }
 
 /// `https://user:pw@host:8080/mcp/key?x#y` → `https://host:8080`.
