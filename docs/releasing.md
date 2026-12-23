@@ -86,7 +86,8 @@ one with a process provider that needs anything but a shell: `--check` passes
 without a provider's runtime. git and any agent an app drives are the user's.
 A provider behind one optional tool can be named in `optional = ["media"]`;
 the rest of the app must work without its runtime, and its page says what
-the tool needs.
+the tool needs. An app that can't work on Windows says `windows = false`, and
+ships for macOS and Linux only.
 
 A bundle is the release's executable and the app's files, so
 `scripts/release/package-apps.sh` makes them all in seconds from what

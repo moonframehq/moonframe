@@ -112,6 +112,7 @@ return component {
 			local picked = state.picked[option.label] == true
 			table.insert(choices, ui.row {
 				class = "chat-question-choice",
+				shrink = false,
 				state = if picked then "picked" else nil,
 				gap = "small",
 				align = "center",
@@ -126,15 +127,19 @@ return component {
 		end
 		return ui.column {
 			class = "chat-question",
+			-- Short of room, what holds it scrolls: squeezed, it overlaps.
+			shrink = false,
 			ui.row {
 				gap = "small",
 				align = "center",
+				shrink = false,
 				ui.icon { name = "circle-help", size = "small", class = "chat-question-header" },
 				question.header and ui.text { question.header, size = "small", weight = "medium", class = "chat-question-header" },
 			},
 			ui.text { question.text or permission.title or "", weight = "medium", wrap = true },
-			ui.column { gap = "small", table.unpack(choices) },
+			ui.column { gap = "small", shrink = false, table.unpack(choices) },
 			ui.row {
+				shrink = false,
 				gap = "small",
 				align = "center",
 				ui.input {

@@ -54,7 +54,7 @@ fn tools() -> Value {
                     "add_edges": { "type": "array", "items": { "type": "object" } },
                     "add_groups": { "type": "array", "items": { "type": "object" } },
                     "remove_nodes": { "type": "array", "items": { "type": "string" } },
-                    "remove_edges": { "type": "array", "description": "Edge ids, or { from, to }." },
+                    "remove_edges": { "type": "array", "items": { "type": "string" }, "description": "Edge ids, or `from -> to` by node ids." },
                     "set": { "type": "object", "description": "Fields to change, by node id: { \"api\": { \"tone\": \"success\" } }." },
                 },
                 "required": ["id"],
@@ -331,6 +331,11 @@ fn error(id: Value, code: i64, message: &str) -> Value {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_list_a_tool_takes_says_what_it_holds() {
+        assert!(moonframe_providers::mcp::bare_lists(&tools()).is_empty());
+    }
 
     fn call(server: &mut Server, id: u64, tool: &str, args: Value) -> Value {
         let line = json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": tool, "arguments": args } });

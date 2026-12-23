@@ -22,6 +22,7 @@ pub(crate) mod picking;
 mod scrolling;
 mod search;
 mod selection;
+mod sized;
 mod tooltips;
 // keep-sorted end
 

@@ -40,6 +40,7 @@ mod popover;
 mod reach_end;
 mod reveal;
 mod revision_timeline;
+mod split;
 mod stack_measure;
 mod styling;
 #[cfg_attr(not(feature = "syntax"), path = "render/syntax_left_out.rs")]

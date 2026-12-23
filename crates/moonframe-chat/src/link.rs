@@ -3,14 +3,14 @@
 //! the cursor it reached, so only what it missed is sent again.
 
 use {
-    crate::{Phase, Shared, lock, send},
+    crate::{Chat, Phase, Shared, lock, own, program, send},
     herdr_chat_protocol::{
-        ClientKind, ClientMessage, Command, CommandId, EndpointId, REVISION, ServerMessage,
-        VERSION, read_frame, write_frame,
+        ClientKind, ClientMessage, Command, CommandId, EndpointId, PermissionId, REVISION,
+        ServerMessage, VERSION, read_frame, write_frame,
     },
     moonframe_providers::Handle,
     serde_json::json,
-    std::{os::unix::net::UnixStream, thread, time::Duration},
+    std::{os::unix::net::UnixStream, path::Path, thread, time::Duration},
 };
 
 /// How long a chat that dropped is tried again before it counts as ended.
@@ -28,7 +28,7 @@ pub(crate) fn attach(shared: Shared, host: Handle, id: String, endpoint: Endpoin
 }
 
 fn run(shared: &Shared, host: &Handle, id: &str, endpoint: &EndpointId) {
-    let Some(address) = herdr_chat_protocol::endpoint_address(endpoint) else {
+    let Some(address) = program::endpoint::address(endpoint) else {
         return;
     };
     let mut failures = 0;
@@ -111,6 +111,8 @@ fn session(shared: &Shared, host: &Handle, id: &str, mut stream: UnixStream) -> 
         },
         Err(_) => return false,
     }
+    // Requests answered here, while the program still shows them as open.
+    let mut answered = Vec::new();
     loop {
         let message = match read_frame::<_, ServerMessage>(&mut stream) {
             Ok(Some(message)) => message,
@@ -169,6 +171,12 @@ fn session(shared: &Shared, host: &Handle, id: &str, mut stream: UnixStream) -> 
             },
             ServerMessage::Bye { .. } => return true,
         }
+        if state.builds
+            && let Some(chat) = state.chat_mut(id)
+            && !answer_own(chat, &mut answered)
+        {
+            return false;
+        }
         if let Some(session) = state
             .chat(id)
             .and_then(|chat| chat.transcript.as_ref())
@@ -195,6 +203,32 @@ fn session(shared: &Shared, host: &Handle, id: &str, mut stream: UnixStream) -> 
         }
         state.dirty = true;
     }
+}
+
+/// Answers what the chat's agent needs no user for (see `own`), once each;
+/// false when the connection dropped. `answered` holds those still open.
+fn answer_own(chat: &mut Chat, answered: &mut Vec<PermissionId>) -> bool {
+    let (Some(transcript), Some(writer)) = (&chat.transcript, &mut chat.writer) else {
+        return true;
+    };
+    answered.retain(|id| transcript.permissions.iter().any(|asked| asked.id == *id));
+    if transcript.permissions.len() == answered.len() {
+        return true;
+    }
+    let cwd = Path::new(&chat.cwd);
+    for answer in own::answers(transcript, cwd, moonframe_providers::editable()) {
+        let Command::Answer { permission, .. } = &answer else {
+            continue;
+        };
+        if answered.contains(permission) {
+            continue;
+        }
+        answered.push(*permission);
+        if !command(writer, CommandId::random(), answer) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Sends `command` to the chat's program; false when it is not attached.

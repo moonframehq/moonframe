@@ -17,6 +17,7 @@ const APPS = [
   ["cinder","Cinder","coding-agent sessions grouped by repository"],
   ["cairn","Cairn","chat with a coding agent in your folders, with changes and a terminal"],
   ["pilot","Pilot","a desktop app for the pi coding agent"],
+  ["simple","Simple","a small chat whose agent builds the window you need beside it","Needs Sheprd and a coding agent such as Claude Code, signed in."],
   ["msgvault","msgvault","a reader for a mail, chat and calendar archive"],
   ["tidings","Tidings","a mail client in two layouts"],
   ["trellis","Trellis","a terminal multiplexer around work trees"],

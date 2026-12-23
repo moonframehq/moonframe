@@ -12,6 +12,7 @@
 //! `scroll_at`).
 
 pub(crate) mod accessibility;
+mod indent;
 mod placeholders;
 #[cfg(feature = "prose")]
 mod prose;
@@ -78,6 +79,7 @@ impl Editor {
             let state = cx.new(|cx| {
                 EditorState::new(window, cx)
                     .language(colored)
+                    .tab_size(indent::of(language))
                     .folding(false)
                     .soft_wrap(false)
             });

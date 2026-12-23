@@ -1,0 +1,10 @@
+# The projects provider (examples/projects, crates/moonframe-projects) as
+# Simple has it: no mod may commit, push or add work trees, and only the
+# project editor (mods/project-editor), whose text is what the user typed,
+# saves files. A window an agent wrote can place that editor, not drive it.
+interval = 0.25
+kind     = "native"
+
+[settings]
+editors = ["project-editor"]
+writers = []
