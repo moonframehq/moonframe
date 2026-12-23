@@ -14,7 +14,7 @@ const LONGEST_KEY: usize = 512;
 impl Build for Map {
     const KEYS: &'static [&'static [&'static str]] = &[TYPE, LOOK, &[
         "provider", "key", "center", "zoom", "pins", "routes", "move", "select", "routed", "to",
-        "width", "height", "grow", "glide", "bearing",
+        "width", "height", "grow", "glide", "bearing", "locate",
     ]];
 
     fn build(_: Element, fields: &Fields, _: &mut Tree<'_>) -> Result<Self, Error> {
@@ -74,6 +74,7 @@ impl Build for Map {
             moved: fields.get("move")?,
             select: fields.get("select")?,
             routed: fields.get("routed")?,
+            locate: fields.get("locate")?,
             to: fields.get("to")?,
             width: fields.number("width", PIXELS)?,
             height: fields.number("height", PIXELS)?,

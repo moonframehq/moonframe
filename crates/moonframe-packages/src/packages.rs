@@ -328,6 +328,7 @@ const GATE_KEYS: &[&str] = &[
     "accounts",
     "allow",
     "askers",
+    "components",
     "editors",
     "files",
     "folders",
@@ -341,6 +342,11 @@ const GATE_KEYS: &[&str] = &[
     "writers",
     // keep-sorted end
 ];
+
+/// The key that names components and the mods that draw them, as
+/// `<mod>/<component>` (location's): listed as the mod, whose name may end
+/// in `*`, and as `components/<component>`.
+const COMPONENTS: &str = "components";
 
 const GATED: &[(&str, &str, &[&str])] = &[
     // keep-sorted start
@@ -378,6 +384,11 @@ const GATED: &[(&str, &str, &[&str])] = &[
         "gitlab",
         include_str!("../../../app/providers/gitlab/provider.toml"),
         &["accounts"],
+    ),
+    (
+        "location",
+        include_str!("../../../examples/simple/providers/location/provider.toml"),
+        &["components"],
     ),
     (
         "speech",
@@ -451,12 +462,17 @@ pub fn writers_over(user: &Path, shipped: &[PathBuf]) -> Vec<String> {
             });
             Some(
                 keys.iter()
-                    .filter_map(move |key| settings.get(*key).cloned())
-                    .chain(grants),
+                    .filter_map(move |key| Some((*key, settings.get(*key).cloned()?)))
+                    .chain(grants.map(|grants| ("grants", grants))),
             )
         })
         .flatten()
-        .flat_map(|value| match value {
+        .flat_map(|(key, value)| match value {
+            toml::Value::Array(names) if key == COMPONENTS => names
+                .iter()
+                .filter_map(|name| name.as_str()?.split_once('/'))
+                .flat_map(|(owner, name)| [owner.to_owned(), format!("{COMPONENTS}/{name}")])
+                .collect(),
             // A list of mod names, or a table keyed by them (acp's `allow`).
             toml::Value::Array(names) => names
                 .iter()

@@ -3561,6 +3561,10 @@ export type MapProps = {
 	-- Sent once a `via` route's way along streets is known, with `route`
 	-- (its index, from 1), `seconds` and `meters` added.
 	routed: any?,
+	-- Draws a "Go to My Location" button under the zoom buttons, sent with
+	-- the map's `zoom` added on a click. The mod finds the place (a provider
+	-- does) and answers with `center`.
+	locate: any?,
 	to: string?,
 	width: number?,
 	height: number?,
@@ -5444,6 +5448,10 @@ export type Component<Props> = {
 	-- Sends `to = "parent"` reach the module that drew it.
 	update: ((state: any, msg: any, props: Props) -> ...any)?,
 	subscribe: { string }?,
+	-- With `update`: only its own controls, the module that draws it, what
+	-- it draws, the app, providers and topics may message it. For one a
+	-- provider trusts, as what drives it would borrow its rights.
+	guarded: boolean?,
 	tab: TabEntry?,
 }
 

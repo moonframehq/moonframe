@@ -948,6 +948,9 @@ return component {
 - Clicks inside an instance go to its own `update`.
 - `to = "parent"` reaches the module that drew it; that module reaches it
   as `to = "<component>#<id>"` (`"tabbed#main"`).
+- `guarded = true` lets only its own controls, the module that draws it,
+  what it draws, the app, providers and topics message it: for one a
+  provider trusts, since what drives it would borrow its rights.
 - An instance not drawn (a hidden tab) is dropped from memory; its saved
   state brings it back where it was when it is drawn again.
 - Ids are plain (`a-z A-Z 0-9 - _`); at most 256 instances are drawn at
