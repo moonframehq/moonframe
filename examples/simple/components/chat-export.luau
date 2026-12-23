@@ -1,11 +1,9 @@
--- The debug button beside a chat's name, and its panel: what should have
+-- The debug export of a chat, a panel under its share button: what should have
 -- gone better, in the user's words, and the whole chat in a zip for finding
 -- out why. It is not a copy to open again: that is a `.simple` file
 -- (crates/moonframe-chat/src/copy.rs). The `chat` provider writes it
 -- (crates/moonframe-chat/src/export.rs); nothing leaves the machine but by
 -- what the user picks next.
-
-local icon_button = use "icon-button"
 
 type Props = { chat: string, title: string?, mac: boolean?, hidden: boolean? }
 
@@ -125,7 +123,7 @@ return component {
 					focus = true,
 				},
 				ui.text {
-					"For finding out what went wrong. Simple can't open it again. The zip holds the whole chat: commands and their output, the window's code, pictures and files. Known keys and your home path are hidden, but look before you send it.",
+					"For finding out what went wrong. Simple can't open it again: send a copy for that. The zip holds the whole chat: commands and their output, the window's code, pictures and files. Known keys and your home path are hidden, but look before you send it.",
 					size = "small",
 					tone = "muted",
 					wrap = true,
@@ -146,7 +144,8 @@ return component {
 					ui.button { "Save…", small = true, variant = "primary", disabled = state.busy, msg = "save" },
 				},
 			},
-			icon_button { icon = "bug", size = "small", tooltip = "Export for debugging", active = state.open, msg = "toggle" },
+			-- Opened from the share panel (components/chat-share), or by an agent.
+			ui.row { width = 0, height = 24, shrink = false },
 		}
 	end,
 }

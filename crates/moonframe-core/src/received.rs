@@ -13,7 +13,8 @@
 //! - **hear or claim**: it subscribes to nothing, takes no window-wide keys
 //!   or pastes, asks for no region or tab, and offers agents nothing
 //!   (`module/confine.rs`);
-//! - **draw**: no page, shell, file, remote picture or other mod
+//! - **draw**: no page, shell, file, remote picture or other mod, and a map only from
+//!   the app's own providers that take no key
 //!   (`node/read/confined.rs`);
 //! - **send**: only to itself, the components it drew included
 //!   ([`reaches`]), and its controls run no app command.

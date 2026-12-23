@@ -464,6 +464,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
     let mut editable = folders.editable(hints.guide, hints.check);
     crate::agent_entries::append(&mut editable, &editable_entries);
     moonframe_providers::set_editable(editable);
+    moonframe_providers::set_entries(launch.entries.clone());
     if let Some(profile) = &folders.profile {
         moonframe_providers::set_profile(profile);
     }

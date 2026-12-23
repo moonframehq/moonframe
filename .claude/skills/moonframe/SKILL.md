@@ -1519,6 +1519,11 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   `{ to = "app:text", msg = { region = "main", reply = { ask = question } } }`,
   then in `update`, `msg.ask` comes back with `msg.text` and
   `msg.selection`. Rune answers `text` only.
+- `app:window-state`, `msg` `{ mod, id?, reply }`, from the shell alone:
+  answers with `reply` plus `state`, what that mod and what it draws keep, to
+  send with a copy of the window. `id` is its mounted copy, read as last saved
+  when it is not drawn. A received mod starts from the `state.json` beside its
+  folder.
 - `app:pdf`, `msg` `{ html | html_file | url, pdf, paper?, reply? }`: a page
   made into a PDF file, as a reader saves an article (macOS, with the
   `browser` feature). The page is `html` (text, up to 1 MiB), `html_file`
