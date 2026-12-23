@@ -159,11 +159,20 @@ impl Source for Mac {
     }
 
     fn week_starts(&self) -> Weekday {
-        match NSCalendar::currentCalendar().firstWeekday() {
-            1 => Weekday::Sun,
-            7 => Weekday::Sat,
-            _ => Weekday::Mon,
-        }
+        weekday(NSCalendar::currentCalendar().firstWeekday())
+    }
+}
+
+/// The system's days: Sunday is 1. Any may start the user's week.
+fn weekday(number: usize) -> Weekday {
+    match number {
+        1 => Weekday::Sun,
+        3 => Weekday::Tue,
+        4 => Weekday::Wed,
+        5 => Weekday::Thu,
+        6 => Weekday::Fri,
+        7 => Weekday::Sat,
+        _ => Weekday::Mon,
     }
 }
 
@@ -266,4 +275,18 @@ fn hex(color: &CGColor) -> Option<String> {
         byte(parts[1]),
         byte(parts[2])
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_week_may_start_on_any_day() {
+        let mut day = Weekday::Sun;
+        for number in 1..=7 {
+            assert_eq!(weekday(number), day);
+            day = day.succ();
+        }
+    }
 }
