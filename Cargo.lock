@@ -9220,6 +9220,7 @@ dependencies = [
  "flate2",
  "fontdb 0.24.0",
  "fs2",
+ "gpui_platform_apple",
  "image",
  "kuchikiki",
  "linkify",

@@ -1,4 +1,6 @@
 //! Present Moonframe's installed application menus in the Linux title bar.
+#[cfg(all(test, feature = "capture"))]
+mod bench;
 mod panel;
 
 use moonframe::{Data, HostView, gpui_kit::*};
