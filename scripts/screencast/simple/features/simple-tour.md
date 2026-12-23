@@ -81,4 +81,4 @@ en: Add an MCP server, and your chats can use its tools.
 en: Export a chat with its files and UI, to share it with someone.
 
 ## 27
-en: Simple works with your own agents, and builds the UI each request needs.
+en: Go back to any chat, and carry on where you left it.

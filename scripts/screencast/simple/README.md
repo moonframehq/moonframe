@@ -8,6 +8,7 @@ each take is the same and needs no model; say so where the film is published.
 | --- | --- |
 | `features/simple-tour.md` | The narration, a sentence per scene. Edit the words here. |
 | `features/simple-tour.json` | What happens in each scene, and how long it lasts (`hold`). |
+| `features/closing.txt` | What is said over the closing screen. |
 | `peer.py`, `windows/`, `site/` | The scripted agent, the windows it writes, the bakery's page. |
 | `prepare.sh` | Makes a virtual Mac ready. |
 | `make.sh` | Records, voices and adds the closing screen. |
@@ -34,6 +35,8 @@ does; it says which one is too long.
 - Clicks are in the screenshot's pixels and drags in points (half of them).
   They hold for this display size, menu bar and Dock: after a change to
   Simple's layout, look at a screenshot of each scene before recording.
+- The closing screen's grid is made of scenes of the film (`GRID` in `close.py`).
+  After adding or removing a scene, change its numbers.
 - A locked virtual Mac films its lock screen. Its display must stay awake:
   `prepare.sh` starts `caffeinate`, which ends when the Mac restarts.
 - On a busy computer scenes run longer than their `hold`, and leave pauses.
