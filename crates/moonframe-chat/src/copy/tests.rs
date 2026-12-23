@@ -195,6 +195,56 @@ fn a_copy_holds_what_was_said_and_the_window_and_nothing_else() {
     );
 }
 
+#[test]
+fn a_file_named_as_a_key_stays_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("components")).unwrap();
+    fs::write(dir.path().join("main.luau"), "return {}").unwrap();
+    let name = "components/ghp_0123456789abcdef.luau";
+    fs::write(dir.path().join(name), "return {}").unwrap();
+    let transcript = transcript(&[]);
+    let (copy, left_out) = Source {
+        window: Some(dir.path()),
+        ..source(&transcript)
+    }
+    .copy()
+    .unwrap();
+    assert!(copy.has_window());
+    assert_eq!(copy.files.len(), 1);
+    assert_eq!(left_out, [format!("window/{name}")]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_read_is_said_to_stay_behind() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let window = dir.path().join("window");
+    let components = window.join("components");
+    fs::create_dir_all(&components).unwrap();
+    fs::write(window.join("main.luau"), "return {}").unwrap();
+    let transcript = transcript(&[]);
+    for (closed, expected) in [
+        (&components, "window/components"),
+        (&window, "window/main.luau"),
+    ] {
+        fs::set_permissions(closed, fs::Permissions::from_mode(0o000)).unwrap();
+        // Nothing is closed to root.
+        let open = fs::read_dir(closed).is_ok();
+        let (_, left_out) = Source {
+            window: Some(&window),
+            ..source(&transcript)
+        }
+        .copy()
+        .unwrap();
+        fs::set_permissions(closed, fs::Permissions::from_mode(0o700)).unwrap();
+        if !open {
+            assert_eq!(left_out, [expected]);
+        }
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_link_in_the_window_is_not_followed() {

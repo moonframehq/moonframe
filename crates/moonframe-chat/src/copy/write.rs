@@ -13,7 +13,7 @@ use {
     std::{
         collections::BTreeMap,
         fs,
-        io::{Cursor, Write as _},
+        io::{self, Cursor, Write as _},
         path::Path,
     },
     zip::{ZipWriter, write::SimpleFileOptions},
@@ -134,23 +134,27 @@ impl Files<'_> {
     /// Adds the files of the window in `folder`. One with no `main.luau` is
     /// no window, and nothing of it is sent.
     fn window(&mut self, folder: &Path) {
-        if !folder.join("main.luau").is_file() {
+        let main = folder.join("main.luau");
+        if let Err(error) = main.symlink_metadata()
+            && error.kind() == io::ErrorKind::NotFound
+        {
             return;
         }
         // First, so that nothing else takes its room.
-        self.file(MAIN, &folder.join("main.luau"));
+        self.file(MAIN, &main);
         if self.kept.contains_key(MAIN) {
             self.folder(WINDOW, folder, true);
         }
     }
 
-    /// Adds the files in `folder`: none hidden, and no link followed.
+    /// Adds the files in `folder`: none hidden, and no link followed. One that
+    /// cannot be read whole stays behind whole.
     fn folder(&mut self, name: &str, folder: &Path, deeper: bool) {
-        let mut found: Vec<_> = fs::read_dir(folder)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .collect();
+        let read = fs::read_dir(folder).and_then(Iterator::collect::<io::Result<Vec<_>>>);
+        let Ok(mut found) = read else {
+            self.left_out.push(name.to_owned());
+            return;
+        };
         found.sort_by_key(fs::DirEntry::file_name);
         for entry in found {
             let file = entry.file_name().to_string_lossy().into_owned();
@@ -170,6 +174,8 @@ impl Files<'_> {
     fn file(&mut self, name: &str, path: &Path) {
         // Looked at first, so that nothing large is read for nothing.
         let read = Kind::of(name)
+            // The other files name it, so it cannot be sent as another.
+            .filter(|_| clean::text(name, self.home) == name)
             .filter(|kind| {
                 path.symlink_metadata()
                     .is_ok_and(|found| found.is_file() && found.len() <= kind.limit())
@@ -287,7 +293,7 @@ fn without_files(text: &str, files: usize) -> (String, Vec<String>) {
 }
 
 /// `copy` as a zip.
-pub(super) fn zip(copy: &Copy) -> std::io::Result<Vec<u8>> {
+pub(super) fn zip(copy: &Copy) -> io::Result<Vec<u8>> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     for (name, bytes) in copy.all()? {
         zip.start_file(name, SimpleFileOptions::default())?;
