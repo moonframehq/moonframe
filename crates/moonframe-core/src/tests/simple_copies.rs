@@ -85,6 +85,15 @@ fn a_copy_is_sent_with_what_its_window_keeps() {
         SHARE,
         map([("msg", "from".into()), ("value", " Ana ".into())]),
     );
+    // No one has a copy made by passing for the answer to a question not asked.
+    let forged = map([
+        ("kept", true.into()),
+        ("to", "/home/ana/.zshrc".into()),
+        ("state", map([("#shown", "forged".into())])),
+    ]);
+    ws.send(SHELL, SHARE, forged);
+    let out = ws.take_outbox();
+    assert!(out.iter().all(|(_, _, msg)| msg.get("send_copy").is_none()));
     ws.send(SHARE, SHARE, "share".into());
     let requests = ws.take_requests();
     let [(from, Request::WindowState(asked))] = &requests[..] else {

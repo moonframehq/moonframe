@@ -42,10 +42,14 @@ impl MoonframeApp {
                 (None, Some(open)) => open.await.ok().and_then(Result::ok).flatten(),
                 (None, None) => None,
             };
-            if pick.kind != PickKind::Save
-                && let Some(paths) = &picked
-            {
-                crate::render::images::grant(&from, paths);
+            match (&picked, pick.kind) {
+                (Some(paths), PickKind::Save) => {
+                    for path in paths {
+                        moonframe_providers::allow_save(&from, path);
+                    }
+                },
+                (Some(paths), _) => crate::render::images::grant(&from, paths),
+                (None, _) => {},
             }
             let answer = pick.answer(picked);
             let _ = this.update(cx, |app, cx| app.deliver(&from, answer, cx));

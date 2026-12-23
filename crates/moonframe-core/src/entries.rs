@@ -3,6 +3,7 @@
 mod check;
 mod files;
 mod scenarios;
+mod sent;
 mod typecheck;
 mod views;
 
@@ -52,6 +53,8 @@ pub struct Entry {
     pub path: PathBuf,
     pub root: PathBuf,
     pub policy: RootPolicy,
+    /// What a received mod's window starts from.
+    pub(crate) sent: sent::Sent,
 }
 
 /// The namespace of a mod opened from a folder in a window with scratch
@@ -180,6 +183,7 @@ impl Entries {
                 path,
                 root,
                 policy,
+                sent: sent::Sent::default(),
             });
             registry.changed.clone()
         };
@@ -199,7 +203,8 @@ impl Entries {
     /// Adds the mod in `path`, which someone else sent, as `received:<id>`:
     /// its mod alone, confined, and no provider it ships ever runs. Its
     /// state is saved as any mod's, and starts as the `state.json` beside
-    /// `path` says ([`crate::Workspace::window_state`]). Its name, or why not.
+    /// `path` says ([`crate::Workspace::window_state`]). That is read here,
+    /// so call it off the window's thread. Its name, or why not.
     pub fn add_received(&self, id: &str, path: impl Into<PathBuf>) -> Result<String, String> {
         self.add_alone(RECEIVED, id, path.into())
     }
@@ -212,6 +217,11 @@ impl Entries {
         }
         let path = std::path::absolute(path).map_err(|e| e.to_string())?;
         let name = format!("{namespace}:{id}");
+        let sent = if namespace == RECEIVED {
+            sent::beside(&path)
+        } else {
+            sent::Sent::default()
+        };
         let changed = {
             let mut registry = self
                 .0
@@ -224,6 +234,7 @@ impl Entries {
                 root: path.clone(),
                 path,
                 policy: RootPolicy::default(),
+                sent,
             });
             registry.changed.clone()
         };

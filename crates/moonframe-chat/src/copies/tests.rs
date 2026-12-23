@@ -51,11 +51,12 @@ fn a_copy_sent_opens_and_stays_until_it_is_deleted() {
     };
 
     let to = dir.path().join("trip");
-    ask(
-        "send_copy",
-        json!({ "send_copy": "a", "title": "Trip", "from": "Ana", "to": to }),
-    )
-    .unwrap();
+    let send = json!({ "send_copy": "a", "title": "Trip", "from": "Ana", "to": to });
+    // Only where the user said, and once.
+    assert!(ask("send_copy", send.clone()).is_err());
+    moonframe_providers::allow_save("shell/x#1", &to);
+    ask("send_copy", send.clone()).unwrap();
+    assert!(ask("send_copy", send).is_err());
     let sent = answered(&seen, "send_copy");
     assert_eq!(sent["ok"], true, "{sent}");
     let path = sent["path"].as_str().unwrap().to_owned();
@@ -134,4 +135,86 @@ fn another_mods_chat_and_what_is_no_copy_are_refused() {
     let answer = answered(&seen, "open_copy");
     assert_eq!(answer["ok"], false);
     assert!(!dir.path().join("kept").exists());
+}
+
+/// `count` copies as they are kept, `c0` and on, one message each.
+fn kept(folder: &Path, count: usize) {
+    for at in 0..count {
+        let folder = folder.join(format!("c{at}"));
+        fs::create_dir_all(&folder).unwrap();
+        let record = json!({ "title": "Trip", "created": 1, "opened": at, "window": false });
+        fs::write(folder.join(RECORD), record.to_string()).unwrap();
+        let said = json!([{ "who": "user", "text": format!("Said in {at}") }]);
+        fs::write(folder.join("chat.json"), said.to_string()).unwrap();
+    }
+}
+
+#[test]
+fn each_window_keeps_the_words_of_the_copy_it_shows() {
+    let dir = tempfile::tempdir().unwrap();
+    kept(dir.path(), 5);
+    let mut copies = Copies::restore(Some(dir.path().to_owned()), None);
+    let view = |window: u64| (Origin::from(Some(window)), "shell".to_owned());
+    let words = |copies: &Copies| -> Vec<String> {
+        let shared = copies.shared();
+        let mut ids: Vec<String> = shared
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|copy| copy.get("messages").is_some())
+            .map(|copy| copy["id"].as_str().unwrap().to_owned())
+            .collect();
+        ids.sort();
+        ids
+    };
+    for window in 0..4 {
+        copies.show(view(window), &format!("c{window}")).unwrap();
+    }
+    assert_eq!(words(&copies), ["c0", "c1", "c2", "c3"]);
+    // Another in its place, one shown twice, and a window that closes.
+    copies.show(view(0), "c4").unwrap();
+    copies.show(view(1), "c2").unwrap();
+    assert_eq!(words(&copies), ["c2", "c3", "c4"]);
+    copies.closed(view(2).0);
+    copies.closed(view(3).0);
+    assert_eq!(words(&copies), ["c2", "c4"]);
+    copies.delete("c2").unwrap();
+    assert_eq!(words(&copies), ["c4"]);
+}
+
+#[test]
+fn copies_opened_at_once_stay_within_the_most_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = state(dir.path(), &Entries::default());
+    let (host, seen) = shared_tests::host("{}", dir.path());
+    let to = dir.path().join("trip.simple");
+    moonframe_providers::allow_save("shell/most", &to);
+    let send = json!({ "send_copy": "a", "to": to });
+    handle(&shared, &host, ("shell/most", "shell"), "send_copy", &send).unwrap();
+    assert_eq!(answered(&seen, "send_copy")["ok"], true);
+
+    // Two places are left, and one that cannot be opened takes none.
+    kept(&dir.path().join("kept"), MAX_KEPT - 2);
+    lock(&shared).copies = Copies::restore(Some(dir.path().join("kept")), None);
+    let bad = dir.path().join("bad.simple");
+    fs::write(&bad, "not a zip").unwrap();
+    open(&shared, &bad).unwrap_err();
+    let start = std::sync::Barrier::new(8);
+    let opened = thread::scope(|scope| {
+        let each: Vec<_> = (0..8)
+            .map(|_| {
+                scope.spawn(|| {
+                    start.wait();
+                    open(&shared, &to).is_ok()
+                })
+            })
+            .collect();
+        each.into_iter()
+            .map(|one| one.join().unwrap())
+            .filter(|ok| *ok)
+            .count()
+    });
+    assert_eq!(opened, 2);
+    let copies = &lock(&shared).copies;
+    assert_eq!((copies.kept.len(), copies.opening), (MAX_KEPT, 0));
 }

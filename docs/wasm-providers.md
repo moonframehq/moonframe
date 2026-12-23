@@ -509,14 +509,16 @@ shell mounts it as any mod (`ui.mount "received:trip"`), and it runs confined:
 - What it sends reaches only itself and the components it drew. Sends to
   `parent`, other mods, providers, topics and the app are dropped, and its
   controls run no command.
-- It draws no browser, document, terminal, image, map, video, host view,
-  `ui.luau`, region or other mod, and nothing can be dragged out of it, or
-  from the app into it. Such an element shows as a problem in its place.
+- It draws no browser, document, terminal, image, video, host view, `ui.luau`,
+  region or other mod, and nothing can be dragged out of it, or from the app
+  into it. Such an element shows as a problem in its place. A map shows when
+  it needs no key.
 - A provider in its folder never runs.
 
 It still runs on the window's thread under a mod's usual limits, and a click on
 an element with `copy` still puts text on the clipboard. The host adds it again
-at each start; its state is saved under its name.
+at each start, off the window's thread as it reads what the mod was sent with;
+its state is saved under its name.
 
 **Built-in miniapps.** A miniapp shipped inside the host binary needs no files
 on disk: embed its folder with `rust-embed` and select it with

@@ -1,31 +1,35 @@
 //! Copies of chats (see `copy`), sent to someone and opened from them:
 //! - `{ send_copy = chat, title?, from?, state?, to? }` writes one to `to`,
+//!   the file the user just named for the sender in a save panel (`app:pick`),
 //!   else into the cache `app:share` may share from, answered with its
 //!   `path` and what of the chat stayed behind (`left_out`). `state` is what
 //!   its window keeps (`app:window-state`);
 //! - `{ read_copy = path }` says what is in one before it is opened:
 //!   `title`, `from`, `created`, `messages` (how many) and `window`;
 //! - `{ open_copy = path }` keeps it, answered with its id as `copy`;
-//! - `{ show_copy = id }` shares what was said in it;
+//! - `{ show_copy = id }` shares what was said in it, until its sender shows
+//!   another or its window closes;
 //! - `{ delete_copy = id }` deletes it.
 //!
 //! `app.chat.copies` lists those opened: `{ id, title, from?, created,
 //! opened, window, messages?, earlier? }`, `messages` (`{ who, name?, text,
-//! picture? }`) for those shown last, and `earlier` how many before them are
+//! picture? }`) for those shown, and `earlier` how many before them are
 //! left out. Their windows are the mods `received:<id>`, which run confined.
 //! Each is a folder beside the chats' records, `<profile>.copies/<id>`.
 
 use {
     crate::{
         Shared,
+        auto::View,
         copy::{Copy, Message, Source},
         export, lock, now_ms, place, send,
     },
     moonframe_core::entries::{Entries, RECEIVED},
-    moonframe_providers::Handle,
+    moonframe_providers::{Handle, native::Origin},
     serde::{Deserialize, Serialize},
     serde_json::{Value, json},
     std::{
+        collections::BTreeMap,
         fs,
         path::{Path, PathBuf},
         sync::atomic::{AtomicU64, Ordering},
@@ -40,9 +44,7 @@ const EXTENSION: &str = "simple";
 const RECORD: &str = "opened.json";
 /// The most copies kept: one more is refused, as none goes by itself.
 const MAX_KEPT: usize = 200;
-/// The copies whose words are shared, those shown last; of each, the last
-/// messages, and the bytes of all their text.
-const MAX_SHOWN: usize = 2;
+/// Of each copy shown, the last messages, and the bytes of all their text.
 const MAX_MESSAGES: usize = 200;
 const MAX_TEXT: usize = 128 << 10;
 /// The names of what stayed behind that an answer lists.
@@ -54,7 +56,10 @@ pub(crate) struct Copies {
     entries: Option<Entries>,
     /// Newest first.
     kept: Vec<Kept>,
-    /// The last shown first.
+    /// How many more are being unpacked: each has its place in `MAX_KEPT`.
+    opening: usize,
+    /// The copy each view shows, and what was said in those.
+    views: BTreeMap<View, String>,
     shown: Vec<Shown>,
 }
 
@@ -74,6 +79,17 @@ struct Shown {
     id: String,
     messages: Value,
     earlier: usize,
+}
+
+impl Kept {
+    /// Adds its window, in `folder` with all copies, to the app, confined.
+    fn host(&self, folder: &Path, entries: &Entries) {
+        if self.window
+            && let Err(error) = entries.add_received(&self.id, folder.join(&self.id).join("window"))
+        {
+            tracing::warn!("chat: the window of a copy is not shown: {error}");
+        }
+    }
 }
 
 impl Copies {
@@ -96,24 +112,14 @@ impl Copies {
             folder,
             entries,
             kept,
-            shown: Vec::new(),
+            ..Self::default()
         };
-        for kept in &copies.kept {
-            copies.host(kept);
+        if let (Some(folder), Some(entries)) = (&copies.folder, &copies.entries) {
+            for kept in &copies.kept {
+                kept.host(folder, entries);
+            }
         }
         copies
-    }
-
-    /// Adds the window of `kept` to the app, confined.
-    fn host(&self, kept: &Kept) {
-        let (Some(folder), Some(entries)) = (&self.folder, &self.entries) else {
-            return;
-        };
-        if kept.window
-            && let Err(error) = entries.add_received(&kept.id, folder.join(&kept.id).join("window"))
-        {
-            tracing::warn!("chat: the window of a copy is not shown: {error}");
-        }
     }
 
     /// `app.chat.copies`.
@@ -134,12 +140,31 @@ impl Copies {
             .collect()
     }
 
-    fn show(&mut self, id: &str) -> Result<Option<Value>, String> {
-        if let Some(at) = self.shown.iter().position(|shown| shown.id == id) {
-            let shown = self.shown.remove(at);
-            self.shown.insert(0, shown);
-            return Ok(None);
+    fn show(&mut self, view: View, id: &str) -> Result<Option<Value>, String> {
+        if !self.shown.iter().any(|shown| shown.id == id) {
+            let shown = self.said(id)?;
+            self.shown.push(shown);
         }
+        self.views.insert(view, id.to_owned());
+        self.unshow();
+        Ok(None)
+    }
+
+    /// The window `origin` closed, and shows nothing more.
+    pub(crate) fn closed(&mut self, origin: Origin) {
+        self.views.retain(|(window, _), _| *window != origin);
+        self.unshow();
+    }
+
+    /// Lets go of what no view shows.
+    fn unshow(&mut self) {
+        let views = &self.views;
+        self.shown
+            .retain(|shown| views.values().any(|id| *id == shown.id));
+    }
+
+    /// What was said in the copy `id`.
+    fn said(&self, id: &str) -> Result<Shown, String> {
         let folder = self.folder_of(id)?;
         let said = fs::read(folder.join("chat.json")).map_err(|error| error.to_string())?;
         let said: Vec<Message> =
@@ -158,13 +183,11 @@ impl Copies {
             })
             .collect();
         last.reverse();
-        self.shown.insert(0, Shown {
+        Ok(Shown {
             id: id.to_owned(),
             earlier: said.len() - last.len(),
             messages: Value::Array(last),
-        });
-        self.shown.truncate(MAX_SHOWN);
-        Ok(None)
+        })
     }
 
     fn delete(&mut self, id: &str) -> Result<Option<Value>, String> {
@@ -174,7 +197,8 @@ impl Copies {
         }
         fs::remove_dir_all(&folder).map_err(|error| format!("{}: {error}", folder.display()))?;
         self.kept.retain(|kept| kept.id != id);
-        self.shown.retain(|shown| shown.id != id);
+        self.views.retain(|_, shown| shown != id);
+        self.unshow();
         Ok(None)
     }
 
@@ -201,10 +225,13 @@ pub(crate) fn handle(
     let named = message.get(action).and_then(Value::as_str);
     let named = named.ok_or_else(|| format!("`{action}` is a string"))?;
     let work: Box<dyn FnOnce(&Shared) -> Result<Value, String> + Send> = match action {
-        "show_copy" => return lock(shared).copies.show(named),
+        "show_copy" => {
+            let view = (host.origin(), from.to_owned());
+            return lock(shared).copies.show(view, named);
+        },
         "delete_copy" => return lock(shared).copies.delete(named),
         "send_copy" => {
-            let sent = Sent::of(shared, owner, named, message)?;
+            let sent = Sent::of(shared, (from, owner), named, message)?;
             Box::new(move |_| sent.write())
         },
         _ => {
@@ -252,11 +279,19 @@ struct Sent {
 }
 
 impl Sent {
-    fn of(shared: &Shared, owner: &str, id: &str, message: &Value) -> Result<Self, String> {
+    fn of(
+        shared: &Shared,
+        (from, owner): (&str, &str),
+        id: &str,
+        message: &Value,
+    ) -> Result<Self, String> {
         let text = |key: &str| message.get(key).and_then(Value::as_str);
         let title = text("title").unwrap_or_default().trim();
         let to = match text("to").map(PathBuf::from) {
             Some(to) if !to.is_absolute() => return Err("`to` is a whole path".to_owned()),
+            Some(to) if !moonframe_providers::take_save(from, &to) => {
+                return Err(export::NOT_NAMED.to_owned());
+            },
             // Without it the file would not open in the app.
             Some(to) if to.extension().is_none_or(|found| found != EXTENSION) => {
                 let mut name = to.into_os_string();
@@ -321,17 +356,36 @@ fn about(copy: &Copy) -> Value {
 /// Keeps the copy at `path`, read again whole as it may have changed since
 /// the user was told of it.
 fn open(shared: &Shared, path: &Path) -> Result<Value, String> {
-    static OPENED: AtomicU64 = AtomicU64::new(0);
     let copy = Copy::read(path)?;
-    let folder = {
-        let copies = &lock(shared).copies;
-        if copies.kept.len() >= MAX_KEPT {
+    let (folder, entries) = {
+        let copies = &mut lock(shared).copies;
+        // Its place is taken now: others may be opening too.
+        if copies.kept.len() + copies.opening >= MAX_KEPT {
             return Err(format!(
                 "{MAX_KEPT} copies are kept already: delete one first"
             ));
         }
-        copies.folder.clone().ok_or("this app keeps no copies")?
+        let folder = copies.folder.clone().ok_or("this app keeps no copies")?;
+        copies.opening += 1;
+        (folder, copies.entries.clone())
     };
+    let kept = keep(&copy, &folder);
+    if let (Ok(kept), Some(entries)) = (&kept, &entries) {
+        kept.host(&folder, entries);
+    }
+    let mut state = lock(shared);
+    state.copies.opening -= 1;
+    let kept = kept?;
+    let mut answer = about(&copy);
+    answer["copy"] = json!(kept.id);
+    state.copies.kept.insert(0, kept);
+    state.dirty = true;
+    Ok(answer)
+}
+
+/// Unpacks `copy` into a folder of its own in `folder`.
+fn keep(copy: &Copy, folder: &Path) -> Result<Kept, String> {
+    static OPENED: AtomicU64 = AtomicU64::new(0);
     let opened = now_ms();
     let kept = Kept {
         id: format!("{opened:x}-{:x}", OPENED.fetch_add(1, Ordering::Relaxed)),
@@ -343,7 +397,7 @@ fn open(shared: &Shared, path: &Path) -> Result<Value, String> {
     };
     let own = folder.join(&kept.id);
     let failed = |error: std::io::Error| format!("{}: {error}", own.display());
-    fs::create_dir_all(&folder).map_err(failed)?;
+    fs::create_dir_all(folder).map_err(failed)?;
     copy.unpack(&own).map_err(failed)?;
     // Last: a folder without it is no copy.
     let record = serde_json::to_vec(&kept).map_err(|error| error.to_string())?;
@@ -351,13 +405,7 @@ fn open(shared: &Shared, path: &Path) -> Result<Value, String> {
         let _ = fs::remove_dir_all(&own);
         return Err(failed(error));
     }
-    let mut answer = about(&copy);
-    answer["copy"] = json!(kept.id);
-    let mut state = lock(shared);
-    state.copies.host(&kept);
-    state.copies.kept.insert(0, kept);
-    state.dirty = true;
-    Ok(answer)
+    Ok(kept)
 }
 
 #[cfg(test)]

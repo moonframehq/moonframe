@@ -307,6 +307,7 @@ impl Chats {
                 .autos
                 .holds
                 .retain(|(_, (origin, _))| *origin != view.0);
+            state.copies.closed(view.0);
             return true;
         }
         let Some(held) = message.get("auto_hold").and_then(Value::as_bool) else {

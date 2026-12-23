@@ -47,6 +47,9 @@ const MAX_NOTE: usize = 16 << 10;
 /// The longest name of a file made for sharing, in characters.
 const MAX_NAME: usize = 60;
 
+/// Why a file is not written where a message says.
+pub(crate) const NOT_NAMED: &str = "`to` is a file the user named in a save panel (`app:pick`)";
+
 /// What an export is made from, copied so the chats are not held up.
 struct Source {
     agent: String,
@@ -84,6 +87,7 @@ pub(crate) fn start(
     };
     let to = match text("to").map(PathBuf::from) {
         Some(to) if !to.is_absolute() => return Err("`to` is a whole path".to_owned()),
+        Some(to) if !moonframe_providers::take_save(from, &to) => return Err(NOT_NAMED.to_owned()),
         Some(to) => to,
         None => moonframe_packages::paths::shared()
             .join("chats")

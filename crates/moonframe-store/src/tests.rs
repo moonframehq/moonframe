@@ -50,6 +50,24 @@ fn state_saves_and_reads_back() {
 }
 
 #[test]
+fn states_are_listed_by_what_their_keys_start_with() {
+    let store = Store::in_memory().unwrap();
+    for key in [
+        "mod:list",
+        "mod:list#a",
+        "mod:list#a/b_%#c",
+        "mod:lis",
+        "mod:lost",
+    ] {
+        store.save_state(key, &sample());
+    }
+    store.flush();
+    let found: Vec<String> = store.states("mod:list").into_keys().collect();
+    assert_eq!(found, ["mod:list", "mod:list#a", "mod:list#a/b_%#c"]);
+    assert_eq!(store.states("mod:list#a/")["mod:list#a/b_%#c"], sample());
+}
+
+#[test]
 fn topics_save_and_list() {
     let store = Store::in_memory().unwrap();
     store.save_topic("tabs/main", &sample());

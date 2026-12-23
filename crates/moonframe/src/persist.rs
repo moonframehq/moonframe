@@ -202,6 +202,20 @@ impl Persist for CorePersist {
         kept.or_else(|| self.sqlite.as_ref()?.state(key))
     }
 
+    fn states(&self, prefix: &str) -> BTreeMap<String, Data> {
+        let sqlite = self.sqlite.as_ref();
+        let mut states = sqlite.map_or_else(BTreeMap::new, |sqlite| sqlite.states(prefix));
+        if let Ok(document) = self.document.lock() {
+            let newer = document.state.iter();
+            states.extend(
+                newer
+                    .filter(|(key, _)| key.starts_with(prefix))
+                    .map(|(key, value)| (key.clone(), value.clone())),
+            );
+        }
+        states
+    }
+
     fn save_state(&self, key: &str, value: &Data) {
         self.change(|document| {
             document.state.insert(key.to_owned(), value.clone());
@@ -285,5 +299,10 @@ mod tests {
         let core = CorePersist::open(Arc::new(Memory::default()), Some(sqlite)).unwrap();
         assert_eq!(core.state("mod:shell"), Some(Data::Bool(true)));
         assert_eq!(core.topics()["tabs/main"], Data::Number(1.0));
+        // Both are listed, what herdr-core has over what SQLite kept.
+        core.save_state("mod:shell/a#b", &Data::Bool(false));
+        assert_eq!(core.states("mod:shell").len(), 2);
+        core.save_state("mod:shell", &Data::Bool(false));
+        assert_eq!(core.states("mod:shell")["mod:shell"], Data::Bool(false));
     }
 }

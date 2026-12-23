@@ -12,6 +12,9 @@ type State = {
 	-- The name it is sent under.
 	from: string,
 	busy: boolean,
+	-- The copy to make once what its window keeps is known: `to` a file the
+	-- user named, or for the share menu.
+	making: { to: string? }?,
 	saved: string?,
 	-- What of the chat is not in the one just made.
 	left_out: { string },
@@ -31,8 +34,8 @@ local function clear(state: State)
 	state.problem = nil
 end
 
--- Writes the copy, once what its window keeps is known: `to` a file the user
--- named, or for the share menu.
+-- Writes the copy. The provider takes no `to` the user did not name in the
+-- save panel, whoever sent this component the message with it.
 local function send(props: Props, state: State, to: string?, kept: any): { any }
 	local from = string.match(state.from, "^%s*(.-)%s*$")
 	return { { to = "provider:chat", msg = {
@@ -49,7 +52,8 @@ local function make(props: Props, state: State, to: string?): { any }
 	clear(state)
 	state.busy = true
 	if props.mod then
-		return { { to = "app:window-state", msg = { mod = props.mod, id = "shown", reply = { kept = true, to = to } } } }
+		state.making = { to = to }
+		return { { to = "app:window-state", msg = { mod = props.mod, id = "shown", reply = { kept = true } } } }
 	end
 	return send(props, state, to, nil)
 end
@@ -104,7 +108,12 @@ return component {
 				return state, make(props, state, msg.path)
 			end
 		elseif msg.kept then
-			return state, send(props, state, msg.to, msg.state)
+			local making = state.making
+			if not making then
+				return nil, nil
+			end
+			state.making = nil
+			return state, send(props, state, making.to, msg.state)
 		elseif msg.action == "send_copy" then
 			state.busy = false
 			if not msg.ok then

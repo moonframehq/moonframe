@@ -9,6 +9,8 @@ use {crate::Data, std::collections::BTreeMap};
 pub trait Persist {
     /// The state saved at `key`, such as `mod:explorer`.
     fn state(&self, key: &str) -> Option<Data>;
+    /// Every state whose key starts with `prefix`, by key.
+    fn states(&self, prefix: &str) -> BTreeMap<String, Data>;
     fn save_state(&self, key: &str, value: &Data);
     /// Every topic's last value.
     fn topics(&self) -> BTreeMap<String, Data>;

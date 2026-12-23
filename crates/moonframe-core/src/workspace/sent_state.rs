@@ -3,16 +3,12 @@
 //! `#shown/trip-map#trip`; empty for the mod itself) to its state, the same
 //! on both sides whatever the mod is called.
 
-use {super::*, crate::entries::RECEIVED, std::io::Read as _};
-
-/// The file beside a received mod's folder that holds it.
-const FILE: &str = "state.json";
-/// The largest one read.
-const MOST: u64 = 1 << 20;
+use {super::*, crate::entries::RECEIVED};
 
 impl Workspace {
-    /// What `name` and what it draws keep, by part. The copy `id` counts as
-    /// it was last saved when it is not drawn. `None` when nothing is kept.
+    /// What `name`, its copy `id` and what they draw keep, by part. What is
+    /// not drawn now, the copy or a panel closed in it, counts as it was last
+    /// saved. `None` when nothing is kept.
     pub fn window_state(&self, name: &str, id: Option<&str>) -> Option<Data> {
         let part = |key: &str| {
             let rest = key.strip_prefix(name)?;
@@ -27,13 +23,26 @@ impl Workspace {
             .chain(drawn)
             .filter_map(|(key, slot)| Some((part(key)?, slot.state()?.ok()?)))
             .collect();
-        if let Some(id) = id {
-            let copy = format!("#{id}");
-            if !states.contains_key(&copy)
-                && let Some(saved) = self.restore(&format!("{name}{copy}"))
-            {
-                states.insert(copy, saved);
+        let copy = id.map(|id| format!("#{id}"));
+        if let Some(persist) = self.persist.as_ref().filter(|_| !scratch(name)) {
+            let own = |part: &str| {
+                let rest = copy.as_deref().and_then(|copy| part.strip_prefix(copy));
+                rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+                    || part.is_empty()
+                    || part.starts_with('/')
+            };
+            let all = state_key(name);
+            for (key, saved) in persist.states(&all) {
+                if let Some(part) = key.strip_prefix(&all).filter(|part| own(part)) {
+                    states.entry(part.to_owned()).or_insert(saved);
+                }
             }
+        }
+        if let Some(copy) = copy
+            && !states.contains_key(&copy)
+            && let Some(sent) = self.sent_state(&format!("{name}{copy}"))
+        {
+            states.insert(copy, sent);
         }
         states.retain(|_, state| *state != Data::Nil);
         (!states.is_empty()).then_some(Data::Map(states))
@@ -44,16 +53,8 @@ impl Workspace {
         let id = module.strip_prefix(RECEIVED)?.strip_prefix(':')?;
         let end = id.find(['#', '/']).unwrap_or(id.len());
         let (name, part) = module.split_at(RECEIVED.len() + 1 + end);
-        let folder = &self.roots.external_entries().get(name)?.path;
-        let mut text = String::new();
-        std::fs::File::open(folder.parent()?.join(FILE))
-            .ok()?
-            .take(MOST)
-            .read_to_string(&mut text)
-            .ok()?;
-        let mut states: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(&text).ok()?;
-        states.remove(part).map(data)
+        let entry = self.roots.external_entries().get(name)?;
+        entry.sent.get(part).cloned().map(data)
     }
 }
 

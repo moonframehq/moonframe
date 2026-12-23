@@ -65,6 +65,11 @@ impl Readers {
             .flatten()
     }
 
+    pub(crate) fn states(&self, prefix: &str) -> BTreeMap<String, Data> {
+        self.with_connection(|connection| read_states(connection, prefix))
+            .unwrap_or_default()
+    }
+
     pub(crate) fn topics(&self) -> BTreeMap<String, Data> {
         self.with_connection(read_topics).unwrap_or_default()
     }
@@ -157,6 +162,30 @@ fn read_one(connection: &Connection, table: Table, key: &str) -> Option<Data> {
         .inspect_err(|error| tracing::warn!("cannot read {key}: {error}"))
         .ok()??;
     json::from_text(&text)
+}
+
+/// The rows from `prefix` up to the last key it starts, by the table's index.
+fn read_states(connection: &Connection, prefix: &str) -> BTreeMap<String, Data> {
+    let end = format!("{prefix}{}", char::MAX);
+    let rows = connection
+        .prepare_cached("SELECT key, value FROM state WHERE key >= ?1 AND key < ?2")
+        .and_then(|mut statement| {
+            statement
+                .query_map([prefix, &end], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()
+        });
+    match rows {
+        Ok(rows) => rows
+            .into_iter()
+            .filter_map(|(key, text)| Some((key, json::from_text(&text)?)))
+            .collect(),
+        Err(error) => {
+            tracing::warn!("cannot read the states of {prefix}: {error}");
+            BTreeMap::new()
+        },
+    }
 }
 
 fn read_topics(connection: &Connection) -> BTreeMap<String, Data> {
