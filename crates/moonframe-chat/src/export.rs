@@ -21,7 +21,7 @@ mod session;
 // keep-sorted end
 
 use {
-    crate::{Chat, Shared, lock, send},
+    crate::{Chat, Shared, lock, send_to},
     base64::Engine as _,
     herdr_chat_protocol::{ATTACHED, EntryKind, Transcript},
     moonframe_providers::Handle,
@@ -103,6 +103,7 @@ pub(crate) fn start(
         .get("id")
         .cloned()
         .unwrap_or_else(|| json!("export"));
+    let origin = host.origin();
     let (host, from) = (host.clone(), from.to_owned());
     thread::Builder::new()
         .name("chat-export".to_owned())
@@ -119,7 +120,7 @@ pub(crate) fn start(
             let mut answer = answer;
             answer["action"] = json!("export");
             answer["reply"] = reply;
-            send(&host, &from, &answer);
+            send_to(&host, origin, &from, &answer);
         })
         .map_err(|error| error.to_string())?;
     Ok(None)

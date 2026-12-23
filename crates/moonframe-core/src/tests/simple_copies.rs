@@ -215,6 +215,19 @@ fn a_copy_is_kept_only_once_the_user_says_so_then_shows_with_its_window() {
         .add_received("c1", folder.path().join("c1/window"))
         .unwrap();
     let (_user, mut ws) = simple(&entries);
+    // An idle `open-copy` component ignores `open_copy` replies meant for another window.
+    ws.send(
+        OPEN,
+        OPEN,
+        map([
+            ("action", "open_copy".into()),
+            ("reply", "open_copy".into()),
+            ("ok", true.into()),
+            ("copy", "c1".into()),
+        ]),
+    );
+    assert!(ws.take_outbox().is_empty());
+
     ws.send(SHELL, SHELL, "open-copy".into());
     assert!(matches!(&ws.take_requests()[..], [(_, Request::Pick(_))]));
     let picked = map([

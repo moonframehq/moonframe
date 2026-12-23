@@ -19,7 +19,7 @@ use {
     crate::{
         Shared,
         copy::{Copy, Message, Source},
-        export, lock, now_ms, place, send,
+        export, lock, now_ms, place, send_to,
     },
     moonframe_core::{
         Data,
@@ -339,6 +339,7 @@ pub(crate) fn handle(
         },
     };
     let reply = message.get("id").cloned().unwrap_or_else(|| json!(action));
+    let origin = host.origin();
     let (shared, host, from) = (shared.clone(), host.clone(), from.to_owned());
     thread::Builder::new()
         .name("chat-copy".to_owned())
@@ -354,7 +355,7 @@ pub(crate) fn handle(
             answer["reply"] = reply;
             // Listed before the shell hears it is there.
             host.wake();
-            send(&host, &from, &answer);
+            send_to(&host, origin, &from, &answer);
         })
         .map_err(|error| error.to_string())?;
     Ok(None)
