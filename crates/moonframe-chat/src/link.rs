@@ -63,11 +63,11 @@ fn run(shared: &Shared, host: &Handle, id: &str, endpoint: &EndpointId) {
             chat.phase = Phase::Ended("the chat program ended".to_owned());
             chat.held.clear();
             state.unsaved |= chat.agent != crate::recording::AGENT;
-            state.dirty = true;
+            state.touch(id);
             return;
         }
         chat.phase = Phase::Reconnecting;
-        state.dirty = true;
+        state.touch(id);
         drop(state);
         thread::sleep(RETRY);
     }
@@ -204,7 +204,7 @@ fn session(shared: &Shared, host: &Handle, id: &str, mut stream: UnixStream) -> 
             agent.clone_into(&mut chat.agent);
             state.unsaved = true;
         }
-        state.dirty = true;
+        state.touch(id);
     }
 }
 

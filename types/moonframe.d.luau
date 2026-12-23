@@ -5531,6 +5531,7 @@ type UseAgentChatProps = {
 	read modes: { [string]: string }?,
 	read compact: boolean?,
 	read room: any?,
+	read warm: boolean?,
 	read placeholder: string?,
 	read suggestions: { any }?,
 	read title: string?,
@@ -6027,6 +6028,11 @@ type UseChatQuestionProps = {
 	read permission: any,
 }
 type UseChatQuestionState = any
+type UseChatStatusProps = {
+	read chat: any,
+	read open: boolean?,
+	read toggle: any,
+}
 type UseChatWaitingProps = {
 	read view: any,
 	read chat: string?,
@@ -6034,6 +6040,7 @@ type UseChatWaitingProps = {
 	read plan_toggle: any,
 	read whole: { [string]: boolean }?,
 }
+type UseChatWarmProps = { read id: string, read agent: string?, read start: any, read to: string? }
 type UseChatWorkingProps = {
 	read working: boolean?,
 	read waiting: boolean?,
@@ -8972,7 +8979,9 @@ type UseProps = {
 	["chat-prompt"]: UseChatPromptProps,
 	["chat-pulls"]: UseChatPullsProps,
 	["chat-question"]: UseChatQuestionProps,
+	["chat-status"]: UseChatStatusProps,
 	["chat-waiting"]: UseChatWaitingProps,
+	["chat-warm"]: UseChatWarmProps,
 	["chat-working"]: UseChatWorkingProps,
 	["checkbox"]: UseCheckboxProps,
 	["checks"]: UseChecksProps,
