@@ -89,7 +89,7 @@ The Mac minis' Tart VMs are managed from herdr-gpui
 `setup` already installs what these jobs need:
 
 - macOS: the Xcode command line tools, Homebrew, Rust through `rustup`
-  (`rust-toolchain.toml` picks the toolchain), Python 3, and `jq`.
+  (`rust-toolchain.toml` picks the toolchain), Python 3.11 or later, and `jq`.
 - Ubuntu 24.04: passwordless `sudo` for `scripts/install-linux-deps.sh`,
   Rust through `rustup` on the runner's `PATH` (`~/actions-runner/.path`),
   Python 3, and swap: one compiler process of the app takes several GB.

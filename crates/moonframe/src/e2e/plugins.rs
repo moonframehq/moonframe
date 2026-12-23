@@ -310,8 +310,7 @@ async fn what_was_read_for_a_change_outlives_a_window_but_not_a_permission(
     assert_eq!(runs(cx), (true, true));
 
     // A slow read, such as the watcher's, ends after the package was turned
-    // off: it does not start it again. Written here, as one plugin changes
-    // at a time in the whole process, other tests' included.
+    // off: it does not start it again.
     fs::write(&list, on).unwrap();
     let older = cx.update(|cx| read_ahead(folders.clone(), cx)).unwrap();
     let older = older.await;

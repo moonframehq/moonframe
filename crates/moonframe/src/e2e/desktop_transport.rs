@@ -145,6 +145,8 @@ fn settle_mod(pane: &mut VisualTestContext) {
 fn wait_for(window: &mut Window<'_>, label: &str, mut pred: impl FnMut(&Workspace) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
+        // Fires the timer a delivery past its budget resumes on.
+        window.cx.executor().advance_clock(Duration::from_millis(2));
         window.settle();
         let ok = window
             .app

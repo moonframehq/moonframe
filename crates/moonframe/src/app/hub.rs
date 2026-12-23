@@ -136,6 +136,7 @@ impl Hub {
         &self.launch.entries
     }
 
+    /// For `e2e`, built under the same condition.
     #[cfg(all(test, unix, feature = "markdown"))]
     pub(crate) fn runs_provider(&self, name: &str) -> bool {
         self.providers.running(name)
