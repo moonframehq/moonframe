@@ -72,7 +72,7 @@ def main():
         assert sorted(starter[name]) == sorted(expected), name
     # Off in the library, on in the starter: Ghostty needs Zig, and few apps
     # need a street map, LaTeX, live video or what long runs ask of the machine.
-    opt_in = {"audio", "awake", "chat-ui", "crash", "diagram", "diskmap", "displays", "dock", "documents", "exec", "files", "fs", "ghostty", "guard", "hotkey", "html", "http", "location", "map", "math", "mcp-servers", "media", "messaging", "notes", "pi", "planner", "procs", "projects", "restart",
+    opt_in = {"accounts", "audio", "awake", "chat-ui", "crash", "diagram", "diskmap", "displays", "dock", "documents", "exec", "files", "fs", "ghostty", "guard", "hotkey", "html", "http", "location", "map", "math", "mcp-servers", "media", "messaging", "notes", "pi", "planner", "procs", "projects", "restart",
               "secrets", "share", "socket", "speech", "status-item", "storage", "tcp", "terminals", "torrent", "tracks", "transcripts", "video", "words"}
     expected_defaults = set(library["default"]) | opt_in | {"gpui"}
     assert set(starter["default"]) == expected_defaults, set(starter["default"]) ^ expected_defaults
@@ -80,6 +80,7 @@ def main():
 
     optional = {
         # keep-sorted start
+        "accounts": "moonframe-accounts",
         "acp": "moonframe-acp",
         "audio": "moonframe-audio",
         "chat": "moonframe-chat",
@@ -91,6 +92,7 @@ def main():
         "fs": "moonframe-fs",
         "git": "moonframe-git",
         "location": "moonframe-location",
+        "mcp-servers": "moonframe-mcp-servers",
         "media": "moonframe-media",
         "notes": "moonframe-notes",
         "pi": "moonframe-pi",

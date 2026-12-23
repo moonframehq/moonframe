@@ -88,6 +88,29 @@ not installed, with the first agent that is.
   simple`, then open `target/bundle/Simple.app`. From a terminal the agent
   guesses from the time zone, and says so.
 
+## Accounts
+
+The key button in the title bar signs in to services, for now Fastmail (an API
+token) and Anthropic (an API key). A chat can then show your inbox, or a window
+can ask Claude.
+
+- The `accounts` provider keeps the tokens in the Keychain (in a
+  build of your own, a private file) and makes the
+  requests itself, only to that service's own addresses
+  (`crates/moonframe-accounts`). Agents and windows never see a token.
+- The first time a chat wants an account, the app asks you. A yes covers that
+  chat, its agent and its window, until you take it back or delete the chat.
+  An answer still on its way then is not handed over.
+- When a change can't be saved (a locked Keychain), the key button turns red
+  and Accounts says so, with a button to try again.
+- Anything that would change something, such as sending mail, asks every time
+  and shows all it sends. Requests to Claude don't, and each one costs money.
+- What a chat reads, its agent sees: your mail goes to the model it runs on.
+- What a chat's window shows, the agents of your other chats can see too, as
+  they can everything the app shows.
+- It keeps chats apart from each other, not from a program on your Mac:
+  an agent you let run any command can do what you can.
+
 ## Plugins
 
 A package can add to Simple in three places, without changing it. A mod names

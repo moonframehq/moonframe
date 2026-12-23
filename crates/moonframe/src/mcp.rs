@@ -3,6 +3,7 @@
 //! told the command. Handled before anything else starts, as stdout is the
 //! protocol's.
 //!
+//!   moonframe mcp accounts --socket PATH --window NAME --pass-file FILE
 //!   moonframe mcp app --socket PATH
 //!   moonframe mcp diagrams [--dir FOLDER] [--agent NAME] [--run ID]
 //!   moonframe mcp edit [--dir FOLDER] [--agent NAME]
@@ -29,6 +30,8 @@ pub(crate) fn run_if_asked() -> Option<ExitCode> {
 fn run(words: &[String]) -> ExitCode {
     let mut words = words.iter();
     match words.next().map(String::as_str) {
+        #[cfg(feature = "accounts")]
+        Some("accounts") => accounts(&words.map(String::as_str).collect::<Vec<_>>()),
         #[cfg(any(feature = "acp", feature = "chat"))]
         Some("app") => at_socket("app", words, |socket| {
             let (input, output) = (std::io::stdin(), std::io::stdout());
@@ -105,6 +108,7 @@ fn run(words: &[String]) -> ExitCode {
         }),
         other => {
             let has: Vec<&str> = [
+                (cfg!(feature = "accounts"), "accounts"),
                 (cfg!(any(feature = "acp", feature = "chat")), "app"),
                 (cfg!(feature = "diagram"), "diagrams"),
                 (cfg!(feature = "tracks"), "edit"),
@@ -124,6 +128,32 @@ fn run(words: &[String]) -> ExitCode {
                 }
             );
             ExitCode::from(2)
+        },
+    }
+}
+
+/// Runs the server of the user's accounts, for the chat of one window.
+#[cfg(feature = "accounts")]
+fn accounts(words: &[&str]) -> ExitCode {
+    let ["--socket", socket, "--window", window, "--pass-file", file] = words else {
+        eprintln!("moonframe mcp accounts: takes `--socket PATH --window NAME --pass-file FILE`");
+        return ExitCode::from(2);
+    };
+    let pass = match std::fs::read_to_string(file) {
+        Ok(pass) => pass,
+        Err(e) => {
+            eprintln!("moonframe mcp accounts: {file}: {e}");
+            return ExitCode::FAILURE;
+        },
+    };
+    let (input, output) = (std::io::stdin(), std::io::stdout());
+    let served =
+        moonframe_accounts::mcp::serve(socket.as_ref(), window, &pass, input.lock(), output.lock());
+    match served {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("moonframe mcp accounts: {e}");
+            ExitCode::FAILURE
         },
     }
 }
@@ -194,6 +224,13 @@ pub(crate) fn offer() {
             }));
         }
         servers
+    });
+    // Only for the chat that writes a window, which it speaks for.
+    #[cfg(feature = "accounts")]
+    moonframe_providers::mcp::offer_windowed(|window| {
+        std::env::current_exe()
+            .map(|exe| moonframe_accounts::servers(&exe, window))
+            .unwrap_or_default()
     });
     #[cfg(feature = "fs")]
     moonframe_providers::mcp::offer_scoped(|owner| {
