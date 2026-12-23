@@ -16,44 +16,44 @@ harness = false
 name    = "palette"
 
 [dependencies]
-ammonia.workspace            = true
-anyhow.workspace             = true
-base64.workspace             = true
-chrono                       = { features = ["std"], workspace = true }
-css-inline.workspace         = true
-flate2.workspace             = true
-fs2.workspace                = true
-image                        = { features = ["gif", "jpeg", "png", "webp"], workspace = true }
-kuchikiki.workspace          = true
-linkify.workspace            = true
-moonframe                    = { default-features = false, features = ["acp", "browser", "chat", "dock", "markdown", "status-item", "studio", "updates"], path = "../../../../crates/moonframe" }
-moonframe-html.workspace     = true
+ammonia.workspace             = true
+anyhow.workspace              = true
+base64.workspace              = true
+chrono                        = { features = ["std"], workspace = true }
+css-inline.workspace          = true
+flate2.workspace              = true
+fs2.workspace                 = true
+image                         = { features = ["gif", "jpeg", "png", "webp"], workspace = true }
+kuchikiki.workspace           = true
+linkify.workspace             = true
+moonframe                     = { default-features = false, features = ["acp", "browser", "chat", "dock", "markdown", "status-item", "studio", "updates"], path = "../../../../crates/moonframe" }
+moonframe-html.workspace      = true
 moonframe-html-view.workspace = true
-moonmail-calendar.workspace  = true
-moonmail-core.workspace      = true
-moonmail-crypto.workspace    = true
-moonmail-mime.workspace      = true
-moonmail-network.workspace   = true
-moonmail-search.workspace    = true
-moonmail-store.workspace     = true
-open.workspace               = true
-percent-encoding.workspace   = true
-regex.workspace              = true
-reqwest.workspace            = true
-rpassword.workspace          = true
-rusqlite.workspace           = true
-secrecy.workspace            = true
-serde.workspace              = true
-serde_json.workspace         = true
-sha2.workspace               = true
-tempfile.workspace           = true
-time.workspace               = true
-tokio                        = { features = ["net", "rt-multi-thread", "sync", "time"], workspace = true }
-toml.workspace               = true
-tracing.workspace            = true
-tracing-subscriber.workspace = true
-url.workspace                = true
-uuid.workspace               = true
+moonmail-calendar.workspace   = true
+moonmail-core.workspace       = true
+moonmail-crypto.workspace     = true
+moonmail-mime.workspace       = true
+moonmail-network.workspace    = true
+moonmail-search.workspace     = true
+moonmail-store.workspace      = true
+open.workspace                = true
+percent-encoding.workspace    = true
+regex.workspace               = true
+reqwest.workspace             = true
+rpassword.workspace           = true
+rusqlite.workspace            = true
+secrecy.workspace             = true
+serde.workspace               = true
+serde_json.workspace          = true
+sha2.workspace                = true
+tempfile.workspace            = true
+time.workspace                = true
+tokio                         = { features = ["net", "rt-multi-thread", "sync", "time"], workspace = true }
+toml.workspace                = true
+tracing.workspace             = true
+tracing-subscriber.workspace  = true
+url.workspace                 = true
+uuid.workspace                = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-text.workspace = true

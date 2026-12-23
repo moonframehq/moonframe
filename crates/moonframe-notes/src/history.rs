@@ -418,6 +418,14 @@ impl History {
         )
     }
 
+    /// Every path in commit `oid`, sorted.
+    pub fn paths_at(&self, oid: &str) -> Result<Vec<String>, Error> {
+        let repo = self.open_repo()?;
+        let id = gix::ObjectId::from_hex(oid.as_bytes())
+            .map_err(|error| Error::Invalid(format!("invalid oid {oid}: {error}")))?;
+        repo::paths_at(&repo, id)
+    }
+
     /// Paths added, modified, or deleted by commit `oid` relative to its first parent.
     pub fn changes(&self, oid: &str) -> Result<Vec<ChangedPath>, Error> {
         let repo = self.open_repo()?;

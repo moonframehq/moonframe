@@ -4,6 +4,7 @@
 -- what needs care). A bar across the top holds the search. All from the
 -- notes provider's live views.
 
+local briefing_page = use "briefing-page"
 local note_page = use "note-page"
 local icon_button = use "icon-button"
 
@@ -26,6 +27,8 @@ type State = {
 	-- scroll past a page still on its way moves the window once it lands.
 	seen: { first: number, last: number }?,
 	views: { [string]: any },
+	-- The open briefing's companion note shows instead of its HTML.
+	companion: boolean?,
 	-- The folder of the vault shown.
 	vault: string?,
 }
@@ -109,6 +112,7 @@ local function open(state: State, path: string)
 		return state, {} :: { any }
 	end
 	state.open = path
+	state.companion = nil
 	state.notice = nil
 	state.views.note = nil
 	state.views.context = nil
@@ -320,6 +324,21 @@ end
 
 -- What the last action said, in the page's header; a click opens the note
 -- it names.
+-- The open note's page; a briefing's companion shows its HTML, with a bar
+-- to read the companion itself.
+local function briefing_or_page(state: State, note: any, page: Element): Element
+	local paged = ui.column { grow = true, scroll = true, page }
+	if not note.briefing then
+		return paged
+	end
+	return ui.column {
+		grow = true,
+		gap = "none",
+		briefing_page { id = "workspace-briefing", note = note, companion = state.companion == true, toggle = { briefing_companion = true } },
+		state.companion and paged,
+	}
+end
+
 local function notice_row(notice: any): Element?
 	if not notice then
 		return nil
@@ -376,7 +395,7 @@ local function editor(state: State)
 			},
 		},
 		if note and note.text
-			then ui.column { grow = true, scroll = true, note_page { id = "workspace", note = note, width = 640, live = true } }
+			then briefing_or_page(state, note, note_page { id = "workspace", note = note, width = 640, live = true })
 			else ui.column { grow = true, align = "center", justify = "center", ui.text { if state.open then "Opening…" else "Open a note from the tree.", class = "muted" } },
 		state.open and ui.row {
 			padding = "small",
@@ -556,9 +575,16 @@ return mod {
 			end
 			-- `base`: the text the edit was made on, merged with changes since.
 			return state, { { to = "provider:notes", msg = { save = { path = state.open, text = msg.value, base = msg.base }, id = "save" } } }
+		elseif msg.briefing_companion then
+			state.companion = not state.companion or nil
+			return
 		elseif msg.msg == "link" and type(msg.url) == "string" then
 			local target = string.match(msg.url, "^note:(.*)$")
 			if target then
+				-- A briefing's links may be written %-encoded.
+				target = string.gsub(target, "%%(%x%x)", function(hex)
+					return string.char(tonumber(hex, 16) :: number)
+				end)
 				return state, { { to = "provider:notes", msg = { watch = { id = "resolve", kind = "resolve", target = target, from = state.open or "" } } } }
 			end
 			return state, { { to = "app:open", msg = msg.url } }

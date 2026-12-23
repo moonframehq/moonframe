@@ -25,6 +25,13 @@ impl Server {
     /// history and locks could not be found.
     fn owned(&self, path: &str) -> Result<(Option<String>, Owner), String> {
         let root = self.vault.root();
+        // Notes only: a briefing's HTML is its companion's, written in a
+        // wiki run, where a person's companion keeps it theirs.
+        if !crate::is_note(path) {
+            return Err(format!(
+                "{path} is not a note: only notes (.md) are written here"
+            ));
+        }
         vault_file(root, path).map_err(|e| e.to_string())?;
         crate::attachments::plain_path(root, path).map_err(|e| e.to_string())?;
         let by_folder = Owner::of_path(path);

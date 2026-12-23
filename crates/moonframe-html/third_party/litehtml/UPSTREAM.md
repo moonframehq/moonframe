@@ -55,3 +55,7 @@ Marked with a `Moonframe:` comment:
     tokens (a long string, name or number costing by its bytes), each copied value and
     argument list charged first, and none copied once it is spent. `src/gumbo/src/parser.c` also stops
     once clones have copied 8 MiB of attributes, copying none past it.
+11. `src/render_inline_context.cpp`: Compare inline widths by value at line
+    breaks and at the end of the context. MSVC 14.52 emitted an invalid
+    pointer dereference for the nested maximum followed by pixel addition
+    in Windows builds. Preserve the zero floor and pixel comparisons.
