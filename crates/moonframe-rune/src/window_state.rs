@@ -186,4 +186,16 @@ mod tests {
         let drawn = format!("{:?}", ws.slot(SHELL).unwrap().view().unwrap());
         assert!(drawn.contains('4'), "{drawn}");
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn idle_poll_with_no_window_state_replies_does_not_redraw() {
+        let dir =
+            crate::tests::folder(r#"return mod { view = function() return ui.text("idle") end }"#);
+        let mut window = crate::tests::open(dir.path());
+        window.poll = Some(crate::poll);
+        window.frame(crate::tests::FRAME);
+        assert!(!window.update_if(|ui, tx| crate::poll(ui, 0.125, tx)));
+        assert!(!window.state.touched.get());
+    }
 }

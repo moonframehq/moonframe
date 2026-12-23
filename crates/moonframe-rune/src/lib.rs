@@ -360,8 +360,14 @@ impl Ui {
             },
             Request::WindowState(request) => {
                 let waker = self.waker.clone();
-                let mut workspace = self.workspace_mut();
-                self.window_states.ask(&mut workspace, from, request, waker)
+                let changed = {
+                    let mut workspace = self.shared.workspace_mut();
+                    self.window_states.ask(&mut workspace, from, request, waker)
+                };
+                if changed {
+                    self.touched.set(true);
+                }
+                changed
             },
             Request::Appearance(appearance) => {
                 self.set_appearance(appearance);
@@ -901,7 +907,10 @@ fn polled(ui: &mut Ui, tx: &mut Tx) -> bool {
             ui.about_replaced = menus::drop_system_about();
         }
         changed |= ui.take_events();
-        changed |= ui.window_states.take_ready(&mut ui.workspace_mut());
+        if ui.window_states.take_ready(&mut ui.shared.workspace_mut()) {
+            ui.touched.set(true);
+            changed = true;
+        }
         if ui.pending_event.is_some() {
             tx.wake_after(Duration::ZERO);
         }

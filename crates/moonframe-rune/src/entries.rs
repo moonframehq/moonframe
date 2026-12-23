@@ -150,7 +150,7 @@ impl Ui {
                     self.run_states.retain(|name, _| found.contains(name));
                     let forgot = self.run_states.len() != before_len;
                     let states = moonframe_core::Data::Map(self.run_states.clone());
-                    let mut workspace = self.workspace_mut();
+                    let mut workspace = self.shared.workspace_mut();
                     for name in &gone {
                         workspace.clear_host(name, None);
                     }
