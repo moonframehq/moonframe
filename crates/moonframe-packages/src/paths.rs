@@ -528,7 +528,7 @@ impl Folders {
             None => (
                 crate::identity().updates.clone()?,
                 crate::identity().version.clone(),
-                None,
+                crate::identity().update_tags.clone(),
                 None,
             ),
         };
