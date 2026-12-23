@@ -123,6 +123,7 @@ impl Workspace {
             return None;
         }
         let mut next = Slot {
+            personal: slot.personal.clone(),
             module: Some(module),
             source: slot.source.clone(),
             props: slot.props.clone(),
