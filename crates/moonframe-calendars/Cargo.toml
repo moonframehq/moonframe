@@ -1,0 +1,32 @@
+[package]
+description            = "The user's own calendars, read when they allow it: the `calendars` native provider, and `moonframe mcp calendars`, the tool agents read them with"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-calendars"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono                          = { features = ["serde"], workspace = true }
+moonframe-connections.workspace = true
+moonframe-core.workspace        = true
+moonframe-packages.workspace    = true
+moonframe-providers.workspace   = true
+serde.workspace                 = true
+serde_json.workspace            = true
+tracing.workspace               = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2.workspace          = true
+objc2.workspace           = true
+objc2-core-graphics       = { features = ["CGColor"], workspace = true }
+objc2-event-kit.workspace = true
+objc2-foundation          = { features = ["NSArray", "NSBundle", "NSCalendar", "NSDate", "NSEnumerator", "NSError", "NSNotification", "NSOperation", "NSPredicate", "NSString", "NSURL", "block2"], workspace = true }
+
+[dev-dependencies]
+tempfile.workspace = true

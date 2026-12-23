@@ -31,7 +31,7 @@ return mod {
 			end
 		elseif msg == "close" then
 			state.open = false
-		elseif type(msg) == "table" and msg.reply and msg.ok and msg.login then
+		elseif type(msg) == "table" and msg.signed_in then
 			-- Signed in: the dialog has done its job.
 			state.open = false
 		end
@@ -60,7 +60,7 @@ return mod {
 				subtitle = forge and forge.host,
 				icon = if provider == "gitlab" then "brand-gitlab" else "brand-github",
 				size = "small",
-				forge_sign_in { forge = forge, provider = provider },
+				forge_sign_in { forge = forge, provider = provider, done = { signed_in = true } },
 			},
 		}
 	end,
