@@ -358,8 +358,9 @@ impl Folders {
         })
     }
 
-    /// The folders of the app that are not in [`Folders::own`]: a host's, or
-    /// those bundled with the binary. Packages go over them, so the mods
+    /// The folders of the app that are not in [`Folders::own`]: the built-in
+    /// one, which may be a folder of the user's (`moonframe DIR`), a host's,
+    /// or those bundled with the binary. Packages go over them, so the mods
     /// their providers trust are the app's to name when one is installed.
     pub fn shipped(&self) -> Vec<PathBuf> {
         let host = self.host.iter().map(|host| host.path.clone());
@@ -367,7 +368,11 @@ impl Folders {
             let packages = bundled.packages.iter().cloned();
             packages.chain([bundled.app.path.clone()])
         });
-        host.chain(bundled).collect()
+        [self.builtin.clone()]
+            .into_iter()
+            .chain(host)
+            .chain(bundled)
+            .collect()
     }
 
     /// [`Folders::shipped`], or `None` for a profile whose app is not known:

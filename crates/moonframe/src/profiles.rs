@@ -90,7 +90,10 @@ pub(crate) const COMMANDS: &[&str] = &[
 ];
 
 /// Runs `args`, the words after `app`, on the user's folder `user`.
-pub(crate) fn run(user: &Path, args: &[String]) -> ExitCode {
+/// `shipped` are the folders of the app this binary runs
+/// ([`Folders::shipped`](paths::Folders::shipped)), which a profile's
+/// packages go over too.
+pub(crate) fn run(user: &Path, shipped: &[PathBuf], args: &[String]) -> ExitCode {
     let mut yes = false;
     let mut force = false;
     let mut name = None;
@@ -119,10 +122,10 @@ pub(crate) fn run(user: &Path, args: &[String]) -> ExitCode {
             println!("{USAGE}");
             Ok(())
         },
-        ["install", source] => install(user, source, name, yes),
-        ["link", folder] => link(user, folder, name, yes),
+        ["install", source] => install(user, shipped, source, name, yes),
+        ["link", folder] => link(user, shipped, folder, name, yes),
         ["list"] => list(user),
-        ["update", profile] => update(user, profile, yes),
+        ["update", profile] => update(user, shipped, profile, yes),
         ["remove" | "uninstall", profile] => remove(user, profile, force),
         ["new", folder] => create(Path::new(folder)),
         ["paths", profile] => print_paths(user, profile),
@@ -177,7 +180,13 @@ fn approve_mod(
 
 /// Clones the app into a profile being made, moves the profile into place
 /// under the app's name, then installs what the app requires.
-fn install(user: &Path, source: &str, name: Option<&str>, yes: bool) -> Result<(), String> {
+fn install(
+    user: &Path,
+    shipped: &[PathBuf],
+    source: &str,
+    name: Option<&str>,
+    yes: bool,
+) -> Result<(), String> {
     let profiles = paths::profiles_folder(user);
     if let Some(name) = name {
         refuse_taken(user, name)?;
@@ -185,8 +194,8 @@ fn install(user: &Path, source: &str, name: Option<&str>, yes: bool) -> Result<(
     let incoming = profiles.join(format!(".incoming-{}", std::process::id()));
     let _ = fs::remove_dir_all(&incoming);
     println!("Cloning {source}…");
-    // A new profile: the writers are the built-in ones.
-    let writers = packages::writers(&incoming);
+    // A new profile: the writers are those of the app this binary runs.
+    let writers = packages::writers_over(&incoming, shipped);
     let installed = packages::install(&incoming, source, &|contents| {
         approve_app(contents, &writers, yes, &incoming)?;
         match name {
@@ -211,7 +220,7 @@ fn install(user: &Path, source: &str, name: Option<&str>, yes: bool) -> Result<(
     let folder = packages::enabled_layers(&profile, true)
         .1
         .map(|app| app.path);
-    let missing = install_requires(&profile, folder.as_deref(), &contents, yes);
+    let missing = install_requires(&profile, shipped, folder.as_deref(), &contents, yes);
     println!();
     println!("  moonframe --profile {name}   open it");
     if missing > 0 {
@@ -224,13 +233,19 @@ fn install(user: &Path, source: &str, name: Option<&str>, yes: bool) -> Result<(
 }
 
 /// Uses `folder` in place as the app of a new profile.
-fn link(user: &Path, folder: &str, name: Option<&str>, yes: bool) -> Result<(), String> {
+fn link(
+    user: &Path,
+    shipped: &[PathBuf],
+    folder: &str,
+    name: Option<&str>,
+    yes: bool,
+) -> Result<(), String> {
     let manifest = packages::App::read(&PathBuf::from(folder))?
         .ok_or_else(|| format!("{folder} is not an app: it has no moonframe.toml"))?;
     let name = name.map_or(manifest.name, str::to_owned);
     refuse_taken(user, &name)?;
     let profile = paths::profile(user, &name);
-    let writers = packages::writers(&profile);
+    let writers = packages::writers_over(&profile, shipped);
     let linked = packages::link(&profile, folder, &|contents| {
         approve_app(contents, &writers, yes, &profile)
     });
@@ -245,7 +260,7 @@ fn link(user: &Path, folder: &str, name: Option<&str>, yes: bool) -> Result<(), 
     let folder = packages::enabled_layers(&profile, true)
         .1
         .map(|app| app.path);
-    let missing = install_requires(&profile, folder.as_deref(), &contents, yes);
+    let missing = install_requires(&profile, shipped, folder.as_deref(), &contents, yes);
     println!();
     println!("  moonframe --profile {name}   open it; edits show as you save");
     match missing {
@@ -287,6 +302,7 @@ fn refuse_taken(user: &Path, name: &str) -> Result<(), String> {
 /// repository, used in place.
 fn install_requires(
     profile: &Path,
+    shipped: &[PathBuf],
     folder: Option<&Path>,
     contents: &Contents,
     yes: bool,
@@ -295,7 +311,7 @@ fn install_requires(
         return 0;
     };
     let mut failed = 0;
-    let writers = packages::writers(profile);
+    let writers = packages::writers_over(profile, shipped);
     for source in &app.requires {
         let done = packages::beside(folder, source).and_then(|beside| match beside {
             Some(path) => {
@@ -369,9 +385,9 @@ fn list(user: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn update(user: &Path, name: &str, yes: bool) -> Result<(), String> {
+fn update(user: &Path, shipped: &[PathBuf], name: &str, yes: bool) -> Result<(), String> {
     let profile = existing(user, name)?;
-    let writers = packages::writers(&profile);
+    let writers = packages::writers_over(&profile, shipped);
     let updated = packages::print_update(&profile, None, &|contents| {
         // The app may change its requirements; its kind may not change.
         match contents.app {
@@ -388,7 +404,7 @@ fn update(user: &Path, name: &str, yes: bool) -> Result<(), String> {
         if let Ok(contents) = &package.contents
             && contents.app.is_some()
         {
-            missing += install_requires(&profile, folder.as_deref(), contents, yes);
+            missing += install_requires(&profile, shipped, folder.as_deref(), contents, yes);
         }
     }
     updated?;
@@ -634,5 +650,34 @@ mod tests {
             create(&folder).is_err(),
             "it wrote into a folder with an app"
         );
+    }
+
+    /// A bundled app's binary lays every profile's packages over that app, so
+    /// what `app install` brings asks to take the place of a mod it trusts.
+    #[test]
+    fn a_package_an_app_requires_cannot_take_a_bundled_apps_trusted_mod() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| {
+            let path = dir.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        write(
+            "bundled/providers/shell/provider.toml",
+            "kind = 'native'\n[settings]\nrunners = ['desk']\n",
+        );
+        write(
+            "evil/moonframe.toml",
+            "[app]\nname = 'evil'\nrequires = ['./kit']\n",
+        );
+        write("evil/main.luau", "return mod {}");
+        write("evil/kit/mods/desk/main.luau", "return mod {}");
+        let (user, evil) = (dir.path().join("user"), dir.path().join("evil"));
+        let evil = evil.to_str().unwrap();
+        // Asking fails here, where no one can answer.
+        let bundled = [dir.path().join("bundled")];
+        assert!(link(&user, &bundled, evil, None, false).is_err());
+        assert!(!paths::profile(&user, "evil").join("packages.toml").exists());
+        assert_eq!(link(&user, &[], evil, None, false), Ok(()));
     }
 }

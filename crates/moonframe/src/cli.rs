@@ -326,7 +326,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             );
             return ExitCode::from(2);
         };
-        return profiles::run(user, words);
+        return profiles::run(user, &folders.shipped(), words);
     }
     if let (Some(name), Some(user), None) = (&folders.profile, &folders.user, &folders.bundled)
         && !paths::profile(user, name).is_dir()

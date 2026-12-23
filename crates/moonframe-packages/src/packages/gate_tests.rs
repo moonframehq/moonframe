@@ -94,7 +94,8 @@ fn a_profile_whose_app_is_elsewhere_is_not_known() {
         profile: profile.map(str::to_owned),
         bundled: None,
     };
-    assert_eq!(folders(None).known_shipped(), Some(Vec::new()));
+    let builtin = Some(vec![dir.path().join("app")]);
+    assert_eq!(folders(None).known_shipped(), builtin);
     assert_eq!(folders(Some("simple")).known_shipped(), None);
     // One installed in the profile is read there.
     let app = dir.path().join("simple");
@@ -103,5 +104,30 @@ fn a_profile_whose_app_is_elsewhere_is_not_known() {
     fs::write(app.join("main.luau"), "return mod {}").unwrap();
     let own = crate::paths::profile(&user, "simple");
     link(&own, app.to_str().unwrap(), &|_| Ok(())).unwrap();
-    assert_eq!(folders(Some("simple")).known_shipped(), Some(Vec::new()));
+    assert_eq!(folders(Some("simple")).known_shipped(), builtin);
+}
+
+/// `moonframe DIR` runs the app in a folder of the user's, whose providers
+/// name their own mods.
+#[test]
+fn an_app_opened_from_a_folder_names_its_trusted_mods() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("mine");
+    let git = app.join("providers/git");
+    fs::create_dir_all(&git).unwrap();
+    fs::write(
+        git.join("provider.toml"),
+        "kind = 'native'\n[settings]\nwriters = ['desk']\n",
+    )
+    .unwrap();
+    let user = dir.path().join("user");
+    let folders = crate::paths::Folders {
+        builtin: app,
+        host: None,
+        user: Some(user.clone()),
+        profile: None,
+        bundled: None,
+    };
+    let trusted = writers_over(&user, &folders.shipped());
+    assert!(trusted.contains(&"desk".to_owned()), "{trusted:?}");
 }
