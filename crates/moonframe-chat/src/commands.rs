@@ -30,6 +30,7 @@ pub(crate) const ACTIONS: &[&str] = &[
     "auto_accept",
     "auto",
     "resume",
+    "favorite",
     "close",
     "export",
 ];

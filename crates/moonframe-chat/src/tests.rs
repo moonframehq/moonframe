@@ -122,6 +122,99 @@ fn an_app_may_keep_more_chats_than_the_default() {
 }
 
 #[test]
+fn a_favorite_is_kept_however_old_and_across_launches() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings =
+        r#"{ "keep": 2, "starters": ["chat"], "store": "STORE", "program": "/nowhere/herdr-acp" }"#;
+    let (mut first, host, seen) = chats(dir.path(), settings);
+    first.receive(&host, "chat", message(r#"{ "start": "claude" }"#));
+    let id = replies(&seen)[0]["chat"].as_str().unwrap().to_owned();
+    let favorite = |rest: &str| message(&format!(r#"{{ "favorite": "{id}"{rest}, "id": "fav" }}"#));
+    // Another mod's is not its to mark, and it says which way.
+    first.receive(&host, "other", favorite(r#", "on": true"#));
+    first.receive(&host, "chat", favorite(""));
+    assert_eq!(published(&seen)["chats"][0]["favorite"], false);
+    first.receive(&host, "chat", favorite(r#", "on": true"#));
+    assert_eq!(published(&seen)["chats"][0]["favorite"], true);
+    for _ in 0..5 {
+        first.receive(&host, "chat", message(r#"{ "start": "claude" }"#));
+    }
+    let kept = |seen: &Seen| {
+        let chats = published(seen)["chats"].as_array().unwrap().clone();
+        (chats.len(), chats.iter().any(|chat| chat["id"] == id))
+    };
+    // Beside the two others there is room for.
+    assert_eq!(kept(&seen), (3, true));
+    let (mut second, host, seen) = chats(dir.path(), settings);
+    assert_eq!(kept(&seen), (3, true));
+    second.receive(&host, "chat", favorite(r#", "on": false"#));
+    for _ in 0..2 {
+        second.receive(&host, "chat", message(r#"{ "start": "claude" }"#));
+    }
+    assert_eq!(kept(&seen), (2, false));
+}
+
+/// A chat ended while the app was closed resumes as its own mod shows it.
+#[test]
+fn a_chat_asleep_wakes_as_its_mod_shows_it() {
+    let asleep = || Phase::Ended(wake::ASLEEP.to_owned());
+    let stopped = || Phase::Ended("stopped".to_owned());
+    for (left, wakes, from, session, asked, status) in [
+        (Phase::Live, true, "chat", true, true, "failed"),
+        // Not opened at the launch that found it so, it is at a later one.
+        (asleep(), true, "chat", true, true, "failed"),
+        // Ended while the app ran, it waits for Resume.
+        (stopped(), true, "chat", true, true, "ended"),
+        (
+            Phase::Failed(String::new()),
+            true,
+            "chat",
+            true,
+            true,
+            "ended",
+        ),
+        (Phase::Live, true, "chat", true, false, "ended"),
+        (Phase::Live, true, "other", true, true, "ended"),
+        (Phase::Live, true, "chat", false, true, "ended"),
+        (Phase::Live, false, "chat", true, true, "ended"),
+    ] {
+        let case = format!("{left:?} {wakes} {from} {session} {asked}");
+        let dir = tempfile::tempdir().unwrap();
+        let settings = format!(
+            r#"{{ "wakes": {wakes}, "starters": ["chat"], "store": "STORE", "program": "/nowhere/herdr-acp" }}"#
+        );
+        let (mut first, host, seen) = chats(dir.path(), &settings);
+        first.receive(&host, "chat", message(r#"{ "start": "claude" }"#));
+        let id = replies(&seen)[0]["chat"].as_str().unwrap().to_owned();
+        {
+            let mut state = lock(&first.state);
+            state.chats[0].session = session.then(|| "session-1".to_owned());
+            state.chats[0].phase = left;
+            state.unsaved = true;
+        }
+        first.publish(&host);
+        let (mut second, host, seen) = chats(dir.path(), &settings);
+        // A program that can't run: waking shows as the start that fails.
+        second.program = Some("/nowhere/herdr-acp".into());
+        second.receive(
+            &host,
+            from,
+            message(&format!(r#"{{ "focus": "{id}", "wake": {asked} }}"#)),
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            second.tick(&host);
+            let shown = published(&seen)["chats"][0]["status"].clone();
+            if shown != "starting" || std::time::Instant::now() > deadline {
+                assert_eq!(shown, status, "{case}");
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+}
+
+#[test]
 fn a_bad_agent_name_or_folder_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let (mut chats, host, seen) =
@@ -511,6 +604,7 @@ fn commands_wait_for_a_starting_chat_and_answer_their_sender() {
         writer: None,
         held: Vec::new(),
         closing: false,
+        favorite: false,
     };
     {
         let mut state = lock(&chats.state);
@@ -577,6 +671,7 @@ fn the_start_context_goes_only_with_the_first_prompt_even_one_with_its_own() {
             writer: None,
             held: Vec::new(),
             closing: false,
+            favorite: false,
         });
     }
     chats.receive(
@@ -849,6 +944,7 @@ fn only_a_live_chat_working_keeps_its_clock_ticking() {
             writer: None,
             held: Vec::new(),
             closing: false,
+            favorite: false,
         }
     };
     assert!(project::ticking(&chat(Phase::Live)));
