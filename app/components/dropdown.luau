@@ -28,6 +28,7 @@ type Props = {
 	chevron: string?,
 	trigger_width: number?,
 	max_height: number?,
+	plain: boolean?,
 }
 
 -- The preview's options, typed loosely: they mix kinds of entries.
@@ -69,6 +70,7 @@ return component {
 		["to"] = "mod to send messages to, if not the drawing one",
 		["chevron"] = "icon at the button's end (default \"chevron-down\"; \"chevrons-up-down\" for a select)",
 		["max_height"] = "cap the menu's height in pixels and scroll it, for a long list",
+		["plain"] = "only small text that opens the menu, with no box, icon or chevron, for a line of settings under a field",
 		["trigger_width"] = "the button's width in pixels, the chevron pushed to its end (default: as wide as its text)",
 	},
 	styles = {
@@ -82,6 +84,9 @@ return component {
 		},
 		[".dropdown-trigger:hover"] = { background = "list-hover" },
 		[".dropdown-trigger:selected"] = { border_color = "accent/60", background = "list-hover" },
+		[".dropdown-plain"] = { padding = { 2, 5 }, radius = 6, color = "muted-foreground" },
+		[".dropdown-plain:hover"] = { background = "list-hover", color = "foreground" },
+		[".dropdown-plain:selected"] = { background = "list-hover", color = "foreground" },
 		[".dropdown-disabled"] = { opacity = 0.5 },
 		[".dropdown-label"] = { color = "muted-foreground" },
 		[".dropdown-icon"] = { color = "muted-foreground" },
@@ -135,7 +140,8 @@ dropdown {
 			keys[key] = msg
 		end
 
-		local class = { "dropdown-trigger" }
+		local plain = props.plain == true
+		local class = { if plain then "dropdown-plain" else "dropdown-trigger" }
 		if props.disabled then
 			table.insert(class, "dropdown-disabled")
 		end
@@ -146,11 +152,11 @@ dropdown {
 			selected = props.open == true,
 			msg = if props.disabled then nil else props.toggle,
 			to = props.to,
-			props.icon and ui.icon { name = props.icon :: any, class = "dropdown-icon" },
+			props.icon and not plain and ui.icon { name = props.icon :: any, class = "dropdown-icon" },
 			props.label and ui.text { props.label, class = "dropdown-label" },
-			ui.text { value or props.placeholder or "Choose…", truncate = true },
+			ui.text { value or props.placeholder or "Choose…", truncate = true, size = if plain then "small" else nil },
 			props.trigger_width and ui.spacer(),
-			ui.icon { name = (props.chevron or "chevron-down") :: any, class = "dropdown-chevron" },
+			not plain and ui.icon { name = (props.chevron or "chevron-down") :: any, class = "dropdown-chevron" },
 		}
 
 		return ui.popover {

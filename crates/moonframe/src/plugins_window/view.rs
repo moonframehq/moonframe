@@ -1,0 +1,661 @@
+//! How the Plugins window looks.
+
+use super::*;
+
+/// The two shapes of button on the page, all of one height.
+#[derive(Clone, Copy)]
+enum Pill {
+    /// What a plugin's row is for: tinted, as there is one on every row.
+    Soft,
+    /// Anything else.
+    Plain,
+}
+
+impl PluginsWindow {
+    fn pill(id: impl Into<ElementId>, kind: Pill, cx: &Context<Self>) -> Button {
+        let theme = cx.theme();
+        let (color, text) = match kind {
+            Pill::Soft => (theme.primary, theme.primary),
+            Pill::Plain => (theme.muted_foreground, theme.foreground),
+        };
+        Button::new(id)
+            .custom(
+                ButtonCustomVariant::new(cx)
+                    .color(color.opacity(0.14))
+                    .foreground(text)
+                    .hover(color.opacity(0.22))
+                    .active(color.opacity(0.3)),
+            )
+            // The component fades a custom button's color at rest; this is
+            // the color itself.
+            .bg(color.opacity(0.14))
+            .small()
+            .h(px(28.))
+            .px(px(14.))
+            .rounded(px(14.))
+            .font_weight(FontWeight::SEMIBOLD)
+    }
+
+    fn header(&self, cx: &Context<Self>) -> Div {
+        div()
+            .flex_none()
+            .pt_4()
+            .pb_3()
+            .pl_6()
+            .pr_5()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(
+                div()
+                    .flex_none()
+                    .text_xl()
+                    .font_weight(FontWeight::BOLD)
+                    .child("Plugins"),
+            )
+            .child(div().flex_1())
+            .child(
+                div().min_w(px(120.)).w(px(220.)).child(
+                    Input::new(&self.search)
+                        .cleanable(true)
+                        .focus_bordered(false)
+                        .prefix(
+                            Icon::default()
+                                .path("icons/search.svg")
+                                .text_color(cx.theme().muted_foreground),
+                        ),
+                ),
+            )
+            .child(
+                Self::pill("plugins-add", Pill::Plain, cx)
+                    .debug_selector(|| "plugins-add".to_owned())
+                    .flex_none()
+                    .icon(Icon::default().path("icons/plus.svg"))
+                    .label("Add from Git…")
+                    .disabled(!self.can_change())
+                    .on_click(cx.listener(|this, _, window, cx| this.ask_address(window, cx))),
+            )
+    }
+
+    fn heading(text: &'static str, cx: &Context<Self>) -> AnyElement {
+        div()
+            .px_3()
+            .pt_3()
+            .pb_1()
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(cx.theme().muted_foreground)
+            .child(text)
+            .into_any_element()
+    }
+
+    /// A plugin's icon, name and lines, with `controls` at the end.
+    fn row(
+        tile: Div,
+        title: &str,
+        beside: Vec<AnyElement>,
+        lines: Vec<AnyElement>,
+        controls: impl IntoElement,
+    ) -> AnyElement {
+        div()
+            .px_3()
+            .py(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(14.))
+            .child(tile)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .max_w_full()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(title.to_owned()),
+                            )
+                            .children(beside),
+                    )
+                    .children(lines),
+            )
+            .child(div().flex_none().child(controls))
+            .into_any_element()
+    }
+
+    fn note(text: impl Into<SharedString>, cx: &Context<Self>) -> AnyElement {
+        div()
+            .text_sm()
+            .text_color(cx.theme().muted_foreground)
+            .child(text.into())
+            .into_any_element()
+    }
+
+    /// Who made a reviewed plugin, which opens its repository, and what it
+    /// reaches beyond the app, if it does.
+    fn beside(
+        key: &'static str,
+        index: usize,
+        listing: &Listing,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let theme = cx.theme();
+        let repository = listing.repository().to_owned();
+        let owner = repository.split('/').next().unwrap_or_default().to_owned();
+        let url = format!("https://github.com/{repository}");
+        let owner = div()
+            .id((key, index))
+            .flex_none()
+            .text_xs()
+            .text_color(theme.muted_foreground)
+            .cursor_pointer()
+            .hover(|link| link.text_color(theme.foreground).underline())
+            .tooltip(move |window, cx| Tooltip::new(repository.clone()).build(window, cx))
+            .child(owner)
+            .on_click(move |_, _, cx| cx.open_url(&url))
+            .into_any_element();
+        let access = listing.access.clone().map(|access| {
+            let whole = SharedString::from(access.clone());
+            Self::tag("icons/shield.svg", access, cx)
+                .id(SharedString::from(format!("{key}-access-{index}")))
+                .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
+                .into_any_element()
+        });
+        std::iter::once(owner).chain(access).collect()
+    }
+
+    /// A small grey label, cut short when the row is too narrow for it.
+    fn tag(icon: &'static str, text: impl Into<SharedString>, cx: &Context<Self>) -> Div {
+        let theme = cx.theme();
+        div()
+            .min_w_0()
+            .px(px(6.))
+            .py(px(2.))
+            .flex()
+            .items_center()
+            .gap_1()
+            .rounded(px(6.))
+            .bg(theme.muted_foreground.opacity(0.14))
+            .text_xs()
+            .text_color(theme.muted_foreground)
+            .child(Icon::default().path(icon).size(px(12.)).flex_none())
+            .child(div().min_w_0().truncate().child(text.into()))
+    }
+
+    /// Where Install was, while it is at it.
+    fn installing(cx: &Context<Self>) -> AnyElement {
+        div()
+            .debug_selector(|| "plugin-installing".to_owned())
+            .h(px(28.))
+            .px(px(14.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .rounded(px(14.))
+            .bg(cx.theme().muted_foreground.opacity(0.14))
+            .text_sm()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(Spinner::new().small())
+            .child("Installing")
+            .into_any_element()
+    }
+
+    /// The reviewed plugins that are not installed, under their heading, or
+    /// why there are none.
+    fn available(&self, query: &str, cx: &Context<Self>) -> Vec<AnyElement> {
+        let listed = match &self.listed {
+            Listed::Loading => return vec![empty("Loading plugins…", "", cx).into_any_element()],
+            Listed::Failed(problem) => {
+                return vec![
+                    empty("The list of plugins did not load", problem, cx)
+                        .child(
+                            Self::pill("plugins-retry", Pill::Plain, cx)
+                                .label("Try Again")
+                                .on_click(cx.listener(|this, _, _, cx| this.load(cx))),
+                        )
+                        .into_any_element(),
+                ];
+            },
+            Listed::Ready(listed) => listed,
+        };
+        if listed.is_empty() && query.is_empty() {
+            let title = crate::title();
+            return vec![
+                empty(
+                    if self.installed.is_empty() {
+                        "No plugins here"
+                    } else {
+                        "No other plugins yet"
+                    },
+                    &format!(
+                        "Plugins made for {title} show up here once they are reviewed. Add from \
+                         Git installs any other."
+                    ),
+                    cx,
+                )
+                .into_any_element(),
+            ];
+        }
+        let mut rows: Vec<AnyElement> = listed
+            .iter()
+            .enumerate()
+            .filter(|(_, listing)| {
+                !self.is_installed(&listing.id())
+                    && matches(query, &[
+                        &listing.title,
+                        &listing.description,
+                        listing.repository(),
+                    ])
+            })
+            .map(|(index, listing)| self.available_row(index, listing, cx))
+            .collect();
+        if !rows.is_empty() {
+            rows.insert(0, Self::heading("Available", cx));
+        }
+        rows
+    }
+
+    fn available_row(&self, index: usize, listing: &Listing, cx: &Context<Self>) -> AnyElement {
+        let id = listing.id();
+        let install = listing.clone();
+        let controls = if self.is_busy(&id) {
+            Self::installing(cx)
+        } else {
+            Self::pill(("plugin-install", index), Pill::Soft, cx)
+                .debug_selector(move || format!("plugin-install-{index}"))
+                .min_w(px(78.))
+                .label("Install")
+                .accessibility_label(format!("Install {}", listing.title))
+                .disabled(!self.can_change())
+                .on_click(cx.listener(move |this, _, _, cx| this.install(install.clone(), cx)))
+                .into_any_element()
+        };
+        Self::row(
+            self.tile(&id, cx),
+            &listing.title,
+            Self::beside("plugin-owner", index, listing, cx),
+            vec![Self::note(listing.description.clone(), cx)],
+            controls,
+        )
+    }
+
+    /// What is installed, under its heading, with the one being added from
+    /// its address, which is in no list yet.
+    fn installed(&self, query: &str, cx: &Context<Self>) -> Vec<AnyElement> {
+        if self.own.is_none() {
+            let why = "This run has no folder of yours to keep plugins in.";
+            return vec![
+                div()
+                    .px_3()
+                    .py_2()
+                    .child(Self::note(why, cx))
+                    .into_any_element(),
+            ];
+        }
+        let mut rows: Vec<AnyElement> = self
+            .installed
+            .iter()
+            .enumerate()
+            .filter_map(|(index, plugin)| {
+                let listing = self.listing(plugin);
+                let title = listing.map_or(plugin.name.as_str(), |listing| &listing.title);
+                let about = listing.map_or("", |listing| &listing.description);
+                matches(query, &[title, about, &plugin.id])
+                    .then(|| self.installed_row(index, plugin, listing, cx))
+            })
+            .collect();
+        if let Some(busy) = self
+            .busy
+            .as_ref()
+            .filter(|busy| !self.is_installed(&busy.id) && self.listing_of(&busy.id).is_none())
+        {
+            rows.push(Self::row(
+                self.tile(&busy.id, cx),
+                &busy.title,
+                Vec::new(),
+                vec![Self::note(busy.id.clone(), cx)],
+                Self::installing(cx),
+            ));
+        }
+        if !rows.is_empty() {
+            rows.insert(0, Self::heading("Installed", cx));
+        }
+        rows
+    }
+
+    fn installed_row(
+        &self,
+        index: usize,
+        plugin: &Plugin,
+        listing: Option<&Listing>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let title = listing.map_or(plugin.name.as_str(), |listing| &listing.title);
+        let mut beside = listing.map_or_else(Vec::new, |listing| {
+            Self::beside("plugin-installed-owner", index, listing, cx)
+        });
+        if plugin.link {
+            beside.push(
+                Self::tag("icons/folder.svg", "A folder on this computer", cx).into_any_element(),
+            );
+        }
+        let about =
+            listing.map_or_else(|| plugin.id.clone(), |listing| listing.description.clone());
+        let mut lines = vec![Self::note(about, cx)];
+        if let Some(problem) = &plugin.problem {
+            lines.push(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().danger)
+                    .child(problem.clone())
+                    .into_any_element(),
+            );
+        }
+        let controls = if plugin.needed {
+            Self::note(format!("Part of {}", crate::title()), cx)
+        } else {
+            self.installed_controls(index, plugin, title, cx)
+        };
+        Self::row(self.tile(&plugin.id, cx), title, beside, lines, controls)
+    }
+
+    /// A menu, with Remove, and the switch.
+    fn installed_controls(
+        &self,
+        index: usize,
+        plugin: &Plugin,
+        title: &str,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let busy = self.busy.is_some();
+        let turn = (plugin.id.clone(), title.to_owned());
+        let remove = (plugin.id.clone(), title.to_owned(), plugin.link);
+        let page = plugin
+            .id
+            .starts_with("github.com/")
+            .then(|| format!("https://{}", plugin.id));
+        let this = cx.entity().downgrade();
+        let more = Button::new(("plugin-more", index))
+            .debug_selector(move || format!("plugin-more-{index}"))
+            .small()
+            .ghost()
+            .icon(Icon::default().path("icons/ellipsis.svg"))
+            .accessibility_label(format!("More for {title}"))
+            .disabled(busy)
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                let (this, remove) = (this.clone(), remove.clone());
+                menu.when_some(page.clone(), |menu, page| {
+                    menu.item(
+                        PopupMenuItem::new("View on GitHub")
+                            .on_click(move |_, _, cx| cx.open_url(&page)),
+                    )
+                })
+                .item(
+                    PopupMenuItem::element(move |_, _| {
+                        div()
+                            .debug_selector(move || format!("plugin-remove-{index}"))
+                            .child("Remove…")
+                    })
+                    .on_click(move |_, _, cx| {
+                        let (id, title, link) = remove.clone();
+                        let _ = this.update(cx, |this, cx| {
+                            this.question = Some(Question::Remove { id, title, link });
+                            cx.notify();
+                        });
+                    }),
+                )
+            });
+        let switch = div()
+            .debug_selector(move || format!("plugin-on-{index}"))
+            .child(
+                Switch::new(("plugin-on", index))
+                    .checked(plugin.enabled)
+                    .disabled(busy)
+                    .accessibility_label(format!("{title} is on"))
+                    .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                        this.turn(turn.0.clone(), turn.1.clone(), *on, cx);
+                    })),
+            );
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(more)
+            .child(switch)
+            .into_any_element()
+    }
+
+    /// The open question, over everything else.
+    fn question(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let theme = cx.theme();
+        let (heading, body, asks, yes) = match self.question.as_ref()? {
+            Question::Install {
+                title,
+                unreviewed: Some(address),
+                asks,
+                ..
+            } => (
+                format!("Install {title}?"),
+                format!(
+                    "Moonframe has not reviewed this plugin. Install it only if you trust {address}. {}",
+                    if asks.is_empty() {
+                        "It runs only inside the app."
+                    } else {
+                        "It asks for more than drawing in the app's window:"
+                    }
+                ),
+                asks.as_slice(),
+                "Install",
+            ),
+            Question::Install { title, asks, .. } => (
+                format!("Allow {title} to do this?"),
+                "It asks for more than drawing in the app's window:".to_owned(),
+                asks.as_slice(),
+                "Allow and Install",
+            ),
+            Question::Add => (
+                "Add a plugin from Git".to_owned(),
+                "A GitHub owner/repo, or the address of any git repository. End it with @ and a \
+                 branch, tag or commit to pick a version."
+                    .to_owned(),
+                &[][..],
+                "Continue",
+            ),
+            Question::Remove { title, link, .. } => (
+                format!("Remove {title}?"),
+                if *link {
+                    "Its folder stays where it is.".to_owned()
+                } else {
+                    "Its files are deleted, with any changes made to them.".to_owned()
+                },
+                &[][..],
+                "Remove",
+            ),
+        };
+        let typed = self.address.read(cx).value();
+        let refused = (self.refused.as_ref())
+            .filter(|(address, _)| address == typed.trim())
+            .map(|(_, problem)| problem.clone());
+        let card = div()
+            .w_full()
+            .max_w(px(460.))
+            .max_h_full()
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .rounded(theme.radius_lg)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            .shadow_lg()
+            .child(
+                div()
+                    .flex_none()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(heading),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(body),
+            )
+            .when(matches!(self.question, Some(Question::Add)), |card| {
+                card.child(Input::new(&self.address).small())
+                    .when_some(refused, |card, problem| {
+                        card.child(
+                            div()
+                                .debug_selector(|| "plugins-refused".to_owned())
+                                .text_sm()
+                                .text_color(theme.danger)
+                                .child(problem),
+                        )
+                    })
+            })
+            .when(!asks.is_empty(), |card| {
+                card.child(
+                    div()
+                        .id("plugins-asks")
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .p_3()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .rounded(theme.radius)
+                        .bg(theme.muted)
+                        .text_sm()
+                        .children(asks.iter().map(|line| div().child(line.clone()))),
+                )
+            })
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new("plugins-no")
+                            .debug_selector(|| "plugins-no".to_owned())
+                            .small()
+                            .ghost()
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| this.answer(false, cx))),
+                    )
+                    .child(
+                        Button::new("plugins-yes")
+                            .debug_selector(|| "plugins-yes".to_owned())
+                            .small()
+                            .primary()
+                            .label(yes)
+                            .on_click(cx.listener(|this, _, _, cx| this.answer(true, cx))),
+                    ),
+            );
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .p_6()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(theme.overlay)
+                .child(card)
+                .into_any_element(),
+        )
+    }
+}
+
+/// Whether any of `texts` holds `query`, already in lowercase.
+fn matches(query: &str, texts: &[&str]) -> bool {
+    texts.iter().any(|text| text.to_lowercase().contains(query))
+}
+
+fn empty(title: &str, hint: &str, cx: &Context<PluginsWindow>) -> Div {
+    div()
+        .py(px(72.))
+        .px_6()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_2()
+        .text_center()
+        .child(
+            div()
+                .font_weight(FontWeight::MEDIUM)
+                .child(title.to_owned()),
+        )
+        .when(!hint.is_empty(), |empty| {
+            empty.child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(hint.to_owned()),
+            )
+        })
+}
+
+impl Render for PluginsWindow {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let query = self.search.read(cx).value().trim().to_lowercase();
+        let mut rows = self.installed(&query, cx);
+        rows.extend(self.available(&query, cx));
+        if rows.is_empty() {
+            let (title, hint) = if query.is_empty() {
+                ("No plugins here", "")
+            } else {
+                ("No matching plugins", "")
+            };
+            rows.push(empty(title, hint, cx).into_any_element());
+        }
+        let theme = cx.theme();
+        div()
+            .key_context("Plugins")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.dismiss(window, cx)))
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .font_family(theme.font_family.clone())
+            .text_size(theme.font_size)
+            .child(self.header(cx))
+            .when_some(self.problem.clone(), |view, problem| {
+                view.child(
+                    div()
+                        .debug_selector(|| "plugins-problem".to_owned())
+                        .flex_none()
+                        .px_6()
+                        .pb_2()
+                        .text_sm()
+                        .text_color(theme.danger)
+                        .child(problem),
+                )
+            })
+            .child(
+                div()
+                    .id("plugins-rows")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px_3()
+                    .pb_3()
+                    .children(rows),
+            )
+            .children(self.question(cx))
+    }
+}

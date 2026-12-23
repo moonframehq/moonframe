@@ -281,7 +281,9 @@ fn zen_layout_renders_tray_reader_correspondence_and_overlays() -> Result<()> {
         "shell",
         data(json!({"msg": "query", "value": "quarterly"})),
     );
-    fn find_palette_overlay(node: &moonframe::moonframe_core::Node) -> Option<&moonframe::moonframe_core::Overlay> {
+    fn find_palette_overlay(
+        node: &moonframe::moonframe_core::Node,
+    ) -> Option<&moonframe::moonframe_core::Overlay> {
         use moonframe::moonframe_core::Node;
         match node {
             Node::Overlay(overlay)
@@ -433,9 +435,8 @@ fn zen_layout_renders_tray_reader_correspondence_and_overlays() -> Result<()> {
     workspace.set_host("mail", data(mail.snapshot()?));
     workspace.send("shell", "shell", data(json!({"msg": "query", "value": ""})));
     workspace.send("shell", "shell", "zen-palette".into());
-    let classic_palette =
-        find_palette_overlay(workspace.shell().view().context("Missing shell")?)
-            .context("Command Palette must render outside Zen layout")?;
+    let classic_palette = find_palette_overlay(workspace.shell().view().context("Missing shell")?)
+        .context("Command Palette must render outside Zen layout")?;
     let moonframe::moonframe_core::Node::Stack(classic_content) = classic_palette.content.as_ref()
     else {
         anyhow::bail!("classic palette content must be a column stack");

@@ -28,6 +28,8 @@
 extern crate gpui_kit as gpui;
 
 mod actions;
+#[cfg(any(feature = "acp", feature = "chat"))]
+mod agent_access;
 mod agent_entries;
 mod agent_files;
 mod alerts;
@@ -95,6 +97,8 @@ mod persist;
 #[path = "persist/sqlite.rs"]
 mod persist;
 mod placement;
+mod plugin_icon;
+mod plugins_window;
 mod privacy;
 mod profiles;
 mod project;

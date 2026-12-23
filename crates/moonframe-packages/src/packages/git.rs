@@ -33,8 +33,20 @@ pub(super) fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
 pub(super) fn checkout(dir: &Path, reference: Option<&str>) -> Result<(), String> {
     let target = resolve(dir, reference)?;
     git(dir, &["checkout", "--quiet", "--detach", &target])
-        .map(drop)
-        .map_err(|problem| format!("cannot check out {}: {problem}", short(&target)))
+        .map_err(|problem| format!("cannot check out {}: {problem}", short(&target)))?;
+    // What was reviewed is what runs, whatever names the repository holds.
+    if let Some(commit) = reference.filter(|reference| is_commit(reference))
+        && !head(dir)?.eq_ignore_ascii_case(commit)
+    {
+        return Err(format!("{} is not the commit checked out", short(commit)));
+    }
+    Ok(())
+}
+
+/// Whether `reference` is a commit's full hash. It then names that commit
+/// alone, never a branch or tag its repository gave the same name.
+fn is_commit(reference: &str) -> bool {
+    matches!(reference.len(), 40 | 64) && reference.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
 /// The commit `reference` names, as [`checkout`] picks it.
@@ -44,9 +56,11 @@ pub(super) fn resolve(dir: &Path, reference: Option<&str>) -> Result<String, Str
         return Err(format!("`{}` is not a ref", printable(reference)));
     }
     let target = match reference {
-        None => "origin/HEAD".to_owned(),
+        None => "refs/remotes/origin/HEAD".to_owned(),
+        Some(reference) if is_commit(reference) => reference.to_owned(),
         Some(reference) => {
-            let branch = format!("origin/{reference}");
+            // In full, so a tag called `origin/...` cannot stand for it.
+            let branch = format!("refs/remotes/origin/{reference}");
             if git(dir, &[
                 "rev-parse",
                 "--verify",

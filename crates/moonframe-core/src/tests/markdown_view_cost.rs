@@ -50,3 +50,53 @@ fn markdown_view_cost() {
         per_update("held = true")
     );
 }
+
+/// Microseconds for an update and view of 50 chat answers of `text`, each
+/// about 2 KB.
+fn per_answer_view(text: &str) -> f64 {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/components");
+    write(
+        dir.path(),
+        "components/chat-markdown.luau",
+        &fs::read_to_string(app.join("chat-markdown.luau")).unwrap(),
+    );
+    write(
+        dir.path(),
+        "main.luau",
+        &format!(
+            r#"local markdown = use "chat-markdown"
+local TEXT = string.rep("A line of an answer: some **bold** words, and `code`.\n\n", 36) .. "{text}"
+return mod {{
+    init = function() return {{ n = 0 }} end,
+    update = function(state) state.n += 1 end,
+    view = function(state)
+        local rows = {{ ui.text(tostring(state.n)) }}
+        for i = 1, 50 do table.insert(rows, markdown {{ text = TEXT }}) end
+        return ui.column(rows)
+    end,
+}}"#
+        ),
+    );
+    let mut ws = Workspace::open(dir.path(), false);
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    let mut runs: Vec<f64> = (0..9)
+        .map(|_| {
+            let start = std::time::Instant::now();
+            for _ in 0..100 {
+                ws.send(SHELL, SHELL, Data::from("tick"));
+            }
+            start.elapsed().as_secs_f64() * 1e6 / 100.0
+        })
+        .collect();
+    runs.sort_by(f64::total_cmp);
+    runs[runs.len() / 2]
+}
+
+#[test]
+#[ignore = "a timing, run by hand: cargo test --release -p moonframe-core chat_answer_view_cost -- --ignored --nocapture"]
+fn chat_answer_view_cost() {
+    for (name, text) in [("plain", "Done."), ("with a size", "Tests :big[pass].")] {
+        println!("50 answers, {name}: {:.0} us/view", per_answer_view(text));
+    }
+}

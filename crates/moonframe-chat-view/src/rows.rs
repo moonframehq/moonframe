@@ -245,7 +245,7 @@ pub(crate) fn rows(transcript: &Transcript, working: bool, limits: &Limits) -> V
     rows
 }
 
-fn key(entry: &Entry) -> String {
+pub(crate) fn key(entry: &Entry) -> String {
     format!("e{}", entry.id.0)
 }
 
@@ -468,7 +468,7 @@ fn flush(
         .iter()
         .rev()
         .find(|tool| tool::running(tool.status))
-        .and_then(|tool| text::first_line(&tool.title, 300));
+        .and_then(|tool| text::first_line(&text::called(&tool.title), 300));
     let files = totals(&items);
     let mut diagrams: Vec<DiagramRef> = Vec::new();
     for tool in &tools {

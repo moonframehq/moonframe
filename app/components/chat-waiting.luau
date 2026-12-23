@@ -1,6 +1,6 @@
 -- What waits on the user above an agent's composer: the agent's plan
--- (folded to "Plan 2/5 · current item"), its permission questions with
--- the agent's options, questions with choices in full, guests' prompts to
+-- (folded to "Plan 2/5 · current item"), its permission questions one at a
+-- time with the agent's options, questions with choices in full, guests' prompts to
 -- allow or deny, and the prompts queued behind the running turn: each can
 -- be taken back or sent now (steered into the turn when the agent can),
 -- and those held after a Stop wait for one or the other.
@@ -8,16 +8,80 @@
 -- It draws parts of `app.chat`'s view, and its buttons send their messages
 -- to the module that draws it: `{ answer = permission, option }`,
 -- `{ answer_question = permission, answers }` (from `chat-question`),
--- `{ unqueue = id }`, `{ send_now = id }` and `plan_toggle`.
+-- `{ unqueue = id }`, `{ send_now = id }`, `{ fold = "request-<permission>" }`
+-- (show what it asks whole, or short again) and `plan_toggle`.
 
 type Props = {
 	view: any,
 	chat: string?,
 	plan_open: boolean?,
 	plan_toggle: any,
+	whole: { [string]: boolean }?,
 }
 
 local chat_question = use "chat-question"
+
+-- An answer longer than this wraps in a line of its own: a button keeps to
+-- one line, which a narrow chat cuts, and it says what is being allowed.
+local LONG_ANSWER = 40
+
+-- What a request is about is shown in full up to this many bytes, else its
+-- beginning and its end, and it can be allowed only once shown whole: what
+-- the middle does matters as much.
+local SHORT = 200
+local HEAD, TAIL = 120, 60
+
+local function shorten(text: string): string
+	-- Between words, where there is a space near enough.
+	local head = string.find(string.sub(text, HEAD, HEAD + 20), "%s")
+	local tail = string.find(string.sub(text, #text - TAIL, #text - TAIL + 20), "%s")
+	if head and tail then
+		return `{string.sub(text, 1, HEAD + head - 2)} … {string.sub(text, #text - TAIL + tail)}`
+	end
+	-- Else anywhere but within a character: the bytes after its first are
+	-- 0x80 to 0xBF.
+	local first, last = HEAD, #text - TAIL + 1
+	while first > 1 and string.find(string.sub(text, first + 1, first + 1), "[\128-\191]") do
+		first -= 1
+	end
+	while last < #text and string.find(string.sub(text, last, last), "[\128-\191]") do
+		last += 1
+	end
+	return `{string.sub(text, 1, first)} … {string.sub(text, last)}`
+end
+
+-- What a request asks: a heading, and the command or the call under it when
+-- it says more. Agents title a command by itself, in backticks.
+local function asked(permission: any): (string, string?)
+	local title = permission.title or ""
+	local tool = permission.tool
+	-- The call's own title, cut where it is long, may only say it again.
+	local same = tool == nil or tool == title or string.sub(title, 1, #tool - 3) == string.gsub(tool, "…$", "")
+	local command, rest = string.match(title, "^`(.+)`(.*)$")
+	if command then
+		local whole = command .. (rest or "")
+		return "Run this command?", if same or tool == command then whole else `{whole}\n{tool}`
+	end
+	if same then
+		if #title > SHORT then
+			return "Allow this?", title
+		end
+		return title, nil
+	end
+	return title, (string.gsub(tool, "^`(.+)`", "%1"))
+end
+
+-- An icon on the first line of text that wraps in the width left: straight
+-- in a row, text takes its whole length on one line and leaves the card.
+local function marked(icon: any, text: any): any
+	return ui.row {
+		gap = "small",
+		align = "start",
+		shrink = false,
+		ui.row { class = "chat-waiting-mark", icon },
+		ui.column { grow = true, text },
+	}
+end
 
 local function plan_strip(plan: any, props: Props): any
 	if plan == nil or plan.total == 0 then
@@ -28,17 +92,19 @@ local function plan_strip(plan: any, props: Props): any
 	if open then
 		for _, item in plan.items do
 			local icon = if item.status == "done" then "circle-check" elseif item.status == "running" then "circle-dot" else "circle"
-			table.insert(items, ui.row {
-				gap = "small",
-				align = "center",
-				ui.icon { name = icon :: any, size = "small", class = "chat-waiting-plan-" .. item.status },
-				ui.text { item.text, size = "small", strike = item.status == "done", wrap = true },
-			})
+			table.insert(
+				items,
+				marked(
+					ui.icon { name = icon :: any, size = "small", class = "chat-waiting-plan-" .. item.status },
+					ui.text { item.text, size = "small", strike = item.status == "done", wrap = true }
+				)
+			)
 		end
 	end
 	return ui.column {
 		class = "chat-waiting-plan",
 		gap = "small",
+		shrink = false,
 		ui.row {
 			gap = "small",
 			align = "center",
@@ -51,37 +117,78 @@ local function plan_strip(plan: any, props: Props): any
 	}
 end
 
-local function permission_card(permission: any, props: Props): any
+-- `more` is how many questions come after this one.
+local function permission_card(permission: any, more: number, props: Props): any
 	if permission.question then
 		return chat_question { id = `q-{props.chat or "chat"}-{permission.id}`, permission = permission }
 	end
-	local buttons: { any } = {}
-	for _, option in permission.options or {} do
-		table.insert(buttons, ui.button {
-			option.name,
-			small = true,
-			variant = if option.kind == "allow_once" then "primary" elseif option.allows then "outline" else "ghost",
-			msg = { answer = permission.id, option = option.id },
-		})
-	end
 	local guest = permission.guest
+	local heading, detail = asked(permission)
+	local key = `request-{permission.id}`
+	local whole = props.whole ~= nil and props.whole[key] == true
+	local cut = not guest and detail ~= nil and #detail > SHORT
+	local unseen = cut and not whole
+	local buttons: { any } = {}
+	local long = false
+	if unseen then
+		table.insert(buttons, ui.button { "Show all of it", small = true, variant = "primary", msg = { fold = key }, tooltip = "It can be allowed once all of it shows" })
+	end
+	for _, option in permission.options or {} do
+		if unseen and not string.find(option.kind or "", "^reject") then
+			continue
+		end
+		local msg = { answer = permission.id, option = option.id }
+		if #option.name > LONG_ANSWER then
+			long = true
+			table.insert(buttons, ui.column {
+				class = "chat-waiting-answer",
+				self_align = "stretch",
+				shrink = false,
+				msg = msg,
+				ui.text { option.name, size = "small", wrap = true },
+			})
+		else
+			table.insert(buttons, ui.button {
+				option.name,
+				small = true,
+				variant = if option.kind == "allow_once" then "primary" elseif option.allows then "outline" else "ghost",
+				msg = msg,
+			})
+		end
+	end
 	return ui.column {
 		class = "chat-waiting-permission",
 		gap = "small",
-		ui.row {
-			gap = "small",
-			align = "center",
+		shrink = false,
+		marked(
 			ui.icon { name = if guest then "user" else "shield", size = "small", class = "chat-waiting-permission-icon" },
 			ui.text {
-				if guest then `{guest}, a guest, asks to send` else permission.title,
+				if guest then `{guest}, a guest, asks to send` else heading,
 				weight = "medium",
 				wrap = true,
-			},
-		},
+			}
+		),
 		guest and permission.guest_text and ui.text { permission.guest_text, size = "small", wrap = true, class = "chat-waiting-guest" },
-		not guest and permission.tool and permission.tool ~= permission.title
-			and ui.text { permission.tool, size = "small", class = "chat-waiting-permission-tool", wrap = true },
-		ui.row { gap = "small", wrap = true, table.unpack(buttons) },
+		not guest and detail and ui.text {
+			if unseen then shorten(detail) else detail,
+			size = "small",
+			class = "chat-waiting-permission-tool",
+			wrap = true,
+		},
+		cut and whole and ui.row {
+			class = "chat-waiting-more",
+			hug = true,
+			gap = "small",
+			align = "center",
+			shrink = false,
+			msg = { fold = key },
+			ui.icon { name = "chevron-up", size = "small" },
+			ui.text { "Show less", size = "small" },
+		},
+		if long
+			then ui.column { gap = "small", align = "start", shrink = false, table.unpack(buttons) }
+			else ui.row { gap = "small", wrap = true, shrink = false, table.unpack(buttons) },
+		more > 0 and ui.text { `{more} more after this`, size = "small", tone = "muted" },
 	}
 end
 
@@ -108,6 +215,7 @@ local function queued_row(queued: any, view: any): any
 		state = if queued.held then "held" else nil,
 		gap = "small",
 		align = "center",
+		shrink = false,
 		ui.icon { name = if queued.steered then "arrow-right" else "clock", size = "small" },
 		label and ui.text { label, size = "small", weight = "medium" },
 		queued.guest and ui.text { queued.guest, size = "small", tone = "muted" },
@@ -128,12 +236,18 @@ return component {
 		["chat"] = "the chat's id, which keeps each question's instance its own",
 		["plan_open"] = "the plan is listed item by item rather than folded",
 		["plan_toggle"] = "message sent when the plan's line is clicked",
+		["whole"] = "which long requests show whole, by `request-<permission id>`: the others show their beginning and end, with no button that allows them, and a click sends `{ fold = \"request-<permission id>\" }`",
 	},
 	styles = {
 		[".chat-waiting"] = { gap = 8 },
 		[".chat-waiting-permission"] = { border = true, border_color = "warning/50", background = "warning/8", radius = 12, padding = { 10, 12 } },
 		[".chat-waiting-permission-icon"] = { color = "warning" },
 		[".chat-waiting-permission-tool"] = { font = "mono", color = "muted-foreground" },
+		[".chat-waiting-more"] = { color = "muted-foreground" },
+		[".chat-waiting-more:hover"] = { color = "foreground" },
+		[".chat-waiting-mark"] = { padding = { 5, 0, 0, 0 } },
+		[".chat-waiting-answer"] = { background = "background", border = true, border_color = "border", radius = 8, padding = { 4, 10 } },
+		[".chat-waiting-answer:hover"] = { background = "muted" },
 		[".chat-waiting-guest"] = { background = "background", radius = 8, padding = { 6, 10 } },
 		[".chat-waiting-queued"] = { background = "muted", radius = 8, padding = { 2, 4, 2, 10 }, color = "muted-foreground" },
 		[".chat-waiting-queued:held"] = { color = "warning" },
@@ -176,8 +290,10 @@ return component {
 		if plan then
 			table.insert(children, plan)
 		end
-		for _, permission in view.permissions or {} do
-			table.insert(children, permission_card(permission, props))
+		-- One question at a time: a few at once fill a small chat.
+		local permissions = view.permissions or {}
+		if permissions[1] then
+			table.insert(children, permission_card(permissions[1], #permissions - 1, props))
 		end
 		for _, queued in view.queue or {} do
 			table.insert(children, queued_row(queued, view))
@@ -185,6 +301,7 @@ return component {
 		if #children == 0 then
 			return nil
 		end
-		return ui.column { class = "chat-waiting", table.unpack(children) }
+		-- Where even that is too high, it scrolls and the composer stays whole.
+		return ui.column { class = "chat-waiting", scroll = true, table.unpack(children) }
 	end,
 }

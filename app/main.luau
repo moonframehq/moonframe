@@ -65,6 +65,25 @@ return mod {
 		},
 	},
 
+	-- What an agent working in the app can do for the user here.
+	agents = {
+		commands = {
+			{ name = "toggle_left", about = "Show or hide the left sidebar.", msg = toggle_left.target :: any },
+			{ name = "toggle_bottom", about = "Show or hide the bottom panel.", msg = toggle_bottom.target :: any },
+			{ name = "toggle_right", about = "Show or hide the right sidebar.", msg = toggle_right.target :: any },
+			{ name = "open_tab", about = "Bring up a main tab, or open one.", msg = { agent = "open_tab" }, value = "a `kind` in `kinds`" },
+			{ name = "split_right", about = "Split the tab shown, with the new pane on its right.", msg = { split = "row" } },
+			{ name = "split_down", about = "Split the tab shown, with the new pane under it.", msg = { split = "column" } },
+		},
+		tells = function(state: State, app)
+			local kinds: { any } = {}
+			for _, found in app.kinds do
+				table.insert(kinds, { kind = found.kind, title = found.title })
+			end
+			return { left = state.left, bottom = state.bottom, right = state.right, kinds = kinds }
+		end,
+	},
+
 	subscribe = { "looks" },
 
 	init = function(previous: State?): State
@@ -84,6 +103,8 @@ return mod {
 			-- Any mod can bring up a main tab of a kind (`mod:mockup`): the
 			-- open one, else a new one.
 			return state, { { to = "tabbed#main", msg = { open = msg.open_tab } } }
+		elseif type(msg) == "table" and msg.agent == "open_tab" then
+			return state, { { to = "tabbed#main", msg = { open = msg.value } } }
 		elseif type(msg) == "table" and type(msg.close_tab) == "string" then
 			-- And close every tab of a kind, before its mod is deleted.
 			return state, { { to = "tabbed#main", msg = { close_kind = msg.close_tab } } }

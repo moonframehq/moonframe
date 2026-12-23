@@ -1,5 +1,6 @@
 //! The rows each `ui.list` drew, kept for the next frame so a keyed row
-//! that goes can still be drawn while it leaves.
+//! that goes can still be drawn while it leaves, and one that changes place
+//! can ease there from where it was.
 //!
 //! Only lists with a row that has a transition are kept, and only those
 //! rows keep their drawing. Lists a frame does not draw are carried over
@@ -25,6 +26,8 @@ const KEPT_ROWS: usize = 2 * ListWindow::MAX;
 /// A `ui.list`'s rows as last drawn, and those still leaving.
 pub(crate) struct ListRows {
     pub(crate) rows: Vec<ListRow>,
+    /// How many rows the list had, built or not.
+    pub(crate) count: usize,
     pub(crate) seen: Instant,
 }
 
@@ -41,6 +44,45 @@ pub(crate) struct ListRow {
     /// goes at once.
     pub(crate) leaves: Option<Leaves>,
     pub(crate) leaving: bool,
+    /// How it eases to its place after the rows changed order; one leaving
+    /// goes on with the move it was on.
+    pub(crate) moving: Option<Moving>,
+}
+
+/// A row on its way to a new place, or fading in where it now is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Moving {
+    /// How far below its place it started, in pixels; above, when negative.
+    pub(crate) from: f32,
+    /// How opaque it started, from 0 to 1: 0 when it was not built before
+    /// the change, so where it came from is not known and it fades in.
+    pub(crate) shown: f32,
+    pub(crate) started: Instant,
+    pub(crate) transition: Transition,
+}
+
+impl Moving {
+    /// How much of the move is done at `now`, eased, from 0 to 1; `None`
+    /// once it is over. Until its delay is over it holds where it was.
+    pub(crate) fn done(&self, now: Instant) -> Option<f32> {
+        let elapsed = now
+            .saturating_duration_since(self.started + self.transition.delay)
+            .as_secs_f32();
+        let time = elapsed / self.transition.duration.as_secs_f32();
+        (time < 1.0).then(|| self.transition.curve.at(time))
+    }
+
+    /// How far below its place the row is at `now`.
+    pub(crate) fn offset(&self, now: Instant) -> f32 {
+        self.done(now).map_or(0.0, |done| self.from * (1.0 - done))
+    }
+
+    /// How opaque the row is at `now`, from 0 to 1.
+    pub(crate) fn opacity(&self, now: Instant) -> f32 {
+        self.done(now).map_or(1.0, |done| {
+            (self.shown + (1.0 - self.shown) * done).clamp(0.0, 1.0)
+        })
+    }
 }
 
 /// How a row leaves, and what it looked like.
@@ -93,8 +135,10 @@ mod tests {
                     height: 20.0,
                     leaves: None,
                     leaving: false,
+                    moving: None,
                 })
                 .collect(),
+            count,
             seen,
         })
     }

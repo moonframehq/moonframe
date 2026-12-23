@@ -1,0 +1,101 @@
+# Plugins
+
+A plugin adds something to one Moonframe app: a sidebar, a status bar item, a
+whole panel. It is a package, as `moonframe mod new` makes, in a public GitHub
+repository. **Plugins…** in the app menu lists the reviewed ones made for the
+app you are in.
+
+## Using them
+
+- **Available** lists what you can install. A grey label says what a plugin
+  reaches outside the app; one without it runs only inside the app. Its
+  author's name opens its repository.
+- **Installed**, above it, turns a plugin on or off, or removes it from its
+  **…** menu. A package the app itself needs is shown there and cannot be
+  removed.
+- **Add from Git…** installs any other plugin: type `owner/repo` for GitHub,
+  or the address of any git repository, `https://` or SSH. End it with `@` and
+  a branch, tag or commit to pick a version. Nobody has reviewed these, so the
+  app always asks first.
+- The app changes as soon as a plugin does; nothing restarts.
+
+A reviewed plugin that only draws in the app's window installs at once. One that runs a
+program, builds a provider, uses a capability such as web requests, or takes
+the place of a mod the app trusts asks first, listing each of those. The
+question comes from the files being installed, not from the list.
+
+`moonframe mod install owner/repo` does the same from a terminal, and
+`moonframe mod update` fetches the latest of a plugin added without a commit.
+An app built sealed has no Plugins… item.
+
+## Getting yours listed
+
+1. Make it with `moonframe mod new`, try it in the app with `moonframe
+   --profile <app> mod link <folder>`, and push it to GitHub.
+2. Add an entry to
+   [`website/site/plugins.json`](../website/site/plugins.json):
+
+   ```json
+   {
+     "repository": "owner/repo",
+     "commit": "0123456789abcdef0123456789abcdef01234567",
+     "apps": ["moonframe"],
+     "title": "Clock",
+     "description": "The time in the status bar",
+     "access": "Runs a small shell script as you",
+     "miniature": { "mark": [{ "icon": { "name": "clock", "ink": "foreground" } }] }
+   }
+   ```
+
+   | Field | Holds |
+   |---|---|
+   | `repository` | its GitHub repository |
+   | `commit` | the full hash of the commit to review: what everyone installs |
+   | `apps` | the apps it is for, by the `name` in their `moonframe.toml`; `moonframe` is the starter |
+   | `title` | up to 40 characters |
+   | `description` | what it does, up to 160 characters |
+   | `access` | what it reaches outside the app's window, up to 160 characters; leave it out if nothing |
+   | `icon` or `miniature` | what `moonframe mod icon` prints (see [Its icon](#its-icon)); a plug if left out |
+
+3. Check it: `python3 website/tools/plugins.py --fetch`. To see your entry in
+   the app, start it with `MOONFRAME_PLUGINS=/path/to/plugins.json`.
+4. Open a pull request.
+
+To publish a new version, send another pull request with its commit, and its
+icon if that changed. People
+who have the plugin keep the version they installed; to move to the new one,
+they remove it and install it again.
+
+## Its icon
+
+The Plugins window shows a small icon beside each plugin. It is made from the
+plugin's own view: its icons, colors and layout, with text as bars, so it
+follows the light or dark theme. There is nothing to do for an installed one.
+People who have not installed it see the one in its entry:
+
+```sh
+moonframe --profile <app> mod icon <folder>
+moonframe --profile <app> mod icon <folder> --data sample.json
+```
+
+prints the line to add. A view that draws nothing until a provider answers
+needs `--data`: a JSON file with what it reads as `app`, such as
+`{ "clock": { "now": "14:22" } }`. No provider runs for this.
+
+To use a picture of your own instead, put `icon.svg` or `icon.png` at the root
+of the repository; the SVG is used if both are there. Make it square, up to
+16 KB:
+
+- **SVG**: at least 64 wide, with a `viewBox`. It may not use `<image>`,
+  `<use>`, `<style>`, `<script>`, `<filter>` or `<foreignObject>`, nor link to
+  anything outside it.
+- **PNG**: 128 by 128 is plenty; 1024 at most.
+
+## What a review looks at
+
+- The code at that commit does what the description says.
+- `access` names everything it runs or reaches, in words a user understands.
+- It works in each app under `apps`.
+- Its icon is the one `moonframe mod icon` prints for that commit.
+
+A review reads the code once. It is not a promise that the plugin is safe.

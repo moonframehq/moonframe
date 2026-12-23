@@ -25,6 +25,7 @@ mod create;
 mod git;
 mod install;
 mod manifest;
+pub mod plugins;
 mod source;
 // keep-sorted end
 

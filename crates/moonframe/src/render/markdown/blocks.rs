@@ -62,7 +62,9 @@ pub(super) fn extensions(shared: &SharedRef) -> MarkdownExtensions {
     // An alert's body is a view of its own: emoji and diagrams draw there
     // too. Built once, as a view parses its text again when its
     // extensions change.
-    let inner = MarkdownExtensions::default().plugin(super::emoji::Emojis(shared.clone()));
+    let inner = MarkdownExtensions::default()
+        .plugin(super::emoji::Emojis(shared.clone()))
+        .plugin(super::sized::Sized);
     #[cfg(feature = "diagram")]
     let inner = super::diagram::with(inner);
     let extensions = MarkdownExtensions::default()
@@ -77,6 +79,7 @@ pub(super) fn extensions(shared: &SharedRef) -> MarkdownExtensions {
         })
         .plugin(Footnotes(shared.clone()))
         .plugin(super::emoji::Emojis(shared.clone()))
+        .plugin(super::sized::Sized)
         .plugin(Chips);
     #[cfg(feature = "math")]
     let extensions = super::math::with(extensions);
@@ -177,8 +180,9 @@ fn parse_picture(node: &Node, cx: &MarkdownParseContext<'_>) -> Option<MarkdownN
     let [Node::Image(image)] = paragraph.children.as_slice() else {
         return None;
     };
-    // An emoji alone on its line is still one.
-    if super::emoji::is_emoji(&paragraph.children[0]) {
+    // An emoji, or a word at its own size, alone on its line is still one.
+    let child = &paragraph.children[0];
+    if super::emoji::is_emoji(child) || super::sized::is_sized(child) {
         return None;
     }
     Some(
