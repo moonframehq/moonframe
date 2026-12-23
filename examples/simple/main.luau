@@ -544,7 +544,7 @@ return mod<<State>> {
 				title and ui.text { title, size = "small", tone = "muted", truncate = true },
 				ui.spacer(),
 				there and state.alone and icon_button { icon = "app-window", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
-				simple_ideas { id = "ideas", app = app, found = "ideas" },
+				simple_ideas { id = "ideas", app = app, found = "ideas", topics = state.chats },
 				-- Drawn in Earlier Chats too, to hear an agent open it from there.
 				chat and chat_export { id = `export-{chat.n}`, hidden = state.history, chat = chat.chat, title = title_of(app, chat), mac = app.window.platform == "macos" },
 				icon_button { icon = "history", size = "small", tooltip = "Earlier chats (⌘Y)", active = state.history, msg = "history" },
