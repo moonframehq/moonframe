@@ -82,6 +82,7 @@ mod persist_idle;
 mod pointer;
 mod qr_code;
 mod reach_end;
+mod received;
 mod revision_timeline;
 mod row_memory;
 mod scratch;

@@ -71,6 +71,13 @@ therefore needs a mode with no `app` data beyond the window's size and theme,
 no `ui.browser`, and no sends but to itself. **"Send a copy" waits for this.**
 It is also what plugin permissions need, so agree it with that work first.
 
+This is built: `Entries::add_received` adds the mod in a folder as
+`received:<id>`, and `crates/moonframe-core/src/received.rs` says what that name
+means and where each limit is kept. For now it draws no map and no picture
+either, since both reach past the window. Step 1 has to open each just enough:
+pictures from the window's own folder, and maps from the providers that need no
+key.
+
 ## How a message reaches the agent
 
 | From | Set to | What happens |

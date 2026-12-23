@@ -5,6 +5,7 @@
 // keep-sorted start
 mod blocking;
 mod common;
+mod confined;
 mod content;
 mod document;
 mod embed;
@@ -33,6 +34,7 @@ use {
         data::proxy::DataProxy,
         node::*,
         read::{Cx, Fields, Read, SavedCx},
+        received::Origin,
     },
     common::PIXELS,
     embed::{BrowserId, plain_id},
@@ -111,7 +113,7 @@ pub(crate) fn read_view(
     sheet: &Stylesheet,
     windows: &BTreeMap<String, ListWindow>,
     strict: bool,
-    scratch: bool,
+    origin: Origin,
     previous: Option<(&mut Node, CheckedRows)>,
 ) -> Result<ReadView, Error> {
     crate::read::limit::measure(value)?;
@@ -123,7 +125,7 @@ pub(crate) fn read_view(
         windows,
         lists: BTreeSet::new(),
         strict: strict.then(|| (sheet, Vec::new())),
-        scratch,
+        origin,
         in_list_row: false,
         captured_lists: BTreeMap::new(),
     };
@@ -152,7 +154,7 @@ pub(crate) fn read_list_row(
     sheet: &Stylesheet,
     windows: &BTreeMap<String, ListWindow>,
     strict: bool,
-    scratch: bool,
+    origin: Origin,
     nodes_used: &mut usize,
 ) -> Result<(Node, usize, Vec<Error>), Error> {
     let value = row
@@ -166,7 +168,7 @@ pub(crate) fn read_list_row(
         windows,
         lists: BTreeSet::new(),
         strict: strict.then(|| (sheet, Vec::new())),
-        scratch,
+        origin,
         in_list_row: true,
         captured_lists: BTreeMap::new(),
     };
@@ -195,9 +197,9 @@ pub(crate) fn read(
     sheet: &Stylesheet,
     windows: &BTreeMap<String, ListWindow>,
     strict: bool,
-    scratch: bool,
+    origin: Origin,
 ) -> Result<(Node, Vec<Error>), Error> {
-    let view = read_view(value, sheet, windows, strict, scratch, None)?;
+    let view = read_view(value, sheet, windows, strict, origin, None)?;
     let mut problems = view.base_problems;
     for list in view.lists.into_values() {
         for row_problems in list.row_problems.into_values() {
@@ -278,9 +280,10 @@ struct Tree<'w> {
     lists: BTreeSet<String>,
     /// Strict notes follow broken elements, both in the view and within each row.
     strict: Option<(&'w Stylesheet, Vec<Error>)>,
-    /// Reading a scratch mod (or an instance owned by one): plain mounts and
-    /// regions would draw and mutate the app's own saved slots.
-    scratch: bool,
+    /// Whose view it is. A scratch mod's plain mounts and regions would draw
+    /// and mutate the app's own saved slots; a received one's elements are
+    /// held to [`confined`].
+    origin: Origin,
     /// Currently reading inside a `ui.list`'s row builder.
     in_list_row: bool,
     /// Captured `ui.list` row builders for scoped scroll refresh.
@@ -295,7 +298,11 @@ impl Tree<'_> {
         }
         let kind = kind(value, cx)?;
         let cx = cx.element(kind.name());
-        Ok(match kind {
+        let received = self.origin == Origin::Received;
+        if received {
+            confined::kind(kind, &cx)?;
+        }
+        let node = match kind {
             Element::Row | Element::Column => Node::Stack(self.build(kind, value, &cx)?),
             Element::Panel => Node::Panel(self.build(kind, value, &cx)?),
             Element::Hsplit | Element::Vsplit => Node::Split(self.build(kind, value, &cx)?),
@@ -323,12 +330,12 @@ impl Tree<'_> {
                 .build::<Bare>(kind, value, &cx)
                 .map(|_| Node::Divider)?,
             Element::Spacer => self.build::<Bare>(kind, value, &cx).map(|_| Node::Spacer)?,
-            Element::Region if self.scratch => {
+            Element::Region if self.origin == Origin::Scratch => {
                 return Err(cx.fail("a scratch mod cannot draw a `ui.region`"));
             },
             Element::Region => Node::Region(self.build(kind, value, &cx)?),
             Element::Mount => match self.build::<Mount>(kind, value, &cx)? {
-                Mount::Place(_) if self.scratch => {
+                Mount::Place(_) if self.origin == Origin::Scratch => {
                     return Err(cx.fail(
                         "a scratch mod's `ui.mount` needs an `id` so its state stays separate",
                     ));
@@ -340,7 +347,11 @@ impl Tree<'_> {
             Element::Popover => Node::Popover(self.build(kind, value, &cx)?),
             Element::Overlay => Node::Overlay(self.build(kind, value, &cx)?),
             Element::List => Node::List(self.build(kind, value, &cx)?),
-        })
+        };
+        if received {
+            confined::node(&node, &cx)?;
+        }
+        Ok(node)
     }
 
     fn build<T: Build>(&mut self, kind: Element, value: &Value, cx: &Cx) -> Result<T, Error> {
