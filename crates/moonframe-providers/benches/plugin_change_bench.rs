@@ -13,7 +13,7 @@ use {
     moonframe_core::{Roots, Workspace},
     moonframe_providers::{Natives, ProviderOptions, Providers},
     std::{
-        collections::BTreeSet,
+        collections::{BTreeMap, BTreeSet},
         fs,
         path::{Path, PathBuf},
         sync::Arc,
@@ -74,7 +74,7 @@ fn run<const N: usize>(
     change: impl Fn(&mut Workspace, &mut Providers, Roots) -> [Duration; N],
 ) -> BenchResult {
     let build = tempfile::tempdir()?;
-    let mut workspace = Workspace::open(layers[0].clone(), false);
+    let mut workspace = Workspace::open_for_window(layers[0].clone(), false, None, BTreeMap::new());
     // None is started: only finding them is timed.
     let mut providers = Providers::start_configured(
         layers[0].clone(),

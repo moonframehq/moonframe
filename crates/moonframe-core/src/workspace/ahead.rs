@@ -2,11 +2,12 @@
 //! laid over them.
 
 use {
-    super::{Workspace, scope},
+    super::{Workspace, incremental::with_deep_stack, load::catalogue_without_previews, scope},
     crate::{
-        Roots,
-        component::Library,
+        Component, Roots, Stylesheet,
+        component::{Library, LibrarySnapshot},
         disk::{self, Answers},
+        vm::PreviewCache,
         words::Words,
     },
     std::sync::{
@@ -19,9 +20,47 @@ use {
 pub struct ReadAhead {
     roots: Roots,
     answers: Answers,
+    components: Option<Described>,
     /// The workspace it was read for, and how often that had loaded.
     generation: Arc<AtomicUsize>,
     revision: usize,
+}
+
+/// Every component as a window needs it, and what that was made from. No
+/// Luau state crosses threads.
+struct Described {
+    library: LibrarySnapshot,
+    stylesheet: Stylesheet,
+    entries: Vec<Component>,
+    compiled: PreviewCache,
+}
+
+impl Described {
+    fn read(roots: &Roots, library: LibrarySnapshot, compiled: &PreviewCache) -> Option<Self> {
+        compiled.install();
+        let stylesheet = Workspace::read_stylesheet(roots).ok()?;
+        let names: Vec<String> = roots.entries("components", "luau").into_keys().collect();
+        let read = Library::from_snapshot(library.clone());
+        Some(Self {
+            entries: catalogue_without_previews(&read, &stylesheet, &names),
+            compiled: read.preview_cache(),
+            library,
+            stylesheet,
+        })
+    }
+
+    /// The components, if `workspace` just loaded the same files. One that
+    /// shows its gallery needs their previews too.
+    fn take_if_same(self, workspace: &Workspace) -> Option<Vec<Component>> {
+        let same = !workspace.demos_shown
+            && workspace.style_error.is_none()
+            && self.stylesheet == *workspace.stylesheet
+            && workspace.library.matches_snapshot(&self.library);
+        same.then(|| {
+            self.compiled.install();
+            self.entries
+        })
+    }
 }
 
 impl ReadAhead {
@@ -31,19 +70,25 @@ impl ReadAhead {
 }
 
 impl Workspace {
-    /// Reads all that [`Workspace::set_roots`] would for the roots given.
-    /// Run what this returns off the main thread; it runs no Luau.
+    /// Reads all that [`Workspace::set_roots`] would for the roots given,
+    /// and describes their components. Run what this returns off the main
+    /// thread; it runs no mod.
     pub fn reader(&self) -> impl FnOnce(Roots) -> ReadAhead + Send + 'static {
         let (languages, demos) = (self.languages.clone(), self.demos_shown);
+        let (capabilities, compiled) = (self.capabilities.clone(), self.library.preview_cache());
         let generation = self.shell_generation.clone();
         let revision = generation.load(Ordering::Relaxed);
         move |roots| {
+            let mut library = None;
             let answers = disk::record(|| {
                 for path in roots.files("style.luau") {
                     let _ = disk::read(&path);
                 }
-                Words::read(&roots, &languages);
-                Library::read(roots.entries("components", "luau"));
+                let (words, _) = Words::read(&roots, &languages);
+                let read = Library::read(roots.entries("components", "luau"))
+                    .with_features(&capabilities)
+                    .with_words(words);
+                library = Some(read.snapshot());
                 if demos {
                     for path in roots.entries("components/demos", "luau").values() {
                         let _ = disk::read(path);
@@ -61,9 +106,13 @@ impl Workspace {
                     scope::revision(entry);
                 }
             });
+            let components = library.filter(|_| !demos).and_then(|library| {
+                with_deep_stack(|| Described::read(&roots, library, &compiled)).flatten()
+            });
             ReadAhead {
                 roots,
                 answers,
+                components,
                 generation,
                 revision,
             }
@@ -79,7 +128,15 @@ impl Workspace {
 
     /// [`Workspace::set_roots`], from files already read.
     pub fn set_roots_read(&mut self, ahead: ReadAhead) {
-        disk::replay(ahead.answers, || self.set_roots(ahead.roots));
+        let ReadAhead {
+            roots,
+            answers,
+            components,
+            ..
+        } = ahead;
+        disk::replay(answers, || {
+            self.set_roots_using(roots, |workspace| components?.take_if_same(workspace));
+        });
     }
 }
 
@@ -88,7 +145,7 @@ impl Workspace {
 mod tests {
     use {
         crate::{Roots, Workspace},
-        std::{fs, path::Path},
+        std::{collections::BTreeMap, fs, path::Path},
     };
 
     fn write(root: &Path, file: &str, text: &str) {
@@ -102,7 +159,7 @@ mod tests {
         let app = tempfile::tempdir().unwrap();
         let shell = r#"return mod { view = function() return ui.region "right" end }"#;
         write(app.path(), "main.luau", shell);
-        let mut workspace = Workspace::open(app.path(), false);
+        let mut workspace = Workspace::open_for_window(app.path(), false, None, BTreeMap::new());
 
         let more = tempfile::tempdir().unwrap();
         write(more.path(), "main.luau", shell);
@@ -128,6 +185,7 @@ mod tests {
         let roots = Roots::new([app.path().to_owned(), more.path().to_owned()]);
         let ahead = workspace.reader()(roots.clone());
         assert_eq!(ahead.roots(), &roots);
+        assert_eq!(ahead.components.as_ref().unwrap().entries.len(), 60);
         assert!(workspace.is_current(&ahead));
         more.close().unwrap();
         workspace.set_roots_read(ahead);

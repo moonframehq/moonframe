@@ -19,18 +19,19 @@ impl Workspace {
     }
 
     fn reload_stages(&mut self, mark: impl FnMut(&'static str)) {
-        self.reload_using(None, mark);
+        self.reload_using(|_| None, mark);
     }
 
     /// Full watcher reload. Always read current inputs and preserve live state.
     /// Returns whether the background previews could be used.
     pub fn reload_with_catalogue(&mut self, prepared: PreparedCatalogue) -> bool {
-        self.reload_using(Some(prepared), |_| {})
+        self.reload_using(|workspace| prepared.take_if_current(workspace), |_| {})
     }
 
-    fn reload_using(
+    /// Reloads with the components `prepared` has, if it still can.
+    pub(super) fn reload_using(
         &mut self,
-        prepared: Option<PreparedCatalogue>,
+        prepared: impl FnOnce(&Self) -> Option<Vec<Component>>,
         mut mark: impl FnMut(&'static str),
     ) -> bool {
         if self.inert {
@@ -66,17 +67,13 @@ impl Workspace {
             .with_words(self.words.clone());
         mark("sources");
         startup_mark("workspace_sources");
-        let ready = prepared.and_then(|candidate| candidate.take_if_current(self));
+        let ready = prepared(self);
         let reused = ready.is_some();
         self.components = ready.unwrap_or_else(|| {
             if self.demos_shown {
                 self.library.catalogue(&self.stylesheet)
             } else {
-                parallel_meta::catalogue_without_previews(
-                    &self.library,
-                    &self.stylesheet,
-                    &component_names,
-                )
+                catalogue_without_previews(&self.library, &self.stylesheet, &component_names)
             }
         });
         startup_mark("workspace_component_metadata");
@@ -398,6 +395,8 @@ pub(super) fn valid_name(name: &str) -> bool {
 
 mod module_reload;
 mod parallel_meta;
+
+pub(super) use parallel_meta::catalogue_without_previews;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
