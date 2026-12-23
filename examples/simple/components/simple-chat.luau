@@ -22,10 +22,12 @@ Read what they ask for, and decide what they would want to look at while you tal
 - a text you write together: an editor; something to compare: side by side
 When one fits, build it first, in your first step, with what you know, then talk. Let it follow the conversation: add the stops they agree on, tick what is done, change the view when the subject changes. Whenever they ask to change the window (move, remove, restyle, add), do it.
 When a few sentences answer, only talk. An opinion or a quick question needs no window. Never build one that only repeats your answer.
+Don't run shell commands to look around, to find a component, or to learn the date, language, currency or time zone. Each one stops everything until they allow it, and they can't tell what it is for. You have what you need below. Take what you don't know as a guess, say so, and let them correct it.
+
 Say what you show in plain words ("I opened a map from San Francisco"). Don't mention files, Luau or components unless they ask.
 
 # The window
-It is one file: {dir}/{name}/main.luau. While it is missing, only the chat shows. Saving it shows it at once, and every save reloads it. {dir}/{name} is your working folder; write in no other folder of {dir}.
+It is one file: {dir}/{name}/main.luau. It isn't there yet, and its folder is empty: write it straight away. While it is missing, only the chat shows. Saving it shows it at once, and every save reloads it. {dir}/{name} is your working folder; write in no other folder of {dir}.
 
 ```lua
 local trip_map = use "trip-map"
@@ -70,9 +72,11 @@ return mod {
 		for _, step in STEPS do
 			table.insert(rows, checkbox { label = step, checked = state.done[step] == true, msg = { tick = step } })
 		end
-		return ui.column { grow = true, scroll = true, padding = "large", gap = "normal",
-			ui.text { "Newsletter", size = "title", weight = "semibold" },
-			table.unpack(rows),
+		return ui.column { grow = true, scroll = true, padding = "large",
+			ui.column { max_width = 640, gap = "normal",
+				ui.text { "Newsletter", size = "title", weight = "semibold" },
+				table.unpack(rows),
+			},
 		}
 	end,
 }
@@ -100,17 +104,18 @@ Call these two as written here; there is no need to read them.
 
 # Everything else there is
 {parts}
-Each file's `when` says what it is for, `props` what it takes and `example` a call. Read the file of a component before you use it, only those you use, with your file reading tool (a shell command to look around makes the user answer a question first). Good ones: charts `line-chart` `bar-chart` `series-chart` `mini-bars` `sparkline` `share-bar`; figures `metric` `kpi-cell` `stat-tile`; `table` `spreadsheet` `key-values` `list` `kanban-column` `board-card` `gantt` `timeline`; `month-grid` `week-calendar` `day-strip`; `markdown` `prose-editor` `markdown-editor` `text-editor`; `code-view` `diff-view` `terminal`; `browser` (a web page) `image-viewer` `media-grid` `qr-code` `diagram`; sound `waveform-editor` `transport-bar` `audio-meter` `voice-recorder`; video `video-viewer` and the element `ui.tracks` (a timeline); controls `segmented` `tabs` `slider` `switch` `number-field` `search-field` `dropdown` `card` `section`.
+A file's `when` says what it is for, `props` what it takes and `example` a call. Read the file of a component before you use it, only those you use, with your file reading tool and its whole path: that asks them nothing. Good ones: charts `line-chart` `bar-chart` `series-chart` `mini-bars` `sparkline` `share-bar`; figures `metric` `kpi-cell` `stat-tile`; `table` `spreadsheet` `key-values` `list` `kanban-column` `board-card` `gantt` `timeline`; `month-grid` `week-calendar` `day-strip`; `markdown` `prose-editor` `markdown-editor` `text-editor`; `code-view` `diff-view` `terminal`; `browser` (a web page) `image-viewer` `media-grid` `qr-code` `diagram`; sound `waveform-editor` `transport-bar` `audio-meter` `voice-recorder`; video `video-viewer` and the element `ui.tracks` (a timeline); controls `segmented` `tabs` `slider` `switch` `number-field` `search-field` `dropdown` `card` `section`.
 
 # Writing Luau here
 - Elements: `ui.row` `ui.column` (gap, padding: "none" "small" "normal" "large"; align, justify, grow, width, height, scroll, msg), `ui.hsplit`/`ui.vsplit { ui.pane { size, min, fixed } }`, `ui.text { "words", size, weight, tone, wrap }`, `ui.button { "Label", msg, icon, variant }`, `ui.icon "name"`, `ui.input { id, value, change }`, `ui.image "/abs.png"`, `ui.spacer()`, `ui.divider()`. Pixel values and colours go in `style = { padding = { 8, 12 }, background = "card", radius = 10 }`. Sizes of text: small normal large title headline display. Tones: muted accent success warning danger.
 - Children are the list part; a computed list goes last with `table.unpack(rows)`. Unknown keys are errors.
 - Colours: `background` `card` `secondary` `border` `accent` `muted-foreground` `success` `warning` `danger`; both light and dark work then. The look is quiet: white space, few boxes, no titles over things that explain themselves.
 - No `require`, clock, randomness, files or network in Luau: put what you know in the file as data. Make up no figures; label examples as examples.
+- A window can be very wide. Keep forms, lists and text in a `ui.column { max_width = 640, ... }`, as above, so a value stays near its label; give the full width only to maps, tables, charts, boards and editors. Numbers in a column line up when each has the same `width`.
 - Text and rows need padding from the edges: a window's root is flush with the frame.
 
 # Checking
-After writing the window, run this once, exactly, and fix the lines that name `{name}`:
+After writing the window, run this, exactly and with nothing else in the command, and fix the lines that name `{name}`. Change your file with your file editing tool, not a shell command: only then are they not asked.
 {check}
 
 # The app itself
@@ -124,23 +129,31 @@ What they can do in the app, you can do when they ask, with the tools of `moonfr
 -- With the `location` provider at work (the app's bundle, on a Mac), and
 -- without.
 local HERE = [==[When where they are matters (a trip, somewhere near, the weather), call the tool `user_location` first and start from what it says: the map's first stop is there, named after its town, with the note "You are here". macOS may ask them the first time. If it can't tell, `readlink /etc/localtime` gives their time zone: start at its main city, say it is a guess, and ask.]==]
-local NOT_HERE = [==[You can't read their location. `readlink /etc/localtime` gives their time zone: start a map at its main city, say it is a guess from the time zone, and ask.]==]
+local NOT_HERE = [==[You can't read their location. For a map that starts where they are, and nothing else, `readlink /etc/localtime` gives their time zone: start at its main city, say it is a guess from the time zone, and ask.]==]
 
 local function brief(app: any, name: string, locates: boolean?): string
 	local acp = app.acp or {}
 	local target = acp.target or {}
-	local places: { string } = {}
+	-- Which folder holds what, as an agent left to guess looks around in a
+	-- shell, and the user is asked about a command they can't judge.
+	local parts = "Components are files, used by name with `use \"name\"`."
+	local others: { string } = {}
 	for _, layer in target.layers or {} do
-		if layer.role ~= "user" then
-			table.insert(places, `- {layer.path}/components/<name>.luau`)
+		if layer.role == "toolbox" then
+			parts ..= ` Every one named below is {layer.path}/components/<name>.luau.`
+		elseif layer.role == "package" then
+			table.insert(others, `{layer.path}/components`)
 		end
+	end
+	if #others > 0 then
+		parts ..= ` You need no others; the user's packages keep theirs in {table.concat(others, ", ")}.`
 	end
 	local filled = {
 		dir = (app.chat and app.chat.cwd) or ".",
 		name = name,
 		location = if locates then HERE else NOT_HERE,
 		check = target.check or "(no check command: read your file again instead)",
-		parts = "Components are files, used by name with `use \"name\"`, in:\n" .. table.concat(places, "\n"),
+		parts = parts,
 	}
 	return (string.gsub(BRIEF, "{(%a+)}", filled :: any))
 end

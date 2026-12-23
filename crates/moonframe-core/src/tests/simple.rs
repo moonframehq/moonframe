@@ -506,3 +506,30 @@ fn an_empty_chat_has_started_ahead_just_what_its_first_prompt_asks_for() {
     started(&mut ws, "c1", "/mods/window-7");
     assert!(warmed(&mut ws).is_empty(), "a started chat needs none");
 }
+
+/// Agents copy the windows in their brief, so each has to be right.
+#[test]
+fn the_windows_the_brief_shows_draw_with_no_problem() {
+    let (_user, mut ws) = simple(&[]);
+    let msg = start(&mut ws);
+    let Some(Data::String(brief)) = msg.get("context") else {
+        panic!("no brief");
+    };
+    let windows: Vec<&str> = brief
+        .split("```lua\n")
+        .skip(1)
+        .map(|rest| rest.split_once("```").unwrap().0)
+        .collect();
+    assert!(windows.len() > 1);
+    for (at, window) in windows.iter().enumerate() {
+        let (_user, mut ws) = simple(&[("mods/window-7/main.luau", window)]);
+        ws.set_host("chat", service(&[("a", "/mods/window-7")]));
+        let (to, msg) = ws
+            .agent_command(SHELL, "show_chat", Some("7:a"), false)
+            .unwrap();
+        ws.send(&to, &to, msg);
+        assert!(ws.problems().is_empty(), "{at}: {:?}", ws.problems());
+        let drawn = ws.slot("window-7").and_then(|slot| slot.view());
+        assert!(drawn.is_some(), "{at} did not draw");
+    }
+}
