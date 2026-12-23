@@ -601,6 +601,82 @@ fn output_key_is_exposed_only_after_a_tool_finishes() {
 mod session;
 
 #[test]
+fn a_chat_list_reads_the_opening_of_the_last_answer() {
+    let view = prepare(&transcript(vec![user("plan a trip")]), &Limits::FULL);
+    assert_eq!(view.reply, None);
+    let answer = "## The plan\n\nStart at **Wilder Ranch**, then:\n\n```sh\nls\n```\n- walk the bluffs\n- have `lunch`";
+    let view = prepare(
+        &transcript(vec![
+            user("plan a trip"),
+            agent("First thoughts."),
+            agent(answer),
+            user("and then?"),
+        ]),
+        &Limits::FULL,
+    );
+    assert_eq!(
+        view.reply.as_deref(),
+        Some("The plan Start at Wilder Ranch, then: walk the bluffs have lunch")
+    );
+    let marked = "> *Hello* _there_, see [the docs](https://example.com/a_(b)) or ![a map](m.png).\n1. keep my_var and \\*stars\\*\n2) ~~old~~ new";
+    let view = prepare(&transcript(vec![agent(marked)]), &Limits::FULL);
+    assert_eq!(
+        view.reply.as_deref(),
+        Some("Hello there, see the docs or a map. keep my_var and *stars* old new")
+    );
+    // Only marks before a space are marks, and only Markdown's escapes.
+    let literal = "3.14 is pi\n#tag at C:\\new\\table and \\d, \\";
+    let view = prepare(&transcript(vec![agent(literal)]), &Limits::FULL);
+    assert_eq!(
+        view.reply.as_deref(),
+        Some("3.14 is pi #tag at C:\\new\\table and \\d, \\")
+    );
+    // The newest answer, even when only code is in it: never an older one.
+    let code = prepare(
+        &transcript(vec![agent("Older prose."), agent("```\nls\n```")]),
+        &Limits::FULL,
+    );
+    assert_eq!(code.reply, None);
+    let long = prepare(
+        &transcript(vec![agent(&"word ".repeat(200))]),
+        &Limits::FULL,
+    );
+    let reply = long.reply.unwrap();
+    assert!(reply.ends_with('…') && reply.len() <= 300 + '…'.len_utf8());
+}
+
+/// What preparing a long chat's view costs, the list's preview included:
+/// `cargo test --release -p moonframe-chat-view prepare_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a timing, run by hand"]
+fn prepare_cost() {
+    const ROUNDS: usize = 300;
+    let answer = "Some **bold** words, a [link](https://example.com), and `code`.\n".repeat(60);
+    for turns in [10, 200] {
+        let mut kinds = Vec::new();
+        for turn in 0..turns {
+            kinds.push(user(&format!("prompt {turn}")));
+            kinds.push(agent(&answer));
+        }
+        let transcript = transcript(kinds);
+        let mut took = Vec::new();
+        for round in 0..ROUNDS + 50 {
+            let started = std::time::Instant::now();
+            std::hint::black_box(prepare(&transcript, &Limits::FULL));
+            if round >= 50 {
+                took.push(started.elapsed());
+            }
+        }
+        took.sort();
+        println!(
+            "{turns} turns: p50 {:?}, p95 {:?}",
+            took[ROUNDS / 2],
+            took[ROUNDS * 95 / 100]
+        );
+    }
+}
+
+#[test]
 fn a_mode_that_never_asks_says_so_wherever_it_comes_from() {
     let mode = |id: &str| Mode {
         description: None,

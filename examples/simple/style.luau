@@ -19,7 +19,8 @@ return style {
 		[".simple-bar:joined"] = { border = "bottom", border_color = "border" },
 		-- A package's sidebar.
 		[".simple-sidebar"] = { background = "secondary/50" },
-		[".past-row"] = { padding = { 0, 10 }, radius = 8 },
+		[".past-row"] = { padding = { 8, 10 }, radius = 8, gap = 8 },
+		[".past-reply"] = { line_height = 1.35 },
 		[".past-row:hover"] = { background = "list-hover" },
 		[".past-row:selected"] = { background = "secondary" },
 		[".past-search"] = { background = "card", border = "all", border_color = "border", radius = 12, padding = { 8, 12 } },
