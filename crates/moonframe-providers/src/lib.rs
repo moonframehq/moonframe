@@ -50,6 +50,7 @@ mod builds;
 mod builtin;
 #[cfg_attr(not(feature = "wasm"), allow(dead_code))]
 mod capability;
+pub mod clock;
 pub mod collection;
 mod consent;
 mod correlation;
@@ -79,6 +80,7 @@ mod mods;
 pub mod native;
 mod options;
 mod outbox;
+mod picked;
 mod portable;
 mod process;
 pub mod program;
@@ -126,6 +128,7 @@ pub use {
     mods::{Mods, owner},
     native::{Handle, Native, Natives, Origin},
     options::{ProviderOptions, check_entry},
+    picked::{grant_save, take_save},
     portable::Portable,
     publication::Accepted,
     tcp_access::{TCP, TcpAccess},

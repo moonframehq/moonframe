@@ -81,6 +81,7 @@ mod overlays;
 mod packages;
 mod paint;
 mod persist_idle;
+mod plugin_packages;
 mod pointer;
 mod qr_code;
 mod reach_end;
@@ -262,6 +263,16 @@ struct Memory(std::rc::Rc<std::cell::RefCell<(std::collections::BTreeMap<String,
 impl crate::Persist for Memory {
     fn state(&self, key: &str) -> Option<Data> {
         self.0.borrow().0.get(key).cloned()
+    }
+
+    fn states_with_prefix(&self, prefix: &str) -> std::collections::BTreeMap<String, Data> {
+        self.0
+            .borrow()
+            .0
+            .iter()
+            .filter(|(key, _)| key.starts_with(prefix))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect()
     }
 
     fn save_state(&self, key: &str, value: &Data) {

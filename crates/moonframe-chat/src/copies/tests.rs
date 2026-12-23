@@ -47,10 +47,17 @@ fn a_copy_sent_opens_and_stays_until_it_is_deleted() {
     let shared = state(dir.path(), &entries);
     let (host, seen) = shared_tests::host("{}", dir.path());
     let ask = |action: &'static str, message: Value| {
-        handle(&shared, &host, ("shell/x#1", "shell"), action, &message)
+        handle(
+            &shared,
+            &host,
+            ("shell/x#1", "shell", Origin::default()),
+            action,
+            &message,
+        )
     };
 
     let to = dir.path().join("trip");
+    moonframe_providers::grant_save("shell/x#1", &to);
     ask(
         "send_copy",
         json!({ "send_copy": "a", "title": "Trip", "from": "Ana", "to": to }),
@@ -60,6 +67,32 @@ fn a_copy_sent_opens_and_stays_until_it_is_deleted() {
     assert_eq!(sent["ok"], true, "{sent}");
     let path = sent["path"].as_str().unwrap().to_owned();
     assert!(path.ends_with("trip.simple"), "{path}");
+
+    // Only the window that asked hears of it.
+    let asked = Origin::from(Some(7));
+    let message = json!({ "read_copy": path });
+    handle(
+        &shared,
+        &host,
+        ("shell/x#1", "shell", asked),
+        "read_copy",
+        &message,
+    )
+    .unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    let origin = loop {
+        let found = seen.lock().unwrap().iter().find_map(|event| match event {
+            moonframe_providers::Event::Sent { origin, .. } => Some(*origin),
+            _ => None,
+        });
+        if let Some(origin) = found {
+            break origin;
+        }
+        assert!(Instant::now() < until, "no answer");
+        thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(origin, Some(7));
+    seen.lock().unwrap().clear();
 
     ask("read_copy", json!({ "read_copy": path, "id": path })).unwrap();
     let read = answered(&seen, "read_copy");
@@ -123,10 +156,20 @@ fn another_mods_chat_and_what_is_no_copy_are_refused() {
     let shared = state(dir.path(), &Entries::default());
     let (host, seen) = shared_tests::host("{}", dir.path());
     let ask = |owner: &str, action: &'static str, message: Value| {
-        handle(&shared, &host, (owner, owner), action, &message)
+        handle(&shared, &host, (owner, owner, Origin::default()), action, &message)
     };
     assert!(ask("other", "send_copy", json!({ "send_copy": "a" })).is_err());
     assert!(ask("shell", "send_copy", json!({ "send_copy": "a", "to": "x" })).is_err());
+    let unpicked = dir.path().join("unpicked.simple");
+    assert!(
+        ask(
+            "shell",
+            "send_copy",
+            json!({ "send_copy": "a", "to": unpicked })
+        )
+        .is_err()
+    );
+    assert!(!unpicked.exists());
     assert!(ask("shell", "read_copy", json!({ "read_copy": "x.simple" })).is_err());
     let path = dir.path().join("bad.simple");
     fs::write(&path, "not a zip").unwrap();
@@ -134,4 +177,208 @@ fn another_mods_chat_and_what_is_no_copy_are_refused() {
     let answer = answered(&seen, "open_copy");
     assert_eq!(answer["ok"], false);
     assert!(!dir.path().join("kept").exists());
+}
+
+#[test]
+fn three_windows_keep_their_own_shown_copies_until_unpinned() {
+    let dir = tempfile::tempdir().unwrap();
+    for id in ["c1", "c2", "c3", "c4"] {
+        let folder = dir.path().join("kept").join(id);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("chat.json"),
+            format!(r#"[{{"who":"user","text":"hello {id}"}}]"#),
+        )
+        .unwrap();
+        fs::write(
+            folder.join(RECORD),
+            format!(r#"{{"title":"{id}","created":1,"opened":2,"window":false}}"#),
+        )
+        .unwrap();
+    }
+    let mut copies = Copies::restore(Some(dir.path().join("kept")), None);
+    copies.show("c1", Some(1)).unwrap();
+    copies.show("c2", Some(2)).unwrap();
+    copies.show("c3", Some(3)).unwrap();
+    let shared = copies.shared();
+    for id in ["c1", "c2", "c3"] {
+        let entry = shared
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|copy| copy["id"] == id)
+            .unwrap();
+        assert_eq!(
+            entry["messages"][0]["text"],
+            json!(format!("hello {id}")),
+            "{shared}"
+        );
+    }
+    // Unpinning window 1 lets c1 drop once more copies are shown, while the
+    // windows still displaying c2, c3 and c4 keep theirs.
+    copies.unpin(Some(1));
+    copies.show("c4", Some(4)).unwrap();
+    let shared = copies.shared();
+    for id in ["c2", "c3", "c4"] {
+        let entry = shared
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|copy| copy["id"] == id)
+            .unwrap();
+        assert!(entry.get("messages").is_some(), "{id} cleared: {shared}");
+    }
+}
+
+#[test]
+fn concurrent_imports_cannot_exceed_max_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = state(dir.path(), &Entries::default());
+    let (host, seen) = shared_tests::host("{}", dir.path());
+    let to = dir.path().join("trip.simple");
+    moonframe_providers::grant_save("shell", &to);
+    handle(
+        &shared,
+        &host,
+        ("shell", "shell", Origin::default()),
+        "send_copy",
+        &json!({ "send_copy": "a", "title": "Trip", "to": to }),
+    )
+    .unwrap();
+    assert_eq!(answered(&seen, "send_copy")["ok"], true);
+
+    {
+        let copies = &mut lock(&shared).copies;
+        for index in 0..(MAX_KEPT - 1) {
+            copies.kept.push(Kept {
+                id: format!("k{index}"),
+                title: "old".into(),
+                from: None,
+                created: 1,
+                opened: 1,
+                window: false,
+            });
+        }
+    }
+    // A failed import must release its reservation.
+    let bad = dir.path().join("bad.simple");
+    fs::write(&bad, "not a zip").unwrap();
+    assert!(open(&shared, &bad).is_err());
+    assert_eq!(lock(&shared).copies.opening, 0);
+
+    // Concurrent imports at MAX_KEPT - 1 may admit at most one copy.
+    let barrier = Arc::new(std::sync::Barrier::new(4));
+    let results: Vec<_> = (0..4)
+        .map(|_| {
+            let shared = shared.clone();
+            let path = to.clone();
+            let barrier = barrier.clone();
+            thread::spawn(move || {
+                barrier.wait();
+                open(&shared, &path)
+            })
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|handle| handle.join().unwrap())
+        .collect();
+    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+    assert_eq!(lock(&shared).copies.kept.len(), MAX_KEPT);
+    assert_eq!(lock(&shared).copies.opening, 0);
+}
+
+#[test]
+fn appending_extension_never_replaces_an_unconfirmed_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = state(dir.path(), &Entries::default());
+    let (host, seen) = shared_tests::host("{}", dir.path());
+    let existing = dir.path().join("trip.simple");
+    fs::write(&existing, "keep me").unwrap();
+
+    // User confirmed `trip` (without `.simple`), NOT `trip.simple`.
+    let picked = dir.path().join("trip");
+    moonframe_providers::grant_save("shell/x#1", &picked);
+    handle(
+        &shared,
+        &host,
+        ("shell/x#1", "shell", Origin::default()),
+        "send_copy",
+        &json!({ "send_copy": "a", "title": "Trip", "to": picked }),
+    )
+    .unwrap();
+    let answer = answered(&seen, "send_copy");
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert_eq!(fs::read_to_string(&existing).unwrap(), "keep me");
+
+    // Picking `trip.simple` directly confirms replacing it.
+    moonframe_providers::grant_save("shell/x#1", &existing);
+    handle(
+        &shared,
+        &host,
+        ("shell/x#1", "shell", Origin::default()),
+        "send_copy",
+        &json!({ "send_copy": "a", "title": "Trip", "to": existing }),
+    )
+    .unwrap();
+    let answer = answered(&seen, "send_copy");
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(Copy::read(&existing).is_ok());
+}
+
+#[test]
+#[ignore = "timing benchmark: cargo test --release -p moonframe-chat publish_cost -- --ignored --nocapture"]
+fn publish_cost() {
+    let dir = tempfile::tempdir().unwrap();
+    let msgs: Vec<Value> = (0..MAX_MESSAGES)
+        .map(|i| {
+            json!({
+                "who": if i % 2 == 0 { "user" } else { "agent" },
+                "text": format!("Message {i}: planning a route across Lisbon with stops and notes."),
+            })
+        })
+        .collect();
+    let body = serde_json::to_vec(&msgs).unwrap();
+    for id in ["c1", "c2", "c3", "c4"] {
+        let folder = dir.path().join("kept").join(id);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("chat.json"), &body).unwrap();
+        fs::write(
+            folder.join(RECORD),
+            format!(r#"{{"title":"{id}","created":1,"opened":2,"window":true}}"#),
+        )
+        .unwrap();
+    }
+    let mut copies = Copies::restore(Some(dir.path().join("kept")), None);
+    for (win, id) in [(1, "c1"), (2, "c2"), (3, "c3"), (4, "c4")] {
+        copies.show(id, Some(win)).unwrap();
+    }
+    let iterations = 200u32;
+    // Uncached: rebuild JSON, count entries, and convert to Data on every publish.
+    let started = Instant::now();
+    let mut uncached_entries = 0usize;
+    for _ in 0..iterations {
+        let value = copies.shared();
+        uncached_entries = crate::room::values(&value);
+        let data = moonframe_providers::from_json(&value).unwrap();
+        std::hint::black_box(data);
+    }
+    let uncached = started.elapsed();
+
+    // Prime cache once, then measure steady-state publishes.
+    let _ = copies.shared_data();
+    let started = Instant::now();
+    let mut cached_entries = 0usize;
+    for _ in 0..iterations {
+        let (data, entries) = copies.shared_data();
+        cached_entries = entries;
+        std::hint::black_box(data);
+    }
+    let cached = started.elapsed();
+    assert_eq!(uncached_entries, cached_entries);
+    eprintln!(
+        "copies publish_cost ({iterations}x, 4 shown x {MAX_MESSAGES} msgs, {cached_entries} entries): \
+         uncached={:?}/publish cached={:?}/publish",
+        uncached / iterations,
+        cached / iterations,
+    );
 }

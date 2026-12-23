@@ -12,60 +12,43 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 OUT = ROOT / "website/site/simple/live"
-# The app's own examples: what was said, and the window, of each.
-EXAMPLES = ROOT / "examples/simple/examples"
+PARTS = (ROOT / "app/components", ROOT / "examples/simple/components")
 ICONS = (ROOT / "assets/icons", ROOT / "crates/moonframe-rune/icons")
 
 
-def examples():
-    """Those the page shows, which name themselves for it with `website`."""
-    found = []
-    for path in EXAMPLES.glob("*/example.json"):
-        example = json.loads(path.read_text())
-        if "website" in example:
-            found.append((example["order"], {"id": path.parent.name, "label": example["website"], "steps": example["steps"]}))
-    return [scene for _, scene in sorted(found, key=lambda each: each[0])]
-
-
-def at_step(source, step):
-    """A window as it was after `step` requests: the app shows only one."""
-    source, found = re.subn(r"^local STEP = \d+$", f"local STEP = {step}", source, flags=re.M)
-    if found != 1:
-        raise SystemExit("a window says which request it answers in one line, `local STEP = 1`")
-    return source.replace("local DRAGS = false\n", "local DRAGS = true\n")
-
-
 def build():
-    scenes = examples()
+    scenes = json.loads((HERE / "scenes.json").read_text())
     windows, components, icons = {}, {}, set()
 
     def need(source):
-        icons.update(re.findall(r'(?:icon = |ui\.icon )"([a-z0-9-]+)"', source))
+        # Any word that is an icon's name: a few too many, and none missed.
+        icons.update(name for name in re.findall(r'"([a-z0-9-]+)"', source)
+                     if any((folder / f"{name}.svg").is_file() for folder in ICONS))
         for name in re.findall(r'^local \w+ = use "([a-z0-9-]+)"', source.split("return component")[0], re.M):
             if name not in components:
-                components[name] = (ROOT / f"app/components/{name}.luau").read_text()
+                path = next(folder / f"{name}.luau" for folder in PARTS if (folder / f"{name}.luau").is_file())
+                components[name] = path.read_text()
                 need(components[name])
 
-    for scene in scenes:
-        source = (EXAMPLES / scene["id"] / "window/main.luau").read_text()
-        need(source)
-        for step, turn in enumerate(scene["steps"], 1):
-            turn["code"] = windows[f"{scene['id']}-{step}"] = at_step(source, step)
-    icons.add("check")
+    for path in sorted((HERE / "windows").glob("*.luau")):
+        windows[path.stem] = path.read_text()
+        need(windows[path.stem])
+    icons.update(("arrow-up", "check", "chevron-right", "code", "square-pen", "x"))
 
     # Not named .luau: it is generated, and the checks on our Luau are for its parts.
-    # Each file is a function of its own, as each is a chunk in the app.
-    chunks = [(HERE / "prelude.luau").read_text()]
-    for table, files in (("FILES", components), ("WINDOWS", windows)):
-        for name, source in sorted(files.items()):
-            chunks.append(f'{table}["{name}"] = function()\n{source}\nend\n')
+    # Each file is a function of its own, as each is a chunk in the app. The
+    # window is the line worker.js replaces, so it can be edited on the page.
+    chunks = [(HERE / "app.luau").read_text(), (HERE / "prelude.luau").read_text()]
+    for name, source in sorted(components.items()):
+        chunks.append(f'FILES["{name}"] = function()\n{source}\nend\n')
+    chunks.append("WINDOWS.now = function()\n--[[window]]\nend\n")
     chunks.append((HERE / "postlude.luau").read_text())
 
     def svg(name):
         path = next(folder / f"{name}.svg" for folder in ICONS if (folder / f"{name}.svg").is_file())
         return re.sub(r"\s+", " ", path.read_text()).strip()
 
-    data = {"scenes": scenes, "icons": {name: svg(name) for name in sorted(icons)}}
+    data = {"scenes": scenes, "windows": windows, "icons": {name: svg(name) for name in sorted(icons)}}
     return {OUT / "windows.txt": "".join(chunks),
             OUT / "scenes.json": json.dumps(data, indent=1, ensure_ascii=False) + "\n"}
 

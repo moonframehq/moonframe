@@ -4,11 +4,12 @@
 use {
     super::{
         Ask, Job, Wake, claude,
-        db::{Db, Fault, Result, time},
+        db::{Db, Fault, Record, Result, time},
         pages::{self, Now, Place},
         past::Stands,
         retention::Keep,
         said,
+        save::Words,
     },
     crate::{Chat, Phase, Shared, keep, lock, now_ms, recording, wake},
     moonframe_providers::Handle,
@@ -26,6 +27,8 @@ use {
 
 /// How long nothing must happen before what deleted chats left is cleared.
 const IDLE: Duration = Duration::from_secs(5);
+/// How long after words were not kept they are tried again.
+const RETRY: Duration = Duration::from_secs(5);
 /// How often lists hear of chats from before the history as they are read.
 const PACE: Duration = Duration::from_millis(500);
 
@@ -40,6 +43,14 @@ pub(super) struct Worker {
     /// Something a list shows changed since `app.chat.history` last did.
     pub(super) changed: bool,
     pub(super) purge: bool,
+    /// Words the database did not take, oldest first, tried again until it
+    /// does: no chat leaves memory meanwhile.
+    pub(super) unkept: Vec<Words>,
+    /// The chats' records, where it did not take those.
+    pub(super) unrecorded: Option<Vec<Record>>,
+    /// Chats deleted since launch, which what was sent before they were must
+    /// not bring back.
+    pub(super) deleted: HashSet<String>,
     /// Chats and their Claude sessions, still to be read.
     pub(super) unheard: Vec<(i64, String)>,
 }
@@ -64,20 +75,31 @@ impl Worker {
                         self.log(heard);
                         continue;
                     }
-                    let next = if self.purge {
+                    let next = if self.fails() {
+                        jobs.recv_timeout(RETRY)
+                    } else if self.purge {
                         jobs.recv_timeout(IDLE)
                     } else {
                         jobs.recv().map_err(|_| RecvTimeoutError::Disconnected)
                     };
                     match next {
                         Ok(job) => job,
+                        Err(RecvTimeoutError::Timeout) if self.fails() => {
+                            self.keep(now_ms());
+                            continue;
+                        },
                         Err(RecvTimeoutError::Timeout) => {
                             self.purge = false;
                             let purged = self.db.purge().and_then(|()| self.db.set("purge", 0));
                             self.log(purged);
                             continue;
                         },
-                        Err(RecvTimeoutError::Disconnected) => return,
+                        Err(RecvTimeoutError::Disconnected) => {
+                            if self.fails() {
+                                self.keep(now_ms());
+                            }
+                            return;
+                        },
                     }
                 },
             };
@@ -87,16 +109,51 @@ impl Worker {
         }
     }
 
-    /// Logs a failure; the chats go on, and the next save tells all again.
+    /// Logs a failure, after which the chats go on.
     fn log(&self, result: Result<()>) {
-        let failed = result.is_err();
         if let Err(error) = result {
             tracing::warn!("chat: {error}");
         }
-        lock(&self.shared).history.failing = failed;
     }
 
-    fn work(&mut self, job: Job) {
+    /// Whether something the chats sent is not kept yet.
+    fn fails(&self) -> bool {
+        self.unrecorded.is_some() || !self.unkept.is_empty()
+    }
+
+    /// Keeps what is still to be kept: what just came, and what the database
+    /// refused before. Nothing else it does says that those are safe.
+    pub(super) fn keep(&mut self, now: u64) {
+        if let Some(mut records) = self.unrecorded.take() {
+            records.retain(|record| !self.deleted.contains(&record.id));
+            let kept = self.db.whole(|db| {
+                let mut changed = false;
+                for record in &records {
+                    changed |= db.record(record, now)?;
+                }
+                Ok(changed)
+            });
+            self.changed |= *kept.as_ref().unwrap_or(&false);
+            if kept.is_err() {
+                self.unrecorded = Some(records);
+            }
+            self.log(kept.map(|_| ()));
+        }
+        for words in std::mem::take(&mut self.unkept) {
+            if self.deleted.contains(&words.record.id) {
+                continue;
+            }
+            let saved = self.db.save(&words, now);
+            self.changed = true;
+            if saved.is_err() {
+                self.unkept.push(words);
+            }
+            self.log(saved);
+        }
+        lock(&self.shared).history.failing = self.fails();
+    }
+
+    pub(super) fn work(&mut self, job: Job) {
         let now = now_ms();
         match job {
             Job::Ask(ask) => {
@@ -111,20 +168,21 @@ impl Worker {
                 ask.answer(&self.host, answer);
             },
             Job::Records(records) => {
-                let kept = self.db.whole(|db| {
-                    let mut changed = false;
-                    for record in &records {
-                        changed |= db.record(record, now)?;
-                    }
-                    Ok(changed)
-                });
-                self.changed |= *kept.as_ref().unwrap_or(&false);
-                self.log(kept.map(|_| ()));
+                // An older one says something only of a chat not among them.
+                let mut all = self.unrecorded.take().unwrap_or_default();
+                all.retain(|older| !records.iter().any(|record| record.id == older.id));
+                all.extend(records);
+                self.unrecorded = Some(all);
+                self.keep(now);
             },
             Job::Save(words) => {
-                self.changed = true;
-                let saved = self.db.save(&words, now);
-                self.log(saved);
+                // All that was said comes each time, but with a title alone.
+                if !words.said.is_empty() {
+                    let id = &words.record.id;
+                    self.unkept.retain(|older| older.record.id != *id);
+                }
+                self.unkept.push(*words);
+                self.keep(now);
             },
             Job::Working => self.changed = true,
             Job::Seen(chat) => {
@@ -137,7 +195,8 @@ impl Worker {
                 self.log(read.map(|_| ()));
             },
             Job::Delete(chat) => {
-                // One that was never kept is gone already.
+                // One that was never kept is gone already, and stays so.
+                self.deleted.insert(chat.clone());
                 let found = self
                     .db
                     .one("SELECT n FROM chats WHERE id = ?", [chat], |row| {
@@ -224,12 +283,18 @@ impl Worker {
     }
 
     fn delete(&mut self, chats: &[i64]) -> Result<()> {
-        self.db.whole(|db| {
+        let ids = self.db.whole(|db| {
+            let mut ids = Vec::new();
             for n in chats {
+                ids.extend(db.one("SELECT id FROM chats WHERE n = ?", [n], |row| {
+                    row.get::<_, String>(0)
+                })?);
                 db.delete(*n)?;
             }
-            db.set("purge", 1)
+            db.set("purge", 1)?;
+            Ok(ids)
         })?;
+        self.deleted.extend(ids);
         self.unheard.retain(|(n, _)| !chats.contains(n));
         self.purge = true;
         self.changed = true;
@@ -247,7 +312,7 @@ impl Worker {
         Ok(())
     }
 
-    fn sweep(&mut self, keep: Keep, now: u64) -> Result<usize> {
+    pub(super) fn sweep(&mut self, keep: Keep, now: u64) -> Result<usize> {
         let old = self.db.old(keep, now, &HashSet::new())?;
         if old.is_empty() {
             return Ok(0);

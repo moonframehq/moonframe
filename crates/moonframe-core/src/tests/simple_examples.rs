@@ -319,10 +319,10 @@ fn a_new_chat_offers_the_examples_until_one_is_opened() {
     let view = r#"use "simple-chat" { app = app, seat = 1, launcher = true }"#;
     let talk = "shell/agent-chat#talk-1";
     let (_user, mut ws) = simple(view, &[]);
-    let offered = |ws: &Workspace| tree(ws, talk).lines().contains("See 6 examples");
-    assert_eq!(ids().len(), 6);
+    let see = format!("See {} examples", ids().len());
+    let offered = |ws: &Workspace| tree(ws, talk).lines().contains(&see);
     assert!(offered(&ws));
-    press(&mut ws, talk, "See 6 examples");
+    press(&mut ws, talk, &see);
     assert_eq!(heard(&ws), ["examples".into()]);
     ws.set_host("chat", service(&["offers"]));
     assert!(!offered(&ws));

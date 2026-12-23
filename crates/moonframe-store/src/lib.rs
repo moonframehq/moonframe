@@ -26,7 +26,10 @@ use {
     std::{
         collections::BTreeMap,
         path::{Path, PathBuf},
-        sync::atomic::{AtomicUsize, Ordering},
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
         thread,
         time::{Duration, Instant},
     },
@@ -85,7 +88,7 @@ pub(crate) enum Table {
 }
 
 pub struct Store {
-    readers: Readers,
+    readers: Arc<Readers>,
     writer: Option<Writer>,
 }
 
@@ -115,11 +118,11 @@ impl Store {
             );
             drop(connection);
             return Ok(Self {
-                readers: Readers::open_disk(path)?,
+                readers: Arc::new(Readers::open_disk(path)?),
                 writer: None,
             });
         }
-        let readers = Readers::open_disk(path)?;
+        let readers = Arc::new(Readers::open_disk(path)?);
         let writer = Writer::start(connection)?;
         Ok(Self {
             readers,
@@ -144,7 +147,7 @@ impl Store {
                 source,
             })?;
         prepare(&mut connection, false)?;
-        let readers = Readers::open_memory(&name)?;
+        let readers = Arc::new(Readers::open_memory(&name)?);
         let writer = Writer::start(connection)?;
         Ok(Self {
             readers,
@@ -160,6 +163,17 @@ impl Store {
     /// The saved state at `key`, such as `mod:explorer`.
     pub fn state(&self, key: &str) -> Option<Data> {
         self.readers.read(Table::State, key)
+    }
+
+    /// Every saved state whose key starts with `prefix`, such as `mod:window-1`.
+    pub fn states_with_prefix(&self, prefix: &str) -> BTreeMap<String, Data> {
+        self.readers.states_with_prefix(prefix)
+    }
+
+    /// A thread-safe handle for reading saved states by prefix off the UI thread.
+    pub fn prefix_reader(&self) -> moonframe_core::PrefixReader {
+        let readers = Arc::clone(&self.readers);
+        Box::new(move |prefix| readers.states_with_prefix(prefix))
     }
 
     /// Saves `value` at `key`, after anything saved before it.
@@ -353,6 +367,14 @@ mod tests;
 impl moonframe_core::Persist for Store {
     fn state(&self, key: &str) -> Option<Data> {
         Store::state(self, key)
+    }
+
+    fn states_with_prefix(&self, prefix: &str) -> BTreeMap<String, Data> {
+        Store::states_with_prefix(self, prefix)
+    }
+
+    fn prefix_reader(&self) -> Option<moonframe_core::PrefixReader> {
+        Some(Store::prefix_reader(self))
     }
 
     fn save_state(&self, key: &str, value: &Data) {

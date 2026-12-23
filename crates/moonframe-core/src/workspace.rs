@@ -35,7 +35,6 @@ mod text;
 mod windows;
 // keep-sorted end
 
-pub(crate) use scope::read_style;
 pub use {
     agents::{AgentOffer, agent_mod},
     ahead::ReadAhead,
@@ -50,6 +49,7 @@ pub use {
     incremental::{PreparedCatalogue, PreparedShell, ShellLoader, ShellReload},
     preview::InertView,
 };
+pub(crate) use {scope::read_style, sent_state::SentState};
 
 use {
     crate::{

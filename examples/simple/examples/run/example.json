@@ -9,7 +9,6 @@
   "prompt": "Make me a training plan I can tick off. Ask me what I'm training for, when it is and what I can do now.",
   "placeholder": "Or say what you'd train for"
  },
- "website": "Train for a 10k",
  "shown": 2,
  "steps": [
   {

@@ -31,6 +31,7 @@ use {
 pub struct Roots {
     layers: Vec<Layer>,
     entries: BTreeMap<String, crate::entries::Entry>,
+    sent_states: BTreeMap<String, crate::workspace::SentState>,
     pub(crate) on_mount: BTreeSet<String>,
 }
 
@@ -109,6 +110,7 @@ impl Roots {
         Self {
             layers,
             entries: BTreeMap::new(),
+            sent_states: BTreeMap::new(),
             on_mount: BTreeSet::new(),
         }
     }
@@ -374,8 +376,21 @@ impl Roots {
     }
 
     pub fn set_entries(&mut self, entries: BTreeMap<String, crate::entries::Entry>) {
+        self.sent_states
+            .retain(|name, _| entries.contains_key(name));
         self.entries = entries;
         self.on_mount.clear();
+    }
+
+    pub(crate) fn set_sent_states(
+        &mut self,
+        sent_states: BTreeMap<String, crate::workspace::SentState>,
+    ) {
+        self.sent_states = sent_states;
+    }
+
+    pub(crate) fn sent_states(&self) -> &BTreeMap<String, crate::workspace::SentState> {
+        &self.sent_states
     }
 
     pub fn external_entries(&self) -> &BTreeMap<String, crate::entries::Entry> {

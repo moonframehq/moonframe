@@ -22,6 +22,7 @@ impl Chats {
         state.ticking = state.chats.iter().any(project::ticking);
         state.published_ms = now;
         let program = self.program.as_ref().map(|path| path.display().to_string());
+        let (copies, copies_entries) = state.copies.shared_data();
         let mut published = json!({
             "available": program.is_some(),
             "program": program,
@@ -29,7 +30,6 @@ impl Chats {
             "default": missing::default(&self.default_agent, &state.agents),
             "cwd": self.cwd.display().to_string(),
             "chats": [],
-            "copies": state.copies.shared(),
             "examples": state.examples.shared(),
             "history": state.history.shared,
             "auto": auto::shared(&state),
@@ -48,13 +48,21 @@ impl Chats {
                 missing.display()
             ));
         }
-        let chats = room::share(&state.chats, &state.shown, self.raw, now, &published);
+        let chats = room::share_with_reserved(
+            &state.chats,
+            &state.shown,
+            self.raw,
+            now,
+            &published,
+            copies_entries,
+        );
         published["chats"] = json!(chats);
         let controls = state.controls.clone();
         drop(state);
         match moonframe_providers::from_json(&published) {
             Ok(Data::Map(mut fields)) => {
                 fields.insert("controls".to_owned(), controls);
+                fields.insert("copies".to_owned(), copies);
                 host.publish(Data::Map(fields));
             },
             Ok(data) => host.publish(data),

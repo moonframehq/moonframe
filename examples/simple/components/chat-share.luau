@@ -12,6 +12,11 @@ type State = {
 	-- The name it is sent under.
 	from: string,
 	busy: boolean,
+	-- Pending save destination and in-flight host replies; never read `to` from
+	-- an incoming `kept` message.
+	pending_to: string?,
+	waiting_pick: boolean,
+	waiting_state: boolean,
 	saved: string?,
 	-- What of the chat is not in the one just made.
 	left_out: { string },
@@ -29,6 +34,9 @@ local function clear(state: State)
 	state.saved = nil
 	state.left_out = {}
 	state.problem = nil
+	state.pending_to = nil
+	state.waiting_pick = false
+	state.waiting_state = false
 end
 
 -- Writes the copy, once what its window keeps is known: `to` a file the user
@@ -49,7 +57,9 @@ local function make(props: Props, state: State, to: string?): { any }
 	clear(state)
 	state.busy = true
 	if props.mod then
-		return { { to = "app:window-state", msg = { mod = props.mod, id = "shown", reply = { kept = true, to = to } } } }
+		state.pending_to = to
+		state.waiting_state = true
+		return { { to = "app:window-state", msg = { mod = props.mod, id = "shown", reply = { kept = true } } } }
 	end
 	return send(props, state, to, nil)
 end
@@ -62,6 +72,7 @@ return component {
 	title = "Chat Share",
 	category = "Simple",
 	icon = "share",
+	guarded = true,
 	description = "A chat's share button: a copy of the conversation and its window, for someone to open in their own Simple.",
 	when = "Simple's shell only: the `chat` provider answers those who own the chat, and only a shell may read what a window keeps.",
 	props = {
@@ -79,7 +90,7 @@ return component {
 
 	init = function(previous: any): State
 		local state = previous or {}
-		return { open = state.open == true, from = state.from or "", busy = false, left_out = {} }
+		return { open = state.open == true, from = state.from or "", busy = false, waiting_pick = false, waiting_state = false, left_out = {} }
 	end,
 
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
@@ -94,17 +105,28 @@ return component {
 		elseif msg == "share" then
 			return state, make(props, state, nil)
 		elseif msg == "save" then
+			state.waiting_pick = true
 			return state, { { to = "app:pick", msg = { kind = "save", name = file_name(props.title), prompt = "Save", reply = { picked = true } } } }
 		elseif type(msg) ~= "table" then
 			return nil, nil
 		elseif msg.msg == "from" then
 			state.from = msg.value or ""
 		elseif msg.picked then
+			if not state.waiting_pick then
+				return nil, nil
+			end
+			state.waiting_pick = false
 			if msg.path then
 				return state, make(props, state, msg.path)
 			end
 		elseif msg.kept then
-			return state, send(props, state, msg.to, msg.state)
+			if not state.waiting_state then
+				return nil, nil
+			end
+			local to = state.pending_to
+			state.pending_to = nil
+			state.waiting_state = false
+			return state, send(props, state, to, msg.state)
 		elseif msg.action == "send_copy" then
 			state.busy = false
 			if not msg.ok then

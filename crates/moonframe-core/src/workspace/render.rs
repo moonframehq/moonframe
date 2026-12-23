@@ -13,6 +13,7 @@ pub(super) const BUILT: &[&str] = &[
     "looks",
     "modifiers",
     "mods",
+    "received",
     "regions",
     "window",
     "zoom",
@@ -201,6 +202,18 @@ impl Workspace {
             (
                 "mods".to_owned(),
                 SharedData::new(Data::List(self.mod_names().map(Data::from).collect())),
+            ),
+            (
+                "received".to_owned(),
+                SharedData::new(Data::Map(
+                    self.mods
+                        .iter()
+                        .filter(|(name, _)| crate::entries::is_received(name))
+                        .filter_map(|(name, slot)| {
+                            Some((name.clone(), slot.meta()?.received_props.clone()?))
+                        })
+                        .collect(),
+                )),
             ),
             (
                 "regions".to_owned(),

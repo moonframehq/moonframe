@@ -90,13 +90,83 @@ fn a_window_not_drawn_is_sent_as_it_was_saved() {
         "mod:list#shown",
         &Data::map([("done", Data::Integer(4))]),
     );
+    crate::Persist::save_state(
+        &memory,
+        "mod:list#shown/tally#t",
+        &Data::map([("count", Data::Integer(7))]),
+    );
+    // An unrelated mod whose name starts alike must not be included.
+    crate::Persist::save_state(
+        &memory,
+        "mod:listing#shown/tally#t",
+        &Data::map([("count", Data::Integer(99))]),
+    );
     let ws = Workspace::open_with(dir.path(), false, Some(Box::new(memory)));
     let state = ws.window_state("list", Some("shown")).unwrap();
     assert_eq!(
         state.get("#shown").and_then(|shown| shown.get("done")),
         Some(&Data::Integer(4))
     );
+    assert_eq!(
+        state
+            .get("#shown/tally#t")
+            .and_then(|child| child.get("count")),
+        Some(&Data::Integer(7))
+    );
     assert_eq!(ws.window_state("nobody", Some("shown")), None);
+}
+
+#[test]
+fn closed_components_keep_their_saved_changes_in_window_state() {
+    let toggleable = r#"
+local tally = use "tally"
+return mod {
+  init = function(previous) return previous or { open = true } end,
+  update = function(state) state.open = not state.open end,
+  view = function(state)
+    return ui.column { state.open and tally { id = "t" } or ui.text("closed") }
+  end,
+}
+"#;
+    let dir = app(&[("list", toggleable), ("host", &host("list"))]);
+    write(dir.path(), "components/tally.luau", TALLY);
+    let memory = Memory::default();
+    let mut ws = Workspace::open_with(dir.path(), false, Some(Box::new(memory)));
+    ws.send("list#shown/tally#t", "list#shown/tally#t", "add".into());
+    ws.flush();
+    // Close the child component so it is no longer mounted in `instances`.
+    ws.send("list#shown", "list#shown", "toggle".into());
+    assert!(ws.slot("list#shown/tally#t").is_none());
+    let state = ws.window_state("list", Some("shown")).unwrap();
+    assert_eq!(
+        state
+            .get("#shown/tally#t")
+            .and_then(|child| child.get("count")),
+        Some(&Data::Integer(1))
+    );
+}
+
+#[test]
+fn received_state_is_preloaded_so_drawing_reads_no_file() {
+    let sent = tempfile::tempdir().unwrap();
+    write(sent.path(), "trip/window/main.luau", LIST);
+    write(
+        sent.path(),
+        "trip/state.json",
+        r##"{ "#shown": { "done": 3 }, "#shown/tally#t": { "count": 5 } }"##,
+    );
+    let reader = app(&[("host", &host("received:trip"))]);
+    write(reader.path(), "components/tally.luau", TALLY);
+    let entries = Entries::default();
+    entries
+        .add_received("trip", sent.path().join("trip/window"))
+        .unwrap();
+    // Remove state.json after registration: drawing must use the preloaded
+    // state without touching disk on the window thread.
+    fs::remove_file(sent.path().join("trip/state.json")).unwrap();
+    let ws = Workspace::open(entries.apply(reader.path().into()), false);
+    assert!(text(&ws, "received:trip#shown").contains("done 3"));
+    assert!(text(&ws, "received:trip#shown/tally#t").contains("count 5"));
 }
 
 #[test]

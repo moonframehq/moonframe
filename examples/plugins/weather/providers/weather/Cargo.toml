@@ -1,0 +1,16 @@
+[package]
+edition = "2024"
+name    = "weather"
+publish = false
+version = "0.1.0"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# In a repository of its own, take it from Moonframe's:
+# moonframe-provider = { git = "https://github.com/moonframehq/moonframe", tag = "v1.11.0" }
+[dependencies]
+moonframe-provider = { path = "../../../../../crates/moonframe-provider" }
+serde_json         = "1"
+
+[workspace]

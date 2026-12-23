@@ -8,6 +8,7 @@ use {
         pages::{Now, Place},
         retention::Keep,
         said::Said,
+        worker::Worker,
     },
     std::collections::HashSet,
 };
@@ -349,4 +350,78 @@ fn a_chat_no_longer_kept_gets_the_whole_time_again() {
     db.delete_folder(folder, NOW).unwrap();
     assert_eq!(old(&db, both, NOW + 900 * DAY), Vec::<String>::new());
     assert_eq!(old(&db, keep(false, true), NOW), ["a"]);
+}
+
+/// The database's thread, without the thread.
+fn worker(dir: &Path) -> Worker {
+    let (host, _) = crate::tests::host("{}", dir);
+    Worker {
+        db: db(dir),
+        shared: Arc::default(),
+        host,
+        stop: Arc::default(),
+        revision: 0,
+        changed: false,
+        purge: false,
+        unkept: Vec::new(),
+        unrecorded: None,
+        deleted: HashSet::new(),
+        unheard: Vec::new(),
+    }
+}
+
+#[test]
+fn words_not_kept_hold_their_chat_until_they_are() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut worker = worker(dir.path());
+    let failing = |worker: &Worker| lock(&worker.shared).history.failing;
+    let save = |id: &str, said: &[&str]| Job::Save(Box::new(said_by(id, NOW, said)));
+    worker
+        .db
+        .run(
+            "CREATE TRIGGER refuse BEFORE INSERT ON chats WHEN NEW.id = 'a'
+             BEGIN SELECT RAISE(ABORT, 'no room'); END",
+            [],
+        )
+        .unwrap();
+    worker.work(save("a", &["Lost words", "Found"]));
+    assert!(failing(&worker));
+    // Nothing else that goes well says that those are safe.
+    worker.work(save("b", &["Other words", "Kept"]));
+    worker.work(Job::Seen("b".to_owned()));
+    worker.work(Job::Launch);
+    assert!(failing(&worker));
+    assert_eq!(find(&worker.db, "other").len(), 1);
+    worker.db.run("DROP TRIGGER refuse", []).unwrap();
+    worker.keep(NOW);
+    assert!(!failing(&worker));
+    assert_eq!(find(&worker.db, "lost").len(), 1);
+}
+
+#[test]
+fn what_was_sent_before_a_chat_went_does_not_bring_it_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut worker = worker(dir.path());
+    say(&worker.db, "old", NOW - 100 * DAY, &["Old words", "Yes"]);
+    say(&worker.db, "new", NOW, &["New words", "Yes"]);
+    let keep = Keep {
+        days: 90,
+        favorites: true,
+        filed: true,
+    };
+    let sent = ["old", "new"].map(|id| said_by(id, NOW - 100 * DAY, &["Old words", "Yes"]));
+    assert_eq!(worker.sweep(keep, NOW).unwrap(), 1);
+    let records = sent.iter().map(|words| words.record.clone()).collect();
+    worker.work(Job::Records(records));
+    let [old, _] = sent;
+    worker.work(Job::Save(Box::new(old)));
+    let left = worker
+        .db
+        .all("SELECT id FROM chats", [], |row| row.get::<_, String>(0))
+        .unwrap();
+    assert_eq!(left, ["new"]);
+    // Nor does one closed before it was ever kept.
+    worker.work(Job::Delete("never".to_owned()));
+    worker.work(Job::Save(Box::new(said_by("never", NOW, &["Gone"]))));
+    assert!(find(&worker.db, "gone").is_empty());
 }

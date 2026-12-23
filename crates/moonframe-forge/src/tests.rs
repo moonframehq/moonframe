@@ -46,6 +46,9 @@ fn github_answers_become_the_forge_shape() {
             "deletions": 8, "changedFiles": 4, "reviewDecision": "REVIEW_REQUIRED",
             "mergeable": "MERGEABLE", "mergeStateStatus": merge,
             "author": { "__typename": "User", "login": "penso", "avatarUrl": "https://a/x" },
+            "reviewRequests": { "nodes": [
+                { "requestedReviewer": { "login": "sam" } }, { "requestedReviewer": {} },
+            ] },
             "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "contexts": {
                 "nodes": [check], "checkRunCountsByState": [{
                     "state": check["conclusion"].as_str().unwrap_or("IN_PROGRESS"), "count": 1
@@ -78,6 +81,7 @@ fn github_answers_become_the_forge_shape() {
     assert_eq!(out["viewer"]["login"], "penso");
     assert_eq!(out["prs"][0]["tone"], "waiting");
     assert_eq!(out["prs"][0]["title"], "Add forges");
+    assert_eq!(out["prs"][0]["reviewers"], json!(["sam"]));
     assert_eq!(out["prs"][0]["checks"]["pending"], 1);
     let current = &out["current_pr"];
     assert_eq!(current["number"], 9);
@@ -150,7 +154,7 @@ fn gitlab_requested_changes_are_attention_even_with_passing_checks() {
         prefix: String::new(),
     };
     let mr = json!({ "iid": 1, "state": "opened", "draft": false,
-        "detailed_merge_status": "requested_changes", "head_pipeline": { "status": "success" } });
+        "detailed_merge_status": "requested_changes", "reviewers": [{ "username": "sam" }], "head_pipeline": { "status": "success" } });
     let out = gitlab::shape(
         &Value::Null,
         &Value::Null,
@@ -162,6 +166,7 @@ fn gitlab_requested_changes_are_attention_even_with_passing_checks() {
     );
     assert_eq!(out["prs"][0]["tone"], "attention");
     assert_eq!(out["prs"][0]["review_decision"], "changes_requested");
+    assert_eq!(out["prs"][0]["reviewers"], json!(["sam"]));
     assert_eq!(out["prs"][0]["checks"]["passed"], 1);
 }
 

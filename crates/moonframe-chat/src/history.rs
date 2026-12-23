@@ -43,6 +43,7 @@ use {
     save::{When, Words},
     serde_json::{Value, json},
     std::{
+        collections::HashSet,
         path::{Path, PathBuf},
         sync::{
             Arc,
@@ -336,6 +337,9 @@ impl Chats {
             revision: now_ms(),
             changed: false,
             purge: false,
+            unkept: Vec::new(),
+            unrecorded: None,
+            deleted: HashSet::new(),
             unheard: Vec::new(),
         };
         state.history.shared = summary;

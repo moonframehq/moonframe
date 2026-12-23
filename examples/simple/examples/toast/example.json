@@ -9,7 +9,6 @@
   "prompt": "Help me write a toast. Ask me who it is for and for a story about them.",
   "placeholder": "Or say who it's for"
  },
- "website": "Write a toast",
  "shown": 1,
  "steps": [
   {

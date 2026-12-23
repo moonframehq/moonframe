@@ -8,7 +8,7 @@
 //! `app.chat.examples` is `{ hidden, unread, list }`, `list` in the app's
 //! order: `{ id, title, kind, icon, reply, unread, following, picture, next =
 //! { label, prompt, placeholder }, messages? }`, `messages` (`{ who, text }`)
-//! for the one shown last and `following` the id of the one after. Their
+//! for those shown since launch and `following` the id of the one after. Their
 //! windows are the mods `received:example-<id>`, each there once it is shown,
 //! so an app that shows none loads none.
 //!
@@ -39,10 +39,9 @@ pub(crate) struct Examples {
     kept: Kept,
     store: Option<PathBuf>,
     entries: Option<Entries>,
-    /// Those whose window was added to the app.
-    hosted: BTreeSet<String>,
-    /// The one shown last.
-    shown: Option<String>,
+    /// Those shown since launch: their windows are in the app, and what was
+    /// said in them is shared. None leaves, as another window may show it.
+    shown: BTreeSet<String>,
 }
 
 struct Example {
@@ -63,7 +62,7 @@ struct About {
     #[serde(default)]
     picture: Value,
     /// How many of `steps` were said by the time its window was as it is.
-    /// The website goes on to the others.
+    /// The others are how it could go on, which the window's `STEP` shows.
     shown: usize,
     steps: Vec<Step>,
 }
@@ -143,7 +142,7 @@ impl Examples {
                     "icon": about.icon, "reply": about.reply, "unread": unread(example),
                     "following": following.id, "picture": about.picture, "next": about.next,
                 });
-                if self.shown.as_ref() == Some(&example.id) {
+                if self.shown.contains(&example.id) {
                     shared["messages"] = about.said();
                 }
                 shared
@@ -165,12 +164,11 @@ impl Examples {
             .find(|example| example.id == id)
             .ok_or("no such example")?;
         if let Some(entries) = &self.entries
-            && !self.hosted.contains(id)
+            && !self.shown.contains(id)
         {
             entries.add_received(&format!("example-{id}"), example.folder.join("window"))?;
-            self.hosted.insert(id.to_owned());
         }
-        self.shown = Some(id.to_owned());
+        self.shown.insert(id.to_owned());
         if self.kept.read.insert(id.to_owned()) {
             self.save();
         }

@@ -544,6 +544,7 @@ impl Chats {
                 let mut state = lock(&self.state);
                 state.shown.show(chat);
                 state.fill(chat);
+                state.copies.unpin(host.origin().window());
             }
             if message.get("wake") == Some(&Value::Bool(true)) {
                 self.wake(host, owner(from), chat);
@@ -591,7 +592,8 @@ impl Chats {
                 message,
             ),
             "send_copy" | "read_copy" | "open_copy" | "show_copy" | "delete_copy" => {
-                copies::handle(&self.state, host, (from, owner), action, message)
+                let from = (from, owner, host.origin());
+                copies::handle(&self.state, host, from, action, message)
             },
             "show_example" | "read_examples" | "hide_examples" => {
                 lock(&self.state).examples.handle(action, message)

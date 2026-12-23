@@ -32,6 +32,7 @@ struct Part {
 /// each other gets a [`LINE`], and what is left goes to the others shown, whole
 /// or else their last rows, then to the rest's rows: those attached first,
 /// then the others, each newest first.
+#[cfg(test)]
 pub(crate) fn share(
     chats: &[Chat],
     shown: &Shown,
@@ -39,8 +40,19 @@ pub(crate) fn share(
     now_ms: u64,
     rest: &Value,
 ) -> Vec<Value> {
+    share_with_reserved(chats, shown, raw, now_ms, rest, 0)
+}
+
+pub(crate) fn share_with_reserved(
+    chats: &[Chat],
+    shown: &Shown,
+    raw: bool,
+    now_ms: u64,
+    rest: &Value,
+    reserved: usize,
+) -> Vec<Value> {
     let mut shared: Vec<Value> = chats.iter().map(project::record).collect();
-    let taken = values(rest) + shared.iter().map(values).sum::<usize>();
+    let taken = values(rest) + reserved + shared.iter().map(values).sum::<usize>();
     let mut left = MAX_ENTRIES.saturating_sub(taken);
     let part = |at: usize, limits: &Limits, entries: Option<usize>| {
         let fields = project::shown(&chats[at], limits, entries.filter(|_| raw), now_ms);
@@ -106,7 +118,7 @@ pub(crate) fn share(
 }
 
 /// The values `value` counts for in a publish, itself included.
-fn values(value: &Value) -> usize {
+pub(crate) fn values(value: &Value) -> usize {
     1 + match value {
         Value::Array(items) => items.iter().map(values).sum(),
         Value::Object(fields) => fields.values().map(values).sum(),

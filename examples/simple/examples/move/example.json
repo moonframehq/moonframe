@@ -9,7 +9,6 @@
   "prompt": "Help me plan a move on a board. Ask me when it is and who is helping.",
   "placeholder": "Or say what you'd plan"
  },
- "website": "Plan a move",
  "shown": 1,
  "steps": [
   {

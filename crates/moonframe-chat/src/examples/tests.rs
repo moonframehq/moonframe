@@ -60,6 +60,16 @@ fn an_example_shown_is_read_and_its_window_joins_the_app_confined() {
         json!([{ "who": "user", "text": "Do it" }, { "who": "agent", "text": "Done." }])
     );
     assert!(list[1].get("messages").is_none());
+    // A second window that opens another takes nothing from the first.
+    let mut both = restore();
+    for id in ["b", "a"] {
+        both.handle("show_example", &json!({ "show_example": id }))
+            .unwrap();
+    }
+    let shared = both.shared();
+    for example in shared["list"].as_array().unwrap() {
+        assert!(example["messages"].is_array(), "{example}");
+    }
     assert_eq!(
         (&list[0]["following"], &list[1]["following"]),
         (&json!("a"), &json!("b"))

@@ -9,7 +9,6 @@
   "prompt": "Help me compare two job offers. Ask me what each one offers and what matters to me.",
   "placeholder": "Or say what you'd compare"
  },
- "website": "Compare job offers",
  "shown": 1,
  "steps": [
   {
