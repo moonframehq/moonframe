@@ -315,9 +315,11 @@ return mod {
     let draft = r#"
 return component {
   init = function() return {} end,
+  -- With an `update` each `id` is an instance, which can leave.
+  update = function() end,
   leave = function()
     return {
-      { to = "parent", msg = "left" }, { to = "provider:chat", msg = "out" },
+      { to = "parent", msg = "farewell" }, { to = "provider:chat", msg = "out" },
       { to = "app:clipboard", msg = "out" }, { to = "topic:news", msg = "out" },
       { to = "listener", msg = "out" },
     }
@@ -334,7 +336,7 @@ return component {
     let mut workspace = Workspace::open(entries.apply(dir.path().into()), false);
     assert!(shows(&workspace, NAME).contains("nothing"));
     workspace.send(NAME, NAME, "next".into());
-    assert!(shows(&workspace, NAME).contains("left"));
+    assert!(shows(&workspace, NAME).contains("farewell"));
     nothing_left(&mut workspace);
 }
 
