@@ -72,6 +72,7 @@
 // keep-sorted start
 mod asks;
 mod commands;
+pub mod copy;
 mod export;
 mod keep;
 mod offers;
