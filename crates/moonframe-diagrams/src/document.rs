@@ -243,7 +243,7 @@ fn named(mut edges: Vec<Value>) -> Result<Vec<Value>, String> {
 
 /// Applies `ops` to `doc`: `add_nodes`, `add_edges`, `add_groups` (a node
 /// or group with an id already there replaces it), `remove_nodes` (and
-/// their edges), `remove_edges` (by id, or `from`/`to`), and `set`, fields
+/// their edges), `remove_edges` (by id, `from -> to`, or an object of `from` and `to`), and `set`, fields
 /// to change on nodes by id. Returns what changed, for the agent.
 pub fn patch(doc: &mut Value, ops: &Value) -> Result<String, String> {
     if !doc.is_object() {
@@ -364,7 +364,13 @@ pub fn patch(doc: &mut Value, ops: &Value) -> Result<String, String> {
     let gone_edges = list("remove_edges");
     if !gone_edges.is_empty() {
         let matches = |edge: &Value, gone: &Value| match gone {
-            Value::String(id) => edge.get("id").and_then(Value::as_str) == Some(id.as_str()),
+            Value::String(id) => {
+                let field = |key: &str| edge.get(key).and_then(Value::as_str);
+                field("id") == Some(id.as_str())
+                    || id.split_once("->").is_some_and(|(from, to)| {
+                        field("from") == Some(from.trim()) && field("to") == Some(to.trim())
+                    })
+            },
             Value::Object(_) => {
                 edge.get("from") == gone.get("from") && edge.get("to") == gone.get("to")
             },

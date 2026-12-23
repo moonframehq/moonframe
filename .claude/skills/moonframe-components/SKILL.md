@@ -2761,7 +2761,7 @@ forecast_chart { bars = { { current = true, delta = "$46.8M", label = "Today", l
 | `selected` | id of the chosen task |
 | `to` | mod to send them to, if not the drawing one |
 
-**Styles:** `.gantt` `.gantt-bar` `.gantt-bar:selected` `.gantt-bar-after` `.gantt-bar-text` `.gantt-count` `.gantt-day` `.gantt-day-today` `.gantt-day-weekend` `.gantt-grip` `.gantt-group` `.gantt-head` `.gantt-heading` `.gantt-milestone` `.gantt-month` `.gantt-name` `.gantt-name:hover` `.gantt-name:selected` `.gantt-names` `.gantt-row` `.gantt-today` `.gantt-weekend`
+**Styles:** `.gantt` `.gantt-bar` `.gantt-bar:selected` `.gantt-bar-after` `.gantt-bar-text` `.gantt-count` `.gantt-day` `.gantt-day-today` `.gantt-day-today-label` `.gantt-day-weekend` `.gantt-grip` `.gantt-group` `.gantt-head` `.gantt-heading` `.gantt-milestone` `.gantt-month` `.gantt-name` `.gantt-name:hover` `.gantt-name:selected` `.gantt-names` `.gantt-row` `.gantt-today` `.gantt-weekend`
 
 ```lua
 local gantt = use "gantt"

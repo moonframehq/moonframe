@@ -299,6 +299,29 @@ fn other_text_with_colons_stays_as_written() {
     assert_eq!(chat_source(code), format!("{code}\n\n[](cursor:)"));
 }
 
+#[test]
+fn marks_in_indented_code_stay_as_written() {
+    let drawn = r#"![260](size:big "size")"#;
+    // Code: after a blank line, a heading or more code, and in a list item.
+    for text in [
+        "So:\n\n    :big[260]\n    ::confetti\n\nDone.",
+        "# So\n\t:big[260]\n\nDone.",
+        "- One\n\n      :big[260]\n\nDone.",
+    ] {
+        assert_eq!(chat_source(text), format!("{text} [](cursor:)"));
+    }
+    // Not code: a paragraph going on, and what an item holds.
+    for text in [
+        "So\n    :big[260]\n\nDone.",
+        "- One\n\n  :big[260]\n\nDone.",
+        "- One\n    - :big[260]\n\nDone.",
+        "1. One\n\n    :big[260]\n\nDone.",
+    ] {
+        let expected = text.replace(":big[260]", drawn);
+        assert_eq!(chat_source(text), format!("{expected} [](cursor:)"));
+    }
+}
+
 const LIGHTBOX: &str = r#"
 local lightbox = use "lightbox"
 return mod {

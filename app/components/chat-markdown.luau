@@ -115,6 +115,51 @@ local function sizes(line: string, spans: { Span }): string
 	return table.concat(out)
 end
 
+-- How far `line` is indented, a tab going on to the next fourth column.
+local function indent_of(line: string): number
+	local width = 0
+	for i = 1, #line do
+		local c = string.byte(line, i)
+		if c == 32 then
+			width += 1
+		elseif c == 9 then
+			width += 4 - width % 4
+		else
+			break
+		end
+	end
+	return width
+end
+
+-- Tells, line by line, which are code by their indent: four columns more than
+-- what they are in, a list item or nothing, and not going on a paragraph.
+local function indented_code(): (string) -> boolean
+	local items: { number } = {}
+	local paragraph = false
+	return function(line: string): boolean
+		if not string.find(line, "%S") then
+			paragraph = false
+			return false
+		end
+		local indent = indent_of(line)
+		if paragraph and indent >= 4 and not string.find(line, "^%s*[-*+]%s") and not string.find(line, "^%s*%d+[.)]%s") then
+			return false
+		end
+		while #items > 0 and indent < items[#items] do
+			table.remove(items)
+		end
+		if not paragraph and indent - (items[#items] or 0) >= 4 then
+			return true
+		end
+		local marker = string.match(line, "^%s*([-*+]%s+)%S") or string.match(line, "^%s*(%d+[.)]%s+)%S")
+		if marker then
+			table.insert(items, indent + #marker)
+		end
+		paragraph = not string.find(line, "^%s*#+%s") and not string.find(line, "^%s*[`~][`~][`~]")
+		return false
+	end
+end
+
 -- `text` with the marks an agent in a chat writes beside markdown drawn as
 -- markdown: sizes, action buttons as links, and effects left out. Code, and
 -- a name that is none of them, stays as written.
@@ -123,6 +168,7 @@ local function rewritten(text: string): string
 	local spans: { Span } = {}
 	local fence: string? = nil
 	local blocks = 0
+	local is_code = indented_code()
 	for _, line in string.split(text, "\n") do
 		local mark = string.match(line, "^%s*(```+)") or string.match(line, "^%s*(~~~+)")
 		if fence then
@@ -130,6 +176,9 @@ local function rewritten(text: string): string
 				and string.match(line, "^%s*[`~]+%s*$") then
 				fence = nil
 			end
+			table.insert(lines, line)
+			continue
+		elseif is_code(line) then
 			table.insert(lines, line)
 			continue
 		elseif mark then
