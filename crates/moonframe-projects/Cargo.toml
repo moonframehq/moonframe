@@ -15,6 +15,4 @@ chrono.workspace              = true
 moonframe-core.workspace      = true
 moonframe-providers.workspace = true
 serde_json.workspace          = true
-
-[dev-dependencies]
-tempfile.workspace = true
+tempfile.workspace            = true

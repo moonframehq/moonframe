@@ -195,7 +195,7 @@ fn summarise(project: &Found, when: u64, home: &str) -> Value {
 }
 
 /// Rows as they were when last looked at, by path, with what they depend on.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Summaries {
     cache: HashMap<String, (String, Value)>,
 }
@@ -243,6 +243,11 @@ impl Summaries {
                 self.cache.insert(project.path.clone(), (key.clone(), row));
             }
         }
+        self.rows(projects)
+    }
+
+    /// The rows as last looked at.
+    pub(crate) fn rows(&self, projects: &[Found]) -> Vec<Value> {
         projects
             .iter()
             .filter_map(|project| self.cache.get(&project.path))

@@ -133,8 +133,13 @@ SYSTEMS = (("mac", "macOS", (("mac", ".dmg"), ("macz", ".zip"))),
 
 def offered(urls):
     for os, system, choices in SYSTEMS:
-        key, kind = next((key, kind) for key, kind in choices if key in urls)
-        yield os, system, kind, urls[key]
+        found = next(((key, kind) for key, kind in choices if key in urls), None)
+        if found:
+            yield os, system, found[1], urls[found[0]]
+
+
+def systems(app):
+    return "macOS, Windows and Linux" if app["windows"] else "macOS and Linux"
 
 
 def downloads(app, verify):
@@ -148,7 +153,7 @@ def downloads(app, verify):
     # A release without disk images has the app zipped instead.
     missing.add("mac" if "mac" in missing else "macz")
     for key, target in TARGETS.items():
-        if key in missing:
+        if key in missing or (key in ("exe", "zip") and not app["windows"]):
             continue
         url = f"https://github.com/{repo}/releases/download/{tag}/{name}-{version}-{target}"
         if verify and url not in published(repo, tag):
@@ -185,7 +190,7 @@ def pending(app):
   <div class="systems">
     <section>
       <h3>Coming with apps {app['since']}</h3>
-      <p>Downloads for macOS, Windows and Linux arrive with the next apps release. Until then, run it from a Moonframe checkout.</p>
+      <p>Downloads for {systems(app)} arrive with the next apps release. Until then, run it from a Moonframe checkout.</p>
       <code>just app {app['id']}</code>
     </section>
   </div>
@@ -200,7 +205,6 @@ def installation(app):
     release = f"https://github.com/{repo}/releases"
     bundle = repo == PROJECT
     urls = app["downloads"]
-    win_zip = urls["zip"]
     if "mac" in urls:
         mac = f'<a href="{urls["mac"]}">Download .dmg ↓</a>'
         open_mac = f"Open the disk image and drag {app['title']} to Applications."
@@ -208,9 +212,11 @@ def installation(app):
         mac = f'<a href="{urls["macz"]}">Download .zip ↓</a>'
         open_mac = f"Unzip it and move {app['title']} to Applications."
     exe = name if bundle else app["id"]
-    windows = f'<a href="{win_zip}">Portable .zip ↓</a>'
+    windows = f'<a href="{urls.get("zip")}">Portable .zip ↓</a>'
     how = f"Extract the zip and open <code>{exe}.exe</code>."
-    if "exe" in urls:
+    if "zip" not in urls:
+        windows, how = "", f"{app['title']} doesn’t run on Windows yet."
+    elif "exe" in urls:
         windows = f'<span><a href="{urls["exe"]}">Installer (.exe) ↓</a> ·\n      {windows}</span>'
         how = f"Run the installer (no admin required), or extract the zip and open <code>{exe}.exe</code>."
     brew = ""
@@ -277,7 +283,7 @@ def product(app):
     <p class="deck">{app['intro']}</p>
     {hero_downloads(app)}
     <div class="actions"><a href="#install">{more}</a>{action}</div>
-    <small>{version} &nbsp; · &nbsp; macOS, Windows &amp; Linux</small>
+    <small>{version} &nbsp; · &nbsp; {systems(app).replace(" and ", " &amp; ")}</small>
   </div>
   <figure>
     <a class="frame" href="{app['image']}"><img src="{app['image']}" alt="{app['alt']}" fetchpriority="high"></a>
@@ -314,6 +320,7 @@ def build(verify):
         item["name"]: {key: escape(item[key]) for key in ("title", "cask", "description")}
         for item in json.loads(manifests)
     }
+    unix_only = {item["name"] for item in json.loads(manifests) if not item["windows"]}
     pages = {}
     for position, app in enumerate(entries, 1):
         slug = app["id"]
@@ -332,6 +339,7 @@ def build(verify):
         app["repo"] = app.get("repository", PROJECT)
         # Assets the release lacks: the app's own, or the apps release's.
         app.setdefault("missing", catalog.get("missing", []) if app["repo"] == PROJECT else [])
+        app["windows"] = app["repo"] != PROJECT or slug not in unix_only
         app["source"] = f'https://github.com/{app["repo"]}'
         if app["repo"] == PROJECT:
             app.update(releases[slug])

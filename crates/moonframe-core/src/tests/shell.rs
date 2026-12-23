@@ -30,6 +30,7 @@ fn the_shell_asks_for_its_window_and_views_see_it() {
         titlebar: Titlebar::Hidden,
         traffic_lights: Some((12.0, 16.0)),
         size: None,
+        min_size: None,
         remember: true,
     });
     let row = |workspace: &Workspace| {
@@ -921,4 +922,22 @@ fn the_shell_can_ask_the_window_to_forget_its_place() {
     );
     assert!(!workspace.chrome().remember);
     assert_eq!(workspace.chrome().size, Some((900.0, 600.0)));
+}
+
+#[test]
+fn a_shell_can_open_small_if_it_says_how_small_it_may_be() {
+    let dir = app(&[]);
+    let open = |window: &str| {
+        let shell =
+            format!("return mod {{ window = {window}, view = function() return ui.text 'x' end }}");
+        write(dir.path(), "main.luau", &shell);
+        Workspace::open(dir.path(), false)
+    };
+    let small =
+        open("{ size = { width = 680, height = 136 }, min_size = { width = 640, height = 136 } }");
+    assert!(small.problems().is_empty(), "{:?}", small.problems());
+    assert_eq!(small.chrome().size, Some((680.0, 136.0)));
+    assert_eq!(small.chrome().min_size, Some((640.0, 136.0)));
+    let refused = open("{ size = { width = 680, height = 136 } }");
+    assert!(format!("{:?}", refused.problems()).contains("min_size"));
 }

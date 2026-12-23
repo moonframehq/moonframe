@@ -53,7 +53,9 @@ user=$work/user
 mkdir -p "$user"
 # Windows has only `python`, which ends its lines with CRLF.
 python=$(command -v python3 || command -v python)
-apps=$("$python" scripts/release/apps.py names | tr -d '\r')
+which=(names)
+[[ $windows == false ]] || which+=(windows)
+apps=$("$python" scripts/release/apps.py "${which[@]}" | tr -d '\r')
 [[ -n $apps ]] || { echo "no app has a [release] table" >&2; exit 1; }
 for name in $apps; do
     "$binary" --user "$user" app link "examples/$name" --yes >/dev/null

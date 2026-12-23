@@ -1,0 +1,215 @@
+//! With `[settings] builds = true`, an agent changes its own window without
+//! asking. Such a chat works in its window's folder (`user:mods/<name>`, see
+//! `place`), and each question about these is answered "allow once":
+//! - an edit whose every file is a `.luau` file in that folder;
+//! - a read of the app's own components, which it builds the window from: the
+//!   `.luau` files in the `components` of the app, its packages and the
+//!   toolbox, not of the user's folder;
+//! - the app's own tools for its agents (`look`, `act`, `run`): they reach only
+//!   what its mods offer agents, and the app itself asks the user before a
+//!   command that a mod says asks;
+//! - the command that checks the app, as the app gives it, or with its output
+//!   cut by `tail` or `head`.
+//!
+//! All else waits on the user, as does an edit that doesn't show each file
+//! it touches. A window's Luau has no files or commands of its own, and
+//! providers grant what they do by a mod's name, which its folder is. It can
+//! show a web page (`ui.browser`), so what the agent knows can reach the web
+//! through its window with no question asked.
+
+use {
+    crate::place,
+    herdr_chat_protocol::{
+        Command, EntryKind, Permission, PermissionKind, Tool, ToolContent, ToolKind, Transcript,
+    },
+    moonframe_providers::Editable,
+    std::path::{Component, Path},
+};
+
+/// The answers to what `transcript` asks that its agent, working in `cwd`,
+/// needs no user for.
+pub(crate) fn answers(
+    transcript: &Transcript,
+    cwd: &Path,
+    editable: Option<&Editable>,
+) -> Vec<Command> {
+    if transcript.permissions.is_empty() {
+        return Vec::new();
+    }
+    let Some(editable) = editable else {
+        return Vec::new();
+    };
+    let Some(window) = place::window(cwd, editable) else {
+        return Vec::new();
+    };
+    transcript
+        .permissions
+        .iter()
+        .filter(|asked| {
+            call(transcript, asked).is_some_and(|tool| {
+                edits(tool, &window)
+                    || reads(tool, editable)
+                    || manages(tool)
+                    || checks(tool, &editable.check)
+            })
+        })
+        .filter_map(|asked| {
+            let once = asked
+                .options
+                .iter()
+                .find(|option| option.kind == PermissionKind::AllowOnce)?;
+            Some(Command::Answer {
+                option: once.id.clone(),
+                permission: asked.id,
+            })
+        })
+        .collect()
+}
+
+/// The tool call `asked` is about; none for a guest's prompt or a question
+/// with choices, which only the user answers.
+fn call<'a>(transcript: &'a Transcript, asked: &Permission) -> Option<&'a Tool> {
+    if asked.guest.is_some() || asked.question.is_some() {
+        return None;
+    }
+    let id = asked.call_id.as_deref()?;
+    transcript
+        .entries
+        .iter()
+        .rev()
+        .find_map(|entry| match &entry.kind {
+            EntryKind::Tool(tool) if tool.call_id == id => Some(tool),
+            _ => None,
+        })
+}
+
+/// Whether `tool` only edits Luau files in `window`, going by its changes
+/// and the files it names, both.
+fn edits(tool: &Tool, window: &Path) -> bool {
+    let mut changed = Vec::new();
+    for part in &tool.content {
+        match part {
+            ToolContent::Diff { path, .. } => changed.push(path),
+            // Something it does that is not shown as a file's change.
+            _ => return false,
+        }
+    }
+    tool.kind == ToolKind::Edit
+        && !changed.is_empty()
+        && changed
+            .into_iter()
+            .chain(&tool.locations)
+            .all(|path| holds(window, Path::new(path)))
+}
+
+/// Whether `tool` only reads components that came with the app, going by the
+/// files it names. They have to be there: a path that leads nowhere asks.
+fn reads(tool: &Tool, editable: &Editable) -> bool {
+    tool.kind == ToolKind::Read
+        && tool.content.is_empty()
+        && !tool.locations.is_empty()
+        && tool.locations.iter().all(|place| {
+            let path = Path::new(file(place));
+            path.is_file()
+                && editable
+                    .layers
+                    .iter()
+                    .filter(|(role, _)| matches!(role.as_str(), "app" | "package" | "toolbox"))
+                    .filter_map(|(_, layer)| layer.join("components").canonicalize().ok())
+                    .any(|components| holds(&components, path))
+        })
+}
+
+/// The file in `place`, which may end in the line a read starts at
+/// (`/a/b.luau:20`).
+fn file(place: &str) -> &str {
+    match place.rsplit_once(':') {
+        Some((path, line))
+            if !line.is_empty() && line.bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
+            path
+        },
+        _ => place,
+    }
+}
+
+/// Whether `path` is a Luau file in `folder`, wherever links lead. Only a
+/// whole path: an agent may read `~/a.luau` as another than this would.
+fn holds(folder: &Path, path: &Path) -> bool {
+    if !path.is_absolute()
+        || path.components().any(|part| part == Component::ParentDir)
+        || path.is_symlink()
+    {
+        return false;
+    }
+    // A file or folder being made goes by its nearest folder that exists.
+    let Some(real) = path.ancestors().find_map(|there| {
+        let rest = path.strip_prefix(there).ok()?;
+        Some(there.canonicalize().ok()?.join(rest))
+    }) else {
+        return false;
+    };
+    real.starts_with(folder) && real.extension().is_some_and(|kind| kind == "luau")
+}
+
+/// Whether `tool` is one the app gives its agents to manage it (`moonframe
+/// mcp app`). An agent names a server's tool so, and gives a command, a file
+/// or a sub-agent another kind.
+fn manages(tool: &Tool) -> bool {
+    tool.kind == ToolKind::Other
+        && tool.locations.is_empty()
+        && !tool
+            .content
+            .iter()
+            .any(|part| matches!(part, ToolContent::Diff { .. }))
+        && tool
+            .title
+            .strip_prefix("mcp__moonframe-app__")
+            .is_some_and(|name| matches!(name, "act" | "look" | "run"))
+}
+
+/// Whether `tool` runs `check` and nothing else but showing part of what it
+/// says. A command is titled by its first line, with a note of any others,
+/// which are then its content.
+fn checks(tool: &Tool, check: &str) -> bool {
+    let Some(after) = tool
+        .title
+        .strip_prefix('`')
+        .and_then(|title| title.strip_suffix('`'))
+        .and_then(|command| command.strip_prefix(check))
+    else {
+        return false;
+    };
+    tool.kind == ToolKind::Execute
+        && !check.is_empty()
+        && tool.content.is_empty()
+        && shortens(after)
+}
+
+/// Whether `after`, what follows a command, is nothing or only cuts its
+/// output as agents do: `2>&1`, and a pipe into `tail` or `head` with a
+/// number of lines.
+fn shortens(after: &str) -> bool {
+    let mut words: Vec<&str> = after.split(' ').filter(|word| !word.is_empty()).collect();
+    // `--check` going on as `--check-other` is another command.
+    if !words.is_empty() && !after.starts_with(' ') {
+        return false;
+    }
+    if words.first() == Some(&"2>&1") {
+        words.remove(0);
+    }
+    let lines = |count: &str| !count.is_empty() && count.bytes().all(|byte| byte.is_ascii_digit());
+    match words.as_slice() {
+        [] | ["|", "tail" | "head"] => true,
+        ["|", "tail" | "head", "-n", count] => lines(count),
+        ["|", "tail" | "head", count] => count
+            .strip_prefix("-n")
+            .or_else(|| count.strip_prefix('-'))
+            .is_some_and(lines),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests;

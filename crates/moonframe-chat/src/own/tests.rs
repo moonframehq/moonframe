@@ -1,0 +1,308 @@
+use {
+    super::answers,
+    herdr_chat_protocol::{Command, Transcript},
+    moonframe_providers::Editable,
+    serde_json::{Value, json},
+    std::path::PathBuf,
+};
+
+const CHECK: &str = "\"/x/moonframe\" --profile simple --check";
+
+struct Rig {
+    dir: tempfile::TempDir,
+    window: PathBuf,
+    editable: Editable,
+}
+
+fn rig() -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    let user = dir.path().join("user");
+    let window = user.join("mods/window-1");
+    std::fs::create_dir_all(&window).unwrap();
+    std::fs::create_dir_all(user.join("mods/window-2")).unwrap();
+    for layer in ["app", "toolbox", "user"] {
+        let components = dir.path().join(layer).join("components");
+        std::fs::create_dir_all(&components).unwrap();
+        for name in ["card.luau", "notes.txt"] {
+            std::fs::write(components.join(name), "").unwrap();
+        }
+    }
+    std::fs::write(dir.path().join("app/main.luau"), "").unwrap();
+    Rig {
+        window,
+        editable: Editable {
+            layers: vec![
+                ("toolbox".to_owned(), dir.path().join("toolbox")),
+                ("app".to_owned(), dir.path().join("app")),
+                ("user".to_owned(), user),
+            ],
+            check: CHECK.to_owned(),
+            ..Editable::default()
+        },
+        dir,
+    }
+}
+
+impl Rig {
+    fn path(&self, path: &str) -> String {
+        self.window.join(path).display().to_string()
+    }
+
+    /// Whether a request about `tool` is answered, with `more` in it.
+    fn answers_with(&self, tool: Value, more: Value) -> bool {
+        let mut call = json!({ "type": "tool", "call_id": "c", "title": "Write" });
+        call.as_object_mut()
+            .unwrap()
+            .extend(tool.as_object().unwrap().clone());
+        let mut asked = json!({
+            "id": 7, "call_id": "c", "title": "Write",
+            "options": [
+                { "id": "always", "kind": "allow_always", "name": "Always" },
+                { "id": "once", "kind": "allow_once", "name": "Yes" },
+                { "id": "no", "kind": "reject_once", "name": "No" },
+            ],
+        });
+        asked
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        let mut whole = serde_json::to_value(Transcript::default()).unwrap();
+        whole["entries"] = json!([{ "id": 1, "kind": call }]);
+        whole["permissions"] = json!([asked]);
+        let transcript: Transcript = serde_json::from_value(whole).unwrap();
+        match answers(&transcript, &self.window, Some(&self.editable)).as_slice() {
+            [] => false,
+            [Command::Answer { option, permission }] => {
+                assert_eq!((option.as_str(), permission.0), ("once", 7));
+                true
+            },
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn answers(&self, tool: Value) -> bool {
+        self.answers_with(tool, json!({}))
+    }
+
+    fn edits(&self, path: &str) -> bool {
+        self.answers(edit(path))
+    }
+}
+
+fn read(places: &[String]) -> Value {
+    json!({ "kind": "read", "locations": places, "content": [] })
+}
+
+fn edit(path: &str) -> Value {
+    json!({
+        "kind": "edit", "locations": [path],
+        "content": [{ "type": "diff", "path": path, "new": "return mod {}" }],
+    })
+}
+
+#[test]
+fn an_agent_edits_its_own_window_without_asking() {
+    let rig = rig();
+    assert!(rig.edits(&rig.path("main.luau")));
+    assert!(rig.edits(&rig.path("parts/row.luau")));
+    std::fs::write(rig.window.join("main.luau"), "").unwrap();
+    assert!(rig.edits(&rig.path("main.luau")));
+}
+
+#[test]
+fn files_elsewhere_or_of_another_kind_ask() {
+    let rig = rig();
+    for path in [
+        "../window-2/main.luau",
+        "../../providers/chat/provider.toml",
+        "provider.toml",
+        "run.sh",
+        "/tmp/main.luau",
+    ] {
+        assert!(!rig.edits(&rig.path(path)), "{path}");
+    }
+    let other = rig.window.with_file_name("window-2").join("main.luau");
+    assert!(!rig.edits(&other.display().to_string()));
+}
+
+#[test]
+fn a_path_that_is_not_whole_asks() {
+    let rig = rig();
+    for path in [
+        "main.luau",
+        "~/main.luau",
+        "~me/main.luau",
+        " /tmp/main.luau",
+        "$HOME/a.luau",
+    ] {
+        assert!(!rig.edits(path), "{path}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn links_out_of_the_window_ask() {
+    let rig = rig();
+    let out = rig.window.with_file_name("window-2");
+    std::os::unix::fs::symlink(&out, rig.window.join("away")).unwrap();
+    std::os::unix::fs::symlink(out.join("new.luau"), rig.window.join("link.luau")).unwrap();
+    assert!(!rig.edits(&rig.path("away/main.luau")));
+    assert!(!rig.edits(&rig.path("link.luau")));
+}
+
+#[test]
+fn the_apps_own_components_are_read_without_asking() {
+    let rig = rig();
+    let root = rig.dir.path().display().to_string();
+    let reads = |paths: &[&str]| {
+        let places: Vec<_> = paths.iter().map(|path| format!("{root}/{path}")).collect();
+        rig.answers(read(&places))
+    };
+    assert!(reads(&["app/components/card.luau"]));
+    assert!(reads(&["toolbox/components/card.luau:20"]));
+    assert!(reads(&[
+        "app/components/card.luau",
+        "toolbox/components/card.luau"
+    ]));
+    for path in [
+        "app/components/none.luau",
+        "app/components/notes.txt",
+        "app/components",
+        "app/main.luau",
+        "app/components/../main.luau",
+        "user/components/card.luau",
+        "user/mods/window-2/main.luau",
+    ] {
+        assert!(!reads(&[path]), "{path}");
+        assert!(!reads(&["app/components/card.luau", path]), "{path}");
+    }
+    assert!(!rig.answers(read(&[])));
+    assert!(!rig.answers(read(&["app/components/card.luau".to_owned()])));
+    let card = format!("{root}/app/components/card.luau");
+    // Reading them is all it may do.
+    assert!(!rig.edits(&card));
+    for kind in ["search", "execute", "fetch", "other"] {
+        let mut call = read(std::slice::from_ref(&card));
+        call["kind"] = json!(kind);
+        assert!(!rig.answers(call), "{kind}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn links_out_of_the_components_ask() {
+    let rig = rig();
+    let root = rig.dir.path();
+    let link = root.join("app/components/link.luau");
+    std::os::unix::fs::symlink(root.join("app/main.luau"), &link).unwrap();
+    let away = root.join("app/components/away");
+    std::os::unix::fs::symlink(root.join("user/components"), &away).unwrap();
+    for path in [link, away.join("card.luau")] {
+        assert!(!rig.answers(read(&[path.display().to_string()])));
+    }
+}
+
+#[test]
+fn an_edit_that_does_not_show_all_it_touches_asks() {
+    let rig = rig();
+    let mine = rig.path("main.luau");
+    let mut also = edit(&mine);
+    also["locations"] = json!([mine, "/etc/hosts"]);
+    assert!(!rig.answers(also));
+    let mut told = edit(&mine);
+    told["content"] = json!([{ "type": "text", "text": "a patch" }]);
+    assert!(!rig.answers(told));
+    let mut bare = edit(&mine);
+    bare["content"] = json!([]);
+    assert!(!rig.answers(bare));
+    for kind in ["delete", "move", "execute", "other"] {
+        let mut changed = edit(&mine);
+        changed["kind"] = json!(kind);
+        assert!(!rig.answers(changed), "{kind}");
+    }
+}
+
+#[test]
+fn an_agent_manages_the_app_with_the_apps_own_tools_only() {
+    let rig = rig();
+    let tool = |title: &str, more: Value| {
+        let mut tool = json!({ "title": title, "kind": "other" });
+        tool.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        rig.answers_with(tool, json!({}))
+    };
+    for name in ["look", "act", "run"] {
+        assert!(
+            tool(&format!("mcp__moonframe-app__{name}"), json!({})),
+            "{name}"
+        );
+    }
+    for name in [
+        "mcp__moonframe-app__other",
+        "mcp__moonframe-app__look; rm -rf ~",
+        "mcp__moonframe-apps__look",
+        "`mcp__moonframe-app__look`",
+        "mcp__other__look",
+        "look",
+    ] {
+        assert!(!tool(name, json!({})), "{name}");
+    }
+    // A sub-agent's, or a command's, title is whatever the agent says.
+    for more in [
+        json!({ "kind": "think" }),
+        json!({ "kind": "execute" }),
+        json!({ "locations": ["/etc/hosts"] }),
+    ] {
+        assert!(!tool("mcp__moonframe-app__look", more.clone()), "{more}");
+    }
+}
+
+#[test]
+fn only_the_check_itself_runs_without_asking() {
+    let rig = rig();
+    let run = |title: String| json!({ "kind": "execute", "title": title });
+    assert!(rig.answers(run(format!("`{CHECK}`"))));
+    for cut in [
+        "2>&1",
+        "| tail -1",
+        "2>&1 | tail -30",
+        "| head -n 5",
+        "| tail -n5",
+    ] {
+        assert!(rig.answers(run(format!("`{CHECK} {cut}`"))), "{cut}");
+    }
+    for more in [
+        "; rm -rf ~",
+        "-other",
+        " /etc",
+        " | sh",
+        " | tail -1 /etc/hosts",
+        " | tail -f",
+        " | tail -1 | sh",
+        " | tail -n $(ls)",
+        " > main.luau",
+        " 2>&1 && ls",
+        " &",
+        "\tls",
+    ] {
+        assert!(!rig.answers(run(format!("`{CHECK}{more}`"))), "{more}");
+    }
+    assert!(!rig.answers(run(format!("`{CHECK}` (+1 more line)"))));
+    assert!(!rig.answers(run("`ls`".to_owned())));
+    let mut more = run(format!("`{CHECK}`"));
+    more["content"] = json!([{ "type": "text", "text": "ls" }]);
+    assert!(!rig.answers(more));
+}
+
+#[test]
+fn what_only_the_user_can_answer_waits() {
+    let mut rig = rig();
+    let mine = rig.path("main.luau");
+    let always = json!({ "options": [{ "id": "a", "kind": "allow_always", "name": "Always" }] });
+    assert!(!rig.answers_with(edit(&mine), always));
+    assert!(!rig.answers_with(edit(&mine), json!({ "call_id": "another" })));
+    // A chat that works anywhere but in a window's folder.
+    rig.window = rig.window.parent().unwrap().to_owned();
+    assert!(!rig.edits(&mine));
+}
