@@ -84,7 +84,7 @@ pub use {
         PdfSource, Pick, PickBlock, PickKind, PickedBlock, PrivacyPane, PrivacyRequest, Request,
         Room, SOUND_TYPES, ScratchWindow, Selected, SelectionRequest, Share, Sound, Splice,
         StatusEntry, StatusIcon, StatusItem, StatusLook, TextOf, TextRequest, TryVariant,
-        WindowRequest, public_address,
+        WindowRequest, WindowStateRequest, public_address,
     },
     roots::{AppLayer, Roots, mod_name},
     schema::{

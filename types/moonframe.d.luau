@@ -4797,6 +4797,16 @@ export type TextMsg = {
 	reply: Data,
 }
 
+-- What `{ to = "app:window-state", msg = ... }` asks, from the shell alone:
+-- what the mod `mod` and what it draws keep, to send with a copy of it. Its
+-- mounted copy `id` counts as last saved when it is not drawn. The shell
+-- hears `reply` back with `state` added, when there is any.
+export type WindowStateMsg = {
+	mod: string,
+	id: string?,
+	reply: Data,
+}
+
 -- What `{ to = "app:edit", msg = ... }` does to the sending mod's input
 -- with `id = field`, around its selection, keeping undo and focus; the
 -- field then sends its `change`. `wrap` puts `{ before, after }` around the
@@ -4887,7 +4897,7 @@ export type DevtoolsMsg =
 -- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:grow"` (`msg` a `GrowMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
 -- `"app:devtools"` (`msg` a `DevtoolsMsg`), `"app:capture"` (`msg` a `CaptureMsg`), `"app:share"` (`msg` a `ShareMsg`), `"app:selection"` (`msg` a `SelectionMsg`), `"app:accessibility"` (`msg` an `AccessibilityMsg`), `"app:status-item"` (`msg` a
--- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
+-- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
 export type Send = {
 	to: string,
 	msg: Data,

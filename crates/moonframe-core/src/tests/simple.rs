@@ -359,7 +359,7 @@ fn an_agent_opens_the_export_panel_even_from_earlier_chats() {
     run(&mut ws, "show_chat", Some("1:a"));
     assert!(!open(&ws));
     ws.send(SHELL, SHELL, "history".into());
-    run(&mut ws, "share_chat", None);
+    run(&mut ws, "export_debug", None);
     assert!(open(&ws));
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }

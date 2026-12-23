@@ -22,7 +22,7 @@ fn message(text: &str) -> Data {
     moonframe_providers::from_json(&serde_json::from_str(text).unwrap()).unwrap()
 }
 
-fn replies(seen: &Seen) -> Vec<Value> {
+pub(crate) fn replies(seen: &Seen) -> Vec<Value> {
     seen.lock()
         .unwrap()
         .iter()

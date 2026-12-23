@@ -3,9 +3,12 @@
 //! app. The host sets it once at launch, as it alone knows its folders:
 //! a provider's own folder may be the toolbox's, under another app.
 
-use std::{
-    path::{Path, PathBuf},
-    sync::OnceLock,
+use {
+    moonframe_core::entries::Entries,
+    std::{
+        path::{Path, PathBuf},
+        sync::OnceLock,
+    },
 };
 
 /// What an agent needs to know to change the running app.
@@ -85,6 +88,19 @@ pub fn readable(path: &Path) -> PathBuf {
         Some(plain) if cfg!(windows) && plain.get(1..3) == Some(r":\") => PathBuf::from(plain),
         _ => path.to_owned(),
     }
+}
+
+static ENTRIES: OnceLock<Entries> = OnceLock::new();
+
+/// Hands native providers the app's entries, for the windows they add; set
+/// once, at launch.
+pub fn set_entries(entries: Entries) {
+    let _ = ENTRIES.set(entries);
+}
+
+/// The app's entries, once the host said.
+pub fn entries() -> Option<Entries> {
+    ENTRIES.get().cloned()
 }
 
 /// The git repository holding `folder`, if any.

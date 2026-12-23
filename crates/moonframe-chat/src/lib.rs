@@ -55,6 +55,8 @@
 //!   `{ close = chat }` ends its program and forgets it.
 //! - `{ favorite = chat, on = bool }` marks it as one to keep (see `keep`).
 //! - `{ export = chat, note?, title?, to?, show? }` zips all of it (see `export`).
+//! - `send_copy`, `read_copy`, `open_copy`, `show_copy` and `delete_copy`:
+//!   chats to send to someone, and theirs (see `copies`).
 //! - `{ focus = chat, wake? }`: a chat a view shows. The last four shown, in any
 //!   window, are shared whole; the others share their last few entries. With
 //!   `[settings] wakes = true`, `wake = true` resumes one whose program ended
@@ -85,6 +87,7 @@ mod asks;
 mod auto;
 mod commands;
 mod connection;
+mod copies;
 pub mod copy;
 mod export;
 mod keep;
@@ -227,6 +230,8 @@ pub(crate) struct State {
     pub(crate) builds: bool,
     /// Prompts ask for suggestions (`[settings] suggests`, on unless false).
     pub(crate) suggests: bool,
+    /// Chats someone sent.
+    pub(crate) copies: copies::Copies,
     /// Auto, by chat.
     pub(crate) autos: auto::Autos,
 }
@@ -397,6 +402,11 @@ impl Native for Chats {
             None => state.map(|state| state.join("moonframe/chat").join(format!("{profile}.json"))),
         };
         self.restore(host);
+        let kept = self
+            .store
+            .as_ref()
+            .map(|store| store.with_extension("copies"));
+        lock(&self.state).copies = copies::Copies::restore(kept, moonframe_providers::entries());
         self.look_for_agents();
         lock(&self.state).dirty = true;
         self.publish(host);
@@ -541,6 +551,9 @@ impl Chats {
                 text("export").unwrap_or_default(),
                 message,
             ),
+            "send_copy" | "read_copy" | "open_copy" | "show_copy" | "delete_copy" => {
+                copies::handle(&self.state, host, (from, owner), action, message)
+            },
             "favorite" => keep::favorite(&self.state, owner, message),
             "close" => self.close(host, owner, text("close").unwrap_or_default()),
             "auto" => {
@@ -823,6 +836,7 @@ impl Chats {
             "default": missing::default(&self.default_agent, &state.agents),
             "cwd": self.cwd.display().to_string(),
             "chats": [],
+            "copies": state.copies.shared(),
             "auto": auto::shared(&state),
         });
         if self.program.is_none() {

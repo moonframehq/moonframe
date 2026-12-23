@@ -57,8 +57,14 @@ not installed, with the first agent that is.
   hide the window, start a chat, make one a favorite, click and fill the window it built. The app
   asks you before it ends a chat or changes the model. How much it may do without asking,
   and the answers to its questions, stay yours (`agents` in `main.luau`).
-- The share button beside a chat's name zips it: the conversation, each tool's
-  input and output, the brief, the window's code, pictures, sent files and a
+- The share button beside a chat's name makes a copy to send: a `.simple`
+  file with the conversation, the window and what is ticked in it. File ▸ Open
+  a Copy… opens one someone sent, after saying who it says it is from. It is
+  there to read and use under Earlier Chats; its window runs confined, with no
+  sight of your chats and files, and no agent runs in it.
+- Export for Debugging…, in the same panel, exports a chat as a zip for
+  finding out what went wrong, not one Simple can open again: the
+  conversation, each tool's input and output, the brief, the window's code, pictures, sent files and a
   note on what should have gone better. Give the zip to an agent working on
   Simple. Home paths and keys are hidden in it, other private things are not.
 - The windows are the agent's code, so they can't start agents or type in the

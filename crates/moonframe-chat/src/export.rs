@@ -117,8 +117,14 @@ pub(crate) fn start(
     Ok(None)
 }
 
-/// What the file of the chat `title` is called: no folder, nothing hidden.
+/// What the file of the chat `title` is called.
 fn file_name(title: &str) -> String {
+    format!("{} (debug).zip", plain_title(title))
+}
+
+/// `title` as a file's name, without what it ends with: no folder, nothing
+/// hidden.
+pub(crate) fn plain_title(title: &str) -> String {
     let name: String = title
         .chars()
         .map(|c| {
@@ -132,9 +138,9 @@ fn file_name(title: &str) -> String {
         .collect();
     let words: Vec<&str> = name.split_whitespace().collect();
     if words.is_empty() {
-        return "Chat.zip".to_owned();
+        return "Chat".to_owned();
     }
-    format!("{}.zip", words.join(" "))
+    words.join(" ")
 }
 
 /// Shows the file `path` where the user keeps files.
@@ -324,7 +330,10 @@ impl Source {
             &self.title
         };
         let app = moonframe_providers::editable().map_or("Moonframe", |app| app.title.as_str());
-        let mut out = format!("# {title}\n\nA chat exported from {app}.\n\n");
+        let mut out = format!(
+            "# {title}\n\nA chat exported from {app} for debugging. It cannot be opened in the app \
+             again.\n\n"
+        );
         if !self.note.is_empty() {
             let _ = write!(out, "## What should have gone better\n\n{}\n\n", self.note);
         }

@@ -29,6 +29,7 @@ pub mod personal;
 mod preview;
 mod render;
 mod scope;
+mod sent_state;
 mod slot;
 mod text;
 mod windows;
@@ -501,12 +502,16 @@ impl Workspace {
         }
     }
 
-    /// The state `module` saved in an earlier run.
+    /// The state `module` saved in an earlier run, or the one it was sent
+    /// with.
     fn restore(&self, module: &str) -> Option<Data> {
         if scratch(module) {
             return None;
         }
-        self.persist.as_ref()?.state(&state_key(module))
+        let saved = self.persist.as_ref();
+        saved
+            .and_then(|persist| persist.state(&state_key(module)))
+            .or_else(|| self.sent_state(module))
     }
 
     /// Saves every module's state that changed since it was last saved.

@@ -5,7 +5,7 @@
 
 use {
     super::*,
-    moonframe_core::{Selected, TextRequest},
+    moonframe_core::{Error, SHELL, Selected, TextRequest, WindowStateRequest},
 };
 
 impl MoonframeApp {
@@ -34,5 +34,25 @@ impl MoonframeApp {
             .and_then(|of| self.workspace.drawn_text(of));
         let answer = request.answer(text, self.selected.clone());
         self.deliver(from, answer, cx);
+    }
+
+    /// Answers the shell's `app:window-state`, or a component's it drew.
+    pub(super) fn window_state(
+        &mut self,
+        from: &str,
+        request: WindowStateRequest,
+        cx: &mut Context<Self>,
+    ) {
+        if from.split('/').next() != Some(SHELL) {
+            self.workspace.refuse(
+                from,
+                Error::new("`app:window-state`: only the shell may read what a mod keeps"),
+            );
+            return;
+        }
+        let state = self
+            .workspace
+            .window_state(&request.of, request.id.as_deref());
+        self.deliver(from, request.answer(state), cx);
     }
 }

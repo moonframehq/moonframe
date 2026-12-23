@@ -243,7 +243,7 @@ pub struct Newest {
 
 /// The providers of an app, each running on its own thread.
 pub use {
-    editable::{Editable, editable, readable, repository, set_editable},
+    editable::{Editable, editable, entries, readable, repository, set_editable, set_entries},
     installed::{Installed, installed, set_installed},
 };
 
