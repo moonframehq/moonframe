@@ -515,10 +515,15 @@ fn the_windows_the_brief_shows_draw_with_no_problem() {
     let Some(Data::String(brief)) = msg.get("context") else {
         panic!("no brief");
     };
-    let windows: Vec<&str> = brief
+    let windows: Vec<String> = brief
         .split("```lua\n")
         .skip(1)
         .map(|rest| rest.split_once("```").unwrap().0)
+        // Some show only the fields they are about.
+        .map(|shown| match shown.contains("return mod {") {
+            true => shown.to_owned(),
+            false => format!("return mod {{\n{shown}}}"),
+        })
         .collect();
     assert!(windows.len() > 1);
     for (at, window) in windows.iter().enumerate() {

@@ -246,6 +246,9 @@ return component {
       return state, { { to = "parent", msg = "add" }, { to = "listener", msg = "out" }, { to = "provider:chat", msg = "out" } }
     end
   end,
+  leave = function()
+    return { { to = "parent", msg = "left" }, { to = "listener", msg = "out" }, { to = "provider:chat", msg = "out" } }
+  end,
   build = function(_, state, app) return ui.text(`tally {state.count} {tostring(app.chat)}`) end,
 }
 "#;
@@ -260,8 +263,12 @@ return mod {
   update = function(state, msg)
     if msg == "add" then state.count += 1 end
     if msg == "go" then return state, { { to = "parent", msg = "out" }, { to = "provider:chat", msg = "out" } } end
+    if msg == "drop" then state.dropped = true end
+    if msg == "left" then state.left = true end
   end,
-  view = function(state) return ui.column { ui.text(`trip {state.count}`), tally { id = "t" } } end,
+  view = function(state)
+    return ui.column { ui.text(`trip {state.count} left {state.left == true}`), not state.dropped and tally { id = "t" } }
+  end,
 }
 "#;
     write(sent.path(), "trip/main.luau", trip);
@@ -295,6 +302,12 @@ return mod {
         nothing_left(&mut workspace);
         workspace.reload();
     }
+    // Nor does its last word as it goes.
+    workspace.send(copy, copy, "drop".into());
+    assert!(workspace.slot(inner).is_none());
+    assert!(shows(&workspace, copy).contains("left true"));
+    assert!(shows(&workspace, "host").contains("heard 0"));
+    nothing_left(&mut workspace);
 }
 
 #[test]
