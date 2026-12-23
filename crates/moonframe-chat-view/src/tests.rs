@@ -511,6 +511,7 @@ fn modes_models_and_effort_are_pickers_and_the_rest_settings() {
     let view = prepare(&chat, &Limits::FULL);
     let mode = view.mode.unwrap();
     assert_eq!((mode.send, mode.current_name.as_str()), ("mode", "Plan"));
+    assert!(!mode.free && !never_asks(&chat));
     let model = view.model.unwrap();
     assert_eq!(
         (model.send, model.current_name.as_str()),
@@ -598,3 +599,147 @@ fn output_key_is_exposed_only_after_a_tool_finishes() {
 }
 
 mod session;
+
+#[test]
+fn a_chat_list_reads_the_opening_of_the_last_answer() {
+    let view = prepare(&transcript(vec![user("plan a trip")]), &Limits::FULL);
+    assert_eq!(view.reply, None);
+    let answer = "## The plan\n\nStart at **Wilder Ranch**, then:\n\n```sh\nls\n```\n- walk the bluffs\n- have `lunch`";
+    let view = prepare(
+        &transcript(vec![
+            user("plan a trip"),
+            agent("First thoughts."),
+            agent(answer),
+            user("and then?"),
+        ]),
+        &Limits::FULL,
+    );
+    assert_eq!(
+        view.reply.as_deref(),
+        Some("The plan Start at Wilder Ranch, then: walk the bluffs have lunch")
+    );
+    let marked = "> *Hello* _there_, see [the docs](https://example.com/a_(b)) or ![a map](m.png).\n1. keep my_var and \\*stars\\*\n2) ~~old~~ new";
+    let view = prepare(&transcript(vec![agent(marked)]), &Limits::FULL);
+    assert_eq!(
+        view.reply.as_deref(),
+        Some("Hello there, see the docs or a map. keep my_var and *stars* old new")
+    );
+    // Only marks before a space are marks, and only Markdown's escapes.
+    let literal = "3.14 is pi\n#tag at C:\\new\\table and \\d, \\";
+    let view = prepare(&transcript(vec![agent(literal)]), &Limits::FULL);
+    assert_eq!(
+        view.reply.as_deref(),
+        Some("3.14 is pi #tag at C:\\new\\table and \\d, \\")
+    );
+    // What it suggests sending next is not part of what it said.
+    let next = agent("Two days it is.\n::next Add stops\n::next Book it");
+    let view = prepare(&transcript(vec![next]), &Limits::FULL);
+    assert_eq!(view.reply.as_deref(), Some("Two days it is."));
+    // The newest answer, even when only code is in it: never an older one.
+    let code = prepare(
+        &transcript(vec![agent("Older prose."), agent("```\nls\n```")]),
+        &Limits::FULL,
+    );
+    assert_eq!(code.reply, None);
+    let long = prepare(
+        &transcript(vec![agent(&"word ".repeat(200))]),
+        &Limits::FULL,
+    );
+    let reply = long.reply.unwrap();
+    assert!(reply.ends_with('…') && reply.len() <= 300 + '…'.len_utf8());
+}
+
+/// What preparing a long chat's view costs, the list's preview included:
+/// `cargo test --release -p moonframe-chat-view prepare_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a timing, run by hand"]
+fn prepare_cost() {
+    const ROUNDS: usize = 300;
+    let answer = "Some **bold** words, a [link](https://example.com), and `code`.\n".repeat(60);
+    for turns in [10, 200] {
+        let mut kinds = Vec::new();
+        for turn in 0..turns {
+            kinds.push(user(&format!("prompt {turn}")));
+            kinds.push(agent(&answer));
+        }
+        let transcript = transcript(kinds);
+        let mut took = Vec::new();
+        for round in 0..ROUNDS + 50 {
+            let started = std::time::Instant::now();
+            std::hint::black_box(prepare(&transcript, &Limits::FULL));
+            if round >= 50 {
+                took.push(started.elapsed());
+            }
+        }
+        took.sort();
+        println!(
+            "{turns} turns: p50 {:?}, p95 {:?}",
+            took[ROUNDS / 2],
+            took[ROUNDS * 95 / 100]
+        );
+    }
+}
+
+#[test]
+fn a_mode_that_never_asks_says_so_wherever_it_comes_from() {
+    let mode = |id: &str| Mode {
+        description: None,
+        id: id.to_owned(),
+        name: id.to_owned(),
+    };
+    let mut chat = transcript(vec![]);
+    chat.modes = Some(Modes {
+        available: vec![mode("default"), mode("bypassPermissions")],
+        current: "bypassPermissions".to_owned(),
+    });
+    let free = |chat: &Transcript, limits: &Limits| {
+        let mode = prepare(chat, limits).mode.unwrap();
+        let choices: Vec<bool> = mode.choices.iter().map(|choice| choice.free).collect();
+        (mode.free, choices)
+    };
+    assert!(never_asks(&chat));
+    assert_eq!(free(&chat, &Limits::FULL), (true, vec![false, true]));
+    // A chat in a list has no choices, and still says it.
+    assert_eq!(free(&chat, &Limits::SHORT), (true, vec![]));
+    // As a setting; one of another kind with that value is no mode.
+    let setting = |category| ConfigOption {
+        category,
+        description: None,
+        id: "permission".to_owned(),
+        kind: OptionKind::Select {
+            choices: vec![Choice {
+                description: None,
+                group: None,
+                id: "full-access".to_owned(),
+                name: "Full access".to_owned(),
+            }],
+            current: "full-access".to_owned(),
+        },
+        name: "Permission".to_owned(),
+    };
+    chat.modes = None;
+    chat.options = vec![setting(OptionCategory::Mode)];
+    assert!(never_asks(&chat));
+    assert_eq!(free(&chat, &Limits::FULL), (true, vec![true]));
+    chat.options = vec![setting(OptionCategory::Model)];
+    assert!(!never_asks(&chat));
+    assert!(!prepare(&chat, &Limits::FULL).model.unwrap().free);
+}
+
+#[test]
+fn an_mcp_tool_reads_in_plain_words_but_not_in_a_command() {
+    let called = |text: &str| text::called(text).into_owned();
+    assert_eq!(called("mcp__maps__find_place"), "maps: find place");
+    assert_eq!(
+        called("Yes, and don't ask again for mcp__my-maps__find_place here"),
+        "Yes, and don't ask again for my-maps: find place here"
+    );
+    for same in [
+        "`echo mcp__maps__find`",
+        "mcp__maps",
+        "/a/mcp__b__c",
+        "plain",
+    ] {
+        assert_eq!(called(same), same);
+    }
+}

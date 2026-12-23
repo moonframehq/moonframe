@@ -71,8 +71,9 @@ fn classify(root: &Path, path: &Path, changes: &mut Changes) {
     if relative.is_empty() || relative.split('/').any(|part| part.starts_with('.')) {
         return;
     }
-    if scan::is_note(&relative) {
-        changes.notes.insert(relative);
+    if let Some(note) = crate::briefing::indexed_path(&relative) {
+        // A briefing's HTML is indexed with its companion note.
+        changes.notes.insert(note);
     } else if path.is_dir() || path.extension().is_none() {
         // A folder came, went or moved: its notes did too.
         changes.rescan = true;

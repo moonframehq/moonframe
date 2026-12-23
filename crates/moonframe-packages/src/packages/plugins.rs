@@ -255,18 +255,20 @@ fn alone<T>(change: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     change()
 }
 
-/// Installs the reviewed commit of `listing` in `own`. `ask` is given a
+/// Installs the reviewed commit of `listing` in `own`, over the app in the
+/// `shipped` folders (see [`super::writers_over`]). `ask` is given a
 /// line for each thing the package asks to do beyond Luau in the app's
 /// window, as [`super::approve`] prints them, and answers whether it may;
 /// nothing is asked of a package that needs none.
 pub fn install(
     own: &Path,
+    shipped: &[PathBuf],
     listing: &Listing,
     ask: &dyn Fn(Vec<String>) -> bool,
 ) -> Result<(), String> {
     listing.check()?;
     let source = format!("{}@{}", listing.id(), listing.commit);
-    install_from(own, &source, false, ask)
+    install_from(own, shipped, &source, false, ask)
 }
 
 /// Installs the plugin at `address`, any repository `moonframe mod install`
@@ -274,20 +276,22 @@ pub fn install(
 /// the package needs nothing beyond the app's window.
 pub fn install_address(
     own: &Path,
+    shipped: &[PathBuf],
     address: &str,
     ask: &dyn Fn(Vec<String>) -> bool,
 ) -> Result<(), String> {
-    install_from(own, address, true, ask)
+    install_from(own, shipped, address, true, ask)
 }
 
 fn install_from(
     own: &Path,
+    shipped: &[PathBuf],
     source: &str,
     always: bool,
     ask: &dyn Fn(Vec<String>) -> bool,
 ) -> Result<(), String> {
     alone(|| {
-        let writers = super::writers(own);
+        let writers = super::writers_over(own, shipped);
         super::install(own, source, &|contents| {
             debug_assert_eq!(contents.asking, Asking::Fresh);
             if contents.app.is_some() {
@@ -308,7 +312,7 @@ fn install_from(
 pub const DECLINED: &str = "declined";
 
 /// What `contents` asks to do, a line each, safe to show.
-fn asks(contents: &Contents, writers: &[String]) -> Vec<String> {
+pub(super) fn asks(contents: &Contents, writers: &[String]) -> Vec<String> {
     let (runs, replaces) = contents.privileged(writers);
     let capabilities = contents.parts().flat_map(|(_, part)| {
         part.asks.iter().flat_map(|(provider, asks)| {
@@ -318,9 +322,14 @@ fn asks(contents: &Contents, writers: &[String]) -> Vec<String> {
     });
     runs.into_iter()
         .chain(replaces.into_iter().map(|name| {
+            if name.starts_with("components/") {
+                return format!(
+                    "{name}: takes the place of a component the app trusts to know where you are"
+                );
+            }
             format!(
                 "{name}: takes the place of a mod the app trusts to start agents, save files, \
-                 commit and push, or read sign-ins"
+                 commit and push, read sign-ins, or know where you are"
             )
         }))
         .chain(capabilities)

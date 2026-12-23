@@ -10,6 +10,31 @@ use {
 const LARGEST: usize = 16 * 1024;
 /// The most pixels a PNG may be wide or high.
 const WIDEST: u32 = 1024;
+/// The most elements one in an SVG may be inside of. Each can be a picture
+/// of its own to put together, all held at once.
+const DEEPEST: usize = 16;
+/// What an SVG may hold: shapes, and the gradients that fill them. What draws
+/// other parts again (`use`, `mask`, `pattern`, `clipPath`, `marker`) can
+/// grow without end, each copy holding copies.
+const DRAWS: &[&str] = &[
+    // keep-sorted start
+    "circle",
+    "defs",
+    "desc",
+    "ellipse",
+    "g",
+    "line",
+    "linearGradient",
+    "path",
+    "polygon",
+    "polyline",
+    "radialGradient",
+    "rect",
+    "stop",
+    "svg",
+    "title",
+    // keep-sorted end
+];
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 const PNG_TEXT: &str = "data:image/png;base64,";
 
@@ -83,8 +108,8 @@ impl OwnIcon {
         }
     }
 
-    /// An SVG that draws only what it holds: no other file, no script, and
-    /// no `use`, whose copies of copies can grow without end.
+    /// An SVG that draws only what it holds: only [`DRAWS`], and
+    /// no other file.
     fn svg(bytes: Vec<u8>) -> Result<Self, String> {
         if bytes.len() > LARGEST {
             return Err("is too large".to_owned());
@@ -102,11 +127,23 @@ impl OwnIcon {
         }
         for node in document.descendants().filter(roxmltree::Node::is_element) {
             let name = node.tag_name().name();
-            if matches!(
-                name,
-                "filter" | "foreignObject" | "image" | "script" | "style" | "use"
-            ) {
-                return Err(format!("may not hold <{name}>"));
+            if !DRAWS.contains(&name) {
+                return Err(format!("may not hold <{}>", super::printable(name)));
+            }
+            if node
+                .ancestors()
+                .skip(DEEPEST + 1)
+                .any(|above| above.is_element())
+            {
+                return Err(format!("may not nest more than {DEEPEST} deep"));
+            }
+            // As `blur(9px)` one needs no element.
+            let filtered = node.attributes().any(|attribute| {
+                attribute.name() == "filter"
+                    || attribute.name() == "style" && attribute.value().contains("filter")
+            });
+            if filtered {
+                return Err("may not use a filter".to_owned());
             }
             let outside = node
                 .attributes()
@@ -179,11 +216,27 @@ mod tests {
             r#"<script>x</script>"#,
             r#"<style>@import "x"</style>"#,
             r#"<a href="https://example.com"/>"#,
+            r#"<linearGradient href="b.svg"/>"#,
+            r##"<mask id="a"><g mask="url(#b)"/></mask>"##,
+            r##"<pattern id="a"><rect fill="url(#b)"/></pattern>"##,
+            r##"<clipPath id="a"><path clip-path="url(#b)"/></clipPath>"##,
+            r##"<marker id="a"><path marker-end="url(#b)"/></marker>"##,
+            r#"<symbol/>"#,
+            r#"<g filter="blur(9px)"/>"#,
+            r#"<g style="filter: blur(9px)"/>"#,
             r#"<g xmlns:x="http://www.w3.org/1999/xlink"><a x:href="b.svg"/></g>"#,
         ] {
             let svg = SVG.replace("<circle", &format!("{inside}<circle"));
             assert!(OwnIcon::parse(&svg).is_err(), "{inside}");
         }
+        let nested = |deep: usize| {
+            let groups = "<g opacity='.5'>".repeat(deep) + &"</g>".repeat(deep);
+            OwnIcon::parse(&SVG.replace("<circle", &format!("{groups}<circle")))
+        };
+        assert!(nested(DEEPEST - 1).is_ok() && nested(DEEPEST + 1).is_err());
+        let gradient = r##"<defs><linearGradient id="a"><stop offset="0"/></linearGradient></defs>
+            <g style="fill: red"><rect fill="url(#a)" width="8" height="8"/></g>"##;
+        assert!(OwnIcon::parse(&SVG.replace("<circle", &format!("{gradient}<circle"))).is_ok());
         assert!(OwnIcon::parse("<!DOCTYPE svg [<!ENTITY a 'b'>]><svg/>").is_err());
         assert!(OwnIcon::parse("<html/>").is_err());
         for size in [

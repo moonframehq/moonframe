@@ -15,7 +15,7 @@
 //! can hold anything, so the user should look before sending it.
 
 // keep-sorted start
-mod clean;
+pub(crate) mod clean;
 mod pages;
 mod session;
 // keep-sorted end
@@ -219,31 +219,42 @@ impl Files {
 
     /// Writes them all to `to`, which is whole or not there.
     fn zip(self, to: &Path) -> io::Result<()> {
-        if let Some(dir) = to.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        // Its own, as the same file may be asked for twice at once.
-        static WRITTEN: AtomicU64 = AtomicU64::new(0);
-        let count = WRITTEN.fetch_add(1, Ordering::Relaxed);
-        let partial = to.with_extension(format!("{}-{count}.partial", std::process::id()));
-        let written = (|| {
-            let mut options = fs::OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-            let mut zip = ZipWriter::new(options.open(&partial)?);
+        save(to, |file| {
+            let mut zip = ZipWriter::new(file);
             for (name, bytes) in self.kept {
                 zip.start_file(name, SimpleFileOptions::default())?;
                 zip.write_all(&bytes)?;
             }
-            zip.finish()?.sync_all()?;
-            fs::rename(&partial, to)
-        })();
-        if written.is_err() {
-            let _ = fs::remove_file(&partial);
-        }
-        written
+            Ok(zip.finish()?)
+        })
     }
+}
+
+/// Makes the file `to` of what `write` puts in it: whole, or not there, and
+/// for the user alone to read.
+pub(crate) fn save(
+    to: &Path,
+    write: impl FnOnce(fs::File) -> io::Result<fs::File>,
+) -> io::Result<()> {
+    if let Some(dir) = to.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    // Its own, as the same file may be asked for twice at once.
+    static WRITTEN: AtomicU64 = AtomicU64::new(0);
+    let count = WRITTEN.fetch_add(1, Ordering::Relaxed);
+    let partial = to.with_extension(format!("{}-{count}.partial", std::process::id()));
+    let written = (|| {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        write(options.open(&partial)?)?.sync_all()?;
+        fs::rename(&partial, to)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&partial);
+    }
+    written
 }
 
 impl Source {

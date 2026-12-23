@@ -7,6 +7,8 @@
 //!   one-line title and status, pictures, notices, and each turn's summary
 //!   (how long it took, the tokens it used). A sub-agent's own steps count
 //!   in its call rather than showing as rows.
+//! - **What the user may send next**: the messages the agent suggests in
+//!   its last answer, whose lines are left out of it.
 //! - **What waits on the user**: permission questions with the agent's
 //!   options, and the prompts queued behind the running turn.
 //! - **The session's controls**: the mode, model and effort pickers with
@@ -20,10 +22,12 @@
 //! without its frame; [`unframe`] reads one back.
 
 // keep-sorted start
+pub mod auto;
 mod clock;
 mod controls;
 mod rows;
 mod session;
+mod suggest;
 mod text;
 mod tool;
 // keep-sorted end
@@ -38,9 +42,11 @@ pub use {
     controls::{
         ActivityView, ChoiceView, CommandView, Controls, PermissionChoice, PermissionView, Picker,
         PlanItem, PlanView, QuestionAsked, QuestionChoice, QueuedView, UsageView, controls,
+        never_asks,
     },
     rows::{DiagramRef, FileChange, QuestionView, Row, ToolGroup, ToolItem, ToolView},
     session::{AgentChoice, PullRequestView},
+    suggest::{Suggestions, suggestions, without as without_suggestions},
     text::{duration, tokens},
 };
 
@@ -61,7 +67,9 @@ pub fn frame(context: &str, prompt: &str) -> String {
 }
 
 /// A prompt's context frame and the prompt after it; no frame, no context.
+/// What [`auto`] put before them is left out.
 pub fn unframe(text: &str) -> (Option<&str>, &str) {
+    let (_, text) = auto::told(text);
     text.strip_prefix(CONTEXT_OPEN)
         .and_then(|rest| rest.split_once(CONTEXT_CLOSE))
         .map_or((None, text), |(context, prompt)| (Some(context), prompt))
@@ -156,6 +164,9 @@ pub struct ChatView {
     pub rows: Vec<Row>,
     /// Questions waiting for the user, oldest first.
     pub permissions: Vec<PermissionView>,
+    /// Messages the agent suggests sending next, while it waits for one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggestions: Option<Suggestions>,
     /// Prompts waiting for the running turn, oldest first.
     pub queue: Vec<QueuedView>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -192,6 +203,10 @@ pub struct ChatView {
     /// One line for a list of chats: what it last said or is doing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last: Option<String>,
+    /// The opening of the agent's last answer, plain text of at most 300
+    /// bytes, for a list of chats to show what it said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply: Option<String>,
     /// The newest entry, whatever `rows` keeps: another one once the user or
     /// the agent added something, so a list can tell a chat moved on.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -233,6 +248,7 @@ pub fn prepare(transcript: &Transcript, limits: &Limits) -> ChatView {
         truncated: transcript.truncated,
         rows: all,
         permissions: controls::permissions(transcript, limits),
+        suggestions: suggestions(transcript),
         queue: controls::queue(transcript, limits),
         plan: controls::plan(transcript, limits),
         mode: controls::mode(transcript, limits),
@@ -256,6 +272,7 @@ pub fn prepare(transcript: &Transcript, limits: &Limits) -> ChatView {
         clients: transcript.clients,
         continued: session::continued(transcript),
         last,
+        reply: rows::reply(transcript),
         newest: transcript.entries.last().map(rows::key),
     }
 }

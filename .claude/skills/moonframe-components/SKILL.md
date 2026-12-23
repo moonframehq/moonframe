@@ -80,13 +80,13 @@ for the API, limits, caller identity and build policies.
 | `ui.document { html = state.html }` | HTML shown sealed in a native view that fills its space (macOS, Windows): no script runs and nothing loads but the document (pictures and fonts inline as `data:`), in the app's light or dark look, for a briefing, a shared file's preview or a note; `editable = true` edits it in place | `id`, `html` or `src` (a file, named as `ui.image` names pictures: in the app's folders or the image cache, where a provider writes a page too large to publish), `held = true` (with `link`: its click also says the keys held, `alt` for an Option-click, and `clicks`, 0 for a key press), `link` (sent with `url`, `text`: links are never followed, `#part` scrolls), `scroll` (with `y`, `height`, `content_height`), `scroll_to` (a `y`, an element `id`, or `{ y \| id, seq }`), `select` (with `text`, `x`, `y`, `width`, `height`), `editable`, `change` and `done` (with `html`, the whole document; `done` also with `edited`, typed into since the last `done` or the load), `app_keys` (keys handed back to the app while the document has the keyboard, named as a menu's `shortcut`: `{ "/", "?", "escape", "alt-down" }`; each reaches the window as if typed with nothing focused, never while typing in the document, and Escape not while a popover or modal dialog in it is open; no `ctrl`, `cmd` or `secondary`), `find`, `find_index` and `found` (with `count`) as `ui.markdown`'s |
 | `ui.markdown "# Notes"` | a markdown document drawn by the host (headings, emphasis, lists, task lists, tables, quotes, `> [!NOTE]` alerts, footnotes, frontmatter, ` ```mermaid `, ` ```dot ` and ` ```graphviz ` fences drawn as diagrams in the theme with the `diagram` feature (Copy as Mermaid and Copy source in their corner; while a fence streams in, the last version that parsed stays; what does not parse shows as code with why), highlighted code with a copy button; LaTeX in a build with `math`), up to 1 MiB; links send `link` instead of opening, a `#heading` link scrolls there, a `[label](cite:source)` link draws a source chip, and pictures show only with `images`, never from the web (a picture titled `emoji`, `![:party:](~/.cache/moonframe/images/emoji/party.png "emoji")`, draws inline at the line's height from the image cache alone, with or without `images`, its alt text standing in until it loads or when it is missing); styled by `markdown` (its `color` reaches the body text, as an ancestor's does), `markdown-code`, `markdown-quote`, `markdown-alert`, `markdown-link` (`color`, the underline's `border_color` or `border = "none"`, and `:hover` `color`, `background`, `border_color`; GPUI takes only `color`), `markdown-find` and `markdown-find-current` rules (a `line_height` style spaces the body's lines) | `text`, `size` (the body's, a step or pixels, else the inherited size; headings and code scale from it), `tone` (its body text's color, as `ui.text`'s), `link` (sent with `url` added), `held = true` (a link's click also says the keys held, `alt` for an Option-click, and `clicks`, 0 for a key press), `tooltips` (`{ [url] = text }`: a link's tooltip, over its own title; a link with a title, `[text](url "title")`, shows it while every link to that address has the same title; links in a `> [!NOTE]` alert too), `to`, `grow`, `scroll`, `width`, `height`, `max_width`, `lines` (at most N lines, for a preview), `images`, `image` (a click on a picture on its own line, with `src` and `alt`), `outline` (sent with `headings`: `level`, `text`, `at`, `slug`), `section` (sent with `heading`, the index being read), `reveal = { at, seq }` (scrolls there when it changes), `find`, `find_index`, `found` (sent with `count`), `stream` (fade in what is added), `scrolled` (with `scroll`: sent as the reader scrolls, with `fraction`, 0 at the top to 1 at the end), `scroll_at = { fraction, seq }` (with `scroll`: scrolls there when it changes, without sending `scrolled`) |
 | `ui.paths { paths = { { points = { 0, 8, 40, 8, 40, 30 }, arrow = "end", radius = 6 } } }` | lines the view places in pixels from its top-left corner: arrows between dependent bars, connectors in a diagram; without `width` and `height` it fills its parent, so it floats over what it links (`float = "fill"` on a wrapper) | `paths` (each `points` flat x, y pairs, `color`, `stroke`, `dashed`, `radius` rounds its corners, `arrow` `end` `start` `both`), `width`, `height` |
-| `ui.map { pins = { { lat = 37.79, lon = -122.40, label = "1" } } }` | a street map from a tile provider with numbered pins and routes over it; drag pans, the wheel, a pinch, a two-finger double tap, a double click and its buttons zoom, and two fingers turn it (it settles on north within a few degrees); without `center`/`zoom` it frames the pins and routes. With `glide`, a new `center`, `zoom` or `bearing` eases the map there. Tiles come only from the listed providers, cached under the cache folder; the provider's credit shows in the corner. Built with the `map` feature (the starter and sealed apps using it have it; elsewhere it marks its spot) | `provider` (`openstreetmap`, the default, and `carto-light` `carto-dark` `carto-voyager` `esri-streets` need no key, nor do `vector-liberty` `vector-positron` `vector-streets` `vector-dark` `vector-graphite`, vector tiles drawn on the GPU by gpui-maps in builds with the `map-vector` feature; `stadia-smooth` `stadia-smooth-dark` `maptiler-streets` `mapbox-streets` `thunderforest-transport` need `key`), `center = { lat, lon }`, `zoom`, `bearing` (the compass direction up the box, degrees clockwise from north; a new one turns the map where it stands, so feed `move`'s back in and a compass shown while it is not 0 sets it to 0 on a click), `pins` (each `lat`, `lon`, `label` up to 3 characters or `icon`, `color`, `shape` `dot` `disc` `balloon`, `selected`, `pulse` (a halo breathes out of it: where the user is), `msg`), `routes` (each `points` flat lat, lon pairs drawn as they are, or `via` stops and `mode` `walk` `bike` `car` routed along streets by routing.openstreetmap.de; `color`, `stroke`, `dashed`; the style's `color` otherwise), `routed` (sent with `route`, `seconds`, `meters` when a `via` route is found or `routed`/`to` changes), `move` (sent with `lat`, `lon`, `zoom`, `bearing` after the user moves it, as they go), `select` (sent with `pin`, its index, on a click), `to`, `width`, `height`, `grow` |
+| `ui.map { pins = { { lat = 37.79, lon = -122.40, label = "1" } } }` | a street map from a tile provider with numbered pins and routes over it; drag pans, the wheel, a pinch, a two-finger double tap, a double click and its buttons zoom, and two fingers turn it (it settles on north within a few degrees); without `center`/`zoom` it frames the pins and routes. With `glide`, a new `center`, `zoom` or `bearing` eases the map there. Tiles come only from the listed providers, cached under the cache folder; the provider's credit shows in the corner. Built with the `map` feature (the starter and sealed apps using it have it; elsewhere it marks its spot) | `provider` (`openstreetmap`, the default, and `carto-light` `carto-dark` `carto-voyager` `esri-streets` need no key, nor do `vector-liberty` `vector-positron` `vector-streets` `vector-dark` `vector-graphite`, vector tiles drawn on the GPU by gpui-maps in builds with the `map-vector` feature; `stadia-smooth` `stadia-smooth-dark` `maptiler-streets` `mapbox-streets` `thunderforest-transport` need `key`), `center = { lat, lon }`, `zoom`, `bearing` (the compass direction up the box, degrees clockwise from north; a new one turns the map where it stands, so feed `move`'s back in and a compass shown while it is not 0 sets it to 0 on a click), `pins` (each `lat`, `lon`, `label` up to 3 characters or `icon`, `color`, `shape` `dot` `disc` `balloon`, `selected`, `pulse` (a halo breathes out of it: where the user is), `msg`), `routes` (each `points` flat lat, lon pairs drawn as they are, or `via` stops and `mode` `walk` `bike` `car` routed along streets by routing.openstreetmap.de; `color`, `stroke`, `dashed`; the style's `color` otherwise), `routed` (sent with `route`, `seconds`, `meters` when a `via` route is found or `routed`/`to` changes), `move` (sent with `lat`, `lon`, `zoom`, `bearing` after the user moves it, as they go), `select` (sent with `pin`, its index, on a click), `locate` (draws a "Go to My Location" button under the zoom buttons, sent with `zoom` on a click; find the place and give it as `center`), `to`, `width`, `height`, `grow` |
 | `ui.video { source = "camera", white = 4095 }` | live frames from another process, from a ring in shared memory, in a 16-bit colour-managed native view that fills its space (macOS, the `video` feature); nothing draws over it, so `guides` draws crop frames and lines in the picture. `source`, `id`, `zoom`, `center`, `filter` (`auto` `nearest` `linear`), `color` (`srgb` `display-p3` `rec709` `rec2020` `rec2100-pq` `rec2100-hlg` `linear-srgb` `linear-p3` `none`), `extended`, `black`, `white`, `gain`, `gamma`, `guides`, `probe`, `stats`, `probed`, `width`, `height`. Most apps want `video-viewer`; see `docs/video.md` |
 | `ui.diagram { id = "flow", document = { nodes = {...}, edges = {...} } }` | a diagram drawn in Rust in the theme's colors and font: boxes, rounded boxes, pills, diamonds, circles, cylinders, notes and text, joined by orthogonal edges with heads, in groups; or a sequence diagram. Nodes without a place are laid out in layers (`direction` down, up, right or left), and a new document keeps what stayed where it was; placed ones (`x`, `y`, `w`, `h`, as an editor's) stay put. Scroll pans, a pinch or ⌘-scroll zooms. With `mode = "edit"` (the default with `shapes`) a click selects (shift adds, a drag on empty space draws a marquee), a drag moves with snapping guides, corners resize, the blue ports connect, a double click edits the label, and a `tool` draws new nodes; it never changes the document itself but tells the mod each edit (`selected`, `moved`, `resized`, `created`, `connected`, `deleted`, `edited`; `opened` on a double click in `view` mode; `zoom`, `tool`). Built with the `diagram` feature (the starter has it; `app.capabilities.diagram` says so; elsewhere, and on Rune, it marks its spot). The `diagram` component is the same canvas in Luau | `mermaid` or `dot` (Mermaid flowchart, sequence, state, class and ER diagrams, or Graphviz DOT, parsed in Rust; text that does not parse shows why), `shapes` and `links` (the `diagram` component's document) or `document` (`kind` `flow` or `sequence`, `direction`, `nodes` each `id`, `label`, `sublabel`, `kind`, `tone`, `fill`, `group`, `x`/`y`/`w`/`h`; `edges` each `from`, `to`, `label`, `kind` `solid` `dashed` `dotted` `thick` `invisible`, `start`/`end` `none` `arrow` `open` `circle` `cross` `triangle` `diamond` `hollow-diamond`, `tone`; `groups` each `id`, `label`, `parent`; a sequence's `messages` each `from`, `to`, `label`, `kind` `sync` `async` `reply`, and `notes` each `over`, `text`, `before`), `mode`, `tool`, `selected`, `highlight` (ids drawn in the accent), `camera` (`fit`, `zoom` or `zoom_by`, acted on with each new `seq`), `scroll = "focus"` (pans only after a click inside, in a page that scrolls), `export = { format = "png" | "svg", seq }` (writes the diagram in the app's colors to the share folder, once a big document is laid out, and sends `{ exported = { path, format, seq } }`, for `app:share`, or `{ exported = { error, format, seq } }`; each export writes a file of its own, and one waiting when the document changes, or asked of text that does not parse, is answered with its `error`) (⌘C in the diagram copies it as Mermaid: the user's action, not a mod's), `id`, `class`, `style` |
 | `ui.html { id = "brief", html = state.html, link = { type = "open" } }` | an HTML document laid out by litehtml off the UI thread and drawn by the host in GPUI on every platform: tables, flex and grid, borders, gradients, `@media` and `prefers-color-scheme` (following the theme, or `dark`), in the theme's font unless the document sets one; it scrolls, a drag selects, ⌘C copies and ⌘A selects all. No JavaScript, no network (only `data:` pictures show; a remote one draws its alt text), no outside stylesheets; a document over 2 MiB, 16,384 elements or 256 levels deep shows as plain text. An `http` or `https` link opens in the system browser; any other link (`note:Inbox`, `mailto:`, an app's own scheme; never `javascript:`, `file:`, `data:`, `blob:` or `about:`) is the `link` message, with `url` added, so the app opens it; a relative link does nothing. For a designed report or a briefing a mod writes; `ui.document` is the sealed native web view, `ui.markdown` the themed text. Built with the `html` feature (the starter has it; `app.capabilities.html` says so; elsewhere it marks its spot) | `html` (the document or a fragment), `font` (a family), `size` (pixels, else 14), `dark`, `link`, `id`, `class`, `style` |
 | `ui.tracks { id = "timeline", document = edit, playhead = t }` | a multitrack timeline of an edit document (moonframe-edit; the format is in plans/cutaway.md): a ruler with markers, track headers with mute or hide and lock, clips with their names and waveforms (from `peaks`), and the playhead, drawn in Rust in the theme's colors. A click on the ruler or an empty row scrubs; a click selects (shift adds), a drag moves a clip and those linked to it (or to another track of its kind), its ends trim it (⌥ ripples), snapping to edges, the playhead and markers; the blade splits; S splits at the playhead, ⌫ deletes (⇧ ripples), M marks, ←/→ step a frame (⇧ a second), Space asks to play, = and − zoom, ⌘0 fits; scroll pans, ⌘-scroll or a pinch zooms. It never changes the document: it tells the mod `{ edit = { ops, label } }` with the operations a gesture means (`insert`, `remove`, `move`, `trim`, `split`, `cut_range`, `set`, `set_track`, `mark`, …, the same an agent sends), and `selected`, `seek`, `play`, `open`, `tool`, `zoom`. Built with the `tracks` feature (the starter has it; `app.capabilities.tracks` says so) | `document` (`fps`, `media`, `tracks` each `id`, `kind` `video` `audio` `title` `caption`, `name`, `muted`, `hidden`, `locked`, `clips` each `id`, `start`, `duration`, `media`, `in`, `text`, `name`, `link`; `markers` each `id`, `at`, `label`, `tone`; or the document as JSON text, whole or in parts), `playhead`, `selected` (clip ids, or their list as JSON text), `peaks` (`{ [media] = { rate, values } }`), `tool` (`select`, `blade`), `snap`, `follow`, `camera` (`fit` or `zoom` pixels per second, acted on with each new `seq`), `scroll_needs_focus`, `id`, `class`, `style` |
 | `ui.view { name = "chart", id = "sales", props = {...} }` | a view the app writes in Rust and registers by `name` (apps on the Moonframe library; the starter registers none): what Luau can't draw, such as an editor or a canvas. Kept by mod and `id`, it gets `props` again when they change, and sends this mod's `update` messages of its own | `name`, `id`, `props`, `class`, `style` |
-| `ui.luau { id = "pick", source = text, approved = state.approved, run = { kind = "ran" }, send = { kind = "picked" } }` | a Luau component given as text (a note's block, an agent's answer): a mod's main chunk, `mod { init, update, view }`, run on a worker thread under tighter budgets than a mod (200,000 instruction checks a call, 2 MiB, 400 elements, 32 KiB of source) and drawn here. It sees no `app`, its controls reach only its own `update`, it runs no app command, and it may not draw a terminal, browser, document, video, image, map, list, view, mount, region or another `ui.luau`; its one way out is `send "parent" (data)` from `update`, one per click, which reaches this mod as `send` with `data` added (up to 8 KB). Until `trusted = true` or `approved` lists its hash it shows as code with a Run button, which runs it for this mod until the app quits and sends `run` with `hash` (SHA-256 of the source) added, for the mod to keep in `approved`. A new source starts it over | `id`, `source`, `trusted`, `approved`, `run`, `send`, `class`, `style` |
+| `ui.luau { id = "pick", source = text, approved = state.approved, run = { kind = "ran" }, send = { kind = "picked" } }` | a Luau component given as text (a note's block, an agent's answer): a mod's main chunk, `mod { init, update, view }`, run on a worker thread under tighter budgets than a mod (200,000 instruction checks a call, 2 MiB, 400 elements, 32 KiB of source) and drawn here. It sees no `app`, its controls reach only its own `update`, it runs no app command, and it may not draw a terminal, browser, document, video, image, map, list, view, mount, region, overlay, popover or another `ui.luau` (it is clipped to its box), nor anything that sends without the person using one of its controls (a stack's `measure`, `outside`, `keys`, `wheel`, `hover`, `drop`, `carry`, `accept`, trackpad gestures or `at_end`/`scroll_end`/`reach_end`; a split's `resize` or `reach_end`; an input's `focus`, `blur`, `select` or `scrolled`; markdown's `outline`, `section`, `found` or `scrolled`); its one way out is `send "parent" (data)` from `init` or `update`, one per call, which reaches this mod as `send` with `data` added (up to 8 KB), and `person = true` when a control the person used caused it (act on nothing else as the person's); the mod answers it with a send to `luau:<id>`, which reaches its `update`. Until `trusted = true` or `approved` lists its hash it shows as code with a Run button, which runs it for this mod until the app quits and sends `run` with `hash` (SHA-256 of the source) added, for the mod to keep in `approved`. A new source starts it over | `id`, `source`, `trusted`, `approved`, `run`, `send`, `class`, `style` |
 
 ### Controls
 
@@ -296,7 +296,9 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   mods about sizes stays in their own pixels.
 - **Room:** `{ to = "app:grow", msg = { width = 1180, height = 760 } }`
   makes the window at least that large, within its screen, and never
-  smaller: for content that shows up in a small window.
+  smaller: for content that shows up in a small window. `msg = "back"`
+  gives that room back, to the size before the grows, unless the user
+  resized the window since.
 - **Variants:** `{ to = "app:variants", msg = { try = "/abs/x.variants",
   variant = "b" } }` opens one version of the app from a folder
   `moonframe variants` drew live, in a window of its own that keeps
@@ -327,7 +329,8 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   and `height` in points as it is resized, so a view can switch to a
   narrow layout under a breakpoint. The main window
   reopens where and as large as it last was, kept within the screen;
-  `window = { remember = false }` opens it at its `size`, centered, instead.
+  `window = { remember = false }` opens it at its `size`, centered, instead,
+  and `remember = "first"` only each new window (`new-window`).
 - **A mod's own window** takes `titlebar = "hidden"` and `traffic_lights`
   in its `window` too, beside `size` and `min_size`, with `drag = true` on
   what moves it. `material = "sidebar"` shows macOS's translucent sidebar
@@ -452,9 +455,14 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-controls`](#chat-controls) | Data | Under the composer of an agent conversation from `app.chat`, or where a mod starts one with a model the user picks; `agent-chat` draws it already. For one choice of your own use `dropdown`; for a page of settings use `settings-row`. |
 | [`chat-empty`](#chat-empty) | Data | `agent-chat` draws it; use it over a composer of your own. |
 | [`chat-message`](#chat-message) | Data | Each turn of a conversation with an agent or a person, stacked in a scrolling column over a `composer`. For a comment on a pull request use `comment-card`; for a notification use `toast`. |
+| [`chat-next`](#chat-next) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. For the ideas an empty chat starts with use `chat-empty`. |
+| [`chat-notice`](#chat-notice) | Data | A `notice` or `handoff` row in an agent conversation of your own; `agent-chat` draws it already. For a message of the app itself use `banner`. |
 | [`chat-prompt`](#chat-prompt) | Data | A user's row in an agent conversation of your own; `agent-chat` draws it already. For messages between people use `message-row`. |
+| [`chat-pulls`](#chat-pulls) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. |
 | [`chat-question`](#chat-question) | Data | A permission in `app.chat`'s view that carries a `question`; `agent-chat` draws it already. For a yes/no permission use the permission's options as buttons; for a form of your own use `form-grid`. |
+| [`chat-status`](#chat-status) | Data | Under a conversation of your own drawn from `app.chat`; `agent-chat` draws it already. |
 | [`chat-waiting`](#chat-waiting) | Data | Between an agent conversation from `app.chat`'s view and its composer; `agent-chat` draws it already. For one run's question use `agent-run`; for a plain confirmation use `confirm`. |
+| [`chat-warm`](#chat-warm) | Data | `agent-chat` draws it with `warm = true`; use it beside a composer of your own that starts chats on the `chat` provider. |
 | [`chat-working`](#chat-working) | Data | Under an agent conversation drawn from `app.chat`'s view; `agent-chat` draws it already. For one run's status use `agent-run`; for a plain spinner use `loading`. |
 | [`code-view`](#code-view) | Data | Show code or a log read-only: a file at a line, a snippet in a comment, a test's output. For changes use `diff-view`; for a live shell use `terminal`. |
 | [`comment-card`](#comment-card) | Data | Comments in a pull request conversation, review threads, notes left by agents or people. Stack them in a column. For a numbered review note with a remove button use `note-card`; for events in order use `timeline`. |
@@ -1895,7 +1903,7 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 
 #### `agent-chat`
 
-**Agent Chat.** A whole conversation with a coding agent through Sheprd's sheprd-acp: transcript with folded tool runs and handoffs, what the agent is doing with its stoppable sub-agents and shells, permission questions and questions with choices, a queue to steer or send now, Stop and Resume, pull requests, pickers for the agent (switched mid-conversation), mode, model, effort and other settings, auto-accept, and a multiline composer with history, / commands and attachments.
+**Agent Chat.** A whole conversation with a coding agent through Sheprd's sheprd-acp: transcript with folded tool runs and handoffs, what the agent is doing with its stoppable sub-agents and shells, permission questions and questions with choices, a queue to steer or send now, Stop and Resume, pull requests, pickers for the agent (switched mid-conversation), mode, model, effort and other settings, auto-accept, the agent's suggested next messages with Auto to follow them, and a multiline composer with history, / commands and attachments.
 
 **When:** Give an app a chat with Claude, Codex, OpenCode, pi or Gemini on the `chat` provider (crates/moonframe-chat) in a few lines; the mod must be in providers/chat's `starters`. For one run of an agent the app starts itself use `agent-run`; for a static message use `chat-message`; for a send box alone use `composer`.
 
@@ -1907,6 +1915,7 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 | `chat` | the `app.chat` chat to draw; without it the first prompt starts one, and `started` says which |
 | `compact` | a small window's look: the field on one line with its buttons, and under it one quiet line with the model, the effort and what the chat used |
 | `context` | text put before every prompt for the agent (what the user is looking at); never shown in the user's bubble |
+| `continued` | show a resumed session's conversation from before right away, not behind a button |
 | `cwd` | the folder a new chat starts in (default the provider's) |
 | `id` | the instance's id (one per chat drawn) |
 | `link` | sent to the mod with `url` when a link in an answer is clicked |
@@ -1918,8 +1927,9 @@ A whole mod using it, with state: `app/components/demos/transport-bar.luau`.
 | `title` | the empty chat's heading (default "Ask the agent") |
 | `to` | where its commands go (default "provider:chat"; "parent" sends them to the mod, as a demo does) |
 | `view` | stands in for the `app.chat` chat { id, status, error?, session?, view }, for a preview or demo |
+| `warm` | starts the agent while the chat is still empty, so the first prompt does not wait for it; one not used within ten minutes is ended, and started again as the user types |
 
-**Styles:** `.agent-chat` `.agent-chat-bottom` `.agent-chat-composer` `.agent-chat-ended` `.agent-chat-error` `.agent-chat-field` `.agent-chat-file` `.agent-chat-handoff` `.agent-chat-handoff-line` `.agent-chat-notice` `.agent-chat-notice:error` `.agent-chat-notice:warning` `.agent-chat-notice-details` `.agent-chat-transcript` `.agent-chat-turn` `.agent-chat-turn:cancelled` `.agent-chat-turn:failed` `.agent-chat-working`
+**Styles:** `.agent-chat` `.agent-chat-bottom` `.agent-chat-composer` `.agent-chat-error` `.agent-chat-field` `.agent-chat-file` `.agent-chat-transcript` `.agent-chat-turn` `.agent-chat-turn:cancelled` `.agent-chat-turn:failed`
 
 ```lua
 local agent_chat = use "agent-chat"
@@ -2205,6 +2215,48 @@ chat_message {
 }
 ```
 
+#### `chat-next`
+
+**Chat Next.** An agent's suggested next messages as up to three chips over the composer, with the Auto switch that sends the first one by itself, and Auto's band while it is on.
+
+**When:** A chat of your own on the `chat` provider; `agent-chat` draws it already. For the ideas an empty chat starts with use `chat-empty`.
+
+| Prop | Meaning |
+| --- | --- |
+| `auto` | the chat's `app.chat.auto[id]`: { state, step?, count, limit, why? }; nil while Auto is off |
+| `id` | the instance's id |
+| `shown` | sent to the module that draws it as it first shows; with an `id` made from the chat's, also as another chat takes its place |
+| `suggestions` | a chat view's `suggestions`: { entry, steps }; nil hides the chips |
+
+**Styles:** `.chat-next` `.chat-next-auto` `.chat-next-band` `.chat-next-chip` `.chat-next-chip:hover` `.chat-next-chip:main` `.chat-next-dot` `.chat-next-dot:stopped` `.chat-next-label`
+
+```lua
+local chat_next = use "chat-next"
+
+chat_next { id = "example", suggestions = { entry = "e4", steps = { "Add places to eat", "Make it two days", "Show the drive times" } } }
+```
+
+#### `chat-notice`
+
+**Chat Notice.** A notice of an agent's session (info, warning or error, with details that fold out), or the divider where another agent took over.
+
+**When:** A `notice` or `handoff` row in an agent conversation of your own; `agent-chat` draws it already. For a message of the app itself use `banner`.
+
+| Prop | Meaning |
+| --- | --- |
+| `icon` | the icon of the agent a handoff went to |
+| `key` | the row's key, so it stays in place as others arrive |
+| `open` | the details show; a click on a notice with any sends `{ fold = row.key }` |
+| `row` | the row of a chat view: { type = "notice", key, level, text, details? } or { type = "handoff", key, text } |
+
+**Styles:** `.agent-chat-handoff` `.agent-chat-handoff-line` `.agent-chat-notice` `.agent-chat-notice:error` `.agent-chat-notice:warning` `.agent-chat-notice-details`
+
+```lua
+local chat_notice = use "chat-notice"
+
+chat_notice { open = true, row = { details = "exit status 1", key = "e1", level = "warning", text = "The agent restarted", type = "notice" } }
+```
+
 #### `chat-prompt`
 
 **Chat Prompt.** A prompt the user sent an agent: a bubble at the right with its files, the guest who wrote it, and whether context went along.
@@ -2213,6 +2265,7 @@ chat_message {
 
 | Prop | Meaning |
 | --- | --- |
+| `auto` | Auto sent it, not the user |
 | `context` | the app sent context of its own with it |
 | `files` | names of the files sent with it |
 | `guest` | who wrote it, when not the user |
@@ -2225,6 +2278,22 @@ chat_message {
 local chat_prompt = use "chat-prompt"
 
 chat_prompt { context = true, files = { "main.rs" }, text = "What changed in this file?" }
+```
+
+#### `chat-pulls`
+
+**Chat Pulls.** The pull requests an agent worked on in a chat, as small buttons with their number and state that open them in the browser.
+
+**When:** A chat of your own on the `chat` provider; `agent-chat` draws it already.
+
+| Prop | Meaning |
+| --- | --- |
+| `pulls` | a chat view's `pull_requests`: { url, repo, number, state? } |
+
+```lua
+local chat_pulls = use "chat-pulls"
+
+chat_pulls { pulls = { { number = 42, repo = "moonframehq/moonframe", state = "Merged", url = "https://github.com/moonframehq/moonframe/pull/42" } } }
 ```
 
 #### `chat-question`
@@ -2246,6 +2315,26 @@ local chat_question = use "chat-question"
 chat_question { id = "example", permission = { id = 1, question = { header = "Tab detail", multiple = false, options = { { description = "Shortest; best for many tabs", label = "Title only" }, { description = "Shows which agent runs there", label = "Title and agent" } }, text = "How much should each tab show?" }, title = "How should tabs show?" } }
 ```
 
+#### `chat-status`
+
+**Chat Status.** How an agent chat stands, in a line: starting, reconnecting, what the agent is doing (`chat-working`), or why it stopped with a Resume button; nothing while it is idle.
+
+**When:** Under a conversation of your own drawn from `app.chat`; `agent-chat` draws it already.
+
+| Prop | Meaning |
+| --- | --- |
+| `chat` | the `app.chat` chat |
+| `open` | sub-agents and shells are listed rather than counted |
+| `toggle` | message sent when their count is clicked; Resume sends `"resume"` |
+
+**Styles:** `.agent-chat-ended` `.agent-chat-working`
+
+```lua
+local chat_status = use "chat-status"
+
+chat_status { chat = { error = "The chat program ended", session = "s1", status = "ended" } }
+```
+
 #### `chat-waiting`
 
 **Chat Waiting.** What waits on the user above an agent's composer: its plan, permission questions with the agent's options, questions with choices, guests' prompts to allow, and queued prompts to take back, steer into the turn or send now.
@@ -2258,13 +2347,33 @@ chat_question { id = "example", permission = { id = 1, question = { header = "Ta
 | `plan_open` | the plan is listed item by item rather than folded |
 | `plan_toggle` | message sent when the plan's line is clicked |
 | `view` | the chat's view: its `plan`, `permissions`, `queue`, `status` and `can_steer` |
+| `whole` | which long requests show whole, by `request-<permission id>`: the others show their beginning and end, with no button that allows them, and a click sends `{ fold = "request-<permission id>" }` |
 
-**Styles:** `.chat-waiting` `.chat-waiting-answer` `.chat-waiting-answer:hover` `.chat-waiting-guest` `.chat-waiting-mark` `.chat-waiting-permission` `.chat-waiting-permission-icon` `.chat-waiting-permission-tool` `.chat-waiting-plan` `.chat-waiting-plan-done` `.chat-waiting-plan-running` `.chat-waiting-queued` `.chat-waiting-queued:held`
+**Styles:** `.chat-waiting` `.chat-waiting-answer` `.chat-waiting-answer:hover` `.chat-waiting-guest` `.chat-waiting-mark` `.chat-waiting-more` `.chat-waiting-more:hover` `.chat-waiting-permission` `.chat-waiting-permission-icon` `.chat-waiting-permission-tool` `.chat-waiting-plan` `.chat-waiting-plan-done` `.chat-waiting-plan-running` `.chat-waiting-queued` `.chat-waiting-queued:held`
 
 ```lua
 local chat_waiting = use "chat-waiting"
 
 chat_waiting { chat = "example", plan_open = false, view = { can_steer = true, permissions = { { id = 7, options = { { allows = true, id = "yes", kind = "allow_once", name = "Allow" }, { allows = false, id = "no", kind = "reject_once", name = "Reject" } }, title = "Run a command?", tool = "rm -rf build" } }, plan = { current = "Write the tests", done = 1, items = {  }, total = 3 }, queue = { { held = false, id = "q1", steered = false, text = "Also update the README" }, { held = false, id = "q2", steered = true, text = "Use tabs, not spaces" } }, status = "working" } }
+```
+
+#### `chat-warm`
+
+**Chat Warm.** Starts a coding agent ahead of a chat's first prompt, as it is first drawn, so that prompt does not wait for it; draws nothing.
+
+**When:** `agent-chat` draws it with `warm = true`; use it beside a composer of your own that starts chats on the `chat` provider.
+
+| Prop | Meaning |
+| --- | --- |
+| `agent` | the agent (default the provider's) |
+| `id` | names what is started: with another agent or setting, another id |
+| `start` | what the `start` will ask for: `cwd`, `mode`, `settings`, `auto_accept`; only one that asks for the same takes it |
+| `to` | where it is sent (default "provider:chat") |
+
+```lua
+local chat_warm = use "chat-warm"
+
+chat_warm { agent = "claude", id = "example", to = "parent" }
 ```
 
 #### `chat-working`

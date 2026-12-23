@@ -53,12 +53,19 @@ local function view(state: any): any
 	return {
 		id = "demo",
 		status = "live",
+		auto = state.auto and {
+			state = if state.status == "working" then "working" else "idle",
+			step = "Fix it and add the test", count = 1, limit = 10,
+		} or nil,
 		view = {
 			agent = AGENTS[state.agent] or state.agent, status = state.status, accepts = true, read_only = false,
 			auto_accept = state.auto_accept, hidden = 0, truncated = false,
 			rows = state.rows,
 			permissions = state.permissions,
 			queue = state.queue,
+			suggestions = if state.status == "idle" and #state.permissions == 0
+				then { entry = state.rows[#state.rows].key, steps = { "Fix it and add the test", "Show me the lines first", "Look for the same bug elsewhere" } }
+				else nil,
 			plan = state.plan,
 			mode = picker("mode", "Mode", state.mode, {
 				{ id = "default", name = "Ask first" },
@@ -253,6 +260,8 @@ return mod {
 			state.mode = msg.mode
 		elseif msg.setting then
 			state[msg.setting] = msg.value
+		elseif msg.auto ~= nil then
+			state.auto = msg.auto
 		elseif msg.auto_accept ~= nil then
 			state.auto_accept = msg.auto_accept
 		end

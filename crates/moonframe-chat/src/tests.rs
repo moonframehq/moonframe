@@ -73,13 +73,19 @@ fn only_starters_drive_chats() {
     assert_eq!(answer["ok"], false);
     assert_eq!(answer["reply"], "a");
     assert!(answer["error"].as_str().unwrap().contains("starters"));
+    // Nor may it show a chat: the chats shown are shared whole.
+    chats.receive(&host, "other", message(r#"{ "focus": "7", "id": "f" }"#));
+    assert_eq!(replies(&seen)[1]["ok"], false);
+    assert_eq!(lock(&chats.state).shown.rank("7"), None);
+    chats.receive(&host, "chat", message(r#"{ "focus": "7" }"#));
+    assert!(lock(&chats.state).shown.rank("7").is_some());
     // A starter gets a chat, which fails without the program.
     chats.receive(
         &host,
         "chat/composer#main",
         message(r#"{ "start": "claude" }"#),
     );
-    let answer = &replies(&seen)[1];
+    let answer = &replies(&seen)[2];
     assert_eq!(answer["ok"], true, "{answer}");
     let shared = published(&seen);
     assert_eq!(shared["available"], false);
@@ -112,6 +118,99 @@ fn an_app_may_keep_more_chats_than_the_default() {
             chats.receive(&host, "chat", message(r#"{ "start": "claude" }"#));
         }
         assert_eq!(published(&seen)["chats"].as_array().unwrap().len(), kept);
+    }
+}
+
+#[test]
+fn a_favorite_is_kept_however_old_and_across_launches() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings =
+        r#"{ "keep": 2, "starters": ["chat"], "store": "STORE", "program": "/nowhere/herdr-acp" }"#;
+    let (mut first, host, seen) = chats(dir.path(), settings);
+    first.receive(&host, "chat", message(r#"{ "start": "claude" }"#));
+    let id = replies(&seen)[0]["chat"].as_str().unwrap().to_owned();
+    let favorite = |rest: &str| message(&format!(r#"{{ "favorite": "{id}"{rest}, "id": "fav" }}"#));
+    // Another mod's is not its to mark, and it says which way.
+    first.receive(&host, "other", favorite(r#", "on": true"#));
+    first.receive(&host, "chat", favorite(""));
+    assert_eq!(published(&seen)["chats"][0]["favorite"], false);
+    first.receive(&host, "chat", favorite(r#", "on": true"#));
+    assert_eq!(published(&seen)["chats"][0]["favorite"], true);
+    for _ in 0..5 {
+        first.receive(&host, "chat", message(r#"{ "start": "claude" }"#));
+    }
+    let kept = |seen: &Seen| {
+        let chats = published(seen)["chats"].as_array().unwrap().clone();
+        (chats.len(), chats.iter().any(|chat| chat["id"] == id))
+    };
+    // Beside the two others there is room for.
+    assert_eq!(kept(&seen), (3, true));
+    let (mut second, host, seen) = chats(dir.path(), settings);
+    assert_eq!(kept(&seen), (3, true));
+    second.receive(&host, "chat", favorite(r#", "on": false"#));
+    for _ in 0..2 {
+        second.receive(&host, "chat", message(r#"{ "start": "claude" }"#));
+    }
+    assert_eq!(kept(&seen), (2, false));
+}
+
+/// A chat ended while the app was closed resumes as its own mod shows it.
+#[test]
+fn a_chat_asleep_wakes_as_its_mod_shows_it() {
+    let asleep = || Phase::Ended(wake::ASLEEP.to_owned());
+    let stopped = || Phase::Ended("stopped".to_owned());
+    for (left, wakes, from, session, asked, status) in [
+        (Phase::Live, true, "chat", true, true, "failed"),
+        // Not opened at the launch that found it so, it is at a later one.
+        (asleep(), true, "chat", true, true, "failed"),
+        // Ended while the app ran, it waits for Resume.
+        (stopped(), true, "chat", true, true, "ended"),
+        (
+            Phase::Failed(String::new()),
+            true,
+            "chat",
+            true,
+            true,
+            "ended",
+        ),
+        (Phase::Live, true, "chat", true, false, "ended"),
+        (Phase::Live, true, "other", true, true, "ended"),
+        (Phase::Live, true, "chat", false, true, "ended"),
+        (Phase::Live, false, "chat", true, true, "ended"),
+    ] {
+        let case = format!("{left:?} {wakes} {from} {session} {asked}");
+        let dir = tempfile::tempdir().unwrap();
+        let settings = format!(
+            r#"{{ "wakes": {wakes}, "starters": ["chat"], "store": "STORE", "program": "/nowhere/herdr-acp" }}"#
+        );
+        let (mut first, host, seen) = chats(dir.path(), &settings);
+        first.receive(&host, "chat", message(r#"{ "start": "claude" }"#));
+        let id = replies(&seen)[0]["chat"].as_str().unwrap().to_owned();
+        {
+            let mut state = lock(&first.state);
+            state.chats[0].session = session.then(|| "session-1".to_owned());
+            state.chats[0].phase = left;
+            state.unsaved = true;
+        }
+        first.publish(&host);
+        let (mut second, host, seen) = chats(dir.path(), &settings);
+        // A program that can't run: waking shows as the start that fails.
+        second.program = Some("/nowhere/herdr-acp".into());
+        second.receive(
+            &host,
+            from,
+            message(&format!(r#"{{ "focus": "{id}", "wake": {asked} }}"#)),
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            second.tick(&host);
+            let shown = published(&seen)["chats"][0]["status"].clone();
+            if shown != "starting" || std::time::Instant::now() > deadline {
+                assert_eq!(shown, status, "{case}");
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 }
 
@@ -172,6 +271,42 @@ fn the_chat_in_view_shares_more_of_its_transcript() {
     assert!(text.len() <= 256 * 1024 + 3 && text.starts_with('…'));
     let full = project::transcript(&transcript, project::FULL_ENTRIES);
     assert_eq!(full["entries"].as_array().unwrap().len(), 20);
+}
+
+#[test]
+fn chats_shown_in_two_windows_both_keep_what_their_menus_offer() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = r#"{ "starters": ["chat"], "program": "/nowhere/herdr-acp" }"#;
+    let (mut chats, host, seen) = chats(dir.path(), settings);
+    for _ in 0..3 {
+        chats.receive(&host, "chat", message(r#"{ "start": "claude" }"#));
+    }
+    let ids: Vec<String> = {
+        let mut state = lock(&chats.state);
+        state.shown = shown::Shown::default();
+        for chat in &mut state.chats {
+            let mut transcript = Transcript::new("Claude");
+            transcript.modes = serde_json::from_value(json!({
+                "current": "default",
+                "available": [{ "id": "default", "name": "Ask First" }],
+            }))
+            .unwrap();
+            chat.transcript = Some(transcript);
+        }
+        state.chats.iter().map(|chat| chat.id.clone()).collect()
+    };
+    for id in &ids[..2] {
+        let focus = json!({ "focus": id }).to_string();
+        chats.receive(&host, "chat/agent-chat#main", message(&focus));
+    }
+    let offered = |id: &str| {
+        let shared = published(&seen);
+        let all = shared["chats"].as_array().unwrap();
+        let chat = all.iter().find(|chat| chat["id"] == id).unwrap();
+        chat["view"]["mode"]["choices"].is_array()
+    };
+    assert!(offered(&ids[0]) && offered(&ids[1]));
+    assert!(!offered(&ids[2]), "one no view shows is short");
 }
 
 /// Against the installed herdr-acp and Claude: starts a chat, attaches,
@@ -302,15 +437,23 @@ fn a_program_setting_naming_no_file_falls_back_to_the_search() {
     std::fs::write(&installed, "").unwrap();
     let bundled = [dir.path().join("Herdr.app/herdr-acp"), installed.clone()];
     let missing = Path::new("/nowhere/herdr-acp");
-    let found = program::find(Some(missing), std::ffi::OsStr::new(""), &bundled);
+    let found = program::find(Some(missing), &[], std::ffi::OsStr::new(""), &bundled);
     assert_eq!(found.program.as_deref(), Some(installed.as_path()));
     assert_eq!(found.missing.as_deref(), Some(missing));
     // A setting naming a file wins, and nothing is missing.
-    let found = program::find(Some(&installed), std::ffi::OsStr::new(""), &[]);
+    let found = program::find(Some(&installed), &[], std::ffi::OsStr::new(""), &[]);
     assert_eq!(found, program::Found {
         program: Some(installed.clone()),
         missing: None
     });
+    // The one an app ships beside its executable comes before any other.
+    let own = dir.path().join("Simple.app/Contents/MacOS");
+    std::fs::create_dir_all(&own).unwrap();
+    let shipped = program::shipped(Some(&own.join("moonframe")));
+    assert_eq!(found_none(&shipped, &bundled), Some(installed.clone()));
+    let beside = own.join(format!("sheprd-acp{}", std::env::consts::EXE_SUFFIX));
+    std::fs::write(&beside, "").unwrap();
+    assert_eq!(found_none(&shipped, &bundled), Some(beside));
     // An app's newest name for the program comes before its old one.
     let bundled = program::bundled(Some(Path::new("/Users/me")));
     let at = |name: &str| {
@@ -335,6 +478,11 @@ fn a_program_setting_naming_no_file_falls_back_to_the_search() {
             .unwrap()
             .contains("/nowhere/herdr-acp")
     );
+}
+
+/// The program found with no setting and nothing on the search path.
+fn found_none(shipped: &[PathBuf], bundled: &[PathBuf]) -> Option<PathBuf> {
+    program::find(None, shipped, std::ffi::OsStr::new(""), bundled).program
 }
 
 #[test]
@@ -456,6 +604,7 @@ fn commands_wait_for_a_starting_chat_and_answer_their_sender() {
         writer: None,
         held: Vec::new(),
         closing: false,
+        favorite: false,
     };
     {
         let mut state = lock(&chats.state);
@@ -522,6 +671,7 @@ fn the_start_context_goes_only_with_the_first_prompt_even_one_with_its_own() {
             writer: None,
             held: Vec::new(),
             closing: false,
+            favorite: false,
         });
     }
     chats.receive(
@@ -794,6 +944,7 @@ fn only_a_live_chat_working_keeps_its_clock_ticking() {
             writer: None,
             held: Vec::new(),
             closing: false,
+            favorite: false,
         }
     };
     assert!(project::ticking(&chat(Phase::Live)));

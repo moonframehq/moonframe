@@ -29,6 +29,11 @@
 # MOONFRAME_BINARY bundles a prebuilt executable (the release's universal
 # one) instead of building for this Mac.
 #
+# SHEPRD_ACP names the sheprd-acp (scripts/release/sheprd-acp.sh) an app
+# with a `chat` provider ships beside its executable, where the provider
+# looks first, so its chats run without Sheprd installed. Without it such an
+# app finds Sheprd's own, as a linked app does.
+#
 # DIST=DIR also writes what a GitHub release of the app carries to DIR: the
 # bundle as TITLE-VERSION-TARGET.zip (macOS, TARGET universal-apple-darwin
 # for a universal binary; Windows) or .tar.gz (Linux), and its line in
@@ -109,6 +114,16 @@ if [ -n "$profile" ]; then
         esac
     fi
 fi
+
+# Copies SHEPRD_ACP into the folder $1, beside the executable, when the
+# app staged under $2 has a `chat` provider.
+chat_program() {
+    [ -n "${SHEPRD_ACP:-}" ] || return 0
+    [ -n "$(find "$2" -path '*/providers/chat/provider.toml' -print -quit)" ] || return 0
+    [ -x "$SHEPRD_ACP" ] || { echo "SHEPRD_ACP: no program $SHEPRD_ACP" >&2; exit 1; }
+    cp "$SHEPRD_ACP" "$1/sheprd-acp"
+    chmod 755 "$1/sheprd-acp"
+}
 
 # Archives the bundle $1 into $DIST for a release, with its checksum.
 dist() {
@@ -231,6 +246,7 @@ if [ "$(uname)" != Darwin ]; then
         "$bundle/share/icons/hicolor/512x512/apps"
     cp "$binary" "$bundle/bin/$bin"
     stage "$bundle/share/$bin"
+    chat_program "$bundle/bin" "$bundle/share/$bin"
     cp "$icon" "$bundle/share/icons/hicolor/512x512/apps/$id.png"
     if [ -n "${MOONFRAME_STAGED_RESOURCES:-}" ]; then
         "$bundle/bin/$bin" --no-user --check
@@ -254,6 +270,7 @@ rm -rf "$bundle"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 cp "$binary" "$bundle/Contents/MacOS/$exe"
 stage "$bundle/Contents/Resources"
+chat_program "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 
 # The icon, at every size Finder and the Dock ask for.
 iconset=$(mktemp -d)/AppIcon.iconset

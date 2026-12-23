@@ -43,7 +43,7 @@ const NOTES: [(&str, &str); 2] = [
 ];
 
 /// Cleans every text in `value`, names of fields too, without its notes.
-pub(super) fn value(value: &mut Value, home: Option<&Path>) {
+pub(crate) fn value(value: &mut Value, home: Option<&Path>) {
     let clean = |found: &str| text(&without_notes(found), home);
     match value {
         Value::String(found) => *found = clean(found),
@@ -80,7 +80,7 @@ fn without_notes(text: &str) -> String {
     text
 }
 
-pub(super) fn text(text: &str, home: Option<&Path>) -> String {
+pub(crate) fn text(text: &str, home: Option<&Path>) -> String {
     let mut out = blocks(text);
     for start in KEYS {
         out = keys(&out, start);

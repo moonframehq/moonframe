@@ -8,6 +8,7 @@ type Props = {
 	files: { string }?,
 	guest: string?,
 	context: boolean?,
+	auto: boolean?,
 }
 
 return component {
@@ -22,6 +23,7 @@ return component {
 		["files"] = "names of the files sent with it",
 		["guest"] = "who wrote it, when not the user",
 		["context"] = "the app sent context of its own with it",
+		["auto"] = "Auto sent it, not the user",
 	},
 	styles = {
 		[".chat-prompt"] = { background = "secondary", radius = 14, padding = { 8, 14 } },
@@ -41,6 +43,16 @@ return component {
 				hug = true,
 				ui.icon { name = "user", size = "small" },
 				ui.text { `{props.guest} · guest`, size = "small" },
+			})
+		end
+		if props.auto then
+			table.insert(chips, ui.row {
+				class = "chat-prompt-context",
+				gap = "small",
+				align = "center",
+				hug = true,
+				ui.icon { name = "chevrons-right", size = "small" },
+				ui.text { "Sent by Auto", size = "small" },
 			})
 		end
 		for _, name in props.files or {} do

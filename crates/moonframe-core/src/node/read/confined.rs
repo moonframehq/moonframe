@@ -1,0 +1,77 @@
+//! What a received mod ([`crate::received`]) may draw: elements that show
+//! what it already has, and message itself.
+
+use super::*;
+
+/// Refuses an element that reaches past the mod. Each type is named, so a
+/// new one is decided on here before it can be drawn.
+pub(super) fn kind(kind: Element, cx: &Cx) -> Result<(), Error> {
+    match kind {
+        Element::Row
+        | Element::Column
+        | Element::Panel
+        | Element::Hsplit
+        | Element::Vsplit
+        | Element::Pane
+        | Element::Text
+        | Element::Button
+        | Element::Item
+        | Element::Badge
+        | Element::Icon
+        | Element::Line
+        | Element::Paths
+        | Element::RevisionTimeline
+        | Element::Hatch
+        | Element::Input
+        | Element::Markdown
+        | Element::Divider
+        | Element::Spacer
+        // A component that keeps state, held to the same by its key.
+        | Element::Instance
+        | Element::Popover
+        | Element::Overlay
+        | Element::List => Ok(()),
+        // Files, other processes, the network, code of its own and the
+        // app's other mods.
+        Element::Image
+        | Element::Map
+        | Element::Terminal
+        | Element::Browser
+        | Element::Document
+        | Element::Video
+        | Element::View
+        | Element::Luau
+        | Element::Region
+        | Element::Mount => Err(cx.fail(format!(
+            "a window someone sent cannot draw ui.{}",
+            kind.name()
+        ))),
+    }
+}
+
+/// Refuses the keys that take an element it may draw past the mod.
+pub(super) fn node(node: &Node, cx: &Cx) -> Result<(), Error> {
+    match node {
+        // Its pictures are files and addresses.
+        Node::Markdown(markdown) if markdown.images => Err(cx
+            .key("images")
+            .fail("a window someone sent shows no images")),
+        // An address bar loads pages before any message is checked.
+        Node::Input(input) if input.browser.is_some() => Err(cx
+            .key("browser")
+            .fail("a window someone sent drives no browser")),
+        Node::Stack(stack) => match &stack.pointer {
+            // What is carried is handed to whichever mod it is dropped on.
+            Some(pointer) if pointer.carry.is_some() => Err(cx
+                .key("carry")
+                .fail("nothing can be dragged out of a window someone sent")),
+            // It would hear what the app's own mods carry, from the moment
+            // that passes over it.
+            Some(pointer) if pointer.accept.is_some() => Err(cx
+                .key("accept")
+                .fail("a window someone sent hears nothing dragged over it")),
+            _ => Ok(()),
+        },
+        _ => Ok(()),
+    }
+}
