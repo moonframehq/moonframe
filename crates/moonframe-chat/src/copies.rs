@@ -21,7 +21,10 @@ use {
         copy::{Copy, Message, Source},
         export, lock, now_ms, place, send,
     },
-    moonframe_core::entries::{Entries, RECEIVED},
+    moonframe_core::{
+        Data,
+        entries::{Entries, RECEIVED},
+    },
     moonframe_providers::Handle,
     serde::{Deserialize, Serialize},
     serde_json::{Value, json},
@@ -65,6 +68,9 @@ pub(crate) struct Copies {
     shown: Vec<Shown>,
     /// Copy currently shown in each window (`origin`), most recent first.
     windows: Vec<(u64, String)>,
+    /// Converted `app.chat.copies` and its publish entry count, rebuilt only
+    /// when `kept`, `shown`, or `windows` changes rather than on every publish.
+    cached: Option<(Data, usize)>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -108,6 +114,7 @@ impl Copies {
             opening: 0,
             shown: Vec::new(),
             windows: Vec::new(),
+            cached: None,
         };
         for kept in &copies.kept {
             copies.host(kept);
@@ -125,6 +132,20 @@ impl Copies {
         {
             tracing::warn!("chat: the window of a copy is not shown: {error}");
         }
+    }
+
+    /// `app.chat.copies`, converted once as copies change and reused on
+    /// subsequent publishes alongside its publish entry count.
+    pub(crate) fn shared_data(&mut self) -> (Data, usize) {
+        if let Some((data, entries)) = &self.cached {
+            return (data.clone(), *entries);
+        }
+        let value = self.shared();
+        let entries = crate::room::values(&value);
+        let data =
+            moonframe_providers::from_json(&value).unwrap_or_else(|_| Data::List(Vec::new()));
+        self.cached = Some((data.clone(), entries));
+        (data, entries)
     }
 
     /// `app.chat.copies`.
@@ -161,6 +182,7 @@ impl Copies {
         self.windows.retain(|(seen, _)| *seen != window);
         if self.windows.len() != before {
             self.prune_shown();
+            self.cached = None;
         }
     }
 
@@ -178,6 +200,7 @@ impl Copies {
             let shown = self.shown.remove(at);
             self.shown.insert(0, shown);
             self.prune_shown();
+            self.cached = None;
             return Ok(None);
         }
         let folder = self.folder_of(id)?;
@@ -204,6 +227,7 @@ impl Copies {
             messages: last,
         });
         self.prune_shown();
+        self.cached = None;
         Ok(None)
     }
 
@@ -230,6 +254,7 @@ impl Copies {
         self.kept.retain(|kept| kept.id != id);
         self.windows.retain(|(_, shown)| shown != id);
         self.shown.retain(|shown| shown.id != id);
+        self.cached = None;
         Ok(None)
     }
 
@@ -463,6 +488,7 @@ fn open(shared: &Shared, path: &Path) -> Result<Value, String> {
     let mut state = lock(shared);
     state.copies.kept.insert(0, kept);
     state.copies.opening = state.copies.opening.saturating_sub(1);
+    state.copies.cached = None;
     reservation.active = false;
     state.dirty = true;
     Ok(answer)

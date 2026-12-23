@@ -177,12 +177,18 @@ fn a_copy_is_kept_only_once_the_user_says_so_then_shows_with_its_window() {
         folder.path(),
         "c1/window/main.luau",
         r#"local trip_map = use "trip-map"
-        return mod { view = function(_, app)
-          return ui.column {
-            ui.text(`theirs {tostring(app.chat)}`),
-            trip_map { id = "trip", stops = { { name = "Lisbon", lat = 38.7, lon = -9.1, about = "Hills." } } },
-          }
-        end }"#,
+        return mod {
+          tab = { title = "Trip", props = { tabs = { { id = "budget", title = "Budget" } } } },
+          view = function(_, app, props)
+            if props and props.tab == "budget" then
+              return ui.text("budget tab")
+            end
+            return ui.column {
+              ui.text(`theirs {tostring(app.chat)}`),
+              trip_map { id = "trip", stops = { { name = "Lisbon", lat = 38.7, lon = -9.1, about = "Hills." } } },
+            }
+          end,
+        }"#,
     );
     let entries = Entries::default();
     entries
@@ -251,12 +257,29 @@ fn a_copy_is_kept_only_once_the_user_says_so_then_shows_with_its_window() {
         ),
     ]);
     ws.set_host("chat", service(&[copy]));
+    simple_plugins::sized(&mut ws, 1200, 760);
     let theirs = ws.slot("received:c1#shown").expect("its window shows");
     let drawn = format!("{:?}", theirs.view().unwrap());
     assert!(drawn.contains("theirs nil"), "{drawn}");
     assert_eq!(theirs.error(), None);
     let map_drawn = ws.slot("received:c1#shown/trip-map#trip").unwrap();
     assert_eq!(map_drawn.error(), None);
+    // Side-panel tabs declared by the received window mount confined too,
+    // without exposing agent actions (`+`).
+    let tab_drawn = ws
+        .slot("received:c1#chat-budget")
+        .expect("received side-panel tab mounts");
+    assert!(
+        format!("{:?}", tab_drawn.view().unwrap()).contains("budget tab"),
+        "{:?}",
+        tab_drawn.view()
+    );
+    assert_eq!(tab_drawn.error(), None);
+    let side = format!(
+        "{:?}",
+        ws.slot("shell/side-panel#side").unwrap().view().unwrap()
+    );
+    assert!(!side.contains("Ask the agent"), "{side}");
     let shell = format!("{:?}", ws.slot(SHELL).unwrap().view().unwrap());
     assert!(shell.contains("Plan it") && shell.contains("Alfama"));
     // No field to write to an agent in.

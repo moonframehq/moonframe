@@ -292,3 +292,61 @@ fn appending_extension_never_replaces_an_unconfirmed_file() {
     assert_eq!(answer["ok"], true, "{answer}");
     assert!(Copy::read(&existing).is_ok());
 }
+
+#[test]
+#[ignore = "timing benchmark: cargo test --release -p moonframe-chat publish_cost -- --ignored --nocapture"]
+fn publish_cost() {
+    let dir = tempfile::tempdir().unwrap();
+    let msgs: Vec<Value> = (0..MAX_MESSAGES)
+        .map(|i| {
+            json!({
+                "who": if i % 2 == 0 { "user" } else { "agent" },
+                "text": format!("Message {i}: planning a route across Lisbon with stops and notes."),
+            })
+        })
+        .collect();
+    let body = serde_json::to_vec(&msgs).unwrap();
+    for id in ["c1", "c2", "c3", "c4"] {
+        let folder = dir.path().join("kept").join(id);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("chat.json"), &body).unwrap();
+        fs::write(
+            folder.join(RECORD),
+            format!(r#"{{"title":"{id}","created":1,"opened":2,"window":true}}"#),
+        )
+        .unwrap();
+    }
+    let mut copies = Copies::restore(Some(dir.path().join("kept")), None);
+    for (win, id) in [(1, "c1"), (2, "c2"), (3, "c3"), (4, "c4")] {
+        copies.show(id, Some(win)).unwrap();
+    }
+    let iterations = 200u32;
+    // Uncached: rebuild JSON, count entries, and convert to Data on every publish.
+    let started = Instant::now();
+    let mut uncached_entries = 0usize;
+    for _ in 0..iterations {
+        let value = copies.shared();
+        uncached_entries = crate::room::values(&value);
+        let data = moonframe_providers::from_json(&value).unwrap();
+        std::hint::black_box(data);
+    }
+    let uncached = started.elapsed();
+
+    // Prime cache once, then measure steady-state publishes.
+    let _ = copies.shared_data();
+    let started = Instant::now();
+    let mut cached_entries = 0usize;
+    for _ in 0..iterations {
+        let (data, entries) = copies.shared_data();
+        cached_entries = entries;
+        std::hint::black_box(data);
+    }
+    let cached = started.elapsed();
+    assert_eq!(uncached_entries, cached_entries);
+    eprintln!(
+        "copies publish_cost ({iterations}x, 4 shown x {MAX_MESSAGES} msgs, {cached_entries} entries): \
+         uncached={:?}/publish cached={:?}/publish",
+        uncached / iterations,
+        cached / iterations,
+    );
+}

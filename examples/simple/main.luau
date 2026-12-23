@@ -830,15 +830,13 @@ return mod<<State>> {
 				chat = kept
 			end
 		end
-		local shown = chat and window_of(app, chat.window)
-		local place = (shown and shown.props) or {}
-		-- An agent may show only tabs, and no window of the chat's own.
-		local written = chat ~= nil and has_window(app, chat.window)
-		local there = written and place.window ~= false
 		local copy = copy_of(state, app)
-		if copy then
-			there = copy.window and table.find(app.mods, `received:{copy.id}`) ~= nil
-		end
+		local written = chat ~= nil and has_window(app, chat.window)
+		local window_mod = if copy and copy.window and table.find(app.mods, `received:{copy.id}`) ~= nil then `received:{copy.id}` elseif written and chat then `window-{chat.window}` else nil
+		local shown = chat and window_of(app, chat.window)
+		local place = if copy and window_mod then (app.received and app.received[window_mod]) or {} else (shown and shown.props) or {}
+		-- An agent may show only tabs, and no window of the chat's own.
+		local there = window_mod ~= nil and place.window ~= false
 		local beside = there and not state.alone and not state.history
 		-- Only packages add these; without one nothing of them shows.
 		local regions: any = app.regions or {}
@@ -846,7 +844,7 @@ return mod<<State>> {
 			return #(regions[region] or {}) > 0
 		end
 		local has_sidebar = filled "sidebar"
-		local agent_tabs = written and type(place.tabs) == "table" and #place.tabs > 0
+		local agent_tabs = window_mod ~= nil and type(place.tabs) == "table" and #place.tabs > 0
 		local has_tabs = filled "right" or agent_tabs
 		-- A chat's agent can be asked for one.
 		local has_panel = has_tabs or chat ~= nil
@@ -874,16 +872,17 @@ return mod<<State>> {
 
 		local talk = simple_chat { app = app, launcher = launcher, room = "room", seat = n, window = chat and chat.window, locates = app.location ~= nil and app.location.available == true, chat = chat and chat.chat, started = { started = n }, link = "link", ideas = state.ideas }
 		local body: any
+		local around_now = {
+			width = (if sidebar then SIDEBAR else 0) + (if panel then PANEL else 0),
+			height = if status then STATUS else 0,
+			wanted = around,
+		}
 		if state.history then
 			body = past(state, app)
 		elseif copy then
-			body = beside_chat(app, `copy-{copy.id}`, 0, `received:{copy.id}`, received_chat { copy = copy, link = "link" }, there, beside, {}, { width = if sidebar then SIDEBAR else 0, height = if status then STATUS else 0, wanted = around })
+			body = beside_chat(app, `copy-{copy.id}`, 0, window_mod, received_chat { copy = copy, link = "link" }, there, beside, place, around_now)
 		else
-			body = beside_chat(app, n, (chat and chat.room) or 0, chat and `window-{chat.window}`, talk, there, beside, place, {
-				width = (if sidebar then SIDEBAR else 0) + (if panel then PANEL else 0),
-				height = if status then STATUS else 0,
-				wanted = around,
-			})
+			body = beside_chat(app, n, (chat and chat.room) or 0, window_mod, talk, there, beside, place, around_now)
 		end
 		-- What shows around the chat leaves it no more than a chat's own width.
 		local tight = (app.window.width or ROOM.width) - (if sidebar then SIDEBAR else 0) - (if panel then PANEL else 0) <= CHAT.width
@@ -930,7 +929,7 @@ return mod<<State>> {
 			room_check { id = "room", tight = tight },
 			state.room and make_room { id = `asked-{state.room}`, width = ROOM.width + around, height = ROOM.height + (if has_status then STATUS else 0) },
 			-- As a chat's first tab shows; its window asks for more itself.
-			chat and agent_tabs and wanted and not there and make_room { id = `room-{n}-{chat.room or 0}`, width = with_panel, height = CHAT.height },
+			window_mod and agent_tabs and wanted and not there and make_room { id = `room-{if copy then `copy-{copy.id}` else n}-{(chat and chat.room) or 0}`, width = with_panel, height = CHAT.height },
 			status and ui.row {
 				class = "simple-status",
 				-- Set, so the regions hide the mods that don't fit.
@@ -978,7 +977,7 @@ return mod<<State>> {
 					live = live ~= nil and live.status == "live",
 					prompts = prompts(live and live.view),
 					newest = live and live.view and live.view.newest,
-					mod = if written and chat then `window-{chat.window}` else nil,
+					mod = window_mod,
 					listed = place.tabs,
 					hide = { panel = false },
 				},
