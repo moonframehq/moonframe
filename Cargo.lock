@@ -8526,7 +8526,7 @@ dependencies = [
 
 [[package]]
 name = "moonframe-accounts"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "getrandom 0.4.3",
  "moonframe-core",

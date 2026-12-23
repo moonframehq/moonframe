@@ -202,10 +202,7 @@ fn the_panel_names_the_chats_that_may_use_an_account() {
     let Data::Map(mut fields) = accounts("signed_in", &[]) else {
         panic!("a map");
     };
-    let grant = Data::map([
-        ("party", "window-1".into()),
-        ("account", "fastmail".into()),
-    ]);
+    let grant = Data::map([("party", "window-1".into()), ("account", "fastmail".into())]);
     fields.insert("grants".into(), Data::List(vec![grant]));
     ws.set_host("accounts", Data::Map(fields));
     let chat = Data::map([
