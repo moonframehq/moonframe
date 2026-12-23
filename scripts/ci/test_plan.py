@@ -170,6 +170,19 @@ class Selection(unittest.TestCase):
         required = set(re.search(r"needs: \[(.+)\]", gate)[1].split(", "))
         self.assertEqual(required, jobs - {"ci-passed", "prune-caches"})
 
+    def test_a_replaced_run_lets_go_of_the_queue(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        # A job that runs in a cancelled run keeps the next one waiting.
+        self.assertNotRegex(workflow, r"(?m)^    if:.*always\(\)")
+        # Closing a pull request joins its group, and starts no job.
+        self.assertIn("types: [opened, synchronize, reopened, closed]", workflow)
+        self.assertRegex(workflow, r"group: .*github\.event\.pull_request\.number")
+        # Merged, its `github.ref` is main's, which alone cancels nothing.
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' ||", workflow)
+        for job in ("changes", "ci-passed"):
+            body = workflow.split(f"\n  {job}:\n")[1].split("runs-on:")[0]
+            self.assertIn("github.event.action != 'closed'", body)
+
     def test_gate_selects_only_required_jobs(self):
         jobs = plan(["scripts/release/sign-macos.sh"])
         self.assertEqual(required_jobs(jobs, "pull_request"), ["package", "repository"])

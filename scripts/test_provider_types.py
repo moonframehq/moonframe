@@ -2,6 +2,7 @@
 import importlib.util
 import pathlib
 import sys
+import tempfile
 import unittest
 
 sys.dont_write_bytecode = True
@@ -42,6 +43,20 @@ class ProviderTypesTests(unittest.TestCase):
     def test_generic_parameters_shadow_aliases(self):
         self.assertEqual(provider.rename_references("{ value: Published, msg: Message }", {"Published", "Message"}, "ProviderFoo", "<Published>"),
                          "{ value: Published, msg: ProviderFooMessage }")
+
+    def test_send_grows_no_overloads(self):
+        with tempfile.TemporaryDirectory() as root:
+            found = {}
+            for name in ("silent", "talks"):
+                found[name] = pathlib.Path(root) / name
+                found[name].mkdir()
+                (found[name] / "types.luau").write_text("export type Published = {}\n")
+            with (found["talks"] / "types.luau").open("a") as types:
+                types.write("export type Message = { say: string }\n")
+            text, _ = provider.generate(found)
+        self.assertIn('\t["provider:talks"]: ProviderTalksMessage,\n', text)
+        self.assertNotIn("provider:silent", text)
+        self.assertEqual(text.count("declare "), 1)
 
 
 if __name__ == "__main__":

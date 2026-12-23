@@ -9,7 +9,7 @@ return component {
 	category = "Simple",
 	icon = "message-square",
 	description = "A chat as a row of Earlier Chats: its name, what its window is, and how its last answer begins.",
-	when = "Simple's shell only: it hears `{ open = chat }`, `{ favorite = id, on }` and `{ forget = id }`.",
+	when = "Simple's shell only: it hears `{ open = chat }`, `{ favorite = id, on }` and `{ forget = id, window }`.",
 	props = {
 		["chat"] = "the chat, as the shell lists it",
 		["live"] = "its record in `app.chat.chats`",
@@ -58,7 +58,7 @@ return component {
 						active = props.favorite,
 						msg = { favorite = id, on = not props.favorite },
 					},
-					icon_button { icon = "trash-2", size = "small", tooltip = "Delete this chat", msg = { forget = id } },
+					icon_button { icon = "trash-2", size = "small", tooltip = "Delete this chat", msg = { forget = id, window = props.chat.window } },
 				},
 				props.reply and ui.text { props.reply, class = "past-reply", size = "small", tone = "muted", lines = 2 },
 			},

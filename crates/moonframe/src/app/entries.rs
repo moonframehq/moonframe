@@ -52,7 +52,7 @@ fn reconcile(entries: &moonframe_core::entries::Entries, notice: Notice, cx: &mu
         };
         if needs_reload {
             app.update(cx, |app, cx| {
-                app.reload_packages(cx);
+                app.reload_entries(cx);
             });
         }
     }

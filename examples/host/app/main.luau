@@ -30,7 +30,8 @@ return mod<<State>> {
 	end,
 
 	view = function(state, app)
-		local clock = app.clock or { time = "…", ticks = 0 }
+		-- The host's own clock provider, not the starter app's.
+		local clock: { time: string, ticks: number } = (app :: any).clock or { time = "…", ticks = 0 }
 		local lookup = app.lookup or { answered = 0 }
 		return ui.column {
 			grow = true,

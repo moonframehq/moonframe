@@ -37,7 +37,10 @@ pub(crate) enum Which {
     Front,
     /// The front one if it shows the mod of this name to agents, else
     /// another that does.
-    #[cfg_attr(not(any(feature = "acp", feature = "chat")), allow(dead_code))]
+    #[cfg_attr(
+        not(any(feature = "acp", feature = "chat", feature = "connections")),
+        allow(dead_code)
+    )]
     Showing(String),
 }
 
@@ -148,6 +151,13 @@ fn main_window(which: &Which, cx: &App) -> Option<(Entity<MoonframeApp>, AnyWind
 }
 
 impl MoonframeApp {
+    /// What a tab of the mod `name` is called, if it has one.
+    #[cfg(feature = "connections")]
+    pub(crate) fn mod_title(&self, name: &str) -> Option<String> {
+        let tab = self.workspace.slot(name)?.meta()?.tab.as_ref()?;
+        tab.title.clone()
+    }
+
     /// The mod `name`'s view as `reaches` lets it be read, its fields
     /// showing the text typed in them.
     pub(crate) fn read_view(
