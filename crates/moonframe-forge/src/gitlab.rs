@@ -291,6 +291,7 @@ fn merge_request(mr: &Value, details: &Details, avatars: &Avatars) -> Value {
         "author": person(&full["author"], avatars),
         "updated": shape::seconds(full.get("updated_at")),
         "review_decision": if standing.changes_requested { "changes_requested" } else if standing.review_required { "review_required" } else { "" },
+        "reviewers": full["reviewers"].as_array().into_iter().flatten().filter_map(|person| person["username"].as_str()).collect::<Vec<_>>(),
         "mergeable": if standing.conflicts { "conflicting" } else if status == "mergeable" { "mergeable" } else { "" },
         "merge_state": status,
         "checks": checks.json(),

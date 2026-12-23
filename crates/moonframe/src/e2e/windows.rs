@@ -140,6 +140,9 @@ fn wait_until(
     mut done: impl FnMut(&mut TestAppContext) -> bool,
 ) {
     for _ in 0..200 {
+        // The hub resumes a delivery that ran past a frame's budget on a
+        // timer, which only simulated time fires.
+        cx.executor().advance_clock(Duration::from_millis(2));
         cx.run_until_parked();
         if done(cx) {
             return;

@@ -239,6 +239,7 @@ providers-examples:
     cargo build --quiet --release --target wasm32-wasip2 --manifest-path examples/desktop-provider/Cargo.toml --target-dir target/providers
     cargo clippy --quiet --release --target wasm32-wasip2 --manifest-path examples/http-provider/Cargo.toml --target-dir target/providers -- -D warnings
     cargo build --quiet --release --target wasm32-wasip2 --manifest-path examples/http-provider/Cargo.toml --target-dir target/providers
+    just providers "examples/plugins/*"
     cargo check --quiet --target wasm32-wasip2 --manifest-path crates/moonframe-provider/Cargo.toml --features stateful --target-dir target/providers
     # examples/portable's provider, as the wasm build its `focus` folder runs.
     just providers examples/portable/app
@@ -249,6 +250,8 @@ providers-examples:
     cargo clippy --quiet --manifest-path examples/http-provider/Cargo.toml --target-dir target/providers -- -D warnings
     cargo clippy --quiet --all-targets --manifest-path examples/portable/app/providers/focus/Cargo.toml --target-dir target/providers -- -D warnings
     cargo test --quiet --manifest-path examples/portable/app/providers/focus/Cargo.toml --target-dir target/providers
+    cargo clippy --quiet --all-targets --manifest-path examples/plugins/weather/providers/weather/Cargo.toml --target-dir target/providers -- -D warnings
+    cargo test --quiet --manifest-path examples/plugins/weather/providers/weather/Cargo.toml --target-dir target/providers
     # The help desk's output against its published.json, natively.
     cargo test --quiet --manifest-path examples/helpdesk/providers/desk/Cargo.toml --target-dir target/providers
     cargo clippy --quiet --all-targets --manifest-path examples/portable/bench/providers/digest/Cargo.toml --target-dir target/providers -- -D warnings

@@ -48,3 +48,7 @@ name    = "cabinet_views_bench"
 [[bench]]
 harness = false
 name    = "carry_modifiers_bench"
+
+[[bench]]
+harness = false
+name    = "plugins_bench"

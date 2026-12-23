@@ -107,8 +107,19 @@ impl Gpg {
 
     /// Use a separate GnuPG home, as tests do. Production uses the user's.
     pub fn with_home(mut self, home: impl AsRef<Path>) -> Self {
-        self.home = Some(home.as_ref().to_owned());
+        self.home = Some(self.home_argument(home.as_ref()));
         self
+    }
+
+    /// `folder` as this gpg takes a home. The gpg in Git for Windows is a Unix
+    /// build on MSYS, which reads `C:\...` as relative to where it runs.
+    pub fn home_argument(&self, folder: &Path) -> PathBuf {
+        let msys = cfg!(windows) && self.program.with_file_name("msys-2.0.dll").is_file();
+        let text = folder.to_string_lossy().replace('\\', "/");
+        match text.split_once(':') {
+            Some((drive, rest)) if msys => format!("/{}{rest}", drive.to_ascii_lowercase()).into(),
+            _ => folder.to_owned(),
+        }
     }
 
     pub fn with_key_lookup(mut self) -> Self {

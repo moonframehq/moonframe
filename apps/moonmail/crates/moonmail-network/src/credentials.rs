@@ -1,5 +1,4 @@
 use {
-    fs2::FileExt,
     secrecy::SecretString,
     sha2::{Digest, Sha256},
     std::{
@@ -78,7 +77,8 @@ fn lock_record(root: &Path, account: &str) -> std::io::Result<File> {
         .create(true)
         .truncate(false)
         .open(root.join(name))?;
-    file.try_lock_exclusive()?;
+    // Unlike fs2 this says `WouldBlock` on Windows too when the lock is held.
+    file.try_lock()?;
     // Never unlink lock files: a new inode would allow concurrent holders.
     Ok(file)
 }

@@ -235,7 +235,9 @@ jobs:
         runner: [macos-15, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
     # Our own Macs and ARM Linux VMs when the `changes` job picked them.
     runs-on: ${{ fromJSON(matrix.runner == 'macos-15' && needs.changes.outputs.macos || matrix.runner == 'ubuntu-24.04-arm' && needs.changes.outputs.linux_arm || toJSON(matrix.runner)) }}
-    timeout-minutes: 90
+    # Windows takes about two hours without a cache, which only a run that
+    # passes on main saves.
+    timeout-minutes: ${{ matrix.runner == 'windows-2025' && 150 || 90 }}
     permissions:
       contents: read
     steps:
@@ -305,7 +307,8 @@ jobs:
       - name: Test
         run: |
           python=$(command -v python3 || command -v python)
-          "$python" -B scripts/ci/framework.py test --all-features
+          # Every crate's failures in one run, not only the first's.
+          "$python" -B scripts/ci/framework.py test --all-features --no-fail-fast
       # Pilot's provider against a real pi and a mock model on a local port:
       # no key, no network past the download. Pinned by version and hash;
       # move both together (SHA256SUMS on pi's release has the hash).
@@ -365,7 +368,7 @@ jobs:
       - if: needs.changes.outputs.lint != 'true'
         run: taplo fmt --check
       - if: needs.changes.outputs.site == 'true'
-        run: python3 website/tools/apps.py --check && python3 website/tools/plugins.py
+        run: python3 website/tools/apps.py --check && python3 website/tools/plugins.py && python3 website/tools/simple/build.py --check && node website/tools/simple/test.mjs
       - if: needs.changes.outputs.planner == 'true'
         run: just test-ci-plan test-ci-runners
 

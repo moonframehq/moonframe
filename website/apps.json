@@ -104,17 +104,29 @@
       "id": "simple",
       "category": "Chat that builds",
       "since": "1.11.0",
-      "intro": "A small chat for a quick idea. Ask for a trip or a project, and your agent builds the window you need beside it.",
+      "intro": "One small chat that becomes the app you need. Say what you’re doing, and your agent builds the window for it.",
       "features": [
-        ["Start with a question", "It opens as one small chat. A plain question stays a chat, with the model and cost on a single line."],
-        ["Get the window you need", "Plan a trip and a map opens with stops and drive times. Start a project and get its files, an editor and a shell."],
-        ["Make it yours", "Ask to add, move or remove anything and the window changes as you talk. Earlier chats come back with their windows."]
+        ["Start with a question", "It opens as one small chat. When a few sentences are enough, a chat is all it stays."],
+        ["Get an app made for it", "A calculator, a board, a quiz, an editor, a map. The agent builds the window while you talk, and it works: drag, type, tick."],
+        ["Keep changing it", "Ask to add, move or remove anything and the window changes in place. Earlier chats come back with their windows."]
       ],
       "screens": [
-        ["Trip", "/img/full/simple.png", "A road trip on a map, with a list of stops and drive times, beside the chat that planned it"],
-        ["Project", "project.png", "A new Rust project’s files, code editor and shell beside the chat"],
-        ["Chat", "chat.png", "A plain question answered in Simple’s small chat window"]
+        ["Windows", "/img/full/simple.png", "Four windows for four requests: whether to rent or buy, a bakery’s website, a wedding toast and a weekend trip"],
+        ["Decide", "rent.webp", "A rent or buy calculator with a chart and sliders, beside the chat that asked for it"],
+        ["Code", "project.webp", "A bakery website’s files, code and shell, with the page itself beside the chat"],
+        ["Write", "toast.webp", "A wedding toast in an editor, beside the chat that helps write it"],
+        ["Travel", "trip.webp", "A weekend trip on a map with photos of a stop, a budget tab and the chat"],
+        ["Just ask", "chat.webp", "A plain question answered in Simple’s small chat window"]
       ],
+      "film": {
+        "video": "tour.mp4", "poster": "tour.webp", "captions": "tour.vtt", "duration": "2:23",
+        "note": "This is the real app. The agent’s replies are scripted, to keep the film short."
+      },
+      "live": {
+        "title": "Now try it",
+        "intro": "Pick a request, or type your own. Then ask for a change: add something, move the chat, turn it green, undo.",
+        "note": "The windows run for real, right here in your browser, and each request edits their code. The agent is a stand-in that knows a few dozen kinds of request, and the git work is a replay of a change we made to Simple. In the app, your own agent takes any request and writes the window for it."
+      },
       "note": "Chats run through Sheprd and a coding agent such as Claude Code. Install both and sign in to the agent first.",
       "data": "With Claude, a new chat asks before it edits or runs anything, until you switch that off. Your location is used only on macOS, once you allow it."
     },

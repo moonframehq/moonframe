@@ -18,7 +18,10 @@ use {
     secrecy::{ExposeSecret as _, SecretString},
     serde::Deserialize,
     serde_json::{Map, Value, json},
-    std::{ffi::CString, path::PathBuf},
+    std::{
+        ffi::CString,
+        path::{Path, PathBuf},
+    },
 };
 
 /// The keyring service every provider's entry is under; the account is
@@ -105,7 +108,7 @@ impl Secrets {
             Store::Keyring => keyring_read(SERVICE, &self.slot).map_err(unreadable)?,
             Store::File => {
                 let (dir, name) = self.file()?;
-                std::fs::create_dir_all(&dir).map_err(|error| format!("secrets: {error}"))?;
+                private_dir(&dir).map_err(|error| format!("secrets: {error}"))?;
                 file::read_checked(&dir, &name, validate).map_err(unreadable)?
             },
             Store::Environment => return Err(no_store()),
@@ -147,7 +150,7 @@ impl Secrets {
             .map_err(unwritable),
             Store::File => {
                 let (dir, name) = self.file()?;
-                std::fs::create_dir_all(&dir).map_err(|error| format!("secrets: {error}"))?;
+                private_dir(&dir).map_err(|error| format!("secrets: {error}"))?;
                 file::store_checked(&dir, &name, record.as_ref(), true, validate)
                     .map_err(unwritable)
             },
@@ -210,6 +213,16 @@ impl Secrets {
     }
 }
 
+/// Creates `dir` for the user alone, whatever the umask: the store refuses a
+/// folder others can write to.
+fn private_dir(dir: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)
+}
+
 fn no_store() -> String {
     "secrets: this system has no keyring this app can keep them in".to_owned()
 }
@@ -261,6 +274,8 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&folder).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700, "the folder is the user's alone");
             call(&mut chat, "set", json!({ "name": "token", "value": "x" }));
             let mode = std::fs::metadata(folder.join("chat-00aa.json"))
                 .unwrap()
@@ -273,7 +288,8 @@ mod tests {
     #[test]
     fn errors_never_carry_a_value_and_the_whole_is_bounded() {
         let dir = tempfile::tempdir().unwrap();
-        let mut secrets = Secrets::with_store(Store::File, "p-1", Some(dir.path().to_owned()));
+        let folder = dir.path().join("secrets");
+        let mut secrets = Secrets::with_store(Store::File, "p-1", Some(folder));
         let big = "v".repeat(herdr_credentials::LIMIT);
         let error = secrets
             .call("set", &json!({ "name": "big", "value": big }).to_string())

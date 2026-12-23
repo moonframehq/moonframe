@@ -1,0 +1,43 @@
+[
+  {"id": "offers", "label": "Compare job offers", "steps": [
+    {"ask": "I have two job offers. Harbor pays $112k with two days at home. Fennel pays $98k, fully remote, with a 4-day week. Help me choose.",
+     "answer": "I put them side by side, scored on what usually decides it.\n\n**Fennel is ahead**, because you'd get a day a week back. Drag what matters to you and watch it change.\n\nThe scores for growth and the team are my guesses, so tell me where I'm wrong."},
+    {"ask": "A third one came in: Quill, $125k, in the office every day.",
+     "answer": "Quill is in. It pays the most, but it's last on free time and working from home.\n\nPut **Pay** all the way up and the other two down, and see if it ever wins for you."}]},
+  {"id": "code", "label": "Build Simple in Simple", "steps": [
+    {"ask": "I want new chats in Simple to suggest what to try. Do it in its own worktree.",
+     "answer": "It's in **simple-ideas**, a worktree of its own, so your other two aren't touched.\n\nA new chat now shows four starters, then ideas your agent picked. This is the real change: click a file to read its diff."},
+    {"ask": "Commit it, and open a pull request.",
+     "answer": "Committed and pushed. **#601** is open.\n\nThe checks are running. I'll tell you when they're done."},
+    {"ask": "Merge it, and remove the worktree.",
+     "answer": "**#601** is merged into main, and its worktree is gone.\n\nNew chats suggest what to try from now on. Two more are ready, when you are."}]},
+  {"id": "trip", "label": "Take a road trip", "steps": [
+    {"ask": "Plan a weekend road trip from San Francisco to Big Sur, with the stops on a map.",
+     "answer": "Down **Highway 1**, with the sea on your right all the way.\n\nClick a stop for photos. I put the night in Monterey: would you rather sleep in Big Sur?"},
+    {"ask": "Skip Santa Cruz, and add McWay Falls at the end.",
+     "answer": "Santa Cruz is out, and the trip ends at **McWay Falls**, a waterfall that lands on a beach. The driving times follow."},
+    {"ask": "Add a budget for two.",
+     "answer": "It's beside the map. Drag the nights or the people, and it adds up again.\n\n**The prices are examples**, so tell me yours."}]},
+  {"id": "run", "label": "Train for a 10k", "steps": [
+    {"ask": "Get me ready for a 10k in eight weeks. I can run 5k now.",
+     "answer": "Here's a plan with three runs a week. The long run grows from 5 km to 9 km before the race.\n\nTick each run as you do it, or click a week to see its days."},
+    {"ask": "Show it as a calendar, with the long runs on Saturday.",
+     "answer": "Now it's a calendar, with every long run on **Saturday**. The race stays on the last Sunday.\n\nAnything you ticked is still ticked."},
+    {"ask": "Put the chat underneath, and add a race-day list.",
+     "answer": "The chat is underneath now, so the calendar gets the width. Your race-day list is on the right."}]},
+  {"id": "move", "label": "Plan a move", "steps": [
+    {"ask": "Sofia and I move on March 13. Keep track of it with me.",
+     "answer": "I made you a board. **Book the van first:** March 13 is a Saturday, and those go early.\n\nI guessed who does what and what's already done, so drag a card where I'm wrong."},
+    {"ask": "Show it as a list by date instead.",
+     "answer": "Same tasks, soonest first. Anything you moved on the board stayed where you put it."}]},
+  {"id": "verbs", "label": "Practice Spanish", "steps": [
+    {"ask": "Quiz me on the Spanish past tense.",
+     "answer": "Five verbs that trip everyone up, one card at a time.\n\nPick an answer and I'll say why."},
+    {"ask": "Now show them all on one page, to revise from.",
+     "answer": "Here they are together. *Ir* and *ser* are the same in this tense, so **fuimos** is both \"we went\" and \"we were\"."}]},
+  {"id": "toast", "label": "Write a toast", "steps": [
+    {"ask": "Help me write a toast for my sister Maya's wedding to Tom. She once drove six hours to bring me soup.",
+     "answer": "The soup is the whole toast, so I built it around that.\n\nType straight into it. I made up Tom keeping dinner warm, so what did he really do?"},
+    {"ask": "Shorter, and a bit funnier.",
+     "answer": "Cut to four lines. It ends on the soup, so pause before the last one."}]}
+]

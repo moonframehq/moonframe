@@ -43,6 +43,22 @@ impl Editable {
         self.writable != self.app
     }
 
+    /// The same with its paths [`readable`], for what an agent is told.
+    #[must_use]
+    pub fn readable(&self) -> Self {
+        let layers = self.layers.iter();
+        Self {
+            layers: layers
+                .map(|(role, path)| (role.clone(), readable(path)))
+                .collect(),
+            app: readable(&self.app),
+            writable: readable(&self.writable),
+            workdir: readable(&self.workdir),
+            state: self.state.as_deref().map(readable),
+            ..self.clone()
+        }
+    }
+
     /// The toolbox under the app: the components it may copy and change.
     pub fn toolbox(&self) -> Option<&Path> {
         self.layers
@@ -77,6 +93,15 @@ pub fn entries() -> Option<Entries> {
     ENTRIES.get().cloned()
 }
 
+/// `path` as a person or an agent's tools read it: without the `\\?\` that
+/// Windows puts before a resolved one, after which `/` separates nothing.
+pub fn readable(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(plain) if cfg!(windows) && plain.get(1..3) == Some(r":\") => PathBuf::from(plain),
+        _ => path.to_owned(),
+    }
+}
 /// The git repository holding `folder`, if any.
 pub fn repository(folder: &Path) -> Option<PathBuf> {
     let folder = folder.canonicalize().ok()?;

@@ -1,16 +1,17 @@
-//! Discover only sockets owned by the process we started. A newly created
+//! Where a chat listens. A program too old to be told where (see `spawn`) is
+//! found by the sockets of the process we started alone: a newly created
 //! socket in the shared endpoint directory may belong to another launch.
 
-use {
-    herdr_chat_protocol::EndpointId,
-    std::{
-        path::{Path, PathBuf},
-        process::{Command, Stdio},
-    },
+#[cfg(unix)]
+use std::{
+    path::Path,
+    process::{Command, Stdio},
 };
+use {herdr_chat_protocol::EndpointId, std::path::PathBuf};
 
 /// The folders chat programs make their sockets in: today's Sheprd's, then
 /// the one the protocol crate names, which Sheprd used before.
+#[cfg(unix)]
 pub(super) fn folders() -> Vec<PathBuf> {
     herdr_chat_protocol::endpoint_dir()
         .map(|before| {
@@ -24,7 +25,8 @@ pub(super) fn folders() -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-/// Where the chat at `endpoint` listens, in whichever folder has it.
+/// Where the chat at `endpoint` listens: a socket in whichever folder has it,
+/// or a named pipe on Windows.
 pub(crate) fn address(endpoint: &EndpointId) -> Option<PathBuf> {
     #[cfg(unix)]
     if let Some(found) = in_folders(endpoint, &folders()) {
@@ -41,6 +43,7 @@ fn in_folders(endpoint: &EndpointId, folders: &[PathBuf]) -> Option<PathBuf> {
         .find(|address| address.exists())
 }
 
+#[cfg(unix)]
 pub(super) fn listening(pid: u32, folders: &[PathBuf]) -> Option<EndpointId> {
     #[cfg(target_os = "linux")]
     if let Some(endpoint) = proc_endpoint(pid, folders) {
@@ -61,6 +64,7 @@ pub(super) fn listening(pid: u32, folders: &[PathBuf]) -> Option<EndpointId> {
         .find_map(|path| endpoint_of(Path::new(path), folders))
 }
 
+#[cfg(unix)]
 fn endpoint_of(path: &Path, folders: &[PathBuf]) -> Option<EndpointId> {
     if !folders.iter().any(|folder| path.parent() == Some(folder)) || path.extension()? != "sock" {
         return None;

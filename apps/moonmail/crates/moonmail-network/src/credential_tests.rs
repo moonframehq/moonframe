@@ -162,16 +162,12 @@ fn lock_contends_across_processes_and_keeps_a_stable_inode_after_release() -> Re
     // Acquiring via a pre-opened descriptor still contends with a new holder.
     let previous = OpenOptions::new().read(true).write(true).open(&path)?;
     let held = lock_record(directory.path(), ACCOUNT)?;
-    assert_eq!(
-        previous
-            .try_lock_exclusive()
-            .err()
-            .ok_or("lock unexpectedly acquired")?
-            .kind(),
-        io::ErrorKind::WouldBlock
-    );
+    assert!(matches!(
+        previous.try_lock(),
+        Err(std::fs::TryLockError::WouldBlock)
+    ));
     drop(held);
-    previous.try_lock_exclusive()?;
+    previous.try_lock()?;
     Ok(())
 }
 

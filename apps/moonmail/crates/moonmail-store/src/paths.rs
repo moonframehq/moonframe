@@ -125,7 +125,9 @@ mod tests {
         let default = home.join(".local/share/moonmail");
         assert_eq!(dir(None), default);
         assert_eq!(dir(Some("relative")), default);
-        assert_eq!(dir(Some("/data")), Path::new("/data/moonmail"));
+        // An absolute path has a drive on Windows, where this also runs.
+        let data = home.join("data");
+        assert_eq!(dir(data.to_str()), data.join("moonmail"));
         std::fs::create_dir_all(&library)?;
         assert_eq!(dir(None), library);
         std::fs::create_dir_all(&default)?;

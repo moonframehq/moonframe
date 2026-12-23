@@ -4,17 +4,8 @@ use {
         link, link_shipped,
         tests::{repo, run_git, write},
     },
-    std::{
-        cell::RefCell,
-        sync::{MutexGuard, PoisonError},
-    },
+    std::cell::RefCell,
 };
-
-/// Tests that change packages take turns: a second change is refused.
-fn turn() -> MutexGuard<'static, ()> {
-    static TURN: Mutex<()> = Mutex::new(());
-    TURN.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 const MOD: &str = "return mod { view = function() return ui.text 'hi' end }";
@@ -81,7 +72,6 @@ fn a_list_without_end_is_cut_short() {
 
 #[test]
 fn a_plugin_of_luau_alone_installs_without_asking() {
-    let _turn = turn();
     let dir = tempfile::tempdir().unwrap();
     let own = dir.path().join("own");
     let repo = repo(dir.path(), "threads", &[("mods/threads/main.luau", MOD)]);
@@ -110,7 +100,6 @@ fn a_plugin_of_luau_alone_installs_without_asking() {
 
 #[test]
 fn a_plugin_that_reaches_further_installs_only_once_allowed() {
-    let _turn = turn();
     let dir = tempfile::tempdir().unwrap();
     let own = dir.path().join("own");
     let repo = repo(dir.path(), "reach", &[
@@ -149,7 +138,6 @@ fn a_plugin_that_reaches_further_installs_only_once_allowed() {
 /// brings its own providers, and the mods they trust.
 #[test]
 fn a_plugin_that_takes_a_bundled_app_s_trusted_mod_asks() {
-    let _turn = turn();
     let dir = tempfile::tempdir().unwrap();
     let (own, app) = (dir.path().join("own"), dir.path().join("app"));
     write(
@@ -184,7 +172,6 @@ fn a_plugin_that_takes_a_bundled_app_s_trusted_mod_asks() {
 
 #[test]
 fn a_reviewed_commit_is_never_a_branch_or_tag_of_that_name() {
-    let _turn = turn();
     let dir = tempfile::tempdir().unwrap();
     let repo = repo(dir.path(), "swap", &[("mods/swap/main.luau", MOD)]);
     let head = |repo: &Path| crate::packages::git::head(repo).unwrap();
@@ -215,7 +202,6 @@ fn a_reviewed_commit_is_never_a_branch_or_tag_of_that_name() {
 
 #[test]
 fn an_unreviewed_plugin_always_asks() {
-    let _turn = turn();
     let dir = tempfile::tempdir().unwrap();
     let own = dir.path().join("own");
     let repo = repo(dir.path(), "mine", &[("mods/mine/main.luau", MOD)]);
@@ -234,7 +220,6 @@ fn an_unreviewed_plugin_always_asks() {
 
 #[test]
 fn a_whole_app_is_not_a_plugin() {
-    let _turn = turn();
     let dir = tempfile::tempdir().unwrap();
     let own = dir.path().join("own");
     let repo = repo(dir.path(), "whole", &[
@@ -247,7 +232,6 @@ fn a_whole_app_is_not_a_plugin() {
 
 #[test]
 fn what_the_app_requires_stays() {
-    let _turn = turn();
     let dir = tempfile::tempdir().unwrap();
     let (own, app) = (dir.path().join("own"), dir.path().join("app"));
     write(
@@ -281,13 +265,26 @@ fn what_the_app_requires_stays() {
 
 #[test]
 fn one_change_runs_at_a_time() {
-    let _turn = turn();
     let dir = tempfile::tempdir().unwrap();
-    let held = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
+    let held = Changing::claim(dir.path()).unwrap();
     assert!(
         remove(dir.path(), "local/none")
             .unwrap_err()
             .contains("another plugin")
     );
     drop(held);
+}
+
+#[test]
+fn only_changes_in_one_folder_wait_for_each_other() {
+    let (one, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    alone(one.path(), || {
+        assert!(alone(one.path(), || Ok(())).is_err());
+        alone(&one.path().join("."), || Ok(())).unwrap_err();
+        alone(other.path(), || Ok(()))
+    })
+    .unwrap();
+    // Free again afterwards, also after a change that failed.
+    alone(one.path(), || Err::<(), _>("no".to_owned())).unwrap_err();
+    alone(one.path(), || Ok(())).unwrap();
 }

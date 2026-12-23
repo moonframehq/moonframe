@@ -57,7 +57,7 @@ return mod {
 	about = {
 		version = "0.1",
 		description = "A local-first personal knowledge base: your notes, your sources, and an LLM-maintained wiki as plain markdown files.",
-		website = "https://github.com/moonframehq/moonbase",
+		website = "https://github.com/moonframehq/moonframe/tree/main/apps/moonbase",
 		copyright = "MIT licensed",
 	},
 

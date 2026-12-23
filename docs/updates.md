@@ -57,6 +57,10 @@ moonframe::Moonframe::new("notes")
     .run()
 ```
 
+When that repository releases several apps, each tags its releases with a
+prefix and names it: `.update_tags("notes-v")` reads only `notes-v1.2.3` tags,
+where the default takes the repository's latest release.
+
 An app package (a profile) names it in `moonframe.toml`, with the version it
 compares releases with; `just bundle-app NAME` writes that version into the
 bundle too:
