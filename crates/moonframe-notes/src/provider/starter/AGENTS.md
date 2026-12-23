@@ -40,3 +40,34 @@ Then use its tools instead of reading and writing the files yourself:
 - **Lint** with `lint`: orphan wiki pages, links to pages that don't exist yet, and titles several notes share. Judge contradictions and stale claims yourself.
 
 A write is refused when it would rewrite or drop what the person wrote, even in `wiki/`: text that was there before the vault's history began counts as theirs. Add beside it, or propose the change.
+
+## Live blocks: a fence that runs
+
+A fence marked `commonplace` holds a small Luau program the app runs in the page, reading the vault live (a table over `type: book`, the open tasks, a chart of tags), and updating as the vault changes. Obsidian and git see it as code. `notes/Live blocks.md` has three to copy from. Write one in a wiki page, or as part of an answer in the chat, when a view of the vault says more than a list would:
+
+````markdown
+```commonplace
+return mod {
+	init = function()
+		-- Ask for what it shows: named queries, answered now and on every change.
+		return { rows = {} }, { send "parent" { watch = { books = { kind = "query", type = "book", limit = 50 } } } }
+	end,
+	update = function(state, msg)
+		if msg.view == "books" then state.rows = msg.data.rows or {} end
+		return state
+	end,
+	view = function(state)
+		local rows = {}
+		for _, row in state.rows do
+			table.insert(rows, ui.row { gap = "normal", ui.text { row.title }, ui.text { tostring(row.props.author or ""), tone = "muted" } })
+		end
+		return ui.column { gap = "small", table.unpack(rows) }
+	end,
+}
+```
+````
+
+- **Reading.** `send "parent" { watch = { <name> = query, ... } }` (from `init` or `update`, at most 8 queries; sending it again replaces them, `{}` stops them). Each answer reaches `update` as `{ view = name, data = { rows, ... } }`, or `{ error = ... }`. A query is `{ kind = "query", type?, tag?, property?, value?, folder? }` (rows `{ path, title, excerpt, mtime, words, props }`), `{ kind = "tasks", done? }` (rows `{ path, title, line, done, text }`), `{ kind = "backlinks", path? }` (this note's when left out), `{ kind = "types" }` or `{ kind = "tags" }` (rows `{ tag, count }`). Pages hold at most 100 rows (`limit`, `offset`). A block never reads files.
+- **Changing**, one per click: `send "parent" { set_prop = { path, key, value } }`, `{ task = { path, line, text, done } }` (ticks the task on `line`, if its text is still `text`), `{ link = { path, property, target } }` or `{ unlink = ... }`. They go through the same ownership and authorship rules as any edit, and only from a control the person uses in the block (a change sent from `init`, or from an answer arriving, is dropped), to a note one of the block's own answers named. `{ open = path }` opens a note, also only from a control.
+- **Drawing**: `ui.row`, `ui.column`, `ui.text`, `ui.button`, `ui.icon`, `ui.markdown`, `ui.input`, `ui.badge`, `ui.spacer`, `ui.divider`; no lists, images, terminals or browsers. At most 400 elements, 32 KB of source, and a small time and memory budget per call: page with `limit` rather than drawing everything.
+- **Trust.** Blocks the person wrote in the app run. Yours, and any that came by import, sync or another editor, show as code with a Run button until the person runs them once; that approval is kept by the source's hash, so changing a block asks again.

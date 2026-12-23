@@ -14,13 +14,17 @@ const SELF_DRIVEN: &str = crate::EXPLORER;
 
 impl Workspace {
     /// Who a send from `from` to `to` reaches: `parent` is the module that
-    /// drew an instance, and `tabbed#main` names an instance the sender drew
+    /// drew an instance, `luau:<id>` the `ui.luau` it drew, and `tabbed#main` names an instance the sender drew
     /// before an instance of the app's of that name.
     fn resolve(&self, from: &str, to: &str) -> String {
         if to == PARENT
             && let Some(mounted) = self.instances.get(from)
         {
             return mounted.owner.clone();
+        }
+        // A `ui.luau` component the sender drew, by its `id`.
+        if let Some(id) = to.strip_prefix(crate::luau_mount::LOCAL) {
+            return crate::luau_mount::key(from, id);
         }
         if to.contains('#') && !to.contains('/') {
             let own = format!("{from}/{to}");
