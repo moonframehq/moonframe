@@ -195,10 +195,26 @@ fn settings_turns_readers_off_and_on_and_disconnects() {
         allowed,
     };
     act(&mut desk, window(false));
-    assert_eq!(desk.states(WINDOW), ["refused"]);
+    assert_eq!(desk.states(WINDOW), ["off"]);
     // Off stays off without a new question, and its row stays to undo it.
     desk.show(WINDOW);
-    assert_eq!(desk.states(WINDOW), ["refused"]);
+    assert_eq!(desk.states(WINDOW), ["off"]);
+    // Nor can the window, or an agent, clear that no and ask afresh.
+    desk.hear(WINDOW, Message {
+        stop: true,
+        ..Message::default()
+    });
+    let (reply, stopped) = mpsc::channel();
+    let tool = Tool::CalendarStopSharing {};
+    desk.worker.take(Job::Tool(tool, reply));
+    stopped.recv().unwrap().unwrap();
+    desk.hear(WINDOW, Message {
+        show: Some(Ask::default()),
+        again: true,
+        ..Message::default()
+    });
+    assert_eq!(desk.states(WINDOW), ["off"]);
+    assert_eq!(desk.asked.lock().unwrap().len(), 1);
     assert_eq!(desk.worker.connection().readers.len(), 1);
     act(&mut desk, window(true));
     assert_eq!(desk.states(WINDOW), ["ready"]);

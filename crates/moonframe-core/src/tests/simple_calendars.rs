@@ -138,6 +138,10 @@ fn it_says_so_when_it_may_not_and_asks_again_only_when_told() {
     assert!(asked(&mut ws).is_empty());
     ws.send(CALENDAR, CALENDAR, "again".into());
     assert_eq!(asked(&mut ws)[0].get("again"), Some(&true.into()));
+    // Turned off in Settings, only Settings turns it on.
+    hear(&mut ws, Data::map([("state", "off".into())]));
+    let view = shown(&ws);
+    assert!(view.contains("Turn it on in Settings") && !view.contains("Allow…"));
 }
 
 #[test]

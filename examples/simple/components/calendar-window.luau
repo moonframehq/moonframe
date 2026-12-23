@@ -121,9 +121,9 @@ return component {
 				justify = "center",
 				now.state ~= "loading" and empty_state {
 					icon = "calendar",
-					title = if asking then "May this window read your calendars?" elseif now.state == "refused" then "Your calendars are not shared" else "No calendar to show",
-					message = if asking then "Answer the question the app shows." elseif now.state == "refused" then "This window can't read them until you allow it." else now.error,
-					action = if asking then nil elseif now.state == "refused" then "Allow…" else "Try Again",
+					title = if asking then "May this window read your calendars?" elseif now.state == "refused" or now.state == "off" then "Your calendars are not shared" else "No calendar to show",
+					message = if asking then "Answer the question the app shows." elseif now.state == "refused" then "This window can't read them until you allow it." elseif now.state == "off" then "You turned this window off. Turn it on in Settings, Connections." else now.error,
+					action = if asking or now.state == "off" then nil elseif now.state == "refused" then "Allow…" else "Try Again",
 					msg = "again",
 				},
 			}

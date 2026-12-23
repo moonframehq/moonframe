@@ -170,7 +170,7 @@ impl Worker {
             Job::Quit => {},
             Job::Tool(Tool::CalendarEvents(search), reply) => self.tool(search, reply),
             Job::Tool(Tool::CalendarStopSharing {}, reply) => {
-                let told = self.consent.forget(None);
+                let told = self.consent.revoke(None);
                 self.readers
                     .iter_mut()
                     .for_each(|reader| reader.last = None);
@@ -196,7 +196,7 @@ impl Worker {
             Act::Connect | Act::SignIn => {
                 (self.source.access()).and_then(|()| self.consent.turn(&Who::Agents, true))
             },
-            Act::Disconnect => self.consent.forget(None),
+            Act::Disconnect => self.consent.forget(),
         };
         self.shared();
         done
@@ -232,7 +232,7 @@ impl Worker {
         if msg.stop {
             self.readers
                 .retain(|reader| Who::sender(&reader.from) != who);
-            if let Err(error) = self.consent.forget(Some(&who)) {
+            if let Err(error) = self.consent.revoke(Some(&who)) {
                 self.host.fail(error);
             }
             (self.tell)();
@@ -251,8 +251,12 @@ impl Worker {
             last: None,
         });
         let allowed = self.consent.allows(&who);
-        // A no stands until the user asks for the question again.
-        if !allowed && (msg.again || !self.consent.refused(&who)) && self.consent.may_ask(&who) {
+        // A no stands until the user asks for the question again, and one in
+        // Settings until it is changed there: `again` is only the mod's word.
+        let ask = (msg.again || !self.consent.refused(&who))
+            && !self.consent.is_off(&who)
+            && self.consent.may_ask(&who);
+        if !allowed && ask {
             self.ask_about(who);
         }
         let at = self.readers.len() - 1;
@@ -360,6 +364,8 @@ impl Worker {
                 .unwrap_or_else(|error| state("unavailable", Some(&error)))
         } else if self.asking.contains(&who) {
             state("asking", None)
+        } else if self.consent.is_off(&who) {
+            state("off", None)
         } else {
             state("refused", None)
         };

@@ -162,14 +162,24 @@ impl Consent {
         Ok(())
     }
 
-    /// Nobody may read any more, until the user says yes again.
-    pub fn forget(&mut self, who: Option<&Who>) -> Result<(), String> {
+    /// The user disconnects in Settings: nobody may read any more, and each
+    /// is a stranger again.
+    pub fn forget(&mut self) -> Result<(), String> {
+        self.kept = Kept::default();
+        self.write()
+    }
+
+    /// `who`, or every reader, gives up what it was let read. Whom the user
+    /// turned off stays off: a reader must not clear a no by itself.
+    pub fn revoke(&mut self, who: Option<&Who>) -> Result<(), String> {
         match who {
-            None => self.kept = Kept::default(),
-            Some(Who::Agents) => (self.kept.agents, self.kept.agents_off) = (false, false),
+            None => {
+                self.kept.agents = false;
+                self.kept.mods.clear();
+            },
+            Some(Who::Agents) => self.kept.agents = false,
             Some(Who::Mod(name)) => {
                 self.kept.mods.remove(name);
-                self.kept.mods_off.remove(name);
             },
         }
         self.write()
@@ -206,7 +216,7 @@ mod tests {
         assert!(!again.allows(&Who::Agents));
         // A mod of that name is not the agents.
         assert!(!again.allows(&Who::sender("agents")));
-        again.forget(None).unwrap();
+        again.revoke(None).unwrap();
         assert!(!Consent::read(file.clone()).allows(&planner));
         fs::write(&file, "{").unwrap();
         assert!(!Consent::read(file).allows(&planner));
@@ -232,7 +242,11 @@ mod tests {
         again.turn(&planner, true).unwrap();
         assert!(again.allows(&planner) && !again.is_off(&planner));
         again.turn(&planner, false).unwrap();
-        again.forget(None).unwrap();
+        // Neither it nor the agents can lift that.
+        again.revoke(Some(&planner)).unwrap();
+        again.revoke(None).unwrap();
+        assert!(again.is_off(&planner) && !again.allows(&Who::Agents));
+        again.forget().unwrap();
         assert!(again.readers().is_empty() && !again.refused(&planner));
     }
 
