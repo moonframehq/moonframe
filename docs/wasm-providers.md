@@ -510,8 +510,8 @@ shell mounts it as any mod (`ui.mount "received:trip"`), and it runs confined:
   `parent`, other mods, providers, topics and the app are dropped, and its
   controls run no command.
 - It draws no browser, document, terminal, image, map, video, host view,
-  `ui.luau`, region or other mod, and nothing can be dragged out of it. Such an
-  element shows as a problem in its place.
+  `ui.luau`, region or other mod, and nothing can be dragged out of it, or
+  from the app into it. Such an element shows as a problem in its place.
 - A provider in its folder never runs.
 
 It still runs on the window's thread under a mod's usual limits, and a click on

@@ -60,16 +60,17 @@ pub(super) fn node(node: &Node, cx: &Cx) -> Result<(), Error> {
         Node::Input(input) if input.browser.is_some() => Err(cx
             .key("browser")
             .fail("a window someone sent drives no browser")),
-        // What is carried is handed to whichever mod it is dropped on.
-        Node::Stack(stack)
-            if stack
-                .pointer
-                .as_ref()
-                .is_some_and(|pointer| pointer.carry.is_some()) =>
-        {
-            Err(cx
+        Node::Stack(stack) => match &stack.pointer {
+            // What is carried is handed to whichever mod it is dropped on.
+            Some(pointer) if pointer.carry.is_some() => Err(cx
                 .key("carry")
-                .fail("nothing can be dragged out of a window someone sent"))
+                .fail("nothing can be dragged out of a window someone sent")),
+            // It would hear what the app's own mods carry, from the moment
+            // that passes over it.
+            Some(pointer) if pointer.accept.is_some() => Err(cx
+                .key("accept")
+                .fail("a window someone sent hears nothing dragged over it")),
+            _ => Ok(()),
         },
         _ => Ok(()),
     }
