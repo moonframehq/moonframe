@@ -249,6 +249,64 @@ fn an_empty_tab_opens_beside_the_agent_s() {
 }
 
 #[test]
+fn a_filled_tab_moved_to_a_window_leaves_no_empty_one() {
+    let (dir, mut ws) = plus(None);
+    save(&dir, &mut ws, Some(&window(BUDGET, "window = false")));
+    assert_eq!(words(&ws), ["Budget"]);
+    let places = "shell/window-places#places";
+    let out = Data::map([("place", "tab-budget".into()), ("at", "window".into())]);
+    ws.send(places, places, out);
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    assert_eq!(words(&ws)[0], "No tabs yet");
+    assert_eq!(context(&mut ws), None);
+}
+
+#[test]
+fn a_tab_the_panel_does_not_take_leaves_the_empty_one() {
+    let mut tabs: Vec<_> = (0..8)
+        .map(|n| format!("{{ id = 't{n}', title = 'T{n}' }}"))
+        .collect();
+    let (dir, mut ws) = plus(Some(&window(&tabs.join(", "), "")));
+    let waits = |ws: &Workspace| words(ws).contains(&"Empty tab".to_owned());
+    assert!(waits(&ws));
+    // A ninth, and one whose id is no id.
+    for more in [BUDGET, "{ id = '../x', title = 'X' }"] {
+        tabs.push(more.into());
+        save(&dir, &mut ws, Some(&window(&tabs.join(", "), "")));
+        assert!(waits(&ws));
+    }
+}
+
+/// What Simple draws each time its chat streams, with the panel open. Run by
+/// hand:
+/// `cargo test --release -p moonframe-core panel_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a timing, run by hand"]
+fn panel_cost() {
+    const ROUNDS: usize = 1000;
+    let tabs: Vec<_> = (0..8)
+        .map(|n| format!("{{ id = 't{n}', title = 'T{n}' }}"))
+        .collect();
+    for (name, source) in [("no tabs", None), ("8 tabs", Some(tabs.join(", ")))] {
+        let source = source.map(|tabs| window(&tabs, ""));
+        let (_dir, mut ws) = on_chat(&[], source.as_deref());
+        sized(&mut ws, 1500, 760);
+        ws.send(SHELL, SHELL, Data::map([("panel", true.into())]));
+        let mut took = Vec::new();
+        for round in 0..ROUNDS + 50 {
+            let started = std::time::Instant::now();
+            chat(&mut ws, "working", &format!("e{round}"));
+            if round >= 50 {
+                took.push(started.elapsed());
+            }
+        }
+        took.sort();
+        let (p50, p95) = (took[ROUNDS / 2], took[ROUNDS * 95 / 100]);
+        println!("{name}: p50 {p50:?}, p95 {p95:?}");
+    }
+}
+
+#[test]
 fn tabs_that_are_not_well_formed_are_left_out() {
     let source = window(
         &format!("'text', {{ title = 'No id' }}, {{ id = '../x' }}, {BUDGET}, {BUDGET}"),

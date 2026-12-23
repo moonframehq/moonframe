@@ -112,15 +112,9 @@ local function shown(props: Props, keep: Kept): Shown
 	return { open = open, closed = closed, front = front }
 end
 
--- Sent to the shell: the chat has an empty tab until one not `known` is listed.
+-- Tells the shell, which keeps whether the chat has an empty tab.
 local function blank(props: Props, open: boolean): { any }
-	local known: { [string]: boolean } = {}
-	for _, tab in if type(props.listed) == "table" then props.listed else {} do
-		if type(tab) == "table" and type(tab.id) == "string" then
-			known[tab.id] = true
-		end
-	end
-	return { { to = "parent", msg = { blank = { chat = props.chat, known = if open then known else nil } } } }
+	return { { to = "parent", msg = { blank = { chat = props.chat, open = open } } } }
 end
 
 local function hint(icon: any, title: string, about: string): Element

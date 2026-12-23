@@ -73,7 +73,7 @@ type State = {
 	-- The panel on the right shows, where there is room for it: until the
 	-- user says, when it has a tab.
 	panel: boolean?,
-	-- The chats with an empty tab in it, and the tabs each had as it opened.
+	-- The chats with an empty tab in it, and the tabs each has beside it.
 	blank: { [string]: { [string]: boolean } }?,
 	-- How often an agent asked for room, each once acted on by its size.
 	room: number?,
@@ -98,7 +98,7 @@ type State = {
 	ideas: { any }?,
 	-- Where each chat's views show, by chat and view: components/window-places
 	-- says.
-	placed: { [string]: { views: { any }, panes: { any }, out: { [string]: boolean } } },
+	placed: { [string]: { views: { any }, panes: { any }, tabs: { [string]: boolean }?, out: { [string]: boolean } } },
 	-- What a package last suggested sending, for the chat shown then.
 	suggested: { n: number, seat: number, text: string, by: string }?,
 }
@@ -179,16 +179,6 @@ local function records(app: any): { [string]: any }
 		by_id[chat.id] = chat
 	end
 	return by_id
-end
-
--- Whether a chat's empty tab is still so: no tab came since `known`.
-local function is_blank(known: { [string]: boolean }?, tabs: { any }): boolean
-	for _, tab in if known then tabs else {} do
-		if type(tab) == "table" and type(tab.id) == "string" and not (known :: any)[tab.id] then
-			return false
-		end
-	end
-	return known ~= nil
 end
 
 -- A chat's name: its session's, as in its record `live`, else how it began.
@@ -636,6 +626,14 @@ local function step(state: State, msg: any): (State?, { any }?)
 		end
 	elseif msg.placed then
 		state.placed = msg.placed
+		for chat, had in state.blank or {} do
+			local now: any = if msg.placed[chat] then msg.placed[chat].tabs else {}
+			for tab in now do
+				-- A new one takes the empty one's place, for good.
+				now = if had[tab] then now else nil
+			end
+			(state.blank :: any)[chat] = now
+		end
 	elseif msg.place then
 		return state, { { to = PLACES, msg = msg } }
 	elseif msg.msg == "place-window" or msg.msg == "place-beside" then
@@ -681,7 +679,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 		end
 	elseif msg.blank then
 		local blank = state.blank or {}
-		blank[msg.blank.chat] = msg.blank.known
+		blank[msg.blank.chat] = if msg.blank.open then (state.placed[msg.blank.chat] or {} :: any).tabs or {} else nil
 		state.blank = blank
 	elseif msg.panel ~= nil then
 		state.panel = msg.panel == true
@@ -887,7 +885,7 @@ return mod<<State>> {
 		local mac = app.window.platform == "macos" and not app.window.fullscreen
 		local title = if chat then title_of(live, chat) elseif copy then copy.title elseif opened then opened.name else nil
 
-		local blank = chat ~= nil and state.blank ~= nil and is_blank(state.blank[chat.chat], tabs)
+		local blank = chat ~= nil and state.blank ~= nil and state.blank[chat.chat] ~= nil
 		local talk = simple_chat { app = app, blank = blank and panel, launcher = launcher, room = "room", seat = n, window = chat and chat.window, locates = app.location ~= nil and app.location.available == true, chat = chat and chat.chat, started = { started = n }, link = "link", ideas = state.ideas, suggested = if state.suggested and state.suggested.seat == n then state.suggested else nil, saved = app.chat and app.chat.saved, seed = seed and { id = seed.id, name = seed.name, linked = opened ~= nil } or nil }
 		local working = live and live.view and live.view.status == "working"
 		-- What shows around the chat leaves it this wide.
