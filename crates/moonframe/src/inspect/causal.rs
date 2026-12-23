@@ -546,7 +546,9 @@ mod tests {
         fs::rename(plugin.join("main.luau"), mods.join("main.luau")).unwrap();
         let roots =
             moonframe_core::Roots::profile(shell, [plugin], None, None, dir.path().join("user"));
-        let ws = Workspace::open(roots, false);
+        let mut ws = Workspace::open(roots, false);
+        // An app with chats keeps them from plugins.
+        ws.set_host("chat", Data::map([("available", true.into())]));
         assert!(ws.slot("spy").is_some());
 
         let whole = (0., 0., 10., 10.);
