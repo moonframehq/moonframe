@@ -73,8 +73,16 @@ local function today(): any
 		ui.column { style = { gap = 8 }, part("phone", "Call the electrician", "Before noon"), part("footprints", "Tempo run, 8 km", "5:10 a kilometre"), part("plane", "Book the Kyoto hotel", "Price goes up on Friday"), part("book-open", "Read chapter 4", "Book club on Tuesday") })
 end
 
+-- `today` once its agent changed it.
+local function ticked(): any
+	return page("Today", "2 of 5 done", progress { value = 0.4, width = 500, height = 8 }, ticks {
+		{ "Call the electrician", "Before noon", true }, { "Tempo run, 8 km", "5:10 a kilometre", true }, { "Book the Kyoto hotel", "Price goes up on Friday" },
+		{ "Read chapter 4", "Book club on Tuesday" }, { "Pay the cabinet maker", "€280 left" },
+	})
+end
+
 local variants: { any } = {}
-for _, made in { { "list", list }, { "plan", plan }, { "calendar", calendar }, { "budget", budget }, { "packing", packing }, { "today", today } } :: { { any } } do
+for _, made in { { "list", list }, { "plan", plan }, { "calendar", calendar }, { "budget", budget }, { "packing", packing }, { "today", today }, { "ticked", ticked } } :: { { any } } do
 	table.insert(variants, { name = made[1], note = "A window", body = made[2]() })
 end
 return { ask = "windows for the frozen UI mockups", width = 560, height = 520, variants = variants }

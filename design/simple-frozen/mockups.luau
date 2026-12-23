@@ -1,4 +1,4 @@
--- Mockups for freezing a UI in Simple and going back to it. README.md says how
+-- Mockups for keeping a UI in Simple and going back to it. README.md says how
 -- to draw them. Each direction is a board of the same four moments, so they
 -- can be mixed: "C, with B3".
 local chat_box = use "chat-box"
@@ -9,7 +9,7 @@ local menu = use "menu"
 local segmented = use "segmented"
 local switch = use "switch"
 
--- Drawn from pictures.luau: a list, b plan, c calendar, d budget, e packing, f today.
+-- Drawn from pictures.luau: a list, b plan, c calendar, d budget, e packing, f today, g today changed.
 local PICTURES = "/private/tmp/simple-frozen/pictures"
 local ICE = "#2f93d1"
 local W, H, TALK = 900, 560, 340
@@ -33,7 +33,7 @@ end
 
 -- A headless render draws no picture from a file: it shows this colour there,
 -- which fill.py then replaces with the picture.
-local KEYS = { a = "#ff0014", b = "#ff0028", c = "#ff003c", d = "#ff0050", e = "#ff0064", f = "#ff0078" }
+local KEYS = { a = "#ff0014", b = "#ff0028", c = "#ff003c", d = "#ff0050", e = "#ff0064", f = "#ff0078", g = "#ff008c" }
 
 -- The picture `letter`, `width` wide and cut at `height`.
 local function picture(app: any, letter: string, width: number, height: number?): any
@@ -108,10 +108,10 @@ local function moment(number: string, title: string, detail: string, body: any):
 			ui.column { gap = "none", grow = true, ui.text { title, size = "large", weight = "semibold" }, ui.text { detail, tone = "muted", wrap = true } } },
 		body }
 end
-local function board(a: any, b: any, c: any?, d: any?): any
+local function board(a: any, b: any, c: any?, d: any?, e: any?, f: any?): any
 	seat = 0
 	return ui.column { style = { padding = 36, gap = 40, background = "secondary" },
-		ui.row { align = "start", style = { gap = 40 }, a, b }, c and ui.row { align = "start", style = { gap = 40 }, c, d } }
+		ui.row { align = "start", style = { gap = 40 }, a, b }, c and ui.row { align = "start", style = { gap = 40 }, c, d }, e and ui.row { align = "start", style = { gap = 40 }, e, f } }
 end
 local function chat_row(icon: string, title: string, kind: string, reply: string, extra: any?): any
 	return ui.column { class = "past-row", shrink = false, ui.row { align = "start", gap = "small", shrink = false,
@@ -171,41 +171,67 @@ local function versions(app: any): any
 					pick { { id = "new", label = "Use in a New Chat", icon = "square-pen" }, { id = "start", label = "Start Simple with This", icon = "house" }, "separator", { id = "name", label = "Rename…", icon = "pencil" }, { id = "thaw", label = "Unfreeze", icon = "sun" } } })))
 end
 
--- C: a shelf
+-- C: checkpoints, and a shelf of the saved ones. Not frozen: going back makes a
+-- version live again, and it goes on changing from there.
+local function mark(): any
+	return ui.icon { name = "bookmark", size = "small", tone = "accent" }
+end
 local function card(app: any, letter: string, name: string, detail: string, first: boolean?): any
-	return ui.column { width = 204, shrink = false, style = { gap = 6 }, thumb(app, letter, 204, 142, "frozen"),
-		ui.row { gap = "small", align = "center", shrink = false, flake(), ui.text { name, weight = "medium", truncate = true }, ui.spacer(), first and ui.icon { name = "house", size = "small", tone = "accent" } }, small(detail) }
+	return ui.column { width = 204, shrink = false, style = { gap = 6 }, thumb(app, letter, 204, 142),
+		ui.row { gap = "small", align = "center", shrink = false, ui.text { name, weight = "medium", truncate = true }, ui.spacer(), first and ui.icon { name = "house", size = "small", tone = "accent" } }, small(detail) }
+end
+-- A version in the bookmark's list: the words that made it, and when.
+local function version(app: any, letter: string, title: string, when: string, saved: boolean?, look: string?): any
+	return ui.row { align = "center", shrink = false, style = { gap = 10, padding = 6, radius = 9, background = if look then "secondary" else nil }, thumb(app, letter, 70, 48),
+		ui.column { grow = true, gap = "none", ui.text { title, truncate = true, weight = if saved then "medium" else nil }, small(when) },
+		saved and mark(), look and small(look) }
+end
+local function line(): any
+	return ui.row { height = 1, shrink = false, style = { background = "border" } }
+end
+local function heading(text: string): any
+	return ui.row { shrink = false, style = { padding = { 0, 6 } }, small(text) }
 end
 local function shelf(app: any): any
 	local function saved_pill(letter: string, name: string): any
 		return ui.row { shrink = false, hug = true, align = "center", style = { gap = 8, padding = { 4, 10, 4, 4 }, radius = 9, border = "all", border_color = "border" }, thumb(app, letter, 46, 32), ui.text { name, size = "small" } }
 	end
+	local function stage(title: string, letter: string, lit: boolean, rows: { any }, over: any): any
+		return window(W, H, bar(title, tools(tool("bookmark", lit))), ui.row { gap = "none", grow = true, picture(app, letter, 560), talk(rows, "Ask anything") }, over)
+	end
 	return board(
-		moment("C1", "Freeze: one button", "The snowflake in the bar saves the window as it is, with a name. The live window goes on; the saved one stays.",
-			window(W, H, bar("Half marathon", tools(tool("snowflake", true))), ui.row { gap = "none", grow = true, picture(app, "b", 560), talk(said(), "Ask anything") },
-				popover(300, { top = 44, right = 60 }, ui.row { align = "center", shrink = false, style = { gap = 10 }, thumb(app, "b", 84, 60, "frozen"), ui.column { gap = "none", ui.text { "Freeze this UI", weight = "semibold" }, small "Saved UIs, under ⌘Y" } },
-					field("c1", "Training plan"), switch { on = true, small = true, label = "Keep what I ticked and typed", msg = "x" },
-					ui.button { "Freeze", variant = "primary", icon = "snowflake", msg = "x" },
-					ui.row { align = "center", shrink = false, gap = "small", ui.icon { name = "history", size = "small", tone = "muted" }, small "Earlier versions of this window", ui.spacer(), small "2", ui.icon { name = "chevron-right", size = "small", tone = "muted" } }))),
-		moment("C2", "Browse: a gallery beside the chats", "Earlier Chats gets a second tab. Pictures, not titles, as you remember a UI by its look. The house marks the one Simple starts with.",
-			window(680, H, bar(segmented { small = true, selected = "uis", options = { { id = "chats", label = "Chats" }, { id = "uis", label = "Saved UIs", icon = "snowflake" } } }, tools(nil, true)),
+		moment("C1", "Save: name a version you like", "The bookmark saves the window as it is now, with what you ticked and typed. The chat goes on.",
+			stage("Half marathon", "b", true, said(),
+				popover(310, { top = 44, right = 60 }, ui.row { align = "center", shrink = false, style = { gap = 10 }, thumb(app, "b", 84, 60), ui.column { gap = "none", ui.text { "Save this UI", weight = "semibold" }, small "Find it in Saved UIs, ⌘Y" } },
+					field("c1", "Training plan"), ui.button { "Save", variant = "primary", icon = "bookmark", msg = "x" },
+					line(), heading "Earlier versions", version(app, "a", "Plan my half marathon", "Mon 9:12")))),
+		moment("C2", "Go back: pick an earlier version", "Simple keeps a version at each change by itself, named by what you asked. Saved ones have a bookmark.",
+			stage("Half marathon", "c", true, moved_on(),
+				popover(330, { top = 44, right = 60 }, ui.button { "Save This UI…", variant = "outline", icon = "bookmark", msg = "x" }, line(), heading "Versions of this window",
+					version(app, "c", "Make it a calendar", "Today 10:40", false, "Now"), version(app, "b", "Training plan", "Tue 18:02", true), version(app, "a", "Plan my half marathon", "Mon 9:12")))),
+		moment("C3", "After: it is live again", "One click, no question. The agent changes it from here; the calendar is now an earlier version, one Undo away.",
+			stage("Half marathon", "b", false, { chat_markdown { text = "The window is a calendar now, with every run on its day." }, ui.row { align = "center", shrink = false, gap = "small", ui.icon { name = "undo-2", size = "small", tone = "muted" }, small "You went back to Training plan" }, chat_prompt { text = "Add my heart rate to the chart." } },
+				ui.row { float = { bottom = 14, left = 14 }, hug = true, align = "center", style = { background = "card", border = "all", border_color = "border", radius = 999, padding = { 6, 14 }, gap = 10, shadow = "0 4px 16px #0000001f" }, ui.text { "Back to Training plan", size = "small" }, ui.text { "Undo", size = "small", weight = "medium", style = { color = "accent" } } })),
+		moment("C4", "Update: the saved one waits for you", "Your window has moved on, so the bookmark gets a dot. The saved UI stays as it was until you press Update.",
+			window(W, H, bar("My day", tools(ui.row { hug = true, tool("bookmark", true), ui.row { width = 8, height = 8, float = { top = 3, right = 3 }, style = { background = "warning", radius = 4 } } })),
+				ui.row { gap = "none", grow = true, picture(app, "g", 560), talk({ chat_prompt { text = "Let me tick things off." }, chat_markdown { text = "Each one has a box now, with your progress on top." } }, "Ask anything") },
+				popover(330, { top = 44, right = 60 }, ui.column { gap = "none", shrink = false, ui.text { "Today has changed", weight = "semibold" }, small "Since you saved it on Monday" },
+					ui.row { align = "center", justify = "between", shrink = false, ui.column { width = 136, style = { gap = 4 }, thumb(app, "f", 136, 92), small "Saved" }, ui.icon { name = "arrow-right", size = "small", tone = "muted" }, ui.column { width = 136, style = { gap = 4 }, thumb(app, "g", 136, 92, "on"), small "Now" } },
+					ui.button { "Update Saved UI", variant = "primary", msg = "x" }, ui.row { shrink = false, gap = "small", button "Save as New…", ui.spacer(), button "Go Back to Saved" }))),
+		moment("C5", "Browse: Saved UIs beside the chats", "A second tab in Earlier Chats, with pictures. The house marks the one Simple starts with.",
+			window(680, H, bar(segmented { small = true, selected = "uis", options = { { id = "chats", label = "Chats" }, { id = "uis", label = "Saved UIs", icon = "bookmark" } } }, tools(nil, true)),
 				ui.column { grow = true, style = { padding = { 18, 18 }, gap = 20 },
-					ui.row { align = "start", shrink = false, style = { gap = 16 }, card(app, "f", "Today", "Used 12 times", true), card(app, "b", "Training plan", "From Half marathon"), card(app, "d", "Budget", "From Kitchen renovation") },
+					ui.row { align = "start", shrink = false, style = { gap = 16 }, card(app, "f", "Today", "From My day", true), card(app, "b", "Training plan", "From Half marathon"), card(app, "d", "Budget", "From Kitchen renovation") },
 					ui.row { align = "start", shrink = false, style = { gap = 16 }, card(app, "e", "Packing list", "From Kyoto in April"), card(app, "c", "Run calendar", "From Half marathon") } }, search "Search saved UIs")),
-		moment("C3", "Go back: a frozen window is blue", "It opens in its chat, under a blue line. Look and leave, or go back to it: the calendar is saved first, so going back can't lose it.",
-			window(W, H, bar("Half marathon", tools(tool "snowflake")),
-				ui.row { gap = "none", grow = true, ui.column { width = 560, shrink = false, gap = "none", ice("Training plan", "Frozen 21 Dec", button "Back to Live", button("Go Back to This", "primary")), picture(app, "b", 560, 480),
-					ui.row { float = { bottom = 14, left = 14 }, hug = true, align = "center", style = { background = "card", border = "all", border_color = "border", radius = 999, padding = { 5, 12, 5, 6 }, gap = 8, shadow = "0 4px 16px #0000001f" }, thumb(app, "c", 40, 28), small("Live now: the calendar. Kept if you go back.") } },
-					talk(moved_on(), "Ask anything") })),
-		moment("C4", "Reuse: start from one, or start with one", "A new chat offers saved UIs over the box; the agent gets a copy and fits it to what you ask. One menu sets what Simple opens on.",
+		moment("C6", "Reuse: start from one, or start with one", "A new chat gets its own copy, which the agent fits to what you ask. One menu sets what Simple opens on.",
 			ui.row { align = "start", style = { gap = 24 },
 				window(600, 250, bar("", tools()), ui.column { grow = true, justify = "end", style = { padding = { 14, 18, 18, 18 }, gap = 14 },
 					ui.text { "What's the idea?", size = "title", weight = "semibold" },
 					ui.row { align = "center", shrink = false, gap = "small", saved_pill("b", "Training plan"), saved_pill("d", "Budget"), saved_pill("e", "Packing list"), tool "ellipsis" },
 					chat_box { typed = true, settings = { small "Claude", small "  Ask First" }, field = ui.row { grow = true, align = "center", gap = "small",
-						ui.row { hug = true, shrink = false, align = "center", style = { background = `{ICE}22`, radius = 7, padding = { 3, 8 }, gap = 5 }, flake(), ui.text { "Budget", size = "small", weight = "medium" }, ui.icon { name = "x", size = "small", tone = "muted" } }, ui.text "for our wedding, €20,000" } } }),
+						ui.row { hug = true, shrink = false, align = "center", style = { background = "accent/12", radius = 7, padding = { 3, 8 }, gap = 5 }, mark(), ui.text { "Budget", size = "small", weight = "medium" }, ui.icon { name = "x", size = "small", tone = "muted" } }, ui.text "for our wedding, €20,000" } } }),
 				ui.column { width = 262, shrink = false, style = { background = "card", border = "all", border_color = "border", radius = 11, shadow = "0 10px 30px #0000002e" },
-					pick { { heading = "When Simple opens" }, { id = "last", label = "Where I left off" }, { id = "new", label = "A new chat" }, "separator", { heading = "A saved UI" }, { id = "today", label = "Today", icon = "snowflake", checked = true }, { id = "plan", label = "Training plan", icon = "snowflake" }, { id = "more", label = "All saved UIs…" } } } }))
+					pick { { heading = "When Simple opens" }, { id = "last", label = "Where I left off" }, { id = "new", label = "A new chat" }, "separator", { heading = "A saved UI" }, { id = "today", label = "Today", icon = "bookmark", checked = true }, { id = "plan", label = "Training plan", icon = "bookmark" }, { id = "more", label = "All saved UIs…" } } } }))
 end
 
 -- D: little apps
@@ -239,12 +265,12 @@ local function apps(app: any): any
 end
 
 return {
-	ask = "freezing a UI in Simple and going back to it",
+	ask = "keeping a UI in Simple and going back to it",
 	width = 1912,
 	variants = {
 		{ name = "Now", note = "Simple today, to compare.", body = now },
 		{ name = "Versions", note = "Every change is kept in a strip; freezing names one. Nothing is lost, but the strip takes room and saved UIs stay buried in chats.", body = versions },
-		{ name = "Shelf", note = "A snowflake saves the UI to a gallery beside the chats. One new button and one new tab; you must remember to freeze.", body = shelf },
+		{ name = "Checkpoints and saved UIs", height = 2020, note = "Picked. Simple keeps a version at each change; a bookmark puts one in a gallery, where it stays as saved until you update it.", body = shelf },
 		{ name = "Little apps", note = "A frozen UI becomes an app without its chat, on a home screen. The boldest; Simple stops opening as a small launcher.", body = apps },
 	},
 }

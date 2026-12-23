@@ -1,4 +1,4 @@
-# Mockups: freezing a UI in Simple
+# Mockups: keeping a UI in Simple
 
 `pictures.luau` draws the sample windows, `mockups.luau` the ideas with those
 pictures in them. Draw the pictures first, with Simple's look:

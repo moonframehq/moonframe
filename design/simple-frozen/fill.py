@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
-KEYS = {"a": 20, "b": 40, "c": 60, "d": 80, "e": 100, "f": 120}
+KEYS = {"a": 20, "b": 40, "c": 60, "d": 80, "e": 100, "f": 120, "g": 140}
 pictures, page = map(Path, sys.argv[1:3])
 for shot in sorted(page.glob("*.png")):
     pixels = np.asarray(Image.open(shot).convert("RGB")).astype(np.float32)
