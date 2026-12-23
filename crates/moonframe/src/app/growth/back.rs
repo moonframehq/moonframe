@@ -54,8 +54,9 @@ pub(super) fn grew(
 }
 
 /// The size to give `window` back, at `now` or on its way to `under_way`:
-/// None when it has not grown, or was resized since. Asked once: the room
-/// is given back.
+/// None when it has not grown, or was resized since. The size before stays
+/// kept, now as where the window goes, so a grow that stops it on the way
+/// back still knows it.
 pub(super) fn taken(
     window: WindowId,
     now: (f32, f32),
@@ -63,8 +64,13 @@ pub(super) fn taken(
 ) -> Option<(f32, f32)> {
     TAKEN.with_borrow_mut(|taken| {
         let index = taken.iter().position(|(id, _)| *id == window)?;
-        let (_, kept) = taken.remove(index);
-        near(kept.end, under_way.unwrap_or(now)).then_some(kept.before)
+        let kept = &mut taken[index].1;
+        if !near(kept.end, under_way.unwrap_or(now)) {
+            taken.remove(index);
+            return None;
+        }
+        kept.end = kept.before;
+        Some(kept.before)
     })
 }
 
@@ -82,11 +88,25 @@ mod tests {
         // Another grow on the way there joins it.
         grew(window, (680.0, 300.0), (1180.0, 760.0), Some(CHAT));
         assert_eq!(taken(window, (1180.0, 760.0), None), Some(LAUNCHER));
-        // Once.
-        assert_eq!(taken(window, (1180.0, 760.0), None), None);
+        // Back there, it has nothing more to give.
+        assert_eq!(taken(window, LAUNCHER, None), Some(LAUNCHER));
         // Before its grow is over, too.
         grew(window, LAUNCHER, CHAT, None);
         assert_eq!(taken(window, (680.0, 210.0), Some(CHAT)), Some(LAUNCHER));
+    }
+
+    #[test]
+    fn a_grow_that_stops_the_way_back_keeps_the_size_before() {
+        let window = WindowId::from(23);
+        grew(window, LAUNCHER, CHAT, None);
+        assert_eq!(taken(window, CHAT, None), Some(LAUNCHER));
+        // Grown again before the shrink's first step: the window is still
+        // as large as asked.
+        grew(window, CHAT, CHAT, Some(LAUNCHER));
+        assert_eq!(taken(window, CHAT, None), Some(LAUNCHER));
+        // Grown again halfway back.
+        grew(window, (680.0, 300.0), CHAT, Some(LAUNCHER));
+        assert_eq!(taken(window, (680.0, 400.0), Some(CHAT)), Some(LAUNCHER));
     }
 
     #[test]

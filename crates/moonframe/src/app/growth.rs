@@ -162,12 +162,14 @@ pub(super) fn grow_within(
     let Some(to) = take_over(id, to, shrinks, &finished) else {
         return;
     };
+    if !shrinks {
+        // Even at the size already: one that stops a way back keeps the
+        // size to go back to.
+        back::grew(id, from, to, earlier);
+    }
     if to == from {
         finished.set(true);
         return;
-    }
-    if !shrinks {
-        back::grew(id, from, to, earlier);
     }
     let duration = if motion::is_reduced() {
         Duration::ZERO

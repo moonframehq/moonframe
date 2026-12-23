@@ -81,14 +81,24 @@ pub(crate) fn plain(text: &str, max: usize) -> Option<String> {
 fn unmarked(line: &str) -> &str {
     let mut line = line;
     loop {
-        let rest = line.trim_start_matches('#').trim_start_matches('>');
+        // A mark is one only before a space: `#tag` and `3.14` stay.
+        let marked = |rest: &'_ str| rest.is_empty() || rest.starts_with(' ');
+        let hashes = line.trim_start_matches('#');
+        let rest = if marked(hashes) {
+            hashes
+        } else {
+            line
+        };
+        let rest = rest.trim_start_matches('>');
         let rest = ["- ", "* ", "+ "]
             .iter()
             .find_map(|mark| rest.strip_prefix(mark))
             .unwrap_or(rest);
         let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-        let rest = if digits > 0 && matches!(rest[digits..].chars().next(), Some('.' | ')')) {
-            &rest[digits + 1..]
+        let after = rest.get(digits + 1..).unwrap_or("");
+        let numbered = digits > 0 && matches!(rest[digits..].chars().next(), Some('.' | ')'));
+        let rest = if numbered && marked(after) {
+            after
         } else {
             rest
         };
@@ -112,11 +122,13 @@ fn inline(line: &str, out: &mut String, max: usize) {
         let after = &rest[c.len_utf8()..];
         rest = after;
         match c {
-            '\\' => {
-                if let Some(escaped) = after.chars().next() {
+            // Only Markdown's escapes: `C:\new` keeps its backslash.
+            '\\' => match after.chars().next() {
+                Some(escaped) if escaped.is_ascii_punctuation() => {
                     out.push(escaped);
-                    rest = &after[escaped.len_utf8()..];
-                }
+                    rest = &after[1..];
+                },
+                _ => out.push(c),
             },
             '`' | '*' => {},
             '~' if after.starts_with('~') => rest = &after[1..],

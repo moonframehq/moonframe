@@ -623,6 +623,13 @@ fn a_chat_list_reads_the_opening_of_the_last_answer() {
         view.reply.as_deref(),
         Some("Hello there, see the docs or a map. keep my_var and *stars* old new")
     );
+    // Only marks before a space are marks, and only Markdown's escapes.
+    let literal = "3.14 is pi\n#tag at C:\\new\\table and \\d, \\";
+    let view = prepare(&transcript(vec![agent(literal)]), &Limits::FULL);
+    assert_eq!(
+        view.reply.as_deref(),
+        Some("3.14 is pi #tag at C:\\new\\table and \\d, \\")
+    );
     // The newest answer, even when only code is in it: never an older one.
     let code = prepare(
         &transcript(vec![agent("Older prose."), agent("```\nls\n```")]),
