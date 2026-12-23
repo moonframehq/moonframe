@@ -449,7 +449,7 @@ impl Moonframe {
                 eprintln!("{name} app: profiles go in the user's folder; drop --no-user");
                 return ExitCode::from(2);
             };
-            return profiles::run(user, words);
+            return profiles::run(user, &folders.shipped(), words);
         }
         if let (Some(profile), Some(user), None) =
             (&folders.profile, &folders.user, &folders.bundled)

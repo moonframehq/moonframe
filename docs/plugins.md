@@ -102,9 +102,11 @@ To use a picture of your own instead, put `icon.svg` or `icon.png` at the root
 of the repository; the SVG is used if both are there. Make it square, up to
 16 KB:
 
-- **SVG**: at least 64 wide, with a `viewBox`. It may not use `<image>`,
-  `<use>`, `<style>`, `<script>`, `<filter>` or `<foreignObject>`, nor link to
-  anything outside it.
+- **SVG**: at least 64 wide, with a `viewBox`. It may hold shapes
+  (`<path>`, `<rect>`, `<circle>`, `<ellipse>`, `<line>`, `<polygon>`,
+  `<polyline>`) in `<g>`, up to 16 deep, and gradients. Nothing else:
+  no `<use>`, `<mask>`, `<clipPath>`, `<pattern>`, `<image>`, `<style>` or
+  filter, nor a link to anything outside it.
 - **PNG**: 128 by 128 is plenty; 1024 at most.
 
 ## What a review looks at

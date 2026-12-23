@@ -30,7 +30,7 @@ mod source;
 // keep-sorted end
 
 pub use {
-    cli::{approve, run, update as print_update},
+    cli::{all_mods, approve, run, update as print_update},
     contents::Contents,
     create::git_init,
     install::{install, installed, link, link_shipped},
@@ -331,8 +331,11 @@ const GATE_KEYS: &[&str] = &[
     "editors",
     "files",
     "folders",
+    "openers",
+    "owners",
     "readers",
     "recorders",
+    "runners",
     "starters",
     "within",
     "writers",
@@ -399,12 +402,18 @@ const GATED: &[(&str, &str, &[&str])] = &[
 /// [`GATE_KEYS`] (and `[http] grants`) found in the user's or installed
 /// packages' `providers/*` manifests, enabled or not (one can be enabled without asking). Which layer
 /// wins depends on what is installed, so all of them count.
-pub fn writers(user: &Path) -> Vec<String> {
+///
+/// `shipped` are the folders of the app that packages in `user` go over, not
+/// in `user` themselves ([`shipped`](crate::paths::Folders::shipped)): their
+/// providers trust mods too, and leaving them out lets a package take one's
+/// place unasked.
+pub fn writers_over(user: &Path, shipped: &[PathBuf]) -> Vec<String> {
     let mut manifests: Vec<(String, &[&str])> = GATED
         .iter()
         .map(|(_, text, keys)| ((*text).to_owned(), *keys))
         .collect();
     let mut folders = vec![user.to_owned()];
+    folders.extend_from_slice(shipped);
     if let Ok(list) = List::read(user) {
         folders.extend(
             list.package
@@ -462,6 +471,15 @@ pub fn writers(user: &Path) -> Vec<String> {
     writers
 }
 
+/// [`writers_over`] with the compiled-in providers alone.
+#[cfg(test)]
+fn writers(user: &Path) -> Vec<String> {
+    writers_over(user, &[])
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod gate_tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;
