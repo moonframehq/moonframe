@@ -108,7 +108,7 @@ end
 -- The prompts a chat's agent is at or has waiting.
 local function prompts(view: any): { string }
 	local out: { string } = {}
-	for _, queued in (view and view.queued) or {} do
+	for _, queued in (view and view.queue) or {} do
 		table.insert(out, queued.text)
 	end
 	local rows = (view and view.status == "working" and view.rows) or {}

@@ -42,7 +42,7 @@ fn chat_on(ws: &mut Workspace, doing: &str, newest: &str, last: &str, waiting: &
             Data::List(vec![text(last), Data::map([("type", "answer".into())])]),
         ),
         (
-            "queued",
+            "queue",
             Data::List(waiting.iter().map(|waits| text(waits)).collect()),
         ),
     ]);
