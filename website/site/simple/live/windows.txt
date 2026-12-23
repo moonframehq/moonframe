@@ -1,0 +1,2358 @@
+-- Moonframe's `ui`, `use`, `component` and `mod` for the page: enough of the
+-- app's own (crates/moonframe-core/src/prelude.luau) to run its components
+-- and Simple's windows as they are. It runs in Sheprd's web Luau VM, whose
+-- own elements are not Moonframe's, so a drawn tree leaves as JSON in the
+-- data of a `send`.
+
+local ui: any = {}
+local function element(kind: string, primary: string?)
+	ui[kind] = function(props: any)
+		if type(props) == "string" and primary then
+			props = { [primary] = props }
+		end
+		props = props or {}
+		if primary and props[1] ~= nil and props[primary] == nil then
+			props[primary] = props[1]
+			props[1] = nil
+		end
+		props.type = kind
+		return props
+	end
+end
+for _, kind in { "row", "column", "divider", "spacer", "input", "line" } do
+	element(kind)
+end
+element("text", "text")
+element("icon", "name")
+element("button", "label")
+
+local FILES: { [string]: () -> any } = {}
+local WINDOWS: { [string]: () -> any } = {}
+local STYLES: { [string]: any } = {}
+local loaded: { [string]: any } = {}
+
+local function component(definition: any)
+	return definition
+end
+
+local function mod(definition: any)
+	return definition
+end
+
+local function use(name: string)
+	if not loaded[name] then
+		local definition = (FILES[name] or error(`no component {name}`))()
+		for rule, look in definition.styles or {} do
+			STYLES[rule] = look
+		end
+		loaded[name] = function(props: any)
+			return definition.build(props or {})
+		end
+	end
+	return loaded[name]
+end
+
+local ESCAPES = { ['"'] = '\\"', ["\\"] = "\\\\", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }
+
+-- `value` as JSON, in pieces the VM lets out: at most 4096 bytes each.
+local function json(value: any): { string }
+	local pieces: { string }, now: { string }, size = {}, {}, 0
+	local function put(text: string)
+		if size + #text > 4000 then
+			table.insert(pieces, table.concat(now))
+			now, size = {}, 0
+		end
+		table.insert(now, text)
+		size += #text
+	end
+	local write
+	local function entries(item: any)
+		-- A child left out (`cond and ui.text`) is a hole or a boolean.
+		local last = 0
+		for key in item do
+			if type(key) == "number" then
+				last = math.max(last, key)
+			end
+		end
+		local first = true
+		put("[")
+		for index = 1, last do
+			local child = item[index]
+			if child ~= nil and type(child) ~= "boolean" then
+				if not first then
+					put(",")
+				end
+				first = false
+				write(child)
+			end
+		end
+		put("]")
+	end
+	function write(item: any)
+		local kind = type(item)
+		if kind == "string" then
+			put('"' .. string.gsub(item, '[%c"\\]', ESCAPES) .. '"')
+		elseif kind == "table" and item.type == nil and #item > 0 then
+			entries(item)
+		elseif kind == "table" then
+			put("{")
+			local first = true
+			for key, field in item do
+				if type(key) == "string" then
+					if not first then
+						put(",")
+					end
+					first = false
+					write(key)
+					put(":")
+					write(field)
+				end
+			end
+			if item.type ~= nil then
+				put(if first then '"c":' else ',"c":')
+				entries(item)
+			end
+			put("}")
+		else
+			put(tostring(item))
+		end
+	end
+	write(value)
+	table.insert(pieces, table.concat(now))
+	return pieces
+end
+FILES["avatar"] = function()
+-- A rounded square (or circle) holding a name's initial, on one of six
+-- colours picked from the name, so the same name always gets the same
+-- colour. An optional status dot sits on its corner.
+
+type Props = {
+	name: string?,
+	initial: string?,
+	letters: number?,
+	size: string?,
+	shape: string?,
+	color: string?,
+	status: string?,
+	src: string?,
+	tooltip: string?,
+}
+
+-- A six-colour space palette: teal, orange, blue, violet, green, pink.
+local PALETTE = { "#22a99a", "#e3814f", "#5b8def", "#8b7cf6", "#3fae6a", "#d9649a" }
+
+-- Side length in pixels and text size, by size name.
+local SIZES: { [string]: { side: number, text: string } } = {
+	small = { side = 18, text = "small" },
+	normal = { side = 24, text = "small" },
+	large = { side = 32, text = "normal" },
+	xlarge = { side = 44, text = "large" },
+}
+
+-- A small, stable string hash (djb2), so a name keeps its colour.
+local function hash(text: string): number
+	local value = 5381
+	for index = 1, #text do
+		value = (value * 33 + string.byte(text, index)) % 2147483647
+	end
+	return value
+end
+
+-- The first letter or digit of each of the name's first `count` words
+-- ("Alex Kim" gives "AK" for 2), whole: `%w` knows only ASCII, so any other
+-- character (É, 李) counts as a letter too.
+local function initial(name: string, count: number): string
+	local letters = {}
+	for word in string.gmatch(name, "[^%s]+") do
+		for letter in string.gmatch(word, utf8.charpattern) do
+			if #letter > 1 or string.match(letter, "%w") then
+				table.insert(letters, string.upper(letter))
+				break
+			end
+		end
+		if #letters >= count then
+			break
+		end
+	end
+	return if #letters > 0 then table.concat(letters) else "?"
+end
+
+return component {
+	title = "Avatar",
+	category = "Data",
+	icon = "circle-user",
+	description = "A name's initial on a colour picked from the name (six-colour palette), square or round, with an optional agent status or chat presence dot on its corner.",
+	when = "Stand for a person, space, project or agent by its name: comment authors, chat members, workspace switchers, people lists. Use `comment-card` for an authored message (it draws one), `status-dot` for a state alone.",
+	props = {
+		["name"] = "the name the initial and colour come from",
+		["initial"] = "letters to show instead of the name's first letter",
+		["letters"] = "how many initials to take from the name's words: 1 (default) or 2 (\"Alex Kim\" shows AK)",
+		["size"] = "small | normal | large | xlarge (18, 24, 32, 44 px)",
+		["shape"] = "square (rounded, default) | circle",
+		["color"] = "a colour instead of the one picked from the name",
+		["status"] = "agent state (working | blocked | done | idle | unknown) or chat presence (online | away | dnd | offline): a status dot on the corner",
+		["src"] = "an image file (relative to the mod's folder, `~/...` or absolute; not a URL: a provider downloads it to ~/.cache/moonframe/images) shown instead of the initial; a missing file leaves the coloured tile",
+		["tooltip"] = "text under the pointer (default the name)",
+	},
+	styles = {
+		[".avatar"] = { radius = 6, color = "#ffffff", weight = "bold" },
+		[".avatar-circle"] = { radius = 999 },
+		[".avatar-image"] = { radius = 6 },
+		[".avatar-image-circle"] = { radius = 999 },
+		[".avatar-status"] = { radius = 999, border = "all", border_color = "background" },
+		[".avatar-status-working"] = { background = "warning" },
+		[".avatar-status-blocked"] = { background = "danger" },
+		[".avatar-status-done"] = { background = "success" },
+		[".avatar-status-idle"] = { background = "background", border_color = "success" },
+		[".avatar-status-unknown"] = { background = "muted-foreground" },
+		[".avatar-status-online"] = { background = "success" },
+		[".avatar-status-away"] = { background = "warning" },
+		[".avatar-status-dnd"] = { background = "danger" },
+		[".avatar-status-dnd-bar"] = { background = "background", radius = 999 },
+		[".avatar-status-offline"] = { background = "background", border_color = "muted-foreground" },
+	},
+	example = { name = "harbor-docs", size = "xlarge", status = "working" },
+
+	build = function(props: Props)
+		local name = props.name or "?"
+		local spec = SIZES[props.size or "normal"] or SIZES.normal
+		local side = spec.side
+		local color = props.color or PALETTE[hash(name) % #PALETTE + 1]
+		local classes = { "avatar" }
+		if props.shape == "circle" then
+			table.insert(classes, "avatar-circle")
+		end
+		-- The picture, when given, covers the tile; while it is missing the
+		-- tile's colour shows through.
+		local face = if props.src
+			then ui.image {
+				src = props.src,
+				width = side,
+				height = side,
+				fit = "cover",
+				class = if props.shape == "circle" then "avatar-image avatar-image-circle" else "avatar-image",
+			}
+			else ui.text { props.initial or initial(name, props.letters or 1), size = spec.text :: any }
+		-- The status dot floats over the bottom-right corner, ringed in the
+		-- background colour so it reads on any tile.
+		local dot = math.max(7, math.floor(side / 3.2))
+		return ui.row {
+			class = classes,
+			hug = true,
+			shrink = false,
+			width = side,
+			height = side,
+			align = "center",
+			justify = "center",
+			tooltip = props.tooltip or name,
+			style = { background = color },
+			face,
+			props.status and ui.row {
+				class = { "avatar-status", `avatar-status-{props.status}` },
+				width = dot,
+				height = dot,
+				align = "center",
+				justify = "center",
+				float = { right = -2, bottom = -2 },
+				props.status == "dnd" and ui.row {
+					class = "avatar-status-dnd-bar",
+					width = math.max(3, math.floor(dot * 0.5)),
+					height = if dot >= 10 then 2 else 1,
+				},
+			},
+		}
+	end,
+}
+
+end
+FILES["bar-chart"] = function()
+-- Vertical bars, one per bucket, each stacked from its series' values,
+-- with labels under them, an optional scale on the left and a legend.
+-- Series take a tone (accent, success, warning, danger, muted, or one of
+-- the chart's palette `c1`..`c6`) or a hex colour. With `ticks`, the
+-- scale labels each step and dashed gridlines run behind the bars; with
+-- `grow`, the buckets share the width they are given; a `dim` bucket (a
+-- period still running) is drawn faded. A bucket with `msg` sends it when
+-- its column is clicked (to `to`, if given): a day's bar opens that day.
+
+type Series = {
+	name: string,
+	tone: string?,
+	color: string?,
+}
+
+type Bucket = {
+	label: string?,
+	values: { number },
+	tooltip: string?,
+	dim: boolean?,
+	msg: any,
+}
+
+type Props = {
+	buckets: { Bucket },
+	series: { Series }?,
+	height: number?,
+	bar: number?,
+	gap: number?,
+	max: number?,
+	axis: boolean?,
+	legend: boolean?,
+	unit: string?,
+	every: number?,
+	slot: number?,
+	ticks: number?,
+	grid: boolean?,
+	grow: boolean?,
+	to: string?,
+}
+
+local TONES = {
+	accent = true,
+	success = true,
+	warning = true,
+	danger = true,
+	muted = true,
+	c1 = true,
+	c2 = true,
+	c3 = true,
+	c4 = true,
+	c5 = true,
+	c6 = true,
+}
+
+local function format(value: number, unit: string?): string
+	local text = if value >= 1000 then `{math.floor(value / 100 + 0.5) / 10}k` else tostring(math.floor(value + 0.5))
+	return text .. (unit or "")
+end
+
+return component {
+	title = "Bar Chart",
+	category = "Data",
+	icon = "chart-column",
+	description = "Vertical bars per bucket, stacked by series with toned colours, axis labels, an optional scale, and a legend.",
+	when = "Counts over time or per category: tokens per day, runs per hour, alerts per device, stacked by kind. For a tiny live trend in a status bar use `sparkline`; for one fraction use `meter`; for one headline number use `stat-tile`.",
+	props = {
+		["buckets"] = "list of { label, values = { one number per series }, tooltip, dim (drawn faded: a period still running), msg (sent when its column is clicked, such as { day = \"2026-12-01\" }) }",
+		["series"] = "list of { name, tone (accent|success|warning|danger|muted|c1..c6), color (hex) }; bottom of the stack first",
+		["height"] = "plot height in pixels (default 120)",
+		["bar"] = "bar width in pixels (default 18)",
+		["gap"] = "pixels between bucket slots (default 4)",
+		["slot"] = "pixels each bucket takes, bar plus room for its label (default 30)",
+		["max"] = "value at the top (default the largest stack)",
+		["axis"] = "show the top value and 0 on the left",
+		["unit"] = "suffix for the scale, e.g. \"k\" or \"%\"",
+		["legend"] = "false hides the legend",
+		["every"] = "label every Nth bucket (default 1)",
+		["ticks"] = "steps on the scale: labels from 0 to `max` at each step, with dashed gridlines (implies `axis`)",
+		["grid"] = "false hides the gridlines `ticks` draws",
+		["grow"] = "the buckets share the width given instead of taking `slot` pixels each",
+		["to"] = "mod a bucket's `msg` goes to, if not the drawing one",
+	},
+	styles = {
+		[".bar-chart"] = { gap = 8 },
+		[".bar-chart-plot"] = { border = "bottom", border_color = "border" },
+		[".bar-chart-bar"] = { radius = 2 },
+		[".bar-chart-dim"] = { opacity = 0.45 },
+		[".bar-chart-pick"] = { radius = 4 },
+		[".bar-chart-pick:hover"] = { background = "foreground/6" },
+		[".bar-chart-grid"] = { color = "muted-foreground/25" },
+		[".bar-chart-empty"] = { background = "muted-foreground/10", radius = 2 },
+		[".bar-chart-label"] = { size = "small", color = "muted-foreground" },
+		[".bar-chart-scale"] = { size = "small", color = "muted-foreground", font = "mono" },
+		[".bar-chart-legend"] = { gap = 14 },
+		[".bar-chart-key"] = { gap = 6 },
+		[".bar-chart-swatch"] = { radius = 2 },
+		[".bar-chart-accent"] = { background = "accent" },
+		[".bar-chart-success"] = { background = "success" },
+		[".bar-chart-warning"] = { background = "warning" },
+		[".bar-chart-danger"] = { background = "danger" },
+		[".bar-chart-muted"] = { background = "muted-foreground/50" },
+		[".bar-chart-c1"] = { background = "#5b8def" },
+		[".bar-chart-c2"] = { background = "#22a99a" },
+		[".bar-chart-c3"] = { background = "#e3814f" },
+		[".bar-chart-c4"] = { background = "#8b7cf6" },
+		[".bar-chart-c5"] = { background = "#3fae6a" },
+		[".bar-chart-c6"] = { background = "#d9649a" },
+	},
+	usage = [[local bar_chart = use "bar-chart"
+
+bar_chart {
+	axis = true, unit = "k", height = 120,
+	series = { { name = "Input", tone = "c1" }, { name = "Output", tone = "c4" }, { name = "Cache", tone = "muted" } },
+	buckets = {
+		{ label = "Mon", values = { 42, 18, 12 } },
+		{ label = "Tue", values = { 55, 22, 20 } },
+		-- ...
+	},
+}]],
+	example = {
+		height = 120,
+		axis = true,
+		unit = "k",
+		series = {
+			{ name = "Input", tone = "c1" },
+			{ name = "Output", tone = "c4" },
+			{ name = "Cache", tone = "muted" },
+		},
+		buckets = {
+			{ label = "Mon", values = { 42, 18, 12 } },
+			{ label = "Tue", values = { 55, 22, 20 } },
+			{ label = "Wed", values = { 31, 12, 9 } },
+			{ label = "Thu", values = { 68, 30, 26 } },
+			{ label = "Fri", values = { 74, 35, 31 } },
+			{ label = "Sat", values = { 12, 4, 3 } },
+			{ label = "Sun", values = { 8, 2, 2 } },
+		},
+	},
+
+	build = function(props: Props)
+		local series: { Series } = props.series or { { name = "Value", tone = "accent" } }
+		local height = props.height or 120
+		local bar = props.bar or 18
+		local gap = props.gap or 4
+		-- Each bucket takes a slot at least as wide as its label needs.
+		local slot = math.max(bar, props.slot or 30)
+		local every = props.every or 1
+
+		local max = props.max or 0
+		if not props.max then
+			for _, bucket in props.buckets do
+				-- Bars below zero draw as nothing, so they add nothing.
+				local total = 0
+				for _, value in bucket.values do
+					total += math.max(value, 0)
+				end
+				max = math.max(max, total)
+			end
+		end
+		-- Only an all-zero chart needs a scale made up: fractions keep
+		-- their own, so 0.2 to 0.4 fills the height.
+		if max <= 0 then
+			max = 1
+		end
+
+		local ticks = props.ticks
+		local function swatch(index: number, width: number, h: number, dim: boolean?)
+			local item = series[index] or {} :: any
+			local tone = item.tone or "accent"
+			local class = { "bar-chart-bar", if TONES[tone] then `bar-chart-{tone}` else "bar-chart-accent" }
+			if dim then
+				table.insert(class, "bar-chart-dim")
+			end
+			return ui.row {
+				class = class,
+				width = width,
+				height = h,
+				style = if item.color then { background = item.color } else nil,
+			}
+		end
+
+		local columns: { Element } = {}
+		for index, bucket in props.buckets do
+			-- Top of the stack first: the column draws downwards.
+			local pieces = {}
+			local total = 0
+			for s = #bucket.values, 1, -1 do
+				local value = math.max(0, bucket.values[s] or 0)
+				total += value
+				local h = math.floor(value / max * height + 0.5)
+				if h > 0 then
+					table.insert(pieces, swatch(s, bar, h, bucket.dim))
+				end
+			end
+			if #pieces == 0 then
+				pieces[1] = ui.row { class = "bar-chart-empty", width = bar, height = 2 }
+			end
+			local tip = bucket.tooltip
+			if tip == nil then
+				tip = `{bucket.label or ""} {format(total, props.unit)}`
+			end
+			columns[index] = ui.row {
+				class = if bucket.msg ~= nil then "bar-chart-pick" else nil,
+				width = if props.grow then nil else slot,
+				grow = props.grow,
+				height = height,
+				justify = "center",
+				align = "end",
+				tooltip = tip,
+				msg = bucket.msg,
+				to = if bucket.msg ~= nil then props.to else nil,
+				ui.column {
+					width = bar,
+					gap = "none",
+					justify = "end",
+					style = { gap = 1 },
+					table.unpack(pieces),
+				},
+			}
+		end
+
+		local labels = {}
+		local labelled = false
+		for index, bucket in props.buckets do
+			local shown = bucket.label and (index - 1) % every == 0
+			labelled = labelled or shown == true
+			labels[index] = ui.row {
+				width = if props.grow then nil else slot,
+				grow = props.grow,
+				justify = "center",
+				shown and ui.text { bucket.label :: string, class = "bar-chart-label", wrap = false },
+			}
+		end
+
+		-- Gridlines: one-pixel rows spread from the top to the bottom, each
+		-- holding a dashed line, floated behind the bars.
+		local grid = nil
+		local steps: { Element } = {}
+		if ticks and ticks > 0 then
+			local lines: { Element } = {}
+			for step = ticks, 0, -1 do
+				table.insert(steps, ui.row {
+					height = 1,
+					align = "center",
+					justify = "end",
+					ui.text { format(max * step / ticks, props.unit), class = "bar-chart-scale", wrap = false },
+				})
+				table.insert(lines, ui.column {
+					height = 1,
+					justify = "center",
+					ui.line { points = { 0, 0 }, dashed = true, stroke = 1, height = 1, class = "bar-chart-grid" },
+				})
+			end
+			if props.grid ~= false then
+				grid = ui.column { float = "fill", justify = "between", gap = "none", table.unpack(lines) }
+			end
+		end
+
+		local plot = ui.row {
+			class = "bar-chart-plot",
+			align = "end",
+			height = height,
+			style = { gap = gap },
+			grid,
+			table.unpack(columns),
+		}
+		local scale = if #steps > 0
+			then ui.column {
+				height = height,
+				justify = "between",
+				shrink = false,
+				style = { padding = { 0, 2, 0, 0 } },
+				table.unpack(steps),
+			}
+			elseif props.axis
+			then ui.column {
+				height = height,
+				justify = "between",
+				align = "end",
+				ui.text { format(max, props.unit), class = "bar-chart-scale" },
+				ui.text { "0", class = "bar-chart-scale" },
+			}
+			else nil
+
+		local keys = {}
+		if props.legend ~= false and #series > 1 then
+			for index, item in series do
+				keys[index] = ui.row {
+					class = "bar-chart-key",
+					align = "center",
+					swatch(index, 8, 8),
+					ui.text { item.name, class = "bar-chart-label" },
+				}
+			end
+		end
+
+		return ui.row {
+			grow = props.grow,
+			ui.column {
+				class = "bar-chart",
+				grow = props.grow,
+				ui.row {
+					gap = if #steps > 0 then "normal" else "small",
+					scale,
+					ui.column {
+						gap = "small",
+						grow = props.grow,
+						plot,
+						labelled and ui.row { style = { gap = gap }, table.unpack(labels) },
+					},
+				},
+				#keys > 0 and ui.row { class = "bar-chart-legend", wrap = true, table.unpack(keys) },
+			},
+		}
+	end,
+}
+
+end
+FILES["board-card"] = function()
+-- A card on a board: a title with a small badge (a percentage, a status),
+-- a muted line under it, then a figure, a date and the owner's initials at
+-- the bottom. A tone outlines it (at risk). Clicks and right-clicks send
+-- messages, for opening it or a menu of moves; with `carry` it can be
+-- dragged to another column or place.
+
+local avatar = use "avatar"
+
+type Props = {
+	title: string,
+	subtitle: string?,
+	badge: string?,
+	badge_tone: string?,
+	amount: string?,
+	date: string?,
+	owner: string?,
+	owner_color: string?,
+	tone: string?,
+	msg: any,
+	context: any,
+	to: string?,
+	selected: boolean?,
+	labels: { any }?,
+	key: string?,
+	carry: any,
+	accept: any,
+}
+
+local TONES: { [string]: string } = { danger = "danger", warning = "warning", success = "success", accent = "accent" }
+
+return component {
+	title = "Board Card",
+	category = "Lists",
+	icon = "square",
+	description = "A kanban card: title with a badge, a muted line, then an amount, a date and the owner's initials; a tone outlines it.",
+	when = "Items in a `kanban-column`: deals, tickets, tasks, candidates. For a row in a list use `task-row` or `list`; for a pull request use `pr-row`.",
+	props = {
+		["title"] = "what it is (a company, a ticket's title)",
+		["subtitle"] = "a muted line under it",
+		["badge"] = "a small label on the right (\"30%\", \"Won\", \"At risk\")",
+		["badge_tone"] = "the badge's tone: success, danger, warning or muted (default)",
+		["amount"] = "the figure at the bottom left",
+		["date"] = "a date beside it",
+		["owner"] = "the owner's initials, in a round avatar",
+		["owner_color"] = "the avatar's colour",
+		["tone"] = "outline it: danger (at risk), warning, success",
+		["msg"] = "message a click sends",
+		["context"] = "message a right-click sends (a menu of moves)",
+		["to"] = "mod to send them to, if not the drawing one",
+		["selected"] = "highlight it",
+		["labels"] = "small coloured labels over the title: { label, color? }",
+		["key"] = "a short mono id at the bottom left (\"WEB-112\"), before the amount",
+		["carry"] = "data the card carries when dragged to a column or card with `accept`",
+		["accept"] = "message sent as a carried card moves over this one and is dropped on it, with `phase`, `carry` and `y` (above or below its middle) added",
+	},
+	styles = {
+		[".board-card"] = { background = "background", radius = 10, padding = { 10, 12 }, gap = 4, border = true, border_color = "border", shadow = "0 1px 2px #0000000a" },
+		[".board-card:hover"] = { border_color = "muted-foreground/40" },
+		[".board-card:selected"] = { border_color = "accent" },
+		[".board-card-title"] = { weight = "medium" },
+		[".board-card-sub"] = { size = "small", color = "muted-foreground" },
+		[".board-card-badge"] = { size = "small", radius = 6, padding = { 0, 6 }, background = "secondary", color = "muted-foreground" },
+		[".board-card-amount"] = { weight = "bold" },
+		[".board-card-date"] = { size = "small", color = "muted-foreground" },
+		[".board-card-foot"] = { gap = 8, padding = { 6, 0, 0, 0 } },
+		[".board-card-labels"] = { gap = 4, padding = { 0, 0, 2, 0 } },
+		[".board-card-label"] = { size = "small", radius = 5, padding = { 0, 6 }, weight = "medium" },
+		[".board-card-key"] = { size = "small", color = "muted-foreground", font = "mono" },
+	},
+	example = {
+		title = "Lumen Retail",
+		subtitle = "Platform renewal",
+		badge = "At risk",
+		badge_tone = "danger",
+		amount = "$98,000",
+		date = "Nov 13",
+		owner = "TO",
+		tone = "danger",
+	},
+
+	build = function(props: Props)
+		local badge_tone = props.badge_tone and TONES[props.badge_tone]
+		local outline = props.tone and TONES[props.tone]
+		local labels: { Element } = {}
+		local tags: { any } = props.labels or {}
+		for _, tag in tags do
+			local color = tag.color or "muted-foreground"
+			table.insert(labels, ui.text {
+				tag.label,
+				class = "board-card-label",
+				style = { background = `{color}/14`, color = color },
+			})
+		end
+		return ui.column {
+			class = "board-card",
+			selected = props.selected,
+			msg = props.msg,
+			context = props.context,
+			carry = props.carry,
+			accept = props.accept,
+			to = props.to,
+			style = if outline then { border_color = `{outline}/50`, background = `{outline}/4` } else nil,
+			#labels > 0 and ui.row { class = "board-card-labels", wrap = true, table.unpack(labels) },
+			ui.row {
+				align = "center",
+				gap = "small",
+				ui.text { props.title, class = "board-card-title", truncate = true },
+				ui.spacer(),
+				props.badge and ui.text {
+					props.badge,
+					class = "board-card-badge",
+					style = if badge_tone then { background = `{badge_tone}/12`, color = badge_tone } else nil,
+				},
+			},
+			props.subtitle and ui.text { props.subtitle, class = "board-card-sub", truncate = true },
+			ui.row {
+				class = "board-card-foot",
+				align = "center",
+				props.key and ui.text { props.key, class = "board-card-key" },
+				props.amount and ui.text { props.amount, class = "board-card-amount" },
+				ui.spacer(),
+				props.date and ui.text { props.date, class = "board-card-date" },
+				props.owner and avatar { name = props.owner, initial = props.owner, color = props.owner_color, shape = "circle" },
+			},
+		}
+	end,
+}
+
+end
+FILES["checkbox"] = function()
+-- A checkbox: a small rounded box, filled with a check when checked (or a
+-- dash when indeterminate), with a label. The row is clickable.
+
+type Props = {
+	checked: boolean?,
+	indeterminate: boolean?,
+	label: string?,
+	description: string?,
+	msg: any,
+	disabled: boolean?,
+	to: string?,
+}
+
+return component {
+	title = "Checkbox",
+	category = "Forms",
+	icon = "square-check",
+	description = "A box with a check mark (or a dash when indeterminate) and a label; a click sends `msg`.",
+	when = "An option that is on or off among others in a form or list, or a \"select all\" (indeterminate when some are). For a setting that applies at once use `switch`; for one of many use `radio-group`; for filter toggles use `chips`.",
+	props = {
+		["checked"] = "true when checked",
+		["indeterminate"] = "shows a dash: some but not all of a group are checked",
+		["label"] = "text beside the box",
+		["description"] = "muted line under the label",
+		["msg"] = "message a click sends (the mod flips its state)",
+		["disabled"] = "greys it out and ignores clicks",
+		["to"] = "mod to send `msg` to, if not the drawing one",
+	},
+	styles = {
+		[".checkbox"] = { gap = 8, padding = { 2, 0 } },
+		[".checkbox-disabled"] = { opacity = 0.5 },
+		[".checkbox-box"] = {
+			radius = 4,
+			border = "all",
+			border_color = "muted-foreground/50",
+			background = "background",
+			color = "accent-foreground",
+			size = "small",
+		},
+		[".checkbox:hover"] = { color = "foreground" },
+		[".checkbox-box:selected"] = { background = "accent", border_color = "accent" },
+		[".checkbox-box-top"] = { margin = { top = 3 } },
+		[".checkbox-description"] = { color = "muted-foreground", size = "small" },
+	},
+	example = {
+		checked = true,
+		label = "Restore tabs on launch",
+		description = "Reopen the terminals and pages from last time.",
+		msg = "toggle-restore",
+	},
+	usage = [[local checkbox = use "checkbox"
+
+checkbox { label = "Restore tabs on launch", checked = state.restore, msg = "toggle-restore" }
+checkbox { label = "All files", indeterminate = true, msg = "toggle-all" }]],
+
+	build = function(props: Props)
+		local marked = props.checked == true or props.indeterminate == true
+		local box = ui.row {
+			class = if props.description then { "checkbox-box", "checkbox-box-top" } else "checkbox-box",
+			width = 16,
+			height = 16,
+			align = "center",
+			justify = "center",
+			selected = marked,
+			marked and ui.icon { name = if props.indeterminate then "minus" else "check" },
+		}
+		local class = { "checkbox" }
+		if props.disabled then
+			table.insert(class, "checkbox-disabled")
+		end
+		return ui.row {
+			class = class,
+			align = if props.description then "start" else "center",
+			msg = if props.disabled then nil else props.msg,
+			to = props.to,
+			box,
+			(props.label or props.description) and ui.column {
+				gap = "none",
+				props.label and ui.text { props.label },
+				props.description and ui.text { props.description, class = "checkbox-description" },
+			},
+		}
+	end,
+}
+
+end
+FILES["kanban-column"] = function()
+-- One column of a kanban board: a header (a coloured dot, the title, a
+-- count, a total on the right) over a rule in the column's colour, its
+-- cards, and an "Add" button at the bottom. The board is a row of these.
+-- Cards dragged with `carry` land on it through `accept`; `marker` draws
+-- where one would go.
+
+type Props = {
+	title: string,
+	color: string?,
+	count: number?,
+	total: string?,
+	add: any,
+	add_label: string?,
+	to: string?,
+	width: number?,
+	accept: any,
+	over: boolean?,
+	marker: number?,
+	[number]: any,
+}
+
+-- The children in order. `ipairs` and `#` stop at the first `nil`, which a
+-- child such as `cond and ui.text "x"` leaves, and drop what follows it.
+local function positional(props: any): { any }
+	local keys = {}
+	for key, child in props do
+		if type(key) == "number" and child then
+			table.insert(keys, key)
+		end
+	end
+	table.sort(keys)
+	local list = table.create(#keys)
+	for _, key in keys do
+		table.insert(list, props[key])
+	end
+	return list
+end
+
+return component {
+	title = "Kanban Column",
+	category = "Lists",
+	icon = "layout-dashboard",
+	description = "A board column: dot, title, count and total over a coloured rule, its cards, then an Add button.",
+	when = "Each stage of a kanban board (deals, tickets, tasks by status); put several in a row that scrolls sideways and fill them with `board-card`. For a list grouped by status without columns use `group-header` over rows.",
+	props = {
+		["title"] = "the stage's name",
+		["color"] = "the dot's and rule's colour (default accent)",
+		["count"] = "how many cards, in a small badge",
+		["total"] = "a figure on the right (\"$412K\")",
+		["add"] = "message the Add button sends; no button without it",
+		["add_label"] = "the button's text (default \"Add\")",
+		["to"] = "mod to send `add` to, if not the drawing one",
+		["width"] = "pixels (default 232)",
+		["accept"] = "message sent as a carried card moves over the column, leaves it and is dropped on it, with `phase`, `carry` and `y` added (see `carry` on `ui.row`)",
+		["over"] = "a card is over it: tint the column",
+		["marker"] = "draw a drop line before the card at this index (one past the last for the end)",
+		["[children]"] = "the cards",
+	},
+	styles = {
+		[".kanban-column"] = { background = "secondary", radius = 12, padding = { 10, 8, 8, 8 }, gap = 8 },
+		[".kanban-column-head"] = { padding = { 2, 4, 0, 4 }, gap = 8 },
+		[".kanban-column-title"] = { weight = "medium" },
+		[".kanban-column-count"] = { size = "small", color = "muted-foreground", background = "background", radius = 6, padding = { 0, 6 } },
+		[".kanban-column-total"] = { size = "small", color = "muted-foreground" },
+		[".kanban-column-cards"] = { gap = 8 },
+		[".kanban-column-add"] = { padding = { 6, 8 }, radius = 8, gap = 6, color = "muted-foreground" },
+		[".kanban-column-add:hover"] = { background = "list-hover" },
+		[".kanban-column:over"] = { background = "accent/8" },
+		[".kanban-column-marker"] = { background = "accent", radius = 1 },
+	},
+	example = { title = "Proposal", color = "#a78bfa", count = 3, total = "$284K", add = "add" },
+	usage = [[local kanban_column = use "kanban-column"
+local board_card = use "board-card"
+
+kanban_column {
+	title = "Proposal", color = "#a78bfa", count = 3, total = "$284K", add = { add = "proposal" },
+	board_card { title = "Kestrel Airways", subtitle = "Crew rostering suite", amount = "$132,000", date = "Nov 29", badge = "50%" },
+}]],
+
+	build = function(props: Props)
+		local color = props.color or "accent"
+		local cards = positional(props)
+		local marker = if props.marker then math.clamp(props.marker, 1, #cards + 1) else nil
+		-- Keep each card at the same path and size while the marker moves.
+		-- The line is a floating second child, never a sibling of the cards.
+		for index, card in cards do
+			local before = marker == index
+			local after = index == #cards and marker == #cards + 1
+			cards[index] = ui.column {
+				gap = "none",
+				card,
+				(before or after) and ui.row {
+					class = "kanban-column-marker",
+					height = 2,
+					float = if before then "top" else "bottom",
+				},
+			}
+		end
+		if #cards == 0 and marker then
+			table.insert(cards, ui.row { class = "kanban-column-marker", height = 2, float = "top" })
+		end
+		return ui.column {
+			class = "kanban-column",
+			state = if props.over then "over" else nil,
+			accept = props.accept,
+			to = if props.accept ~= nil then props.to else nil,
+			width = props.width or 232,
+			shrink = false,
+			ui.row {
+				class = "kanban-column-head",
+				align = "center",
+				ui.row { width = 8, height = 8, style = { background = color, radius = 4 } },
+				ui.text { props.title, class = "kanban-column-title" },
+				props.count and ui.text { tostring(props.count), class = "kanban-column-count" },
+				ui.spacer(),
+				props.total and ui.text { props.total, class = "kanban-column-total" },
+			},
+			ui.row { height = 2, style = { background = color, radius = 1 } },
+			ui.column { class = "kanban-column-cards", table.unpack(cards) },
+			props.add ~= nil and ui.row {
+				class = "kanban-column-add",
+				align = "center",
+				msg = props.add,
+				to = props.to,
+				ui.icon { name = "plus", size = "small" },
+				ui.text { props.add_label or "Add", size = "small" },
+			},
+		}
+	end,
+}
+
+end
+FILES["prose-editor"] = function()
+-- A writing surface: a borderless text area in a centred column of a
+-- readable measure, with markdown styled as it is typed. `dim` keeps the
+-- sentence or paragraph being written in full ink and fades the rest
+-- (focus mode); `typewriter` keeps the line being written in the middle.
+-- Edits send `change` with the text as `value`; the mod keeps it.
+
+type Props = {
+	id: string?,
+	value: string?,
+	placeholder: string?,
+	change: any?,
+	submit: any?,
+	keys: { [string]: any }?,
+	to: string?,
+	dim: ("sentence" | "paragraph")?,
+	typewriter: boolean?,
+	markdown: boolean?,
+	mono: boolean?,
+	size: ("normal" | "large" | "title")?,
+	measure: number?,
+	focus: boolean?,
+}
+
+return component {
+	title = "Prose Editor",
+	category = "Content",
+	icon = "pencil",
+	description = "A distraction-free writing surface: a centred column of text with markdown styled as typed, focus mode that fades all but the current sentence or paragraph, and typewriter scrolling.",
+	when = "Writing long text: a draft, an article, notes, a journal, where the words are the whole screen. For a markdown file with a preview beside it use `markdown-editor`; for a short field in a form use `ui.input` (with `multiline` for a text area); for a chat box use `composer`.",
+	props = {
+		["id"] = "keeps the text across renders; give each document its own (default \"prose\")",
+		["value"] = "the text; applied when it changes, so opening another document replaces it",
+		["placeholder"] = "grey text while empty (default \"Start writing…\")",
+		["change"] = "sent on each edit, with `value` set to the text",
+		["submit"] = "sent on ⌘↩, with `value`",
+		["keys"] = "keys the field sends instead of editing while focused: { ['secondary-d'] = \"focus\" }",
+		["to"] = "mod to send its messages to, if not the drawing one",
+		["dim"] = "focus mode: \"sentence\" or \"paragraph\" stays in full ink, the rest fades; nil shows all",
+		["typewriter"] = "keep the caret's line in the middle of the field",
+		["markdown"] = "false writes plain text: no styling of markdown (default true)",
+		["mono"] = "set the text in the monospace font",
+		["size"] = "the text's size: normal, large (default) or title",
+		["measure"] = "the column's widest width in pixels, a readable line (default 680)",
+		["focus"] = "take keyboard focus when it appears, or when this turns true",
+	},
+	styles = {
+		[".prose-editor"] = { padding = { 28, 32, 0, 32 } },
+		[".prose-editor-field"] = {
+			background = "background",
+			border = "none",
+			radius = 0,
+			padding = 0,
+			color = "foreground",
+		},
+		[".prose-editor-field:hover"] = { border = "none" },
+		[".prose-editor-field:focus"] = { border = "none" },
+		[".prose-editor-normal"] = { size = "normal" },
+		[".prose-editor-large"] = { size = "large" },
+		[".prose-editor-title"] = { size = "title" },
+	},
+	example = {
+		value = "# A quiet page\n\nThe sentence being written stays in full ink. The rest of the page steps back, so the next word is all there is.\n\nMarkdown takes its shape as it is typed: *emphasis*, **strong**, `code`.",
+		dim = "sentence",
+		measure = 520,
+	},
+
+	build = function(props: Props)
+		local size = props.size or "large"
+		return ui.row {
+			class = "prose-editor",
+			grow = true,
+			justify = "center",
+			ui.column {
+				grow = true,
+				max_width = props.measure or 680,
+				ui.input {
+					id = props.id or "prose",
+					class = `prose-editor-field prose-editor-{size}`,
+					value = props.value,
+					placeholder = props.placeholder or "Start writing…",
+					change = props.change,
+					submit = props.submit,
+					keys = props.keys,
+					to = props.to,
+					multiline = true,
+					grow = true,
+					prose = props.markdown ~= false,
+					dim = props.dim,
+					typewriter = props.typewriter,
+					mono = props.mono,
+					focus = props.focus,
+				},
+			},
+		}
+	end,
+}
+
+end
+FILES["slider"] = function()
+-- A value picked by dragging a thumb along a track, or by clicking where
+-- it should go: the host turns the pointer into the value (`range`), so a
+-- drag sends numbers, not positions. The label and value sit above it, or
+-- beside it with `inline`; a click on the value puts back `default`.
+
+type Props = {
+	value: number,
+	min: number?,
+	max: number?,
+	step: number?,
+	change: any,
+	label: string?,
+	unit: string?,
+	decimals: number?,
+	default: number?,
+	width: number?,
+	inline: boolean?,
+	label_width: number?,
+	colors: { string }?,
+	disabled: boolean?,
+	to: string?,
+}
+
+-- The thumb's diameter, and the track's thickness, in pixels.
+local THUMB = 14
+local TRACK = 4
+
+-- `change` with the value's fields added, as the host adds them to a drag:
+-- what a click on the value sends to put back `default`.
+local function with_value(change: any, value: number): any
+	local msg = {}
+	if typeof(change) == "table" then
+		for key, field in change do
+			msg[key] = field
+		end
+	else
+		msg.msg = change
+	end
+	msg.value = value
+	msg.phase = "up"
+	return msg
+end
+
+local function format(value: number, decimals: number?, unit: string?): string
+	local text = if decimals and decimals > 0
+		then string.format(`%.{decimals}f`, value)
+		else tostring(math.floor(value + 0.5))
+	return if unit then `{text}{unit}` else text
+end
+
+return component {
+	title = "Slider",
+	category = "Forms",
+	icon = "sliders-horizontal",
+	description = "A thumb on a track between `min` and `max`, with a label and its value; dragging or clicking the track sends the new value, snapped to `step`, and a click on the value puts back `default`.",
+	when = "A setting along a continuous range where the feel matters more than the exact number: contrast, saturation, an amount, a radius, a volume. For a number the user types or nudges use `number-field` or `stepper`; for a fraction shown read-only use `meter`; for a few named values use `segmented`.",
+	props = {
+		["value"] = "the current value",
+		["min"] = "the left end (default 0)",
+		["max"] = "the right end (default 100)",
+		["step"] = "the value snaps to multiples of it (default none, or 1 when min and max are whole)",
+		["change"] = "message a drag sends, with `value` and `phase` (down, move, up) added; record undo on `phase == \"up\"`",
+		["label"] = "text over the track's left (or before it, `inline`)",
+		["unit"] = "text after the value (\"%\", \"px\")",
+		["decimals"] = "digits after the point in the value shown (default 0)",
+		["default"] = "the value a click on the shown value puts back; no reset without it",
+		["width"] = "the track's width in pixels (default 180)",
+		["inline"] = "label, track and value on one line",
+		["label_width"] = "with `inline`, the label's width in pixels (default 88)",
+		["colors"] = "the track as a gradient through these colours instead of a fill, such as a hue's { \"#ff0000\", \"#ffff00\", ... }",
+		["disabled"] = "greyed out, not draggable",
+		["to"] = "mod to send `change` to, if not the drawing one",
+	},
+	styles = {
+		[".slider"] = { gap = 6 },
+		[".slider-inline"] = { gap = 10 },
+		[".slider-label"] = { size = "small", color = "foreground" },
+		[".slider-value"] = { size = "small", color = "muted-foreground", font = "mono" },
+		[".slider-reset"] = { radius = 4, padding = { 0, 3 } },
+		[".slider-reset:hover"] = { background = "list-hover" },
+		[".slider-track"] = { background = "muted-foreground/25", radius = 999 },
+		[".slider-fill"] = { background = "accent", radius = 999 },
+		[".slider-thumb"] = {
+			background = "background",
+			border = "all",
+			border_color = "accent",
+			radius = 999,
+			shadow = "0 1px 3px #00000033",
+		},
+		[".slider-disabled"] = { opacity = 0.45 },
+	},
+	example = { label = "Contrast", value = 12, min = -50, max = 50, default = 0, width = 220 },
+
+	build = function(props: Props)
+		local min = props.min or 0
+		local max = props.max or 100
+		local whole = min == math.floor(min) and max == math.floor(max) and not props.decimals
+		local step = props.step or (if whole then 1 else nil)
+		local width = props.width or 180
+		local span = if max ~= min then max - min else 1
+		local fraction = math.clamp((props.value - min) / span, 0, 1)
+		-- A gradient through several colours: one two-colour piece per pair.
+		local pieces = {}
+		local colors = props.colors or {}
+		if #colors >= 2 then
+			local piece = width / (#colors - 1)
+			for index = 1, #colors - 1 do
+				pieces[index] = ui.row {
+					width = piece,
+					height = TRACK,
+					style = { gradient = `90deg, {colors[index]}, {colors[index + 1]}` },
+				}
+			end
+		else
+			pieces[1] = ui.row { class = "slider-fill", width = fraction * width, height = TRACK }
+		end
+		local track = ui.row {
+			class = "slider-track",
+			width = width,
+			height = TRACK,
+			gap = "none",
+			style = { clip = true },
+			float = { top = (THUMB - TRACK) / 2, left = 0 },
+			table.unpack(pieces),
+		}
+		local thumb = ui.row {
+			class = "slider-thumb",
+			width = THUMB,
+			height = THUMB,
+			float = { top = 0, left = fraction * width - THUMB / 2 },
+		}
+		local live = not props.disabled and props.change ~= nil
+		local area = ui.row {
+			width = width,
+			height = THUMB,
+			pointer = if live then props.change else nil,
+			to = if live then props.to else nil,
+			range = if live then { min = min, max = max, step = step, value = props.value } else nil,
+			cursor = if live then "pointer" else nil,
+			track,
+			thumb,
+		}
+		local shown = ui.text { format(props.value, props.decimals, props.unit), class = "slider-value" }
+		local resettable = live and props.default ~= nil and props.value ~= props.default
+		local value = if resettable
+			then ui.row {
+				class = "slider-reset",
+				msg = with_value(props.change, props.default :: number),
+				to = props.to,
+				tooltip = `Reset to {format(props.default :: number, props.decimals, props.unit)}`,
+				shown,
+			}
+			else shown
+		local classes = { if props.inline then "slider-inline" else "slider" }
+		if props.disabled then
+			table.insert(classes, "slider-disabled")
+		end
+		if props.inline then
+			return ui.row {
+				class = classes,
+				align = "center",
+				props.label and ui.row {
+					width = props.label_width or 88,
+					ui.text { props.label, class = "slider-label", truncate = true },
+				},
+				area,
+				ui.row { width = 52, justify = "end", value },
+			}
+		end
+		return ui.column {
+			class = classes,
+			hug = true,
+			ui.row {
+				align = "center",
+				width = width,
+				props.label and ui.text { props.label, class = "slider-label", truncate = true },
+				ui.spacer(),
+				value,
+			},
+			area,
+		}
+	end,
+}
+
+end
+WINDOWS["move-1"] = function()
+local board_card = use "board-card"
+local checkbox = use "checkbox"
+local kanban_column = use "kanban-column"
+
+-- 1: a board. 2: the same tasks as a list, soonest first.
+local STEP = 1
+
+local COLUMNS = {
+	{ id = "todo", title = "To do", color = "#e3814f" },
+	{ id = "doing", title = "Under way", color = "#5b8def" },
+	{ id = "done", title = "Done", color = "#3fae6a" },
+}
+local TASKS = {
+	{ id = "van", at = "todo", title = "Book the van", subtitle = "Weekends fill up first", date = "By Feb 14", owner = "AL", labels = { { label = "First", color = "#e3814f" } } },
+	{ id = "post", at = "todo", title = "Redirect the post", date = "By Feb 28", owner = "SO" },
+	{ id = "power", at = "todo", title = "Switch power and internet", subtitle = "Both homes, for one day", date = "By Mar 1", owner = "AL" },
+	{ id = "bed", at = "todo", title = "A cot for the first night", date = "By Mar 12", owner = "SO" },
+	{ id = "boxes", at = "doing", title = "Pack the books", subtitle = "The ones you won’t miss first", date = "By Feb 21", owner = "SO" },
+	{ id = "sofa", at = "doing", title = "Sell the old sofa", subtitle = "Photos in daylight sell it", date = "By Mar 1", owner = "AL" },
+	{ id = "nursery", at = "doing", title = "Tell the nursery", date = "By Feb 10", owner = "SO" },
+	{ id = "lease", at = "done", title = "Sign the lease", owner = "AL" },
+	{ id = "notice", at = "done", title = "Give notice here", owner = "SO" },
+}
+local PEOPLE = { AL = "#8b7cf6", SO = "#22a99a" }
+
+local ORDER = { "nursery", "van", "boxes", "post", "power", "sofa", "bed", "lease", "notice" }
+local NAMES = { AL = "Alex", SO = "Sofia" }
+
+local function dated(at)
+	local byid, rows = {}, {}
+	for _, task in TASKS do
+		byid[task.id] = task
+	end
+	for _, id in ORDER do
+		local task = byid[id]
+		local done = (at[id] or task.at) == "done"
+		table.insert(rows, ui.row { align = "center", style = { gap = 16, padding = { 11, 0 }, border = "bottom", border_color = "border" },
+			checkbox { checked = done, msg = { tick = id, done = not done } },
+			ui.row { width = 80, ui.text { task.date or "", tone = "muted" } },
+			ui.text { task.title, weight = "medium", tone = if done then "muted" else nil },
+			ui.spacer(),
+			ui.text { NAMES[task.owner], size = "small", tone = "muted" },
+		})
+	end
+	return ui.column { style = { gap = 0 }, table.unpack(rows) }
+end
+
+return mod {
+	tab = { title = "The move", icon = "truck", props = { chat = "left", width = 350 } },
+	agents = true,
+	init = function(previous)
+		local state = previous or {}
+		state.at = state.at or {}
+		return state
+	end,
+	update = function(state, msg)
+		if type(msg) == "table" and msg.drop and msg.phase == "drop" and msg.carry then
+			state.at[msg.carry.task] = msg.drop
+		elseif type(msg) == "table" and msg.tick then
+			state.at[msg.tick] = if msg.done then "done" else "todo"
+		end
+	end,
+	view = function(state, app)
+		local columns, done = {}, 0
+		for _, column in COLUMNS do
+			local cards = {}
+			for _, task in TASKS do
+				if (state.at[task.id] or task.at) == column.id then
+					table.insert(cards, board_card {
+						title = task.title, subtitle = task.subtitle, date = task.date, labels = task.labels,
+						owner = task.owner, owner_color = PEOPLE[task.owner], carry = { task = task.id },
+					})
+				end
+			end
+			if column.id == "done" then
+				done = #cards
+			end
+			table.insert(columns, kanban_column {
+				title = column.title, color = column.color, count = #cards, width = 244, accept = { drop = column.id },
+				table.unpack(cards),
+			})
+		end
+		return ui.column { grow = true, scroll = true, style = { padding = 24, gap = 22 },
+			ui.row { align = "end",
+				ui.column { style = { gap = 4 },
+					ui.text { "Moving on March 13", size = "headline", weight = "semibold" },
+					ui.text { if STEP == 1 then "Drag a card as things get done" else "Soonest first", tone = "muted" },
+				},
+				ui.spacer(),
+				ui.text { `{done} of {#TASKS} done`, size = "large", weight = "medium" },
+			},
+			if STEP == 1 then ui.row { align = "start", style = { gap = 12 }, table.unpack(columns) } else dated(state.at),
+		}
+	end,
+}
+
+end
+WINDOWS["move-2"] = function()
+local board_card = use "board-card"
+local checkbox = use "checkbox"
+local kanban_column = use "kanban-column"
+
+-- 1: a board. 2: the same tasks as a list, soonest first.
+local STEP = 2
+
+local COLUMNS = {
+	{ id = "todo", title = "To do", color = "#e3814f" },
+	{ id = "doing", title = "Under way", color = "#5b8def" },
+	{ id = "done", title = "Done", color = "#3fae6a" },
+}
+local TASKS = {
+	{ id = "van", at = "todo", title = "Book the van", subtitle = "Weekends fill up first", date = "By Feb 14", owner = "AL", labels = { { label = "First", color = "#e3814f" } } },
+	{ id = "post", at = "todo", title = "Redirect the post", date = "By Feb 28", owner = "SO" },
+	{ id = "power", at = "todo", title = "Switch power and internet", subtitle = "Both homes, for one day", date = "By Mar 1", owner = "AL" },
+	{ id = "bed", at = "todo", title = "A cot for the first night", date = "By Mar 12", owner = "SO" },
+	{ id = "boxes", at = "doing", title = "Pack the books", subtitle = "The ones you won’t miss first", date = "By Feb 21", owner = "SO" },
+	{ id = "sofa", at = "doing", title = "Sell the old sofa", subtitle = "Photos in daylight sell it", date = "By Mar 1", owner = "AL" },
+	{ id = "nursery", at = "doing", title = "Tell the nursery", date = "By Feb 10", owner = "SO" },
+	{ id = "lease", at = "done", title = "Sign the lease", owner = "AL" },
+	{ id = "notice", at = "done", title = "Give notice here", owner = "SO" },
+}
+local PEOPLE = { AL = "#8b7cf6", SO = "#22a99a" }
+
+local ORDER = { "nursery", "van", "boxes", "post", "power", "sofa", "bed", "lease", "notice" }
+local NAMES = { AL = "Alex", SO = "Sofia" }
+
+local function dated(at)
+	local byid, rows = {}, {}
+	for _, task in TASKS do
+		byid[task.id] = task
+	end
+	for _, id in ORDER do
+		local task = byid[id]
+		local done = (at[id] or task.at) == "done"
+		table.insert(rows, ui.row { align = "center", style = { gap = 16, padding = { 11, 0 }, border = "bottom", border_color = "border" },
+			checkbox { checked = done, msg = { tick = id, done = not done } },
+			ui.row { width = 80, ui.text { task.date or "", tone = "muted" } },
+			ui.text { task.title, weight = "medium", tone = if done then "muted" else nil },
+			ui.spacer(),
+			ui.text { NAMES[task.owner], size = "small", tone = "muted" },
+		})
+	end
+	return ui.column { style = { gap = 0 }, table.unpack(rows) }
+end
+
+return mod {
+	tab = { title = "The move", icon = "truck", props = { chat = "left", width = 350 } },
+	agents = true,
+	init = function(previous)
+		local state = previous or {}
+		state.at = state.at or {}
+		return state
+	end,
+	update = function(state, msg)
+		if type(msg) == "table" and msg.drop and msg.phase == "drop" and msg.carry then
+			state.at[msg.carry.task] = msg.drop
+		elseif type(msg) == "table" and msg.tick then
+			state.at[msg.tick] = if msg.done then "done" else "todo"
+		end
+	end,
+	view = function(state, app)
+		local columns, done = {}, 0
+		for _, column in COLUMNS do
+			local cards = {}
+			for _, task in TASKS do
+				if (state.at[task.id] or task.at) == column.id then
+					table.insert(cards, board_card {
+						title = task.title, subtitle = task.subtitle, date = task.date, labels = task.labels,
+						owner = task.owner, owner_color = PEOPLE[task.owner], carry = { task = task.id },
+					})
+				end
+			end
+			if column.id == "done" then
+				done = #cards
+			end
+			table.insert(columns, kanban_column {
+				title = column.title, color = column.color, count = #cards, width = 244, accept = { drop = column.id },
+				table.unpack(cards),
+			})
+		end
+		return ui.column { grow = true, scroll = true, style = { padding = 24, gap = 22 },
+			ui.row { align = "end",
+				ui.column { style = { gap = 4 },
+					ui.text { "Moving on March 13", size = "headline", weight = "semibold" },
+					ui.text { if STEP == 1 then "Drag a card as things get done" else "Soonest first", tone = "muted" },
+				},
+				ui.spacer(),
+				ui.text { `{done} of {#TASKS} done`, size = "large", weight = "medium" },
+			},
+			if STEP == 1 then ui.row { align = "start", style = { gap = 12 }, table.unpack(columns) } else dated(state.at),
+		}
+	end,
+}
+
+end
+WINDOWS["offers-1"] = function()
+local slider = use "slider"
+
+-- 1: two offers. 2: a third beside them.
+local STEP = 1
+
+-- Out of 10: the first two from what they said, the others guesses to correct.
+local MATTERS = {
+	{ key = "pay", label = "Pay", harbor = 7, fennel = 5, quill = 9 },
+	{ key = "time", label = "Free time", harbor = 5, fennel = 9, quill = 4 },
+	{ key = "remote", label = "Working from home", harbor = 4, fennel = 10, quill = 1 },
+	{ key = "growth", label = "Room to grow", harbor = 7, fennel = 6, quill = 8 },
+	{ key = "people", label = "The team", harbor = 7, fennel = 7, quill = 5 },
+}
+local OFFERS = {
+	{ key = "harbor", name = "Harbor", about = "$112,000 · 2 days at home · 5-day week" },
+	{ key = "fennel", name = "Fennel", about = "$98,000 · fully remote · 4-day week" },
+}
+if STEP == 2 then
+	table.insert(OFFERS, { key = "quill", name = "Quill", about = "$125,000 · in the office · 5-day week" })
+end
+local DEFAULTS = { pay = 6, time = 8, remote = 5, growth = 7, people = 5 }
+local BAR = if STEP == 2 then 172 else 250
+local SLIDER = 290
+
+return mod {
+	tab = { title = "Job offers", icon = "scale", props = { chat = "right", width = 380 } },
+	agents = true,
+	init = function(previous)
+		local state = previous or {}
+		state.weight = state.weight or table.clone(DEFAULTS)
+		return state
+	end,
+	update = function(state, msg)
+		if type(msg) == "table" and msg.weigh and tonumber(msg.value) then
+			state.weight[msg.weigh] = tonumber(msg.value)
+		end
+	end,
+	view = function(state, app)
+		local score, sum = {}, 0
+		for _, item in MATTERS do
+			local weight = state.weight[item.key]
+			sum += weight
+			for _, offer in OFFERS do
+				score[offer.key] = (score[offer.key] or 0) + weight * item[offer.key]
+			end
+		end
+		local best = 0
+		for _, offer in OFFERS do
+			score[offer.key] = if sum > 0 then math.floor(score[offer.key] / sum * 10 + 0.5) else 0
+			best = math.max(best, score[offer.key])
+		end
+
+		local cards = {}
+		for _, offer in OFFERS do
+			local leads = score[offer.key] == best and best > 0
+			local color = if leads then "accent" else "muted-foreground/40"
+			local rows = {}
+			for _, item in MATTERS do
+				table.insert(rows, ui.column { style = { gap = 5 },
+					ui.row { ui.text { item.label, size = "small", tone = "muted" }, ui.spacer(), ui.text { tostring(item[offer.key]), size = "small" } },
+					ui.row { height = 5, width = BAR, style = { background = "secondary", radius = 3 },
+						ui.row { height = 5, width = BAR * item[offer.key] / 10, style = { background = color, radius = 3 } },
+					},
+				})
+			end
+			table.insert(cards, ui.column {
+				width = BAR + 48,
+				style = { padding = 24, gap = 16, radius = 14, background = "card", border = true, border_color = if leads then "accent" else "border" },
+				ui.column { gap = "small",
+					ui.text { offer.name, size = "title", weight = "semibold" },
+					ui.text { offer.about, size = "small", tone = "muted" },
+				},
+				ui.text { `{score[offer.key]}%`, size = "display", weight = "semibold", tone = if leads then "accent" else "muted" },
+				ui.column { style = { gap = 12 }, table.unpack(rows) },
+			})
+		end
+
+		local sliders = {}
+		for index = 1, #MATTERS, 2 do
+			local pair = {}
+			for _, item in { MATTERS[index], MATTERS[index + 1] } do
+				table.insert(pair, slider { label = item.label, value = state.weight[item.key], min = 0, max = 10, default = DEFAULTS[item.key], width = SLIDER, change = { weigh = item.key } })
+			end
+			table.insert(sliders, ui.row { style = { gap = 20 }, table.unpack(pair) })
+		end
+
+		return ui.column { grow = true, scroll = true, style = { padding = 36, gap = 32 },
+			ui.row { style = { gap = 20 }, table.unpack(cards) },
+			ui.column { style = { gap = 18 },
+				ui.text { "How much each matters to you", weight = "semibold" },
+				table.unpack(sliders),
+			},
+		}
+	end,
+}
+
+end
+WINDOWS["offers-2"] = function()
+local slider = use "slider"
+
+-- 1: two offers. 2: a third beside them.
+local STEP = 2
+
+-- Out of 10: the first two from what they said, the others guesses to correct.
+local MATTERS = {
+	{ key = "pay", label = "Pay", harbor = 7, fennel = 5, quill = 9 },
+	{ key = "time", label = "Free time", harbor = 5, fennel = 9, quill = 4 },
+	{ key = "remote", label = "Working from home", harbor = 4, fennel = 10, quill = 1 },
+	{ key = "growth", label = "Room to grow", harbor = 7, fennel = 6, quill = 8 },
+	{ key = "people", label = "The team", harbor = 7, fennel = 7, quill = 5 },
+}
+local OFFERS = {
+	{ key = "harbor", name = "Harbor", about = "$112,000 · 2 days at home · 5-day week" },
+	{ key = "fennel", name = "Fennel", about = "$98,000 · fully remote · 4-day week" },
+}
+if STEP == 2 then
+	table.insert(OFFERS, { key = "quill", name = "Quill", about = "$125,000 · in the office · 5-day week" })
+end
+local DEFAULTS = { pay = 6, time = 8, remote = 5, growth = 7, people = 5 }
+local BAR = if STEP == 2 then 172 else 250
+local SLIDER = 290
+
+return mod {
+	tab = { title = "Job offers", icon = "scale", props = { chat = "right", width = 380 } },
+	agents = true,
+	init = function(previous)
+		local state = previous or {}
+		state.weight = state.weight or table.clone(DEFAULTS)
+		return state
+	end,
+	update = function(state, msg)
+		if type(msg) == "table" and msg.weigh and tonumber(msg.value) then
+			state.weight[msg.weigh] = tonumber(msg.value)
+		end
+	end,
+	view = function(state, app)
+		local score, sum = {}, 0
+		for _, item in MATTERS do
+			local weight = state.weight[item.key]
+			sum += weight
+			for _, offer in OFFERS do
+				score[offer.key] = (score[offer.key] or 0) + weight * item[offer.key]
+			end
+		end
+		local best = 0
+		for _, offer in OFFERS do
+			score[offer.key] = if sum > 0 then math.floor(score[offer.key] / sum * 10 + 0.5) else 0
+			best = math.max(best, score[offer.key])
+		end
+
+		local cards = {}
+		for _, offer in OFFERS do
+			local leads = score[offer.key] == best and best > 0
+			local color = if leads then "accent" else "muted-foreground/40"
+			local rows = {}
+			for _, item in MATTERS do
+				table.insert(rows, ui.column { style = { gap = 5 },
+					ui.row { ui.text { item.label, size = "small", tone = "muted" }, ui.spacer(), ui.text { tostring(item[offer.key]), size = "small" } },
+					ui.row { height = 5, width = BAR, style = { background = "secondary", radius = 3 },
+						ui.row { height = 5, width = BAR * item[offer.key] / 10, style = { background = color, radius = 3 } },
+					},
+				})
+			end
+			table.insert(cards, ui.column {
+				width = BAR + 48,
+				style = { padding = 24, gap = 16, radius = 14, background = "card", border = true, border_color = if leads then "accent" else "border" },
+				ui.column { gap = "small",
+					ui.text { offer.name, size = "title", weight = "semibold" },
+					ui.text { offer.about, size = "small", tone = "muted" },
+				},
+				ui.text { `{score[offer.key]}%`, size = "display", weight = "semibold", tone = if leads then "accent" else "muted" },
+				ui.column { style = { gap = 12 }, table.unpack(rows) },
+			})
+		end
+
+		local sliders = {}
+		for index = 1, #MATTERS, 2 do
+			local pair = {}
+			for _, item in { MATTERS[index], MATTERS[index + 1] } do
+				table.insert(pair, slider { label = item.label, value = state.weight[item.key], min = 0, max = 10, default = DEFAULTS[item.key], width = SLIDER, change = { weigh = item.key } })
+			end
+			table.insert(sliders, ui.row { style = { gap = 20 }, table.unpack(pair) })
+		end
+
+		return ui.column { grow = true, scroll = true, style = { padding = 36, gap = 32 },
+			ui.row { style = { gap = 20 }, table.unpack(cards) },
+			ui.column { style = { gap = 18 },
+				ui.text { "How much each matters to you", weight = "semibold" },
+				table.unpack(sliders),
+			},
+		}
+	end,
+}
+
+end
+WINDOWS["run-1"] = function()
+local bar_chart = use "bar-chart"
+local checkbox = use "checkbox"
+
+-- 1: the plan by week. 2: as a calendar, long runs on Saturday. 3: the chat
+-- underneath, with race day's list beside the calendar.
+local STEP = 1
+
+local DAYS = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" }
+local LONG = if STEP == 1 then 7 else 6
+local WEEKS = {
+	{ easy = 4, quick = 3, long = 5 }, { easy = 4, quick = 4, long = 6 },
+	{ easy = 5, quick = 4, long = 6 }, { easy = 5, quick = 4, long = 7 },
+	{ easy = 5, quick = 5, long = 8 }, { easy = 6, quick = 5, long = 8 },
+	{ easy = 5, quick = 5, long = 9 }, { easy = 3, quick = 3, long = 10 },
+}
+local KINDS = {
+	easy = { name = "Easy run", note = "Slow enough to talk", color = "success" },
+	quick = { name = "Quicker run", note = "The middle third faster", color = "warning" },
+	long = { name = "Long run", note = "Easy, and a little further each week", color = "accent" },
+	race = { name = "Race day", note = "10 km", color = "danger" },
+}
+local RACE = { "Bib and pins", "Shoes you have run in", "Breakfast 3 hours before", "Water, then a warm-up", "Start slower than you want" }
+
+local function runs(week)
+	local plan = WEEKS[week]
+	local last = week == #WEEKS
+	return {
+		{ day = 2, kind = "easy", km = plan.easy },
+		{ day = 4, kind = "quick", km = plan.quick },
+		{ day = if last then 7 else LONG, kind = if last then "race" else "long", km = plan.long },
+	}
+end
+
+local function weekly(state)
+	local buckets = {}
+	for week, plan in WEEKS do
+		buckets[week] = { label = `W{week}`, values = { plan.easy, plan.quick, plan.long }, msg = { week = week }, dim = week ~= state.week }
+	end
+	local rows = {}
+	for _, run in runs(state.week) do
+		local kind, key = KINDS[run.kind], `{state.week}-{run.kind}`
+		table.insert(rows, ui.row { align = "center", style = { gap = 16, padding = { 14, 0 }, border = "bottom", border_color = "border" },
+			checkbox { checked = state.done[key] == true, msg = { tick = key } },
+			ui.row { width = 40, ui.text { DAYS[run.day], tone = "muted" } },
+			ui.column { style = { gap = 2 }, ui.text { kind.name, weight = "medium" }, ui.text { kind.note, size = "small", tone = "muted" } },
+			ui.spacer(),
+			ui.text { `{run.km} km`, size = "large", weight = "semibold" },
+		})
+	end
+	return ui.column { grow = true, scroll = true, style = { padding = 36, gap = 32 },
+		ui.column { gap = "small",
+			ui.text { "5 km to 10 km", size = "headline", weight = "semibold" },
+			ui.text { "Three runs a week for eight weeks", tone = "muted" },
+		},
+		ui.row { bar_chart { height = 190, bar = 34, grow = true, ticks = 5, max = 20, buckets = buckets, series = {
+			{ name = "Easy", tone = "success" }, { name = "Quicker", tone = "warning" }, { name = "Long", tone = "accent" },
+		} } },
+		ui.column { style = { gap = 6 },
+			ui.text { `Week {state.week}`, size = "title", weight = "semibold" },
+			table.unpack(rows),
+		},
+	}
+end
+
+local function calendar(state)
+	local low = STEP == 3
+	local head = { ui.row { width = 28 } }
+	for _, day in DAYS do
+		table.insert(head, ui.row { grow = true, justify = "center", ui.text { day, size = "small", tone = "muted" } })
+	end
+	local lines = {}
+	for week = 1, #WEEKS do
+		local cells = {}
+		for _, run in runs(week) do
+			cells[run.day] = run
+		end
+		local line = { ui.row { width = 28, ui.text { tostring(week), size = "small", tone = "muted" } } }
+		for day = 1, 7 do
+			local run = cells[day]
+			local color = run and KINDS[run.kind].color
+			local key = run and `{week}-{run.kind}`
+			local done = key and state.done[key]
+			table.insert(line, ui.row {
+				grow = true, height = if low then 34 else 56, align = "center", justify = "center",
+				msg = key and { tick = key },
+				style = { radius = 10, gap = 6, background = if run then `{color}/{if done or run.kind == "race" then 45 else 16}` else "secondary/50" },
+				if done then ui.icon "check" else ui.text { if run then tostring(run.km) else "", weight = "medium" },
+			})
+		end
+		table.insert(lines, ui.row { align = "center", style = { gap = 8 }, table.unpack(line) })
+	end
+	local keys = {}
+	for _, name in { "easy", "quick", "long", "race" } do
+		table.insert(keys, ui.row { align = "center", style = { gap = 6 },
+			ui.row { width = 9, height = 9, style = { radius = 5, background = KINDS[name].color } },
+			ui.text { KINDS[name].name, size = "small", tone = "muted" },
+		})
+	end
+	return ui.column { grow = true, scroll = true, style = { padding = if low then 24 else 32, gap = if low then 14 else 22 },
+		ui.row { align = "center", ui.text { "Kilometers a day", size = "title", weight = "semibold" }, ui.spacer(), ui.row { style = { gap = 16 }, table.unpack(keys) } },
+		ui.column { style = { gap = 8 }, ui.row { style = { gap = 8 }, table.unpack(head) }, table.unpack(lines) },
+	}
+end
+
+return mod {
+	tab = { title = "10k plan", icon = "footprints", props = if STEP == 3 then { chat = "bottom", height = 250 } else { chat = "right", width = 380 } },
+	agents = true,
+	init = function(previous)
+		local state = previous or {}
+		state.week = state.week or 1
+		state.done = state.done or {}
+		return state
+	end,
+	update = function(state, msg)
+		if type(msg) ~= "table" then
+			return
+		end
+		if msg.week then
+			state.week = msg.week
+		elseif msg.tick then
+			state.done[msg.tick] = not state.done[msg.tick] or nil
+		end
+	end,
+	view = function(state, app)
+		if STEP == 1 then
+			return weekly(state)
+		elseif STEP == 2 then
+			return calendar(state)
+		end
+		local list = {}
+		for _, item in RACE do
+			table.insert(list, checkbox { label = item, checked = state.done[item] == true, msg = { tick = item } })
+		end
+		return ui.row { grow = true,
+			ui.column { grow = true, calendar(state) },
+			ui.column { width = 290, style = { padding = 24, gap = 16, border = "left", border_color = "border" },
+				ui.text { "Race day", size = "title", weight = "semibold" },
+				table.unpack(list),
+			},
+		}
+	end,
+}
+
+end
+WINDOWS["run-2"] = function()
+local bar_chart = use "bar-chart"
+local checkbox = use "checkbox"
+
+-- 1: the plan by week. 2: as a calendar, long runs on Saturday. 3: the chat
+-- underneath, with race day's list beside the calendar.
+local STEP = 2
+
+local DAYS = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" }
+local LONG = if STEP == 1 then 7 else 6
+local WEEKS = {
+	{ easy = 4, quick = 3, long = 5 }, { easy = 4, quick = 4, long = 6 },
+	{ easy = 5, quick = 4, long = 6 }, { easy = 5, quick = 4, long = 7 },
+	{ easy = 5, quick = 5, long = 8 }, { easy = 6, quick = 5, long = 8 },
+	{ easy = 5, quick = 5, long = 9 }, { easy = 3, quick = 3, long = 10 },
+}
+local KINDS = {
+	easy = { name = "Easy run", note = "Slow enough to talk", color = "success" },
+	quick = { name = "Quicker run", note = "The middle third faster", color = "warning" },
+	long = { name = "Long run", note = "Easy, and a little further each week", color = "accent" },
+	race = { name = "Race day", note = "10 km", color = "danger" },
+}
+local RACE = { "Bib and pins", "Shoes you have run in", "Breakfast 3 hours before", "Water, then a warm-up", "Start slower than you want" }
+
+local function runs(week)
+	local plan = WEEKS[week]
+	local last = week == #WEEKS
+	return {
+		{ day = 2, kind = "easy", km = plan.easy },
+		{ day = 4, kind = "quick", km = plan.quick },
+		{ day = if last then 7 else LONG, kind = if last then "race" else "long", km = plan.long },
+	}
+end
+
+local function weekly(state)
+	local buckets = {}
+	for week, plan in WEEKS do
+		buckets[week] = { label = `W{week}`, values = { plan.easy, plan.quick, plan.long }, msg = { week = week }, dim = week ~= state.week }
+	end
+	local rows = {}
+	for _, run in runs(state.week) do
+		local kind, key = KINDS[run.kind], `{state.week}-{run.kind}`
+		table.insert(rows, ui.row { align = "center", style = { gap = 16, padding = { 14, 0 }, border = "bottom", border_color = "border" },
+			checkbox { checked = state.done[key] == true, msg = { tick = key } },
+			ui.row { width = 40, ui.text { DAYS[run.day], tone = "muted" } },
+			ui.column { style = { gap = 2 }, ui.text { kind.name, weight = "medium" }, ui.text { kind.note, size = "small", tone = "muted" } },
+			ui.spacer(),
+			ui.text { `{run.km} km`, size = "large", weight = "semibold" },
+		})
+	end
+	return ui.column { grow = true, scroll = true, style = { padding = 36, gap = 32 },
+		ui.column { gap = "small",
+			ui.text { "5 km to 10 km", size = "headline", weight = "semibold" },
+			ui.text { "Three runs a week for eight weeks", tone = "muted" },
+		},
+		ui.row { bar_chart { height = 190, bar = 34, grow = true, ticks = 5, max = 20, buckets = buckets, series = {
+			{ name = "Easy", tone = "success" }, { name = "Quicker", tone = "warning" }, { name = "Long", tone = "accent" },
+		} } },
+		ui.column { style = { gap = 6 },
+			ui.text { `Week {state.week}`, size = "title", weight = "semibold" },
+			table.unpack(rows),
+		},
+	}
+end
+
+local function calendar(state)
+	local low = STEP == 3
+	local head = { ui.row { width = 28 } }
+	for _, day in DAYS do
+		table.insert(head, ui.row { grow = true, justify = "center", ui.text { day, size = "small", tone = "muted" } })
+	end
+	local lines = {}
+	for week = 1, #WEEKS do
+		local cells = {}
+		for _, run in runs(week) do
+			cells[run.day] = run
+		end
+		local line = { ui.row { width = 28, ui.text { tostring(week), size = "small", tone = "muted" } } }
+		for day = 1, 7 do
+			local run = cells[day]
+			local color = run and KINDS[run.kind].color
+			local key = run and `{week}-{run.kind}`
+			local done = key and state.done[key]
+			table.insert(line, ui.row {
+				grow = true, height = if low then 34 else 56, align = "center", justify = "center",
+				msg = key and { tick = key },
+				style = { radius = 10, gap = 6, background = if run then `{color}/{if done or run.kind == "race" then 45 else 16}` else "secondary/50" },
+				if done then ui.icon "check" else ui.text { if run then tostring(run.km) else "", weight = "medium" },
+			})
+		end
+		table.insert(lines, ui.row { align = "center", style = { gap = 8 }, table.unpack(line) })
+	end
+	local keys = {}
+	for _, name in { "easy", "quick", "long", "race" } do
+		table.insert(keys, ui.row { align = "center", style = { gap = 6 },
+			ui.row { width = 9, height = 9, style = { radius = 5, background = KINDS[name].color } },
+			ui.text { KINDS[name].name, size = "small", tone = "muted" },
+		})
+	end
+	return ui.column { grow = true, scroll = true, style = { padding = if low then 24 else 32, gap = if low then 14 else 22 },
+		ui.row { align = "center", ui.text { "Kilometers a day", size = "title", weight = "semibold" }, ui.spacer(), ui.row { style = { gap = 16 }, table.unpack(keys) } },
+		ui.column { style = { gap = 8 }, ui.row { style = { gap = 8 }, table.unpack(head) }, table.unpack(lines) },
+	}
+end
+
+return mod {
+	tab = { title = "10k plan", icon = "footprints", props = if STEP == 3 then { chat = "bottom", height = 250 } else { chat = "right", width = 380 } },
+	agents = true,
+	init = function(previous)
+		local state = previous or {}
+		state.week = state.week or 1
+		state.done = state.done or {}
+		return state
+	end,
+	update = function(state, msg)
+		if type(msg) ~= "table" then
+			return
+		end
+		if msg.week then
+			state.week = msg.week
+		elseif msg.tick then
+			state.done[msg.tick] = not state.done[msg.tick] or nil
+		end
+	end,
+	view = function(state, app)
+		if STEP == 1 then
+			return weekly(state)
+		elseif STEP == 2 then
+			return calendar(state)
+		end
+		local list = {}
+		for _, item in RACE do
+			table.insert(list, checkbox { label = item, checked = state.done[item] == true, msg = { tick = item } })
+		end
+		return ui.row { grow = true,
+			ui.column { grow = true, calendar(state) },
+			ui.column { width = 290, style = { padding = 24, gap = 16, border = "left", border_color = "border" },
+				ui.text { "Race day", size = "title", weight = "semibold" },
+				table.unpack(list),
+			},
+		}
+	end,
+}
+
+end
+WINDOWS["run-3"] = function()
+local bar_chart = use "bar-chart"
+local checkbox = use "checkbox"
+
+-- 1: the plan by week. 2: as a calendar, long runs on Saturday. 3: the chat
+-- underneath, with race day's list beside the calendar.
+local STEP = 3
+
+local DAYS = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" }
+local LONG = if STEP == 1 then 7 else 6
+local WEEKS = {
+	{ easy = 4, quick = 3, long = 5 }, { easy = 4, quick = 4, long = 6 },
+	{ easy = 5, quick = 4, long = 6 }, { easy = 5, quick = 4, long = 7 },
+	{ easy = 5, quick = 5, long = 8 }, { easy = 6, quick = 5, long = 8 },
+	{ easy = 5, quick = 5, long = 9 }, { easy = 3, quick = 3, long = 10 },
+}
+local KINDS = {
+	easy = { name = "Easy run", note = "Slow enough to talk", color = "success" },
+	quick = { name = "Quicker run", note = "The middle third faster", color = "warning" },
+	long = { name = "Long run", note = "Easy, and a little further each week", color = "accent" },
+	race = { name = "Race day", note = "10 km", color = "danger" },
+}
+local RACE = { "Bib and pins", "Shoes you have run in", "Breakfast 3 hours before", "Water, then a warm-up", "Start slower than you want" }
+
+local function runs(week)
+	local plan = WEEKS[week]
+	local last = week == #WEEKS
+	return {
+		{ day = 2, kind = "easy", km = plan.easy },
+		{ day = 4, kind = "quick", km = plan.quick },
+		{ day = if last then 7 else LONG, kind = if last then "race" else "long", km = plan.long },
+	}
+end
+
+local function weekly(state)
+	local buckets = {}
+	for week, plan in WEEKS do
+		buckets[week] = { label = `W{week}`, values = { plan.easy, plan.quick, plan.long }, msg = { week = week }, dim = week ~= state.week }
+	end
+	local rows = {}
+	for _, run in runs(state.week) do
+		local kind, key = KINDS[run.kind], `{state.week}-{run.kind}`
+		table.insert(rows, ui.row { align = "center", style = { gap = 16, padding = { 14, 0 }, border = "bottom", border_color = "border" },
+			checkbox { checked = state.done[key] == true, msg = { tick = key } },
+			ui.row { width = 40, ui.text { DAYS[run.day], tone = "muted" } },
+			ui.column { style = { gap = 2 }, ui.text { kind.name, weight = "medium" }, ui.text { kind.note, size = "small", tone = "muted" } },
+			ui.spacer(),
+			ui.text { `{run.km} km`, size = "large", weight = "semibold" },
+		})
+	end
+	return ui.column { grow = true, scroll = true, style = { padding = 36, gap = 32 },
+		ui.column { gap = "small",
+			ui.text { "5 km to 10 km", size = "headline", weight = "semibold" },
+			ui.text { "Three runs a week for eight weeks", tone = "muted" },
+		},
+		ui.row { bar_chart { height = 190, bar = 34, grow = true, ticks = 5, max = 20, buckets = buckets, series = {
+			{ name = "Easy", tone = "success" }, { name = "Quicker", tone = "warning" }, { name = "Long", tone = "accent" },
+		} } },
+		ui.column { style = { gap = 6 },
+			ui.text { `Week {state.week}`, size = "title", weight = "semibold" },
+			table.unpack(rows),
+		},
+	}
+end
+
+local function calendar(state)
+	local low = STEP == 3
+	local head = { ui.row { width = 28 } }
+	for _, day in DAYS do
+		table.insert(head, ui.row { grow = true, justify = "center", ui.text { day, size = "small", tone = "muted" } })
+	end
+	local lines = {}
+	for week = 1, #WEEKS do
+		local cells = {}
+		for _, run in runs(week) do
+			cells[run.day] = run
+		end
+		local line = { ui.row { width = 28, ui.text { tostring(week), size = "small", tone = "muted" } } }
+		for day = 1, 7 do
+			local run = cells[day]
+			local color = run and KINDS[run.kind].color
+			local key = run and `{week}-{run.kind}`
+			local done = key and state.done[key]
+			table.insert(line, ui.row {
+				grow = true, height = if low then 34 else 56, align = "center", justify = "center",
+				msg = key and { tick = key },
+				style = { radius = 10, gap = 6, background = if run then `{color}/{if done or run.kind == "race" then 45 else 16}` else "secondary/50" },
+				if done then ui.icon "check" else ui.text { if run then tostring(run.km) else "", weight = "medium" },
+			})
+		end
+		table.insert(lines, ui.row { align = "center", style = { gap = 8 }, table.unpack(line) })
+	end
+	local keys = {}
+	for _, name in { "easy", "quick", "long", "race" } do
+		table.insert(keys, ui.row { align = "center", style = { gap = 6 },
+			ui.row { width = 9, height = 9, style = { radius = 5, background = KINDS[name].color } },
+			ui.text { KINDS[name].name, size = "small", tone = "muted" },
+		})
+	end
+	return ui.column { grow = true, scroll = true, style = { padding = if low then 24 else 32, gap = if low then 14 else 22 },
+		ui.row { align = "center", ui.text { "Kilometers a day", size = "title", weight = "semibold" }, ui.spacer(), ui.row { style = { gap = 16 }, table.unpack(keys) } },
+		ui.column { style = { gap = 8 }, ui.row { style = { gap = 8 }, table.unpack(head) }, table.unpack(lines) },
+	}
+end
+
+return mod {
+	tab = { title = "10k plan", icon = "footprints", props = if STEP == 3 then { chat = "bottom", height = 250 } else { chat = "right", width = 380 } },
+	agents = true,
+	init = function(previous)
+		local state = previous or {}
+		state.week = state.week or 1
+		state.done = state.done or {}
+		return state
+	end,
+	update = function(state, msg)
+		if type(msg) ~= "table" then
+			return
+		end
+		if msg.week then
+			state.week = msg.week
+		elseif msg.tick then
+			state.done[msg.tick] = not state.done[msg.tick] or nil
+		end
+	end,
+	view = function(state, app)
+		if STEP == 1 then
+			return weekly(state)
+		elseif STEP == 2 then
+			return calendar(state)
+		end
+		local list = {}
+		for _, item in RACE do
+			table.insert(list, checkbox { label = item, checked = state.done[item] == true, msg = { tick = item } })
+		end
+		return ui.row { grow = true,
+			ui.column { grow = true, calendar(state) },
+			ui.column { width = 290, style = { padding = 24, gap = 16, border = "left", border_color = "border" },
+				ui.text { "Race day", size = "title", weight = "semibold" },
+				table.unpack(list),
+			},
+		}
+	end,
+}
+
+end
+WINDOWS["toast-1"] = function()
+local prose_editor = use "prose-editor"
+
+-- 1: the first draft. 2: a shorter one.
+local STEP = 1
+
+local DRAFTS = { [[Maya and Tom,
+
+When I had the flu, my sister drove six hours to bring me soup. It was cold by the time she arrived. She heated it up, told me I looked terrible, and drove home the same night.
+
+That is Maya. She doesn't tell you she loves you. She turns up.
+
+Tom, the first time we met, Maya was late, and you had kept her dinner warm. I remember thinking: good, someone is bringing her the soup now.
+
+So please raise your glasses. To the one who drives through the night, and the one who keeps dinner warm.
+
+To Maya and Tom.]], [[Maya and Tom,
+
+When I had the flu, my sister drove six hours to bring me soup. It arrived cold. So did she.
+
+Tom, the first time we met, you had kept her dinner warm. I knew right then.
+
+To the soup, and to the two of you.]] }
+
+return mod {
+	tab = { title = "Toast", icon = "pen-line", props = { chat = "right", width = 360 } },
+	agents = true,
+	init = function(previous)
+		local state = previous or {}
+		if state.draft ~= STEP then
+			state.draft, state.text = STEP, DRAFTS[STEP]
+		end
+		return state
+	end,
+	update = function(state, msg)
+		if type(msg) == "table" and msg.write and msg.value then
+			state.text = msg.value
+		end
+	end,
+	view = function(state, app)
+		local _, words = string.gsub(state.text, "%S+", "")
+		return ui.column { grow = true,
+			prose_editor { id = "toast", value = state.text, change = { write = true }, measure = 600 },
+			ui.row { style = { padding = { 12, 32 } },
+				ui.text { `{words} words · about {math.max(1, math.floor(words / 130 + 0.5))} minute aloud`, size = "small", tone = "muted" },
+			},
+		}
+	end,
+}
+
+end
+WINDOWS["toast-2"] = function()
+local prose_editor = use "prose-editor"
+
+-- 1: the first draft. 2: a shorter one.
+local STEP = 2
+
+local DRAFTS = { [[Maya and Tom,
+
+When I had the flu, my sister drove six hours to bring me soup. It was cold by the time she arrived. She heated it up, told me I looked terrible, and drove home the same night.
+
+That is Maya. She doesn't tell you she loves you. She turns up.
+
+Tom, the first time we met, Maya was late, and you had kept her dinner warm. I remember thinking: good, someone is bringing her the soup now.
+
+So please raise your glasses. To the one who drives through the night, and the one who keeps dinner warm.
+
+To Maya and Tom.]], [[Maya and Tom,
+
+When I had the flu, my sister drove six hours to bring me soup. It arrived cold. So did she.
+
+Tom, the first time we met, you had kept her dinner warm. I knew right then.
+
+To the soup, and to the two of you.]] }
+
+return mod {
+	tab = { title = "Toast", icon = "pen-line", props = { chat = "right", width = 360 } },
+	agents = true,
+	init = function(previous)
+		local state = previous or {}
+		if state.draft ~= STEP then
+			state.draft, state.text = STEP, DRAFTS[STEP]
+		end
+		return state
+	end,
+	update = function(state, msg)
+		if type(msg) == "table" and msg.write and msg.value then
+			state.text = msg.value
+		end
+	end,
+	view = function(state, app)
+		local _, words = string.gsub(state.text, "%S+", "")
+		return ui.column { grow = true,
+			prose_editor { id = "toast", value = state.text, change = { write = true }, measure = 600 },
+			ui.row { style = { padding = { 12, 32 } },
+				ui.text { `{words} words · about {math.max(1, math.floor(words / 130 + 0.5))} minute aloud`, size = "small", tone = "muted" },
+			},
+		}
+	end,
+}
+
+end
+WINDOWS["verbs-1"] = function()
+-- 1: one card at a time. 2: all of them on a page.
+local STEP = 1
+
+local CARDS = {
+	{ verb = "tener", person = "yo", answer = "tuve", options = { "tení", "tuve", "tenía", "tuvo" }, why = "I had. The stem changes to tuv-." },
+	{ verb = "ir", person = "nosotros", answer = "fuimos", options = { "íbamos", "vamos", "fuimos", "fueron" }, why = "We went. Ir and ser share this past tense." },
+	{ verb = "hacer", person = "ella", answer = "hizo", options = { "hico", "hacía", "hice", "hizo" }, why = "She did. The c becomes z to keep its sound." },
+	{ verb = "decir", person = "ellos", answer = "dijeron", options = { "dijeron", "decieron", "dijieron", "decían" }, why = "They said. After j the i drops out." },
+	{ verb = "poder", person = "tú", answer = "pudiste", options = { "podiste", "pudiste", "podías", "pudo" }, why = "You could. The stem changes to pud-." },
+}
+
+local function sheet()
+	local rows = {}
+	for _, card in CARDS do
+		table.insert(rows, ui.row { align = "center", style = { gap = 20, padding = { 16, 0 }, border = "bottom", border_color = "border" },
+			ui.row { width = 90, ui.text { card.verb, size = "large", weight = "semibold" } },
+			ui.row { width = 80, ui.text { card.person, tone = "muted" } },
+			ui.row { width = 110, ui.text { card.answer, size = "large", tone = "accent", weight = "medium" } },
+			ui.text { card.why, tone = "muted" },
+		})
+	end
+	return ui.column { grow = true, scroll = true, style = { padding = 40, gap = 20 },
+		ui.text { "Five verbs that change in the past", size = "headline", weight = "semibold" },
+		ui.column { style = { gap = 0 }, table.unpack(rows) },
+	}
+end
+
+return mod {
+	tab = { title = "Spanish verbs", icon = "languages", props = { chat = "right", width = 360 } },
+	agents = true,
+	init = function(previous)
+		local state = previous or {}
+		state.card = state.card or 1
+		state.right = state.right or 0
+		return state
+	end,
+	update = function(state, msg)
+		if type(msg) ~= "table" then
+			return
+		end
+		if msg.pick and not state.picked then
+			state.picked = msg.pick
+			if msg.pick == CARDS[state.card].answer then
+				state.right += 1
+			end
+		elseif msg.next then
+			state.card = state.card % #CARDS + 1
+			state.right = if state.card == 1 then 0 else state.right
+			state.picked = nil
+		end
+	end,
+	view = function(state, app)
+		if STEP == 2 then
+			return sheet()
+		end
+		local card, picked = CARDS[state.card], state.picked
+		local dots = {}
+		for index = 1, #CARDS do
+			table.insert(dots, ui.row { width = 44, height = 5, style = { radius = 3, background = if index <= state.card then "accent" else "secondary" } })
+		end
+		local options = {}
+		for _, option in card.options do
+			local right = picked and option == card.answer
+			local wrong = picked == option and not right
+			table.insert(options, ui.row {
+				width = 148, height = 60, align = "center", justify = "center", msg = { pick = option },
+				style = { radius = 12, gap = 8, border = true, border_color = if right then "success" elseif wrong then "danger" else "border", background = if right then "success/14" elseif wrong then "danger/14" else "card" },
+				ui.text { option, size = "large", weight = "medium" },
+			})
+		end
+		return ui.column { grow = true, align = "center", justify = "center", style = { gap = 34, padding = 32 },
+			ui.row { style = { gap = 8 }, table.unpack(dots) },
+			ui.column { align = "center", style = { gap = 10 },
+				ui.text { card.verb, size = "display", weight = "semibold" },
+				ui.text { `{card.person}, in the past`, size = "large", tone = "muted" },
+			},
+			ui.column { style = { gap = 12 },
+				ui.row { style = { gap = 12 }, options[1], options[2] },
+				ui.row { style = { gap = 12 }, options[3], options[4] },
+			},
+			ui.column { align = "center", style = { gap = 16 },
+				ui.text { if picked then card.why else "Pick one", tone = "muted" },
+				ui.button { "Next verb", msg = { next = true }, variant = "primary" },
+				ui.text { `{state.right} right so far`, size = "small", tone = "muted" },
+			},
+		}
+	end,
+}
+
+end
+WINDOWS["verbs-2"] = function()
+-- 1: one card at a time. 2: all of them on a page.
+local STEP = 2
+
+local CARDS = {
+	{ verb = "tener", person = "yo", answer = "tuve", options = { "tení", "tuve", "tenía", "tuvo" }, why = "I had. The stem changes to tuv-." },
+	{ verb = "ir", person = "nosotros", answer = "fuimos", options = { "íbamos", "vamos", "fuimos", "fueron" }, why = "We went. Ir and ser share this past tense." },
+	{ verb = "hacer", person = "ella", answer = "hizo", options = { "hico", "hacía", "hice", "hizo" }, why = "She did. The c becomes z to keep its sound." },
+	{ verb = "decir", person = "ellos", answer = "dijeron", options = { "dijeron", "decieron", "dijieron", "decían" }, why = "They said. After j the i drops out." },
+	{ verb = "poder", person = "tú", answer = "pudiste", options = { "podiste", "pudiste", "podías", "pudo" }, why = "You could. The stem changes to pud-." },
+}
+
+local function sheet()
+	local rows = {}
+	for _, card in CARDS do
+		table.insert(rows, ui.row { align = "center", style = { gap = 20, padding = { 16, 0 }, border = "bottom", border_color = "border" },
+			ui.row { width = 90, ui.text { card.verb, size = "large", weight = "semibold" } },
+			ui.row { width = 80, ui.text { card.person, tone = "muted" } },
+			ui.row { width = 110, ui.text { card.answer, size = "large", tone = "accent", weight = "medium" } },
+			ui.text { card.why, tone = "muted" },
+		})
+	end
+	return ui.column { grow = true, scroll = true, style = { padding = 40, gap = 20 },
+		ui.text { "Five verbs that change in the past", size = "headline", weight = "semibold" },
+		ui.column { style = { gap = 0 }, table.unpack(rows) },
+	}
+end
+
+return mod {
+	tab = { title = "Spanish verbs", icon = "languages", props = { chat = "right", width = 360 } },
+	agents = true,
+	init = function(previous)
+		local state = previous or {}
+		state.card = state.card or 1
+		state.right = state.right or 0
+		return state
+	end,
+	update = function(state, msg)
+		if type(msg) ~= "table" then
+			return
+		end
+		if msg.pick and not state.picked then
+			state.picked = msg.pick
+			if msg.pick == CARDS[state.card].answer then
+				state.right += 1
+			end
+		elseif msg.next then
+			state.card = state.card % #CARDS + 1
+			state.right = if state.card == 1 then 0 else state.right
+			state.picked = nil
+		end
+	end,
+	view = function(state, app)
+		if STEP == 2 then
+			return sheet()
+		end
+		local card, picked = CARDS[state.card], state.picked
+		local dots = {}
+		for index = 1, #CARDS do
+			table.insert(dots, ui.row { width = 44, height = 5, style = { radius = 3, background = if index <= state.card then "accent" else "secondary" } })
+		end
+		local options = {}
+		for _, option in card.options do
+			local right = picked and option == card.answer
+			local wrong = picked == option and not right
+			table.insert(options, ui.row {
+				width = 148, height = 60, align = "center", justify = "center", msg = { pick = option },
+				style = { radius = 12, gap = 8, border = true, border_color = if right then "success" elseif wrong then "danger" else "border", background = if right then "success/14" elseif wrong then "danger/14" else "card" },
+				ui.text { option, size = "large", weight = "medium" },
+			})
+		end
+		return ui.column { grow = true, align = "center", justify = "center", style = { gap = 34, padding = 32 },
+			ui.row { style = { gap = 8 }, table.unpack(dots) },
+			ui.column { align = "center", style = { gap = 10 },
+				ui.text { card.verb, size = "display", weight = "semibold" },
+				ui.text { `{card.person}, in the past`, size = "large", tone = "muted" },
+			},
+			ui.column { style = { gap = 12 },
+				ui.row { style = { gap = 12 }, options[1], options[2] },
+				ui.row { style = { gap = 12 }, options[3], options[4] },
+			},
+			ui.column { align = "center", style = { gap = 16 },
+				ui.text { if picked then card.why else "Pick one", tone = "muted" },
+				ui.button { "Next verb", msg = { next = true }, variant = "primary" },
+				ui.text { `{state.right} right so far`, size = "small", tone = "muted" },
+			},
+		}
+	end,
+}
+
+end
+
+-- What each window keeps, by its name, across the edits of its file.
+local kept: { [string]: any } = {}
+local shown: any = nil
+local name = ""
+
+sheprd.mod {
+	update = function(_, msg)
+		if msg.open then
+			name = msg.open
+			shown = WINDOWS[`{name}-{msg.step}`]()
+			kept[name] = shown.init(if msg.fresh then nil else kept[name])
+		elseif shown and msg.send ~= nil then
+			shown.update(kept[name], msg.send)
+		end
+		return nil, { sheprd.send("draw", json {
+			tree = shown.view(kept[name], {}),
+			tab = shown.tab,
+			styles = if msg.open then STYLES else nil,
+		}) }
+	end,
+	view = function()
+		return nil
+	end,
+}
