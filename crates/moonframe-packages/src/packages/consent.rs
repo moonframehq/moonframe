@@ -1,6 +1,7 @@
-//! Asking, as a package is installed or updated, whether each of its wasm
-//! providers may use each capability it lists (`http`, `moonframe.view`,
-//! ...), and keeping the answers in the folder it goes in
+//! Asking, as a package is installed or updated, whether it may do with the
+//! app's chats what it declares (see [`super::permissions`]) and whether each
+//! of its wasm providers may use each capability it lists (`http`,
+//! `moonframe.view`, ...), and keeping the answers in the folder it goes in
 //! (`capabilities.toml`), where the app reads them as each provider starts.
 //! A package newly installed or linked is asked about in full, whatever
 //! was answered before for a provider of the same name. An update asks
@@ -21,7 +22,7 @@ use {
 /// was asked to allow: what stands for a package an app ships beside it.
 static ANSWERED: Mutex<Vec<(String, String, String)>> = Mutex::new(Vec::new());
 
-/// Asks `ask(provider, capability, what it does)` about each capability of
+/// Asks `ask(package or provider, capability, what it does)` about each capability of
 /// `contents` not answered yet in `user`'s file, or answered about other
 /// reach than it has now (allowing all with `yes`), and keeps the answers.
 pub(super) fn choose(
@@ -33,18 +34,18 @@ pub(super) fn choose(
     let mut choices = Choices::read(user)?;
     let mut changed = false;
     for (_, part) in contents.parts() {
-        for (provider, asks) in &part.asks {
-            let place = moonframe_providers::place(user, &part.at.join("providers").join(provider));
-            if !choices.has(provider, &place) {
-                choices.note(provider, &place);
+        for (asker, folder, asks) in part.asking_parts() {
+            let place = moonframe_providers::place(user, &folder);
+            if !choices.has(&asker, &place) {
+                choices.note(&asker, &place);
                 changed = true;
             }
             for (capability, what) in asks {
                 let same = choices
-                    .get(provider, &place, capability)
+                    .get(&asker, &place, capability)
                     .is_some_and(|answer| answer.what == *what);
                 let key = (
-                    format!("{place}\n{provider}"),
+                    format!("{place}\n{asker}"),
                     capability.clone(),
                     what.clone(),
                 );
@@ -61,8 +62,8 @@ pub(super) fn choose(
                 if stands {
                     continue;
                 }
-                let on = yes || ask(provider, capability, what)?;
-                choices.set(provider, &place, capability, on, what);
+                let on = yes || ask(&asker, capability, what)?;
+                choices.set(&asker, &place, capability, on, what);
                 ANSWERED
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -88,7 +89,7 @@ pub(super) fn ask_in_terminal() -> impl FnMut(&str, &str, &str) -> Result<bool, 
     let mut last = String::new();
     move |provider, capability, what| {
         if !io::stdin().is_terminal() {
-            return Err("declined: pass --yes to allow its providers' capabilities".to_owned());
+            return Err("declined: pass --yes to allow what it asks to use".to_owned());
         }
         let provider = super::printable(provider);
         if provider != last {

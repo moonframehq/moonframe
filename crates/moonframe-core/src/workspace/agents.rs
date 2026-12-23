@@ -55,7 +55,9 @@ impl Workspace {
                     name: name.to_owned(),
                     view,
                     commands: agents.commands.clone(),
-                    tells: module.tells(&self.app).map_err(|error| error.to_string()),
+                    tells: module
+                        .tells(&self.seen_by(name).0)
+                        .map_err(|error| error.to_string()),
                 })
             })
             .collect()
@@ -141,7 +143,7 @@ impl Workspace {
             .iter()
             .find(|one| one.name == command && one.asks)?;
         let asked = module
-            .question(&self.app, command, value)
+            .question(&self.seen_by(name).0, command, value)
             .ok()
             .flatten()
             .unwrap_or_else(|| match value {

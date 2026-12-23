@@ -13,7 +13,8 @@
 //! A repository with a `moonframe.toml` naming an `[app]` is a whole app:
 //! its own shell, mods, and the packages it requires. It installs into a
 //! profile of its own (`moonframe app install`, see `profiles`), never over
-//! the user's starter app.
+//! the user's starter app. One with a `[plugin]` instead is a plugin that
+//! says what it asks to do with the app's chats (see [`permissions`]).
 //!
 //! [`Roots`]: moonframe_core::Roots
 
@@ -25,6 +26,7 @@ mod create;
 mod git;
 mod install;
 mod manifest;
+pub(crate) mod permissions;
 pub mod plugins;
 mod replaced;
 mod source;
@@ -62,7 +64,8 @@ use {
 pub const FILE: &str = "packages.toml";
 /// Where packages are cloned, in the user's folder.
 const DIR: &str = "packages";
-/// What makes a package a whole app, at its root.
+/// What makes a package a whole app, or says what a plugin asks for, at its
+/// root.
 pub const MANIFEST: &str = "moonframe.toml";
 
 /// `packages.toml`.

@@ -27,6 +27,7 @@ mod chat_messages;
 mod chat_nav;
 mod chat_next;
 mod chat_people;
+mod chat_permissions;
 mod chat_primitives;
 mod chat_voice;
 mod check_data;

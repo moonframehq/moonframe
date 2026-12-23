@@ -58,9 +58,13 @@ impl View {
         if !within(namespace.as_deref(), &owner) {
             return Ok(failure("unauthorized"));
         }
+        let folder = caller.folder.clone();
         let (result, _) = self
             .0
             .on(crate::app::Which::Front, WAIT, move |app, window, cx| {
+                if app.workspace.kept_from_provider(&folder).contains(&owner) {
+                    return Ok(Err(ActionError::Unauthorized));
+                }
                 let scope = ActionScope {
                     namespace: namespace.as_deref(),
                     permission: ActionPermission::Operate,

@@ -53,6 +53,7 @@ impl Workspace {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.reloading = true;
         self.style_generation += 1;
+        self.read_limits();
         self.load_style();
         let (words, problems) = crate::words::Words::read(&self.roots, &self.languages);
         self.words = words;
@@ -126,7 +127,7 @@ impl Workspace {
                     && let [path] = candidates.as_slice()
                     && let Ok(source) = disk::read_to_string(path)
                 {
-                    slot.source = Some(path.clone());
+                    slot.set_source(Some(path.clone()));
                     slot.load_error = None;
                     self.deferred.insert(name.clone(), source);
                 } else {
