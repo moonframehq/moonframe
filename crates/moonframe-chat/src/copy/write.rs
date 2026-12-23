@@ -1,7 +1,11 @@
 //! Makes a copy of a chat, holding only what the person it goes to would see.
 
 use {
-    super::{Copy, IMAGES, Kind, MAIN, MAX_ALL, MAX_FILES, Message, Picture, WINDOW, Who, line},
+    super::{
+        Copy, IMAGES, Kind, MAIN, MAX_ALL, MAX_FILES, Message, WINDOW, Who, line,
+        picture::{Picture, bare},
+        shown,
+    },
     crate::export::{clean, save},
     base64::Engine as _,
     herdr_chat_protocol::{ATTACHED, Author, EntryKind, Image, Transcript},
@@ -97,8 +101,11 @@ impl Source<'_> {
             return Err("this conversation is too long to send".to_owned());
         }
         let copy = Copy {
-            title: line(&clean::text(self.title, self.home)),
-            from: self.from.map(line).filter(|from| !from.is_empty()),
+            title: name(self.title, self.home),
+            from: self
+                .from
+                .map(|from| name(from, self.home))
+                .filter(|from| !from.is_empty()),
             created: self.created,
             version: env!("CARGO_PKG_VERSION").to_owned(),
             messages,
@@ -168,15 +175,14 @@ impl Files<'_> {
                     .is_ok_and(|found| found.is_file() && found.len() <= kind.limit())
             })
             .and_then(|kind| Some((kind, fs::read(path).ok()?)));
-        let added = read.is_some_and(|(kind, bytes)| match (kind, String::from_utf8(bytes)) {
-            (Kind::Source, Ok(text)) => {
-                let text = clean::text(&text, self.home);
-                self.add(name, text.into_bytes())
+        let ready = read.and_then(|(kind, bytes)| match kind {
+            Kind::Picture(_) => bare(&bytes),
+            _ => {
+                let text = String::from_utf8(bytes).ok()?;
+                Some(clean::text(&text, self.home).into_bytes())
             },
-            (_, Ok(text)) => self.add(name, text.into_bytes()),
-            (_, Err(error)) => self.add(name, error.into_bytes()),
         });
-        if !added {
+        if !ready.is_some_and(|bytes| self.add(name, bytes)) {
             self.left_out.push(name.to_owned());
         }
     }
@@ -195,7 +201,7 @@ impl Files<'_> {
                     self.left_out.extend(sent);
                     Message {
                         who: Who::User,
-                        name: guest.as_ref().map(|guest| line(&guest.name)),
+                        name: guest.as_ref().map(|guest| name(&guest.name, self.home)),
                         text: self.clean(&said),
                         image: None,
                     }
@@ -246,7 +252,7 @@ impl Files<'_> {
         // By what it is: the agent may have said another type.
         let extension = Picture::found(&bytes)?.extension();
         let name = format!("{IMAGES}/{number}.{extension}");
-        self.add(&name, bytes).then_some(name)
+        self.add(&name, bare(&bytes)?).then_some(name)
     }
 
     /// `text` without the programs' notes, keys, and the home folder.
@@ -255,6 +261,12 @@ impl Files<'_> {
         clean::value(&mut value, self.home);
         value.as_str().unwrap_or_default().trim().to_owned()
     }
+}
+
+/// A title or a person's name, cleaned as it will read: nothing unseen in it
+/// hides a key, and none is cut short of being one.
+fn name(text: &str, home: Option<&Path>) -> String {
+    line(&clean::text(&shown(text), home))
 }
 
 /// `text` without the lines at its end that name the `files` sent with it,

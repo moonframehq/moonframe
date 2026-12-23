@@ -11,10 +11,10 @@ use {
     zip::{ZipWriter, write::SimpleFileOptions},
 };
 
-/// The smallest start that is told as a PNG.
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
+/// The least that reads as a PNG.
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\0IEND\xaeB`\x82";
 /// `PNG` as a transcript holds it.
-const PNG_DATA: &str = "iVBORw0KGgpyZXN0";
+const PNG_DATA: &str = "iVBORw0KGgoAAAAASUVORK5CYII=";
 
 fn transcript(kinds: &[Value]) -> Transcript {
     let mut whole = serde_json::to_value(Transcript::new("Claude")).unwrap();
@@ -180,6 +180,12 @@ fn a_copy_holds_what_was_said_and_the_window_and_nothing_else() {
         PNG
     );
     assert_eq!(fs::read(folder.join("images/1.png")).unwrap(), PNG);
+    #[cfg(unix)]
+    for (name, mode) in [("", 0o700), ("window", 0o700), ("chat.json", 0o600)] {
+        let found = fs::metadata(folder.join(name)).unwrap().permissions();
+        let found = std::os::unix::fs::PermissionsExt::mode(&found);
+        assert_eq!(found & 0o777, mode, "{name}");
+    }
     // Never over what is there.
     fs::write(folder.join("window/main.luau"), "mine").unwrap();
     assert!(copy.unpack(&folder).is_err());
@@ -221,6 +227,42 @@ fn a_link_in_the_window_is_not_followed() {
     .write(&to)
     .unwrap();
     assert!(!Copy::read(&to).unwrap().has_window());
+}
+
+#[test]
+fn names_and_pictures_say_no_more_than_the_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    let window = dir.path().join("window");
+    fs::create_dir(&window).unwrap();
+    fs::write(window.join("main.luau"), "return {}").unwrap();
+    let mut taken = PNG[..8].to_vec();
+    taken.extend(b"\0\0\0\x04tEXtHomecrc!");
+    taken.extend(&PNG[8..]);
+    fs::write(window.join("a.png"), &taken).unwrap();
+    // One that is not whole says nothing that could be taken out.
+    fs::write(window.join("b.png"), &taken[..20]).unwrap();
+    let data = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &taken);
+    let key = "ghp_0123456789abcdef";
+    let transcript = transcript(&[
+        json!({ "type": "user", "text": "Hi", "guest": { "name": key, "tool": "simple" } }),
+        json!({ "type": "image", "author": "agent",
+            "image": { "data": data, "mime_type": "image/png" } }),
+    ]);
+    let title = format!("{}{key}", "a".repeat(super::MAX_LINE - 10));
+    let (copy, left_out) = Source {
+        title: &title,
+        from: Some("ghp_\u{200b}0123456789abcdef in /Users/ana/x"),
+        window: Some(&window),
+        ..source(&transcript)
+    }
+    .copy()
+    .unwrap();
+    assert_eq!(left_out, ["window/b.png"]);
+    assert_eq!(copy.from.as_deref(), Some("ghp_[hidden] in ~/x"));
+    assert_eq!(copy.messages[0].name.as_deref(), Some("ghp_[hidden]"));
+    assert!(!copy.title.contains("0123"), "{}", copy.title);
+    assert_eq!(copy.files["window/a.png"], PNG);
+    assert_eq!(copy.files["images/1.png"], PNG);
 }
 
 #[test]

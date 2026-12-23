@@ -139,9 +139,8 @@ mode can read no chat, open no page and send nothing out.
 The file is built, and nothing uses it yet: `crates/moonframe-chat/src/copy.rs`
 says what is in it, `Source::write` makes one and lists what stayed behind, and
 `Copy::read` opens one or refuses it whole. Pictures the user sent count as
-sent files, so only the agent's go along. A picture is sent as it is, with
-whatever its file says of where it was taken: strip that before the button is
-there.
+sent files, so only the agent's go along, without what their files say of where
+and when they were taken.
 
 Done when a trip sent from one Mac opens on another with its stops and ticks,
 and a hostile archive is refused.

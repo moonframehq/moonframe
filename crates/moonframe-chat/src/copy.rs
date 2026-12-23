@@ -12,12 +12,13 @@
 //! - `images/`: the pictures the agent put in the conversation.
 //!
 //! [`Source::write`] makes one, with keys and the home folder hidden as in an
-//! export. [`Copy::read`] opens one, which anybody may have made: it takes
+//! export, and pictures without what they say of where they were taken. [`Copy::read`] opens one, which anybody may have made: it takes
 //! nothing but the files above, each of a bounded size, and refuses the whole
 //! copy otherwise. Its window must run as a received mod, and who it is from
 //! is only what it says.
 
 // keep-sorted start
+mod picture;
 mod read;
 mod write;
 // keep-sorted end
@@ -25,6 +26,7 @@ mod write;
 pub use write::Source;
 
 use {
+    picture::Picture,
     serde::{Deserialize, Serialize},
     serde_json::Value,
     std::{
@@ -91,8 +93,10 @@ pub struct Message {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Who {
+    // keep-sorted start
     Agent,
     User,
+    // keep-sorted end
 }
 
 /// `simple.json`. A reader ignores fields it does not know: what an older one
@@ -116,20 +120,14 @@ struct Format {
 /// What a file in a copy may be, told by its name alone.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Kind {
+    // keep-sorted start
     Chat,
     Manifest,
     Picture(Picture),
     /// Luau of the window's.
     Source,
     State,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Picture {
-    Gif,
-    Jpeg,
-    Png,
-    Webp,
+    // keep-sorted end
 }
 
 impl Copy {
@@ -139,9 +137,10 @@ impl Copy {
     }
 
     /// Puts its files in the new folder `folder`, named as in the copy: its
-    /// window's is `window` there. Fails when `folder` is there already.
+    /// window's is `window` there. Only the user may read them. Fails when
+    /// `folder` is there already.
     pub fn unpack(&self, folder: &Path) -> io::Result<()> {
-        fs::create_dir(folder)?;
+        private_folder().create(folder)?;
         let unpacked = self.unpack_into(folder);
         if unpacked.is_err() {
             let _ = fs::remove_dir_all(folder);
@@ -153,13 +152,13 @@ impl Copy {
         for (name, bytes) in self.all()? {
             let path = folder.join(name);
             if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)?;
+                private_folder().recursive(true).create(parent)?;
             }
-            fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(path)?
-                .write_all(&bytes)?;
+            let mut options = fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            options.open(path)?.write_all(&bytes)?;
         }
         Ok(())
     }
@@ -226,50 +225,13 @@ impl Kind {
     }
 }
 
-impl Picture {
-    fn of(extension: &str) -> Option<Self> {
-        match extension {
-            "gif" => Some(Self::Gif),
-            "jpeg" | "jpg" => Some(Self::Jpeg),
-            "png" => Some(Self::Png),
-            "webp" => Some(Self::Webp),
-            _ => None,
-        }
-    }
-
-    fn extension(self) -> &'static str {
-        match self {
-            Self::Gif => "gif",
-            Self::Jpeg => "jpg",
-            Self::Png => "png",
-            Self::Webp => "webp",
-        }
-    }
-
-    /// The picture `bytes` start as.
-    fn found(bytes: &[u8]) -> Option<Self> {
-        match bytes {
-            [b'G', b'I', b'F', b'8', ..] => Some(Self::Gif),
-            [0xff, 0xd8, 0xff, ..] => Some(Self::Jpeg),
-            [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => Some(Self::Png),
-            [
-                b'R',
-                b'I',
-                b'F',
-                b'F',
-                _,
-                _,
-                _,
-                _,
-                b'W',
-                b'E',
-                b'B',
-                b'P',
-                ..,
-            ] => Some(Self::Webp),
-            _ => None,
-        }
-    }
+/// Makes folders that only the user may open.
+fn private_folder() -> fs::DirBuilder {
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut folder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+    folder
 }
 
 /// Whether `part` is a name that means the same on every disk: no dots, no
@@ -285,6 +247,11 @@ fn plain(part: &str) -> bool {
 /// `text` as one short line that reads as it is written: nothing in it breaks
 /// the line or turns the direction of what is around it.
 fn line(text: &str) -> String {
+    shown(text).chars().take(MAX_LINE).collect()
+}
+
+/// [`line`] at any length.
+fn shown(text: &str) -> String {
     let shown: String = text
         .chars()
         .map(|c| {
@@ -300,7 +267,7 @@ fn line(text: &str) -> String {
         })
         .collect();
     let words: Vec<&str> = shown.split_whitespace().collect();
-    words.join(" ").chars().take(MAX_LINE).collect()
+    words.join(" ")
 }
 
 #[cfg(test)]
