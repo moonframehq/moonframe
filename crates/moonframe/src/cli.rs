@@ -601,6 +601,12 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
                 Some(paths::state(folders.profile.as_deref()).with_file_name("provider-data"));
         }
         let chrome = workspace.chrome();
+        // Before the providers start: a window asks for its days at once.
+        #[cfg(feature = "connections")]
+        {
+            crate::connection_access::tell_parts_apart(&folders, &launch.entries);
+            crate::connection_access::serve(launch.windows.clone(), cx);
+        }
         // What every main window shares: the providers first.
         crate::app::Hub::install(
             &workspace,

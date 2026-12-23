@@ -5588,6 +5588,7 @@ type UseActivityFeedProps = {
 type UseActivityFeedKindLook = any
 type UseAgentChatProps = {
 	read id: string?,
+	read asks: boolean?,
 	read chat: string?,
 	read agent: string?,
 	read cwd: string?,
@@ -6257,6 +6258,8 @@ type UseConfirmProps = {
 	read icon: string?,
 	read to: string?,
 }
+type UseConnectCardAsk = any
+type UseConnectCardProps = { read asks: ({ UseConnectCardAsk } | false)?, read to: string? }
 type UseContactHeaderProps = {
 	read name: string,
 	read detail: string?,
@@ -9077,6 +9080,7 @@ type UseProps = {
 	["commit-graph"]: UseCommitGraphProps,
 	["composer"]: UseComposerProps,
 	["confirm"]: UseConfirmProps,
+	["connect-card"]: UseConnectCardProps,
 	["contact-header"]: UseContactHeaderProps,
 	["contact-inspector"]: UseContactInspectorProps,
 	["context-menu"]: UseContextMenuProps,
